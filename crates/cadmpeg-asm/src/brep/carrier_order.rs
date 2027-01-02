@@ -349,6 +349,27 @@ impl CarrierReader<'_, '_> {
         )
     }
 
+    pub(super) fn recover_curve_with_blends<'s, 'b>(
+        &self,
+        record: &Record,
+        surface: impl Fn(i64) -> Option<&'s SurfaceGeometry>,
+        blend: impl Fn(i64) -> Option<&'b crate::nurbs::proc_surface::DecodedProceduralSurface>,
+        uses: &[EdgeUseContext],
+    ) -> Result<Option<super::topology::intcurve_recovery::RecoveredCurve>, CodecError> {
+        let embedded = self
+            .decodes
+            .cacheless_curve_supports(self.ctx, &record.tokens)
+            .transpose()?;
+        recover_cacheless_intcurve_with_blends(
+            self.ctx,
+            record_reversed(record),
+            embedded.as_ref(),
+            surface,
+            blend,
+            uses,
+        )
+    }
+
     pub(super) fn keep_recovered_curve_with_blends<'s, 'b>(
         &self,
         (index, record): (i64, &Record),
@@ -358,18 +379,7 @@ impl CarrierReader<'_, '_> {
         curve_geo: &mut FastMap<i64, CurveGeometry>,
         stats: &mut Stats,
     ) -> Result<Recovery, CodecError> {
-        let embedded = self
-            .decodes
-            .cacheless_curve_supports(self.ctx, &record.tokens)
-            .transpose()?;
-        let recovered = recover_cacheless_intcurve_with_blends(
-            self.ctx,
-            record_reversed(record),
-            embedded.as_ref(),
-            surface,
-            blend,
-            uses,
-        )?;
+        let recovered = self.recover_curve_with_blends(record, surface, blend, uses)?;
         let Some(recovered) = recovered else {
             count_kind(&mut stats.procedural_curve_kinds, record.head());
             return Ok(Recovery::Unread);

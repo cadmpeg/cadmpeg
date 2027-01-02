@@ -133,6 +133,7 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
         &view,
         &mut Carriers::default(),
         &mut reach_bits,
+        1,
     )
     .expect("shared loop is within resource limits");
     reach_bits.sync_to_reachable(&view, &mut reach);
@@ -1629,4 +1630,112 @@ fn unrecoverable_cacheless_intcurve_records_edge_identity() {
         out.edges[0].id
     );
     assert_eq!(out.undecoded_procedural_curve_edges[0].kind, "intcurve");
+}
+
+#[test]
+fn parallel_intcurve_recovery_matches_serial_results_and_refusals() {
+    let mut records = vec![
+        plane_record(0, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        plane_record(1, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+        plane_record(2, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ];
+    let mut faces = Vec::new();
+    let mut curve_ids = Vec::new();
+    for (idx, (surf_a, surf_b, y, end_x)) in
+        [(0, 1, 0.0, 10.0), (0, 1, 0.0, 20.0), (0, 2, 5.0, 10.0)]
+            .into_iter()
+            .enumerate()
+    {
+        let base = 10 + idx * 12;
+        let i = |off: usize| i64::try_from(base + off).expect("test index fits");
+        let [v0, p0] = vertex_and_point(base + 8, base + 9, i(6), [0.0, y, 0.0]);
+        let [v1, p1] = vertex_and_point(base + 10, base + 11, i(6), [end_x, y, 0.0]);
+        records.extend([
+            ref_record(base, "face", &[-1, -1, -1, -1, i(2), 99, -1, surf_a]),
+            ref_record(base + 1, "face", &[-1, -1, -1, -1, i(3), 99, -1, surf_b]),
+            ref_record(base + 2, "loop", &[-1, -1, -1, -1, i(4), i(0)]),
+            ref_record(base + 3, "loop", &[-1, -1, -1, -1, i(5), i(1)]),
+            ref_record(
+                base + 4,
+                "coedge",
+                &[-1, -1, -1, i(4), i(4), i(5), i(6), -1, i(2)],
+            ),
+            ref_record(
+                base + 5,
+                "coedge",
+                &[-1, -1, -1, i(5), i(5), i(4), i(6), -1, i(3)],
+            ),
+            edge_with_endpoints(base + 6, i(8), 0.0, i(10), 1.0, i(7)),
+            cacheless_int_int_cur_record(base + 7, 0.0, 1.0),
+            v0,
+            p0,
+            v1,
+            p1,
+        ]);
+        faces.extend([i(0), i(1)]);
+        curve_ids.push(i(7));
+    }
+
+    let run = |workers: usize, max_depth: Option<u64>| {
+        let by_index = index_records(&records);
+        let view = RecordTableView::new(None, &records).unwrap();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+        if let Some(limit) = max_depth {
+            policy.limits.max_recursion_depth = limit;
+        }
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let table = nurbs::toks::SubtypeTable::from_records(&records);
+        let mut out = AsmBrep::default();
+        let (mut carriers, _) = super::decode_analytic_carriers(&records).unwrap();
+        let mut reach = Reachable {
+            faces: faces.iter().copied().collect(),
+            ..Default::default()
+        };
+        let mut reach_bits = ReachableBits::from_reachable(&view, &reach);
+        for surf in [0, 1, 2] {
+            reach_bits.mark_surface(view.pos_of(surf).unwrap());
+        }
+        let inputs = TopologyContext {
+            ctx: &ctx,
+            by_index: &by_index,
+            token_table: &table,
+            shared: None,
+            predecoded: None,
+            purpose: DecodePurpose::Model,
+            format: crate::asm_format!("sat"),
+        };
+        let walk = super::walk_reachable_topology_dense(
+            inputs,
+            &mut out,
+            &records,
+            &view,
+            &mut carriers,
+            &mut reach_bits,
+            workers,
+        );
+        reach_bits.sync_to_reachable(&view, &mut reach);
+        (walk, carriers, out.stats, reach)
+    };
+
+    let (ok1, c1, s1, r1) = run(1, None);
+    let (ok4, c4, s4, r4) = run(4, None);
+    ok1.unwrap();
+    ok4.unwrap();
+    assert!(r1.curves.contains(&curve_ids[0]));
+    assert!(r1.curves.contains(&curve_ids[1]));
+    assert!(r1.undecoded_carriers.contains(&curve_ids[2]));
+    assert_eq!(r1.curves, r4.curves);
+    assert_eq!(r1.undecoded_carriers, r4.undecoded_carriers);
+    assert_eq!(c1.computed_shapes, c4.computed_shapes);
+    assert_eq!(s1.nurbs_curves, s4.nurbs_curves);
+    assert_eq!(s1.procedural_curve_kinds, s4.procedural_curve_kinds);
+    for id in &curve_ids[..2] {
+        assert_eq!(c1.curve_geo.get(id), c4.curve_geo.get(id));
+    }
+
+    let (err1, ..) = run(1, Some(0));
+    let (err4, ..) = run(4, Some(0));
+    assert_eq!(err1.unwrap_err().to_string(), err4.unwrap_err().to_string());
 }

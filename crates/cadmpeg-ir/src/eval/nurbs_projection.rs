@@ -344,6 +344,10 @@ pub(super) fn foot(
     foot_with_token(admission, surface, point, start, &mut token, solve)
 }
 
+pub(super) fn has_active_store() -> bool {
+    FEET.with(|current| current.borrow().is_some())
+}
+
 pub(super) fn foot_with_token(
     admission: EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,

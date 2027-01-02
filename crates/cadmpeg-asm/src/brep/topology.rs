@@ -4,9 +4,7 @@
 
 pub(crate) mod intcurve_recovery;
 
-use super::carrier_order::{
-    surface_chart, CarrierReader, CarrierRecord, Recovery, UnknownSurfaceFaceStat,
-};
+use super::carrier_order::{surface_chart, CarrierReader, CarrierRecord, UnknownSurfaceFaceStat};
 use super::carriers::CarrierDecodes;
 use super::dense::{
     DenseEmit, IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks,
@@ -484,6 +482,7 @@ pub(super) fn walk_reachable_topology_dense(
     view: &RecordTableView,
     carriers: &mut Carriers,
     reach: &mut ReachableBits,
+    workers: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut edge_coedge_uses: crate::fast_hash::FastMap<i64, Vec<CoedgeUseRef>> =
         crate::fast_hash::FastMap::default();
@@ -535,11 +534,11 @@ pub(super) fn walk_reachable_topology_dense(
         }
     }
 
+    let mut jobs = Vec::with_capacity(pending_intcurve_edges.len());
     for (cv, edge_indices) in pending_intcurve_edges {
         let Some(c_pos) = view.pos_of(cv) else {
             continue;
         };
-        let crec = records[c_pos].as_ref();
         let mut uses = Vec::with_capacity(edge_indices.len());
         for ei in edge_indices {
             let Some(e_pos) = view.pos_of(ei) else {
@@ -565,7 +564,68 @@ pub(super) fn walk_reachable_topology_dense(
             }
             uses.push(context);
         }
-        keep_recovered_curve(inputs, (crec, c_pos), cv, &uses, carriers, out, reach)?;
+        jobs.push((cv, c_pos, uses));
+    }
+
+    if inputs.shared.is_none() && workers > 1 && jobs.len() >= 2 {
+        let refs: Vec<&Record> = records.iter().map(AsRef::as_ref).collect();
+        let surface_geo = &carriers.surface_geo;
+        let procedural_surface_defs = &carriers.procedural_surface_defs;
+        let token_table = inputs.token_table;
+        let format = inputs.format;
+        let forks = inputs
+            .ctx
+            .fork_each(workers, &jobs, |local, &(_, c_pos, ref uses)| {
+                if local.resource_refusal().is_some() {
+                    return None;
+                }
+                let reader = CarrierReader {
+                    ctx: local,
+                    decodes: CarrierDecodes {
+                        table: token_table,
+                        shared: None,
+                    },
+                    format,
+                };
+                Some(reader.recover_curve_with_blends(
+                    refs[c_pos],
+                    |surface| surface_geo.get(&surface),
+                    |surface| procedural_surface_defs.get(&surface),
+                    uses,
+                ))
+            });
+        let mut forks = forks.into_iter();
+        let mut serial = false;
+        for (cv, c_pos, uses) in jobs {
+            let crec = records[c_pos].as_ref();
+            let recovered = if !serial {
+                match forks.next() {
+                    Some(fork) if inputs.ctx.commit_fork(&fork) => fork.value?,
+                    _ => {
+                        serial = true;
+                        inputs.reader().recover_curve_with_blends(
+                            crec,
+                            |surface| carriers.surface_geo.get(&surface),
+                            |surface| carriers.procedural_surface_defs.get(&surface),
+                            &uses,
+                        )?
+                    }
+                }
+            } else {
+                inputs.reader().recover_curve_with_blends(
+                    crec,
+                    |surface| carriers.surface_geo.get(&surface),
+                    |surface| carriers.procedural_surface_defs.get(&surface),
+                    &uses,
+                )?
+            };
+            apply_recovered_curve((cv, crec, c_pos), recovered, carriers, out, reach);
+        }
+    } else {
+        for (cv, c_pos, uses) in jobs {
+            let crec = records[c_pos].as_ref();
+            keep_recovered_curve(inputs, (crec, c_pos), cv, &uses, carriers, out, reach)?;
+        }
     }
     Ok(())
 }
@@ -787,6 +847,32 @@ fn keep_edge_curve(
     Ok(true)
 }
 
+fn apply_recovered_curve(
+    (index, record, pos): (i64, &Record, usize),
+    recovered: Option<intcurve_recovery::RecoveredCurve>,
+    carriers: &mut Carriers,
+    out: &mut AsmBrep,
+    reach: &mut ReachableBits,
+) {
+    let Some(recovered) = recovered else {
+        count_kind(&mut out.stats.procedural_curve_kinds, record.head());
+        reach.insert(pos, R_UNDECODED_CARRIER);
+        return;
+    };
+    recovered.count_in(&mut out.stats);
+    if let Some(max_residual) = recovered.max_residual {
+        reach
+            .approximated_procedural_curves
+            .insert(index, max_residual);
+    }
+    carriers.curve_geo.insert(
+        index,
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(recovered.curve)),
+    );
+    carriers.computed_shapes.insert(index);
+    reach.mark_curve(pos);
+}
+
 fn keep_recovered_curve(
     inputs: TopologyContext<'_, '_, '_>,
     (record, pos): (&Record, usize),
@@ -796,35 +882,13 @@ fn keep_recovered_curve(
     out: &mut AsmBrep,
     reach: &mut ReachableBits,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let Carriers {
-        surface_geo,
-        procedural_surface_defs,
-        curve_geo,
-        computed_shapes,
-        ..
-    } = carriers;
-    let recovery = inputs.reader().keep_recovered_curve_with_blends(
-        (index, record),
-        |surface| surface_geo.get(&surface),
-        |surface| procedural_surface_defs.get(&surface),
+    let recovered = inputs.reader().recover_curve_with_blends(
+        record,
+        |surface| carriers.surface_geo.get(&surface),
+        |surface| carriers.procedural_surface_defs.get(&surface),
         uses,
-        curve_geo,
-        &mut out.stats,
     )?;
-    match recovery {
-        Recovery::Unread => {
-            reach.insert(pos, R_UNDECODED_CARRIER);
-            return Ok(());
-        }
-        Recovery::Approximated(max_residual) => {
-            reach
-                .approximated_procedural_curves
-                .insert(index, max_residual);
-        }
-        Recovery::Exact => {}
-    }
-    computed_shapes.insert(index);
-    reach.mark_curve(pos);
+    apply_recovered_curve((index, record, pos), recovered, carriers, out, reach);
     Ok(())
 }
 
@@ -1251,7 +1315,7 @@ pub(super) fn walk_reachable_topology(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let records = records_by_index(inputs.by_index);
     on_sparse_reach(inputs.ctx, &records, reach, |view, bits| {
-        walk_reachable_topology_dense(inputs, out, &records, view, carriers, bits)
+        walk_reachable_topology_dense(inputs, out, &records, view, carriers, bits, 1)
     })
 }
 
