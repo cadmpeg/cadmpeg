@@ -137,7 +137,11 @@ fn an_appearance_reference_that_does_not_read_costs_its_own_entry_only() {
     let short = tlv(7, &[200, 0, 0, 0, b'x']);
     // One tail byte is missing.
     let long = appearance_reference("cut", 8);
-    let cut = tlv(7, &long[8..long.len() - 1]);
+    let payload = crate::tlv::next(&mut cadmpeg_core::decode::View::over_retained(&long))
+        .unwrap()
+        .unwrap()
+        .payload;
+    let cut = tlv(7, &payload.window()[..payload.window().len() - 1]);
     for bad in [short, cut] {
         let bytes = surface_member(
             &[

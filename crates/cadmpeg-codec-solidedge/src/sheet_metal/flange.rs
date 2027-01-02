@@ -22,13 +22,13 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
 
 use super::{
     allowance, code_of, governing_rule, governing_rule_id, millimetres, option_key,
     METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION, METHOD_NEUTRAL_FACTOR,
 };
-use crate::extents::{named_of_class, nonnegative_length, positive_length, slot, FeatureSlots};
+use crate::extents::{named_of_class, nonnegative_mm, positive_length, slot, FeatureSlots};
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
@@ -305,12 +305,12 @@ fn relief(
         if governed && matches!(slots.bound(after, bound), Ok(false)) {
             overrides.push(name);
         }
-        match nonnegative_length(metres, what) {
+        match nonnegative_mm(metres, what) {
             Err(reason) => {
                 unread(losses, object, &reason);
                 None
             }
-            Ok(Dimension::Literal(length)) if length.get() == 0.0 => {
+            Ok(length) if length.get() == 0.0 => {
                 zeros.push(name);
                 reported(
                     losses,
@@ -321,7 +321,7 @@ fn relief(
                 );
                 None
             }
-            Ok(_) => positive_length(metres, what).ok(),
+            Ok(length) => PositiveLength::new(length.get()).map(Dimension::Literal),
         }
     };
     let width = length(flange_slots::RELIEF_WIDTH, "relief width", "relief_width");
