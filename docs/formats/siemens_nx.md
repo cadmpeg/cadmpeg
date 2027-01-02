@@ -711,7 +711,8 @@ rule is an assumption: the decoder charges
 comes from this order. The `O` children of the part are the slot-zero
 child names of the `/Root/UG_PART/ExternalReferences` entries whose
 slot-one code is `O`, in first serialized order, without the name at string
-ordinal zero (§9.1). When the number of distinct part references equals the
+ordinal zero (§9.1). When the part has entries with the code `R`, the decoder takes
+only the `O` children that also have such an entry. When the number of distinct part references equals the
 number of `O` children, the part reference with rank `k` in ascending order
 selects the `O` child at position `k`.
 
