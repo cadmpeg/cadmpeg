@@ -601,17 +601,19 @@ fn open_v6_cfb<'a>(
                     Some(owned)
                 }
                 Err(error) => {
-                    let part = Part::at(
-                        "topsolid",
-                        "cfb-stream",
-                        0,
-                        &[],
-                        [cadmpeg_core::decode::ArenaClass::Model],
-                    )
-                    .named(&path)
-                    .digest_only();
                     let note = format!("TopSolid 6 CFB stream `{path}` could not be read: {error}");
-                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                    if !ledger.has_outcome(stream.id()) {
+                        let part = Part::at(
+                            "topsolid",
+                            "cfb-stream",
+                            0,
+                            &[],
+                            [cadmpeg_core::decode::ArenaClass::Model],
+                        )
+                        .named(&path)
+                        .digest_only();
+                        given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                    }
                     losses.push(TopSolidLossCode::MetadataUnreadable.note(note));
                     None
                 }
