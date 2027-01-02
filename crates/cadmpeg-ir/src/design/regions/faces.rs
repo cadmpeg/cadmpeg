@@ -24,7 +24,7 @@ use crate::numeric::planar::segment::point_chord_distance;
 use crate::numeric::planar::{merged_bounds, point_in_box};
 
 // resource-cap: MAX_SKETCH_PIECES = 4
-const MAX_SKETCH_PIECES: usize = 4096;
+const MAX_SKETCH_PIECES: usize = 16384;
 
 const NO_PROFILE: &str = "the profile is not a selection of the curves or regions of one sketch";
 pub(super) const LOOPS_MEET: &str =

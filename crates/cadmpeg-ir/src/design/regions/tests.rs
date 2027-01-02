@@ -930,6 +930,26 @@ fn a_sketch_past_the_curve_cap_is_refused() {
     assert!(Arrangement::new(&lines(MAX_SKETCH_CURVES + 1), &sketch()).is_err());
 }
 
+/// A grid of `n` lines each way, whose ends stand out, has `2 n (n + 1)` pieces and `(n - 1)^2`
+/// faces. 90 lines each way make 16380 pieces, and 91 make 16744.
+#[test]
+fn a_sketch_past_the_piece_cap_has_no_faces() {
+    let grid = |count: u32| {
+        let reach = f64::from(count);
+        let lines = (0..count).flat_map(|at| {
+            let at = f64::from(at);
+            [
+                line(&format!("h{at}"), (-1.0, at), (reach, at)),
+                line(&format!("v{at}"), (at, -1.0), (at, reach)),
+            ]
+        });
+        arrange(&lines.collect::<Vec<_>>())
+    };
+    let within = grid(90);
+    assert_eq!(within.faces().map(|faces| faces.faces().len()), Ok(89 * 89));
+    assert!(grid(91).faces().is_err());
+}
+
 #[test]
 fn circular_boundary_can_have_more_than_two_uses_and_cross_the_list_start() {
     let arrangement = arrange(&[circle("circle", (0.0, 0.0), 1.0)]);
