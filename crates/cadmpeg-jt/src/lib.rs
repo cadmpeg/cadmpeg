@@ -7,6 +7,8 @@
 //! these parsers while keeping their own container framing, native record
 //! identities, and loss vocabularies.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 macro_rules! propagate_resource {
     ($result:expr) => {
         match $result {

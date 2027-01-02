@@ -60,11 +60,7 @@ pub(super) fn reference_group_parse(
 ) -> ConstructionOperandGroupParse {
     use crate::design::decode::placement_construction;
 
-    let registered = |expected: &str| {
-        stream_types
-            .get(u64::from(record_index))
-            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(expected))
-    };
+    let registered = |expected: &str| stream_types.is(record_index, expected);
     if registered(POINT_DATA_TYPE_GUID) {
         return ConstructionOperandGroupParse::NotAGroup;
     }
@@ -196,11 +192,7 @@ pub(crate) fn decode_construction_operand_groups(
                 continue;
             }
             if scope.kind_name() == PLANE_CUT_KIND
-                && registered
-                    .get(u64::from(record_index))
-                    .is_none_or(|(type_guid, _)| {
-                        type_guid.eq_ignore_ascii_case(MESH_OPERATION_GROUP_TYPE_GUID)
-                    })
+                && !registered.is_other(record_index, MESH_OPERATION_GROUP_TYPE_GUID)
             {
                 continue;
             }

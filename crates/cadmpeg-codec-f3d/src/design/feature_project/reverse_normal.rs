@@ -2,6 +2,7 @@
 
 use super::native_stream;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::path_features::pipe::BODY_GUID;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -53,9 +54,9 @@ fn filter_records(
     members
         .into_iter()
         .filter(|member| {
-            let whole_body = types.get(u64::from(*member)).map(|(guid, version)| {
-                guid.eq_ignore_ascii_case(BODY_GUID) && version == WHOLE_BODY_VERSION
-            });
+            let whole_body = types
+                .contains_key(u64::from(*member))
+                .then(|| types.version_of(*member, BODY_GUID) == Some(WHOLE_BODY_VERSION));
             keep(whole_body)
         })
         .collect()
@@ -110,8 +111,16 @@ pub(crate) struct UnplacedLinkedScope {
 
 pub(crate) fn unplaced_linked_scopes<'a>(
     scopes: &'a [DesignParameterScope],
-    ordinals: &std::collections::HashMap<(&'a str, u32), u64>,
+    records: OrderRecords<'_>,
 ) -> Vec<UnplacedLinkedScope> {
+    let order = crate::design::features::ordinals(scopes, records);
+    let ordinals = &order.positions;
+    let unread = |stream: &str| {
+        order
+            .unread_streams
+            .iter()
+            .any(|(candidate, _)| *candidate == stream)
+    };
     let stream_of = |scope: &'a DesignParameterScope| {
         native_stream(&scope.id).unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM)
     };
@@ -122,6 +131,7 @@ pub(crate) fn unplaced_linked_scopes<'a>(
         .collect::<std::collections::HashSet<_>>();
     scopes
         .iter()
+        .filter(|scope| !unread(stream_of(scope)))
         .filter(|scope| !ordinals.contains_key(&(stream_of(scope), scope.record_index)))
         .filter_map(|scope| {
             let link = timeline_link(scope)?;
@@ -132,4 +142,40 @@ pub(crate) fn unplaced_linked_scopes<'a>(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::test_support::reverse_normal::{linked, timeline};
+
+    const LINK: &str = "11111111-2222-3333-4444-555555555555";
+
+    #[test]
+    fn a_stream_without_an_authored_order_keeps_the_unplaced_links_of_the_others() {
+        let mut unordered = linked(60, None);
+        unordered.id = "f3d:Other/BulkStream.dat:design-parameter-scope#60".into();
+        let mut duplicate = unordered.clone();
+        duplicate.id = "f3d:Other/BulkStream.dat:design-parameter-scope#61".into();
+        let scopes = vec![
+            linked(40, Some(LINK)),
+            linked(41, Some(LINK)),
+            linked(42, Some(LINK)),
+            unordered,
+            duplicate,
+        ];
+
+        let unplaced = super::unplaced_linked_scopes(
+            &scopes,
+            crate::design::test_support::order_of(&[timeline(&[40, 41])]),
+        );
+
+        assert_eq!(
+            unplaced,
+            [super::UnplacedLinkedScope {
+                scope_id: scopes[2].id.clone(),
+                link: LINK.to_owned(),
+                shared: true,
+            }]
+        );
+    }
 }

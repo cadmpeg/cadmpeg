@@ -4,6 +4,8 @@
 //! they hold, and mirror groups that list the parts they created.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,7 +104,7 @@ fn identifiers(
     if end > bytes.len() {
         return None;
     }
-    let mut found = Vec::with_capacity(count);
+    let mut found = Vec::new();
     let mut at = first;
     for _ in 0..count {
         found.push(View::u32_le_at(bytes, at).filter(|&id| known(id))?);

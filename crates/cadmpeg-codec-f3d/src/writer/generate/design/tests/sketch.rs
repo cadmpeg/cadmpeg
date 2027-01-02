@@ -313,6 +313,7 @@ fn scoped_sketches() -> (CadIr, Vec<(&'static str, FrameValue)>) {
                 b: w4,
                 along: None,
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(Length::new(13.0).expect("a length")),
             },
         );

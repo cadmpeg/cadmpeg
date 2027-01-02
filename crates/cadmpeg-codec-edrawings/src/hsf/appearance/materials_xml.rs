@@ -7,6 +7,8 @@
 //! holds the displayed diffuse colour when both are present.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
@@ -79,9 +81,8 @@ pub(super) fn parse(
         Ok(text) => text,
         Err(error) => return Ok((MaterialsXml::default(), Some(format!("non-UTF-8: {error}")))),
     };
-    let document = match ctx.parse_xml(text, "eDrawings materials.xml") {
+    let document = match ctx.run_part(|| ctx.parse_xml(text, "eDrawings materials.xml"))? {
         Ok(document) => document,
-        Err(error) if error.is_fatal() => return Err(error),
         Err(error) => return Ok((MaterialsXml::default(), Some(error.to_string()))),
     };
     let root = document.root_element();

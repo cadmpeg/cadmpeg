@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{read_link, read_list, read_string, FieldString, Link};
+use super::{read_link, read_list, read_string, read_text, FieldString, Link};
 
 #[test]
 fn a_link_names_an_object_or_a_row() {
@@ -8,8 +8,8 @@ fn a_link_names_an_object_or_a_row() {
         (&[0xff][..], Link::Null),
         (&[0x42], Link::Record(12)),
         (&[0x81, 0x02], Link::Record(0x102)),
-        (&[0xf0, 0x05], Link::Row),
-        (&[0xf1, 0x01, 0x05], Link::Row),
+        (&[0xf0, 0x05], Link::Row(5)),
+        (&[0xf1, 0x01, 0x05], Link::Row(0x105)),
     ] {
         let mut at = 0;
         assert_eq!(read_link(bytes, &mut at, 10), Some(link), "{bytes:02x?}");
@@ -56,4 +56,19 @@ fn a_string_is_empty_or_its_own_or_one_of_the_class() {
     ] {
         assert_eq!(read_string(bytes, &mut 0), None, "{bytes:02x?}");
     }
+}
+
+#[test]
+fn a_text_has_its_own_first_byte() {
+    for (bytes, text) in [
+        (&[0x00][..], FieldString::Empty),
+        (&[0x04, 0x04, b'T', b'o', 0], FieldString::Own(b"To")),
+        (&[0x04, 0x02, 0], FieldString::Own(b"")),
+    ] {
+        let mut at = 0;
+        assert_eq!(read_text(bytes, &mut at), Some(text), "{bytes:02x?}");
+        assert_eq!(at, bytes.len());
+    }
+    assert_eq!(read_text(&[0x03, 0x04, b'T', b'o', 0], &mut 0), None);
+    assert_eq!(read_text(&[0x06, 0x02], &mut 0), None);
 }

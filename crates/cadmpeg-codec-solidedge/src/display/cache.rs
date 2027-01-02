@@ -2,6 +2,8 @@
 //! Strict sequential parser for Solid Edge `Display/Cache<n>` `Info` and
 //! `L<k>-T1` display-mesh streams (`docs/formats/solidedge.md` §16.3).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_ir::tessellation::{strip_indices, StripSwap};
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,8 +66,8 @@ pub(crate) struct ParsedLevel {
 
 pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() < MIN_INFO_LEN
-        || bytes[info_hdr::MAGIC..INFO_MAGIC_END] != info_hdr::MAGIC_VALUE
-        || !matches!(bytes[info_hdr::FLAG], 1 | 2)
+        || bytes.get(info_hdr::MAGIC..INFO_MAGIC_END) != Some(&info_hdr::MAGIC_VALUE)
+        || !matches!(bytes.get(info_hdr::FLAG), Some(1 | 2))
     {
         return Err("invalid cache Info header".to_owned());
     }
@@ -80,7 +82,7 @@ pub(crate) fn parse_info(bytes: &[u8]) -> Result<(), String> {
     let last = expected
         .checked_sub(1)
         .ok_or_else(|| "cache Info length overflow".to_owned())?;
-    if bytes.len() != expected || bytes[last] != RECORD_END {
+    if bytes.len() != expected || bytes.get(last) != Some(&RECORD_END) {
         return Err(format!(
             "cache Info length {} does not match declared {expected}",
             bytes.len()
@@ -102,8 +104,8 @@ pub(crate) fn t1_level_number(name: &str) -> Option<u32> {
 
 pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {
     if bytes.len() < MIN_LEVEL_LEN
-        || bytes[level_hdr::MAGIC..LEVEL_MAGIC_END] != level_hdr::MAGIC_VALUE
-        || !matches!(bytes[level_hdr::FLAG], 1 | 2)
+        || bytes.get(level_hdr::MAGIC..LEVEL_MAGIC_END) != Some(&level_hdr::MAGIC_VALUE)
+        || !matches!(bytes.get(level_hdr::FLAG), Some(1 | 2))
     {
         return Err("invalid cache level header".to_owned());
     }
@@ -124,7 +126,7 @@ pub(crate) fn parse_level(bytes: &[u8]) -> Result<ParsedLevel, String> {
         computed_normals: 0,
         unread: None,
     };
-    while pos < bytes.len() && bytes[pos] != RECORD_END {
+    while bytes.get(pos).is_some_and(|&byte| byte != RECORD_END) {
         match parse_face(bytes, pos, &mut out, &mut next_tri) {
             Ok(next) => pos = next,
             Err(error) => {
@@ -179,8 +181,8 @@ fn parse_face(
     let hdr_head = bytes
         .get(start..hdr_end)
         .ok_or_else(|| format!("truncated face header at {start}"))?;
-    if hdr_head[face_hdr::MAGIC..FACE_MAGIC_END] != face_hdr::MAGIC_VALUE
-        || !matches!(hdr_head[face_hdr::FLAG], 1 | 2)
+    if hdr_head.get(face_hdr::MAGIC..FACE_MAGIC_END) != Some(&face_hdr::MAGIC_VALUE)
+        || !matches!(hdr_head.get(face_hdr::FLAG), Some(1 | 2))
     {
         return Err(format!("invalid face header magic at {start}"));
     }
@@ -231,12 +233,14 @@ fn parse_face(
     let m_head = bytes
         .get(mesh_start..m_end)
         .ok_or_else(|| format!("truncated mesh header at {mesh_start}"))?;
-    if m_head[mesh_hdr::MAGIC..MESH_MAGIC_END] != mesh_hdr::MAGIC_VALUE
-        || !matches!(m_head[mesh_hdr::FLAG], 1 | 2)
+    if m_head.get(mesh_hdr::MAGIC..MESH_MAGIC_END) != Some(&mesh_hdr::MAGIC_VALUE)
+        || !matches!(m_head.get(mesh_hdr::FLAG), Some(1 | 2))
     {
         return Err(format!("invalid mesh header magic at {mesh_start}"));
     }
-    let mver = m_head[mesh_hdr::VERSION];
+    let Some(&mver) = m_head.get(mesh_hdr::VERSION) else {
+        return Err(format!("truncated mesh header at {mesh_start}"));
+    };
     let declared_size =
         usize::try_from(read_u32(bytes, field_at(mesh_start, mesh_hdr::MESH_SIZE)?)?)
             .map_err(|_| format!("mesh size overflow at {mesh_start}"))?;
@@ -245,8 +249,10 @@ fn parse_face(
         field_at(mesh_start, mesh_hdr::VERTEX_COUNT)?,
     )?)
     .map_err(|_| format!("mesh vertex count overflow at {mesh_start}"))?;
-    let format = m_head[mesh_hdr::FLAGS];
-    let f1 = m_head[MESH_F1_OFFSET];
+    let (Some(&format), Some(&f1)) = (m_head.get(mesh_hdr::FLAGS), m_head.get(MESH_F1_OFFSET))
+    else {
+        return Err(format!("truncated mesh header at {mesh_start}"));
+    };
     let has_per_vertex_colors = match format {
         VERTEX_FORMAT_UV => false,
         VERTEX_FORMAT_COLOR => true,
@@ -309,7 +315,7 @@ fn parse_face(
         return Err(format!("truncated mesh payload at {mesh_start}"));
     }
     let mesh_last = mesh_end.checked_sub(1).ok_or("mesh end overflow")?;
-    if bytes[mesh_last] != RECORD_END {
+    if bytes.get(mesh_last) != Some(&RECORD_END) {
         return Err(format!("missing mesh closing byte at {mesh_last}"));
     }
     if bytes.get(mesh_end) != Some(&RECORD_END) {
@@ -440,8 +446,10 @@ fn flush_strip(
 /// its strip, a triangle at the vertex first. Returns the count of these
 /// vertices, or `None` when no triangle has a normal.
 fn compute_missing_normals(vertices: &mut [ShadedVertex<Point3, Vector3>]) -> Option<usize> {
-    let missing: Vec<usize> = (0..vertices.len())
-        .filter(|&index| vertices[index].normal.unit().is_none())
+    let missing: Vec<usize> = vertices
+        .iter()
+        .enumerate()
+        .filter_map(|(index, vertex)| vertex.normal.unit().is_none().then_some(index))
         .collect();
     if missing.is_empty() {
         return Some(0);
@@ -464,7 +472,9 @@ fn compute_missing_normals(vertices: &mut [ShadedVertex<Point3, Vector3>]) -> Op
         if own.is_none() && first_of_strip.is_none() {
             first_of_strip = Some((0..vertices.len()).find_map(normal)?);
         }
-        vertices[index].normal = own.or(first_of_strip)?;
+        if let Some(vertex) = vertices.get_mut(index) {
+            vertex.normal = own.or(first_of_strip)?;
+        }
     }
     Some(missing.len())
 }

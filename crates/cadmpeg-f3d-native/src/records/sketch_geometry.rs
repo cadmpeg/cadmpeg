@@ -17,6 +17,25 @@ use cadmpeg_ir::topology::Color;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// The twelve stored doubles of a sketch line or arc are four vectors. A line
+/// stores start, extent, direction and normal. An arc stores center, normal and
+/// reference direction, then radius, start angle and end angle.
+pub fn sketch_vector_scalars([a, b, c, d]: [[f64; 3]; 4]) -> [f64; 12] {
+    [
+        a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2],
+    ]
+}
+
+/// The first `N` of those vectors.
+pub fn sketch_scalar_vectors<const N: usize>(scalars: &[f64]) -> Option<[[f64; 3]; N]> {
+    let mut vectors = [[0.0; 3]; N];
+    let mut stored = scalars.chunks_exact(3);
+    for vector in &mut vectors {
+        vector.copy_from_slice(stored.next()?);
+    }
+    Some(vectors)
+}
+
 cadmpeg_core::named_optional_field!(deserialize_anchor, Point2, "anchor");
 cadmpeg_core::named_optional_field!(deserialize_planar_z_noise, [f64; 3], "planar_z_noise");
 cadmpeg_core::named_optional_field!(deserialize_tail_marker, u8, "tail_marker");
@@ -1496,6 +1515,10 @@ pub struct SketchDerivation {
     /// The sketch point and curve records that the record made, in stored
     /// order. `None` is an entry that names no record.
     pub results: Vec<Option<u32>>,
+    /// Decode-only diagnostic: a recipe search for the source reached its work
+    /// limit.
+    #[serde(skip)]
+    pub recipe_search_exhausted: bool,
     /// The B-rep entity uniquely proved in the sketch's entering history state
     /// when the source selection group holds a recipe or whole-body member
     /// that resolves cleanly.
@@ -2558,6 +2581,7 @@ mod tests {
                 entity_record_index: 12,
             }),
             sibling_candidates: vec![source(false), source(true)],
+            recipe_search_exhausted: false,
             sibling_occurrence_records: Vec::new(),
             assumed_source: Some(super::SketchDerivationAssumedSource {
                 source: source(false),

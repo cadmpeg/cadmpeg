@@ -282,3 +282,60 @@ fn failed_member_placed_by_two_parents_is_given_up_once() {
         .count();
     assert_eq!(unreadable, 1);
 }
+
+#[test]
+fn classify_members_isolates_part_refusal_and_keeps_session_fatal() {
+    use std::io::Write;
+    use zip::CompressionMethod;
+
+    let good = f3d_without_brep("component-design", "good.f3d", &[]);
+    let mut bad_writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let deflated = cadmpeg_container::member_options(CompressionMethod::Deflated);
+    bad_writer.start_file("Manifest.dat", deflated).unwrap();
+    bad_writer.write_all(&[b'x'; 4096]).unwrap();
+    let bad = bad_writer.finish().unwrap().into_inner();
+    let archive = f3z_archive("good.f3d", &[("good.f3d", &good), ("bad.f3d", &bad)]);
+
+    let arena = DecodeArena::new();
+    let (scan_ctx, root) =
+        DecodeContext::from_root_bytes(&archive, &arena, &DecodePolicy::default()).unwrap();
+    let scan = crate::container::scan(&scan_ctx, root).unwrap();
+
+    let mut part_policy = DecodePolicy::service();
+    part_policy.limits.max_decompressed_bytes_per_expand = 64;
+    let (part_ctx, _) = DecodeContext::from_root_bytes(&archive, &arena, &part_policy).unwrap();
+    let session = crate::f3z::archive::classify_members(
+        &part_ctx,
+        &scan,
+        &std::collections::BTreeMap::new(),
+        false,
+    )
+    .expect("per-expand refusal on one member must not abort archive classification");
+    assert!(part_ctx.resource_refusal().is_none());
+    assert!(matches!(
+        session.members.get("good.f3d"),
+        Some(crate::f3z::archive::ClassifiedMember::Scanned { .. })
+    ));
+    assert!(matches!(
+        session.members.get("bad.f3d"),
+        Some(crate::f3z::archive::ClassifiedMember::Unreadable(_))
+    ));
+
+    let mut session_policy = DecodePolicy::service();
+    session_policy.limits.max_decompressed_bytes_total = 32;
+    let (session_ctx, _) =
+        DecodeContext::from_root_bytes(&archive, &arena, &session_policy).unwrap();
+    let error = crate::f3z::archive::classify_members(
+        &session_ctx,
+        &scan,
+        &std::collections::BTreeMap::new(),
+        false,
+    )
+    .err()
+    .expect("total decompression ceiling must remain session-fatal");
+    assert!(matches!(
+        error,
+        cadmpeg_core::CodecError::ResourceLimit(limit)
+            if limit.scope == cadmpeg_core::decode::LimitScope::Session
+    ));
+}

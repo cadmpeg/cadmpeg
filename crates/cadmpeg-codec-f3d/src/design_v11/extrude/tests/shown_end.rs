@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Extrudes whose lost target the end face that they make shows.
+
+use cadmpeg_ir::design::construction::InputReference;
+
+use super::*;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeShownEnd;
+use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeOpposedNormal;
+use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+
+const SHOWN: F3dLossCode = F3dLossCode::FeatureExtrudeEndFromStoredFaceAssumed;
+const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
+const WORD: F3dLossCode = F3dLossCode::FeatureExtrudeTargetWordAssumed;
+const EXTEND: F3dLossCode = F3dLossCode::FeatureExtrudeFaceExtendAssumed;
+
+/// An Extrude to the target 131, which has no face. The end face of its step
+/// lies at the height 12 or -12 mm, in the direction that `back` gives.
+fn shown(back: bool) -> Document {
+    let form = Form {
+        reversed: back,
+        ..to(DesignExtrudeExtent::OneSidedToFace)
+    };
+    let mut document = over_face(form, UP, false).groups([end(1, 130, 131)]);
+    let height = if back { -12.0 } else { 12.0 };
+    let scope = &mut document.records.design_parameter_scopes[0];
+    scope.extrude_mut().unwrap().extrude_shown_end = Some(DesignExtrudeShownEnd {
+        group_record_index: 130,
+        record_index: 131,
+        height: FiniteReal::new(height).unwrap(),
+    });
+    document
+}
+
+#[test]
+fn a_lost_target_is_the_plane_of_the_end_face() {
+    for back in [false, true] {
+        let stated = shown(back).stated();
+        let Limit::ToPlane(plane) = limits(&stated).1 else {
+            panic!("a plane: {:?}", limits(&stated).1)
+        };
+        let resolved = plane.resolved.as_ref().unwrap();
+        let height = if back { -12.0 } else { 12.0 };
+        assert_eq!(resolved.origin.get(), Point3::new(0.0, 0.0, height));
+        assert_eq!(Vector3::from(resolved.normal), UP);
+        let [ConstructionInput {
+            role: Some(role),
+            reference: Some(InputReference::Picks(selection)),
+            value: None,
+            ..
+        }] = plane.inputs.as_slice()
+        else {
+            panic!("one picked face: {plane:?}")
+        };
+        assert_eq!(role.relation, Relation::Coincident);
+        assert_eq!(names(selection), [131]);
+        assert_eq!(reversed(&stated), Some(back));
+        assert!(stated.noted(SHOWN));
+        for code in [DIRECTION, WORD, EXTEND] {
+            assert!(!stated.noted(code), "{code:?}");
+        }
+    }
+}
+
+#[test]
+fn an_end_face_that_does_not_show_the_target_leaves_it_a_pick() {
+    type Change = fn(&mut Document);
+    let changes: [(&str, Change); 3] = [
+        ("another group", |document| {
+            let scope = &mut document.records.design_parameter_scopes[0];
+            let end = &mut scope.extrude_mut().unwrap().extrude_shown_end;
+            end.as_mut().unwrap().group_record_index = 140;
+        }),
+        ("a profile normal against the Sketch", |document| {
+            let scope = &mut document.records.design_parameter_scopes[0];
+            scope.extrude_mut().unwrap().extrude_opposed_normal =
+                Some(DesignExtrudeOpposedNormal {
+                    normal: Vector3::new(0.0, 0.0, -1.0),
+                    normal_offset: 18,
+                    caps: None,
+                });
+        }),
+        ("a Sketch of another component", |document| {
+            use crate::design_v11::body::tests::scope_at;
+            use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+            let records = &mut document.records;
+            let mut sketch = scope_at(DesignFeatureKind::Sketch, 60);
+            sketch.product_owner = Some(DesignScopeOwner::Document);
+            records.design_parameter_scopes.push(sketch);
+            records.design_sketch_placements[0].scope_record_index = Some(60);
+        }),
+    ];
+    for (name, change) in changes {
+        let mut document = shown(false);
+        change(&mut document);
+        let stated = document.stated();
+        assert_eq!(names(target(limits(&stated).1).0), [131], "{name}");
+        assert!(!stated.noted(SHOWN), "{name}");
+        assert!(stated.noted(DIRECTION), "{name}");
+    }
+
+    let stated = length(shown(false), "Side1Offset", 2.0).stated();
+    assert_eq!(names(target(limits(&stated).1).0), [131]);
+    assert!(!stated.noted(SHOWN) && stated.noted(DIRECTION));
+}

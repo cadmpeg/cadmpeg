@@ -3,6 +3,7 @@
 //! frame) entities using the standard `AutoCAD` `{\Fgdt;...}` + `%%v` syntax.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -551,11 +552,11 @@ pub(crate) fn lower_tolerance(
     )
     .map(Placement::plane);
 
-    let mut semantic_ids: Vec<PmiId> = Vec::with_capacity(parsed.rows.len());
+    let mut semantic_ids: Vec<PmiId> = Vec::new();
     let mut first_row: Option<(PmiId, GeometricToleranceKind)> = None;
 
     for row in &parsed.rows {
-        let mut datum_refs = Vec::with_capacity(row.datums.len());
+        let mut datum_refs = Vec::new();
         for d in &row.datums {
             let key = (input.def_id.as_str().to_owned(), d.identifier.clone());
             let datum_id = if let Some(existing) = sink.datum_ids.get(&key) {

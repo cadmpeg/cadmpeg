@@ -3,6 +3,8 @@
 //!
 //! Each record decodes as one neutral-binary transmit through the shared XT
 //! driver of `cadmpeg_parasolid`.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;

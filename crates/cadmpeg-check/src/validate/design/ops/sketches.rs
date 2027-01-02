@@ -16,7 +16,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, AngleSector, Contact, DefiningRole, DerivationMode, DistanceAxis,
+    AngleOperands, AngleSector, CircleSide, Contact, DefiningRole, DerivationMode, DistanceAxis,
     EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch, SketchConstraint,
     SketchEntity, SketchLoop, SketchPatternDirection, SketchPatternLayout, SketchPlane,
     SketchRelation, Spatial, SpatialCurve, TextAlign, TextLayout, TextVerticalBox,
@@ -1208,9 +1208,22 @@ fn check_relation<S: Space>(
             }
         }
         SketchRelation::Fixed { of } => ops.operand(of, findings),
-        SketchRelation::Distance { a, b, along, .. } => {
+        SketchRelation::Distance {
+            a, b, along, sides, ..
+        } => {
             ops.operand(a, findings);
             ops.operand(b, findings);
+            let sided = [a, b].into_iter().zip(sides.iter().flatten());
+            let mut sided = sided.filter(|(_, side)| **side != CircleSide::Center);
+            if sided.any(|(operand, _)| ops.shape(operand).is_some_and(|shape| !shape.circular())) {
+                ops.refuse(
+                    findings,
+                    cadmpeg_ir::rule!(
+                        "design.distance-side-names-no-circle",
+                        "a Distance is measured at the near or far side of an operand that is no circle or arc"
+                    ),
+                );
+            }
             match along {
                 Some(DistanceAxis::Horizontal | DistanceAxis::Vertical) => {
                     ops.planar_only(findings, "DistanceAxis::Horizontal or Vertical");

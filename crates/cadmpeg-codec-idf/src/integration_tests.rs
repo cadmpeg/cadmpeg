@@ -497,3 +497,35 @@ fn decodes_idf4_and_handles_container_only_unknown_version_and_malformed_inputs(
         DecodeFailure::Codec(CodecError::WrongFormat(_))
     ));
 }
+
+#[test]
+fn survives_truncation_damaged_header_and_propagates_session_limit() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let sample = b".HEADER\nBOARD_FILE 3.0 \"Test\" 2026/01/01 1\nBOARD\n.END_HEADER\n.BOARD_OUTLINE\n1.6\n0 0 0 0\n0 10 0 0\n0 10 10 0\n0 0 10 0\n0 0 0 0\n.END_BOARD_OUTLINE\n";
+    let decoded = IdfCodec
+        .decode(&mut Cursor::new(&sample[..]), &DecodeOptions::default())
+        .expect("damaged header record 3 must survive");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| IdfLossCode::ContainerNoncanonical.matches(l)));
+
+    let len = sample.len();
+    for cut in [0, 1, 16, len / 2, len - 1] {
+        drop(IdfCodec.inspect(&mut Cursor::new(&sample[..cut]), &InspectOptions::default()));
+        drop(IdfCodec.decode(&mut Cursor::new(&sample[..cut]), &DecodeOptions::default()));
+    }
+
+    let mut session_opts = DecodeOptions::default();
+    session_opts.policy.limits.max_entities = 0;
+    let err = IdfCodec
+        .decode(&mut Cursor::new(&sample[..]), &session_opts)
+        .expect_err("max_entities=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

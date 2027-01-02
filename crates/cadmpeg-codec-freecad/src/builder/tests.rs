@@ -277,6 +277,44 @@ fn source_less_gui_external_links_do_not_register_archive_requests() {
 }
 
 #[test]
+fn build_refuses_text_that_xml_has_no_form_for() {
+    let builder = super::FcstdDocumentBuilder::new("label\u{1}");
+    assert!(matches!(
+        builder.build(),
+        Err(cadmpeg_core::CodecError::Malformed(_))
+    ));
+}
+
+#[test]
+fn source_less_gui_file_property_requests_its_named_payload() {
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Model"><Properties Count="1"><Property name="Side" type="App::PropertyFile"><String value="" name="side.txt"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+    let mut builder = super::FcstdDocumentBuilder::new("named GUI payload");
+    builder
+        .add_object("Model", "Part::Feature")
+        .expect("object");
+    for (name, bytes) in [
+        ("Opaque.bin", b"opaque".as_slice()),
+        ("GuiDocument.xml", gui.as_slice()),
+        ("side.txt", b"side".as_slice()),
+    ] {
+        builder
+            .add_side_entry(name, bytes.to_vec())
+            .expect("side entry");
+    }
+    let document = builder.document_xml().expect("valid document xml");
+    let entries = builder
+        .restoration_entries(&document)
+        .expect("request schedule");
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.0.as_str())
+            .collect::<Vec<_>>(),
+        ["GuiDocument.xml", "side.txt", "Opaque.bin"]
+    );
+}
+
+#[test]
 fn the_archive_is_the_one_a_zip_writer_gives_member_by_member() {
     let mut noise = 1_u32;
     let large = (0..300_000_u32)

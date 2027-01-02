@@ -178,6 +178,25 @@ impl FcstdDocumentBuilder {
         Ok(self)
     }
 
+    /// Add a property whose value is one element with one attribute. The
+    /// property type names the element.
+    pub(crate) fn add_scalar_property(
+        &mut self,
+        object: &str,
+        name: impl Into<String>,
+        type_name: &str,
+        attribute: &str,
+        value: impl Into<String>,
+    ) -> Result<&mut Self, CodecError> {
+        let tag = crate::property_type::property_type(type_name)
+            .and_then(|known| known.root)
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("{type_name} has no value element"))
+            })?;
+        let values = vec![FcstdPropertyValue::attribute(tag, attribute, value)];
+        self.add_property(object, name, type_name, values)
+    }
+
     /// Add a named payload; typed references determine its restoration order.
     pub fn add_side_entry(
         &mut self,
@@ -205,6 +224,11 @@ impl FcstdDocumentBuilder {
 
     /// Materialize the source-less graph as fully decoded CADIR.
     pub fn build(self) -> Result<CadIr, CodecError> {
+        if let Some((owner, property)) = self.shortened_texts().next() {
+            return Err(CodecError::malformed(format_args!(
+                "source-less FCStd {owner} {property} holds a character that XML has no form for"
+            )));
+        }
         let bytes = self.archive_bytes()?;
         FcstdCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -288,16 +312,19 @@ impl FcstdDocumentBuilder {
         if let Some(gui_xml) = &gui_xml {
             requests.push("GuiDocument.xml");
             for node in gui_xml.descendants().filter(roxmltree::Node::is_element) {
-                if node
+                // The property's own `name` attribute names the property.
+                let type_name = node
                     .ancestors()
+                    .skip(1)
                     .find(|ancestor| ancestor.has_tag_name("Property"))
-                    .and_then(|property| property.attribute("type"))
-                    .is_some_and(crate::property_type::is_xlink_type)
-                {
+                    .and_then(|property| property.attribute("type"));
+                // The reader takes no side entry from a property element itself.
+                if node.has_tag_name("Property") && node.has_attribute("type") {
                     continue;
                 }
                 for attribute in node.attributes() {
-                    if matches!(attribute.name(), "file" | "File") && !attribute.value().is_empty()
+                    if crate::persistence::matches_side_entry(type_name, attribute.name())
+                        && !attribute.value().is_empty()
                     {
                         requests.push(attribute.value());
                     }

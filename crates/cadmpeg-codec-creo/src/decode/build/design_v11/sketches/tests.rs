@@ -135,6 +135,7 @@ fn dimensions_bind_parameters_of_their_quantity() {
             b: Operand::Entity(minted(3)),
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value: Dimension::Parameter(parameter("length")),
         }
     );

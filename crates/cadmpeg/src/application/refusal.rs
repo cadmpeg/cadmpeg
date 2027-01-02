@@ -216,6 +216,29 @@ impl ApplicationError {
     }
 
     #[must_use]
+    pub(crate) fn from_detection_codec_failure(
+        path: &Path,
+        error: cadmpeg_core::CodecError,
+    ) -> Self {
+        match error {
+            cadmpeg_core::CodecError::ResourceLimit(limit) => {
+                Self::resource_limit(limit, RefusalStage::Decode)
+            }
+            cadmpeg_core::CodecError::Io(error) => Self::Operational(
+                anyhow::Error::new(cadmpeg_core::CodecError::Io(error))
+                    .context(format!("detecting {}", path.display())),
+            ),
+            cadmpeg_core::CodecError::UnsupportedDialect { dialects, message } => {
+                ConversionRefusal::unsupported_dialect(dialects, message).into()
+            }
+            error => ConversionRefusal::DecodeFailed {
+                message: format!("decode failed: detecting {}: {error}", path.display()),
+            }
+            .into(),
+        }
+    }
+
+    #[must_use]
     pub(crate) fn from_codec_failure(
         path: &Path,
         format_id: cadmpeg_ir::ids::FormatId,
@@ -246,6 +269,10 @@ impl ApplicationError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RefusalCode {
+    AmbiguousInput,
+    UnregisteredInputFormat,
+    UnrecognizedInput,
+    UnsupportedInputFormat,
     ResourceLimit,
     DecodeFailed,
     UnsupportedDialect,
@@ -267,6 +294,10 @@ pub(crate) enum RefusalCode {
 impl RefusalCode {
     const fn disposition(self) -> RefusalDisposition {
         let (stage, exit_code) = match self {
+            Self::AmbiguousInput
+            | Self::UnregisteredInputFormat
+            | Self::UnrecognizedInput
+            | Self::UnsupportedInputFormat => (RefusalStage::Detect, 2),
             Self::ResourceLimit | Self::DecodeFailed => (RefusalStage::Decode, 2),
             Self::UnsupportedDialect | Self::StrictDecodeRejected => (RefusalStage::Decode, 1),
             Self::CheckFailed => (RefusalStage::Check, 1),
@@ -287,6 +318,10 @@ impl RefusalCode {
 impl fmt::Display for RefusalCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::AmbiguousInput => "ambiguous_input",
+            Self::UnregisteredInputFormat => "unregistered_input_format",
+            Self::UnrecognizedInput => "unrecognized_input",
+            Self::UnsupportedInputFormat => "unsupported_input_format",
             Self::ResourceLimit => "resource_limit",
             Self::DecodeFailed => "decode_failed",
             Self::UnsupportedDialect => "unsupported_dialect",
@@ -315,6 +350,7 @@ impl Serialize for RefusalCode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RefusalStage {
+    Detect,
     Plan,
     Decode,
     Check,
@@ -326,6 +362,7 @@ pub(crate) enum RefusalStage {
 impl fmt::Display for RefusalStage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Detect => "detect",
             Self::Plan => "plan",
             Self::Decode => "decode",
             Self::Check => "check",
@@ -344,6 +381,22 @@ impl Serialize for RefusalStage {
 
 #[derive(Debug)]
 pub(crate) enum ConversionRefusal {
+    AmbiguousInput {
+        confidence: cadmpeg_ir::codec::Confidence,
+        candidates: Vec<cadmpeg_ir::ids::FormatId>,
+        message: String,
+    },
+    UnregisteredInputFormat {
+        format: cadmpeg_ir::ids::FormatId,
+        message: String,
+    },
+    UnrecognizedInput {
+        message: String,
+    },
+    UnsupportedInputFormat {
+        format: cadmpeg_ir::ids::FormatId,
+        message: String,
+    },
     ResourceLimit {
         limit: ResourceLimit,
         stage: RefusalStage,
@@ -436,6 +489,10 @@ pub(crate) struct RefusalEvidence<'a> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum RefusalDetail<'a> {
+    /// The confidence and candidate format ids of an ambiguous detection.
+    Detection(DetectionReport),
+    /// The format id named by an unregistered or unsupported input refusal.
+    Format(&'static str),
     /// The resource request and the budget that refused it.
     Resource(ResourceReport),
     /// Every format layer identified before the codec refused.
@@ -444,6 +501,13 @@ enum RefusalDetail<'a> {
     Target(&'a TargetRefusal),
     /// The depth measurement needs and the depth the document records.
     Depth(DepthReport),
+}
+
+/// Detection tie evidence carried by an ambiguous-input refusal.
+#[derive(Debug, Serialize)]
+struct DetectionReport {
+    confidence: cadmpeg_ir::codec::Confidence,
+    candidates: Vec<&'static str>,
 }
 
 /// Depth evidence carried by an insufficient-depth refusal.
@@ -512,6 +576,41 @@ impl ConversionRefusal {
     #[must_use]
     pub(crate) fn evidence(&self) -> RefusalEvidence<'_> {
         match self {
+            Self::AmbiguousInput {
+                confidence,
+                candidates,
+                message,
+            } => RefusalEvidence {
+                code: RefusalCode::AmbiguousInput,
+                message: Cow::Borrowed(message),
+                detail: Some(RefusalDetail::Detection(DetectionReport {
+                    confidence: *confidence,
+                    candidates: candidates
+                        .iter()
+                        .copied()
+                        .map(cadmpeg_ir::ids::FormatId::as_str)
+                        .collect(),
+                })),
+                reports: RefusalReports::default(),
+            },
+            Self::UnregisteredInputFormat { format, message } => RefusalEvidence {
+                code: RefusalCode::UnregisteredInputFormat,
+                message: Cow::Borrowed(message),
+                detail: Some(RefusalDetail::Format(format.as_str())),
+                reports: RefusalReports::default(),
+            },
+            Self::UnrecognizedInput { message } => RefusalEvidence {
+                code: RefusalCode::UnrecognizedInput,
+                message: Cow::Borrowed(message),
+                detail: None,
+                reports: RefusalReports::default(),
+            },
+            Self::UnsupportedInputFormat { format, message } => RefusalEvidence {
+                code: RefusalCode::UnsupportedInputFormat,
+                message: Cow::Borrowed(message),
+                detail: Some(RefusalDetail::Format(format.as_str())),
+                reports: RefusalReports::default(),
+            },
             Self::ResourceLimit { limit, .. } => RefusalEvidence {
                 code: RefusalCode::ResourceLimit,
                 message: Cow::Owned(format!(
@@ -824,6 +923,46 @@ mod tests {
         assert_eq!(classified.exit_code(), 2);
         assert_eq!(classified.to_string(), "decoding part.step as step");
         assert!(format!("{classified:#}").contains("short read"));
+    }
+
+    #[test]
+    fn detection_codec_classifier_maps_malformed_and_keeps_io_operational() {
+        let malformed = ApplicationError::from_detection_codec_failure(
+            &PathBuf::from("part.bin"),
+            cadmpeg_core::CodecError::malformed("bad header"),
+        );
+        assert_eq!(malformed.exit_code(), 2);
+        let report = report_value(malformed.refusal().expect("typed decode_failed refusal"));
+        assert_eq!(report["stage"], "decode");
+        assert_eq!(report["code"], "decode_failed");
+
+        let io_err = ApplicationError::from_detection_codec_failure(
+            &PathBuf::from("part.bin"),
+            cadmpeg_core::CodecError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "short read",
+            )),
+        );
+        assert!(io_err.refusal().is_none());
+        assert_eq!(io_err.exit_code(), 2);
+        assert_eq!(io_err.to_string(), "detecting part.bin");
+
+        let limit = cadmpeg_core::decode::ResourceLimit::new(
+            cadmpeg_core::decode::ResourceDimension::InputBytes,
+            cadmpeg_core::decode::ResourceFailure::BudgetExceeded,
+            4,
+            4,
+            1,
+            "complete input",
+        );
+        let resource = ApplicationError::from_detection_codec_failure(
+            &PathBuf::from("part.bin"),
+            cadmpeg_core::CodecError::ResourceLimit(limit),
+        );
+        assert_eq!(resource.exit_code(), 2);
+        let report = report_value(resource.refusal().expect("typed resource_limit refusal"));
+        assert_eq!(report["stage"], "decode");
+        assert_eq!(report["code"], "resource_limit");
     }
 
     #[test]

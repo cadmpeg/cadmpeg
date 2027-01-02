@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-4 construction from a fully resolved design history.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 pub(super) mod edits;
 mod features;
 mod parameters;
@@ -8,6 +10,7 @@ mod plan;
 mod records;
 mod sketch;
 
+use crate::property_type::{LinkForm, PART_SHAPE_TAG};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -204,10 +207,16 @@ fn stored_base(
             STORED_SHAPE,
             "Shape",
             "Part::PropertyPartShape",
-            vec![FcstdPropertyValue::attribute("Part", "file", &file)],
+            vec![FcstdPropertyValue::attribute(PART_SHAPE_TAG, "file", &file)],
         )?
         .add_side_entry(file, shape)?;
-    let link = || vec![FcstdPropertyValue::attribute("Link", "value", STORED_SHAPE)];
+    let link = || {
+        vec![FcstdPropertyValue::attribute(
+            LinkForm::Link.root(),
+            "value",
+            STORED_SHAPE,
+        )]
+    };
     builder
         .add_object(BASE_FEATURE, "PartDesign::FeatureBase")?
         .add_dependency(BASE_FEATURE, STORED_SHAPE)?
@@ -227,7 +236,7 @@ fn write(
     let stored = base.as_ref().map_or(0, |base| base.boundary.end());
     let plan = plan::lower(ctx, ir, stored, &mut losses).map_err(|refused| refused.error)?;
     let mut builder = FcstdDocumentBuilder::new("Model");
-    let mut objects = Vec::with_capacity(ir.design.features.len());
+    let mut objects = Vec::new();
     plan.parameters.emit(&mut builder)?;
     if let Some(sheet) = plan.sheet {
         if let Some(text) = &sheet.name {
@@ -302,12 +311,7 @@ fn write(
         let tip = members
             .last()
             .ok_or_else(|| unsupported("empty PartDesign body"))?;
-        builder.add_property(
-            &body,
-            "Tip",
-            "App::PropertyLink",
-            vec![FcstdPropertyValue::attribute("Link", "value", tip)],
-        )?;
+        builder.add_scalar_property(&body, "Tip", "App::PropertyLink", "value", tip)?;
         label(&mut builder, &body, &body)?;
     }
     let mut coverage = omitted_coverage();

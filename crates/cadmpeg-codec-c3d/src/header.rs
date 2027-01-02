@@ -3,6 +3,8 @@
 //! parsing, ZIP-wrapper inspection, and strict foreign-format disambiguation.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -225,8 +227,10 @@ fn is_known_foreign_prefix(bytes: &[u8]) -> bool {
     // Biomechanics / motion-capture `.c3d` files (c3d.org): 512-byte header
     // with parameter section start block in byte 0 (non-zero, < 0x20) and
     // signature key `0x50` ('P') in byte 1.
-    if bytes.len() >= 2 && bytes[0] > 0 && bytes[0] < 0x20 && bytes[1] == 0x50 {
-        return true;
+    if let (Some(&b0), Some(&b1)) = (bytes.first(), bytes.get(1)) {
+        if b0 > 0 && b0 < 0x20 && b1 == 0x50 {
+            return true;
+        }
     }
     if bytes.starts_with(b"ISO-10303-21;")
         || bytes.starts_with(b"**ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -404,8 +408,13 @@ fn parse_versioned_binary_header(bytes: &[u8]) -> ParsedHeader {
         );
     }
 
-    let flags = bytes[4];
-    let mode_byte = bytes[5];
+    let (Some(&flags), Some(&mode_byte)) = (bytes.get(4), bytes.get(5)) else {
+        return unknown_header(
+            HeaderFraming::VersionedBinary,
+            None,
+            "truncated C3D versioned binary header (fewer than 16 bytes)".to_owned(),
+        );
+    };
     let endianness = if (flags & FLAG_BIG_ENDIAN) != 0 {
         Endianness::Big
     } else {
@@ -493,7 +502,13 @@ fn parse_versioned_binary_header(bytes: &[u8]) -> ParsedHeader {
                 "C3D binary extended header extends past end of input".to_owned(),
             );
         }
-        let tag_slice = &bytes[BINARY_HEADER_LEN..end];
+        let Some(tag_slice) = bytes.get(BINARY_HEADER_LEN..end) else {
+            return unknown_header(
+                HeaderFraming::VersionedBinary,
+                Some(endianness),
+                "C3D binary extended header extends past end of input".to_owned(),
+            );
+        };
         let trimmed = trim_nul_and_space(tag_slice);
         let sanitized = sanitize_ascii(trimmed);
         if !sanitized.is_empty() {
@@ -549,7 +564,14 @@ fn parse_c3d_scheme_header(bytes: &[u8]) -> ParsedHeader {
         );
     }
 
-    let first = tokens[0].to_ascii_lowercase();
+    let Some(&first_tok) = tokens.first() else {
+        return unknown_header(
+            HeaderFraming::LabeledStream,
+            None,
+            "empty `c3d:` stream header declares no encoding mode".to_owned(),
+        );
+    };
+    let first = first_tok.to_ascii_lowercase();
     let encoding = match first.as_str() {
         "binary" | "bin" => StreamEncoding::Binary,
         "ascii" | "text" => StreamEncoding::Ascii,
@@ -565,7 +587,7 @@ fn parse_c3d_scheme_header(bytes: &[u8]) -> ParsedHeader {
     let mut parsed = parse_header_tokens(
         HeaderFraming::LabeledStream,
         encoding,
-        &tokens[1..],
+        tokens.get(1..).unwrap_or(&[]),
         sanitize_ascii(line),
         body_offset,
     );
@@ -605,7 +627,8 @@ fn parse_hash_c3d_header(bytes: &[u8]) -> ParsedHeader {
         );
     };
 
-    let Some(encoding) = detect_encoding_token(&tokens[1..]) else {
+    let tail = tokens.get(1..).unwrap_or(&[]);
+    let Some(encoding) = detect_encoding_token(tail) else {
         return unknown_header(
             HeaderFraming::LabeledStream,
             None,
@@ -616,7 +639,7 @@ fn parse_hash_c3d_header(bytes: &[u8]) -> ParsedHeader {
     let mut parsed = parse_header_tokens(
         HeaderFraming::LabeledStream,
         encoding,
-        &tokens[1..],
+        tail,
         text.clone(),
         body_offset,
     );
@@ -638,13 +661,17 @@ fn parse_c3d_space_header(bytes: &[u8]) -> Option<ParsedHeader> {
     // an explicit `binary`/`ascii` mode AND either a `V<num>` version or a
     // C3D framing marker (`MbModel`, `kernel=`, `version=`, `endian=`, `zlib`).
     // This strictly rejects plain English prose beginning with `C3D `.
-    if tokens.len() < 3 || tokens[0] != "C3D" {
+    let [first, second, rest @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    let tail = tokens.get(1..)?;
+    if *first != "C3D" || rest.is_empty() {
         return None;
     }
-    let second_upper = tokens[1].to_ascii_uppercase();
-    let second_is_version = tokens[1]
+    let second_upper = second.to_ascii_uppercase();
+    let second_is_version = second
         .strip_prefix('V')
-        .or_else(|| tokens[1].strip_prefix('v'))
+        .or_else(|| second.strip_prefix('v'))
         .is_some_and(is_version_token);
     let second_is_tag = matches!(
         second_upper.as_str(),
@@ -654,9 +681,9 @@ fn parse_c3d_space_header(bytes: &[u8]) -> Option<ParsedHeader> {
         return None;
     }
 
-    let encoding = detect_encoding_token(&tokens[1..])?;
+    let encoding = detect_encoding_token(tail)?;
     let has_c3d_evidence = second_is_version
-        || tokens[1..].iter().any(|tok| {
+        || tail.iter().any(|tok| {
             let lower = tok.to_ascii_lowercase();
             tok.eq_ignore_ascii_case("MbModel")
                 || lower.starts_with("version=")
@@ -675,14 +702,14 @@ fn parse_c3d_space_header(bytes: &[u8]) -> Option<ParsedHeader> {
     let mut parsed = parse_header_tokens(
         HeaderFraming::LabeledStream,
         encoding,
-        &tokens[1..],
+        tail,
         text.clone(),
         body_offset,
     );
     if parsed.kernel_version.is_none() && second_is_version {
-        if let Some(ver) = tokens[1]
+        if let Some(ver) = second
             .strip_prefix('V')
-            .or_else(|| tokens[1].strip_prefix('v'))
+            .or_else(|| second.strip_prefix('v'))
         {
             parsed.kernel_version = Some(ver.to_owned());
         }
@@ -698,20 +725,23 @@ fn parse_mbmodel_header(bytes: &[u8]) -> Option<ParsedHeader> {
         .split_ascii_whitespace()
         .take(MAX_HEADER_TOKENS)
         .collect();
-    if tokens.len() < 3 || tokens[0] != "MbModel" {
+    let [first, second, tail @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    if tail.is_empty() || *first != "MbModel" {
         return None;
     }
     // Require explicit `C3D` tag immediately after `MbModel` and an explicit
     // encoding mode (`binary` or `ascii`), rejecting arbitrary prose starting
     // with `MbModel`.
-    if !tokens[1].eq_ignore_ascii_case("C3D") {
+    if !second.eq_ignore_ascii_case("C3D") {
         return None;
     }
-    let encoding = detect_encoding_token(&tokens[2..])?;
+    let encoding = detect_encoding_token(tail)?;
     let mut parsed = parse_header_tokens(
         HeaderFraming::LabeledStream,
         encoding,
-        &tokens[2..],
+        tail,
         text.clone(),
         body_offset,
     );
@@ -904,12 +934,12 @@ fn is_version_token(s: &str) -> bool {
             return false;
         }
     }
-    has_digit && s.as_bytes()[0].is_ascii_digit()
+    has_digit && s.as_bytes().first().is_some_and(u8::is_ascii_digit)
 }
 
 fn extract_terminated_line(bytes: &[u8]) -> Option<(&[u8], usize)> {
     let limit = bytes.len().min(MAX_HEADER_LINE_BYTES);
-    let slice = &bytes[..limit];
+    let slice = bytes.get(..limit)?;
     for (idx, &b) in slice.iter().enumerate() {
         if b == b'\n' {
             let line = slice
@@ -978,7 +1008,8 @@ fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence
         let Some(header) = bytes.get(offset..header_end) else {
             break;
         };
-        if header.len() < ZIP_LOCAL_HEADER_LEN || &header[0..4] != ZIP_LOCAL_SIG {
+        if header.len() < ZIP_LOCAL_HEADER_LEN || header.get(0..4) != Some(ZIP_LOCAL_SIG.as_slice())
+        {
             break;
         }
         let (

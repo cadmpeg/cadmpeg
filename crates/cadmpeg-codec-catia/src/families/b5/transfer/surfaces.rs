@@ -23,7 +23,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use super::super::graph::{B5Graph, B5Profile, B5Surface};
+use super::super::graph::{B5Graph, B5Profile, B5Surface, B5Topology};
 use super::super::vecmath::coordinates;
 use super::{point3, RevolutionPlan, SurfacePlan, SurfaceProcedure, TransferPlan};
 use crate::assemble::cgm_source;
@@ -348,6 +348,7 @@ pub(super) fn emit_surfaces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     graph: &B5Graph,
+    body: &B5Topology,
     plan: &mut TransferPlan,
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
@@ -362,7 +363,7 @@ pub(super) fn emit_surfaces(
     }
     let mut stated_directrices = HashSet::new();
     let mut face_surfaces = HashSet::new();
-    for face in &graph.faces {
+    for face in &body.faces {
         face_surfaces.insert(face.surface);
     }
     for (object_id, plan) in surface_plan {

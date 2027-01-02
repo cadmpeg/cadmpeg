@@ -502,6 +502,22 @@ fn read_displaced(
     Some((relationship, losses))
 }
 
+#[test]
+fn a_repeated_locator_gives_no_relationship() {
+    let (mut bytes, types, members) = build(VALID);
+    let records = IndexedRecordOffsets::build(&bytes);
+    let start = records.offsets(LOCATOR_A)[0];
+    let end = records.next_offset(start + 1).unwrap();
+    let copy = bytes[start..end].to_vec();
+    bytes.extend_from_slice(&copy);
+    let records = IndexedRecordOffsets::build(&bytes);
+    let types = types
+        .into_iter()
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
+    let scope = scope_over(&members);
+    assert!(read(View::over_retained(&bytes), &records, &scope, &types).is_none());
+}
+
 /// The group and point locators of a displaced operand store its pose, and the
 /// locator of the relation does not.
 #[test]
@@ -605,6 +621,42 @@ fn occurrence_numbers_of_a_table_name_the_records_of_its_path() {
     assert_eq!(numbered_path(&history, &numbers(3)), None);
 }
 #[test]
+fn an_occurrence_number_that_names_no_occurrence_is_charged() {
+    let table = numbered_table(2, &[(CREATION, 5.0)]);
+    let mut stream = Stream::new();
+    stream.open(TABLE_B, (TABLE_TYPE, 4), table.len(), |bytes| {
+        bytes.copy_from_slice(&table);
+    });
+    let mut relationship = read_variant(VALID).unwrap();
+    for operand in &mut relationship.operands {
+        operand.table = TABLE_B;
+        operand.occurrence_path = Vec::new();
+    }
+    let mut scope = scope_over(&build(VALID).2);
+    let DesignScopePayloadMut::GeometricRelationship(slot) = scope.payload_mut() else {
+        panic!("GeometricRelationship scope");
+    };
+    *slot = Some(relationship);
+    let records = IndexedRecordOffsets::build(&stream.bytes);
+    // The archive has no ACT stream, so no occurrence number names a record.
+    let archive = crate::test_support::body_reference_tail_fixture::archive(&[], &[]);
+    let mut losses = Vec::new();
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        bind_numbered_paths(
+            View::over_retained(&stream.bytes),
+            &records,
+            &stream.types,
+            scan,
+            std::slice::from_mut(&mut scope),
+            &mut losses,
+        )
+        .unwrap();
+    });
+    let unresolved = crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved.kind();
+    assert!(losses.iter().any(|loss| loss.code == unresolved));
+}
+
+#[test]
 fn payload_survives_serialization_and_rejects_an_empty_constraint_run() {
     let relationship = read_variant(VALID).unwrap();
     let (_, _, members) = build(VALID);
@@ -657,4 +709,28 @@ fn a_locator_ends_at_the_next_indexed_header() {
             None
         );
     }
+}
+
+#[test]
+fn an_unread_occurrence_path_is_charged_and_not_read_as_empty() {
+    let (mut bytes, types, members) = build(Variant {
+        displaced: Some(DISPLACED),
+        ..VALID
+    });
+    let header = IndexedRecordOffsets::build(&bytes).offsets(TABLE_A)[0];
+    // A nonzero byte in the zero run that follows the name of the table.
+    bytes[header + 15] = 1;
+    let records = IndexedRecordOffsets::build(&bytes);
+    let scope = scope_over(&members);
+    let types = types
+        .into_iter()
+        .collect::<crate::design::decode::meta::StreamTypes<'_>>();
+    let source = View::over_retained(&bytes);
+    let relationship = read(source, &records, &scope, &types).expect("the other operand enters");
+    let losses = pose_losses(source, &records, &scope, &types, &relationship);
+    let unresolved = crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved.kind();
+    assert!(
+        losses.iter().any(|loss| loss.code == unresolved),
+        "{losses:?}"
+    );
 }

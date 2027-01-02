@@ -22,7 +22,11 @@ pub(super) fn extract(
         let word = cursor
             .checked_add(prefix::LEADING_WORD)
             .and_then(|at| View::u32_le_at(payload, at));
-        if word != Some(prefix::LEADING_WORD_VALUE) || !payload[start..].starts_with(b"PS\0\0") {
+        if word != Some(prefix::LEADING_WORD_VALUE)
+            || !payload
+                .get(start..)
+                .is_some_and(|tail| tail.starts_with(b"PS\0\0"))
+        {
             let Some(next) = cursor.checked_add(1) else {
                 break;
             };
@@ -47,7 +51,11 @@ pub(super) fn extract(
         if let Some(span) = unread.last_mut() {
             span.end = span.end.min(cursor);
         }
-        let bytes = &payload[start..end];
+        let Some(bytes) = payload.get(start..end) else {
+            return Err(CodecError::malformed(
+                "SLDPRT weldment XT extent exceeds its carrier",
+            ));
+        };
         streams.push(ExtractedStream {
             carrier: super::StreamCarrier::Unwritable,
             offset: start,
@@ -77,7 +85,9 @@ fn entry(payload: &[u8], cursor: usize, start: usize) -> Result<(usize, StreamHe
         .checked_add(length)
         .filter(|end| *end <= payload.len())
         .ok_or_else(|| CodecError::malformed("SLDPRT weldment XT extent exceeds its carrier"))?;
-    let bytes = &payload[start..end];
+    let bytes = payload
+        .get(start..end)
+        .ok_or_else(|| CodecError::malformed("SLDPRT weldment XT extent exceeds its carrier"))?;
     let header = stream_header(bytes)?
         .ok_or_else(|| CodecError::malformed("SLDPRT weldment XT extent has no complete header"))?;
     let terminal_at = length

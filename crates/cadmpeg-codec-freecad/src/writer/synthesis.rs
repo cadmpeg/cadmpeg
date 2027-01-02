@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-4 export from neutral bodies and product structure.
 
+use crate::property_type::{LinkForm, PART_SHAPE_TAG, PLACEMENT_TAG};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,12 +65,7 @@ pub(super) fn label(
     object: &str,
     text: &str,
 ) -> Result<(), CodecError> {
-    builder.add_property(
-        object,
-        "Label",
-        "App::PropertyString",
-        vec![FcstdPropertyValue::attribute("String", "value", text)],
-    )?;
+    builder.add_scalar_property(object, "Label", "App::PropertyString", "value", text)?;
     Ok(())
 }
 
@@ -83,7 +79,7 @@ pub(super) fn group(
         "Group",
         "App::PropertyLinkList",
         vec![value(
-            "LinkList",
+            LinkForm::LinkList.root(),
             &[("count", children.len().to_string())],
             children
                 .iter()
@@ -114,12 +110,7 @@ pub(super) fn origin(
     builder
         .add_object(&origin, "App::Origin")?
         .add_dependency(owner, &origin)?
-        .add_property(
-            owner,
-            "Origin",
-            "App::PropertyLink",
-            vec![FcstdPropertyValue::attribute("Link", "value", &origin)],
-        )?;
+        .add_scalar_property(owner, "Origin", "App::PropertyLink", "value", &origin)?;
     let x = [1.0, 0.0, 0.0, 0.0];
     let y = [0.0, 1.0, 0.0, 0.0];
     let z = [0.0, 0.0, 1.0, 0.0];
@@ -137,12 +128,7 @@ pub(super) fn origin(
         builder
             .add_object(&name, kind)?
             .add_dependency(&origin, &name)?
-            .add_property(
-                &name,
-                "Role",
-                "App::PropertyString",
-                vec![FcstdPropertyValue::attribute("String", "value", role)],
-            )?;
+            .add_scalar_property(&name, "Role", "App::PropertyString", "value", role)?;
         let frame = Transform::affine(rows)
             .ok_or_else(|| CodecError::Malformed("invalid origin frame".into()))?;
         placement(builder, &name, "Placement", frame)?;
@@ -153,7 +139,7 @@ pub(super) fn origin(
         "OriginFeatures",
         "App::PropertyLinkList",
         vec![value(
-            "LinkList",
+            LinkForm::LinkList.root(),
             &[("count", links.len().to_string())],
             links,
         )],
@@ -173,7 +159,7 @@ pub(super) fn placement_value(transform: Transform) -> Result<FcstdPropertyValue
         .zip([px, py, pz, i, j, k, real])
         .map(|(key, number)| (key, number.to_string()))
         .collect::<Vec<_>>();
-    Ok(value("PropertyPlacement", &attributes, vec![]))
+    Ok(value(PLACEMENT_TAG, &attributes, vec![]))
 }
 
 pub(super) fn placement(
@@ -218,7 +204,7 @@ const FRAC_1_SQRT_2: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 pub(super) fn quaternion_placement(rotation: [f64; 4]) -> FcstdPropertyValue {
     value(
-        "PropertyPlacement",
+        PLACEMENT_TAG,
         &[
             ("Px", "0".into()),
             ("Py", "0".into()),
@@ -455,7 +441,7 @@ fn synthesize(
             &name,
             "Shape",
             "Part::PropertyPartShape",
-            vec![FcstdPropertyValue::attribute("Part", "file", &file)],
+            vec![FcstdPropertyValue::attribute(PART_SHAPE_TAG, "file", &file)],
         )?;
         builder.add_side_entry(file, written.bytes)?;
         if let Some(transform) = body.transform {
@@ -646,11 +632,12 @@ fn synthesize(
             name,
             occurrence.name.as_deref().unwrap_or(name),
         )?;
-        builder.add_property(
+        builder.add_scalar_property(
             name,
             "LinkedObject",
             "App::PropertyXLink",
-            vec![FcstdPropertyValue::attribute("XLink", "name", prototype)],
+            "name",
+            prototype,
         )?;
         if let Some(transform) = occurrence.transform {
             for property in ["Placement", "LinkPlacement"] {

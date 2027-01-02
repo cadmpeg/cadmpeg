@@ -20,28 +20,18 @@ use cadmpeg_f3d_native::records::sheet_metal_settings::{CONVERT_GUID, RULE_GUID}
 const RULE_NAME_END: &str = "(Convert)";
 const INDEXED_HEADER: usize = 11;
 
-fn is_type(types: &StreamTypes<'_>, index: u32, guid: &str) -> bool {
-    types
-        .get(u64::from(index))
-        .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
-}
-
 fn recipe<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
     types: &StreamTypes<'_>,
     selection: u32,
 ) -> Option<&'a [u8]> {
-    let (guid, version) = types.get(u64::from(selection))?;
-    if !guid.eq_ignore_ascii_case(SELECTION_TYPE) {
-        return None;
-    }
-    let zero_run = match version {
+    let zero_run = match types.version_of(selection, SELECTION_TYPE)? {
         2 => 10,
         3 => 11,
         _ => return None,
     };
-    let (start, end) = records.frames(selection).next()?;
+    let (start, end) = records.sole_frame(bytes, selection)?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.skip(INDEXED_HEADER)?;
     zeros(&mut view, zero_run)?;
@@ -49,10 +39,7 @@ fn recipe<'a>(
         return None;
     }
     let recipe = local(&mut view, types, None)?.value;
-    let start = *records.offsets(recipe).first()?;
-    let end = records
-        .next_offset(start.checked_add(1)?)
-        .unwrap_or(bytes.len());
+    let (start, end) = records.open_frame(bytes, recipe)?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.skip(INDEXED_HEADER)?;
     (!view.is_empty()).then(|| view.unread())
@@ -73,7 +60,7 @@ fn point_pick_repeats_first_face(
         return false;
     };
     let recipe = |selection| recipe(bytes, records, types, selection);
-    is_type(types, point, POINT_DATA_TYPE_GUID)
+    types.is(point, POINT_DATA_TYPE_GUID)
         && recipe(picked)
             .is_some_and(|picked| recipe(first) == Some(picked) && recipe(second) != Some(picked))
 }
@@ -85,17 +72,11 @@ fn rule(
     sources: &ParameterScopeSources<'_>,
     scope: &DesignParameterScope,
 ) -> Option<DesignConvertRule> {
-    let of_type = |expected: &'static str| {
-        types
-            .iter()
-            .filter(move |(_, (guid, _))| guid.eq_ignore_ascii_case(expected))
-            .map(|(index, _)| index)
-    };
-    if of_type(CONVERT_GUID).count() != 1 {
+    if types.of_type(CONVERT_GUID).count() != 1 {
         return None;
     }
     let mut made = None;
-    for index in of_type(RULE_GUID) {
+    for (index, _) in types.of_type(RULE_GUID) {
         let index = u32::try_from(index).ok()?;
         let values = rule_values(bytes, records, types, index)?;
         if values.name.as_deref()?.ends_with(RULE_NAME_END)

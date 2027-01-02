@@ -8,6 +8,7 @@
 //! identifies a BREP-less placement assembly.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub(crate) mod api_export;
 pub(crate) mod lineage;
@@ -23,7 +24,7 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{bounded_len, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
@@ -1940,7 +1941,10 @@ fn legacy_leading_path_placement_details(
         return None;
     }
     let mut at = legacy_prefix::TARGET_REFERENCE;
-    let mut elements = Vec::with_capacity(count);
+    let remaining = body.len().checked_sub(at)?;
+    let bounded = bounded_len(u64::try_from(count).ok()?, 5, remaining)?;
+    let mut elements = Vec::new();
+    elements.try_reserve_exact(bounded).ok()?;
     for _ in 0..count {
         let start = at;
         let target = match *body.get(at)? {
@@ -2246,10 +2250,7 @@ fn repeated_target_occurrence_placement_details(
             if !tag.as_bytes().iter().all(u8::is_ascii_digit) {
                 return Ok(None);
             }
-            if body
-                .get(pathless::EMPTY_NAME..pathless::CONTROL)
-                .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-            {
+            if !cadmpeg_f3d_native::bytes::zeros_in(body, pathless::EMPTY_NAME..pathless::CONTROL) {
                 return Ok(None);
             }
             (Vec::new(), None, pathless::CONTROL)
@@ -3169,7 +3170,10 @@ fn component_path_header(
 
 fn legacy_occurrence_path_members(body: &[u8]) -> Option<(Vec<LegacyPathMember<'_>>, usize)> {
     let (_, count, mut at) = component_path_header(body, 2..=4096)?;
-    let mut members = Vec::with_capacity(count);
+    let remaining = body.len().checked_sub(at)?;
+    let bounded = bounded_len(u64::try_from(count).ok()?, 5, remaining)?;
+    let mut members = Vec::new();
+    members.try_reserve_exact(bounded).ok()?;
     let mut has_legacy = false;
     for _ in 0..count {
         if let Some(target) = take_nonzero_legacy_reference(body, &mut at) {
@@ -3661,8 +3665,10 @@ pub(crate) fn component_path_carrier(
 ) -> Option<ComponentPathCarrier> {
     use cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind as Kind;
     let (members, at) = occurrence_path_members(body)?;
-    let mut elements = Vec::with_capacity(members.len());
-    let mut inline_types = Vec::with_capacity(members.len());
+    let mut elements = Vec::new();
+    elements.try_reserve_exact(members.len()).ok()?;
+    let mut inline_types = Vec::new();
+    inline_types.try_reserve_exact(members.len()).ok()?;
     for (element, discriminator) in &members {
         let (record_index, inline_type) = element.local()?;
         let inline_kind = match inline_type {
