@@ -288,7 +288,7 @@ pub(crate) fn decode(
         }
         let Partitions {
             kernels,
-            given_up,
+            mut given_up,
             unopened: refused,
         } = partitions;
         unopened = refused;
