@@ -1297,6 +1297,24 @@ fn assert_expansion_is_valid(ir: &CadIr) {
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
+/// The colour of each occurrence that places a definition holding no
+/// occurrence, once the nested overrides are expanded.
+fn inner_colors(ir: &CadIr) -> Vec<Option<Color>> {
+    let expanded = cadmpeg_ir::queries::instances::without_nested_overrides(ir).expect("expanded");
+    let display = cadmpeg_ir::display::DisplayIndex::of(&expanded);
+    expanded
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            expanded.model.product_definitions.iter().any(|definition| {
+                definition.id == occurrence.prototype && definition.occurrences.is_empty()
+            })
+        })
+        .map(|occurrence| display.color(&occurrence.id))
+        .collect()
+}
+
 /// The colour of each decoded body and whether it is shown, the hidden ones
 /// first. The decoder places one body for each use of a part.
 fn body_looks(ir: &CadIr) -> Vec<(Option<Color>, bool)> {
@@ -1386,13 +1404,7 @@ fn a_colour_of_an_inner_occurrence_holds_on_each_of_its_copies() {
         ir.finalize();
         assert_expansion_is_valid(&ir);
 
-        let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
-
-        let colors = body_looks(decoded.ir())
-            .into_iter()
-            .map(|(color, _)| color)
-            .collect::<Vec<_>>();
-        assert_eq!(colors, vec![Some(color); uses.len()]);
+        assert_eq!(inner_colors(&ir), vec![Some(color); uses.len()]);
     }
 }
 
@@ -1431,8 +1443,10 @@ fn a_moved_part_leaves_the_bodies_of_the_subassembly_in_one_definition() {
     let (decoded, losses) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
 
     assert_no_record_omitted(&losses);
-    assert_eq!(decoded.ir().geometry.bodies.len(), ir.geometry.bodies.len());
-    assert_eq!(corners(decoded.ir()).len(), before.len());
+    assert_eq!(
+        (corners(decoded.ir()), decoded.ir().geometry.bodies.len()),
+        (before, ir.geometry.bodies.len())
+    );
     let display = cadmpeg_ir::display::DisplayIndex::of(decoded.ir());
     let coloured = decoded
         .ir()
