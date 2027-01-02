@@ -462,7 +462,7 @@ fn a_trim_loop_that_crosses_itself_is_reported() {
     assert!(
         losses
             .iter()
-            .any(|loss| loss.message.contains("trim loops of a face cross")),
+            .any(|loss| RvtLossCode::SolidMalformed.matches(loss)),
         "{losses:?}"
     );
 }

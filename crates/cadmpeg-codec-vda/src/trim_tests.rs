@@ -729,6 +729,32 @@ fn emits_honest_fallback_losses_for_open_loop_missing_cons_and_bad_top() {
 }
 
 #[test]
+fn keeps_a_hole_inside_a_hole_and_reports_it() {
+    let mut body = planar_surf_stmt("S1", [0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]);
+    let mut face = "F1 = FACE / S1, 3".to_owned();
+    for (name, low, high) in [("O", 0.1, 0.9), ("H", 0.2, 0.8), ("I", 0.4, 0.6)] {
+        let corners = [[low, low], [high, low], [high, high], [low, high]];
+        face.push_str(", 4");
+        for (at, (&from, &to)) in (1..).zip(corners.iter().zip(corners.iter().cycle().skip(1))) {
+            let side = format!("{name}{at}");
+            body.push_str(&linear_cons_stmt(&side, "S1", from, to));
+            write!(face, ", {side}, 0.0, 1.0").expect("write face");
+        }
+    }
+    body.push_str(&face);
+    body.push('\n');
+
+    let decoded = decode(&vda_wrap(&body));
+    assert_clean_neutral(decoded.ir());
+    assert_eq!(decoded.ir().geometry.faces.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VdaLossCode::HoleInsideHole.matches(loss)));
+}
+
+#[test]
 fn refuses_a_trimming_loop_that_crosses_itself() {
     let mut body = planar_surf_stmt("S1", [0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]);
     body.push_str(&linear_cons_stmt("C1", "S1", [0.1, 0.1], [0.9, 0.9]));

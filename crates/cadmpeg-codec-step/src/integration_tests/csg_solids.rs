@@ -302,7 +302,7 @@ fn a_swept_boundary_that_crosses_itself_is_refused() {
             .report()
             .losses
             .iter()
-            .any(|loss| loss.message.contains("crosses itself or another")),
+            .any(|loss| loss.code == StepLossCode::CsgSolidUnsynthesized.kind()),
         "{:?}",
         decoded.report().losses
     );
