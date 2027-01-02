@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Instruction count
+run-name: build ${{ inputs.base }} ${{ inputs.head }}
 
 # Builds `main` and pull requests merged into it, with the release profile, for
 # an output and cost comparison outside CI. Runs from this branch only.
