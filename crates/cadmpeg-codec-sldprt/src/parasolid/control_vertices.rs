@@ -4,13 +4,13 @@
 use crate::sole::sole;
 use std::collections::BTreeMap;
 
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::{nurbs_curve_point_at_with_basis, EvaluationFailure};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_parasolid::geometry::nurbs::{b_curve_of, read_curve_fields, BCurve};
 use cadmpeg_parasolid::records::node_type::{BODY, B_CURVE};
 use cadmpeg_parasolid::records::primary::Node;
@@ -119,7 +119,7 @@ fn control_vertices(nodes: &BTreeMap<u32, Node<'_>>, curve: Node<'_>) -> Option<
     {
         return None;
     }
-    let scale = Magnification::MILLIMETERS_PER_METER.get();
+    let scale = NATIVE_TO_IR;
     values
         .chunks_exact(3)
         .map(|xyz| Point3::new(xyz[0] * scale, xyz[1] * scale, xyz[2] * scale))
