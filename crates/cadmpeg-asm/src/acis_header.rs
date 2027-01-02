@@ -5,7 +5,14 @@
 //! a 15-byte `ACIS BinaryFile` magic, four little-endian `u32` words, three
 //! `0x07`-tagged strings, and three `0x06`-tagged tolerance doubles. The SAB
 //! record stream begins immediately after the doubles.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use crate::kernel_header::RefWidth;
 use crate::sab::{lex, Lexed};
@@ -144,5 +151,26 @@ mod tests {
         assert!(header.metadata.has_extended_records());
         assert_eq!(header.record_stream_start(&bytes), Some(record_start));
         assert_eq!(header.solved_record_limit(&bytes), Some(history_start));
+    }
+
+    #[test]
+    fn truncated_acis_and_asm_headers_never_panic() {
+        for magic in [
+            b"ACIS BinaryFile".as_slice(),
+            b"ASM BinaryFile4".as_slice(),
+            b"ASM BinaryFile8".as_slice(),
+        ] {
+            let mut full = magic.to_vec();
+            full.extend_from_slice(&[0; 32]);
+            full.extend_from_slice(&[0x07, 0xff, b'a']);
+            for len in 0..=full.len() {
+                if let Some(header) = crate::kernel_header::BinaryHeader::parse(&full[..len]) {
+                    let _ = header.record_stream_start(&full[..len]);
+                    let _ = header.solved_record_limit(&full[..len]);
+                }
+                let _ = crate::asm_header::has_asm_magic(&full[..len]);
+                let _ = crate::asm_header::record_count(&full[..len]);
+            }
+        }
     }
 }

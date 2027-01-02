@@ -6,7 +6,14 @@
 //! within a record payload without depending on serialized byte offsets. A
 //! writer that edits stored bytes takes the offsets from [`LexedPayload`].
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::{checked_knot_layout, BsplineMarker, KnotLayout, Nullable};
@@ -333,8 +340,10 @@ pub(super) fn take_knot_table(
     if n > cur.rest().len() / 2 {
         return None;
     }
-    let mut values = Vec::with_capacity(n);
-    let mut mults = Vec::with_capacity(n);
+    let mut values = Vec::new();
+    let mut mults = Vec::new();
+    values.try_reserve_exact(n).ok()?;
+    mults.try_reserve_exact(n).ok()?;
     for _ in 0..n {
         values.push(cur.take_f64()?);
         mults.push(cur.take_long()?);
@@ -346,7 +355,8 @@ pub(super) fn take_knot_table(
         expanded_cap = expanded_cap
             .checked_add(usize::try_from(*multiplicity).ok()?.checked_add(endpoint)?)?;
     }
-    let mut expanded = Vec::with_capacity(expanded_cap);
+    let mut expanded = Vec::new();
+    expanded.try_reserve_exact(expanded_cap).ok()?;
     for (index, (value, multiplicity)) in values.iter().zip(&mults).enumerate() {
         let endpoint = usize::from(index == 0 || index.checked_add(1) == Some(mults.len()));
         let run_length = usize::try_from(*multiplicity).ok()?.checked_add(endpoint)?;
@@ -423,11 +433,15 @@ impl SmallSeen {
         if self.len > self.inline.len() {
             return self.overflow.insert(val);
         }
-        if self.inline[..self.len].contains(&val) {
+        if self
+            .inline
+            .get(..self.len)
+            .is_some_and(|s| s.contains(&val))
+        {
             return false;
         }
-        if self.len < self.inline.len() {
-            self.inline[self.len] = val;
+        if let Some(slot) = self.inline.get_mut(self.len) {
+            *slot = val;
             let Some(next) = self.len.checked_add(1) else {
                 return false;
             };
@@ -435,7 +449,8 @@ impl SmallSeen {
             return true;
         }
         if let Some(extra) = self.inline.len().checked_add(1) {
-            self.overflow.reserve(extra);
+            // discarded-value: best-effort inline-to-heap spill capacity
+            let _ = self.overflow.try_reserve(extra);
         }
         self.overflow.extend(self.inline);
         self.overflow.insert(val);
@@ -483,8 +498,8 @@ impl SmallMarkers {
     fn push(&mut self, pos: usize) {
         if !self.overflow.is_empty() {
             self.overflow.push(pos);
-        } else if self.inline_len < self.inline.len() {
-            self.inline[self.inline_len] = pos;
+        } else if let Some(slot) = self.inline.get_mut(self.inline_len) {
+            *slot = pos;
             if let Some(next) = self.inline_len.checked_add(1) {
                 self.inline_len = next;
             }
@@ -493,7 +508,9 @@ impl SmallMarkers {
                 Some(cap) => cap,
                 None => self.inline.len(),
             };
-            self.overflow = Vec::with_capacity(cap);
+            self.overflow = Vec::new();
+            // discarded-value: best-effort inline-to-heap spill capacity
+            let _ = self.overflow.try_reserve(cap);
             self.overflow.extend_from_slice(&self.inline);
             self.overflow.push(pos);
         }
@@ -502,7 +519,7 @@ impl SmallMarkers {
     #[inline]
     fn as_slice(&self) -> &[usize] {
         if self.overflow.is_empty() {
-            &self.inline[..self.inline_len]
+            self.inline.get(..self.inline_len).unwrap_or(&self.inline)
         } else {
             &self.overflow
         }
@@ -578,16 +595,19 @@ impl<'a> OwnedDefs<'a> {
                     if depth == 0 {
                         in_leading_open = false;
                         if let Some(idx) = current_def.take() {
-                            defs.get_mut(idx).end = Some(pos);
+                            if let Some(def) = defs.get_mut(idx) {
+                                def.end = Some(pos);
+                            }
                         }
                     }
                 }
                 Token::Ident(name) if name == "nubs" || name == "nurbs" => {
                     if depth == 1 {
                         if let Some(idx) = current_def {
-                            let rel = pos.checked_sub(defs.get_mut(idx).start)?;
+                            let def_start = defs.get_mut(idx)?.start;
+                            let rel = pos.checked_sub(def_start)?;
                             defs.def_markers.push(rel);
-                            let def = defs.get_mut(idx);
+                            let def = defs.get_mut(idx)?;
                             def.has_direct_marker = true;
                             def.marker_len = def.marker_len.checked_add(1)?;
                         }
@@ -622,9 +642,9 @@ impl<'a> OwnedDefs<'a> {
             let idx = self.overflow.len();
             self.overflow.push(item);
             idx
-        } else if self.inline_len < self.inline.len() {
+        } else if let Some(slot) = self.inline.get_mut(self.inline_len) {
             let idx = self.inline_len;
-            self.inline[idx] = item;
+            *slot = item;
             if let Some(next) = self.inline_len.checked_add(1) {
                 self.inline_len = next;
             }
@@ -634,7 +654,9 @@ impl<'a> OwnedDefs<'a> {
                 Some(cap) => cap,
                 None => self.inline.len(),
             };
-            self.overflow = Vec::with_capacity(cap);
+            self.overflow = Vec::new();
+            // discarded-value: best-effort inline-to-heap spill capacity
+            let _ = self.overflow.try_reserve(cap);
             self.overflow.extend_from_slice(&self.inline);
             let idx = self.overflow.len();
             self.overflow.push(item);
@@ -643,17 +665,17 @@ impl<'a> OwnedDefs<'a> {
     }
 
     #[inline]
-    fn get_mut(&mut self, idx: usize) -> &mut OwnedDef<'a> {
+    fn get_mut(&mut self, idx: usize) -> Option<&mut OwnedDef<'a>> {
         if self.overflow.is_empty() {
-            &mut self.inline[idx]
+            self.inline.get_mut(idx)
         } else {
-            &mut self.overflow[idx]
+            self.overflow.get_mut(idx)
         }
     }
 
     pub(super) fn as_slice(&self) -> &[OwnedDef<'a>] {
         if self.overflow.is_empty() {
-            &self.inline[..self.inline_len]
+            self.inline.get(..self.inline_len).unwrap_or(&self.inline)
         } else {
             &self.overflow
         }
@@ -1196,14 +1218,16 @@ impl SubtypeTable {
                             .map_or(records.len(), |end| records.len().min(end));
                         let mut local_defs = Vec::new();
                         let mut open_stack = Vec::new();
-                        for record in &records[start..end] {
+                        for record in records.get(start..end).unwrap_or(&[]) {
                             Self::push_record_defs(&mut local_defs, &mut open_stack, record);
                         }
                         local_defs
                     },
                 );
                 let total: usize = chunks.iter().map(Vec::len).sum();
-                let mut defs = Vec::with_capacity(total);
+                let mut defs = Vec::new();
+                // discarded-value: best-effort preallocation for already-materialized local chunks
+                let _ = defs.try_reserve_exact(total);
                 for mut chunk in chunks {
                     defs.append(&mut chunk);
                 }

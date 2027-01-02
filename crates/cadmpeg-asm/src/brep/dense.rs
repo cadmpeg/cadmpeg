@@ -2,7 +2,14 @@
 //! Dense record-table index, per-record flags, reachability bitsets,
 //! generation-stamped cycle marks, and entity identity cache for `decode_graph`.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -189,9 +196,17 @@ impl RecordTableView {
         records: &[impl AsRef<Record>],
     ) -> Result<Self, CodecError> {
         let len = records.len();
-        let mut indices = Vec::with_capacity(len);
-        let mut kinds = Vec::with_capacity(len);
-        let mut flags = Vec::with_capacity(len);
+        let mut indices = Vec::new();
+        let mut kinds = Vec::new();
+        let mut flags = Vec::new();
+        if indices.try_reserve_exact(len).is_err()
+            || kinds.try_reserve_exact(len).is_err()
+            || flags.try_reserve_exact(len).is_err()
+        {
+            return Err(CodecError::malformed(
+                "ASM record table metadata allocation failed",
+            ));
+        }
         let mut analytic_carriers = Vec::new();
         let mut faces = Vec::new();
         let mut shells = Vec::new();
@@ -252,7 +267,10 @@ impl RecordTableView {
         let mut has_duplicates = false;
         let mut duplicate_count = 0_usize;
         let lookup = if len <= SMALL_SORTED_LEN {
-            let mut entries: Vec<(i64, u32)> = Vec::with_capacity(len);
+            let mut entries: Vec<(i64, u32)> = Vec::new();
+            entries
+                .try_reserve_exact(len)
+                .map_err(|_| CodecError::malformed("ASM record lookup allocation failed"))?;
             for (pos, &idx) in indices.iter().enumerate() {
                 let pos_u32 = u32::try_from(pos)
                     .map_err(|_| CodecError::malformed("ASM record count exceeds the u32 range"))?;
@@ -261,16 +279,23 @@ impl RecordTableView {
             entries.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
             let mut write = 0_usize;
             for read in 0..entries.len() {
-                let entry = entries[read];
+                let Some(&entry) = entries.get(read) else {
+                    break;
+                };
                 let prev = write.checked_sub(1);
-                if let Some(prev) = prev.filter(|&p| entries[p].0 == entry.0) {
+                if let Some(prev) = prev.filter(|&p| entries.get(p).is_some_and(|e| e.0 == entry.0))
+                {
                     has_duplicates = true;
                     duplicate_count = duplicate_count.checked_add(1).ok_or_else(|| {
                         CodecError::malformed("ASM duplicate record count overflows usize")
                     })?;
-                    entries[prev] = entry;
+                    if let Some(slot) = entries.get_mut(prev) {
+                        *slot = entry;
+                    }
                 } else {
-                    entries[write] = entry;
+                    if let Some(slot) = entries.get_mut(write) {
+                        *slot = entry;
+                    }
                     write = write.checked_add(1).ok_or_else(|| {
                         CodecError::malformed("ASM record table length overflows usize")
                     })?;
@@ -294,7 +319,7 @@ impl RecordTableView {
                             v.try_reserve_exact(dense_len).map_err(|_| {
                                 CodecError::malformed("ASM record table allocation failed")
                             })?;
-                            v.resize(dense_len, NONE_POS);
+                            v.extend(std::iter::repeat_with(|| NONE_POS).take(dense_len));
                             v
                         }
                     };
@@ -303,7 +328,11 @@ impl RecordTableView {
                             let pos_u32 = u32::try_from(pos).map_err(|_| {
                                 CodecError::malformed("ASM record count exceeds the u32 range")
                             })?;
-                            let slot = &mut table[slot_idx];
+                            let Some(slot) = table.get_mut(slot_idx) else {
+                                return Err(CodecError::malformed(
+                                    "ASM record table slot out of bounds",
+                                ));
+                            };
                             if *slot != NONE_POS {
                                 has_duplicates = true;
                                 duplicate_count =
@@ -360,7 +389,11 @@ impl RecordTableView {
     #[inline]
     pub(super) fn canon_pos(&self, pos: usize) -> usize {
         if self.has_duplicates {
-            match self.lookup.pos_of(self.indices[pos]) {
+            match self
+                .indices
+                .get(pos)
+                .and_then(|&index| self.lookup.pos_of(index))
+            {
                 Some(canon) => canon,
                 None => pos,
             }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a kernel decode left out or assumed, and the retention of the source
 //! records that hold it.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::indexing_slicing))]
 
 use super::stats::{self, Stats};
 use super::transfer::AsmTransferRemainder;
@@ -428,7 +429,11 @@ fn losses<'a>(
         }
     }
 
-    let mut losses = Vec::with_capacity(unknowns.len() + unbounded_faces.len());
+    let mut losses = Vec::new();
+    if let Some(cap) = unknowns.len().checked_add(unbounded_faces.len()) {
+        // discarded-value: best-effort preallocation bounded by already-materialized lists
+        let _ = losses.try_reserve_exact(cap);
+    }
     losses.extend(
         unknowns
             .iter()
