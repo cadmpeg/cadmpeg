@@ -4395,7 +4395,8 @@ A solid extrusion or revolution picks the regions that its contours and chains
 name, or the whole sketch where they are all that the sketch closes. A sheet or a
 thin wall picks curves in place of regions: those of its chains in their order,
 then those around its contours, or the whole sketch where they are all its
-curves. A contour that takes a piece of a curve names no curve for it. Several
+curves. So does a solid that has no contour and whose chains close no region, such
+as a cut along an open profile. A contour that takes a piece of a curve names no curve for it. Several
 features can reuse one sketch (a profile feature with a `<n>` suffix), each with
 its own parts. The decoder takes, for a contour, the region that the named
 curves close, all of them in its boundary. Where several regions have the same
