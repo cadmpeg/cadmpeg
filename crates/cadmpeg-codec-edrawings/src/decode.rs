@@ -64,16 +64,13 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         );
     }
     if !ctx.container_only() {
-        match ctx.run_part(|| package.ole(ctx))? {
-            Ok(Some(ole)) => {
-                if let Some(year) = parse_ole_release_year(ole.window()) {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!(ATTRIBUTE_OLE_RELEASE_YEAR),
-                        year.to_string(),
-                    );
-                }
+        if let Ok(Some(ole)) = ctx.run_part(|| package.ole(ctx))? {
+            if let Some(year) = parse_ole_release_year(ole.window()) {
+                attributes.insert(
+                    cadmpeg_core::nonblank_const!(ATTRIBUTE_OLE_RELEASE_YEAR),
+                    year.to_string(),
+                );
             }
-            Ok(None) | Err(_) => {}
         }
     }
     let mut model_body = None;
