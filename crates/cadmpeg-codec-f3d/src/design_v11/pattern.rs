@@ -201,10 +201,9 @@ pub(super) fn rectangular(
             let record = (active[axis] || payload.is_some())
                 .then(|| records.next())
                 .flatten();
-            (
-                record,
-                record.and_then(DesignRectangularPatternDirection::direction),
-            )
+            let settled = generated.is_some() && active[axis];
+            let direction = record.and_then(|record| own_direction(record, settled, source));
+            (record, direction)
         };
         let direction = direction.map(|direction| {
             let extent = [stored.u_extent(), stored.v_extent()][axis];
@@ -410,6 +409,43 @@ fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) 
         instance[1][3] - seed[1][3],
         instance[2][3] - seed[2][3],
     ))
+}
+
+/// The direction of `record` in the frame of the component of the pattern. The
+/// two places beside an edge of another component take it there. `settled` states
+/// that the generated instances give the direction.
+fn own_direction(
+    record: &DesignRectangularPatternDirection,
+    settled: bool,
+    source: &mut Source<'_>,
+) -> Option<UnitVector3> {
+    let stored = record.direction()?;
+    let mut located = source.scope.input_places.iter();
+    let turned = located
+        .find(|located| located.places.group_record_index == record.record_index)
+        .and_then(|located| located.places.source.placement_in(&located.places.own))
+        .and_then(|placement| placement.apply_vector(stored.into()))
+        .and_then(|vector| UnitVector3::normalized(vector.get()))
+        .filter(|turned| {
+            crate::design::face_resolve::parallel_vectors(
+                (*turned).into(),
+                stored.into(),
+                EPS_DIRECTION_AGREEMENT,
+            ) != Some(cadmpeg_ir::topology::Sense::Forward)
+        });
+    let Some(turned) = turned else {
+        return Some(stored);
+    };
+    if !settled {
+        source.assume(
+            F3dLossCode::FeatureDirectionFrameAssumed,
+            format_args!(
+                "direction record {} is assumed to store the direction in the frame of the component of its edge, and the direction is taken into the frame of the component of the pattern (DR-95)",
+                record.record_index
+            ),
+        );
+    }
+    Some(turned)
 }
 
 /// The pick of the axis or sketch curve that the selection of `record` names,

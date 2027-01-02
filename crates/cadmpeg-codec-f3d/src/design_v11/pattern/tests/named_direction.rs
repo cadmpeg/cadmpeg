@@ -717,3 +717,57 @@ fn a_direction_along_an_edge_states_the_component_that_its_locators_name() {
         assert_eq!(stated.noted(unplaced), charged, "{own:?}");
     }
 }
+
+/// `f3d.md` §3.1 "Direction of a pattern along an edge of another component": the
+/// two places take the direction into the component of the pattern.
+#[test]
+fn a_direction_along_an_edge_of_a_turned_component_is_taken_into_the_frame_of_the_pattern() {
+    let directions = |turn: bool, generated: bool| {
+        let counts = [3, if generated { 1 } else { 2 }];
+        let mut pattern = scope(counts, [1.5, 2.5], 7, false);
+        if generated {
+            let frames = component_instances([0.0, 0.5, 1.0])
+                .frames()
+                .copied()
+                .collect();
+            stored(&mut pattern)
+                .try_set_instances(Some(DesignRectangularPatternInstances::Bodies(frames)))
+                .unwrap();
+        }
+        let mut source = place(&[], 0.0);
+        if turn {
+            let quarter_about_y = [
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ];
+            source.placement = quarter_about_y.try_into().unwrap();
+        }
+        pattern.product_owner = Some(owner(PART_UUID));
+        pattern.input_places = vec![DesignInputPlaces {
+            input: 23,
+            context_id: body_context(ROOT_UUID).try_into().unwrap(),
+            selects_elsewhere: false,
+            places: DesignProfilePlaces {
+                group_record_index: 20,
+                own: place(&["2"], 0.0),
+                source,
+            },
+        }];
+        let document = with_part(document(pattern), true, &["1", "2"]);
+        let stated = with_body_contexts(document).stated();
+        let FeatureOperation::Pattern(pattern) = &stated.operation else {
+            panic!("typed pattern");
+        };
+        let PatternLayout::Linear(LinearLayout { first, .. }) = &pattern.layout else {
+            panic!("linear layout");
+        };
+        let direction = Vector3::from(first.direction.resolved.unwrap());
+        let assumed = stated.noted(F3dLossCode::FeatureDirectionFrameAssumed);
+        ([direction.x, direction.y, direction.z], assumed)
+    };
+    assert_eq!(directions(false, false), (X, false));
+    assert_eq!(directions(true, false), ([0.0, 0.0, -1.0], true));
+    assert_eq!(directions(true, true), (X, false));
+}
