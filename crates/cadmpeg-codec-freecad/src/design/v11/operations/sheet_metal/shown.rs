@@ -234,10 +234,7 @@ impl Sheet {
             })
             .collect::<Vec<_>>();
         let outward = only(carriers.iter().map(|(_, sense)| *sense))
-            .map(|sense| match sense {
-                Sense::Forward => fold.normal,
-                Sense::Reversed => fold.normal.negated(),
-            })
+            .map(|sense| sense.orient(fold.normal))
             .ok_or("its stored body has no face in the plane of its bend line")?;
         let left = along.as_raw().cross(*outward.as_raw());
         let heights = carriers

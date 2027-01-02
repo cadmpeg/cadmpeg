@@ -4,6 +4,7 @@
 //! `siemens_nx.md` §7.1 "**The operation chain.**" states it.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -116,7 +117,7 @@ pub(crate) struct ObjectSaves {
 /// hold the header of exactly this operation.
 pub(crate) fn operation_saves(section: &[u8], headers: &[usize]) -> Vec<Option<ObjectSaves>> {
     let Some(objects) = ObjectStarts::read(section) else {
-        return vec![None; headers.len()];
+        return headers.iter().map(|_| None).collect();
     };
     let owners: Vec<_> = headers
         .iter()

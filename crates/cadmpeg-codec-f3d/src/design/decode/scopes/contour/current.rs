@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
-    distance_owner, linked_rule, local, typed, unit_vector, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
+    distance_owner, linked_rule, local, unit_vector, CARRIER_GUID, OWNER_GUID, SETTINGS_GUID,
 };
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::scopes::as_built_joint_code::flag;
@@ -55,13 +55,10 @@ fn record_body<'a>(
     (index, guid, version): (u32, &str, u32),
     zero_run: usize,
 ) -> Option<View<'a>> {
-    if !typed(types, index, guid, version) {
+    if types.version_of(index, guid) != Some(version) {
         return None;
     }
-    let start = *records.offsets(index).first()?;
-    let end = records
-        .next_offset(start.checked_add(1)?)
-        .unwrap_or(bytes.len());
+    let (start, end) = records.open_frame(bytes, index)?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.skip(INDEXED_HEADER)?;
     zeros(&mut view, zero_run)?;
@@ -104,7 +101,7 @@ fn profile_curves(
     let members = references(&mut view, types, None)?;
     let chain_of = match members.as_slice() {
         [] => return None,
-        [member] if typed(types, *member, PROFILE_SELECTION_GUID, 0) => Some(*member),
+        [member] if types.version_of(*member, PROFILE_SELECTION_GUID) == Some(0) => Some(*member),
         _ => None,
     };
     let Some(selection) = chain_of else {
@@ -208,11 +205,10 @@ pub(super) fn operation(
     if !view.is_empty() {
         return None;
     }
-    let bend_radius_override = scope.reference_members().values().any(|index| {
-        types
-            .get(u64::from(*index))
-            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(BEND_RADIUS_OVERRIDE_GUID))
-    });
+    let bend_radius_override = scope
+        .reference_members()
+        .values()
+        .any(|index| types.is(*index, BEND_RADIUS_OVERRIDE_GUID));
     let rule = linked_rule(bytes, records, types, settings.value, scope, sources);
     let (profile_curves, separate_picks) =
         profile_curves(bytes, records, types, profile_group.value).unwrap_or_default();

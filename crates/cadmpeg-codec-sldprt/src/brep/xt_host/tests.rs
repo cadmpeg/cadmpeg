@@ -128,6 +128,30 @@ fn records_at_one_offset_of_two_streams_of_one_section_are_two_parts() {
 }
 
 fn spindle_torus_brep(major: f64, points: &[[f64; 3]]) -> crate::brep::site::Brep {
+    decode_streams(&[spindle_torus_stream(major, points)])
+}
+
+/// The bodies that `streams` of one section hold.
+fn decode_streams(streams: &[Vec<u8>]) -> crate::brep::site::Brep {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let headers = streams.iter().map(|stream| {
+        let header = crate::parasolid::stream_header(stream).expect("header reads");
+        header.expect("transmit header")
+    });
+    let headers = headers.collect::<Vec<_>>();
+    let names = [
+        cadmpeg_ir::stream_name!("parasolid@0"),
+        cadmpeg_ir::stream_name!("parasolid@1"),
+    ];
+    let bodies = streams.iter().zip(&headers).zip(names);
+    let bodies =
+        bodies.map(|((stream, header), name)| super::BodyStream::new(stream, header, name));
+    let bodies = bodies.collect::<Vec<_>>();
+    super::decode_bodies(&ctx, &bodies, &cadmpeg_ir::stream_name!("parasolid"))
+        .expect("the streams decode")
+}
+
+fn spindle_torus_stream(major: f64, points: &[[f64; 3]]) -> Vec<u8> {
     use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     const POLE: u16 = 100;
     let mut nodes = XtNodes::new();
@@ -159,25 +183,26 @@ fn spindle_torus_brep(major: f64, points: &[[f64; 3]]) -> crate::brep::site::Bre
             .vertex(POLE, 16, POLE + 1)
             .point(POLE + 1, [0.0, 0.0, 0.004]);
     }
-    let stream = syn::parasolid_with_body(
+    syn::parasolid_with_body(
         syn::PLAIN_DESCRIPTION,
         syn::BODY_SCHEMA,
         &nodes.stream_body(),
-    );
-    let header = crate::parasolid::stream_header(&stream)
-        .expect("header reads")
-        .expect("transmit header");
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    super::decode_bodies(
-        &ctx,
-        &[super::BodyStream::new(
-            &stream,
-            &header,
-            cadmpeg_ir::stream_name!("parasolid@0"),
-        )],
-        &cadmpeg_ir::stream_name!("parasolid"),
     )
-    .expect("spindle torus stream decodes")
+}
+
+#[test]
+fn the_spindle_tori_of_two_streams_with_one_key_keep_two_sheets() {
+    let stream = || spindle_torus_stream(0.003, &[[0.008, 0.0, 0.0]]);
+    let brep = decode_streams(&[stream(), stream()]);
+    let [first, second] = &brep.surfaces[..] else {
+        panic!("one torus for each stream");
+    };
+    assert_eq!(first.id.key_str(), second.id.key_str());
+    assert_eq!(brep.procedural_surfaces.len(), 2);
+    assert!(!has_loss(
+        &brep,
+        crate::loss::SldprtLossCode::SurfaceTorusSheetUnresolved
+    ));
 }
 
 fn has_loss(brep: &crate::brep::site::Brep, code: crate::loss::SldprtLossCode) -> bool {
@@ -193,6 +218,12 @@ fn spindle_torus_selects_outer_and_inner_sheets_for_both_major_signs() {
             let brep = spindle_torus_brep(major, &[point]);
             assert_eq!(brep.faces.len(), 1);
             assert_eq!(brep.procedural_surfaces.len(), 1);
+            let key = |id: &str| id.rsplit_once('#').map(|(_, key)| key.to_owned());
+            let surface = key(brep.surfaces[0].id.as_str()).unwrap();
+            assert_eq!(
+                key(brep.procedural_surfaces[0].id.as_str()),
+                Some(format!("brep:{surface}"))
+            );
             assert!(matches!(
                 brep.procedural_surfaces[0].definition(),
                 ProceduralSurfaceDefinition::DegenerateTorus { select_outer }

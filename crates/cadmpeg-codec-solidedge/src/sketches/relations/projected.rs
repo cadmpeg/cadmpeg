@@ -19,14 +19,14 @@ use cadmpeg_ir::geometry::InlineCurve;
 use super::super::KEYPOINT_CLASS;
 use super::dimensions::{self, SavedGeometry};
 use super::geometric::{
-    self, COLINEAR_CLASS, CONCENTRIC_CLASS, EPS_TAN_MM, EQUAL_CLASS, FILLET_CLASS, FIX_CLASS,
-    HORIZ_CLASS, LINK_2D_CLASS, LINK_CLASS, OFFSET_CLASS, PARALLEL_CLASS, PERPENDICULAR_CLASS,
-    SYMMETRIC_CLASS, TANGENT_CLASS, VERT_CLASS,
+    self, COLINEAR_CLASS, CONCENTRIC_CLASS, EPS_TAN_MM, EQUAL_CLASS, FILLET_CLASS,
+    FILLET_OLDER_CLASS, FIX_CLASS, HORIZ_CLASS, LINK_2D_CLASS, LINK_CLASS, OFFSET_CLASS,
+    PARALLEL_CLASS, PERPENDICULAR_CLASS, SYMMETRIC_CLASS, TANGENT_CLASS, VERT_CLASS,
 };
 use super::operands::{self, CurvePair, Form, Operands, PointOnCurve, PointPair};
 use super::origin_proxy::{self, Embedded, ProjectedCurve2d};
 use super::{
-    build_point_relation, constraint_id, lies_on_curve, points_fit, MemberOutcome,
+    build_point_relation, constraint_id, lies_on_curve, meets_curve, points_fit, MemberOutcome,
     PointRelationKind, RelationCtx, SketchContext, ALIGN_HZ_CLASS, ALIGN_VT_CLASS,
     EPS_POINT_FIT_MM, INTERSECT_CLASS, POINT_ON_CLASS, UNDECIDED,
 };
@@ -158,7 +158,7 @@ pub(super) fn project_member(
         PARALLEL_CLASS | PERPENDICULAR_CLASS | TANGENT_CLASS | COLINEAR_CLASS
         | CONCENTRIC_CLASS | EQUAL_CLASS => project_pair(rctx, class, object),
         SYMMETRIC_CLASS => project_symmetric(rctx, object),
-        FILLET_CLASS => project_fillet(rctx, object),
+        FILLET_CLASS | FILLET_OLDER_CLASS => project_fillet(rctx, object),
         _ => Ok(None),
     }
 }
@@ -479,6 +479,24 @@ fn project_pair(
     let Some(target) = resolve(rctx, proxy) else {
         return Ok(None);
     };
+    let hole = if form == Form::Full && class == PERPENDICULAR_CLASS {
+        geometric::hole_center(rctx, if proxy_first { second } else { first })
+    } else {
+        None
+    };
+    if let (Some(center), PlanarCurve::Line { .. }) = (hole, &target.curve) {
+        return match meets_curve(Some(center), &target.curve) {
+            Some(true) => {
+                let relation = SketchRelation::Coincident {
+                    a: Operand::Entity(id.clone()),
+                    b: target.operand,
+                };
+                emit(rctx, object.id, target.older_tag, relation)
+            }
+            Some(false) => Ok(Some(MemberOutcome::Disagrees(geometric::HOLE_OFF_LINE))),
+            None => Ok(Some(MemberOutcome::Unread(UNDECIDED))),
+        };
+    }
     if form == Form::Short && class == TANGENT_CLASS && !target.plane {
         let decided = Shape::of_planar(saved)
             .zip(Shape::of_planar(&target.curve))
@@ -758,7 +776,7 @@ fn record_forms(class: &str) -> Option<&'static [RecordForm]> {
                 symmetric_2d::SECOND,
             ],
         )],
-        FILLET_CLASS => &[(
+        FILLET_CLASS | FILLET_OLDER_CLASS => &[(
             fillet_cns_2d::LEN,
             &[
                 fillet_cns_2d::FIRST,

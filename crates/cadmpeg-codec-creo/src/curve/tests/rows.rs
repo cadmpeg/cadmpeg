@@ -646,6 +646,130 @@ fn unframed_boundary_anchored_curve_row_reports_loss() {
     );
 }
 
+/// A chart-curve row `id` on the faces 1370 and 2109 with the bytes `links`
+/// after its compound close.
+fn linked_row(id: u8, links: &[u8]) -> Vec<u8> {
+    let mut row = vec![0x88, id, 0x00, 0x88, 0x2a, 0x01, 0xf6];
+    row.extend_from_slice(&[0x39, 0x20, 0x00, 0x2f, 0x14, 0x00, 0x18, 0x18]);
+    row.extend_from_slice(&[0x2f, 0x6f, 0x80, 0x2f, 0x14, 0x00, 0x18, 0x18]);
+    row.extend_from_slice(&[0x85, 0x5a, 0x88, 0x3d, 0x98, 0x84, 0x89, 0x76, 0, 0, 0xe3]);
+    row.extend_from_slice(links);
+    row.extend_from_slice(&[0xe1, 0xf5, 0x05, 0xf6, 0xe3]);
+    row
+}
+
+const STATED_FOUR: &[u8] = b"\xf8\x04\x88\xb1\x89\x14\x98\x18\x98\x43\x82\x05";
+const FOUR: &[u8] = b"\x88\xb1\x89\x14\x98\x18\x98\x43\x82\x05";
+const STATED_FIVE: &[u8] = b"\xf8\x05\x8b\xa2\x8b\xa3\x8b\xa4\x8b\xa5\x8e\xfd\x81\x63";
+const FIVE: &[u8] = b"\x8b\xa1\x8b\xa2\x8b\xa3\x8b\xa4\x8e\xfd\x81\x63";
+const NO_LIST: &[u8] = b"\x82\x05";
+
+/// The low bytes of the identifiers of the rows that read, and the number of
+/// rows that charge a loss. The rows have the links `rows`.
+fn linked_rows(rows: &[&[u8]]) -> (Vec<u32>, usize) {
+    linked_rows_after(NO_LIST, rows)
+}
+
+/// [`linked_rows`] after a named row with the links `named`.
+fn linked_rows_after(named: &[u8], rows: &[&[u8]]) -> (Vec<u32>, usize) {
+    let mut payload = b"crv_array\0topol_ref_data\0\xe3".to_vec();
+    payload.extend_from_slice(named);
+    payload.extend_from_slice(&[0xe1, 0xf5, 0x05, 0xf6, 0xe3]);
+    for (id, links) in (1_u8..).zip(rows) {
+        payload.extend(linked_row(id, links));
+    }
+    let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+        "test",
+        &[("VisibGeom", payload)],
+    ));
+    let code = crate::loss::CreoLossCode::VisibGeomCurveUntransferred.kind();
+    for row in &scan.curves.topology_rows {
+        assert_eq!(
+            row.faces.map(|face| face.map(NonZeroU32::get)),
+            [Some(1370), Some(2109)]
+        );
+        assert_eq!(row.next_edges, [6276, 2422]);
+        assert_eq!(row.feature_id, 2090);
+    }
+    (
+        scan.curves
+            .topology_rows
+            .iter()
+            .map(|row| row.id - 0x800)
+            .collect(),
+        scan.framing
+            .local_work_cap_losses
+            .iter()
+            .filter(|loss| loss.code == code)
+            .count(),
+    )
+}
+
+#[test]
+fn a_link_list_without_a_count_has_the_last_stated_size() {
+    assert_eq!(linked_rows(&[STATED_FOUR, FOUR]), (vec![1, 2], 0));
+    // Rows with and without a list can stand between the two.
+    assert_eq!(
+        linked_rows(&[STATED_FOUR, NO_LIST, b"\xf7\x15\x82\x05", FOUR, FOUR]),
+        (vec![1, 2, 3, 4, 5], 0)
+    );
+    // The named row can state the size.
+    assert_eq!(
+        linked_rows_after(STATED_FOUR, &[NO_LIST, FOUR]),
+        (vec![1, 2], 0)
+    );
+    // The last stated size applies, and an entity link can precede the list.
+    let linked = [&[0xf7, 0x15], FIVE].concat();
+    assert_eq!(
+        linked_rows(&[STATED_FOUR, STATED_FIVE, FIVE, &linked]),
+        (vec![1, 2, 3, 4], 0)
+    );
+}
+
+#[test]
+fn a_link_list_of_another_size_keeps_the_loss() {
+    // No row states a size.
+    assert_eq!(linked_rows(&[NO_LIST, FOUR, NO_LIST]), (vec![1, 3], 1));
+    // One link more, and one link fewer, than the stated size asks.
+    assert_eq!(linked_rows(&[STATED_FOUR, FIVE, NO_LIST]), (vec![1, 3], 1));
+    assert_eq!(linked_rows(&[STATED_FIVE, FOUR, NO_LIST]), (vec![1, 3], 1));
+    // A row that does not read can state a size, so the size is not known after it.
+    assert_eq!(
+        linked_rows(&[STATED_FOUR, FIVE, FOUR, NO_LIST]),
+        (vec![1, 4], 2)
+    );
+}
+
+#[test]
+fn a_link_list_size_does_not_pass_to_another_curve_array() {
+    let array = |rows: &[&[u8]]| {
+        let mut payload = b"crv_array\0topol_ref_data\0\xe3\xe1\xe3".to_vec();
+        for (id, links) in (1_u8..).zip(rows) {
+            payload.extend(linked_row(id, links));
+        }
+        payload
+    };
+    let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+        "test",
+        &[
+            ("VisibGeom", array(&[STATED_FOUR, FOUR])),
+            ("NovisGeom", array(&[NO_LIST, FOUR])),
+        ],
+    ));
+    assert_eq!(scan.curves.topology_rows.len(), 2);
+    assert_eq!(scan.curves.nonvisible_topology_rows.len(), 1);
+    let codes: Vec<_> = scan
+        .framing
+        .local_work_cap_losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect();
+    assert_eq!(
+        codes,
+        [crate::loss::CreoLossCode::NovisGeomCurveUntransferred.kind()]
+    );
+}
+
 #[test]
 fn unreadable_cross_section_curve_row_reports_or_keeps_valid_rows() {
     let mut payload = b"Sld_Xsections\0crv_array\0\xf2\xf8\x03\

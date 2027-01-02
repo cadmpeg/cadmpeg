@@ -15,8 +15,12 @@ use cadmpeg_ir::codec::write::EncodeInput;
 use std::io::Cursor;
 
 use cadmpeg_asm::asm_header;
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalTopology, HistoricalFaceSurface, SharedHistoricalNurbsSurface,
+};
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 
 use crate::test_support::native_fixture::{decode_full, f3d_native, update_f3d_native};
 use crate::test_support::round_trip::{decode_smbh, into_source_less, write};
@@ -133,6 +137,19 @@ fn decode_builds_valid_topology_and_geometry() {
     assert_eq!(result.ir().geometry.loops[0].coedges().len(), 3);
 }
 
+/// `topology` without the fit tolerances of its spline surfaces. The full
+/// decode states a tolerance on the construction of a surface.
+fn without_fit(mut topology: AsmHistoricalTopology) -> AsmHistoricalTopology {
+    for sample in &mut topology.face_samples {
+        if let HistoricalFaceSurface::Nurbs(surface) = &mut sample.surface {
+            let mut shape = NurbsSurface::clone(surface);
+            shape.set_cache_fit_tolerance(None);
+            *surface = SharedHistoricalNurbsSurface(std::sync::Arc::new(shape));
+        }
+    }
+    topology
+}
+
 #[test]
 fn history_topology_decode_matches_full_brep_graph() {
     for (bytes, expected_tag_count) in [
@@ -166,7 +183,7 @@ fn history_topology_decode_matches_full_brep_graph() {
             1,
         )
         .expect("valid BREP tolerances");
-        let mut full = crate::history::topology_rows::historical_topology_with_tags(&full_brep)
+        let full = crate::history::topology_rows::historical_topology_with_tags(&full_brep)
             .expect("topology budget")
             .expect("full topology");
         let history_brep = crate::brep::decode_history_topology(
@@ -180,13 +197,7 @@ fn history_topology_decode_matches_full_brep_graph() {
             .expect("topology budget")
             .expect("history topology");
 
-        full.face_samples.retain(|sample| {
-            !matches!(
-                sample.surface,
-                cadmpeg_f3d_native::history_records::HistoricalFaceSurface::Nurbs(_)
-            )
-        });
-        assert_eq!(history, full);
+        assert_eq!(without_fit(history.clone()), without_fit(full));
         assert_eq!(history.persistent_subentity_tags.len(), expected_tag_count);
     }
 }

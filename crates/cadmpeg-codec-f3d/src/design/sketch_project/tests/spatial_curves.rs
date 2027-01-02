@@ -406,3 +406,47 @@ fn spatial_midpoint_accepts_arc() {
         )
     ));
 }
+
+#[test]
+fn spatial_midpoint_of_a_line_far_from_the_origin_takes_no_point_off_it() {
+    const FAR: f64 = 1.0e308;
+    let placement = placement();
+    let sketch = crate::record_ids::neutral_spatial_sketch_id(&placement);
+    let point = SketchPoint::try_from(
+        cadmpeg_f3d_native::records::sketch_geometry::SketchPointDraft {
+            owner_reference: Some(42),
+            coordinates: cadmpeg_ir::math::Point2::new(0.0, 5.0),
+            ..crate::design::test_support::sketch_point_draft(
+                "f3d:Design/BulkStream.dat:point#201".to_owned(),
+                201,
+            )
+        },
+    )
+    .unwrap();
+    let line_curve = curve(202, 2, None);
+    let entities = [
+        SpatialSketchEntity::new(
+            cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, 201),
+            sketch.clone(),
+            SpatialSketchGeometry::point(Point3::new(0.0, 5.0, 0.0)).unwrap(),
+        )
+        .with_native_ref(Some(point.id.clone())),
+        SpatialSketchEntity::new(
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch, 2, 0),
+            sketch.clone(),
+            SpatialSketchGeometry::line(Point3::new(FAR, 0.0, 0.0), Point3::new(FAR, 10.0, 0.0))
+                .unwrap(),
+        )
+        .with_native_ref(Some(line_curve.id.clone())),
+    ];
+    let constraints = project_spatial_sketch_constraints(
+        &[placement],
+        &[relation(0x1000, [201, 202])],
+        &[point],
+        &[line_curve],
+        &[],
+        &entities,
+        0.0,
+    );
+    assert!(constraints.is_empty(), "{constraints:?}");
+}

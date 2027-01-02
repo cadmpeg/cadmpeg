@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Container opening and detection for ISO 16739 IFC (`.ifc`, `.ifczip`).
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::path::Path;
 
-use cadmpeg_container::{ArchiveSnapshot, MemberPath};
+use cadmpeg_container::{ArchiveSnapshot, MemberPath, ZipCompression};
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::xml::{local_name, root_tag};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::dialect;
 
@@ -29,6 +37,7 @@ pub(crate) enum ExchangeSchemaKind {
 pub(crate) struct OpenedIfc<'a> {
     pub(crate) text: View<'a>,
     pub(crate) package: Package<'a>,
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 /// Physical packaging of an opened IFC document.
@@ -108,6 +117,7 @@ pub(crate) fn open<'a>(
     Ok(OpenedIfc {
         text: source,
         package: Package::Bare,
+        given_up: Vec::new(),
     })
 }
 
@@ -123,11 +133,36 @@ fn open_zip<'a>(ctx: &DecodeContext<'a>, source: View<'a>) -> Result<OpenedIfc<'
     }
     let mut spf_roots = Vec::new();
     let mut xml_roots = Vec::new();
+    let mut failed_members = Vec::new();
     for entry in archive.entries() {
         if entry.name.ends_with('/') {
             continue;
         }
-        let start = archive.member_start(ctx, entry)?;
+        let start = match ctx.run_part(|| archive.member_start(ctx, entry))? {
+            Ok(Some(start)) => Some(start),
+            Ok(None) if entry.compression == ZipCompression::Deflate && !entry.encrypted => {
+                failed_members.push((
+                    entry.name.clone(),
+                    entry.header_start,
+                    entry.stored(source).ok(),
+                    CodecError::malformed(format_args!(
+                        "IFCZIP member {:?} failed DEFLATE probe",
+                        entry.name
+                    )),
+                ));
+                continue;
+            }
+            Ok(None) => None,
+            Err(error) => {
+                failed_members.push((
+                    entry.name.clone(),
+                    entry.header_start,
+                    entry.stored(source).ok(),
+                    error,
+                ));
+                continue;
+            }
+        };
         let start_bytes = start.as_deref();
         if let Some(bytes) = start_bytes {
             if is_ifc_exchange(bytes)
@@ -153,11 +188,29 @@ fn open_zip<'a>(ctx: &DecodeContext<'a>, source: View<'a>) -> Result<OpenedIfc<'
             ));
         }
         None => {
+            if let Some((_, _, _, error)) = failed_members
+                .into_iter()
+                .find(|(name, _, _, _)| has_ifc_extension(name))
+            {
+                return Err(error);
+            }
             return Err(CodecError::WrongFormat(
                 "IFCZIP archive contains no IFC Part 21 member".into(),
             ));
         }
     };
+    let mut given_up = Vec::new();
+    for (name, header_start, stored, error) in failed_members {
+        if name == root_name {
+            continue;
+        }
+        let part = match stored {
+            Some(view) => Part::new("ifc", "zip-member", view, [ArenaClass::Model]),
+            None => Part::at("ifc", "zip-member", header_start, &[], [ArenaClass::Model]),
+        }
+        .named(name);
+        given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+    }
     let text = archive.open(ctx, &root_name)?;
     if is_ifcxml(text.window()) {
         return Err(dialect::refuse_ifcxml(
@@ -185,6 +238,7 @@ fn open_zip<'a>(ctx: &DecodeContext<'a>, source: View<'a>) -> Result<OpenedIfc<'
             root_name,
             data_start,
         }),
+        given_up,
     })
 }
 
@@ -445,7 +499,7 @@ const IFCXML_NAMESPACES: [&[u8]; 3] = [
 ];
 
 fn xml_root(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
-    let (name, attributes) = root_tag(&bytes[..bytes.len().min(4096)])?;
+    let (name, attributes) = root_tag(bytes.get(..bytes.len().min(4096))?)?;
     Some((local_name(name), attributes))
 }
 

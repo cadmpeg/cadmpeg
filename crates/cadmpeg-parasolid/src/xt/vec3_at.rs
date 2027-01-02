@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Offset read of three big-endian `f64` values.
 #![deny(clippy::disallowed_methods)]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::View;
 

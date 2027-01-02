@@ -81,6 +81,20 @@ Parsed by:
 | 4 | 4 | `second_one` | `u32` | little | spec | little-endian u32 `1`, u32 `1` · value `1` |
 | 8 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` · value `4294967295` |
 
+## `hole_wizard_record_end_sentinel`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
+
+The end of a Hole Wizard record after its f64, in place of u32 `1` and eight zero bytes. Zero bytes up to the next object or the end of the stream follow it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `zeros` | `bytes[16]` | little | spec | sixteen zero bytes |
+| 16 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` after its f64 · value `4294967295` |
+
 ## `feature_input_shifted_scalar_trailer`
 
 Spec §2 · layout: byte offsets · size: 35 B
@@ -5017,7 +5031,7 @@ Parsed by:
 
 ## `component_profile_source_placements`
 
-Spec §2 · layout: byte offsets · size: 85 B
+Spec §2 · layout: byte offsets · size: 89 B
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
@@ -5030,6 +5044,7 @@ Parsed by:
 | 45 | 4 | `source` | `u32` | little | spec | Other unextended children place the source record at prefix +45 |
 | 69 | 4 | `extended_source` | `u32` | little | spec | the source record starts at prefix +69 or at prefix +81 |
 | 81 | 4 | `late_extended_source` | `u32` | little | spec | the source record starts at prefix +69 or at prefix +81 |
+| 85 | 4 | `versioned_source` | `u32` | little | spec | a u32 version word at prefix +81 and a complete source record at prefix +85 |
 
 Unstated regions:
 
@@ -6819,7 +6834,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `flag` | `u32` | little | spec | a little-endian u32 (`0` or `1`), a `moSingleFaceRef_w` object and its in-context support |
+| 0 | 4 | `flag` | `u32` | little | spec | a little-endian u32 (from `0` to `9`), a `moSingleFaceRef_w` object and its in-context support |
 
 ## `fillet_entry_tail_before_10000`
 
@@ -6833,6 +6848,22 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 58 | `zeros` | `bytes[58]` | little | spec | is followed by 58 zero bytes in place of its 62-byte tail |
+
+## `variable_fillet_lists_lead`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 7 B
+
+The bytes between the dimension lists of a variable fillet and its edge lists.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/variable_fillet.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero` | `u8` | little | spec | seven bytes (a zero byte, a flag byte that is `0` or `1` |
+| 1 | 1 | `flag` | `u8` | little | spec | a flag byte that is `0` or `1` |
+| 2 | 4 | `word` | `u32` | little | spec | a little-endian u32 that is `0` or `1`, and a zero byte |
+| 6 | 1 | `close` | `u8` | little | spec | a little-endian u32 that is `0` or `1`, and a zero byte |
 
 ## `fillet_end_block_before_10000`
 

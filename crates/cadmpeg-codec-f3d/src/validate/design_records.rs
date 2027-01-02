@@ -361,33 +361,26 @@ pub(super) fn validate_feature_timelines(
     if !ctx.holds_design_intent() {
         return Ok(());
     }
+    let order =
+        crate::design::features::ordinals(&native.design_parameter_scopes, native.order_records());
+    for (unread, _) in &order.unread_streams {
+        let entity = native
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| design_stream(&scope.id) == *unread)
+            .map(|scope| scope.id.clone());
+        push_constant_finding(
+            findings,
+            Check::NativeLinks,
+            "Fusion Design scopes have no complete authored order",
+            entity,
+        );
+    }
     let mut scope_positions = HashMap::<&str, u64>::new();
-    match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
-        &native.design_parameter_scopes,
-        native.order_records(),
-    ) {
-        Ok(authored) => {
-            for scope in &native.design_parameter_scopes {
-                let stream = design_stream(&scope.id);
-                let Some(position) = authored.get(&(stream, scope.record_index)) else {
-                    continue;
-                };
-
-                scope_positions.insert(scope.id.as_str(), *position);
-            }
-        }
-        Err(error) if error.is_fatal() => return Err(error),
-        Err(_) => {
-            let entity = native
-                .design_parameter_scopes
-                .first()
-                .map(|scope| scope.id.clone());
-            push_constant_finding(
-                findings,
-                Check::NativeLinks,
-                "Fusion Design scopes have no complete authored order",
-                entity,
-            );
+    for scope in &native.design_parameter_scopes {
+        let stream = design_stream(&scope.id);
+        if let Some(position) = order.positions.get(&(stream, scope.record_index)) {
+            scope_positions.insert(scope.id.as_str(), *position);
         }
     }
 
@@ -400,9 +393,7 @@ pub(super) fn validate_feature_timelines(
         &native.asm_histories,
         &native.design_feature_timelines,
     );
-    let leaders =
-        crate::design::features::ordinals(&native.design_parameter_scopes, native.order_records())
-            .leaders;
+    let leaders = order.leaders;
     let item_of = |scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope| {
         leaders
             .get(&(design_stream(&scope.id), scope.record_index))

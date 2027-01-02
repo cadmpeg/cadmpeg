@@ -312,6 +312,8 @@ pub(super) struct Geometry<'p> {
     pub(super) origin: bool,
 }
 
+const SIDED_DISTANCE: &str = "the writer writes no side of a circle for a distance";
+
 pub(super) fn candidate<'a>(
     constraint: &'a SketchConstraint<Planar>,
     member: &dyn Fn(&Operand<Planar>) -> Result<Entity, &'static str>,
@@ -324,8 +326,12 @@ pub(super) fn candidate<'a>(
             b,
             along,
             doubled,
+            sides,
             value,
         } => {
+            if sides.is_some() {
+                return Err(SIDED_DISTANCE);
+            }
             if *doubled == Some(true) {
                 return Err(
                     "the geometry of a Fusion linear diameter is not stated (f3d-open-items.md DR-917)",

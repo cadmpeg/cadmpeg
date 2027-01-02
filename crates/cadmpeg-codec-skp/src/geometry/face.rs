@@ -2,6 +2,8 @@
 //! Face plane validation, loop validation, and winding checks for `skp` geometry.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -66,7 +68,7 @@ pub(super) fn prepare_face(
         return None;
     }
 
-    let mut valid_loops: Vec<ValidatedLoop> = Vec::with_capacity(raw_loops.len());
+    let mut valid_loops: Vec<ValidatedLoop> = Vec::new();
     let mut dropped_inner = false;
 
     for (ord, raw_loop) in raw_loops.iter().enumerate() {
@@ -98,9 +100,9 @@ pub(super) fn prepare_face(
         }
     }
 
-    let outer_pts = &valid_loops[0].2;
-    let stored_n = Vector3::new(face.plane[0], face.plane[1], face.plane[2]);
-    let stored_d_in = face.plane[3];
+    let (_, _, outer_pts) = valid_loops.first()?;
+    let [nx, ny, nz, stored_d_in] = face.plane;
+    let stored_n = Vector3::new(nx, ny, nz);
     let mut derived_plane = false;
     let normal =
         if stored_n.norm().is_finite() && stored_n.norm() > MIN_NORM && stored_d_in.is_finite() {
@@ -162,7 +164,7 @@ pub(super) fn prepare_face(
     let u_axis = derive_reference_direction(normal);
     let plane = PlaneSurface::try_new(origin_mm, normal, u_axis).ok()?;
 
-    let mut loops = Vec::with_capacity(valid_loops.len());
+    let mut loops = Vec::new();
     let mut classified = true;
     for (idx, (source_ordinal, coedges, points_mm)) in valid_loops.into_iter().enumerate() {
         let signed_area = polygon_signed_area(&points_mm, normal);
@@ -206,8 +208,8 @@ fn validate_loop(
     if uses.is_empty() {
         return Err("empty loop");
     }
-    let mut coedges = Vec::with_capacity(uses.len());
-    let mut points = Vec::with_capacity(uses.len());
+    let mut coedges = Vec::new();
+    let mut points = Vec::new();
     let mut first_start: Option<VertexIdx> = None;
     let mut prev_end: Option<VertexIdx> = None;
     for use_ in uses {
@@ -263,14 +265,19 @@ fn mean_point(points: &[Point3]) -> Option<Point3> {
 }
 
 fn polygon_signed_area(points: &[Point3], normal: Vector3) -> f64 {
-    if points.len() < 3 {
+    let Some((&origin, rest)) = points.split_first() else {
+        return 0.0;
+    };
+    if rest.len() < 2 {
         return 0.0;
     }
-    let origin = points[0];
     let mut acc = Vector3::new(0.0, 0.0, 0.0);
-    for pair in points[1..].windows(2) {
-        let u = pair[0].vector_from(origin);
-        let v = pair[1].vector_from(origin);
+    for pair in rest.windows(2) {
+        let [a, b] = *pair else {
+            continue;
+        };
+        let u = a.vector_from(origin);
+        let v = b.vector_from(origin);
         let cross = u.cross(v);
         acc = Vector3::new(acc.x + cross.x, acc.y + cross.y, acc.z + cross.z);
     }

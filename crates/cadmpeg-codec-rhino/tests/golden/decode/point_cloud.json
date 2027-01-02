@@ -311,7 +311,33 @@
   },
   "source_fidelity": {
     "annotations": {
-      "exactness": {},
+      "exactness": {
+        "rhino:object:body#record-000000-offset-177": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:region#record-000000-offset-177": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:shell#record-000000-offset-177": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:vertex#record-000000-offset-177.0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:vertex#record-000000-offset-177.1": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        }
+      },
       "provenance": {}
     },
     "codec_digests": {},

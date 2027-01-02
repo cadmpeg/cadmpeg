@@ -2,6 +2,8 @@
 //! Bounded XML detection and metadata extraction for `SpaceClaim` / Discovery
 //! OPC package parts.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -409,9 +411,9 @@ fn skip_xml_prologue(bytes: &[u8]) -> Option<&[u8]> {
 }
 
 fn trim_leading_ascii_ws(mut bytes: &[u8]) -> &[u8] {
-    while let Some(&first) = bytes.first() {
+    while let Some((&first, tail)) = bytes.split_first() {
         if first.is_ascii_whitespace() {
-            bytes = &bytes[1..];
+            bytes = tail;
         } else {
             break;
         }

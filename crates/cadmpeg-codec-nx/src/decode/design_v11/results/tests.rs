@@ -218,3 +218,29 @@ fn an_overlong_lineage_loss_names_the_modifier_bound() {
         merged[0]
     );
 }
+
+#[test]
+fn unproduced_body_entities_receive_no_structured_name() {
+    let (mut ir, history) = part();
+    let unproduced = BTreeSet::from([ir.geometry.bodies[0].id.clone()]);
+    let mut losses = Vec::new();
+    let mut design = Design::default();
+    state(&ir, &history, &mut design, &unproduced, &mut losses).unwrap();
+    assert!(design.names.entries().is_empty(), "{:?}", design.names);
+    assert!(losses.is_empty(), "{losses:?}");
+    let definition = cadmpeg_ir::ids::ProductDefinitionId::mint("nx:part:root#0").unwrap();
+    design.scopes.push(cadmpeg_ir::design::scope::DesignScope {
+        unproduced,
+        ..cadmpeg_ir::design::scope::DesignScope::new(definition)
+    });
+    ir.design = design;
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings;
+    assert!(
+        !findings.iter().any(|finding| {
+            finding.rule.as_str() == "design.entity-unproduced-body-must-no-structured"
+        }),
+        "{findings:?}"
+    );
+}

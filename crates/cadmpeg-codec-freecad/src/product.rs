@@ -7,6 +7,7 @@ use crate::native::document_definition_id;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
 use crate::placement::{own_placement_matrix, placement_components, placement_matrix};
+use crate::property_type::{LinkForm, PLACEMENT_LIST_TAG};
 use crate::real_list;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::serde_erase::json;
@@ -339,7 +340,7 @@ pub(crate) fn transfer(
                     placement_value(scale_property(&owned, true), &mut placeable, &mut deferred)?
                         .flatten();
                 let element_transforms = placement_value(
-                    stored(&owned, "PlacementList", |property| {
+                    stored(&owned, PLACEMENT_LIST_TAG, |property| {
                         parse_placement_list(property, entries)
                     }),
                     &mut placeable,
@@ -499,7 +500,7 @@ fn dropped_element_names(
     Ok(xml
         .root_element()
         .children()
-        .filter(|root| root.has_tag_name("LinkList"))
+        .filter(|root| root.has_tag_name(LinkForm::LinkList.root()))
         .flat_map(|root| root.children())
         .filter(|child| child.has_tag_name("Link"))
         .filter_map(|child| child.attribute("value"))
@@ -2251,35 +2252,29 @@ fn parse_placement_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<FiniteFrame>, CodecError> {
-    read_real_list::<7>(
-        property,
-        "App::PropertyPlacementList",
-        "PlacementList",
-        entries,
-    )?
-    .iter()
-    .map(|values| {
-        placement_components(values.as_raw()).ok_or_else(|| {
-            CodecError::Malformed("PlacementList contains an invalid placement value".into())
+    read_real_list::<7>(property, "App::PropertyPlacementList", entries)?
+        .iter()
+        .map(|values| {
+            placement_components(values.as_raw()).ok_or_else(|| {
+                CodecError::Malformed("PlacementList contains an invalid placement value".into())
+            })
         })
-    })
-    .collect()
+        .collect()
 }
 
 pub(crate) fn parse_vector_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<cadmpeg_ir::scalar::FiniteVector<3>>, CodecError> {
-    read_real_list(property, "App::PropertyVectorList", "VectorList", entries)
+    read_real_list(property, "App::PropertyVectorList", entries)
 }
 
 fn read_real_list<const N: usize>(
     property: &PropertyRecord,
     expected_type: &str,
-    name: &str,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<cadmpeg_ir::scalar::FiniteVector<N>>, CodecError> {
-    require_root(property, expected_type, name, name)?;
+    let name = require_root(property, expected_type, &property.name)?;
     real_list::read_property_list(property, |entry| entries.get(entry).copied()).map_err(|fault| {
         match fault {
             real_list::EntryReadFault::Multiple => CodecError::malformed(format_args!(
@@ -2301,15 +2296,7 @@ fn single_link<'a>(
     expected_type: &str,
     name: &str,
 ) -> Result<Option<&'a crate::native::LinkTarget>, CodecError> {
-    let root = crate::property_type::property_type(expected_type)
-        .and_then(|spec| spec.root)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "product property {} has unsupported link type {expected_type} for {name}",
-                property.id
-            ))
-        })?;
-    require_root(property, expected_type, name, root)?;
+    require_root(property, expected_type, name)?;
     if property.links().len() != 1 {
         return Err(CodecError::malformed(format_args!(
             "product property {} requires one {name} target, found {}",
@@ -2325,7 +2312,7 @@ fn link_list<'a>(
     expected_type: &str,
     name: &str,
 ) -> Result<&'a [Option<crate::native::LinkTarget>], CodecError> {
-    require_root(property, expected_type, name, "LinkList")?;
+    require_root(property, expected_type, name)?;
     if property
         .values()
         .iter()
@@ -2344,23 +2331,39 @@ fn require_root(
     property: &PropertyRecord,
     expected_type: &str,
     name: &str,
-    root: &str,
-) -> Result<(), CodecError> {
+) -> Result<&'static str, CodecError> {
     if property.type_name != expected_type {
         return Err(CodecError::malformed(format_args!(
             "product property {} has runtime type {}, expected {expected_type} for {name}",
             property.id, property.type_name
         )));
     }
+    let root = root_of(property, expected_type, name)?;
     if property.values().first().map(|value| value.tag.as_str()) != Some(root)
-        || crate::facts::unrepeated(property, root).is_none()
+        || property.unrepeated(root).is_none()
     {
         return Err(CodecError::malformed(format_args!(
             "product property {} requires one {root} value for {name}",
             property.id
         )));
     }
-    Ok(())
+    Ok(root)
+}
+
+/// The element that holds the value of a property of `type_name`.
+fn root_of(
+    property: &PropertyRecord,
+    type_name: &str,
+    name: &str,
+) -> Result<&'static str, CodecError> {
+    crate::property_type::property_type(type_name)
+        .and_then(|spec| spec.root)
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "product property {} has no root tag for {type_name} ({name})",
+                property.id
+            ))
+        })
 }
 
 fn single_value<'a>(
@@ -2374,14 +2377,7 @@ fn single_value<'a>(
             property.id, property.type_name
         )));
     }
-    let root = crate::property_type::property_type(expected_type)
-        .and_then(|spec| spec.root)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "product property {} has no root tag for {expected_type} ({name})",
-                property.id
-            ))
-        })?;
+    let root = root_of(property, expected_type, name)?;
     let value = property.sole_value(root).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "product property {} requires one {root} value for {name}",
@@ -2416,7 +2412,7 @@ fn metadata_string(properties: &[&PropertyRecord], name: &str) -> Option<String>
     if property.type_name != "App::PropertyString" {
         return None;
     }
-    let value = property.sole_value("String")?;
+    let value = property.sole_value(crate::property_type::STRING_TAG)?;
     value.attributes.get("value").cloned()
 }
 
@@ -2509,8 +2505,8 @@ fn scale_property<'a>(
 }
 
 fn vector_property(property: &PropertyRecord) -> Result<FiniteVector<3>, CodecError> {
-    let (_, value) = single_value(property, "App::PropertyVector", "ScaleVector")?;
-    crate::facts::vector_value(value).ok_or_else(|| {
+    single_value(property, "App::PropertyVector", "ScaleVector")?;
+    crate::facts::sole_vector(property).ok_or_else(|| {
         CodecError::malformed(format_args!(
             "product property {} has an invalid finite value for ScaleVector",
             property.id

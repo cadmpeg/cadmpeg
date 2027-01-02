@@ -2,6 +2,8 @@
 //! Sequential moniker header framing for `CLSID_JMTopologyProxy`
 //! objects (`docs/formats/solidedge.md` §7.6).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{bounded_len, View};
@@ -141,7 +143,7 @@ fn read_pair_list(
     if require_nonempty && rows.is_empty() {
         return None;
     }
-    let mut pairs = Vec::with_capacity(rows.len().checked_div(PAIR_BYTES)?);
+    let mut pairs = Vec::new();
     for pair in rows.chunks_exact(PAIR_BYTES) {
         let guid_index = View::u32_le_at(pair, 0)?;
         let face_index = View::u32_le_at(pair, WORD)?;

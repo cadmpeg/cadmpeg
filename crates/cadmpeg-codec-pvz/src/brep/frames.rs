@@ -101,7 +101,7 @@ fn unit_across(value: Vec3, axis: Vec3) -> Result<Vec3, CarrierRefusal> {
 }
 
 fn perpendicular(a: Vec3, b: Vec3) -> bool {
-    dot(a, b).abs() <= EPS_FRAME_RELATIVE * norm(a) * norm(b)
+    vector3(a).is_perpendicular_to(vector3(b), EPS_FRAME_RELATIVE)
 }
 
 fn equal_length(a: Vec3, b: Vec3) -> bool {

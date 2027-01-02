@@ -3,6 +3,8 @@
 //! and container summary construction.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -127,7 +129,7 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
 
     if bytes.starts_with(Z3_VARIANT_MAGIC) {
         let scan_end = bytes.len().min(MAX_DETECT_SCAN_BYTES);
-        if has_known_marker(&bytes[..scan_end]) {
+        if has_known_marker(bytes.get(..scan_end).unwrap_or(bytes)) {
             return Confidence::High;
         }
         let star_run = bytes
@@ -165,7 +167,7 @@ pub(crate) fn open(
     }
 
     let body_start = header.preamble_len.min(bytes.len());
-    let body = &bytes[body_start..];
+    let body = bytes.get(body_start..).unwrap_or(&[]);
     let mut marker_counts = BTreeMap::new();
     let mut previews = Vec::new();
     let mut scan_capped = false;
@@ -177,7 +179,7 @@ pub(crate) fn open(
         }
         let budget_step = scan_limit;
         let scan_slice = if work.charge_by(budget_step) {
-            &body[..scan_limit]
+            body.get(..scan_limit).unwrap_or(body)
         } else {
             scan_capped = true;
             &[]
@@ -357,7 +359,7 @@ fn parse_header(bytes: &[u8]) -> Option<ParsedHeader> {
 
     if bytes.starts_with(Z3_VARIANT_MAGIC) {
         let scan_end = bytes.len().min(MAX_DETECT_SCAN_BYTES);
-        let has_marker = has_known_marker(&bytes[..scan_end]);
+        let has_marker = has_known_marker(bytes.get(..scan_end).unwrap_or(bytes));
         let star_run = bytes
             .get(2..)
             .map_or(0, |tail| tail.iter().take_while(|&&b| b == b'*').count());
@@ -396,16 +398,24 @@ fn parse_768_lines(
         if bytes.get(LINE_LEN..LINE2_TAG_END) != Some(LINE2_TAG.as_slice()) {
             reasons.push("line 2 of 768-byte preamble does not start with '@,'".to_owned());
         }
-        if !all_stars(&bytes[LINE2_VAR_END..LINE2_NL]) || bytes[LINE2_NL] != b'\n' {
+        if !bytes.get(LINE2_VAR_END..LINE2_NL).is_some_and(all_stars)
+            || bytes.get(LINE2_NL) != Some(&b'\n')
+        {
             reasons.push("line 2 padding or newline delimiter is noncanonical".to_owned());
         }
-        if !all_stars(&bytes[LINE3_VAR_END..LINE3_NL]) || bytes[LINE3_NL] != b'\n' {
+        if !bytes.get(LINE3_VAR_END..LINE3_NL).is_some_and(all_stars)
+            || bytes.get(LINE3_NL) != Some(&b'\n')
+        {
             reasons.push("line 3 padding or newline delimiter is noncanonical".to_owned());
         }
-        if !all_stars(&bytes[LINE4_VAR_END..LINE4_NL]) || bytes[LINE4_NL] != b'\n' {
+        if !bytes.get(LINE4_VAR_END..LINE4_NL).is_some_and(all_stars)
+            || bytes.get(LINE4_NL) != Some(&b'\n')
+        {
             reasons.push("line 4 padding or newline delimiter is noncanonical".to_owned());
         }
-        if !all_stars(&bytes[LINE5_START..LINE5_NL]) || bytes[LINE5_NL] != b'\n' {
+        if !bytes.get(LINE5_START..LINE5_NL).is_some_and(all_stars)
+            || bytes.get(LINE5_NL) != Some(&b'\n')
+        {
             reasons.push("line 5 padding or newline delimiter is noncanonical".to_owned());
         }
     }
@@ -435,14 +445,14 @@ fn is_full_768_header(bytes: &[u8], magic: [u8; 2]) -> bool {
     bytes.len() >= PREAMBLE_LEN
         && is_full_768_line1(bytes, magic)
         && bytes.get(LINE_LEN..LINE2_TAG_END) == Some(LINE2_TAG.as_slice())
-        && all_stars(&bytes[LINE2_VAR_END..LINE2_NL])
-        && bytes[LINE2_NL] == b'\n'
-        && all_stars(&bytes[LINE3_VAR_END..LINE3_NL])
-        && bytes[LINE3_NL] == b'\n'
-        && all_stars(&bytes[LINE4_VAR_END..LINE4_NL])
-        && bytes[LINE4_NL] == b'\n'
-        && all_stars(&bytes[LINE5_START..LINE5_NL])
-        && bytes[LINE5_NL] == b'\n'
+        && bytes.get(LINE2_VAR_END..LINE2_NL).is_some_and(all_stars)
+        && bytes.get(LINE2_NL) == Some(&b'\n')
+        && bytes.get(LINE3_VAR_END..LINE3_NL).is_some_and(all_stars)
+        && bytes.get(LINE3_NL) == Some(&b'\n')
+        && bytes.get(LINE4_VAR_END..LINE4_NL).is_some_and(all_stars)
+        && bytes.get(LINE4_NL) == Some(&b'\n')
+        && bytes.get(LINE5_START..LINE5_NL).is_some_and(all_stars)
+        && bytes.get(LINE5_NL) == Some(&b'\n')
 }
 
 fn all_stars(slice: &[u8]) -> bool {

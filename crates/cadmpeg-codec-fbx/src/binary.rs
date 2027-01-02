@@ -1,14 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Autodesk FBX binary (v7.1–v7.4 32-bit and v7.5+ 64-bit) node-tree parser.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_container::compression::inflate_zlib_member_owned;
 use cadmpeg_core::decode::{
-    index_from_u32, index_from_u64, u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget,
+    index_from_u32, index_from_u64, u64_from_index, ArenaClass, DecodeContext, ExpandSpec, View,
+    WorkBudget,
 };
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::ast::{FbxDocument, FbxNode, FbxProperty};
 use crate::detect::{FBX_BINARY_HEADER_LEN, FBX_BINARY_MAGIC};
@@ -77,6 +86,7 @@ struct BinaryParser<'a, 'ctx> {
     node_count: usize,
     raw_bytes_retained: usize,
     losses: Vec<LossNote>,
+    given_up: Vec<GivenUpPart>,
     capped: bool,
     noted_unknown_prop_type: bool,
     noted_unknown_prop_encoding: bool,
@@ -137,6 +147,7 @@ pub(crate) fn parse<'a>(
         node_count: 0,
         raw_bytes_retained: 0,
         losses: Vec::new(),
+        given_up: Vec::new(),
         capped: false,
         noted_unknown_prop_type: false,
         noted_unknown_prop_encoding: false,
@@ -149,6 +160,7 @@ pub(crate) fn parse<'a>(
         nodes,
         total_node_count: parser.node_count,
         losses: parser.losses,
+        given_up: parser.given_up,
     })
 }
 
@@ -276,18 +288,20 @@ impl<'a> BinaryParser<'a, '_> {
                 break;
             }
 
-            self.node_count = self
-                .node_count
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("FBX binary node count overflowed"))?;
+            let Some(next_node_count) = self.node_count.checked_add(1) else {
+                self.note_capped("FBX binary node count overflowed");
+                break;
+            };
+            self.node_count = next_node_count;
             let name = String::from_utf8_lossy(name_bytes).into_owned();
             let properties =
                 self.parse_properties(props_start, props_end, header.num_properties, &name)?;
 
             let children = if props_end < end_offset {
-                let next_depth = depth.checked_add(1).ok_or_else(|| {
-                    CodecError::malformed("FBX binary node nesting depth overflowed")
-                })?;
+                let Some(next_depth) = depth.checked_add(1) else {
+                    self.note_capped("FBX binary node nesting depth overflowed");
+                    break;
+                };
                 self.parse_node_list(props_end, end_offset, next_depth)?
             } else {
                 Vec::new()
@@ -416,8 +430,9 @@ impl<'a> BinaryParser<'a, '_> {
                     };
                     if len > MAX_BINARY_STRING_BYTES {
                         self.note_capped("FBX binary string property exceeded size cap");
+                        let clipped = bytes.get(..MAX_BINARY_STRING_BYTES).unwrap_or(bytes);
                         props.push(FbxProperty::String(
-                            String::from_utf8_lossy(&bytes[..MAX_BINARY_STRING_BYTES]).into_owned(),
+                            String::from_utf8_lossy(clipped).into_owned(),
                         ));
                     } else {
                         props.push(FbxProperty::String(
@@ -545,43 +560,69 @@ impl<'a> BinaryParser<'a, '_> {
         let decoded_bytes: Vec<u8>;
         let data_slice: &[u8] = match encoding {
             0 => {
-                if payload_view.window().len() < expected_len {
+                let Some(slice) = payload_view.window().get(..expected_len) else {
                     self.losses.push(FbxLossCode::SyntaxNoncanonical.note(format!(
                         "FBX uncompressed array in `{node_name}` shorter than declared element count"
                     )));
                     return Ok(None);
-                }
-                &payload_view.window()[..expected_len]
+                };
+                slice
             }
             1 => {
                 if expected_u64 > self.ctx.per_expand_allowance() {
-                    self.note_capped(
-                        "FBX zlib-compressed array exceeded per-expand decompression allowance",
-                    );
+                    let msg =
+                        "FBX zlib-compressed array exceeded per-expand decompression allowance";
+                    let part = Part::new("fbx", "zlib-array", payload_view, [ArenaClass::Model])
+                        .named(node_name);
+                    self.given_up.push(self.ctx.give_up_part(
+                        part,
+                        Cause::Undecoded,
+                        CodecError::NotImplemented(msg.to_owned()),
+                    )?);
+                    self.note_capped(msg);
                     return Ok(None);
                 }
-                match inflate_zlib_member_owned(
-                    self.ctx,
-                    payload_view,
-                    ExpandSpec::Exact(expected_u64),
-                ) {
+                match self.ctx.run_part(|| {
+                    inflate_zlib_member_owned(
+                        self.ctx,
+                        payload_view,
+                        ExpandSpec::Exact(expected_u64),
+                    )
+                })? {
                     Ok((buf, _consumed)) => {
                         decoded_bytes = buf;
                         if decoded_bytes.len() != expected_len {
-                            self.losses.push(FbxLossCode::ArrayDecompressionFailed.note(format!(
+                            let detail = format!(
                                 "FBX zlib array in `{node_name}` inflated to {} bytes, expected {expected_len}",
                                 decoded_bytes.len()
-                            )));
+                            );
+                            let part =
+                                Part::new("fbx", "zlib-array", payload_view, [ArenaClass::Model])
+                                    .named(node_name);
+                            self.given_up.push(self.ctx.give_up_part(
+                                part,
+                                Cause::Unreadable,
+                                CodecError::malformed(&detail),
+                            )?);
+                            self.losses
+                                .push(FbxLossCode::ArrayDecompressionFailed.note(detail));
                             return Ok(None);
                         }
                         decoded_bytes.as_slice()
                     }
-                    Err(err @ CodecError::ResourceLimit(_)) => return Err(err),
                     Err(err) => {
-                        self.losses
-                            .push(FbxLossCode::ArrayDecompressionFailed.note(format!(
-                                "FBX zlib array in `{node_name}` failed decompression: {err}"
-                            )));
+                        let is_resource = matches!(err, CodecError::ResourceLimit(_));
+                        let detail =
+                            format!("FBX zlib array in `{node_name}` failed decompression: {err}");
+                        let part =
+                            Part::new("fbx", "zlib-array", payload_view, [ArenaClass::Model])
+                                .named(node_name);
+                        self.given_up
+                            .push(self.ctx.give_up_part(part, Cause::Unreadable, err)?);
+                        if !is_resource {
+                            self.losses
+                                .push(FbxLossCode::ArrayDecompressionFailed.note(detail));
+                        }
                         return Ok(None);
                     }
                 }
@@ -599,44 +640,61 @@ impl<'a> BinaryParser<'a, '_> {
         };
 
         let mut reader = View::over_retained(data_slice);
+        let Some(counted) = reader.counted(u64_from_index(array_len), elem_size) else {
+            self.losses
+                .push(FbxLossCode::SyntaxNoncanonical.note(format!(
+                    "FBX binary array in `{node_name}` shorter than declared element count"
+                )));
+            return Ok(None);
+        };
         let prop = match type_code {
             b'f' => {
-                let mut out = Vec::with_capacity(array_len);
-                for _ in 0..array_len {
+                let mut out = self
+                    .ctx
+                    .alloc_filled_bounded(counted, 0.0_f32, "fbx f32 array")?;
+                for slot in &mut out {
                     let Some(v) = reader.f32_le() else { break };
-                    out.push(v);
+                    *slot = v;
                 }
                 FbxProperty::F32Array(out)
             }
             b'd' => {
-                let mut out = Vec::with_capacity(array_len);
-                for _ in 0..array_len {
+                let mut out = self
+                    .ctx
+                    .alloc_filled_bounded(counted, 0.0_f64, "fbx f64 array")?;
+                for slot in &mut out {
                     let Some(v) = reader.f64_le() else { break };
-                    out.push(v);
+                    *slot = v;
                 }
                 FbxProperty::F64Array(out)
             }
             b'i' => {
-                let mut out = Vec::with_capacity(array_len);
-                for _ in 0..array_len {
+                let mut out = self
+                    .ctx
+                    .alloc_filled_bounded(counted, 0_i32, "fbx i32 array")?;
+                for slot in &mut out {
                     let Some(v) = reader.i32_le() else { break };
-                    out.push(v);
+                    *slot = v;
                 }
                 FbxProperty::I32Array(out)
             }
             b'l' => {
-                let mut out = Vec::with_capacity(array_len);
-                for _ in 0..array_len {
+                let mut out = self
+                    .ctx
+                    .alloc_filled_bounded(counted, 0_i64, "fbx i64 array")?;
+                for slot in &mut out {
                     let Some(v) = reader.i64_le() else { break };
-                    out.push(v);
+                    *slot = v;
                 }
                 FbxProperty::I64Array(out)
             }
             b'b' => {
-                let mut out = Vec::with_capacity(array_len);
-                for _ in 0..array_len {
+                let mut out = self
+                    .ctx
+                    .alloc_filled_bounded(counted, false, "fbx bool array")?;
+                for slot in &mut out {
                     let Some(b) = reader.u8() else { break };
-                    out.push(b == b'T' || (b & 1) != 0);
+                    *slot = b == b'T' || (b & 1) != 0;
                 }
                 FbxProperty::BoolArray(out)
             }

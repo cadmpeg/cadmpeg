@@ -5,6 +5,7 @@
 //! side. The reader does not count the class map of the list, so it resolves a
 //! class reference only where the list leaves one choice.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 
@@ -114,7 +115,7 @@ impl SideReader {
             };
             offset = next;
         }
-        let mut sides = Vec::with_capacity(found.len());
+        let mut sides = Vec::new();
         let mut assumed = Vec::new();
         for (index, (start, class, class_assumed)) in found.iter().enumerate() {
             if *class_assumed {
