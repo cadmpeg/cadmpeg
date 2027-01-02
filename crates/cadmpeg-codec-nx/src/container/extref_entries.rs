@@ -16,7 +16,7 @@ const ENTRY_MARKER: u8 = 1;
 /// and two bytes up to 4095. `None` for a number that neither form states.
 pub(super) fn count_token_len(handles: usize) -> Option<usize> {
     match handles {
-        1..=0x7e => Some(1),
+        0..=0x7e => Some(1),
         0x7f..=0x0fff => Some(2),
         _ => None,
     }
@@ -47,9 +47,7 @@ fn entry_prefix<'a>(view: &mut View<'a>) -> Option<([u32; 4], &'a [u8])> {
         return None;
     }
     let token = StateIndexToken::read_at(view.unread(), 0)?;
-    let handle_token_count = usize::try_from(token.object_number()?)
-        .ok()
-        .filter(|count| *count > 0)?;
+    let handle_token_count = usize::try_from(token.object_number()?).ok()?;
     let count_len = count_token_len(handle_token_count)?;
     let count = view.take(count_len)?;
     if count != token.raw() {

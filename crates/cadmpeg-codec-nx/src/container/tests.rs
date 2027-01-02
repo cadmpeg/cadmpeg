@@ -541,7 +541,8 @@ fn an_extref_entry_states_its_handles_in_the_shortest_token() {
         bytes
     };
     for (stated, handles, closing, complete) in [
-        (&[0x7f][..], 126, &[0x7f][..], true),
+        (&[0x01][..], 0, &[0x01][..], true),
+        (&[0x7f], 126, &[0x7f], true),
         (&[0x80, 0x7f], 127, &[0x80, 0x7f], true),
         (&[0x81, 0x2c], 300, &[0x81, 0x2c], true),
         (&[0x8f, 0xff], 4095, &[0x8f, 0xff], true),
@@ -550,13 +551,71 @@ fn an_extref_entry_states_its_handles_in_the_shortest_token() {
         // One byte holds this count.
         (&[0x80, 0x7e], 126, &[0x80, 0x7e], false),
         (&[0x80, 0x7f], 127, &[0x80, 0x80], false),
-        (&[0x01], 0, &[0x01], false),
+        (&[0x01], 0, &[0x02], false),
     ] {
         let bytes = record(stated, handles, closing);
         let parsed = super::extref_entries::parse_record(&bytes).expect("a handle-set record");
         assert_eq!(parsed.complete, complete, "{stated:02x?}");
         let read = parsed.entries.first().map(|entry| entry.handle_bytes.len());
         assert_eq!(read, complete.then_some(handles * 5));
+    }
+}
+
+#[test]
+fn an_extref_entry_without_handles_does_not_end_its_record() {
+    let mut record = vec![1, 0, 0, 0, 0, 4];
+    for (name, handles) in [(1, 1), (2, 0), (3, 2)] {
+        record.extend([1, name, 0, 0, 0]);
+        record.extend([0; 12]);
+        let count = u8::try_from(handles + 1).unwrap();
+        record.extend([1, count]);
+        record.extend([0xe0, 0, 0, 0, 7].repeat(handles));
+        record.push(count);
+    }
+    let names = super::extref_entries::record_entries(&record)
+        .expect("a complete record")
+        .iter()
+        .map(|slots| slots[0])
+        .collect::<Vec<_>>();
+    assert_eq!(names, [1, 2, 3]);
+}
+
+#[test]
+fn a_reference_without_handles_is_noted_and_hides_no_later_one() {
+    use crate::test_support::test_sections::external_references;
+
+    const HANDLE: [u8; 8] = [1, 2, 0xe0, 0, 0, 0, 9, 2];
+    let complete = external_references(6, &[1, 2], &["own.prt", "first.prt", "second.prt"]);
+    let mut without = complete.clone();
+    let at = cadmpeg_core::bytes::find(&without, &HANDLE).unwrap();
+    without.splice(at..at + HANDLE.len(), [1, 1, 1]);
+    for (stream, entries_without) in [(complete, 0), (without, 1)] {
+        let file = prt_with_named_payloads(&[
+            ("/Root/UG_PART/UG_PART", vec![0; 16]),
+            ("/Root/UG_PART/ExternalReferences", stream),
+        ]);
+        let container = container::scan_bytes(&file).unwrap();
+        let name = |section| container.linked_part(6, section);
+        assert_eq!(name(1).as_deref(), Some("first.prt"));
+        assert_eq!(name(2).as_deref(), Some("second.prt"));
+        let records = container.external_reference_records();
+        assert_eq!(records.len(), 2);
+        let empty = records
+            .iter()
+            .filter(|(_, entry)| entry.handles.serialized().is_empty());
+        assert_eq!(empty.count(), entries_without);
+
+        let result = decode_prt(file.clone());
+        let noted = |note: &String| note.contains("1 of 2 entries have no persistent handle");
+        assert_eq!(
+            result
+                .report()
+                .notes
+                .iter()
+                .filter(|note| noted(note))
+                .count(),
+            entries_without
+        );
     }
 }
 
