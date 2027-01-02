@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use cadmpeg_container::{ArchiveSnapshot, MemberPath};
+use cadmpeg_container::{ArchiveSnapshot, MemberPath, ZipCompression};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::xml::{local_name, root_tag};
@@ -139,7 +139,20 @@ fn open_zip<'a>(ctx: &DecodeContext<'a>, source: View<'a>) -> Result<OpenedIfc<'
             continue;
         }
         let start = match ctx.run_part(|| archive.member_start(ctx, entry))? {
-            Ok(start) => start,
+            Ok(Some(start)) => Some(start),
+            Ok(None) if entry.compression == ZipCompression::Deflate && !entry.encrypted => {
+                failed_members.push((
+                    entry.name.clone(),
+                    entry.header_start,
+                    entry.stored(source).ok(),
+                    CodecError::malformed(format_args!(
+                        "IFCZIP member {:?} failed DEFLATE probe",
+                        entry.name
+                    )),
+                ));
+                continue;
+            }
+            Ok(None) => None,
             Err(error) => {
                 failed_members.push((
                     entry.name.clone(),
