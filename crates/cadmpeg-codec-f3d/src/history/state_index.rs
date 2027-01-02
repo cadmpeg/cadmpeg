@@ -377,7 +377,13 @@ mod tests {
     fn surface_faces_keeps_duplicate_bindings_for_sole_face_and_dedups_for_support() {
         let mut topology = tetrahedron_topology();
         let face = topology.faces[0];
+        let other_face = topology.faces[1];
         let carrier = 77;
+        let mut result_topology = topology.clone();
+        result_topology.face_surfaces = SharedVec::from(vec![AsmHistoricalCarrierBinding {
+            entity: face,
+            carrier,
+        }]);
         topology.face_surfaces = SharedVec::from(vec![
             AsmHistoricalCarrierBinding {
                 entity: face,
@@ -388,6 +394,27 @@ mod tests {
                 carrier,
             },
         ]);
+        let index = StateIndex::new(Arc::new(topology.clone()));
+
+        assert_eq!(index.surface_faces().faces_on(carrier), &[face, face]);
+        assert_eq!(index.surface_faces().unique_faces_on(carrier), &[face]);
+
+        let face_id = FaceId::mint(format!("f3d:brep:entity#{face}")).expect("face id");
+        assert!(preceding_support_face_slots(
+            std::slice::from_ref(&face_id),
+            &result_topology,
+            &index,
+        )
+        .is_empty());
+
+        let mut shared_topology = topology;
+        shared_topology
+            .face_surfaces
+            .push(AsmHistoricalCarrierBinding {
+                entity: other_face,
+                carrier,
+            });
+        let shared_index = StateIndex::new(Arc::new(shared_topology));
         let history = crate::test_support::history::history(
             "f3d:history".into(),
             0,
@@ -395,27 +422,17 @@ mod tests {
             false,
             vec![linked_state(1, None)],
         );
-        let index = StateIndex::new(Arc::new(topology.clone()));
-
-        assert_eq!(index.surface_faces().faces_on(carrier), &[face, face]);
-        assert_eq!(index.surface_faces().unique_faces_on(carrier), &[face]);
-
-        let face_id = FaceId::mint(format!("f3d:brep:entity#{face}")).expect("face id");
-        assert!(
-            preceding_support_face_slots(std::slice::from_ref(&face_id), &topology, &index,)
-                .is_empty()
-        );
-
+        let other_face_id = FaceId::mint(format!("f3d:brep:entity#{other_face}")).expect("face id");
         let mut queries = TopologyQueryCache::default();
         let changed = FastSet::default();
         let contexts = historical_face_support_contexts(
-            std::slice::from_ref(&face_id),
+            std::slice::from_ref(&other_face_id),
             &history,
-            &index,
+            &shared_index,
             &changed,
             &mut queries,
         );
         assert_eq!(contexts.len(), 1);
-        assert_eq!(contexts[0].preceding_face_slots, [face]);
+        assert_eq!(contexts[0].preceding_face_slots, [face, other_face]);
     }
 }
