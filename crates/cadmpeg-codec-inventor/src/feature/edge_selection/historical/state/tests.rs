@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_asm::sab::{Record, Token};
 
@@ -68,13 +68,25 @@ fn owner_archive() -> HashMap<i64, Record> {
     ])
 }
 
-type StateRevisions = BTreeMap<i64, i64>;
-type LaterRevisions = BTreeMap<i64, Option<i64>>;
+type StateRevisions = SlotVersions;
+type LaterRevisions = HashMap<i64, Option<i64>, FastBuildHasher>;
+
+fn slot_versions(entries: impl IntoIterator<Item = (i64, i64)>) -> SlotVersions {
+    let mut versions = SlotVersions::new(0);
+    for (slot, revision) in entries {
+        versions.insert(slot, revision);
+    }
+    versions
+}
 
 fn states() -> (StateRevisions, LaterRevisions, LaterRevisions) {
-    let before = BTreeMap::from([(4, 0), (5, 1), (6, 2), (7, 3), (11, 4), (12, 5), (13, 6)]);
-    let removed = BTreeMap::from([(11, None), (12, None), (13, Some(6))]);
-    let kept = BTreeMap::from([(11, Some(4)), (12, Some(5)), (13, Some(6))]);
+    let before = slot_versions([(4, 0), (5, 1), (6, 2), (7, 3), (11, 4), (12, 5), (13, 6)]);
+    let removed = [(11, None), (12, None), (13, Some(6))]
+        .into_iter()
+        .collect();
+    let kept = [(11, Some(4)), (12, Some(5)), (13, Some(6))]
+        .into_iter()
+        .collect();
     (before, removed, kept)
 }
 
@@ -100,7 +112,7 @@ fn a_pair_whose_attribute_is_not_live_in_the_state_has_no_piece() {
     let archive = owner_archive();
     let attributes = attributes(&archive, 44);
     let (_, removed, _) = states();
-    let before = BTreeMap::from([(5, 1), (6, 2), (7, 3), (11, 4), (12, 5), (13, 6)]);
+    let before = slot_versions([(5, 1), (6, 2), (7, 3), (11, 4), (12, 5), (13, 6)]);
     assert_eq!(
         pieces(&attributes, (9, 29), &archive, &before, &removed),
         vec![(12, false)]
@@ -142,11 +154,12 @@ fn a_spline_reference_of_a_state_counts_the_definitions_of_the_stream() {
             (revision, record)
         })
         .collect::<HashMap<_, _>>();
-    let before = archive
-        .iter()
-        .filter(|(revision, _)| **revision != removed)
-        .map(|(revision, record)| (i64::try_from(record.index).expect("slot"), *revision))
-        .collect();
+    let before = slot_versions(
+        archive
+            .iter()
+            .filter(|(revision, _)| **revision != removed)
+            .map(|(revision, record)| (i64::try_from(record.index).expect("slot"), *revision)),
+    );
     let selector = selector();
     let key = selector.key().expect("item");
     let edges = resolve(
@@ -159,7 +172,7 @@ fn a_spline_reference_of_a_state_counts_the_definitions_of_the_stream() {
         &HashMap::from([(key, &selector)]),
         &[key],
         &before,
-        &BTreeMap::from([(1, None)]),
+        &[(1, None)].into_iter().collect(),
     )
     .expect("no resource refusal");
     let interior = edges[&key].geometry.interior.as_raw();

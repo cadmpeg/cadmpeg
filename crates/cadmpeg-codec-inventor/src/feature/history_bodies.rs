@@ -555,7 +555,7 @@ fn release_current(
 /// at `body` leads to with its current content. Attribute data is not content.
 fn is_current(
     archive: &HashMap<i64, Record>,
-    versions: &BTreeMap<i64, i64>,
+    versions: &cadmpeg_asm::history::SlotVersions,
     body: i64,
     work: &WorkBudget,
 ) -> bool {
@@ -565,12 +565,12 @@ fn is_current(
         if !work.charge_by(1) {
             return false;
         }
-        let (Some(revision), Some(current)) = (versions.get(&slot), archive.get(&slot)) else {
+        let (Some(revision), Some(current)) = (versions.get(slot), archive.get(&slot)) else {
             return false;
         };
-        let same = *revision == slot
+        let same = revision == slot
             || archive
-                .get(revision)
+                .get(&revision)
                 .is_some_and(|stored| same_content(stored, current));
         if !same {
             return false;

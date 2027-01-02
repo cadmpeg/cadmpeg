@@ -154,6 +154,39 @@ pub fn materialize_record_refs<'v, 'a>(
     })
 }
 
+/// The record table of one historical state backed by [`SlotVersions`],
+/// ordered by slot without re-sorting when no slot lives in overflow.
+pub fn materialize_slot_record_refs<'a>(
+    versions: &SlotVersions,
+    lookup: impl Fn(i64) -> Option<&'a Record>,
+) -> Option<Vec<&'a Record>> {
+    if versions.is_empty() {
+        return None;
+    }
+    let load = |slot: i64, revision: i64| -> Option<&'a Record> {
+        let record = lookup(revision)?;
+        if i64::try_from(record.index) != Ok(slot) {
+            return None;
+        }
+        if record.tokens.has_ref()
+            && record.tokens.iter().any(
+                |token| matches!(token, Token::Ref(to) if *to >= 0 && !versions.contains_key(*to)),
+            )
+        {
+            return None;
+        }
+        Some(record)
+    };
+    if !versions.has_overflow() {
+        let mut records = Vec::with_capacity(versions.len());
+        for (slot, revision) in versions.iter() {
+            records.push(load(slot, revision)?);
+        }
+        return Some(records);
+    }
+    materialize_slots(versions.iter(), |(slot, revision)| load(slot, revision))
+}
+
 /// The table of [`materialize_record_refs`], read from an archive that packs
 /// its records.
 pub fn materialize_archived_records<'v>(

@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use cadmpeg_asm::history::content::{changes_attributes_only, same_content};
-use cadmpeg_asm::history::EntityChange;
+use cadmpeg_asm::history::{EntityChange, SlotVersions};
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -128,13 +128,13 @@ fn is_part_solid_body(
 fn refresh_part_body(
     slot: i64,
     live: &mut HashSet<i64>,
-    versions: &BTreeMap<i64, i64>,
+    versions: &SlotVersions,
     archive: &HashMap<i64, Record>,
     part_keys: &HashSet<i64>,
 ) {
     if versions
-        .get(&slot)
-        .is_some_and(|&revision| is_part_solid_body(revision, archive, part_keys))
+        .get(slot)
+        .is_some_and(|revision| is_part_solid_body(revision, archive, part_keys))
     {
         live.insert(slot);
     } else {
@@ -144,13 +144,13 @@ fn refresh_part_body(
 
 fn part_solid_reach_from(
     roots: &HashSet<i64>,
-    versions: &BTreeMap<i64, i64>,
+    versions: &SlotVersions,
     archive: &HashMap<i64, Record>,
 ) -> HashSet<i64> {
     let mut seen: HashSet<i64> = roots.iter().copied().collect();
     let mut queue: VecDeque<i64> = roots.iter().copied().collect();
     while let Some(slot) = queue.pop_front() {
-        let Some(&revision) = versions.get(&slot) else {
+        let Some(revision) = versions.get(slot) else {
             continue;
         };
         let Some(record) = archive.get(&revision) else {
@@ -158,7 +158,7 @@ fn part_solid_reach_from(
         };
         for token in record.chunks().skip(1) {
             if let Token::Ref(reference) = token {
-                if *reference >= 0 && versions.contains_key(reference) && seen.insert(*reference) {
+                if *reference >= 0 && versions.contains_key(*reference) && seen.insert(*reference) {
                     queue.push_back(*reference);
                 }
             }
@@ -237,9 +237,7 @@ pub(crate) fn classify(
             .iter()
             .map(|change| match change {
                 EntityChange::Delete { .. } => None,
-                _ => change
-                    .new_ref()
-                    .and_then(|slot| state.versions.get(&slot).copied()),
+                _ => change.new_ref().and_then(|slot| state.versions.get(slot)),
             })
             .collect();
         stepped.insert(state.ordinal, (changes, after));
@@ -329,8 +327,8 @@ pub(crate) fn classify(
                 let initial = state
                     .versions
                     .iter()
-                    .filter(|(_, &revision)| is_part_solid_body(revision, archive, part_keys))
-                    .map(|(&slot, _)| slot)
+                    .filter(|&(_, revision)| is_part_solid_body(revision, archive, part_keys))
+                    .map(|(slot, _)| slot)
                     .collect();
                 live_part_bodies.insert(initial)
             }

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_asm::history::materialize_record_refs;
+use cadmpeg_asm::history::{materialize_slot_record_refs, SlotVersions};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
@@ -32,12 +32,7 @@ impl OpenHistory<'_, '_> {
         oldest: u32,
         work_limit: usize,
         mut select_state: impl FnMut(u32, &WorkBudget) -> Result<Option<T>, Cut>,
-        mut on_state: impl FnMut(
-            StateRef,
-            &std::collections::BTreeMap<i64, i64>,
-            &mut HashMap<EdgeKey, SelectedEdge>,
-            T,
-        ),
+        mut on_state: impl FnMut(StateRef, &SlotVersions, &mut HashMap<EdgeKey, SelectedEdge>, T),
     ) -> Result<Option<Walked>, CodecError> {
         let Some(stream) = self.chain.stream() else {
             return Ok(None);
@@ -53,11 +48,9 @@ impl OpenHistory<'_, '_> {
             if !work.charge_by(work_units(state.versions.len())) {
                 return Err(Cut::Bounded);
             }
-            let Some(table) = materialize_record_refs(
-                state.versions,
-                |slot| state.versions.contains_key(&slot),
-                |revision| stream.archive.get(&revision),
-            ) else {
+            let Some(table) = materialize_slot_record_refs(state.versions, |revision| {
+                stream.archive.get(&revision)
+            }) else {
                 return Ok(());
             };
             let selected = historical::selected(ctx, &table, stream.subtypes, stored, self.schema);

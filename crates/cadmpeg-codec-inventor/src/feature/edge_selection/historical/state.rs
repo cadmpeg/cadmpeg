@@ -9,11 +9,13 @@
 //! removes or changes is an input edge of the treatment.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+use cadmpeg_asm::history::SlotVersions;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{u64_from_index, unique_entries, work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 use super::{EdgeKey, SelectedEdge, StoredSelector};
 use crate::feature::history_states::{Closed, Cut, StateReader, Stream};
@@ -82,15 +84,15 @@ fn pieces(
     attributes: &[Attribute],
     pair: (u32, u32),
     archive: &HashMap<i64, Record>,
-    before: &BTreeMap<i64, i64>,
-    after: &BTreeMap<i64, Option<i64>>,
+    before: &SlotVersions,
+    after: &HashMap<i64, Option<i64>, FastBuildHasher>,
 ) -> Vec<(i64, bool)> {
     let mut pieces: Vec<(i64, bool)> = Vec::new();
     for attribute in attributes {
-        if attribute.pair != pair || before.get(&attribute.slot) != Some(&attribute.revision) {
+        if attribute.pair != pair || before.get(attribute.slot) != Some(attribute.revision) {
             continue;
         }
-        let Some(live) = before.get(&attribute.owner).copied() else {
+        let Some(live) = before.get(attribute.owner) else {
             continue;
         };
         let Some(owner) = archive.get(&live) else {
@@ -113,15 +115,15 @@ fn pieces(
 
 fn at<'a>(
     archive: &'a HashMap<i64, Record>,
-    versions: &BTreeMap<i64, i64>,
+    versions: &SlotVersions,
     slot: i64,
 ) -> Option<&'a Record> {
-    archive.get(versions.get(&slot)?)
+    archive.get(&versions.get(slot)?)
 }
 
 fn window<'a>(
     archive: &'a HashMap<i64, Record>,
-    versions: &BTreeMap<i64, i64>,
+    versions: &SlotVersions,
     roots: &[i64],
 ) -> HashMap<i64, &'a Record> {
     let mut records = HashMap::<i64, &'a Record>::new();
@@ -167,8 +169,8 @@ fn resolve(
     attributes: &[Attribute],
     selectors: &HashMap<EdgeKey, &StoredSelector>,
     keys: &[EdgeKey],
-    before: &BTreeMap<i64, i64>,
-    after: &BTreeMap<i64, Option<i64>>,
+    before: &SlotVersions,
+    after: &HashMap<i64, Option<i64>, FastBuildHasher>,
 ) -> Result<HashMap<EdgeKey, SelectedEdge>, CodecError> {
     let mut windows = Vec::new();
     for key in keys {
@@ -240,8 +242,8 @@ pub(super) fn selected(
     if wanted.is_empty() || selectors.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut before = BTreeMap::<u32, (usize, Vec<EdgeKey>)>::new();
-    let mut after = BTreeSet::new();
+    let mut before = std::collections::BTreeMap::<u32, (usize, Vec<EdgeKey>)>::new();
+    let mut after = HashSet::new();
     for (feature, keys) in wanted {
         let Some(ordinal) = closed.index.first.get(feature).copied() else {
             continue;
@@ -265,7 +267,7 @@ pub(super) fn selected(
     let attributes = attributes(stream.archive, schema);
     let named = named_slots(&attributes);
     let work = WorkBudget::new(limit);
-    let mut newer = HashMap::<u32, BTreeMap<i64, Option<i64>>>::new();
+    let mut newer = HashMap::<u32, HashMap<i64, Option<i64>, FastBuildHasher>>::new();
     let mut edges = HashMap::new();
     closed.walk_back_to(oldest, |state| {
         if after.contains(&state.ordinal) {
@@ -276,7 +278,7 @@ pub(super) fn selected(
                 state.ordinal,
                 named
                     .iter()
-                    .map(|slot| (*slot, state.versions.get(slot).copied()))
+                    .map(|slot| (*slot, state.versions.get(*slot)))
                     .collect(),
             );
         }
