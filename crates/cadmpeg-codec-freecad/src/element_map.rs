@@ -240,7 +240,9 @@ pub(crate) fn parse(
         .iter()
         .filter(|property| property.type_name == "Part::PropertyPartShape")
     {
-        let parsed = (|| {
+        let mut property_losses = Vec::new();
+        let parsed = ctx.run_part(|| {
+            let losses = &mut property_losses;
             let property_xml = ctx
                 .parse_xml(property.xml.text(), "FreeCAD XML tree")
                 .map_err(|error| {
@@ -371,16 +373,22 @@ pub(crate) fn parse(
                 postfixes: parsed.postfixes,
                 maps: parsed.maps,
             }))
-        })();
+        })?;
         match parsed {
-            Ok(map) => maps.extend(map),
+            Ok(map) => {
+                losses.extend(property_losses);
+                maps.extend(map);
+            }
             Err(
                 error @ (CodecError::Malformed(_)
                 | CodecError::Truncated { .. }
-                | CodecError::NotImplemented(_)),
+                | CodecError::NotImplemented(_)
+                | CodecError::ResourceLimit(_)),
             ) => {
                 let cause = match error {
-                    CodecError::NotImplemented(_) => Cause::Undecoded,
+                    CodecError::NotImplemented(_) | CodecError::ResourceLimit(_) => {
+                        Cause::Undecoded
+                    }
                     _ => Cause::Unreadable,
                 };
                 let identity = |id: String| Identity::new(id).map_err(CodecError::malformed);

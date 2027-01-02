@@ -93,14 +93,15 @@ pub(crate) fn transfer(
     bytes: &[u8],
     sources: &GuiSources<'_, '_>,
 ) -> Result<Graph, CodecError> {
-    match transfer_xml(ctx, ir, bytes, sources) {
+    match ctx.run_part(|| transfer_xml(ctx, ir, bytes, sources))? {
+        Ok(graph) => Ok(graph),
         Err(error @ (CodecError::Malformed(_) | CodecError::Truncated { .. })) => {
             source_only_graph(ctx, bytes, None, Cause::Unreadable, error)
         }
-        Err(error @ CodecError::NotImplemented(_)) => {
+        Err(error @ (CodecError::NotImplemented(_) | CodecError::ResourceLimit(_))) => {
             source_only_graph(ctx, bytes, None, Cause::Undecoded, error)
         }
-        result => result,
+        Err(error) => Err(error),
     }
 }
 
