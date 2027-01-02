@@ -4,6 +4,7 @@
 //! An unchanged decode with a verified document baseline replays its retained
 //! source image byte for byte. Otherwise the semantic writer emits the current
 //! supported neutral profile and refuses unsupported models or native records.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::card::write::CardWriter;
 use crate::directory::{integer_field, render_field};
@@ -8099,7 +8100,7 @@ fn encode_nurbs(
         }
         None => {
             let poles = nurbs.control_points();
-            vec![FiniteReal::ONE; poles.len()]
+            poles.iter().map(|_| FiniteReal::ONE).collect()
         }
     };
     let polynomial = weights
@@ -8751,7 +8752,9 @@ fn generated_global(
         WRITER_DRAFTING_STANDARD_FLAG.to_string(),
     ];
     let table = crate::version::VersionFlag::from_write_version(version).global_table();
-    fields.resize_with(table.global_field_count(), || global_hollerith(""));
+    while fields.len() < table.global_field_count() {
+        fields.push(global_hollerith(""));
+    }
     for (number, text) in restated.fields() {
         if let Some(field) = number
             .checked_sub(1)

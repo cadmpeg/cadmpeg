@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Analytic face supports restated as exact rational B-spline surfaces, which
 //! a trimmed surface (Type 144 over Type 128) can bound.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::covered_uses::{over, referenced_pcurves, visit_pole_use_lists};
 use super::degrade::{ends_the_write, naming, Unwritten};
@@ -250,7 +251,7 @@ pub(super) fn face_sides(
             uppers.push(position);
         }
     }
-    let mut shifts = vec![Point2::new(0.0, 0.0); loops.len()];
+    let mut shifts: Vec<Point2> = loops.iter().map(|_| Point2::new(0.0, 0.0)).collect();
     let mut reach: [Vec<f64>; 2] = Default::default();
     let mut band_assumed = false;
     for (axis, (lowers, uppers)) in sides.into_iter().enumerate() {
@@ -839,7 +840,7 @@ fn restated_support(
             let (shifts, reach, band_assumed) = face_sides(form, face.sense, &spans)
                 .unwrap_or_else(|| {
                     (
-                        vec![Point2::new(0.0, 0.0); loops.len()],
+                        loops.iter().map(|_| Point2::new(0.0, 0.0)).collect(),
                         Default::default(),
                         true,
                     )
@@ -1165,7 +1166,7 @@ fn shared_window(extents: &[Option<[f64; 2]>]) -> (Option<f64>, Vec<Option<f64>>
         }
     }
     window.map_or_else(
-        || (None, vec![Some(0.0); extents.len()]),
+        || (None, extents.iter().map(|_| Some(0.0)).collect()),
         |(start, turns)| (Some(start), turns),
     )
 }
@@ -1404,7 +1405,7 @@ fn rational_line(
     let degree = slope.degree()?;
     let last = pieces.len().checked_sub(1)?;
     let knot = |s: f64| (range[1] - range[0]).mul_add(s, range[0]);
-    let mut knots = std::iter::repeat_n(range[0], degree + 1).collect::<Vec<_>>();
+    let mut knots: Vec<f64> = std::iter::repeat(range[0]).take(degree + 1).collect();
     let mut points = Vec::new();
     let mut weights = Vec::new();
     for (position, ([_, s1], piece_points, piece_weights)) in pieces.into_iter().enumerate() {
@@ -1420,9 +1421,9 @@ fn rational_line(
                 .map(|weight| weight * scale),
         );
         if position == last {
-            knots.extend(std::iter::repeat_n(range[1], degree + 1));
+            knots.extend(std::iter::repeat(range[1]).take(degree + 1));
         } else {
-            knots.extend(std::iter::repeat_n(knot(s1), degree));
+            knots.extend(std::iter::repeat(knot(s1)).take(degree));
         }
     }
     PcurveNurbs::from_lanes(
