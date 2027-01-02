@@ -173,6 +173,25 @@ fn closed_rings_replace_other_regions() {
     }
 }
 
+#[test]
+fn regions_are_the_same_when_they_cover_the_same_area_at_the_same_place() {
+    let discs = |indices: &[usize]| {
+        let regions = indices.iter().copied().map(disc).collect();
+        PlanarProfileRef::sketch_regions(sketch_id(), regions).unwrap()
+    };
+    // The circles 1 and 2 have one radius and two centers.
+    for (left, right, same) in [
+        (&[1, 2][..], &[2, 1][..], true),
+        (&[1][..], &[2][..], false),
+        (&[1][..], &[1, 2][..], false),
+    ] {
+        let found = with_circles(|sketch, resolution| {
+            super::same_regions(&loops(left), &discs(right), sketch, resolution)
+        });
+        assert_eq!(found, same, "{left:?} {right:?}");
+    }
+}
+
 fn ring_with_hole() -> Stored {
     Stored {
         closed: vec![region(3, &[0])],

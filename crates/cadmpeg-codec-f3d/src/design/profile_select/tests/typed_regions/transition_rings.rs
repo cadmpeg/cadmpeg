@@ -1316,6 +1316,54 @@ fn a_new_body_shows_its_profile_against_its_stored_rings() {
 }
 
 #[test]
+fn the_changed_material_settles_a_profile_whose_ring_lost_a_curve() {
+    let segments = [
+        (BOTTOM, (8.0, 0.0), (12.0, 0.0)),
+        (RIGHT, (12.0, 0.0), (12.0, 10.0)),
+        (TOP, (12.0, 10.0), (8.0, 10.0)),
+        (LEFT, (8.0, 10.0), (8.0, 0.0)),
+    ];
+    let ring = [BOTTOM, LOST, TOP, LEFT].map(|id| (id, [1, 1]));
+    let gone: [Member; 1] = [(301, [1, 1])];
+    let rings: [(u32, bool, &[Member]); 2] = [(0, false, &ring), (1, false, &gone)];
+    for (operation, stored, is_assumed) in [
+        (DesignExtrudeOperation::NewBody, &rings[..1], false),
+        (DesignExtrudeOperation::Join, &rings[..1], false),
+        (DesignExtrudeOperation::NewBody, &rings[..], false),
+        // The lost ring can be a part inside the older body.
+        (DesignExtrudeOperation::Join, &rings[..], true),
+    ] {
+        let bound = bind_with_work(
+            &ProfileGeometryWork::new(),
+            Form::Counted,
+            &segments,
+            &[&segments],
+            stored,
+            (Some(&[]), After::Added(operation)),
+        );
+        assert!(
+            matches!(
+                &bound.profile,
+                ProfileRef::Planar(
+                    PlanarProfileRef::SketchRegions { .. }
+                        | PlanarProfileRef::SketchProfiles { .. }
+                )
+            ),
+            "{operation:?} {:?}",
+            bound.profile
+        );
+        assert!(bound.inferred);
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+            is_assumed,
+            "{operation:?} {} {:?}",
+            stored.len(),
+            bound.losses
+        );
+    }
+}
+
+#[test]
 fn a_ring_that_names_a_curve_off_the_removed_material_keeps_its_native_pick() {
     for form in [Form::Counted, Form::Group] {
         let bound = cut_away(form, &RING_OFF_THE_MIDDLE);
