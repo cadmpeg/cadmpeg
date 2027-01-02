@@ -481,3 +481,70 @@ END\n";
         .iter()
         .any(|n| VdaLossCode::UnsupportedEntity.matches(n)));
 }
+
+#[test]
+fn damaged_header_huge_counts_and_truncations_survive_without_panic() {
+    use cadmpeg_core::decode::LimitScope;
+
+    // Damaged header declaring huge line count still emits geometry or HeaderUnreadable loss.
+    let huge_hdr = b"\
+H1 = HEADER / 999999999\n\
+VDA-FS 2.0\n\
+P1 = POINT / 1.0, 2.0, 3.0\n\
+END\n";
+    let decoded_hdr = decode_default(huge_hdr);
+    assert_cadir_valid(decoded_hdr.ir());
+    assert!(decoded_hdr
+        .report()
+        .losses
+        .iter()
+        .any(|n| VdaLossCode::HeaderUnreadable.matches(n)));
+
+    // Bogus huge counts in PSET, CURVE, SURF, and FACE are rejected per entity while P1 survives.
+    let bogus = b"\
+H1 = HEADER / 1\n\
+VDA-FS 2.0\n\
+PS1 = PSET / 500000, 0.0, 0.0, 0.0\n\
+C1 = CURVE / 100000, 0.0, 1.0\n\
+S1 = SURF / 500, 500, 0.0, 1.0, 0.0, 1.0\n\
+F1 = FACE / S1, 4096, 1000, CONS1, 0.0, 1.0\n\
+P1 = POINT / 3.0, 4.0, 5.0\n\
+END\n";
+    let decoded = decode_default(bogus);
+    assert_cadir_valid(decoded.ir());
+    assert_eq!(decoded.ir().geometry.points.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| VdaLossCode::EntityInvalid.matches(n)));
+
+    // Truncated prefixes never panic.
+    let full = VDA_V2_SAMPLE;
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        full.len() / 2,
+        full.len().saturating_sub(1),
+    ] {
+        let slice = full.get(..cut).unwrap_or(full);
+        drop(VdaCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(VdaCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+    }
+
+    // Session-scoped max_input_bytes = 0 escapes ctx.run_part instead of being swallowed.
+    let mut strict = DecodeOptions::default();
+    strict.policy.limits.max_input_bytes = 0;
+    let err = VdaCodec
+        .decode(
+            &mut Cursor::new(b"H1 = HEADER / 1\nVDA-FS 2.0\nP1 = POINT / 1.0, 2.0, 3.0\nEND\n"),
+            &strict,
+        )
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+}

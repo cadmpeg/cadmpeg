@@ -88,6 +88,45 @@ fn run_with_notes(
     (sheets, notes.take_notes())
 }
 #[test]
+fn a_selected_sheet_uses_the_occurrence_side_of_each_member() {
+    let (mut data, _, shell, _) = square();
+    let alloc = Allocations::read(&data, shell, Some(data.len()));
+    let slot = alloc.records[0].payload().expect("roster").start + 3;
+    for (bits, forward) in [(0x13, true), (0x03, false)] {
+        data[slot] = bits;
+        let sources = vec![vec![
+            SourceExtent::within(&data, 0, data.len()).expect("extent")
+        ]];
+        let sheets = run(&data, &sources, 0, true);
+        let [patch] = sheets.patches.as_slice() else {
+            panic!("one face")
+        };
+        assert_eq!(patch.forward, forward);
+        assert!(patch.sense_inferred);
+        let mut notes = crate::nurbs::LaneRefusals::new();
+        let mut ir = CadIr::empty();
+        let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+        let outcome = crate::test_support::with_service_context(|ctx| {
+            super::super::super::transfer::append(
+                &mut ir,
+                &mut annotations,
+                sheets.patches,
+                &mut notes,
+                &mut crate::admission::FamilyEntityAdmission::new(ctx),
+                &sheets.roots,
+                (1, 0),
+            )
+        })
+        .expect("selected plane");
+        assert!(!outcome.complete_exact);
+        assert!(notes.take_notes().iter().any(|note| {
+            note.code.local_code() == "topology.owned-patch-sense-inferred"
+                && note.message.contains("visible-body list")
+        }));
+    }
+}
+
+#[test]
 fn governing_support_before_group_reaches_a_bounded_face_across_extents() {
     let (logical, root, shell, face) = square();
     for split in [1, root, shell + 2, face + 6, logical.len() - 1] {

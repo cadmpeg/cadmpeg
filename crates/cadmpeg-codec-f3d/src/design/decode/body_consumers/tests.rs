@@ -336,8 +336,12 @@ fn a_linked_scope_that_repeats_an_item_consumes_as_a_timeline_item() {
         consumed: &[30],
         typed: false,
     };
+    let other_case = COMBINE_TYPE_GUID.to_ascii_lowercase();
+    assert_ne!(other_case, COMBINE_TYPE_GUID);
     for (scope, linked, target) in [
         (COMBINE_TYPE_GUID, true, &[41][..]),
+        // The linked scope's row spells the type of the item in another case.
+        (other_case.as_str(), true, &[41]),
         (COMBINE_TYPE_GUID, false, &[40, 41]),
         (REMOVE_BODY_TYPE_GUID, true, &[40, 41]),
     ] {
