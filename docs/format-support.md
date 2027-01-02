@@ -846,9 +846,11 @@ Feature history (L4), design completeness (L6), and assemblies (L7) are inapplic
 | `xt:assembly.part-bodies-assumed` | Unshared `BODY`s in leading null-transform `INSTANCE`s decoded as bodies of the `ASSEMBLY`'s part. |
 | `xt:assembly.instance-unplaced` | `INSTANCE` places no occurrence. |
 | `xt:topology.fin-pcurve-rejected` | FIN pcurve ends miss its curved edge's vertices; pcurve is not attached. |
-| `xt:topology.edge-interval-reanchored` | Edge trim limits miss vertices; interval reanchored to the vertex range on the curve. |
+| `xt:topology.edge-interval-reanchored` | Edge trim limits miss vertices or do not bind to the curve domain; edge takes the range from its vertices or from its curve domain. |
 | `xt:topology.edge-interval-off-chart` | Intersection-chart edge trim limits use closest chart points to off-chart vertices on both supports, with edge tolerance covering vertex distance. |
-| `xt:topology.edge-interval-dropped` | Edge trim limits fail to bind under any reading; curve retained without a parameter range. |
+| `xt:topology.edge-interval-dropped` | Edge with a decoded curve states trim limits that fail to bind under any reading; curve retained without a parameter range. |
+| `xt:topology.edge-interval-curve-absent` | Edge states trim limits, but has no decoded curve; no parameter range assigned. |
+| `xt:topology.edge-interval-unresolved` | Edge without trim limits keeps its curve without a parameter range because its vertices or curve domain do not select one range. |
 | `xt:topology.ring-edge-start-conflict` | Vertexless edge has a trim whose two points are not the one point where its curve closes. |
 | `xt:topology.pcurve-interval-dropped` | FIN trim interval has no length, or lies outside a pcurve that does not continue as a line; coedge keeps the pcurve without the interval. |
 | `xt:topology.not-transferred` | Stream lacks a readable transmit header. |

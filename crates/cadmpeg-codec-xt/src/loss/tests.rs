@@ -27,6 +27,8 @@ fn code_strings_are_pinned() {
             "topology.edge-interval-reanchored",
             "topology.edge-interval-off-chart",
             "topology.edge-interval-dropped",
+            "topology.edge-interval-curve-absent",
+            "topology.edge-interval-unresolved",
             "topology.ring-edge-start-conflict",
             "topology.pcurve-interval-dropped",
             "kernel.schema-base-unestablished",

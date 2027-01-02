@@ -307,6 +307,8 @@ pub(crate) enum SldprtLossCode {
     TopologyEdgeIntervalReanchored => ("topology.edge-interval-reanchored", Warning, GeometryNotTransferred),
     TopologyEdgeIntervalOffChart => ("topology.edge-interval-off-chart", Warning, GeometryNotTransferred),
     TopologyEdgeIntervalDropped => ("topology.edge-interval-dropped", Warning, GeometryNotTransferred),
+    TopologyEdgeIntervalCurveAbsent => ("topology.edge-interval-curve-absent", Warning, GeometryNotTransferred),
+    TopologyEdgeIntervalUnresolved => ("topology.edge-interval-unresolved", Warning, GeometryNotTransferred),
     TopologyRingEdgeStartConflict => ("topology.ring-edge-start-conflict", Warning, GeometryNotTransferred),
     TopologyPcurveIntervalDropped => ("topology.pcurve-interval-dropped", Warning, GeometryNotTransferred),
     /// A neutral carrier uses an approximate intersection or fitted cache
@@ -1017,6 +1019,8 @@ mod tests {
                 "topology.edge-interval-reanchored",
                 "topology.edge-interval-off-chart",
                 "topology.edge-interval-dropped",
+                "topology.edge-interval-curve-absent",
+                "topology.edge-interval-unresolved",
                 "topology.ring-edge-start-conflict",
                 "topology.pcurve-interval-dropped",
                 "geometry.carrier-approximated",

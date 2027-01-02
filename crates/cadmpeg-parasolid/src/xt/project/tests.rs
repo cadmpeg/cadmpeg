@@ -10,7 +10,7 @@ use crate::records::fields::NULL_REAL;
 use crate::test_support::with_decode_context;
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
 
@@ -891,6 +891,7 @@ fn a_range_end_is_on_its_vertex_within_the_sum_of_part_10() {
 
 #[test]
 fn a_stated_direction_stands_where_both_directions_fit() {
+    let edge = EdgeId::mint("test:model:edge#1").expect("identity grammar");
     let stated = EdgeEnds::new(
         [
             (Point3::new(0.1, 0.0, 0.0), Some(2.0)),
@@ -906,11 +907,90 @@ fn a_stated_direction_stands_where_both_directions_fit() {
     };
     let range = [0.0, 0.1];
     let at = [Point3::new(0.0, 0.0, 0.0), Point3::new(0.1, 0.0, 0.0)];
-    assert_eq!(stated.orient(range, at), Some((range, false)));
-    assert_eq!(unstated.orient(range, at), Some((range, true)));
-    assert_eq!(unstated.orient(range, [at[1], at[0]]), Some((range, false)));
+
+    // (a) stated trim fits both ways with curve sense stated
+    let (oriented, reverse_a) = stated.orient(range, at).expect("a fits");
+    assert_eq!((oriented, reverse_a), (range, false));
+    let super::OrientedRangeOutcome::Resolved(answer_a) =
+        super::classify_oriented_range(oriented, reverse_a, EdgeRangeReading::Stated, true)
+    else {
+        panic!("a resolves");
+    };
+    assert_eq!(answer_a, super::EdgeRangeAnswer::Stated(range));
+    assert!(answer_a.into_loss(0, edge.clone()).is_none());
+
+    // (b) stated trim fits both ways without curve sense, closer direction wins
+    let (oriented, reverse_b) = unstated.orient(range, at).expect("b fits reversed");
+    assert_eq!((oriented, reverse_b), (range, true));
+    let super::OrientedRangeOutcome::Resolved(answer_b) =
+        super::classify_oriented_range(oriented, reverse_b, EdgeRangeReading::Stated, true)
+    else {
+        panic!("b resolves");
+    };
+    assert_eq!(answer_b, super::EdgeRangeAnswer::Stated(range));
+    assert!(answer_b.into_loss(0, edge.clone()).is_none());
+
+    let (oriented, reverse_b_fwd) = unstated
+        .orient(range, [at[1], at[0]])
+        .expect("b fits forward");
+    assert_eq!((oriented, reverse_b_fwd), (range, false));
+
+    // (c) stated trim fits both ways without curve sense, tie keeps FIN sense
     let middle = [Point3::new(0.05, 0.0, 0.0); 2];
-    assert_eq!(unstated.orient(range, middle), Some((range, false)));
+    let (oriented, reverse_c) = unstated.orient(range, middle).expect("c ties");
+    assert_eq!((oriented, reverse_c), (range, false));
+    let super::OrientedRangeOutcome::Resolved(answer_c) =
+        super::classify_oriented_range(oriented, reverse_c, EdgeRangeReading::Stated, true)
+    else {
+        panic!("c resolves");
+    };
+    assert_eq!(answer_c, super::EdgeRangeAnswer::Stated(range));
+    assert!(answer_c.into_loss(0, edge.clone()).is_none());
+
+    // (e2) untrimmed domain fits both ways without curve sense, reverse closer -> full domain
+    let (oriented, reverse_e2) = unstated.orient(range, at).expect("e2 fits reversed");
+    assert_eq!((oriented, reverse_e2), (range, true));
+    let super::OrientedRangeOutcome::Resolved(answer_e2) =
+        super::classify_oriented_range(oriented, reverse_e2, EdgeRangeReading::Domain, false)
+    else {
+        panic!("e2 resolves to full domain without running vertex search");
+    };
+    assert_eq!(answer_e2, super::EdgeRangeAnswer::Derived(range));
+    assert!(answer_e2.into_loss(0, edge).is_none());
+}
+
+#[test]
+fn no_curve_edge_charges_whenever_a_trim_is_stated() {
+    use crate::xt::issue::XtLoss;
+
+    let edge = EdgeId::mint("test:model:edge#2").expect("identity grammar");
+    for (has_param_range, trim_node_stated, want_loss) in [
+        (false, false, false),
+        (true, false, true),
+        (false, true, true),
+        (true, true, true),
+    ] {
+        let answer = super::classify_no_curve(has_param_range, trim_node_stated);
+        assert_eq!(
+            answer,
+            super::EdgeRangeAnswer::Absent(super::NoRangeReason::NoCurve {
+                trim_stated: want_loss,
+            })
+        );
+        let loss = answer.into_loss(3, edge.clone());
+        if want_loss {
+            let Some(XtLoss::EdgeIntervalCurveAbsent { stream, edge: got }) = loss else {
+                panic!("expected EdgeIntervalCurveAbsent for ({has_param_range}, {trim_node_stated}), got {loss:?}");
+            };
+            assert_eq!(stream, 3);
+            assert_eq!(got, edge);
+        } else {
+            assert!(
+                loss.is_none(),
+                "expected no loss for ({has_param_range}, {trim_node_stated}), got {loss:?}"
+            );
+        }
+    }
 }
 
 #[test]

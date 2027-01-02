@@ -3562,25 +3562,7 @@ fn complete_stream_lanes(
             count: rejected_fin_pcurves,
         });
     }
-    if topology_projection.reanchored_edge_intervals > 0 {
-        native_facts.push(XtLoss::EdgeIntervalReanchored {
-            stream: si,
-            count: topology_projection.reanchored_edge_intervals,
-        });
-    }
-    if let Some((count, gap)) = topology_projection.off_chart_edge_intervals {
-        native_facts.push(XtLoss::EdgeIntervalOffChart {
-            stream: si,
-            count,
-            gap,
-        });
-    }
-    if topology_projection.dropped_edge_intervals > 0 {
-        native_facts.push(XtLoss::EdgeIntervalDropped {
-            stream: si,
-            count: topology_projection.dropped_edge_intervals,
-        });
-    }
+    native_facts.extend(topology_projection.edge_interval_losses);
     if let Some((count, gap)) = topology_projection.ring_start_conflicts {
         native_facts.push(XtLoss::RingEdgeStartConflict {
             stream: si,

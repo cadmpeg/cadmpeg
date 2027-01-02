@@ -8,7 +8,7 @@
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::ids::{BodyId, FaceId, LoopId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId};
 
 use super::carrier::intersection::RejectionCounts;
 use super::carrier::support_uv::LaneAttemptStop;
@@ -16,6 +16,81 @@ use super::driver::XtStats;
 use super::node_kind::NodeKind;
 use super::topology::{FaceLoopFailure, ShellRefusal};
 use super::XtKind;
+
+/// Why stated trim limits failed to bind directly to an edge curve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrimFailure {
+    /// Evaluating the stated trim limits produced points outside the vertex allowance.
+    Missed,
+    /// The stated trim limits did not bind to the curve domain.
+    Unbound,
+}
+
+impl std::fmt::Display for TrimFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missed => f.write_str("states trim limits whose ends miss its vertices"),
+            Self::Unbound => f.write_str("states trim limits that do not bind to its curve domain"),
+        }
+    }
+}
+
+/// Which reading supplied a replacement range after stated trim limits failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeRangeSource {
+    /// The edge vertices selected a range on the curve.
+    Vertices,
+    /// The curve domain met the edge vertices.
+    Domain,
+}
+
+impl std::fmt::Display for EdgeRangeSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Vertices => f.write_str("takes the range that its vertices give on its curve"),
+            Self::Domain => f.write_str("takes the domain of its curve"),
+        }
+    }
+}
+
+/// Why an edge curve did not yield a parameter range from its vertices or domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnresolvedRangeReason {
+    /// The curve has no domain or yielded no sampled minimum.
+    NoDomain,
+    /// At least one vertex lies farther from the curve than the allowance.
+    VertexOffCurve,
+    /// The curve passes a vertex more than once within the allowance.
+    VertexPassedMultipleTimes,
+    /// A closed curve seam lies as near to a vertex as the nearest point.
+    SeamAmbiguous,
+    /// Both vertices resolve to the same parameter (or an unordered parameter).
+    EqualParameters,
+    /// The vertices do not select an arc on a circle or ellipse.
+    ConicVerticesUnresolved,
+    /// A periodic B-curve states no trim limits and is not a vertexless ring.
+    PeriodicUntrimmed,
+}
+
+impl std::fmt::Display for UnresolvedRangeReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoDomain => f.write_str("the curve domain yields no sampled minimum"),
+            Self::VertexOffCurve => f.write_str("a vertex misses the curve beyond the allowance"),
+            Self::VertexPassedMultipleTimes => {
+                f.write_str("the curve passes a vertex more than once within the allowance")
+            }
+            Self::SeamAmbiguous => {
+                f.write_str("the curve seam is as near to a vertex as the nearest point")
+            }
+            Self::EqualParameters => f.write_str("both vertices map to the same parameter"),
+            Self::ConicVerticesUnresolved => {
+                f.write_str("its vertices do not select an arc on the conic")
+            }
+            Self::PeriodicUntrimmed => f.write_str("its periodic B-curve is not a ring"),
+        }
+    }
+}
 
 /// One record or carrier the shared decode left untyped.
 ///
@@ -277,31 +352,56 @@ pub enum XtLoss {
         /// Rejected use count.
         count: usize,
     },
-    /// Edges of one stream whose trim limits evaluate to ends that miss the
-    /// edge vertices take the range that the vertices give on the curve.
+    /// An edge whose stated trim limits failed to bind directly took a
+    /// replacement range from its vertices or from its curve domain.
     EdgeIntervalReanchored {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
-        /// Re-anchored edge count.
-        count: usize,
+        /// Neutral edge identity.
+        edge: EdgeId,
+        /// Why the stated trim limits failed.
+        trim: TrimFailure,
+        /// Source of the replacement range.
+        source: EdgeRangeSource,
     },
-    /// Edges of one stream keep trim limits that evaluate to the points of
-    /// an intersection chart closest to vertices off that chart.
+    /// An edge kept trim limits that evaluate to the points of an
+    /// intersection chart closest to vertices off that chart.
     EdgeIntervalOffChart {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
-        /// Edge count.
-        count: usize,
+        /// Neutral edge identity.
+        edge: EdgeId,
         /// Largest distance from a vertex to its edge end, in millimetres.
         gap: f64,
     },
-    /// Edges of one stream state trim limits that no reading binds to their
-    /// curve; each edge keeps its curve without a parameter range.
+    /// An edge with a decoded curve stated trim limits that no reading bound;
+    /// the edge keeps its curve without a parameter range.
     EdgeIntervalDropped {
         /// Ordinal of the stream in the caller's stream list.
         stream: usize,
-        /// Edge count.
-        count: usize,
+        /// Neutral edge identity.
+        edge: EdgeId,
+        /// Why the stated trim limits failed.
+        trim: TrimFailure,
+        /// Why vertex inversion also produced no range, when it ran.
+        fallback: Option<UnresolvedRangeReason>,
+    },
+    /// An edge stated trim limits, but has no decoded curve carrier.
+    EdgeIntervalCurveAbsent {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Neutral edge identity.
+        edge: EdgeId,
+    },
+    /// An edge without trim limits kept its curve without a parameter range
+    /// because its vertices or curve domain did not select one range.
+    EdgeIntervalUnresolved {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Neutral edge identity.
+        edge: EdgeId,
+        /// Why no range was selected.
+        reason: UnresolvedRangeReason,
     },
     /// Edges of one stream without a vertex whose trimmed curve states two
     /// points that are not the one point where the edge closes: they are two
@@ -1080,6 +1180,8 @@ impl XtLoss {
             | Self::EdgeIntervalReanchored { stream, .. }
             | Self::EdgeIntervalOffChart { stream, .. }
             | Self::EdgeIntervalDropped { stream, .. }
+            | Self::EdgeIntervalCurveAbsent { stream, .. }
+            | Self::EdgeIntervalUnresolved { stream, .. }
             | Self::RingEdgeStartConflict { stream, .. }
             | Self::PcurveIntervalDropped { stream, .. }
             | Self::PcurveDomainExtended { stream, .. }
@@ -1275,21 +1377,43 @@ impl std::fmt::Display for XtLoss {
                 "{count} FIN pcurve(s) evaluate to ends that miss the vertices of their curved \
                  edge; the pcurve uses are not attached"
             ),
-            Self::EdgeIntervalReanchored { count, .. } => write!(
+            Self::EdgeIntervalReanchored {
+                edge, trim, source, ..
+            } => write!(f, "edge {edge} {trim}; it {source}"),
+            Self::EdgeIntervalOffChart { edge, gap, .. } => write!(
                 f,
-                "{count} edge(s) state trim limits whose ends miss the edge vertices; each edge \
-                 takes the range that its vertices give on its curve"
-            ),
-            Self::EdgeIntervalOffChart { count, gap, .. } => write!(
-                f,
-                "{count} edge(s) keep trim limits that evaluate to the intersection chart \
-                 points closest to their vertices; the vertices lie on both supports up to \
+                "edge {edge} keeps trim limits that evaluate to the intersection chart \
+                 points closest to its vertices; the vertices lie on both supports up to \
                  {gap:.6} mm off the chart"
             ),
-            Self::EdgeIntervalDropped { count, .. } => write!(
+            Self::EdgeIntervalDropped {
+                edge,
+                trim,
+                fallback: Some(why),
+                ..
+            } => write!(
                 f,
-                "{count} edge(s) state trim limits that bind to no range of their curve; each \
-                 edge keeps its curve without a parameter range"
+                "edge {edge} {trim} and {why}; it keeps its curve without a parameter range"
+            ),
+            Self::EdgeIntervalDropped {
+                edge,
+                trim,
+                fallback: None,
+                ..
+            } => write!(
+                f,
+                "edge {edge} {trim} and no other reading binds; it keeps its curve without a \
+                 parameter range"
+            ),
+            Self::EdgeIntervalCurveAbsent { edge, .. } => write!(
+                f,
+                "edge {edge} states trim limits, but has no decoded curve; it has no parameter \
+                 range"
+            ),
+            Self::EdgeIntervalUnresolved { edge, reason, .. } => write!(
+                f,
+                "edge {edge} states no trim limits and {reason}; it keeps its curve without a \
+                 parameter range"
             ),
             Self::RingEdgeStartConflict { count, gap, .. } => write!(
                 f,

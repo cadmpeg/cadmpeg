@@ -44,6 +44,8 @@ cadmpeg_ir::loss_codes! {
     EdgeIntervalReanchored => ("topology.edge-interval-reanchored", Warning, TopologyNotTransferred),
     EdgeIntervalOffChart => ("topology.edge-interval-off-chart", Warning, TopologyNotTransferred),
     EdgeIntervalDropped => ("topology.edge-interval-dropped", Warning, TopologyNotTransferred),
+    EdgeIntervalCurveAbsent => ("topology.edge-interval-curve-absent", Warning, TopologyNotTransferred),
+    EdgeIntervalUnresolved => ("topology.edge-interval-unresolved", Warning, TopologyNotTransferred),
     RingEdgeStartConflict => ("topology.ring-edge-start-conflict", Warning, TopologyNotTransferred),
     PcurveIntervalDropped => ("topology.pcurve-interval-dropped", Warning, TopologyNotTransferred),
     CarrierBlendSubtypeAssumed => ("carrier.blend-subtype-assumed", Warning, ObjectRecordsUntransferred),
@@ -303,6 +305,8 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::EdgeIntervalReanchored { .. } => NxLossCode::EdgeIntervalReanchored,
         XtLoss::EdgeIntervalOffChart { .. } => NxLossCode::EdgeIntervalOffChart,
         XtLoss::EdgeIntervalDropped { .. } => NxLossCode::EdgeIntervalDropped,
+        XtLoss::EdgeIntervalCurveAbsent { .. } => NxLossCode::EdgeIntervalCurveAbsent,
+        XtLoss::EdgeIntervalUnresolved { .. } => NxLossCode::EdgeIntervalUnresolved,
         XtLoss::RingEdgeStartConflict { .. } => NxLossCode::RingEdgeStartConflict,
         XtLoss::PcurveIntervalDropped { .. } => NxLossCode::PcurveIntervalDropped,
         XtLoss::ChartParametersAssumed { .. } => NxLossCode::IntersectionChartParametersAssumed,
@@ -384,6 +388,8 @@ mod tests {
                 "topology.edge-interval-reanchored",
                 "topology.edge-interval-off-chart",
                 "topology.edge-interval-dropped",
+                "topology.edge-interval-curve-absent",
+                "topology.edge-interval-unresolved",
                 "topology.ring-edge-start-conflict",
                 "topology.pcurve-interval-dropped",
                 "carrier.blend-subtype-assumed",
@@ -555,17 +561,43 @@ mod tests {
             (
                 XtLoss::EdgeIntervalReanchored {
                     stream: 1,
-                    count: 2,
+                    edge: cadmpeg_ir::ids::EdgeId::mint("nx:s1:edge#2").expect("edge id"),
+                    trim: cadmpeg_parasolid::xt::issue::TrimFailure::Missed,
+                    source: cadmpeg_parasolid::xt::issue::EdgeRangeSource::Vertices,
                 },
                 NxLossCode::EdgeIntervalReanchored,
             ),
             (
                 XtLoss::EdgeIntervalOffChart {
                     stream: 1,
-                    count: 2,
+                    edge: cadmpeg_ir::ids::EdgeId::mint("nx:s1:edge#3").expect("edge id"),
                     gap: 0.5,
                 },
                 NxLossCode::EdgeIntervalOffChart,
+            ),
+            (
+                XtLoss::EdgeIntervalDropped {
+                    stream: 1,
+                    edge: cadmpeg_ir::ids::EdgeId::mint("nx:s1:edge#4").expect("edge id"),
+                    trim: cadmpeg_parasolid::xt::issue::TrimFailure::Missed,
+                    fallback: None,
+                },
+                NxLossCode::EdgeIntervalDropped,
+            ),
+            (
+                XtLoss::EdgeIntervalCurveAbsent {
+                    stream: 1,
+                    edge: cadmpeg_ir::ids::EdgeId::mint("nx:s1:edge#5").expect("edge id"),
+                },
+                NxLossCode::EdgeIntervalCurveAbsent,
+            ),
+            (
+                XtLoss::EdgeIntervalUnresolved {
+                    stream: 1,
+                    edge: cadmpeg_ir::ids::EdgeId::mint("nx:s1:edge#6").expect("edge id"),
+                    reason: cadmpeg_parasolid::xt::issue::UnresolvedRangeReason::VertexPassedMultipleTimes,
+                },
+                NxLossCode::EdgeIntervalUnresolved,
             ),
             (
                 XtLoss::RingEdgeStartConflict {
