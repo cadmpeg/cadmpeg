@@ -6105,6 +6105,7 @@ fn resolve_profile_curve_regions_indexed(
     let source = find_by_sketch_id(resolution.sketches, sketch.as_str())?;
     let mut regions = Vec::new();
     let mut unions = Vec::new();
+    let mut outlines = Vec::new();
     let mut curve_cursor = 0usize;
     for selection in stored_rings::member_selections(group, resolution.profile_curves)? {
         if !selection.valid_layout() {
@@ -6135,6 +6136,9 @@ fn resolve_profile_curve_regions_indexed(
                 unions.push(first.clone());
                 further
             } else {
+                if !further.is_empty() && group_union::holds_lone_regions(selection) {
+                    outlines.push(first.clone());
+                }
                 group_regions.as_slice()
             };
             for region in selected {
@@ -6146,6 +6150,11 @@ fn resolve_profile_curve_regions_indexed(
         return None;
     }
     regions.retain(|region| !unions.contains(region));
+    group_union::remove_composed_outlines(
+        &mut regions,
+        &outlines,
+        group_union::further_loop_regions_compose_first,
+    );
     PlanarProfileRef::sketch_regions(sketch, regions)
         .ok()
         .map(ProfileRef::Planar)
@@ -6328,6 +6337,7 @@ fn resolve_profile_curve_arrangement_regions_indexed(
     let mut ring_assumptions = ProfileNotes::NONE;
     let mut coincident_direction = ProfileNotes::NONE;
     let mut unions = Vec::new();
+    let mut outlines = Vec::new();
     let mut cursor = 0usize;
     let Some(selections) = stored_rings::member_selections(group, resolution.profile_curves) else {
         return Ok(None);
@@ -6552,6 +6562,10 @@ fn resolve_profile_curve_arrangement_regions_indexed(
                 unions.push(union);
             } else if subset_further {
                 return Ok(None);
+            } else if group_union::holds_lone_regions(selection)
+                && first_end == group_start.checked_add(1)
+            {
+                outlines.extend(regions.get(group_start).cloned());
             }
         }
     }
@@ -6559,6 +6573,13 @@ fn resolve_profile_curve_arrangement_regions_indexed(
         return Ok(None);
     }
     regions.retain(|region| !unions.contains(region));
+    group_union::remove_composed_outlines(&mut regions, &outlines, |parts, outline| {
+        region_outline::boundaries_agree(
+            std::slice::from_ref(outline),
+            parts,
+            resolution.sketch_entities,
+        )
+    });
     if !allow_assumptions
         && (assumed || flags_read || !ProfileNotes::PIECE_PARTITION.holds(ring_assumptions))
     {

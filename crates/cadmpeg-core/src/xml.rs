@@ -1,6 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text written into an XML 1.0 document, and the root of one that is read.
 
+fn skip_until<'a>(body: &'a [u8], end: &[u8]) -> Option<&'a [u8]> {
+    let at = body.windows(end.len()).position(|window| window == end)?;
+    body.get(at..)?.strip_prefix(end)
+}
+
+fn doctype_body(tag: &[u8]) -> Option<&[u8]> {
+    let body = tag.strip_prefix(b"!DOCTYPE")?;
+    body.first()
+        .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'[')
+        .then_some(body)
+}
+
+fn skip_doctype(mut rest: &[u8]) -> Option<&[u8]> {
+    let mut bracket_depth = 0_usize;
+    while let Some((&byte, tail)) = rest.split_first() {
+        match byte {
+            b'\'' | b'"' => {
+                rest = skip_until(tail, &[byte])?;
+            }
+            b'<' => {
+                if let Some(body) = tail.strip_prefix(b"!--") {
+                    rest = skip_until(body, b"-->")?;
+                } else if let Some(body) = tail.strip_prefix(b"?") {
+                    rest = skip_until(body, b"?>")?;
+                } else {
+                    rest = tail;
+                }
+            }
+            b'[' => {
+                bracket_depth = bracket_depth.checked_add(1)?;
+                rest = tail;
+            }
+            b']' => {
+                bracket_depth = bracket_depth.checked_sub(1)?;
+                rest = tail;
+            }
+            b'>' if bracket_depth == 0 => return Some(tail),
+            _ => rest = tail,
+        }
+    }
+    None
+}
+
 /// The name of the root element of an XML document and its attributes, as the
 /// text states them. `None` where `bytes` do not hold its whole start tag.
 #[must_use]
@@ -8,6 +51,10 @@ pub fn root_tag(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut rest = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let tag = loop {
         let tag = rest.trim_ascii_start().strip_prefix(b"<")?;
+        if let Some(body) = doctype_body(tag) {
+            rest = skip_doctype(body)?;
+            continue;
+        }
         let marks: [(&[u8], &[u8]); 3] = [(b"?", b"?>"), (b"!--", b"-->"), (b"!", b">")];
         let mut marked = marks.into_iter();
         // The mark that ends a comment does not share its hyphens with the
@@ -17,8 +64,7 @@ pub fn root_tag(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
         else {
             break tag;
         };
-        let at = body.windows(end.len()).position(|window| window == end)?;
-        rest = body.get(at..)?.strip_prefix(end)?;
+        rest = skip_until(body, end)?;
     };
     let mut quote = None;
     let end = tag.iter().position(|byte| match quote {
@@ -203,5 +249,90 @@ mod tests {
         }
         assert_eq!(local_name(b"x:a"), b"a");
         assert_eq!(local_name(b"a"), b"a");
+    }
+
+    #[test]
+    fn root_tag_skips_doctype_internal_subset_declarations() {
+        for (text, name, attributes) in [
+            (
+                "<!DOCTYPE robot [ <!ENTITY m \"1\"> ]>\n<robot name=\"r\"><link name=\"a\"/></robot>\n",
+                "robot",
+                " name=\"r\"",
+            ),
+            (
+                "<!DOCTYPE a [ <!ENTITY q \"a > b ] c\"> <!ENTITY s 'd > e ] f'> ]><a k='1'/>",
+                "a",
+                " k='1'/",
+            ),
+            (
+                "<!DOCTYPE a [ <!-- comment ]> ' \" [ --> <?pi data ]> ' \" [ ?> ]><a/>",
+                "a",
+                "/",
+            ),
+            (
+                "<!DOCTYPE a [ <!ENTITY x \"<!-- ]> <?\"> <!ENTITY y '<!-- ]> <?'> ]><a/>",
+                "a",
+                "/",
+            ),
+            (
+                "<!DOCTYPE a [ <!--> ]> --> <?> ]> ?> ]><a/>",
+                "a",
+                "/",
+            ),
+            (
+                "<!DOCTYPE a SYSTEM \"http://example.com/a>b[c.dtd\"><a/>",
+                "a",
+                "/",
+            ),
+            (
+                "<!DOCTYPE a PUBLIC \"-//X > [//EN\" 'a>b[c.dtd' [ <!ENTITY m \"1\"> ]><a/>",
+                "a",
+                "/",
+            ),
+            (
+                "<!DOCTYPE a [ <![INCLUDE[ <!ENTITY m \"1\"> ]]> ]><a/>",
+                "a",
+                "/",
+            ),
+            (
+                "<!DOCTYPE[<!ENTITY m \"1\">]><a/>",
+                "a",
+                "/",
+            ),
+            (
+                "<?xml version=\"1.0\"?>\n<!DOCTYPE a [ <!ENTITY m \"1\"> ]>\n<!-- c -->\n<a/>",
+                "a",
+                "/",
+            ),
+        ] {
+            let found = root_tag(text.as_bytes());
+            assert_eq!(
+                found,
+                Some((name.as_bytes(), attributes.as_bytes())),
+                "{text}"
+            );
+        }
+
+        for text in [
+            "<!DOCTYPE",
+            "<!DOCTYPE ",
+            "<!DOCTYPE a",
+            "<!DOCTYPE a [",
+            "<!DOCTYPE a [ <!ENTITY m \"1\">",
+            "<!DOCTYPE a [ <!ENTITY m \"1\"> ]",
+            "<!DOCTYPE a [ <!ENTITY m \"1",
+            "<!DOCTYPE a [ <!ENTITY m '1",
+            "<!DOCTYPE a [ <!-- unclosed ]>",
+            "<!DOCTYPE a [ <?pi unclosed ]>",
+            "<!DOCTYPE a [ [ ]><a/>",
+            "<!DOCTYPE a [ <!ENTITY m \"1\"> ]]><a/>",
+            "<!DOCTYPE a ]><a/>",
+            "<!DOCTYPE a SYSTEM \"unclosed><a/>",
+            "<!DOCTYPE a SYSTEM 'unclosed><a/>",
+            "<!DOCTYPE a [ <!ENTITY m \"1\"> ]>",
+            "<!doctype a [ <!ENTITY m \"1\"> ]><a/>",
+        ] {
+            assert_eq!(root_tag(text.as_bytes()), None, "{text}");
+        }
     }
 }
