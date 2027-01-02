@@ -183,7 +183,7 @@ fn transfer_shape(
         }
     };
     let starts = RepeatableStarts::of(ir);
-    builder.emit_pcurves(ir)?;
+    builder.emit_pcurves()?;
     for root in builder.body_roots()? {
         builder.append_body(ctx, ir, root)?;
     }
@@ -192,6 +192,8 @@ fn transfer_shape(
     }
     occurrences.extend(builder.occurrences);
     losses.extend(builder.losses);
+    let pending_pcurves = builder.pending_pcurves;
+    let selected_pcurves = builder.selected_pcurves;
     starts.keep_first(ir, payload, profile, losses);
     if let (Some(shells), Some(coedges)) = (
         ir.geometry.shells.get_mut(starts.shells..),
@@ -202,9 +204,12 @@ fn transfer_shape(
     if let Some(coedges) = ir.geometry.coedges.get_mut(starts.coedges..) {
         radial_rings::link(coedges);
         let referenced_pcurves = referenced_pcurve_ids(coedges);
-        retain_suffix(&mut ir.geometry.pcurves, starts.pcurves, |pcurve| {
-            referenced_pcurves.contains(&pcurve.id)
-        });
+        emit_selected_pcurves(
+            pending_pcurves,
+            selected_pcurves,
+            &mut ir.geometry.pcurves,
+            &referenced_pcurves,
+        );
     }
     Ok(occurrences)
 }
@@ -228,12 +233,36 @@ fn retain_suffix<T>(items: &mut Vec<T>, start: usize, mut keep: impl FnMut(&T) -
     }
     items.truncate(dest);
 }
+
+fn emit_selected_pcurves(
+    pending: Vec<(
+        PcurveRepresentation,
+        PcurveGeometry,
+        Option<[FiniteReal; 2]>,
+    )>,
+    mut selected: HashMap<PcurveRepresentation, PcurveId>,
+    pcurves: &mut Vec<Pcurve>,
+    referenced: &HashSet<&PcurveId>,
+) {
+    for (representation, geometry, range) in pending {
+        let Some(id) = selected.remove(&representation) else {
+            continue;
+        };
+        if referenced.contains(&id) {
+            pcurves.push(Pcurve {
+                id,
+                geometry,
+                metadata: PcurveMetadata::general(None, range.map(Into::into), None),
+            });
+        }
+    }
+}
+
 struct RepeatableStarts {
     regions: usize,
     shells: usize,
     faces: usize,
     loops: usize,
-    pcurves: usize,
     coedges: usize,
 }
 
@@ -244,7 +273,6 @@ impl RepeatableStarts {
             shells: ir.geometry.shells.len(),
             faces: ir.geometry.faces.len(),
             loops: ir.geometry.loops.len(),
-            pcurves: ir.geometry.pcurves.len(),
             coedges: ir.geometry.coedges.len(),
         }
     }
@@ -481,6 +509,12 @@ struct Builder<'a, 'c, 'r, 'p, 't> {
     emitted_surfaces: HashSet<SurfaceId>,
     emitted_triangulations: HashSet<usize>,
     pcurve_ranges: HashMap<PcurveRepresentation, Option<[FiniteReal; 2]>>,
+    pending_pcurves: Vec<(
+        PcurveRepresentation,
+        PcurveGeometry,
+        Option<[FiniteReal; 2]>,
+    )>,
+    selected_pcurves: HashMap<PcurveRepresentation, PcurveId>,
     body_scope: Located,
     locations: Locations,
     root_discriminator: Option<usize>,
@@ -517,6 +551,8 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             emitted_surfaces: HashSet::default(),
             emitted_triangulations: HashSet::default(),
             pcurve_ranges: HashMap::default(),
+            pending_pcurves: Vec::new(),
+            selected_pcurves: HashMap::default(),
             body_scope: Located::identity(),
             root_discriminator: None,
             face_uses: HashMap::default(),
@@ -561,7 +597,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
         Ok(())
     }
 
-    fn emit_pcurves(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
+    fn emit_pcurves(&mut self) -> Result<(), CodecError> {
         for (position, shape) in self.tables.tshapes.iter().enumerate() {
             let TextTShapeGeometry::Edge {
                 representations, ..
@@ -594,7 +630,6 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                     .ok_or_else(|| CodecError::Malformed("edge TShape index overflow".into()))?;
                 for (curve, secondary) in curves.iter().zip([false, true]) {
                     self.emit_pcurve(
-                        ir,
                         (shape_index, representation_index, secondary),
                         *curve,
                         parameter_affine,
@@ -609,7 +644,6 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
 
     fn emit_pcurve(
         &mut self,
-        ir: &mut CadIr,
         representation: PcurveRepresentation,
         curve: usize,
         parameter_affine: Option<SurfaceParameterAffine>,
@@ -643,12 +677,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             return Ok(());
         };
         let range = normalize_pcurve_parameter_range(&geometry, Some(parameter_range));
-        let (edge, index, secondary) = representation;
-        ir.geometry.pcurves.push(Pcurve {
-            id: self.pcurve_id(edge, index, secondary)?,
-            geometry,
-            metadata: PcurveMetadata::general(None, range.map(Into::into), None),
-        });
+        self.pending_pcurves.push((representation, geometry, range));
         self.pcurve_ranges.insert(representation, range);
         Ok(())
     }
@@ -1975,14 +2004,19 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             TextEdgeRepresentation::PcurvePair { .. } => reversed,
             _ => return Ok(None),
         };
-        let Some(&parameter_range) = self.pcurve_ranges.get(&(edge_use.shape, index, secondary))
-        else {
+        let representation = (edge_use.shape, index, secondary);
+        let Some(&parameter_range) = self.pcurve_ranges.get(&representation) else {
             return Ok(None);
         };
-        Ok(Some((
-            self.pcurve_id(edge_use.shape, index, secondary)?,
-            bounded_pcurve_range(parameter_range),
-        )))
+        let id = match self.selected_pcurves.get(&representation) {
+            Some(id) => id.clone(),
+            None => {
+                let id = self.pcurve_id(edge_use.shape, index, secondary)?;
+                self.selected_pcurves.insert(representation, id.clone());
+                id
+            }
+        };
+        Ok(Some((id, bounded_pcurve_range(parameter_range))))
     }
 
     fn body_kind(&self, index: usize) -> Result<Option<BodyKind>, CodecError> {

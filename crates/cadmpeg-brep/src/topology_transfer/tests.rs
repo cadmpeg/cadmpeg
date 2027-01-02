@@ -669,3 +669,74 @@ fn polygon_parameters_reports_invalid_indices_as_malformed() {
         None
     );
 }
+
+#[test]
+fn pcurve_ids_are_minted_once_and_only_for_referenced_coedges() {
+    use std::cell::Cell;
+
+    thread_local! {
+        static PCURVE_ID_CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+    fn counting_model_id(kind: &str, parent: &str, child: &str) -> String {
+        if kind == "pcurve" {
+            PCURVE_ID_CALLS.with(|calls| calls.set(calls.get() + 1));
+        }
+        crate::tests::test_model_id(kind, parent, child)
+    }
+
+    let text = "CASCADE Topology V1, (c) Matra-Datavision\n\
+Locations 0\n\
+Curve2ds 3\n\
+1 0 0 1 0\n\
+1 0 1 1 0\n\
+1 0 0 0 0\n\
+Curves 1\n\
+1 0 0 0 1 0 0\n\
+Polygon3D 0\n\
+PolygonOnTriangulations 0\n\
+Surfaces 2\n\
+1 0 0 0 0 0 1 1 0 0 0 1 0\n\
+1 0 0 1 0 0 1 1 0 0 0 1 0\n\
+Triangulations 0\n\
+TShapes 8\n\
+Ve 0.001 0 0 0 0 0 1001000 *\n\
+Ve 0.001 1 0 0 0 0 1001000 *\n\
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 2 2 2 0 0 1 2 3 2 0 0 1 0 1001000 +8 0 -7 0 *\n\
+Wi 1001000 +6 0 *\n\
+Fa 0 0.001 1 0 1001000 +5 0 *\n\
+Fa 0 0.001 1 0 1001000 +5 0 *\n\
+Sh 1001000 +4 0 +3 0 *\n\
+Co 1001000 +2 0 *\n\
++1 0 *\n";
+    let (facts, version) = crate::parse_text(text.as_bytes()).expect("parse text brep");
+    let shape_payload = crate::ShapePayload::Text { version, facts };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    let payload = crate::BrepPayloadRef {
+        id: "test-payload",
+        property: "test-property",
+        payload: &shape_payload,
+    };
+    let mut profile = crate::tests::test_profile();
+    profile.model_id = counting_model_id;
+    PCURVE_ID_CALLS.with(|calls| calls.set(0));
+    super::transfer(&ctx, &mut ir, payload, "test-object", &profile, &mut losses)
+        .expect("transfer text brep");
+
+    assert_eq!(PCURVE_ID_CALLS.with(Cell::get), 1);
+    assert_eq!(ir.geometry.pcurves.len(), 1);
+    assert_eq!(ir.geometry.coedges.len(), 2);
+    assert!(ir.geometry.coedges.iter().all(|coedge| {
+        coedge.pcurves.len() == 1 && coedge.pcurves[0].pcurve == ir.geometry.pcurves[0].id
+    }));
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code.to_string() == "brep/pcurve.not-transferred")
+            .count(),
+        1
+    );
+}
