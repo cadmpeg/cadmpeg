@@ -2,6 +2,7 @@
 //! Physical material extraction from `PhysMatSchema` records and their
 //! connected `Structural*` / `Thermal*` aspect records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -112,10 +113,10 @@ fn physical_density_for_aspects(
     by_guid: &HashMap<String, &DecodedRecord>,
     issues: &mut Vec<String>,
 ) -> Option<PositiveReal> {
-    let aspects = physmat
+    let aspects: &[String] = physmat
         .properties
         .get("physmat_aspects")
-        .map_or(&[][..], DecodedProperty::connections);
+        .map_or(&[], DecodedProperty::connections);
     let mut read_density = |aspect: &DecodedRecord, key: &str| match aspect
         .properties
         .get(key)?

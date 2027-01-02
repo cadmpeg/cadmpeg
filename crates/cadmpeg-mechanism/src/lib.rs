@@ -10,6 +10,8 @@
 //! states: a mass record of the document takes only the properties that it
 //! leaves out.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod freedom;
 mod loss;
 mod mass;
