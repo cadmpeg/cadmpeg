@@ -157,10 +157,18 @@ pub(in crate::xt::encode) struct ChartIndex<'a> {
     edge_ends: BTreeMap<&'a ProceduralCurveId, Vec<f64>>,
 }
 
-/// The parameter step of each chord of a chart. `None` when the work of the
-/// model ran out before the steps were known, or when they cannot state the
-/// parameters of the chart.
-type Steps = Option<Vec<f64>>;
+/// Why a construction has no chart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::xt::encode) enum NoChart {
+    /// No chart states the cache with its parameters.
+    Unstated,
+    /// The work of the model for chart tangents ran out before the steps of
+    /// the chart were known.
+    OutOfWork,
+}
+
+/// The parameter step of each chord of a chart.
+type Steps = Result<Vec<f64>, NoChart>;
 
 /// The steps of the charts that one write searched, by all that the search
 /// reads. The write asks for a chart again when it emits what it admitted.
@@ -209,11 +217,6 @@ impl<'a> ChartIndex<'a> {
         }
     }
 
-    /// Whether a chart found no work left for its tangents.
-    pub(in crate::xt::encode) fn work_exhausted(&self) -> bool {
-        self.chart_work.exhausted()
-    }
-
     /// The evaluation index of the written model.
     pub(in crate::xt::encode) fn model(&self) -> &ModelIndex<'a> {
         self.model
@@ -231,30 +234,33 @@ pub(in crate::xt::encode) fn chart(
     index: &ChartIndex<'_>,
     geometry: &CurveGeometry,
     context: &DecodeContext<'_>,
-) -> Result<Option<Chart>, ResourceLimit> {
+) -> Result<Result<Chart, NoChart>, ResourceLimit> {
     let CurveGeometry::Procedural {
         construction,
         cache: Some(SolvedCurveGeometry::Nurbs(cache)),
     } = geometry
     else {
-        return Ok(None);
+        return Ok(Err(NoChart::Unstated));
     };
-    if let Some(chart) = stepped_chart(index, construction, cache, context)? {
-        return Ok(Some(chart));
-    }
+    let mut none = match stepped_chart(index, construction, cache, context)? {
+        Ok(chart) => return Ok(Ok(chart)),
+        Err(none) => none,
+    };
     let (Some(ends), Some(tolerance)) = (
         index.edge_ends.get(construction),
         (index.records.procedural_curves(construction.as_str()))
             .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance),
     ) else {
-        return Ok(None);
+        return Ok(Err(none));
     };
     for stored in without_vertices(cache, ends, tolerance.get()) {
-        if let Some(chart) = stepped_chart(index, construction, &stored, context)? {
-            return Ok(Some(chart));
+        match stepped_chart(index, construction, &stored, context)? {
+            Ok(chart) => return Ok(Ok(chart)),
+            Err(NoChart::OutOfWork) => none = NoChart::OutOfWork,
+            Err(NoChart::Unstated) => {}
         }
     }
-    Ok(None)
+    Ok(Err(none))
 }
 
 /// [`chart`] of the solved `cache` of `construction`, as it stands.
@@ -263,18 +269,18 @@ fn stepped_chart(
     construction: &ProceduralCurveId,
     cache: &NurbsCurve,
     context: &DecodeContext<'_>,
-) -> Result<Option<Chart>, ResourceLimit> {
+) -> Result<Result<Chart, NoChart>, ResourceLimit> {
     let Some((chart, parameters)) = unscaled_chart(index, construction, cache) else {
-        return Ok(None);
+        return Ok(Err(NoChart::Unstated));
     };
     // A closed chart with a moved start holds two scales.
     let scales = 1 + usize::from(chart.points.first() == chart.points.last());
-    let Some(steps) = unit_steps(index, construction, (&chart, &parameters, scales), context)?
-    else {
-        return Ok(None);
+    let steps = match unit_steps(index, construction, (&chart, &parameters, scales), context)? {
+        Ok(steps) => steps,
+        Err(none) => return Ok(Err(none)),
     };
     if let Some(base_scale) = base_scale(&steps, &parameters) {
-        return Ok(Some(Chart {
+        return Ok(Ok(Chart {
             base_scale,
             ..chart
         }));
@@ -282,15 +288,18 @@ fn stepped_chart(
     let Some((chart, parameters)) =
         stored_start(&steps, &parameters).and_then(|node| chart.read_from(&parameters, node))
     else {
-        return Ok(None);
+        return Ok(Err(NoChart::Unstated));
     };
-    let Some(steps) = unit_steps(index, construction, (&chart, &parameters, 1), context)? else {
-        return Ok(None);
+    let steps = match unit_steps(index, construction, (&chart, &parameters, 1), context)? {
+        Ok(steps) => steps,
+        Err(none) => return Ok(Err(none)),
     };
-    Ok(base_scale(&steps, &parameters).map(|base_scale| Chart {
-        base_scale,
-        ..chart
-    }))
+    Ok(base_scale(&steps, &parameters)
+        .map(|base_scale| Chart {
+            base_scale,
+            ..chart
+        })
+        .ok_or(NoChart::Unstated))
 }
 
 /// The base scale with which `steps` state `parameters`.
@@ -325,8 +334,8 @@ fn stored_start(steps: &[f64], parameters: &[f64]) -> Option<usize> {
 
 /// The parameter step of each chord of `chart` under a unit base scale, as
 /// the reader takes it: by the native rule where the supports give a tangent
-/// at each inner point, else the chord in metres. `None` when neither can state
-/// `parameters` with at most `most` base scales, one after the other.
+/// at each inner point, else the chord in metres. [`NoChart::Unstated`] when
+/// neither can state `parameters` with at most `most` base scales, one after the other.
 fn unit_steps(
     index: &ChartIndex<'_>,
     construction: &ProceduralCurveId,
@@ -360,10 +369,10 @@ fn unit_steps(
                 Some((&found.0, key))
             });
             let known = shared.and_then(|(found, key)| found.borrow().get(&key).cloned());
-            let steps = if known.is_some() {
-                known
+            let steps = if let Some(known) = known {
+                Ok(known)
             } else if index.chart_work.exhausted() {
-                return Ok(None);
+                return Ok(Err(NoChart::OutOfWork));
             } else {
                 let budget =
                     GeometryWorkBudget::from_context(context, index.chart_work.remaining());
@@ -391,10 +400,12 @@ fn unit_steps(
                     found.borrow_mut().insert(key, steps.clone());
                 }
                 let paid = index.chart_work.consume_child(&budget).is_ok() && !budget.exhausted();
-                if !paid {
+                if paid {
+                    steps.ok_or(NoChart::Unstated)
+                } else {
                     index.chart_work.exhaust();
+                    Err(NoChart::OutOfWork)
                 }
-                steps.filter(|_| paid)
             };
             index
                 .steps
@@ -405,7 +416,7 @@ fn unit_steps(
             return Ok(steps);
         }
     }
-    Ok(Some(chords()))
+    Ok(Ok(chords()))
 }
 
 /// The scales that the chords of a chart take from its first point on, as the

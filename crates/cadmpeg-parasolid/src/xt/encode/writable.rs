@@ -929,8 +929,8 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
                 cache: Some(cache),
             } => {
                 match chart(&chart_index, &curve.geometry, &context) {
-                    Ok(Some(_)) => return None,
-                    Ok(None) => {}
+                    Ok(Ok(_)) => return None,
+                    Ok(Err(_)) => {}
                     Err(limit) => return Some(Err(limit)),
                 }
                 let written = cache

@@ -1501,7 +1501,11 @@ pub(crate) fn configuration_partitions(
                 match push_partition(&document, index, linear_resolution, &mut generated) {
                     Ok(()) => {}
                     Err(Refused::Records(records)) => refused.extend(records),
-                    Err(Refused::Other(error)) if refused.is_empty() => return Err(error.into()),
+                    Err(Refused::Other(error))
+                        if refused.is_empty() || matches!(error, CodecError::ResourceLimit(_)) =>
+                    {
+                        return Err(error.into())
+                    }
                     Err(Refused::Other(_)) => break,
                 }
             }

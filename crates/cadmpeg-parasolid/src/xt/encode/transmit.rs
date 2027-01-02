@@ -19,7 +19,7 @@ use cadmpeg_lower::joined_knots::knot_runs;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use self::intersection::FoundSteps;
+use self::intersection::{FoundSteps, NoChart};
 use self::links::{Attachment, Neighbours};
 use super::carrier::{curve_fields, surface_fields, surface_reference};
 use super::construction::{NoConeRecord, NoRecord, SurfaceCurveRecord, SurfaceRecord};
@@ -619,9 +619,9 @@ pub(super) fn write_stream(
             sources.refuse(&body.id, false, error)?;
         }
     }
-    let planned = allocate_indices(&mut sources).and_then(|unnamed| {
+    let planned = allocate_indices(&mut sources).and_then(|out_of_work| {
         allocate_fins(&mut sources)?;
-        Ok(unnamed)
+        Ok(out_of_work)
     });
     match planned {
         Err(CodecError::ResourceLimit(limit)) => return Err(limit.into()),
@@ -787,8 +787,8 @@ fn curve_plan(
         &GeometryWorkBudget<'_>,
     ),
     unattached: &BTreeSet<(&CurveId, &SurfaceId)>,
-) -> Result<CurvePlan, CodecError> {
-    Ok(match &curve.geometry {
+) -> Result<Result<CurvePlan, CodecError>, CodecError> {
+    Ok(Ok(match &curve.geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
             CurvePlan::Analytic { kind: kind::LINE }
         }
@@ -812,17 +812,11 @@ fn curve_plan(
             })
         }
         geometry @ CurveGeometry::Procedural { cache: Some(_), .. } => {
-            let chart = intersection::chart(chart_index, geometry, context)?.ok_or_else(|| {
-                CodecError::NotImplemented(format!(
-                    "{} cannot write the {} XT curve carrier of curve {}",
-                    sources.profile.product_label,
-                    describe::curve_kind(
-                        &TopologyRecords::new(&sources.ir.geometry),
-                        &curve.geometry
-                    ),
-                    curve.id
-                ))
-            })?;
+            let chart = match intersection::chart(chart_index, geometry, context)? {
+                Ok(chart) => chart,
+                Err(NoChart::Unstated) => return Err(no_curve_record(sources, curve)),
+                Err(NoChart::OutOfWork) => return Ok(Err(no_curve_record(sources, curve))),
+            };
             let chart_xmt = sources.take()?;
             let limits = [sources.take()?, sources.take()?];
             let lanes = chart.transferred_lanes(chart_index.model(), lane_budget, |surface| {
@@ -843,18 +837,19 @@ fn curve_plan(
             if let Some(plan) = surface_curve_plan(sources, chart_index.model(), geometry)? {
                 plan
             } else {
-                return Err(CodecError::NotImplemented(format!(
-                    "{} cannot write the {} XT curve carrier of curve {}",
-                    sources.profile.product_label,
-                    describe::curve_kind(
-                        &TopologyRecords::new(&sources.ir.geometry),
-                        &curve.geometry
-                    ),
-                    curve.id
-                )));
+                return Err(no_curve_record(sources, curve));
             }
         }
-    })
+    }))
+}
+
+fn no_curve_record(sources: &Sources<'_>, curve: &cadmpeg_ir::geometry::Curve) -> CodecError {
+    CodecError::NotImplemented(format!(
+        "{} cannot write the {} XT curve carrier of curve {}",
+        sources.profile.product_label,
+        describe::curve_kind(&TopologyRecords::new(&sources.ir.geometry), &curve.geometry),
+        curve.id
+    ))
 }
 
 /// Plan the records of the bodies, surfaces, curves, and their uses. Returns
@@ -949,7 +944,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<Option<CodecError>, Cod
         model_geometry_work_limit(MAX_ADAPTIVE_GEOMETRY_WORK, ir.geometry.coedges.len()),
     );
     let unattached = unattached_coedge_supports(ir);
-    let mut unnamed = None;
+    let mut out_of_work = None;
     for curve in &sources.ir.geometry.curves {
         match curve_plan(
             sources,
@@ -957,7 +952,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<Option<CodecError>, Cod
             (&chart_index, &context, &lane_budget),
             &unattached,
         ) {
-            Ok(plan) => {
+            Ok(Ok(plan)) => {
                 allocate(
                     &mut sources.indices.curves,
                     curve.id.clone(),
@@ -967,14 +962,8 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<Option<CodecError>, Cod
             }
             // The work for the charts is the whole model's: with less in the
             // model, this curve can have its chart.
-            Err(error @ CodecError::NotImplemented(_))
-                if chart_index.work_exhausted()
-                    && matches!(
-                        curve.geometry,
-                        CurveGeometry::Procedural { cache: Some(_), .. }
-                    ) =>
-            {
-                unnamed.get_or_insert(error);
+            Ok(Err(error)) => {
+                out_of_work.get_or_insert(error);
             }
             Err(error) => sources.refuse(&curve.id, false, error)?,
         }
@@ -1023,7 +1012,7 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<Option<CodecError>, Cod
             }
         }
     }
-    Ok(unnamed)
+    Ok(out_of_work)
 }
 
 fn allocate_fins(sources: &mut Sources<'_>) -> Result<(), CodecError> {
@@ -1210,6 +1199,8 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
     let fin_intervals = FinIntervals::new(sources.ir);
     let mut extents: BTreeMap<&PcurveId, [f64; 2]> = BTreeMap::new();
     let mut derived: BTreeMap<&CoedgeId, [f64; 2]> = BTreeMap::new();
+    let mut used = BTreeSet::new();
+    let mut shared = BTreeSet::new();
     for (coedge, use_) in sources
         .ir
         .geometry
@@ -1218,6 +1209,9 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
         .filter(|coedge| !left_out.contains(&coedge.id))
         .flat_map(|coedge| coedge.pcurves.iter().map(move |use_| (coedge, use_)))
     {
+        if !used.insert(&use_.pcurve) {
+            shared.insert(&use_.pcurve);
+        }
         let fin_interval = fin_intervals.of(coedge, use_)?;
         if let FinInterval::Derived(found) = fin_interval {
             derived.insert(&coedge.id, found);
@@ -1239,10 +1233,11 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
     };
     for coedge in &sources.ir.geometry.coedges {
         if let Err(error) = allocate_coedge_pcurve(sources, index, &uses, coedge) {
-            // Carriers of two surfaces can share a pcurve: that refusal names
-            // the pcurve, which both of them use.
+            // The carrier of a shared pcurve covers what all of its uses
+            // reach, on surfaces of one parameter unit: such a refusal names
+            // the pcurve, which fewer uses may write.
             match coedge.pcurves.first() {
-                Some(use_) if uses.units_differ(sources, coedge, use_) => {
+                Some(use_) if shared.contains(&use_.pcurve) => {
                     sources.refuse(&use_.pcurve, true, error)?;
                 }
                 _ => sources.refuse(&coedge.id, false, error)?,
@@ -1263,21 +1258,6 @@ struct CoedgeUses<'a> {
         &'a SurfaceId,
         cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
-}
-
-impl CoedgeUses<'_> {
-    /// Whether the carrier of `use_` has the parameter units of another
-    /// surface than the one of `coedge`.
-    fn units_differ(&self, sources: &Sources<'_>, coedge: &Coedge, use_: &PcurveUse) -> bool {
-        let surface = self
-            .loop_surface
-            .get(&coedge.owner_loop)
-            .and_then(|id| sources.owners.records.surfaces(id.as_str()));
-        let carrier = sources.pcurve_carriers.get(&use_.pcurve);
-        surface.zip(carrier).is_some_and(|(surface, carrier)| {
-            carrier.unit_class != support_pcurve_unit_class(&sources.owners, &surface.geometry)
-        })
-    }
 }
 
 fn allocate_coedge_pcurve(
