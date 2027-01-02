@@ -10,7 +10,7 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum MjcfLossCode {
     /// The bodies, joints, and geometry of a model are not read.
     ModelDecodePending,
-    /// A written model has more bodies in one another than `MuJoCo` reads.
+    /// A written model exceeded `MuJoCo`'s nested-body limit and was cut with stiff welds.
     ModelTooDeep,
     /// An external `<include file="..."/>` reference was not followed.
     IncludeNotFollowed,
