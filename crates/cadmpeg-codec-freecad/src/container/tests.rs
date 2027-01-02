@@ -1242,9 +1242,9 @@ fn open_members_partitions_large_archives_into_bounded_waves() {
 fn truncated_xml_envelopes_do_not_panic() {
     let xml =
         b"<?xml version=\"1.0\"?><Document><Objects><Object name=\"Box\"/></Objects></Document>";
-    assert_eq!(xml_envelope_counts(xml), Some((5, 1)));
+    assert_eq!(super::xml_envelope_counts(xml), Some((5, 1)));
     for end in 0..xml.len() {
         // discarded-value: checking panic freedom across truncated prefixes
-        let _ = xml_envelope_counts(&xml[..end]);
+        let _ = super::xml_envelope_counts(&xml[..end]);
     }
 }
