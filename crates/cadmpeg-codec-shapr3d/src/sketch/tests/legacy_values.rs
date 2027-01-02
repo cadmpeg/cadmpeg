@@ -331,17 +331,30 @@ fn sql_null_and_absent_optional_flags_emit_no_unreadable_loss() {
             name: "SketchCurves",
             sql: super::CURVES_SQL,
             without_rowid: false,
-            rows: vec![(
-                1,
-                vec![
-                    Field::Int(10),
-                    Field::Int(100),
-                    Field::Text(
-                        r#"{"type":3,"controlPoints":[{"x":0.0,"y":0.0},{"x":1.0,"y":0.0}],"degree":1,"knots":[0.0,1.0],"multiplicities":[2,2]}"#,
-                    ),
-                    Field::Null,
-                ],
-            )],
+            rows: vec![
+                (
+                    1,
+                    vec![
+                        Field::Int(10),
+                        Field::Int(100),
+                        Field::Text(
+                            r#"{"type":3,"controlPoints":[{"x":0.0,"y":0.0},{"x":1.0,"y":0.0}],"degree":1,"knots":[0.0,1.0],"multiplicities":[2,2]}"#,
+                        ),
+                        Field::Null,
+                    ],
+                ),
+                (
+                    2,
+                    vec![
+                        Field::Int(11),
+                        Field::Int(100),
+                        Field::Text(
+                            r#"{"type":2,"center":{"id":1,"x":0.0,"y":0.0},"radius":0.01}"#,
+                        ),
+                        Field::Null,
+                    ],
+                ),
+            ],
         },
         TableData {
             name: "ConstraintPointProperties",
@@ -364,7 +377,7 @@ fn sql_null_and_absent_optional_flags_emit_no_unreadable_loss() {
                 vec![
                     Field::Int(5),
                     Field::Int(100),
-                    Field::Text(r#"{"type":1,"point1":1,"point2":2}"#),
+                    Field::Text(r#"{"type":1,"arc":11,"radius":0.01}"#),
                     Field::Null,
                 ],
             )],
