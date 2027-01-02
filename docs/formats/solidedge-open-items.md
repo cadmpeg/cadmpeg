@@ -894,9 +894,13 @@ operands stay unread: an embedded spline, except for a keypoint at one of its
 ends or on the spline and a tangent at an end that the two curves share; a proxy
 without exactly one embedded marker; an embedded curve as the arc of
 `CLSID_JFilletCns2d`; a reference plane in `CLSID_JEqual2d` or as a mirrored
-operand; a drawn end of a reference plane in `CLSID_JDim`; and a relation
-without a sketch curve. The meaning of the selector `0x100` on an arc in
-`CLSID_JDim` is not known. Relations
+operand; a drawn end of a reference plane in `CLSID_JDim`; a hole position in
+`CLSID_JTangent2d`; and a relation without a sketch curve. The projected line of
+such a tangent relation passes through the centre of the hole, which is not what
+tangency states. Its meaning is not known. A perpendicular relation between a
+hole and a line has the rule of section 5.5. DR-4524 holds the selector `0x100`
+on an arc or a circle. A `CLSID_JKeyPoint2d` that joins this selector to a point
+of a proxy, or that has it on a proxy, stays unread. Relations
 with a null (`0`) operand also stay unread. A shorter relation record uses the
 embedded curve of a proxy operand by the same rules. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
@@ -972,8 +976,11 @@ edge, in the older version. Compare the five tag bytes and the embedded curves.
 dimension of kind `3`, what does a nonzero reference word mean in such a
 dimension with one operand, does its axis bit apply at the count offsets `140`,
 `136`, `120` and `104`, what do linear
-orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
-the driving state of a diameter in kind `5` and without a trailing value, and how should
+orientation bits `0x05` equal to `0x05` in byte 11 mean, does the keypoint
+selector `0x100` on an arc or a circle always name an extreme point, which field
+tells the side of that point, what does `0x100` select on a spline, does byte 15 state
+the driving state of a diameter in kind `5` and without a trailing value, what does
+each of bit `0x80` of byte 11 and byte 12 equal to `1` mean without the other, and how should
 concentric radial differences, and hole diameters that no hole step states, be
 represented in the neutral IR?
 
@@ -995,12 +1002,22 @@ dimension then adds no constraint and no loss (section 5.5). The dimension stays
 unread when no hole step uses the hole position, when the step states no bore
 diameter, or when the values do not agree. The neutral IR
 `SketchRelation::Radial` refuses a `Point` entity, so the sketch cannot state
-such a diameter. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
-`0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
-IR representation and stays unread. DR-6415 holds kind `9`. Bit `0x01` of byte
+such a diameter. A radial difference (offset 12 equal to `1` and bit
+`0x80` of offset 11 set) measures `|r1 - r2|` of two concentric arcs (section
+5.5). The neutral IR accepts a `Distance` between two circles, but it defines no
+measure for it, and the check of a solved sketch does not compare its value. The
+dimension stays unread until the neutral IR defines that measure. A record with
+bit `0x80` set and offset 12 equal to `0`, or with offset 12 equal to `1` and bit
+`0x80` clear, also stays unread, because the meaning of its value is not known. DR-6415 holds kind `9`. Bit `0x01` of byte
 15 tells whether the header value of a diameter is the radius. This agrees with the trailing value of kind
 `4`, where few records have the bit clear. It is inferred for kind `5` and for
-records without a trailing value (`parameters.diameter-assumed`). A
+records without a trailing value (`parameters.diameter-assumed`). The keypoint
+selector `0x100` occurs on an arc in a vertical dimension whose value is the
+distance to the height of the arc centre, and in a `CLSID_JKeyPoint2d` object
+whose other point is at the centre x plus or minus the radius. The decoder reads
+it as an extreme point of the arc or the circle with
+`sketch.extreme-point-assumed` (section 5.5). A shared point at an extreme point in
+the y direction and a horizontal dimension to such a point have not been seen. A
 named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
 identifier, and the decoder binds matching sketch dimension constraints to
 those parameters.
@@ -1010,7 +1027,10 @@ one variant for each angular sector placement (minor, supplementary and reflex)
 without moving the lines. Save the same variants for the angle between one line
 and each sketch axis. Save a copy with a hole diameter dimension and a
 diagonal linear dimension whose orientation bits are `0x05`. Save a copy with a
-radius and a diameter display of the circle in kind `5`. Compare the header
+line start on each of the four quadrants of a circle, and one with a horizontal and
+a vertical dimension to a quadrant. Save a copy with a
+dimension between an arc and a projected curve that sets bit `0x80`. Save a copy
+with a radius and a diameter display of the circle in kind `5`. Compare the header
 bytes, operand entries and trailing value block.
 
 ### DR-6415. Meaning of sketch dimension kind `9`
@@ -1233,8 +1253,8 @@ Compare the operand lists, values and resulting sheet surfaces.
 
 ### DR-5496. State and selectors of shorter sketch dimensions
 
-**Question.** Which field states the measured points of a sketch dimension with
-22-byte operands? When does a record with the count at offset 112 use the point
+**Question.** Does the point index `2` of a sketch dimension with 22-byte operands
+name a line midpoint and an arc end? When does a record with the count at offset 112 use the point
 index at entry offset 18, and when the keypoint selector at entry offset 26?
 Does the word eight bytes after the last operand name a reference line in a
 dimension of kind `1` between two sketch curves with the count at offset 144,
@@ -1246,9 +1266,11 @@ at offset 88 for 22-byte operands. Each operand starts with a `u32` curve
 identifier. The measured `f64` is 16 bytes after the last operand. In the
 records with the count at 92 or 88, bit `0x01` at header offset 15 is read as
 the driving state with `sketch.dimension-driving-assumed`. A 30-byte operand
-stores the keypoint selector at entry offset 26. A 22-byte operand stores no selector,
-so only whole curves read: the length or extent of one line, one arc or circle,
-and the distance between two parallel lines. For the count at offset 112, the
+stores the keypoint selector at entry offset 26. A 22-byte operand stores a
+point index at entry offset 18 with the meaning of the index at the count offset
+112. The indices `0` and `1` occur in this form, on lines and hole positions. The
+decoder reads index `2` only when the saved geometry gives the value, with
+`sketch.dimension-points-assumed`. For the count at offset 112, the
 decoder tries the point indices first and uses the selectors only if the indices
 do not give the stored value. If both give it at different points, the decoder
 charges `sketch.dimension-points-assumed`. With a projected curve as an operand,
@@ -1259,9 +1281,10 @@ a dimension of kind `1` between two sketch curves with the count at 144, 124 or
 100, the decoder uses the word only if no other rule gives the stored value,
 with `sketch.dimension-reference-assumed`.
 
-**Need.** Save a sketch with a two-point linear dimension in the 22-byte form.
-Change only the selected point and compare the full record with an unchanged
-second save. Do the same for a record with the count at offset 112. Save a
+**Need.** Save a sketch with a linear dimension to a line midpoint and one to an
+arc end in the 22-byte form. Save a two-point linear dimension
+with the count at offset 112, change only the selected point and compare the full
+record with an unchanged second save. Save a
 point-to-line dimension between two sketch lines with the count at offset 100,
 and one with the count at offset 144. Save one driving and one
 driven diameter dimension with the count at offset 92, and the same pair with

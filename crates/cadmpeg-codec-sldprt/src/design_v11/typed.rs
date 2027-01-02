@@ -722,8 +722,8 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
     if !sketches.unplaced_texts.is_empty() {
         notes.push(SldprtLossCode::DesignSketchTextUnplaced.note(format!(
             "{} sketch texts have no anchor and state their native kind, with their content, \
-             font and size as `sldprt:text_*` options: they run along a path whose curve the \
-             decoder does not resolve, or their position does not project: {}",
+             font and size as `sldprt:text_*` options: they run along a path whose curve or whose \
+             direction the decoder does not resolve, or their position does not project: {}",
             sketches.unplaced_texts.len(),
             ids(&sketches.unplaced_texts),
         )));
@@ -876,8 +876,8 @@ impl SketchNotes {
             notes.push(SldprtLossCode::DesignSketchDimensionUnstated.note(format!(
                 "{} dimensions of sketch objects have no relation in the design, or an offset that \
                  states its distance without them: the geometry does not have the stored value, \
-                 the design does not name an operand or the parameter, or the class has no known \
-                 relation: {}",
+                 the design does not name an operand or the parameter, the dimension measures the \
+                 size of a curve outside the sketch, or the class has no known relation: {}",
                 self.unstated_dimensions.len(),
                 NamedCount::of(self.unstated_dimensions),
             )));

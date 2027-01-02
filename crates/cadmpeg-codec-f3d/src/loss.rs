@@ -431,6 +431,9 @@ pub(crate) enum F3dLossCode {
     /// The status record of a selection names a lost reference, and its pick
     /// stays native.
     FeatureSelectionReferenceLost => ("feature.selection-reference-lost", Warning, FeatureHistoryRetained),
+    /// The status record of a feature stores the word `3`, which is read as a
+    /// failed computation.
+    FeatureComputationFailed => ("feature.computation-failed", Warning, FeatureHistoryRetained),
     FeatureDeriveSourceVersionAssumed => ("feature.derive-source-version-assumed", Warning, FeatureHistoryRetained),
     FeatureBodyTailUnbound => ("feature.body-tail-unbound", Warning, FeatureHistoryRetained),
     /// An operand group selects a set that differs from what its members state
@@ -1573,6 +1576,7 @@ mod tests {
                 "feature.parameter-value-unbound",
                 "feature.design-operand-native",
                 "feature.selection-reference-lost",
+                "feature.computation-failed",
                 "feature.derive-source-version-assumed",
                 "feature.body-tail-unbound",
                 "feature.operand-set-incomplete",

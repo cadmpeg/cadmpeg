@@ -39,7 +39,8 @@ where
     K: Copy + Ord,
     T: IntoIterator<Item = K>,
 {
-    let mut partners = Vec::<K>::with_capacity(items);
+    let mut partners = Vec::<K>::new();
+    drop(partners.try_reserve_exact(items));
     let mut owners = BTreeMap::<K, usize>::new();
     let mut reached = BTreeMap::<K, usize>::new();
     let mut pending = VecDeque::new();

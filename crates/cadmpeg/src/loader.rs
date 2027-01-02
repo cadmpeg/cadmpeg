@@ -20,8 +20,37 @@ use crate::application::refusal::{ApplicationError, ConversionRefusal};
 pub(crate) mod companions;
 pub(crate) mod components;
 
-pub(crate) fn detection_failure(error: &ResolveSourceError) -> anyhow::Error {
-    anyhow!("{error}; pass --input-format")
+pub(crate) fn detection_refusal(path: &Path, error: ResolveSourceError) -> ApplicationError {
+    let message = format!("{error}; pass --input-format");
+    match error {
+        ResolveSourceError::Codec(error) => match error {
+            cadmpeg_core::CodecError::Io(error) => ApplicationError::from(
+                artifact_store::read_error(path, cadmpeg_core::CodecError::Io(error)),
+            ),
+            error => ApplicationError::from_detection_codec_failure(path, error),
+        },
+        ResolveSourceError::Ambiguous(tie) => ConversionRefusal::AmbiguousInput {
+            confidence: tie.confidence(),
+            candidates: tie.candidates().to_vec(),
+            message,
+        }
+        .into(),
+        ResolveSourceError::Unregistered(format) => {
+            ConversionRefusal::UnregisteredInputFormat { format, message }.into()
+        }
+        other => ApplicationError::from(anyhow!("{other}; pass --input-format")),
+    }
+}
+
+pub(crate) fn unrecognized_input(catalog: &InputCatalog, path: &Path) -> ConversionRefusal {
+    ConversionRefusal::UnrecognizedInput {
+        message: format!(
+            "unrecognized format for {}; supported formats: {}; `cadmpeg formats` lists \
+             their extensions; use --input-format to override detection",
+            path.display(),
+            supported_formats(catalog, true)
+        ),
+    }
 }
 
 pub(crate) fn supported_formats(catalog: &InputCatalog, with_cadir: bool) -> String {
@@ -159,12 +188,7 @@ fn load(
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let (prefix, resolved) =
         cadmpeg_registry::read_and_resolve_seekable_source(catalog, &ctx, &mut file, forced)
-            .map_err(|error| match error {
-                ResolveSourceError::Codec(error) => {
-                    ApplicationError::from(artifact_store::read_error(path, error))
-                }
-                error => ApplicationError::from(detection_failure(&error)),
-            })?;
+            .map_err(|error| detection_refusal(path, error))?;
     load_with_resolved(
         catalog,
         path,
@@ -219,13 +243,7 @@ fn load_with_resolved(
         }
         ResolvedSource::Cadir => {}
         ResolvedSource::Unrecognized => {
-            return Err(anyhow!(
-                "unrecognized format for {}; supported formats: {}; `cadmpeg formats` lists \
-                 their extensions; use --input-format to override detection",
-                path.display(),
-                supported_formats(catalog, true)
-            )
-            .into());
+            return Err(unrecognized_input(catalog, path).into());
         }
     }
 
@@ -423,5 +441,71 @@ mod tests {
             .data()
             .expect("inline source_image");
         assert_eq!(retained, bytes.as_slice());
+    }
+
+    #[test]
+    fn detection_refusal_types_unregistered_and_unrecognized_inputs() {
+        use crate::application::refusal::RefusalCode;
+        use cadmpeg_core::serde_erase::json;
+        use cadmpeg_registry::ResolveSourceError;
+
+        let unregistered = super::detection_refusal(
+            std::path::Path::new("part.bin"),
+            ResolveSourceError::Unregistered(cadmpeg_ir::format_id!("step")),
+        );
+        assert_eq!(unregistered.exit_code(), 2);
+        let refusal = unregistered.refusal().expect("typed unregistered refusal");
+        assert_eq!(refusal.code(), RefusalCode::UnregisteredInputFormat);
+        let report = json::to_value(refusal.report()).unwrap();
+        assert_eq!(report["stage"], "detect");
+        assert_eq!(report["code"], "unregistered_input_format");
+        assert_eq!(report["format"], "step");
+        assert!(unregistered
+            .to_string()
+            .contains("forced input format step is not in this catalog"));
+
+        let catalog = InputCatalog::with_builtins();
+        let unrecognized = super::unrecognized_input(&catalog, std::path::Path::new("garbage.bin"));
+        assert_eq!(unrecognized.exit_code(), 2);
+        assert_eq!(unrecognized.code(), RefusalCode::UnrecognizedInput);
+        let report = json::to_value(unrecognized.report()).unwrap();
+        assert_eq!(report["stage"], "detect");
+        assert_eq!(report["code"], "unrecognized_input");
+        assert!(unrecognized.to_string().contains("supported formats: "));
+    }
+
+    #[cfg(all(feature = "fcstd", feature = "f3d"))]
+    #[test]
+    fn load_artifact_types_ambiguous_detection_with_candidates_and_confidence() {
+        use crate::application::refusal::RefusalCode;
+        use cadmpeg_core::serde_erase::json;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("markerless.zip");
+        std::fs::write(&path, b"PK\x03\x04 markerless").unwrap();
+        let error = load_artifact(
+            &InputCatalog::with_builtins(),
+            &path,
+            &DecodeOptions::default(),
+            None,
+        )
+        .expect_err("ambiguous zip");
+        assert_eq!(error.exit_code(), 2);
+        let refusal = error.refusal().expect("typed ambiguous refusal");
+        assert_eq!(refusal.code(), RefusalCode::AmbiguousInput);
+        let report = json::to_value(refusal.report()).unwrap();
+        assert_eq!(report["stage"], "detect");
+        assert_eq!(report["code"], "ambiguous_input");
+        assert_eq!(report["detection"]["confidence"], "low");
+        let candidates: Vec<&str> = report["detection"]["candidates"]
+            .as_array()
+            .expect("candidates array")
+            .iter()
+            .map(|item| item.as_str().expect("format id string"))
+            .collect();
+        assert!(
+            candidates.contains(&"f3d") && candidates.contains(&"fcstd"),
+            "{candidates:?}"
+        );
     }
 }

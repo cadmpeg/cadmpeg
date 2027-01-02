@@ -25,6 +25,7 @@ mod class_steps;
 mod curves;
 mod datums;
 mod dressup;
+mod mirrors;
 pub(super) mod selections;
 mod surfacing;
 mod swept;
@@ -148,6 +149,7 @@ pub(super) fn operation(
         Operation::BoundaryBlend => unresolved(OperationFamily::Loft, options),
         Operation::Intersect => curves::intersection(options),
         Operation::Mirror => unresolved(OperationFamily::Pattern, options),
+        Operation::MirrorCopy(copy) => mirrors::copy(copy, &record.id, stated, options),
         Operation::TreeNode(node) => native(
             match node {
                 TreeNode::Annotations => "annotations",

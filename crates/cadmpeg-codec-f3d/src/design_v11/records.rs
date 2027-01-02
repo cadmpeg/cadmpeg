@@ -11,6 +11,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::design::decode::operands::failed_steps::FailedSteps;
 use crate::design::decode::operands::lost_references::LostReferences;
 use crate::design::decode::placement_construction::work_planes::foot_origin_placements;
 use crate::design::features::Feature;
@@ -96,6 +97,7 @@ pub(crate) struct HistoryFacts {
     body_slots: BodySlotIndex,
     histories: Vec<AsmHistory>,
     lost_references: LostReferences,
+    failed_steps: FailedSteps,
     pub(crate) items: ItemHistories,
 }
 
@@ -111,6 +113,7 @@ impl HistoryFacts {
             }));
         self.lost_references
             .merge_mapped(other.lost_references, &map_id);
+        self.failed_steps.merge_mapped(&other.failed_steps, &map_id);
         self.items.merge(other.items.mapped(map_id));
     }
 }
@@ -479,6 +482,7 @@ macro_rules! declare_records {
             pub(super) histories: Vec<AsmHistory>,
             pub(crate) removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
             pub(crate) lost_references: LostReferences,
+            pub(crate) failed_steps: FailedSteps,
             pub(super) body_slots: BodySlotIndex,
             pub(super) stored_histories: bool,
             pub(super) body_states: BTreeSet<String>,
@@ -536,6 +540,7 @@ macro_rules! declare_records {
                     body_slots: BodySlotIndex::default(),
                     removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets::default(),
                     lost_references: LostReferences::default(),
+                    failed_steps: FailedSteps::default(),
                 };
                 records.compact_histories(&[], None);
                 Ok(records)
@@ -598,6 +603,7 @@ macro_rules! declare_records {
                     body_slots: BodySlotIndex::default(),
                     removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets::default(),
                     lost_references: LostReferences::default(),
+                    failed_steps: FailedSteps::default(),
                 }
             }
         }
@@ -719,6 +725,7 @@ impl Records {
             body_slots: std::mem::take(&mut self.body_slots),
             histories: std::mem::take(&mut self.histories),
             lost_references: std::mem::take(&mut self.lost_references),
+            failed_steps: std::mem::take(&mut self.failed_steps),
             items: std::mem::take(&mut self.item_histories),
         }
     }
@@ -729,6 +736,8 @@ impl Records {
             .merge_mapped(&facts.body_slots, str::to_owned);
         self.lost_references
             .merge_mapped(facts.lost_references, str::to_owned);
+        self.failed_steps
+            .merge_mapped(&facts.failed_steps, str::to_owned);
         self.item_histories.merge(facts.items);
         self.histories.extend(facts.histories);
         self.histories

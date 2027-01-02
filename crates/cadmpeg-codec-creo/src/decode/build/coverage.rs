@@ -615,6 +615,14 @@ fn tally_feature(tally: &mut Tally, scan: &ContainerScan, record: &FeatureRecord
                 ),
             ],
         ),
+        Operation::MirrorCopy(copy) => tally.operation(
+            key::TRANSFERRED_PATTERN_FEATURE_COUNT,
+            key::TRANSFERRED_INCOMPLETE_PATTERN_FEATURE_COUNT,
+            &[(
+                key::TRANSFERRED_UNRESOLVED_PATTERN_TRANSFORM_FEATURE_COUNT,
+                copy.plane.is_none(),
+            )],
+        ),
         Operation::Helix(Helix {
             axis: HelixAxis::Native { .. },
             ..

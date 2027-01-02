@@ -8,6 +8,8 @@
 //! [`edit::Editor`] applies the operations of `cadmpeg_ir::changes` and
 //! refuses one whose result adds an Error finding.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 #[doc(hidden)]
 pub mod checkpoint;
 #[doc(hidden)]

@@ -12,6 +12,8 @@
 //! display settings stay in the retained `point_clouds` section.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
@@ -72,7 +74,8 @@ fn blob(bytes: &[u8]) -> Option<Raw> {
 }
 
 fn positions(bytes: &[u8]) -> Option<Vec<[f32; 3]>> {
-    let mut out = Vec::with_capacity(point_count(bytes.len())?);
+    point_count(bytes.len())?;
+    let mut out = Vec::new();
     let mut view = View::over_retained(bytes);
     while view.remaining() > 0 {
         let point = [view.f32_le()?, view.f32_le()?, view.f32_le()?];
@@ -92,7 +95,10 @@ fn colors(bytes: &[u8], count: usize) -> Option<Vec<Color>> {
     bytes
         .chunks_exact(3)
         .map(|rgb| {
-            let [r, g, b] = [rgb[0], rgb[1], rgb[2]].map(|channel| f64::from(channel) / 255.0);
+            let [r, g, b] = *rgb else {
+                return None;
+            };
+            let [r, g, b] = [r, g, b].map(|channel| f64::from(channel) / 255.0);
             Color::new(r, g, b, 1.0)
         })
         .collect()
@@ -109,7 +115,9 @@ fn placed(record: &Value, points: &[[f32; 3]]) -> Option<Vec<FinitePoint3>> {
     points
         .iter()
         .map(|point| {
-            let [x, y, z] = std::array::from_fn(|axis| origin[axis] + f64::from(point[axis]));
+            let [ox, oy, oz] = origin;
+            let [px, py, pz] = *point;
+            let [x, y, z] = [ox + f64::from(px), oy + f64::from(py), oz + f64::from(pz)];
             transform.apply_point(Point3::new(x, y, z))
         })
         .collect()
@@ -124,8 +132,7 @@ pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
         check.push(byte).ok()?;
     }
     check.finish().ok()?;
-    let cap = text.len().checked_div(4)?.checked_mul(3)?;
-    let mut out = Vec::with_capacity(cap);
+    let mut out = Vec::new();
     let mut bits = 0_u32;
     let mut held = 0_u8;
     for byte in text.bytes().filter(|byte| *byte != b'=') {

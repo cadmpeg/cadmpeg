@@ -836,3 +836,63 @@ fn the_place_of_a_silhouette_follows_its_first_word() {
         assert_eq!(reader.silhouette_place(&(1..bytes.len())), None);
     });
 }
+
+/// A handle that names an entity of a block instance holds a number of 0 or more after its slot,
+/// and the identifier of that entity in the host sketch follows the handle.
+#[test]
+fn a_sketch_refers_to_an_entity_of_a_block_by_its_identifier() {
+    let blocks = |instance: i32| {
+        let mut bytes = vec![0; 12];
+        bytes.extend(3_u16.to_le_bytes());
+        bytes.extend(instance.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(57_u32.to_le_bytes());
+        crate::test_support::carchive::read_with(&bytes, None, |reader| {
+            let object = |class: &str, at, body| Trace {
+                class: class.into(),
+                body,
+                at,
+            };
+            reader.trace.push(object("moSketchExtRef_w", 4, 6));
+            reader.trace.push(object("moCompSketchEntHandle_c", 6, 8));
+            reader.trace.push(object("sgLineHandle", 10, 12));
+            for (feature, entity) in [(651, 57), (651, 25), (699, 57), (700, 30)] {
+                reader.note_block_entity(feature, entity);
+            }
+            reader.p = 22;
+            reader.open.push(("moCompSketchEntHandle_c".into(), 6));
+            let object = |class: &str| Ptr::Obj {
+                class: class.into(),
+                value: V::None,
+            };
+            reader.note_block_reference(10, &object("sgLineHandle"));
+            reader.note_projection(4, &object("moSketchExtRef_w"));
+            reader.projections.pop().expect("a projection").blocks
+        })
+    };
+    assert_eq!(blocks(36), Some(vec![651, 699]));
+    assert_eq!(blocks(0), Some(vec![651, 699]));
+    assert_eq!(blocks(-1), None);
+}
+
+#[test]
+fn a_loop_component_names_its_face_and_the_faces_around_it() {
+    let ctx = service_decode_context();
+    let bytes = [0; 64];
+    for (entries, kept) in [(3, true), (4, false)] {
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let [from, _] = reader.hop_marks();
+        for (at, face) in [(20, 9_u32), (30, 3), (40, 4)] {
+            reader.p = at;
+            let own = face.to_le_bytes().to_vec();
+            reader.note_id_rep("moFromSktEntSurfIdRep_c", 42, 7, own);
+        }
+        reader.note_loop_ref(12, entries, from);
+        let entity = reader.entity("moCompLoop_c", 10, &V::None);
+        let faces = entity.map(|entity| match entity {
+            WalkedEntity::Loop(hops) => hops.iter().map(|hop| hop.own[0]).collect::<Vec<_>>(),
+            _ => panic!("a loop"),
+        });
+        assert_eq!(faces, kept.then(|| vec![9, 3, 4]));
+    }
+}

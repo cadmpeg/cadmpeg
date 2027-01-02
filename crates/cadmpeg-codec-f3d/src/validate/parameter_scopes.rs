@@ -1344,33 +1344,10 @@ pub(super) fn validate_parameter_scopes(
                                     .is_some_and(|header| header.byte_offset < scope.byte_offset())
                         })
                     })
-                    && match (
-                        scope.canonical_name_frame_length(),
-                        placement.matrix.as_ref(),
-                    ) {
-                        (Some(256 | 257 | 261 | 267 | 271 | 272 | 275 | 276), None) => true,
-                        (Some(385), Some(matrix)) => {
-                            scope.byte_offset().checked_add(u64_from_index(
-                                crate::layout::component_insert_scope_283_262_385::TRANSFORM,
-                            )) == Some(matrix.offset)
-                        }
-                        (Some(389 | 399), Some(matrix)) => scope
-                            .byte_offset()
-                            .checked_add(u64_from_index(
-                            crate::layout::component_insert_matrix_scope_414_264_prefix::TRANSFORM,
-                        )) == Some(matrix.offset),
-                        (Some(frame @ (400 | 404)), Some(matrix)) => frame
-                            .checked_sub(400)
-                            .and_then(|delta| {
-                                u64_from_index(
-                                    crate::layout::component_insert_matrix_scope_400_prefix::TRANSFORM,
-                                )
-                                .checked_add(delta)
-                            })
-                            .and_then(|offset| scope.byte_offset().checked_add(offset))
-                            == Some(matrix.offset),
-                        _ => false,
-                    }
+                    && cadmpeg_f3d_native::records::feature::assembly_features::component_insert_prologue_places(
+                        scope,
+                        placement.matrix.as_ref().map(|matrix| matrix.offset),
+                    )
             }),
             Some(construction) => {
                 let relation =

@@ -8,6 +8,8 @@
 //!
 //! The other readers take native record text, whose nesting the record writer
 //! bounded: [`transcode`] writes it into a serializer in one pass, [`value`]
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 //! parses it, and [`member`], [`members`] and [`Elements`] find member and
 //! element texts without building their values.
 
@@ -396,7 +398,7 @@ impl<'de> de::Visitor<'de> for Plain {
     }
 
     fn visit_seq<A: de::SeqAccess<'de>>(self, mut access: A) -> Result<Value, A::Error> {
-        let mut items = Vec::with_capacity(access.size_hint().unwrap_or(0));
+        let mut items = Vec::new();
         while let Some(item) = access.next_element_seed(self)? {
             items.push(item);
         }

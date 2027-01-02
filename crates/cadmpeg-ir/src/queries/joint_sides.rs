@@ -11,7 +11,12 @@
 //! holds every component inside it.
 //!
 //! Components are those of the current state ([`CadIr::current_products`]). A
-//! component without a stated placement is taken at the origin of its owner.
+//! component without a stated placement is taken at the origin of its owner, and
+//! one whose current values the document leaves open ([`Standing`]) as its
+//! records hold it. What a side resolves to does not say so: a caller that
+//! reports it reads the instances ([`placed_instances`]).
+//!
+//! [`placed_instances`]: crate::queries::placed::placed_instances
 
 use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::TAU;
@@ -28,7 +33,9 @@ use crate::math::{Point3, Vector3};
 use crate::physics::PhysicsTarget;
 use crate::products::{first_listing, ProductDefinition};
 use crate::queries::design::DesignRecords;
-use crate::queries::{CurrentOccurrence, CurrentProducts, Held, Holders, Placement, Shows};
+use crate::queries::{
+    CurrentOccurrence, CurrentProducts, Held, Holders, OccurrenceState, Placement, Shows, Standing,
+};
 use crate::scalar::UnitVector3;
 use crate::transform::Transform;
 
@@ -101,7 +108,8 @@ impl<'ir> JointSides<'ir> {
                 .or_default()
                 .push(entry);
             let placed = definition.occurrences.iter();
-            let placed = placed.filter(|held| rigid_definitions.contains(held.prototype));
+            let placed =
+                placed.filter(|held| rigid_definitions.contains(held.state.or_as_held().prototype));
             rigid.extend(placed.map(|held| &held.stored.id));
         }
         Self {
@@ -147,12 +155,14 @@ impl<'ir> JointSides<'ir> {
         let stands = !self.owners.contains_key(id) && stored.suppressed != Some(true);
         stands.then_some(CurrentOccurrence {
             stored,
-            placement: stored.transform.map_or(Placement::Unstated, Placement::At),
-            visible: stored.visible,
-            grounded: None,
-            flexible: None,
-            prototype: &stored.prototype,
-            shows: Shows::Unheld,
+            state: Standing::Settled(OccurrenceState {
+                placement: stored.transform.map_or(Placement::Unstated, Placement::At),
+                visible: stored.visible,
+                grounded: None,
+                flexible: None,
+                prototype: &stored.prototype,
+                shows: Shows::Unheld,
+            }),
         })
     }
 
@@ -168,7 +178,7 @@ impl<'ir> JointSides<'ir> {
                 return Err(Attached::World);
             };
             let Some(entries) = self.entries.get(owner) else {
-                let mut elsewhere = self.products.elsewhere.iter();
+                let mut elsewhere = self.products.elsewhere.as_ref().or_as_held().iter();
                 let absent = elsewhere.any(|absent| &absent.id == owner);
                 return Err(if absent {
                     Attached::Absent
@@ -380,7 +390,7 @@ impl<'ir> JointSides<'ir> {
     /// The step from each frame of `joint` to where the two meet.
     #[must_use]
     pub fn meeting(&self, joint: &Joint) -> Option<Meeting> {
-        joint.meeting(|id| match self.current(id)?.placement {
+        joint.meeting(|id| match self.current(id)?.state.or_as_held().placement {
             Placement::At(placement) => Some(placement),
             Placement::Unstated => None,
         })
@@ -391,7 +401,11 @@ impl<'ir> JointSides<'ir> {
         chain
             .iter()
             .rposition(|step| self.rigid.contains(&step.stored.id))
-            .or_else(|| chain.iter().position(|step| step.flexible == Some(false)))
+            .or_else(|| {
+                chain
+                    .iter()
+                    .position(|step| step.state.or_as_held().flexible == Some(false))
+            })
             .unwrap_or(chain.len() - 1)
     }
 
@@ -406,12 +420,12 @@ impl<'ir> JointSides<'ir> {
 /// The place of the last of `chain` in the owner of the first. `None` where
 /// the product of the placements is not finite.
 fn placed(chain: &[CurrentOccurrence<'_>]) -> Option<Transform> {
-    chain
-        .iter()
-        .try_fold(Transform::identity(), |place, step| match step.placement {
+    chain.iter().try_fold(Transform::identity(), |place, step| {
+        match step.state.or_as_held().placement {
             Placement::At(step) => place.compose(step).ok(),
             Placement::Unstated => Some(place),
-        })
+        }
+    })
 }
 
 /// The origin of `frame` and the unit vector of its axis `about`.

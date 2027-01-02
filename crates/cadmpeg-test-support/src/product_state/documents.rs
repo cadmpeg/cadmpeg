@@ -9,7 +9,9 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::brep::Topology;
-use cadmpeg_ir::design::configuration::{Arrangement, ArrangementKind, OccurrenceOverride};
+use cadmpeg_ir::design::configuration::{
+    Arrangement, ArrangementKind, ArrangementRef, NestedArrangement, OccurrenceOverride,
+};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -29,7 +31,8 @@ use super::build::{
     two_parts,
 };
 use super::{
-    body, configuration, definition, occurrence, occurrence_path, Instance, State, StatedProduct,
+    arrangement, body, configuration, definition, occurrence, occurrence_path, Instance, State,
+    StatedProduct,
 };
 use crate::assembly::push_placing_timeline;
 use crate::ids::mint;
@@ -48,6 +51,7 @@ pub fn documents() -> Vec<StatedProduct> {
         swapped_by_the_active_configuration(),
         a_value_of_a_parent_configuration(),
         hidden_by_an_arrangement(),
+        an_arrangement_of_an_instance(),
         a_nested_override(),
         nested_overrides_at_two_levels(),
         a_swapped_sub_assembly(),
@@ -187,7 +191,7 @@ fn a_value_of_a_parent_configuration() -> StatedProduct {
 
 fn hidden_by_an_arrangement() -> StatedProduct {
     let mut ir = two_parts();
-    let quiet: ArrangementId = mint("test:product:arrangement#quiet");
+    let quiet = arrangement("quiet");
     ir.design.arrangements.push(Arrangement {
         name: NonBlankString::new("quiet".to_owned()),
         kind: Some(ArrangementKind::Display),
@@ -208,6 +212,111 @@ fn hidden_by_an_arrangement() -> StatedProduct {
         "hidden by an arrangement",
         ir,
         vec![short_1(), tall_1().hidden()],
+    )
+}
+
+/// `rig` holds `arm-1` and `rig.short`, and its arrangement `spread` moves
+/// `rig.short` to x = 30 mm and the `arm.tall` inside `arm-1` to x = 70 mm.
+/// `arm` has no scope, so `spread` states both. `rig-1` uses `spread`, the
+/// arrangement in force of the root chooses it for `rig-2`, and `rig-3` uses
+/// none.
+pub(super) fn an_arrangement_of_an_instance() -> StatedProduct {
+    let mut ir = arms(&[]);
+    add_assembly(&mut ir, "rig");
+    let turned = quarter_turn_z(100.0, 0.0, 0.0);
+    place(&mut ir, "rig", "arm-1", "arm", turned);
+    place(
+        &mut ir,
+        "rig",
+        "rig.short",
+        "short",
+        translate(0.0, 0.0, 0.0),
+    );
+    for (key, z) in [("rig-1", 100.0), ("rig-2", 500.0), ("rig-3", 900.0)] {
+        place(&mut ir, "root", key, "rig", translate(0.0, 0.0, z));
+    }
+    let spread = arrangement("spread");
+    let chosen = arrangement("chosen");
+    let positional = |id: &ArrangementId, scope, overrides| Arrangement {
+        kind: Some(ArrangementKind::Positional),
+        ..Arrangement::new(id.clone(), definition(scope), overriding(overrides))
+    };
+    ir.design.arrangements.push(positional(
+        &spread,
+        "rig",
+        vec![
+            ("rig.short", moved(translate(30.0, 0.0, 0.0))),
+            ("arm.tall", moved(translate(70.0, 0.0, 0.0))),
+        ],
+    ));
+    ir.design.arrangements.push(Arrangement {
+        nested: vec![NestedArrangement {
+            path: occurrence_path(&["rig-2"]),
+            arrangement: ArrangementRef::Local(spread.clone()),
+        }],
+        ..positional(&chosen, "root", Vec::new())
+    });
+    ir.scope_entry(&definition("rig"));
+    let root = ir.scope_entry(&definition("root"));
+    root.active_arrangements = BTreeSet::from([chosen]);
+    root.occurrences.insert(
+        occurrence("rig-1"),
+        OccurrenceDesign {
+            arrangements: vec![ArrangementRef::Local(spread)],
+            ..OccurrenceDesign::default()
+        },
+    );
+    let rig = |paths: [&'static [&'static str]; 5], z, short, tall| {
+        let arm = quarter_turn_z(100.0, 0.0, z);
+        let [rig, arm_1, arm_short, arm_tall, rig_short] = paths;
+        [
+            Instance::new(rig, "rig", translate(0.0, 0.0, z), &[]),
+            Instance::new(arm_1, "arm", arm, &[]),
+            Instance::new(arm_short, "short", arm, SHORT),
+            Instance::new(arm_tall, "tall", quarter_turn_z(100.0, tall, z), TALL),
+            Instance::new(rig_short, "short", translate(short, 0.0, z), SHORT),
+        ]
+    };
+    let first = rig(
+        [
+            &["rig-1"],
+            &["rig-1", "arm-1"],
+            &["rig-1", "arm-1", "arm.short"],
+            &["rig-1", "arm-1", "arm.tall"],
+            &["rig-1", "rig.short"],
+        ],
+        100.0,
+        30.0,
+        70.0,
+    );
+    let second = rig(
+        [
+            &["rig-2"],
+            &["rig-2", "arm-1"],
+            &["rig-2", "arm-1", "arm.short"],
+            &["rig-2", "arm-1", "arm.tall"],
+            &["rig-2", "rig.short"],
+        ],
+        500.0,
+        30.0,
+        70.0,
+    );
+    let third = rig(
+        [
+            &["rig-3"],
+            &["rig-3", "arm-1"],
+            &["rig-3", "arm-1", "arm.short"],
+            &["rig-3", "arm-1", "arm.tall"],
+            &["rig-3", "rig.short"],
+        ],
+        900.0,
+        0.0,
+        40.0,
+    );
+    stated(
+        "an arrangement of an instance",
+        ir,
+        [first, second, third].concat(),
     )
 }
 

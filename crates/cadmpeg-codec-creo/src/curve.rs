@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::vecmath::EPS_RADIUS_AGREEMENT;
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::collections::insert_consistent_option;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -33,7 +34,6 @@ const EPS_DIMENSION_SOLUTION: f64 = 1.0e-9;
 const EPS_ORDINATE_AGREEMENT: f64 = 1.0e-9;
 const EPS_CIRCLE_RESIDUAL: f64 = 1.0e-9;
 const EPS_ANGLE_AGREEMENT: f64 = 1.0e-6;
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CurvePrototype {
@@ -6203,6 +6203,34 @@ pub(crate) fn topology_rows_from_section(section: &CurveSection<'_>) -> Vec<Curv
     rows
 }
 
+/// The surface identifiers that the edges of `payload` name as their faces. No
+/// surface row has a part in this reading.
+///
+/// There is no answer unless `payload` has one edge array and as many edges are
+/// read as it counts: an edge that is not read can name a further surface.
+pub(crate) fn complete_edge_face_ids(payload: &[u8]) -> Option<BTreeSet<u32>> {
+    const LABEL: &[u8] = b"crv_array\0";
+    let array = cadmpeg_core::decode::exactly_one(cadmpeg_core::bytes::find_iter(payload, LABEL))?;
+    let mut opener = array.checked_add(LABEL.len())?;
+    if matches!(payload.get(opener), Some(0xf2 | 0xf3)) {
+        opener = opener.checked_add(1)?;
+    }
+    let (count, _) = psb::array_count_at(payload, opener)?;
+    let rows = framed_rows_with_losses(payload, None, &mut Vec::new());
+    let rows = rows.iter().filter_map(|row| {
+        let bytes = payload.get(row.start..row.end)?;
+        parse_topology_row(bytes, row.start, row.suffix_start, row.suffix)
+    });
+    let edges: Vec<_> = rows
+        .map(|row| row.faces)
+        .chain(prototype_topology(payload).iter().map(|row| row.faces))
+        .collect();
+    (usize::try_from(count) == Ok(edges.len())).then(|| {
+        let faces = edges.into_iter().flatten().flatten();
+        faces.map(NonZeroU32::get).collect()
+    })
+}
+
 pub(crate) fn depdb_cross_section_rows(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
@@ -6554,6 +6582,7 @@ fn framed_rows_with_losses(
                 anchored,
                 face_ids,
                 known_before_recovery.as_ref(),
+                None,
             )
             .or_else(|| {
                 declared_bare_curve_frame(
@@ -6611,6 +6640,7 @@ fn framed_rows_with_losses(
                     anchored,
                     face_ids,
                     known_before_recovery.as_ref(),
+                    None,
                 )
                 .or_else(|| {
                     declared_bare_curve_frame(
@@ -6634,6 +6664,12 @@ fn framed_rows_with_losses(
             segments.drain(next_index..=last);
         }
         let known_face_ids = known_curve_face_ids(payload, face_ids, &segments);
+        let mut list_count = segments.first().and_then(|&(start, end, _)| {
+            let linkage = payload
+                .get(start..end)?
+                .strip_prefix(&[psb::token::COMPOUND_CLOSE])?;
+            curve_row_linkage(linkage)?.list_count
+        });
         for &(start, end, boundary_anchored) in &segments {
             if boundary_anchored {
                 if let Some(prefix) = topology_prefix_fields(&payload[start..end], 0) {
@@ -6651,6 +6687,7 @@ fn framed_rows_with_losses(
                 boundary_anchored,
                 face_ids,
                 known_face_ids.as_ref(),
+                None,
             );
             let declared = declared_bare_curve_frame(
                 payload,
@@ -6669,7 +6706,30 @@ fn framed_rows_with_losses(
                 }
                 (_, Some(declared)) => Some(declared),
                 (existing, None) => existing,
-            };
+            }
+            .or_else(|| {
+                // The links of this row can be a list with the size that an
+                // earlier row states.
+                let repeated = list_count.filter(|_| boundary_anchored)?;
+                framed_segment_with_face_ids(
+                    payload,
+                    namespace_start,
+                    (start, end),
+                    boundary_anchored,
+                    face_ids,
+                    known_face_ids.as_ref(),
+                    Some(repeated),
+                )
+            });
+            // A row that does not read can state a size of its own. The first
+            // segment is the named row.
+            if boundary_anchored {
+                list_count = row.and_then(|row| {
+                    curve_row_linkage(payload.get(row.end..end)?)?
+                        .list_count
+                        .or(list_count)
+                });
+            }
             if let Some(row) = row {
                 update_curve_matrix_shape(payload, row, end, &mut matrix_shapes);
                 result.push(row);
@@ -6979,6 +7039,7 @@ fn framed_segment_with_face_ids(
     boundary_anchored: bool,
     materialized_face_ids: Option<&BTreeSet<u32>>,
     known_face_ids: Option<&BTreeSet<u32>>,
+    repeated_list: Option<usize>,
 ) -> Option<FramedRow> {
     let (start, end) = bounds;
 
@@ -6998,7 +7059,14 @@ fn framed_segment_with_face_ids(
         .rev();
     for close in closes {
         let row_end = close.checked_add(1_usize)?;
-        if !complete_curve_row_linkage(&segment[row_end..]) {
+        let linkage = &segment[row_end..];
+        let complete = match repeated_list {
+            Some(count) => {
+                curve_row_linkage(linkage).is_some_and(|linkage| linkage.repeats_list(count))
+            }
+            None => complete_curve_row_linkage(linkage),
+        };
+        if !complete {
             continue;
         }
         let Some((candidate, counted_body)) = topology_suffix_with_face_ids(
@@ -7059,59 +7127,54 @@ fn compact_link_len_at(bytes: &[u8], offset: usize) -> Option<usize> {
 }
 
 fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
+    curve_row_linkage(bytes).is_some_and(|linkage| linkage.uncounted <= 4)
+}
+
+/// The links after the compound close of a curve row.
+struct CurveRowLinkage {
+    /// The size of the link list, when the row states it.
+    list_count: Option<usize>,
+    /// The links that no count of the row covers.
+    uncounted: usize,
+}
+
+impl CurveRowLinkage {
+    /// Whether the links are a list of `count` links that leaves out its count,
+    /// and the link that follows each list.
+    fn repeats_list(&self, count: usize) -> bool {
+        self.list_count.is_none() && self.uncounted.checked_sub(1) == Some(count)
+    }
+}
+
+fn curve_row_linkage(bytes: &[u8]) -> Option<CurveRowLinkage> {
     let bytes = bytes
         .strip_suffix(LONG_FIELD_ROW_CLOSE.0)
         .or_else(|| bytes.strip_suffix(&[0xe1, 0xe0, 0x00]))
         .unwrap_or(bytes);
+    let after_link = |at: usize| at.checked_add(compact_link_len_at(bytes, at)?);
     let mut cursor = 0_usize;
     if bytes.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let Some(after_tag) = cursor.checked_add(1_usize) else {
-            return false;
-        };
-        let Some(length) = compact_link_len_at(bytes, after_tag) else {
-            return false;
-        };
-        let Some(next) = after_tag.checked_add(length) else {
-            return false;
-        };
-        cursor = next;
+        cursor = after_link(1)?;
     }
+    let mut list_count = None;
     if bytes.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let Some((count, next)) = psb::array_count_at(bytes, cursor) else {
-            return false;
-        };
-        let Some(remaining) = bytes.len().checked_sub(next) else {
-            return false;
-        };
-        let Some(count) = bounded_len(count.into(), 1, remaining) else {
-            return false;
-        };
+        let (count, next) = psb::array_count_at(bytes, cursor)?;
+        let count = bounded_len(count.into(), 1, bytes.len().checked_sub(next)?)?;
         cursor = next;
         for _ in 0..count {
-            let Some(length) = compact_link_len_at(bytes, cursor) else {
-                return false;
-            };
-            let Some(next) = cursor.checked_add(length) else {
-                return false;
-            };
-            cursor = next;
+            cursor = after_link(cursor)?;
         }
+        list_count = Some(count);
     }
-    let mut terminal_count = 0_usize;
+    let mut uncounted = 0_usize;
     while cursor < bytes.len() {
-        let Some(length) = compact_link_len_at(bytes, cursor) else {
-            return false;
-        };
-        let Some(next) = cursor.checked_add(length) else {
-            return false;
-        };
-        cursor = next;
-        let Some(next_terminal) = terminal_count.checked_add(1_usize) else {
-            return false;
-        };
-        terminal_count = next_terminal;
+        cursor = after_link(cursor)?;
+        uncounted = uncounted.checked_add(1)?;
     }
-    terminal_count <= 4
+    Some(CurveRowLinkage {
+        list_count,
+        uncounted,
+    })
 }
 
 #[derive(Debug)]
@@ -8461,7 +8524,7 @@ pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circl
 pub(crate) fn fc05_cylinder_cap_pairs(
     circles: &[Fc05Circle],
     topology: &[CurveTopologyRow],
-    surfaces: &[crate::surface::SurfaceRow],
+    surfaces: &[crate::surface_row::SurfaceRow],
 ) -> Vec<Fc05CylinderCapPair> {
     use std::collections::BTreeMap;
 
@@ -8484,16 +8547,16 @@ pub(crate) fn fc05_cylinder_cap_pairs(
             .flatten()
             .map(|face| face.get())
             .filter(|face| {
-                crate::surface::unique_surface_row(surfaces, *face)
-                    .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
+                crate::surface_row::unique_surface_row(surfaces, *face)
+                    .is_some_and(|row| row.kind == crate::surface_row::SurfaceKind::Cylinder)
             });
         let mut planes = adjacent
             .iter()
             .flatten()
             .map(|face| face.get())
             .filter(|face| {
-                crate::surface::unique_surface_row(surfaces, *face)
-                    .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane)
+                crate::surface_row::unique_surface_row(surfaces, *face)
+                    .is_some_and(|row| row.kind == crate::surface_row::SurfaceKind::Plane)
             });
         let (Some(cylinder), None, Some(plane), None, Some(ordinate)) = (
             cylinders.next(),

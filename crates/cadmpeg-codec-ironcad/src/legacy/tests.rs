@@ -246,3 +246,19 @@ fn brep_and_embedded_sat_records_parse_single_and_paired_streams() {
     assert_eq!(embedded.len(), 1);
     assert_eq!(embedded[0].window(), sat.as_slice());
 }
+
+#[test]
+fn brep_record_rejects_bogus_sat_count_and_truncated_input() {
+    let mut bogus = Vec::new();
+    bogus.extend_from_slice(&1_u32.to_le_bytes());
+    bogus.extend_from_slice(&1_u32.to_le_bytes());
+    bogus.extend_from_slice(&u32::MAX.to_le_bytes());
+    assert!(brep_record_sats(View::over_retained(&bogus), 0).is_err());
+
+    let mut frame = Vec::new();
+    frame.extend_from_slice(&(u32::try_from(bogus.len()).unwrap()).to_le_bytes());
+    frame.extend_from_slice(&bogus);
+    for end in 0..frame.len() {
+        assert!(brep_record_sats(View::over_retained(&frame[..end]), 0).is_err());
+    }
+}

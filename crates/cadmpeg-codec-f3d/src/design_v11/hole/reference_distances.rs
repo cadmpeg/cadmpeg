@@ -53,7 +53,8 @@ pub(super) fn position(
     measured(Vector3::from(axis), stored.get(), &rows, tolerance).and_then(FinitePoint3::new)
 }
 
-/// The line of a straight edge.
+/// The line of a straight edge: its middle lies on its chord, and its tangent
+/// there runs along the chord.
 fn line(edge: &Witness, tolerance: f64) -> Option<(Point3, UnitVector3)> {
     let [start, end] = edge.endpoints?.map(FinitePoint3::get);
     let off = edge
@@ -63,7 +64,12 @@ fn line(edge: &Witness, tolerance: f64) -> Option<(Point3, UnitVector3)> {
     if off > tolerance {
         return None;
     }
-    Some((start, UnitVector3::normalized(end.vector_from(start))?))
+    let direction = UnitVector3::normalized(end.vector_from(start))?;
+    let bends = edge.direction.is_some_and(|tangent| {
+        let across = Vector3::from(tangent).cross(Vector3::from(direction));
+        across.dot(across) > EPS_PARALLEL_SINE_SQUARED
+    });
+    (!bends).then_some((start, direction))
 }
 
 fn measured(axis: Vector3, stored: Point3, rows: &[Row; 2], tolerance: f64) -> Option<Point3> {

@@ -2,10 +2,12 @@
 //! `Vectorworks` `.vwx` document decode.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -13,6 +15,7 @@ use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
@@ -104,14 +107,16 @@ pub(crate) fn decode(
 
     let mut ir = CadIr::empty();
     let mut source_fidelity = SourceFidelity::for_root(root);
+    let mut given_up: Vec<GivenUpPart> = Vec::new();
     ir.up_axis = Some(UpAxis::Z);
     let mut parsed_doc_header = None;
 
     if opened.header.kind == HeaderKind::Modern148 {
         let doc_len = opened.doc_view.window().len();
         if tables::doc_header_layout_verified(opened.header.format_version, doc_len) {
-            match tables::parse_doc_header(ctx, opened.doc_view)? {
-                Ok(doc_header) => {
+            match ctx.run_part(|| tables::parse_doc_header(ctx, opened.doc_view))? {
+                Ok(Ok(doc_header)) => {
+                    let [origin_x, origin_y] = doc_header.user_origin_mm;
                     attributes.insert(
                         cadmpeg_core::nonblank_const!("vwx.primary_unit"),
                         doc_header.primary_units.name.clone(),
@@ -122,11 +127,11 @@ pub(crate) fn decode(
                     );
                     attributes.insert(
                         cadmpeg_core::nonblank_const!("vwx.user_origin_mm_x"),
-                        doc_header.user_origin_mm[0].to_string(),
+                        origin_x.to_string(),
                     );
                     attributes.insert(
                         cadmpeg_core::nonblank_const!("vwx.user_origin_mm_y"),
-                        doc_header.user_origin_mm[1].to_string(),
+                        origin_y.to_string(),
                     );
                     if let Some(length) = doc_header.primary_units.to_length_symbol() {
                         let mut root_def = ProductDefinition::root(
@@ -146,7 +151,11 @@ pub(crate) fn decode(
                     }
                     parsed_doc_header = Some(doc_header);
                 }
-                Err(loss) => losses.push(loss),
+                Ok(Err(loss)) => losses.push(loss),
+                Err(error) => {
+                    let part = Part::new("vwx", "doc-header", opened.doc_view, [ArenaClass::Model]);
+                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                }
             }
         } else {
             losses.push(VwxLossCode::LayoutUnsupported.note(format!(
@@ -179,16 +188,26 @@ pub(crate) fn decode(
             let unpacked: Option<View<'_>> = match opened.header.compression {
                 BodyCompression::Uncompressed => Some(opened.body_raw),
                 BodyCompression::SnappyBlocks => {
-                    match snappy::decompress_stream(ctx, opened.body_raw, &work)? {
-                        ExpandOutcome::Expanded(view) => Some(view),
-                        ExpandOutcome::Unreadable(reason) => {
+                    match ctx.run_part(|| snappy::decompress_stream(ctx, opened.body_raw, &work))? {
+                        Ok(ExpandOutcome::Expanded(view)) => Some(view),
+                        Ok(ExpandOutcome::Unreadable(reason)) => {
                             losses.push(VwxLossCode::BodyUnreadable.note(reason));
                             None
                         }
-                        ExpandOutcome::WorkCapped => {
+                        Ok(ExpandOutcome::WorkCapped) => {
                             losses.push(VwxLossCode::BodyScanCapped.note(
                                 "Snappy body expansion reached its work bound; body records were not scanned",
                             ));
+                            None
+                        }
+                        Err(error) => {
+                            let part = Part::new(
+                                "vwx",
+                                "body-stream",
+                                opened.body_raw,
+                                [ArenaClass::Model, ArenaClass::Design],
+                            );
+                            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
                             None
                         }
                     }
@@ -203,334 +222,425 @@ pub(crate) fn decode(
             };
 
             if let Some(body_view) = unpacked {
-                let tree = RecordTree::parse(ctx, body_view, layout, &work)?;
-                let walk = tree.walk_report();
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.record_count"),
-                    tree.len().to_string(),
-                );
-                if walk.tree_anomalies > 0 {
+                let tree =
+                    match ctx.run_part(|| RecordTree::parse(ctx, body_view, layout, &work))? {
+                        Ok(tree) => Some(tree),
+                        Err(error) => {
+                            let part = Part::new(
+                                "vwx",
+                                "record-tree",
+                                opened.body_raw,
+                                [ArenaClass::Model, ArenaClass::Design],
+                            );
+                            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                            None
+                        }
+                    };
+                if let Some(tree) = tree {
+                    let walk = tree.walk_report();
                     attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.tree_anomalies"),
-                        walk.tree_anomalies.to_string(),
+                        cadmpeg_core::nonblank_const!("vwx.record_count"),
+                        tree.len().to_string(),
                     );
-                    let detail = walk
-                        .first_tree_anomaly
-                        .clone()
-                        .unwrap_or_else(|| "parent address anomaly".to_owned());
-                    losses.push(VwxLossCode::RecordTreeAnomaly.note(format!(
-                        "{} record tree parent-address anomaly(ies): {detail}",
-                        walk.tree_anomalies
-                    )));
-                }
-                if let Some(err) = &walk.error {
-                    losses.push(VwxLossCode::RecordTruncated.note(err.describe()));
-                }
-                if walk.work_capped {
-                    losses.push(VwxLossCode::BodyScanCapped.note(
+                    if walk.tree_anomalies > 0 {
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.tree_anomalies"),
+                            walk.tree_anomalies.to_string(),
+                        );
+                        let detail = walk
+                            .first_tree_anomaly
+                            .clone()
+                            .unwrap_or_else(|| "parent address anomaly".to_owned());
+                        losses.push(VwxLossCode::RecordTreeAnomaly.note(format!(
+                            "{} record tree parent-address anomaly(ies): {detail}",
+                            walk.tree_anomalies
+                        )));
+                    }
+                    if let Some(err) = &walk.error {
+                        losses.push(VwxLossCode::RecordTruncated.note(err.describe()));
+                    }
+                    if walk.work_capped {
+                        losses.push(VwxLossCode::BodyScanCapped.note(
                         "body record walk reached its work bound; record tree may be incomplete",
                     ));
-                }
-
-                let mut doc_tables =
-                    DocumentTables::parse(ctx, &tree, opened.header.format_version, &work)?;
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.root_record_count"),
-                    tree.roots().count().to_string(),
-                );
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.name_count"),
-                    doc_tables.names.len().to_string(),
-                );
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.ref_table_slots"),
-                    doc_tables.ref_table.slot_count().to_string(),
-                );
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.ref_table_declared"),
-                    doc_tables.ref_table.declared_count().to_string(),
-                );
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.class_count"),
-                    doc_tables.classes.len().to_string(),
-                );
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.layer_count"),
-                    doc_tables.layers.len().to_string(),
-                );
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.palette_count"),
-                    doc_tables.palette.len().to_string(),
-                );
-                if !doc_tables.palette.is_empty() {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.palette_in_use"),
-                        doc_tables.palette.in_use().to_string(),
-                    );
-                    let mut class_colors_resolved = 0_u64;
-                    for class in &doc_tables.classes {
-                        if doc_tables.palette.color(class.fill_palette_idx).is_some()
-                            && doc_tables.palette.color(class.pen_palette_idx).is_some()
-                        {
-                            class_colors_resolved =
-                                class_colors_resolved.checked_add(1).ok_or_else(|| {
-                                    CodecError::Malformed("class color counter overflow".into())
-                                })?;
-                        }
                     }
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.class_colors_resolved"),
-                        class_colors_resolved.to_string(),
-                    );
-                }
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.user_data_count"),
-                    doc_tables.user_data_count.to_string(),
-                );
-                let mut root_ud_tags = BTreeSet::new();
-                for root_idx in tree.roots() {
-                    if let Some(rec) = tree.get(root_idx) {
-                        if rec.rec_type() == crate::records::kind::USER_DATA {
-                            if let Some(ud) = crate::tables::UserData::parse(rec.payload()) {
-                                let tag = ud.logical_tag();
-                                if tag.iter().all(u8::is_ascii_graphic) {
-                                    if let Ok(s) = std::str::from_utf8(&tag) {
-                                        root_ud_tags.insert(s.to_owned());
+
+                    let doc_tables = match ctx.run_part(|| {
+                        DocumentTables::parse(ctx, &tree, opened.header.format_version, &work)
+                    })? {
+                        Ok(doc_tables) => Some(doc_tables),
+                        Err(error) => {
+                            let part = Part::new(
+                                "vwx",
+                                "document-tables",
+                                opened.body_raw,
+                                [ArenaClass::Model],
+                            );
+                            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                            None
+                        }
+                    };
+                    if let Some(mut doc_tables) = doc_tables {
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.root_record_count"),
+                            tree.roots().count().to_string(),
+                        );
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.name_count"),
+                            doc_tables.names.len().to_string(),
+                        );
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.ref_table_slots"),
+                            doc_tables.ref_table.slot_count().to_string(),
+                        );
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.ref_table_declared"),
+                            doc_tables.ref_table.declared_count().to_string(),
+                        );
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.class_count"),
+                            doc_tables.classes.len().to_string(),
+                        );
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.layer_count"),
+                            doc_tables.layers.len().to_string(),
+                        );
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.palette_count"),
+                            doc_tables.palette.len().to_string(),
+                        );
+                        if !doc_tables.palette.is_empty() {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.palette_in_use"),
+                                doc_tables.palette.in_use().to_string(),
+                            );
+                            let mut class_colors_resolved = 0_u64;
+                            for class in &doc_tables.classes {
+                                if doc_tables.palette.color(class.fill_palette_idx).is_some()
+                                    && doc_tables.palette.color(class.pen_palette_idx).is_some()
+                                {
+                                    class_colors_resolved =
+                                        class_colors_resolved.checked_add(1).ok_or_else(|| {
+                                            CodecError::Malformed(
+                                                "class color counter overflow".into(),
+                                            )
+                                        })?;
+                                }
+                            }
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.class_colors_resolved"),
+                                class_colors_resolved.to_string(),
+                            );
+                        }
+                        attributes.insert(
+                            cadmpeg_core::nonblank_const!("vwx.user_data_count"),
+                            doc_tables.user_data_count.to_string(),
+                        );
+                        let mut root_ud_tags = BTreeSet::new();
+                        for root_idx in tree.roots() {
+                            if let Some(rec) = tree.get(root_idx) {
+                                if rec.rec_type() == crate::records::kind::USER_DATA {
+                                    if let Some(ud) = crate::tables::UserData::parse(rec.payload())
+                                    {
+                                        let tag = ud.logical_tag();
+                                        if tag.iter().all(u8::is_ascii_graphic) {
+                                            if let Ok(s) = std::str::from_utf8(&tag) {
+                                                root_ud_tags.insert(s.to_owned());
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-                if !root_ud_tags.is_empty() {
-                    let joined = root_ud_tags.into_iter().collect::<Vec<_>>().join(",");
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.root_user_data_tags"),
-                        joined,
-                    );
-                }
-                let mut layer_child_checks_ok = 0_u64;
-                let mut layer_refs_indexed = 0_u64;
-                for layer in &doc_tables.layers {
-                    if doc_tables.ref_table.get(layer.ref_num).is_some()
-                        && tree
-                            .record_by_ref(layer.ref_num)
-                            .is_some_and(|rec| rec.index() == layer.record_index)
-                    {
-                        layer_refs_indexed =
-                            layer_refs_indexed.checked_add(1).ok_or_else(|| {
-                                CodecError::Malformed("layer ref counter overflow".into())
-                            })?;
-                    }
-                    for child_idx in tree.children(layer.record_index) {
-                        if tree.layer_of(child_idx) == Some(layer.record_index) {
-                            layer_child_checks_ok =
-                                layer_child_checks_ok.checked_add(1).ok_or_else(|| {
-                                    CodecError::Malformed("layer child counter overflow".into())
-                                })?;
+                        if !root_ud_tags.is_empty() {
+                            let joined = root_ud_tags.into_iter().collect::<Vec<_>>().join(",");
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.root_user_data_tags"),
+                                joined,
+                            );
                         }
-                    }
-                }
-                if layer_refs_indexed > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.layer_refs_indexed"),
-                        layer_refs_indexed.to_string(),
-                    );
-                }
-                if layer_child_checks_ok > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.layer_child_count"),
-                        layer_child_checks_ok.to_string(),
-                    );
-                }
-                losses.extend(std::mem::take(&mut doc_tables.losses));
-
-                let skip_layers: BTreeSet<u32> = doc_tables
-                    .layers
-                    .iter()
-                    .filter(|l| l.kind != LayerKind::Design || l.is_private)
-                    .map(|l| l.record_index)
-                    .collect();
-
-                let solids_outcome = crate::solids::decode_solids(
-                    &crate::solids::SolidsInputs {
-                        ctx,
-                        tree: &tree,
-                        skip_layers: &skip_layers,
-                        format_version: opened.header.format_version,
-                        work: &work,
-                    },
-                    &mut ir,
-                    &mut source_fidelity,
-                    &mut losses,
-                )?;
-                if solids_outcome.emitted_body_count > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.emitted_body_count"),
-                        solids_outcome.emitted_body_count.to_string(),
-                    );
-                }
-                if solids_outcome.emitted_mesh_count > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.emitted_mesh_count"),
-                        solids_outcome.emitted_mesh_count.to_string(),
-                    );
-                }
-                let mut solid_hints: Vec<SolidOwnerHint> =
-                    Vec::with_capacity(solids_outcome.emitted.len());
-                if !solids_outcome.emitted.is_empty() {
-                    let mut linked_symdef = 0_u64;
-                    let mut linked_layer = 0_u64;
-                    for entry in &solids_outcome.emitted {
-                        match &entry.geometry {
-                            crate::solids::EmittedGeometry::Body(id) => {
-                                solid_hints.push(SolidOwnerHint {
-                                    record_index: entry.record_index,
-                                    target: OwnerHintTarget::Body(id.clone()),
-                                });
+                        let mut layer_child_checks_ok = 0_u64;
+                        let mut layer_refs_indexed = 0_u64;
+                        for layer in &doc_tables.layers {
+                            if doc_tables.ref_table.get(layer.ref_num).is_some()
+                                && tree
+                                    .record_by_ref(layer.ref_num)
+                                    .is_some_and(|rec| rec.index() == layer.record_index)
+                            {
+                                layer_refs_indexed =
+                                    layer_refs_indexed.checked_add(1).ok_or_else(|| {
+                                        CodecError::Malformed("layer ref counter overflow".into())
+                                    })?;
                             }
-                            crate::solids::EmittedGeometry::Tessellation(id) => {
-                                solid_hints.push(SolidOwnerHint {
-                                    record_index: entry.record_index,
-                                    target: OwnerHintTarget::Tessellation(id.clone()),
-                                });
+                            for child_idx in tree.children(layer.record_index) {
+                                if tree.layer_of(child_idx) == Some(layer.record_index) {
+                                    layer_child_checks_ok =
+                                        layer_child_checks_ok.checked_add(1).ok_or_else(|| {
+                                            CodecError::Malformed(
+                                                "layer child counter overflow".into(),
+                                            )
+                                        })?;
+                                }
                             }
                         }
-                        if entry.owner_layer_record.is_some() {
-                            linked_layer = linked_layer.checked_add(1).ok_or_else(|| {
-                                CodecError::Malformed("linked layer counter overflow".into())
-                            })?;
+                        if layer_refs_indexed > 0 {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.layer_refs_indexed"),
+                                layer_refs_indexed.to_string(),
+                            );
                         }
-                        if entry.owner_symdef_record.is_some() {
-                            linked_symdef = linked_symdef.checked_add(1).ok_or_else(|| {
-                                CodecError::Malformed("linked symdef counter overflow".into())
-                            })?;
+                        if layer_child_checks_ok > 0 {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.layer_child_count"),
+                                layer_child_checks_ok.to_string(),
+                            );
                         }
-                    }
-                    if linked_layer > 0 {
+                        losses.extend(std::mem::take(&mut doc_tables.losses));
+
+                        let skip_layers: BTreeSet<u32> = doc_tables
+                            .layers
+                            .iter()
+                            .filter(|l| l.kind != LayerKind::Design || l.is_private)
+                            .map(|l| l.record_index)
+                            .collect();
+
+                        let solids_outcome = match ctx.run_part(|| {
+                            crate::solids::decode_solids(
+                                &crate::solids::SolidsInputs {
+                                    ctx,
+                                    tree: &tree,
+                                    skip_layers: &skip_layers,
+                                    format_version: opened.header.format_version,
+                                    work: &work,
+                                },
+                                &mut ir,
+                                &mut source_fidelity,
+                                &mut losses,
+                            )
+                        })? {
+                            Ok(outcome) => outcome,
+                            Err(error) => {
+                                losses.push(
+                                    Cause::Unreadable
+                                        .of(&error)
+                                        .note(format!("3D solids decode failed: {error}")),
+                                );
+                                crate::solids::SolidsOutcome::default()
+                            }
+                        };
+                        if solids_outcome.emitted_body_count > 0 {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.emitted_body_count"),
+                                solids_outcome.emitted_body_count.to_string(),
+                            );
+                        }
+                        if solids_outcome.emitted_mesh_count > 0 {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.emitted_mesh_count"),
+                                solids_outcome.emitted_mesh_count.to_string(),
+                            );
+                        }
+                        let mut solid_hints: Vec<SolidOwnerHint> = Vec::new();
+                        if !solids_outcome.emitted.is_empty() {
+                            let mut linked_symdef = 0_u64;
+                            let mut linked_layer = 0_u64;
+                            for entry in &solids_outcome.emitted {
+                                match &entry.geometry {
+                                    crate::solids::EmittedGeometry::Body(id) => {
+                                        solid_hints.push(SolidOwnerHint {
+                                            record_index: entry.record_index,
+                                            target: OwnerHintTarget::Body(id.clone()),
+                                        });
+                                    }
+                                    crate::solids::EmittedGeometry::Tessellation(id) => {
+                                        solid_hints.push(SolidOwnerHint {
+                                            record_index: entry.record_index,
+                                            target: OwnerHintTarget::Tessellation(id.clone()),
+                                        });
+                                    }
+                                }
+                                if entry.owner_layer_record.is_some() {
+                                    linked_layer =
+                                        linked_layer.checked_add(1).ok_or_else(|| {
+                                            CodecError::Malformed(
+                                                "linked layer counter overflow".into(),
+                                            )
+                                        })?;
+                                }
+                                if entry.owner_symdef_record.is_some() {
+                                    linked_symdef =
+                                        linked_symdef.checked_add(1).ok_or_else(|| {
+                                            CodecError::Malformed(
+                                                "linked symdef counter overflow".into(),
+                                            )
+                                        })?;
+                                }
+                            }
+                            if linked_layer > 0 {
+                                attributes.insert(
+                                    cadmpeg_core::nonblank_const!("vwx.emitted_layer_linked_count"),
+                                    linked_layer.to_string(),
+                                );
+                            }
+                            if linked_symdef > 0 {
+                                attributes.insert(
+                                    cadmpeg_core::nonblank_const!("vwx.emitted_symdef_count"),
+                                    linked_symdef.to_string(),
+                                );
+                            }
+                        }
+
+                        let shapes_outcome = match ctx.run_part(|| {
+                            shapes::decode_shapes_and_steps(
+                                &shapes::ShapesInputs {
+                                    ctx,
+                                    tree: &tree,
+                                    tables: &doc_tables,
+                                    solids_emitted: &solids_outcome.emitted,
+                                    format_version: opened.header.format_version,
+                                    work: &work,
+                                },
+                                &mut ir,
+                                &mut losses,
+                            )
+                        })? {
+                            Ok(outcome) => outcome,
+                            Err(error) => {
+                                losses.push(
+                                    Cause::Unreadable
+                                        .of(&error)
+                                        .note(format!("shapes and steps decode failed: {error}")),
+                                );
+                                shapes::ShapesOutcome {
+                                    wire_bodies: 0,
+                                    sketches: 0,
+                                    owner_hints: Vec::new(),
+                                }
+                            }
+                        };
+                        if shapes_outcome.wire_bodies > 0 {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.wire_body_count"),
+                                shapes_outcome.wire_bodies.to_string(),
+                            );
+                        }
+                        if !ir.design.features.is_empty() {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.feature_count"),
+                                ir.design.features.len().to_string(),
+                            );
+                        }
+                        if shapes_outcome.sketches > 0 {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.sketch_count"),
+                                shapes_outcome.sketches.to_string(),
+                            );
+                        }
+                        solid_hints.extend(shapes_outcome.owner_hints);
+
+                        let structure_outcome = match ctx.run_part(|| {
+                            structure::decode_structure(
+                                &StructureInputs {
+                                    ctx,
+                                    tree: &tree,
+                                    doc_header: parsed_doc_header.as_ref(),
+                                    tables: &doc_tables,
+                                    format_version: opened.header.format_version,
+                                    solid_hints: &solid_hints,
+                                    work: &work,
+                                },
+                                &mut ir,
+                                &mut losses,
+                            )
+                        })? {
+                            Ok(outcome) => outcome,
+                            Err(error) => {
+                                losses.push(
+                                    Cause::Unreadable
+                                        .of(&error)
+                                        .note(format!("structure decode failed: {error}")),
+                                );
+                                structure::StructureOutcome {
+                                    embedded_119_records: BTreeSet::new(),
+                                }
+                            }
+                        };
+                        shapes::reconcile_scope_bodies(&mut ir);
+
+                        if let Err(error) = ctx.run_part(|| {
+                            crate::sheets::project(
+                                &crate::sheets::ProjectEnv {
+                                    ctx,
+                                    token,
+                                    tree: &tree,
+                                    tables: &doc_tables,
+                                    embedded_119_records: &structure_outcome.embedded_119_records,
+                                    format_version: opened.header.format_version,
+                                    work: &work,
+                                },
+                                &mut ir,
+                                &mut losses,
+                            )
+                        })? {
+                            losses.push(
+                                Cause::Unreadable
+                                    .of(&error)
+                                    .note(format!("sheets projection failed: {error}")),
+                            );
+                        }
+
+                        let inv = inventory_payloads(&tree, &work)?;
                         attributes.insert(
-                            cadmpeg_core::nonblank_const!("vwx.emitted_layer_linked_count"),
-                            linked_layer.to_string(),
+                            cadmpeg_core::nonblank_const!("vwx.parasolid_stream_count"),
+                            inv.parasolid_stream_count.to_string(),
                         );
-                    }
-                    if linked_symdef > 0 {
-                        attributes.insert(
-                            cadmpeg_core::nonblank_const!("vwx.emitted_symdef_count"),
-                            linked_symdef.to_string(),
-                        );
-                    }
-                }
-
-                let shapes_outcome = shapes::decode_shapes_and_steps(
-                    &shapes::ShapesInputs {
-                        ctx,
-                        tree: &tree,
-                        tables: &doc_tables,
-                        solids_emitted: &solids_outcome.emitted,
-                        format_version: opened.header.format_version,
-                        work: &work,
-                    },
-                    &mut ir,
-                    &mut losses,
-                )?;
-                if shapes_outcome.wire_bodies > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.wire_body_count"),
-                        shapes_outcome.wire_bodies.to_string(),
-                    );
-                }
-                if !ir.design.features.is_empty() {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.feature_count"),
-                        ir.design.features.len().to_string(),
-                    );
-                }
-                if shapes_outcome.sketches > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.sketch_count"),
-                        shapes_outcome.sketches.to_string(),
-                    );
-                }
-                solid_hints.extend(shapes_outcome.owner_hints);
-
-                let structure_outcome = structure::decode_structure(
-                    &StructureInputs {
-                        ctx,
-                        tree: &tree,
-                        doc_header: parsed_doc_header.as_ref(),
-                        tables: &doc_tables,
-                        format_version: opened.header.format_version,
-                        solid_hints: &solid_hints,
-                        work: &work,
-                    },
-                    &mut ir,
-                    &mut losses,
-                )?;
-                shapes::reconcile_scope_bodies(&mut ir);
-
-                crate::sheets::project(
-                    &crate::sheets::ProjectEnv {
-                        ctx,
-                        token,
-                        tree: &tree,
-                        tables: &doc_tables,
-                        embedded_119_records: &structure_outcome.embedded_119_records,
-                        format_version: opened.header.format_version,
-                        work: &work,
-                    },
-                    &mut ir,
-                    &mut losses,
-                )?;
-
-                let inv = inventory_payloads(&tree, &work)?;
-                attributes.insert(
-                    cadmpeg_core::nonblank_const!("vwx.parasolid_stream_count"),
-                    inv.parasolid_stream_count.to_string(),
-                );
-                if !inv.parasolid_schemas.is_empty() {
-                    let schemas = inv
-                        .parasolid_schemas
-                        .iter()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(",");
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.parasolid_schemas"),
-                        schemas,
-                    );
-                }
-                if inv.png_image_count > 0 {
-                    attributes.insert(
-                        cadmpeg_core::nonblank_const!("vwx.png_image_count"),
-                        inv.png_image_count.to_string(),
-                    );
-                }
-                if inv.capped {
-                    losses.push(VwxLossCode::BodyScanCapped.note(
+                        if !inv.parasolid_schemas.is_empty() {
+                            let schemas = inv
+                                .parasolid_schemas
+                                .iter()
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(",");
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.parasolid_schemas"),
+                                schemas,
+                            );
+                        }
+                        if inv.png_image_count > 0 {
+                            attributes.insert(
+                                cadmpeg_core::nonblank_const!("vwx.png_image_count"),
+                                inv.png_image_count.to_string(),
+                            );
+                        }
+                        if inv.capped {
+                            losses.push(VwxLossCode::BodyScanCapped.note(
                         "body payload scan reached its work bound; counts may be incomplete",
                     ));
-                }
-                if solids_outcome.undecoded_parasolid_streams > 0 {
-                    losses.push(VwxLossCode::BodiesPending.note(format!(
-                        "{} embedded Parasolid transmit stream(s) remain undecoded",
-                        solids_outcome.undecoded_parasolid_streams
-                    )));
-                }
-                let unread_records = count_unread_records(&tree)?;
-                if !unread_records.is_empty() {
-                    let total: u64 = unread_records.values().try_fold(0_u64, |acc, &n| {
-                        acc.checked_add(n).ok_or_else(|| {
-                            CodecError::Malformed("unread record total overflow".into())
-                        })
-                    })?;
-                    let detail = unread_records
-                        .iter()
-                        .map(|(rt, n)| format!("{rt}={n}"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    losses.push(VwxLossCode::ScenePending.note(format!(
+                        }
+                        if solids_outcome.undecoded_parasolid_streams > 0 {
+                            losses.push(VwxLossCode::BodiesPending.note(format!(
+                                "{} embedded Parasolid transmit stream(s) remain undecoded",
+                                solids_outcome.undecoded_parasolid_streams
+                            )));
+                        }
+                        let unread_records = count_unread_records(&tree)?;
+                        if !unread_records.is_empty() {
+                            let total: u64 =
+                                unread_records.values().try_fold(0_u64, |acc, &n| {
+                                    acc.checked_add(n).ok_or_else(|| {
+                                        CodecError::Malformed("unread record total overflow".into())
+                                    })
+                                })?;
+                            let detail = unread_records
+                                .iter()
+                                .map(|(rt, n)| format!("{rt}={n}"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            losses.push(VwxLossCode::ScenePending.note(format!(
                         "{total} Vectorworks record(s) of unread type(s) remain unparsed: {detail}"
                     )));
+                        }
+                    }
                 }
             }
         } else {
@@ -545,6 +655,7 @@ pub(crate) fn decode(
         dialect::layers(declared),
         attributes,
     ));
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     if ctx.replaced_text() {
         losses.push(VwxLossCode::TextReplaced.note(
             "a stored string holds a UTF-16 code unit that does not decode; U+FFFD stands for it",
@@ -664,7 +775,10 @@ fn inventory_payloads(
                 .checked_add(MAX_PARASOLID_HEADER_WINDOW)
                 .map_or(payload.len(), |end| end.min(payload.len()));
             if next_tx.is_none_or(|tx| tx < offset) {
-                match transmit_finder.find(&payload[offset..]) {
+                let Some(tail) = payload.get(offset..) else {
+                    break;
+                };
+                match transmit_finder.find(tail) {
                     Some(rel) => next_tx = offset.checked_add(rel),
                     None => break,
                 }
@@ -798,5 +912,52 @@ mod tests {
             "unexpected losses: {:#?}",
             decoded.report().losses
         );
+    }
+
+    #[test]
+    fn snappy_part_limit_preserves_header_metadata_without_aborting() {
+        use cadmpeg_core::decode::{DecodePolicy, ResourceLimits};
+
+        let blk =
+            crate::test_support::snappy_block_from_literal(b"0123456789abcdefghijklmnopqrstuvwxyz");
+        let mut body = Vec::new();
+        body.extend_from_slice(&u32::try_from(blk.len()).unwrap().to_le_bytes());
+        body.extend_from_slice(&blk);
+        let doc_hdr = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
+        let file = build_vwx(&VwxFixtureSpec {
+            version_banner: "VectorWorks 210",
+            format_version: 210,
+            compression: 1,
+            doc_header_override: Some(&doc_hdr),
+            body_bytes: &body,
+            ..VwxFixtureSpec::default()
+        });
+        let options = DecodeOptions {
+            policy: DecodePolicy {
+                limits: ResourceLimits {
+                    max_decompressed_bytes_per_expand: 4,
+                    ..ResourceLimits::default()
+                },
+                ..DecodePolicy::default()
+            },
+            ..DecodeOptions::default()
+        };
+        let decoded = VwxCodec
+            .decode(&mut Cursor::new(&file), &options)
+            .expect("part-scoped snappy limit must preserve header metadata");
+        let meta = decoded.ir().source.as_ref().expect("source metadata");
+        assert_eq!(
+            meta.attributes.get("vwx.header_kind").map(String::as_str),
+            Some("modern-148")
+        );
+        assert_eq!(
+            meta.attributes.get("vwx.primary_unit").map(String::as_str),
+            Some("Millimeters")
+        );
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .any(|l| VwxLossCode::BodyUnreadable.matches(l)));
     }
 }

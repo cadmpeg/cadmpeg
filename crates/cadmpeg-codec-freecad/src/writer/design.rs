@@ -31,6 +31,7 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
+use crate::property_type::{LinkForm, BOOL_TAG, FLOAT_TAG, INTEGER_TAG, STRING_TAG, VECTOR_TAG};
 use parameters::{Bound, Sheet};
 
 /// What the design writer wrote.
@@ -220,7 +221,7 @@ impl Out<'_> {
             object,
             name,
             "App::PropertyString",
-            element("String", &[("value", text.to_owned())], vec![]),
+            element(STRING_TAG, &[("value", text.to_owned())], vec![]),
         )
     }
 
@@ -229,7 +230,7 @@ impl Out<'_> {
             object,
             name,
             "App::PropertyBool",
-            element("Bool", &[("value", value.to_string())], vec![]),
+            element(BOOL_TAG, &[("value", value.to_string())], vec![]),
         )
     }
 
@@ -244,7 +245,7 @@ impl Out<'_> {
             object,
             name,
             type_name,
-            element("Float", &[("value", value.to_string())], vec![]),
+            element(FLOAT_TAG, &[("value", value.to_string())], vec![]),
         )
     }
 
@@ -259,7 +260,7 @@ impl Out<'_> {
             object,
             name,
             type_name,
-            element("Integer", &[("value", value.to_string())], vec![]),
+            element(INTEGER_TAG, &[("value", value.to_string())], vec![]),
         )
     }
 
@@ -275,7 +276,7 @@ impl Out<'_> {
             name,
             "App::PropertyVector",
             element(
-                "PropertyVector",
+                VECTOR_TAG,
                 &[("valueX", x), ("valueY", y), ("valueZ", z)],
                 vec![],
             ),
@@ -287,7 +288,11 @@ impl Out<'_> {
             object,
             name,
             "App::PropertyLink",
-            element("Link", &[("value", target.to_owned())], vec![]),
+            element(
+                LinkForm::Link.root(),
+                &[("value", target.to_owned())],
+                vec![],
+            ),
         )
     }
 
@@ -303,7 +308,7 @@ impl Out<'_> {
             name,
             "App::PropertyLinkSub",
             element(
-                "LinkSub",
+                LinkForm::LinkSub.root(),
                 &[
                     ("value", target.to_owned()),
                     ("count", subs.len().to_string()),
@@ -326,11 +331,13 @@ impl Out<'_> {
             name,
             "App::PropertyLinkList",
             element(
-                "LinkList",
+                LinkForm::LinkList.root(),
                 &[("count", targets.len().to_string())],
                 targets
                     .iter()
-                    .map(|target| element("Link", &[("value", target.clone())], vec![]))
+                    .map(|target| {
+                        element(LinkForm::Link.root(), &[("value", target.clone())], vec![])
+                    })
                     .collect(),
             ),
         )
@@ -351,10 +358,10 @@ impl Out<'_> {
             "AttachmentSupport",
             "App::PropertyLinkSubList",
             element(
-                "LinkSubList",
+                LinkForm::LinkSubList.root(),
                 &[("count", "1".into())],
                 vec![element(
-                    "Link",
+                    LinkForm::Link.root(),
                     &[("obj", plane), ("sub", String::new())],
                     vec![],
                 )],

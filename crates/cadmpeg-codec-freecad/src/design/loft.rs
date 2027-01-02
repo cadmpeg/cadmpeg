@@ -3,7 +3,6 @@
 
 use std::num::NonZeroU32;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadProfile};
@@ -27,7 +26,6 @@ pub(crate) struct ReadLoft {
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     owner: &str,
     properties: &[&PropertyRecord],
@@ -45,24 +43,23 @@ pub(super) fn read(
         None
     };
     let part_design = kind.starts_with("PartDesign::");
-    let closed = required!(super::bool_selector(ctx, properties, "Closed", false)?);
+    let closed = required!(super::bool_selector(properties, "Closed", false));
     let solid = if part_design {
         true
     } else {
-        required!(super::bool_selector(ctx, properties, "Solid", true)?)
+        required!(super::bool_selector(properties, "Solid", true))
     };
-    let ruled = required!(super::bool_selector(ctx, properties, "Ruled", false)?);
+    let ruled = required!(super::bool_selector(properties, "Ruled", false));
     let linearize = if crate::native::property(properties, "Linearize").is_some() && !part_design {
         Some(required!(super::bool_selector(
-            ctx,
             properties,
             "Linearize",
             false
-        )?))
+        )))
     } else {
         None
     };
-    let allow_multi = required!(allow_multi(ctx, kind, properties)?);
+    let allow_multi = required!(allow_multi(kind, properties)?);
     let boolean = ReadBoolean::of(kind, links.starts());
     Ok(Some(ReadLoft {
         sections,
