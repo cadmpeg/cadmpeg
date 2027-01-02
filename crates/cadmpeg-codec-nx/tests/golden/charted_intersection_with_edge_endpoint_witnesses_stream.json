@@ -703,18 +703,14 @@
             "kind": "fields"
           },
           "nx:s0:intersection-pcurve#13": {
-            "fields": {
-              "geometry": "derived",
-              "metadata.form.fit_tolerance": "derived"
-            },
-            "kind": "fields"
+            "entity": "derived",
+            "fields": {},
+            "kind": "entity"
           },
           "nx:s0:intersection-pcurve#7": {
-            "fields": {
-              "geometry": "derived",
-              "metadata.form.fit_tolerance": "derived"
-            },
-            "kind": "fields"
+            "entity": "derived",
+            "fields": {},
+            "kind": "entity"
           },
           "nx:s0:region#12": {
             "fields": {
@@ -773,16 +769,6 @@
             "offset": 473,
             "stream": "nx:parasolid#0:partition",
             "tag": "INTERSECTION"
-          },
-          "nx:s0:intersection-pcurve#13": {
-            "offset": 721,
-            "stream": "nx:parasolid#0:partition",
-            "tag": "INTERSECTION_PCURVE"
-          },
-          "nx:s0:intersection-pcurve#7": {
-            "offset": 176,
-            "stream": "nx:parasolid#0:partition",
-            "tag": "INTERSECTION_PCURVE"
           },
           "nx:s0:intersection-record#12": {
             "offset": 473,

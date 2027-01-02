@@ -214,7 +214,6 @@ fn zero_height_band_seam_emits_no_point_moves() {
             policy: &host,
             scope_role: XtScopeRole::Stream(0),
             key_prefix: "band-seam:",
-            label: "derived_band_seam",
             loop_operation: "test",
         },
     )
@@ -230,16 +229,16 @@ fn zero_height_band_seam_emits_no_point_moves() {
 }
 
 #[test]
-fn a_ring_vertex_moved_to_the_seam_states_a_derived_position() {
+fn a_moved_ring_vertex_states_a_derived_position_and_a_seam_record_no_source() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
+    use cadmpeg_ir::annotations::AnnotationBuilder;
     use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::Exactness;
 
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let [moved, kept] = ["xt:brep:point#1", "xt:brep:point#2"]
+    let [moved, kept, built] = ["xt:brep:point#1", "xt:brep:point#2", "xt:brep:point#3"]
         .map(|id| cadmpeg_ir::ids::PointId::try_from(id).unwrap());
     let stored = FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap();
     let seam = FinitePoint3::new(Point3::new(-2.0, 0.0, 0.0)).unwrap();
@@ -255,12 +254,14 @@ fn a_ring_vertex_moved_to_the_seam_states_a_derived_position() {
             annotations: &mut annotations,
             solves: None,
         },
-        &StreamHandle::new(cadmpeg_ir::StreamName::try_from("xt:body".to_owned()).unwrap()),
         &mut ContextEdgeAdmission(&ctx, "admit a seam record"),
-        vec![SeamStep::Point {
-            id: moved.clone(),
-            position: seam,
-        }],
+        vec![
+            SeamStep::Point {
+                id: moved.clone(),
+                position: seam,
+            },
+            SeamStep::Built((&built).into()),
+        ],
     )
     .unwrap();
     apply_seam_rewrites(&mut brep, rewrites).unwrap();
@@ -275,4 +276,7 @@ fn a_ring_vertex_moved_to_the_seam_states_a_derived_position() {
         .collect();
     assert_eq!(fields, [("position", Exactness::Derived)]);
     assert!(!annotations.exactness().contains_key(kept.as_str()));
+    let note = &annotations.exactness()[built.as_str()];
+    assert_eq!(note.entity(), Exactness::Derived);
+    assert!(annotations.provenance.is_empty());
 }

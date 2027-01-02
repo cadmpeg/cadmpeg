@@ -266,6 +266,11 @@
           "entity": "derived",
           "fields": {},
           "kind": "entity"
+        },
+        "xt:s0:region#wire-shell-3": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
         }
       },
       "provenance": {

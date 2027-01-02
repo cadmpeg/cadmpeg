@@ -30,7 +30,7 @@ use super::support_uv::{
 };
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::lease_workers;
-use crate::xt::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles};
+use crate::xt::identity::{XtIdScope, XtIdentityKind, XtProfiles};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
@@ -4630,7 +4630,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
     ir: &mut CadIr,
     graph: &Graph,
     edges: &BTreeMap<u32, EdgeId>,
-    (scope, source_stream): (&XtIdScope, &cadmpeg_ir::annotations::StreamHandle),
+    scope: &XtIdScope,
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
     profiles: XtProfiles<'_>,
@@ -4891,34 +4891,8 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
         annotations
             .derived(&edge_id, "carrier.curve")
             .map_err(cadmpeg_core::CodecError::from)?;
-        if let Some(node) = graph.get(NodeKind::Edge, xmt) {
-            annotations.note(
-                &curve_id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(node.pos()),
-                Some(
-                    profiles
-                        .annotation
-                        .label(XtAnnotationSite::TolerantEdgeIntersection),
-                ),
-            );
-            annotations.note(
-                &procedural_id,
-                source_stream,
-                cadmpeg_core::decode::u64_from_index(node.pos()),
-                Some(
-                    profiles
-                        .annotation
-                        .label(XtAnnotationSite::TolerantEdgeIntersection),
-                ),
-            );
-        }
-        annotations
-            .derived(&curve_id, "geometry")
-            .map_err(cadmpeg_core::CodecError::from)?;
-        annotations
-            .derived(&procedural_id, "definition")
-            .map_err(cadmpeg_core::CodecError::from)?;
+        annotations.exactness(&curve_id, cadmpeg_ir::Exactness::Derived);
+        annotations.exactness(&procedural_id, cadmpeg_ir::Exactness::Derived);
 
         ir.geometry.curves.push(Curve::new(
             curve_id.clone(),
@@ -5530,7 +5504,7 @@ pub fn attach_tolerant_edge_intersections(
     ir: &mut CadIr,
     graph: &Graph,
     edges: &BTreeMap<u32, EdgeId>,
-    (scope, source_stream): (&XtIdScope, &cadmpeg_ir::annotations::StreamHandle),
+    scope: &XtIdScope,
     annotations: &mut AnnotationBuilder,
     profiles: XtProfiles<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -5539,7 +5513,7 @@ pub fn attach_tolerant_edge_intersections(
         ir,
         graph,
         edges,
-        (scope, source_stream),
+        scope,
         annotations,
         &geometry_budget,
         profiles,

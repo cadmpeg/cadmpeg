@@ -44,7 +44,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex,
 };
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 type Lookup<K, V> = HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
@@ -88,7 +88,6 @@ pub(crate) enum ChainCutLoops {
 pub(crate) struct XtProjectionHost<'a> {
     pub(crate) profiles: XtProfiles<'a>,
     pub(crate) projection: &'a dyn EmittedProjectionHost,
-    pub(crate) container_stream: StreamHandle,
     pub(crate) chart_edge_tolerance: bool,
     pub(crate) ring_partners: RingPartners,
     pub(crate) unpaired_fin_link: super::topology::UnpairedFinLink,
@@ -1093,22 +1092,7 @@ pub(crate) fn emit_topology(
                         .kind(XtIdentityKind::EdgeParametricCurve),
                     node.xmt(),
                 )?;
-                annotations.note(
-                    &carrier,
-                    source_stream,
-                    cadmpeg_core::decode::u64_from_index(node.pos()),
-                    Some(
-                        host.profiles
-                            .annotation
-                            .label(XtAnnotationSite::DegenerateCurve),
-                    ),
-                );
-                write_fields(
-                    annotations,
-                    host.projection,
-                    XtProjectionSite::EdgeParametricCurve,
-                    &carrier,
-                )?;
+                annotations.exactness(&carrier, Exactness::Derived);
                 ir.geometry.curves.push(Curve::new(
                     carrier.clone(),
                     CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
@@ -1131,22 +1115,8 @@ pub(crate) fn emit_topology(
                         .kind(XtIdentityKind::EdgeParametricConstruction),
                     node.xmt(),
                 )?;
-                annotations.note(
-                    &carrier,
-                    source_stream,
-                    cadmpeg_core::decode::u64_from_index(node.pos()),
-                    Some(
-                        host.profiles
-                            .annotation
-                            .label(XtAnnotationSite::ParametricSurfaceCurve),
-                    ),
-                );
-                write_fields(
-                    annotations,
-                    host.projection,
-                    XtProjectionSite::EdgeParametricCurve,
-                    &carrier,
-                )?;
+                annotations.exactness(&carrier, Exactness::Derived);
+                annotations.exactness(&construction, Exactness::Derived);
 
                 ir.geometry.curves.push(Curve::new(
                     carrier.clone(),
@@ -1264,10 +1234,8 @@ pub(crate) fn emit_topology(
                         &ClosedEdge {
                             scope: &scope,
                             profiles: host.profiles,
-                            projection: host.projection,
-                            edge: (node.xmt(), node.pos()),
+                            edge_xmt: node.xmt(),
                             position,
-                            source_stream,
                             tolerance,
                         },
                     )?;
@@ -2141,30 +2109,9 @@ pub(crate) fn emit_topology(
                         .kind(XtIdentityKind::IntersectionPcurve),
                     fin_xmt,
                 )?;
-                annotations.note(
-                    &pcurve_id,
-                    source_stream,
-                    cadmpeg_core::decode::u64_from_index(node.pos()),
-                    Some(
-                        host.profiles
-                            .annotation
-                            .label(XtAnnotationSite::IntersectionPcurve),
-                    ),
-                );
+                annotations.exactness(&pcurve_id, Exactness::Derived);
                 let stated_range = (pcurve_parameter_range(geometry) != Some(*parameter_range))
                     .then_some(*parameter_range);
-                for (field, exactness) in host
-                    .projection
-                    .annotation_fields(XtProjectionSite::IntersectionPcurve)
-                {
-                    if stated_range.is_none() && *field == "metadata.form.parameter_range" {
-                        continue;
-                    }
-                    annotations.field_exactness(&pcurve_id, *field, exactness.into_ir())?;
-                }
-                if fit_tolerance.is_some() {
-                    annotations.derived(&pcurve_id, "metadata.form.fit_tolerance")?;
-                }
 
                 ir.geometry.pcurves.push(Pcurve {
                     id: pcurve_id.clone(),
@@ -2395,7 +2342,7 @@ pub(crate) fn emit_topology(
         ir,
         graph,
         &edges,
-        (&scope, source_stream),
+        &scope,
         annotations,
         adaptive_geometry_budget,
         host.profiles,
@@ -2751,8 +2698,8 @@ fn whole_sphere_pole_loops(
         let point: PointId = scope.id_from_display_kind(kind(XtIdentityKind::Point), &label)?;
         let vertex: VertexId = scope.id_from_display_kind(kind(XtIdentityKind::Vertex), &label)?;
         let id: LoopId = scope.id_from_display_kind(kind(XtIdentityKind::Loop), &label)?;
-        annotations.exactness(&point, cadmpeg_ir::Exactness::Inferred);
-        annotations.exactness(&vertex, cadmpeg_ir::Exactness::Inferred);
+        annotations.exactness(&point, Exactness::Derived);
+        annotations.exactness(&vertex, Exactness::Derived);
         ir.geometry
             .points
             .push(Point::new(point.clone(), position, None));
@@ -2767,6 +2714,7 @@ fn whole_sphere_pole_loops(
                 pcurves: Vec::new(),
             },
         });
+        annotations.exactness(&id, Exactness::Derived);
         loops.push(id);
     }
     Ok(loops)
@@ -2978,10 +2926,8 @@ pub(crate) fn decoded_tolerance(value: f64) -> Option<cadmpeg_ir::scalar::Positi
 pub(crate) struct ClosedEdge<'inputs> {
     pub(crate) scope: &'inputs XtIdScope,
     pub(crate) profiles: XtProfiles<'inputs>,
-    pub(crate) projection: &'inputs dyn EmittedProjectionHost,
-    pub(crate) edge: (u32, usize),
+    pub(crate) edge_xmt: u32,
     pub(crate) position: FinitePoint3,
-    pub(crate) source_stream: &'inputs cadmpeg_ir::annotations::StreamHandle,
     pub(crate) tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
 }
 
@@ -3141,13 +3087,10 @@ pub(crate) fn synthesize_closed_edge_vertex(
     let &ClosedEdge {
         scope,
         profiles,
-        projection,
-        edge: (edge_xmt, offset),
+        edge_xmt,
         position,
-        source_stream,
         tolerance,
     } = closed_edge;
-    let offset = cadmpeg_core::decode::u64_from_index(offset);
     let point: PointId = scope.id_from_display_kind(
         profiles.identity.kind(XtIdentityKind::ClosedEdgePoint),
         format_args!("closed-edge-{edge_xmt}"),
@@ -3156,34 +3099,8 @@ pub(crate) fn synthesize_closed_edge_vertex(
         profiles.identity.kind(XtIdentityKind::ClosedEdgeVertex),
         format_args!("closed-edge-{edge_xmt}"),
     )?;
-    annotations.note(
-        &point,
-        source_stream,
-        offset,
-        Some(profiles.annotation.label(XtAnnotationSite::ClosedEdgePoint)),
-    );
-    write_exactness(
-        annotations,
-        projection,
-        XtProjectionSite::ClosedEdgePoint,
-        &point,
-    );
-    annotations.note(
-        &vertex,
-        source_stream,
-        offset,
-        Some(
-            profiles
-                .annotation
-                .label(XtAnnotationSite::ClosedEdgeVertex),
-        ),
-    );
-    write_exactness(
-        annotations,
-        projection,
-        XtProjectionSite::ClosedEdgeVertex,
-        &vertex,
-    );
+    annotations.exactness(&point, Exactness::Derived);
+    annotations.exactness(&vertex, Exactness::Derived);
 
     ir.geometry
         .points
@@ -4891,29 +4808,9 @@ pub(crate) fn finalize_point_topology(
             .kind(XtIdentityKind::DerivedPointShell),
         0,
     )?;
-    let stream = host.container_stream.clone();
-    for id in [
-        cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
-        (&region_id).into(),
-        (&shell_id).into(),
-    ] {
-        annotations.note(
-            &id,
-            &stream,
-            0,
-            Some(
-                host.profiles
-                    .annotation
-                    .label(XtAnnotationSite::DerivedPointTopology),
-            ),
-        );
-        write_exactness(
-            annotations,
-            host.projection,
-            XtProjectionSite::DerivedPointTopology,
-            id,
-        );
-    }
+    annotations.exactness(&body_id, Exactness::Derived);
+    annotations.exactness(&region_id, Exactness::Derived);
+    annotations.exactness(&shell_id, Exactness::Derived);
 
     let mut free_vertices = Vec::new();
 
@@ -4924,22 +4821,7 @@ pub(crate) fn finalize_point_topology(
                 .kind(XtIdentityKind::DerivedPointVertex),
             index,
         )?;
-        annotations.note(
-            &vertex_id,
-            &stream,
-            0,
-            Some(
-                host.profiles
-                    .annotation
-                    .label(XtAnnotationSite::DerivedPointTopology),
-            ),
-        );
-        write_exactness(
-            annotations,
-            host.projection,
-            XtProjectionSite::DerivedPointTopology,
-            &vertex_id,
-        );
+        annotations.exactness(&vertex_id, Exactness::Derived);
         ir.geometry
             .vertices
             .push(Vertex::new(vertex_id.clone(), point.id.clone()));
@@ -5022,9 +4904,9 @@ fn emit_derived_hierarchy(
     let body: BodyId = scope.id_from_display_kind(kind(XtIdentityKind::Body), 0)?;
     let region: RegionId = scope.id_from_display_kind(kind(XtIdentityKind::Region), 0)?;
     let shell: ShellId = scope.id_from_display_kind(kind(XtIdentityKind::Shell), 0)?;
-    annotations.exactness(&body, cadmpeg_ir::Exactness::Derived);
-    annotations.exactness(&region, cadmpeg_ir::Exactness::Derived);
-    annotations.exactness(&shell, cadmpeg_ir::Exactness::Derived);
+    annotations.exactness(&body, Exactness::Derived);
+    annotations.exactness(&region, Exactness::Derived);
+    annotations.exactness(&shell, Exactness::Derived);
     let mut listed = Vec::new();
     for node in shape_shells {
         listed.extend(graph.shell_face_xmts(node).unwrap_or_default());
@@ -5101,7 +4983,7 @@ fn split_partial_hierarchy(
                     return shell.clone();
                 }
             };
-            annotations.exactness(&piece, cadmpeg_ir::Exactness::Derived);
+            annotations.exactness(&piece, Exactness::Derived);
             source_of.insert(piece.clone(), shell.clone());
             piece
         },

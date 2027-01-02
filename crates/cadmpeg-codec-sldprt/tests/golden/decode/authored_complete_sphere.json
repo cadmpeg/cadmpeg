@@ -737,11 +737,6 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "FIN"
         },
-        "sldprt:brep:coedge#sphere-seam-face:brep:5": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_sphere_seam"
-        },
         "sldprt:brep:crv#0": {
           "offset": 750,
           "stream": "Contents/Config-0-Partition",
@@ -756,11 +751,6 @@
           "offset": 948,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_curve"
-        },
-        "sldprt:brep:curve#sphere-seam-face:brep:5": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_sphere_seam"
         },
         "sldprt:brep:edge#10": {
           "offset": 396,
@@ -777,11 +767,6 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "EDGE"
         },
-        "sldprt:brep:edge#sphere-seam-face:brep:5": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_sphere_seam"
-        },
         "sldprt:brep:face#5": {
           "offset": 508,
           "stream": "Contents/Config-0-Partition",
@@ -791,11 +776,6 @@
           "offset": 492,
           "stream": "Contents/Config-0-Partition",
           "tag": "LOOP"
-        },
-        "sldprt:brep:pcurve#sphere-seam-face:brep:5": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_sphere_seam"
         },
         "sldprt:brep:pt#0": {
           "offset": 54,

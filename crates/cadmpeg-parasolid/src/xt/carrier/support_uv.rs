@@ -33,11 +33,9 @@ use crate::xmt::NonNullXmt;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::lease_workers;
 use crate::xt::identity::XtIdScope;
-use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::Graph;
 use cadmpeg_core::decode::{work_units, DecodeContext, Forked, ResourceLimit, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::swept::model_surface_periods;
@@ -4587,7 +4585,7 @@ pub(super) fn parameterization_equivalent_surfaces_with_index(
     }
 }
 
-/// One stream's ownership and provenance context for deferred intersection-chart
+/// One stream's ownership context for deferred intersection-chart
 /// attachment.
 pub struct IntersectionCompletionSource<'a> {
     /// Identity scope the stream entities are minted under.
@@ -4596,8 +4594,6 @@ pub struct IntersectionCompletionSource<'a> {
     pub profiles: crate::xt::identity::XtProfiles<'a>,
     /// Parsed topology graph of the source stream.
     pub graph: &'a Graph,
-    /// Stream handle the chart samples come from.
-    pub source_stream: StreamHandle,
     /// Start ordinal of the stream coedges.
     pub coedge_start: usize,
     /// Start ordinal of the stream procedural curves.
@@ -4617,7 +4613,8 @@ fn owning_source(
         .min()
 }
 
-/// One stream ownership and provenance context for deferred intersection-chart attachment.
+/// One stream ownership context for deferred intersection-chart attachment.
+#[derive(Clone, Copy)]
 pub struct IntersectionStream<'inputs> {
     /// Parsed topology graph of the source stream.
     pub graph: &'inputs Graph,
@@ -4627,8 +4624,6 @@ pub struct IntersectionStream<'inputs> {
     pub coedge_start: usize,
     /// Start ordinal of the stream procedural curves.
     pub procedural_start: usize,
-    /// Stream handle the chart samples come from.
-    pub source_stream: cadmpeg_ir::annotations::StreamHandle,
     /// Witnesses already certified for this stream.
     pub validated_endpoint_witnesses: &'inputs EndpointWitnesses,
     /// Identity and annotation profiles the attachment mints through.
@@ -4650,7 +4645,6 @@ pub fn attach_completed_intersection_pcurves_for_stream_with_budget(
         scope,
         coedge_start,
         procedural_start,
-        source_stream,
         validated_endpoint_witnesses,
         profiles,
         raises,
@@ -4660,7 +4654,6 @@ pub fn attach_completed_intersection_pcurves_for_stream_with_budget(
         scope: scope.clone(),
         profiles,
         graph,
-        source_stream,
         coedge_start,
         procedural_start,
     };
@@ -5067,30 +5060,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         if !existing_pcurves.insert(pcurve_id.clone()) {
             continue;
         }
-        if let Some(fin) = source.graph.get(NodeKind::Fin, fin_xmt) {
-            annotations.note(
-                &pcurve_id,
-                &source.source_stream,
-                cadmpeg_core::decode::u64_from_index(fin.pos()),
-                Some(crate::xt::identity::XtAnnotationProfile::label(
-                    source.profiles.annotation,
-                    crate::xt::identity::XtAnnotationSite::IntersectionPcurve,
-                )),
-            );
-        }
-        annotations
-            .derived(&pcurve_id, "geometry")
-            .map_err(cadmpeg_core::CodecError::from)?;
-        if metadata.parameter_range().is_some() {
-            annotations
-                .derived(&pcurve_id, "metadata.form.parameter_range")
-                .map_err(cadmpeg_core::CodecError::from)?;
-        }
-        if metadata.fit_tolerance().is_some() {
-            annotations
-                .derived(&pcurve_id, "metadata.form.fit_tolerance")
-                .map_err(cadmpeg_core::CodecError::from)?;
-        }
+        annotations.exactness(&pcurve_id, cadmpeg_ir::Exactness::Derived);
 
         if let Some(departure) = departure {
             raises

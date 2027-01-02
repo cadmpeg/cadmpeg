@@ -401,7 +401,6 @@ pub(crate) fn decode_xt_stream(
     let (carrier_losses, completion_messages) = decoded.complete_embedded_boundaries(
         ctx,
         profiles,
-        &stream_name,
         "admit vwx B-rep entity",
         &cadmpeg_ir::identity_namespace!("vwx", "brep", "torus-sheet"),
         |loss| VwxLossCode::SolidBodyPartial.note(format!("{label}: {loss}")),

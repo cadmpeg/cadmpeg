@@ -637,7 +637,6 @@ fn with_projection_host<R>(host: &XtHost<'_>, run: impl FnOnce(&XtProjectionHost
     let projection_host = XtProjectionHost {
         profiles: host.profiles,
         projection,
-        container_stream: host.container_stream.clone(),
         chart_edge_tolerance: host.hooks.chart_edge_tolerance(),
         ring_partners: host.hooks.ring_partners(),
         unpaired_fin_link: host.hooks.unpaired_fin_link(),
@@ -2976,19 +2975,7 @@ impl StreamEmitter<'_, '_, '_> {
                     ),
                 )?;
                 bound_spun_profile(ir, &profile, Some(&bounded_id), range)?;
-                crate::xt::project::note_carrier(
-                    annotations,
-                    projection,
-                    source_stream,
-                    &bounded_id,
-                    spun.pos,
-                    Some(
-                        host.profiles
-                            .annotation
-                            .label(XtAnnotationSite::SpunSurface),
-                    ),
-                    XtProjectionSite::Curve,
-                )?;
+                annotations.exactness(&bounded_id, cadmpeg_ir::Exactness::Derived);
                 bounded_id
             } else {
                 if let Some(range) = spun.profile_range {
@@ -3408,7 +3395,6 @@ fn complete_stream_lanes(
     let projection_host = pass.projection_host;
     let view = pass.view;
     let graph = &view.graph;
-    let source_stream = &pass.source_stream;
     let StreamCarriers {
         pending_ext11_support_uv,
         validated_support_uv_lanes,
@@ -3627,7 +3613,6 @@ fn complete_stream_lanes(
                 scope: &host.profiles.identity.scope(XtScopeRole::Stream(ordinal))?,
                 coedge_start: intersection_starts.coedges,
                 procedural_start: intersection_starts.procedural_curves,
-                source_stream: source_stream.clone(),
                 validated_endpoint_witnesses: &validated_endpoint_witnesses,
                 profiles: host.profiles,
                 raises: completion_ledger,
@@ -3691,7 +3676,7 @@ fn complete_model_lanes(
     } = budgets;
     IntersectionIncidenceIndex::default().complete_from_model(ir);
     let mut batches = Vec::<(cadmpeg_ir::units::Tolerances, Vec<_>)>::new();
-    for (si, ordinal, source_stream) in completion_streams.iter() {
+    for (si, ordinal, _) in completion_streams.iter() {
         let inherited = batches
             .last()
             .map_or(ir.tolerances, |(tolerances, _)| *tolerances);
@@ -3702,7 +3687,6 @@ fn complete_model_lanes(
                 .identity
                 .scope(XtScopeRole::Stream(*ordinal))?,
             graph: parsed.stream(*si).graph.as_ref(),
-            source_stream: source_stream.clone(),
             coedge_start: 0,
             procedural_start: 0,
             profiles: host.profiles,
@@ -3934,7 +3918,6 @@ impl XtDecode {
         &mut self,
         ctx: &DecodeContext<'_>,
         profiles: XtProfiles<'_>,
-        stream: &cadmpeg_ir::StreamName,
         admit_reason: &'static str,
         torus_sheet_ns: &cadmpeg_ir::ids::IdentityNamespace,
         on_loss: impl Fn(CarrierLoss) -> cadmpeg_ir::report::loss::LossNote,
@@ -3948,7 +3931,6 @@ impl XtDecode {
             None,
             self,
             &policy,
-            stream,
             &mut admission,
         )?;
         let carrier_losses = self.finish_carriers(ctx, None, true, torus_sheet_ns, on_loss)?;
@@ -4264,11 +4246,6 @@ fn transfer_stream_extras(
     host: &XtHost<'_>,
 ) -> Result<Vec<XtLoss>, CodecError> {
     let (profiles, layout) = (host.profiles, host.profile);
-    let fallback_projection = ParasolidProjectionPolicy::new(profiles);
-    let projection: &dyn EmittedProjectionHost = match host.hooks.projection() {
-        Some(projection) => projection,
-        None => &fallback_projection,
-    };
     let mut wires = Vec::new();
     let mut local_curves = Vec::new();
     for (si, ordinal, source_stream) in streams {
@@ -4286,7 +4263,7 @@ fn transfer_stream_extras(
             )?);
         }
     }
-    let mut facts = attach_wire_topology(ir, annotations, (profiles, projection), &wires)?;
+    let mut facts = attach_wire_topology(ir, annotations, profiles, &wires)?;
     facts.extend(attach_coedge_curves(ir, profiles, local_curves)?);
     Ok(facts)
 }

@@ -19,8 +19,6 @@ use cadmpeg_parasolid::xt::carrier::pcurves::attach_tolerant_edge_intersections;
 use cadmpeg_parasolid::xt::identity::XtIdScope;
 use cadmpeg_test_support::ids::mint;
 
-use cadmpeg_ir::annotations::StreamHandle;
-
 #[test]
 fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
     crate::test_support::with_decode_context(|geometry_ctx| {
@@ -72,17 +70,13 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
         );
         let mut off_support_ir = ir.clone();
         let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
-        let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:test"));
 
         attach_tolerant_edge_intersections(
             geometry_ctx,
             &mut ir,
             &graph,
             &edges,
-            (
-                &XtIdScope::stream("nx", 0).expect("static NX scope"),
-                &stream,
-            ),
+            &XtIdScope::stream("nx", 0).expect("static NX scope"),
             &mut annotations,
             crate::decode::xt_host::NX_PROFILES,
         )
@@ -175,16 +169,12 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
             .expect("a finite position is a point"),
         );
         let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
-        let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:test"));
         attach_tolerant_edge_intersections(
             geometry_ctx,
             &mut off_support_ir,
             &graph,
             &edges,
-            (
-                &XtIdScope::stream("nx", 0).expect("static NX scope"),
-                &stream,
-            ),
+            &XtIdScope::stream("nx", 0).expect("static NX scope"),
             &mut annotations,
             crate::decode::xt_host::NX_PROFILES,
         )
@@ -211,17 +201,13 @@ fn tolerant_edge_does_not_replace_a_serialized_fin_curve() {
             &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
         );
         let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
-        let source_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:test"));
 
         attach_tolerant_edge_intersections(
             geometry_ctx,
             &mut ir,
             &graph,
             &edges,
-            (
-                &XtIdScope::stream("nx", 0).expect("static NX scope"),
-                &source_stream,
-            ),
+            &XtIdScope::stream("nx", 0).expect("static NX scope"),
             &mut annotations,
             crate::decode::xt_host::NX_PROFILES,
         )

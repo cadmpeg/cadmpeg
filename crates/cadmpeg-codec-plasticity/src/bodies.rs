@@ -461,7 +461,6 @@ fn decode_one_item(
     let (carrier_losses, completion_messages) = decoded.complete_embedded_boundaries(
         ctx,
         profiles,
-        &name,
         "admit Plasticity B-rep entity",
         &cadmpeg_ir::identity_namespace!("plasticity", "brep", "torus-sheet"),
         |loss| PlasticityLossCode::BodyPartial.note(format!("item {item_idx}: {loss}")),
