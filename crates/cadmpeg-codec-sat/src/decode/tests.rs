@@ -1328,3 +1328,43 @@ End-of-ACIS-data\n";
         .iter()
         .all(|loss| loss.code != SatLossCode::GeometryFramedWithoutCarriers.kind()));
 }
+
+#[test]
+fn damaged_binary_record_stream_preserves_header_and_gives_up_records() {
+    let mut bytes = Vec::from(cadmpeg_asm::acis_header::MAGIC.as_slice());
+    for value in [21_800_u32, 0, 2, 0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in ["ACIS", "218.0 synthetic", "Synthetic"] {
+        bytes.push(0x07);
+        bytes.push(u8::try_from(value.len()).expect("short string"));
+        bytes.extend_from_slice(value.as_bytes());
+    }
+    for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+        bytes.push(0x06);
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0xff; 32]);
+    let result = decode_bytes(&bytes);
+    assert!(!result.report().geometry_transferred());
+    assert!(result.ir().source.is_some());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()));
+}
+
+#[test]
+fn part_scoped_recursion_limit_on_text_stream_recovers_with_header() {
+    let source = b"700 0 1 0\n1 T 4 ACIS 1 D\n1 0.01 0.001\n\
+body $-1 -1 $-1 $1 $-1 $-1 #\n\
+End-of-ACIS-data\n";
+    let mut options = cadmpeg_ir::codec::DecodeOptions::default();
+    options.policy.limits.max_recursion_depth = 0;
+    let result = SatCodec
+        .decode(&mut Cursor::new(source.as_slice()), &options)
+        .expect("part-scoped recursion limit must recover");
+    assert!(!result.report().geometry_transferred());
+    assert!(result.ir().source.is_some());
+}

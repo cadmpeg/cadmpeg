@@ -1613,20 +1613,31 @@ fn plane_boundary(
     let source_is_certified_simple = entries
         .get(boundary_sequence)
         .is_some_and(|entry| entry.entity_type == 106 && entry.form == 63);
-    if !bounded_plane_curve_is_simple(
-        geometry,
-        PlaneBoundarySimplicity {
-            plane,
-            resolution,
-            pairs: rules.pairs,
-            transform: Transform::identity(),
-            ctx,
-        },
-        source_is_certified_simple,
-        source_edge
-            .param_range()
-            .map(cadmpeg_ir::scalar::FiniteVector::get),
-    )? {
+    let simple = match ctx.run_part(|| {
+        match bounded_plane_curve_is_simple(
+            geometry,
+            PlaneBoundarySimplicity {
+                plane,
+                resolution,
+                pairs: rules.pairs,
+                transform: Transform::identity(),
+                ctx,
+            },
+            source_is_certified_simple,
+            source_edge
+                .param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
+        ) {
+            Ok(simple) => Ok(Ok(simple)),
+            Err(PlaneBoundaryError::Resource(error)) => Err(error),
+            Err(other) => Ok(Err(other)),
+        }
+    })? {
+        Ok(Ok(simple)) => simple,
+        Ok(Err(other)) => return Err(other),
+        Err(_) => return Err(PlaneBoundaryError::NotSimple),
+    };
+    if !simple {
         return Err(PlaneBoundaryError::NotSimple);
     }
     if !curve_geometry_coplanar(

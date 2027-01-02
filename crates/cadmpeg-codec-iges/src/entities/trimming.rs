@@ -994,17 +994,19 @@ fn source_curve_control_polygon_within_bounds(
     let Some([u_map, v_map]) = pcurve_parameter_map(source_map, support) else {
         return Ok(false);
     };
-    let Some(controls) = source_curve_control_intervals(
-        index,
-        curve_id,
-        tables,
-        precision,
-        support.factor,
-        &mut BTreeSet::new(),
-        ctx,
-    )?
-    else {
-        return Ok(false);
+    let controls = match ctx.run_part(|| {
+        source_curve_control_intervals(
+            index,
+            curve_id,
+            tables,
+            precision,
+            support.factor,
+            &mut BTreeSet::new(),
+            ctx,
+        )
+    })? {
+        Ok(Some(controls)) => controls,
+        Ok(None) | Err(_) => return Ok(false),
     };
     if controls.is_empty() {
         return Ok(false);
@@ -2519,7 +2521,10 @@ pub(super) fn surface_parameter_bounds(
         visit(index, support, visiting, ctx)
     }
 
-    visit(index, surface_id, &mut BTreeSet::new(), ctx)
+    match ctx.run_part(|| visit(index, surface_id, &mut BTreeSet::new(), ctx))? {
+        Ok(bounds) => Ok(bounds),
+        Err(_) => Ok(None),
+    }
 }
 
 fn edge_range_matches_curve(
