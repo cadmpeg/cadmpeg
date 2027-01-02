@@ -51,6 +51,8 @@ pub(crate) struct SketchTextPath {
     pub(crate) slot: u16,
     /// The position of each character, in the order of the text.
     pub(crate) characters: Vec<Point2>,
+    /// The unit vector at right angles to the baseline of each character, in the same order.
+    pub(crate) normals: Vec<FiniteVector3>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

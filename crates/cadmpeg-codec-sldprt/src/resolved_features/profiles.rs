@@ -89,8 +89,8 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -2551,15 +2551,21 @@ fn text_path(
     if feature != Some(*sketch) {
         return None;
     }
-    let characters = text.characters.iter();
-    let characters = characters.map(|character| {
+    let placed = text.characters.iter().map(|character| {
         let [x, y, _] = character.position;
-        project([x, y])
+        let [right, up, _] = character.normal;
+        let (at, tip) = (project([x, y])?, project([x + right, y + up])?);
+        let (u, v) = (tip.u - at.u, tip.v - at.v);
+        let length = u.hypot(v);
+        let normal = Vector3::new(u / length, v / length, 0.0);
+        Some((at, FiniteVector3::new(normal)?))
     });
+    let (characters, normals) = placed.collect::<Option<Vec<_>>>()?.into_iter().unzip();
     Some(crate::design_read::sketches::SketchTextPath {
         kind: super::relation_table::class_kind(handle)?,
         slot: *slot,
-        characters: characters.collect::<Option<_>>()?,
+        characters,
+        normals,
     })
 }
 

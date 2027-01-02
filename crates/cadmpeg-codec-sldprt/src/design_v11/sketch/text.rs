@@ -10,13 +10,12 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, Length};
 
 use super::relations::native_name;
 use super::Sketches;
-use crate::design_read::sketches::{SketchText as Stored, SketchTextSize};
+use crate::design_read::sketches::{SketchText as Stored, SketchTextPath, SketchTextSize};
 
 const NO_FORMAT: &str = "the text has no character format of its own and takes the \
                                     document's";
@@ -102,13 +101,17 @@ pub(super) fn restate(stored: &Stored, path: Option<TextLayout<Planar>>, out: &m
         native_options,
         ..SketchEntity::new(id, stored.sketch.clone(), definition)
     };
-    let anchor = stored.anchor.and_then(FinitePoint2::new);
-    let anchor_id = SketchEntity::text_anchor_id(id);
-    let place = match path {
-        Some(path) => Some((Some(path), None)),
-        None => anchor.zip(anchor_id).map(|anchor| (None, Some(anchor))),
+    if let Some(path) = &stored.path {
+        characters(path, &mut native_options);
+    }
+    // A text on a path stores no position of its own: it starts at its first character.
+    let anchor = match (&path, &stored.path) {
+        (Some(_), Some(path)) => path.characters.first().copied(),
+        _ => stored.anchor,
     };
-    let (Some(content), Some((layout, anchor))) = (content.clone(), place) else {
+    let anchor = anchor.and_then(FinitePoint2::new);
+    let anchor = anchor.zip(SketchEntity::text_anchor_id(id));
+    let (Some(content), Some((anchor, anchor_id))) = (content.clone(), anchor) else {
         native_options.insert(
             cadmpeg_ir::codec_name!("sldprt:text_content"),
             NativeOption::text(stored.content.as_str()),
@@ -140,7 +143,7 @@ pub(super) fn restate(stored: &Stored, path: Option<TextLayout<Planar>>, out: &m
         return;
     };
     let text = SketchText::<Planar> {
-        layout,
+        layout: path,
         ..SketchText::new(TextContent {
             font,
             height: height.map(Dimension::Literal),
@@ -155,9 +158,28 @@ pub(super) fn restate(stored: &Stored, path: Option<TextLayout<Planar>>, out: &m
         },
         native_options,
     ));
-    out.entities.extend(anchor.map(|(anchor, anchor_id)| {
-        SketchEntity::text_anchor(anchor_id, id.clone(), stored.sketch.clone(), anchor)
-    }));
+    out.entities.push(SketchEntity::text_anchor(
+        anchor_id,
+        id.clone(),
+        stored.sketch.clone(),
+        anchor,
+    ));
+}
+
+/// Keep the position of each character of a text on `path` and the vector at right angles to its
+/// baseline, which a layout along a curve does not state.
+fn characters(path: &SketchTextPath, options: &mut NativeOptions) {
+    let places = path.characters.iter();
+    let places = places.filter_map(|at| FinitePoint3::new(Point3::new(at.u, at.v, 0.0)));
+    options.insert(
+        cadmpeg_ir::codec_name!("sldprt:text_character_positions"),
+        NativeOption::List(places.map(NativeOption::Point).collect()),
+    );
+    let normals = path.normals.iter().copied().map(NativeOption::Vector);
+    options.insert(
+        cadmpeg_ir::codec_name!("sldprt:text_character_normals"),
+        NativeOption::List(normals.collect()),
+    );
 }
 
 fn outline(stored: &Stored, out: &mut Sketches) {
@@ -194,7 +216,9 @@ mod tests {
     use cadmpeg_test_support::ids::mint;
 
     use super::*;
-    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use crate::design_read::relations::ArrayKind;
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::FiniteVector3;
 
     fn stored(size: SketchTextSize, anchor: Option<Point2>) -> Stored {
         Stored {
@@ -249,8 +273,16 @@ mod tests {
     }
 
     #[test]
-    fn a_text_on_a_path_has_a_layout_and_no_anchor() {
-        let stored = stored(cap_height(5.0), None);
+    fn a_text_on_a_path_starts_at_its_first_character_and_keeps_the_place_of_each() {
+        let characters = vec![Point2::new(1.0, 0.0), Point2::new(2.0, 0.0)];
+        let up = FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap();
+        let mut stored = stored(cap_height(5.0), None);
+        stored.path = Some(SketchTextPath {
+            kind: ArrayKind::Line,
+            slot: 0,
+            characters: characters.clone(),
+            normals: vec![up; 2],
+        });
         let path = TextLayout::Path {
             curve: mint::<SketchEntityId>("synthetic:test:sketch-entity#path"),
             reversed: Some(false),
@@ -258,13 +290,35 @@ mod tests {
         let mut out = Sketches::default();
         restate(&stored, Some(path.clone()), &mut out);
         assert_eq!(out.unplaced_texts, []);
-        let [entity] = &out.entities[..] else {
-            panic!("one entity: {:?}", out.entities)
+        let [entity, anchor] = &out.entities[..] else {
+            panic!("a text and its anchor: {:?}", out.entities)
         };
         let EntityDefinition::Defined { form, .. } = &entity.definition else {
             panic!("a text")
         };
         assert!(matches!(&**form, EntityForm::Text(text) if text.layout == Some(path)));
+        let point = |at: &Point2| FinitePoint3::new(Point3::new(at.u, at.v, 0.0)).unwrap();
+        let options = &entity.native_options;
+        assert_eq!(
+            options.get("sldprt:text_character_positions"),
+            Some(&NativeOption::List(
+                characters
+                    .iter()
+                    .map(|at| NativeOption::Point(point(at)))
+                    .collect()
+            ))
+        );
+        assert_eq!(
+            options.get("sldprt:text_character_normals"),
+            Some(&NativeOption::List(vec![NativeOption::Vector(up); 2]))
+        );
+        assert_eq!(anchor.roles[0].role, DefiningRole::Anchor);
+        assert_eq!(
+            anchor.definition,
+            EntityDefinition::Free(PlanarCurve::Point(
+                FinitePoint2::new(characters[0]).unwrap()
+            ))
+        );
     }
 
     fn cap_height(millimetres: f64) -> SketchTextSize {
