@@ -2186,25 +2186,18 @@ fn scan_intersections(
                 }
                 Some((result, fork_budget.consumed()))
             });
-            let mut committed = 0usize;
-            for fork in forks {
-                let work_used = fork.value.1;
-                let Some(value) = serialized_support_uv_geometry_budget.commit_charged(
-                    work_used,
-                    work_used,
-                    || ctx.commit_fork(&fork).then_some(fork.value.0),
-                ) else {
-                    break;
-                };
-                if let Some((xmt, support_uv, memo)) = value {
-                    if let (Some(solves), Some((key, result, trace))) = (solves, memo) {
-                        solves.store_intersection_support_uv(ctx, key, result, trace);
+            serialized_support_uv_geometry_budget.commit_prefix(
+                forks,
+                |&(_, work_used)| Some((work_used, work_used)),
+                |(value, _), _| {
+                    if let Some((xmt, support_uv, memo)) = value {
+                        if let (Some(solves), Some((key, result, trace))) = (solves, memo) {
+                            solves.store_intersection_support_uv(ctx, key, result, trace);
+                        }
+                        values.insert(xmt, support_uv);
                     }
-                    values.insert(xmt, support_uv);
-                }
-                committed += 1;
-            }
-            committed
+                },
+            )
         } else {
             0
         };

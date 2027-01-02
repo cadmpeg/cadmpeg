@@ -269,6 +269,28 @@ impl<'a> GeometryWorkBudget<'a> {
         Some(value)
     }
 
+    /// Commits, in order, the longest prefix of `forks` for which `admit`
+    /// gives a cost, `(required, work)` of [`Self::commit_charged`], and which
+    /// this budget can pay. Hands each value with its trace to `take`, and
+    /// returns the length of the prefix. The caller runs the other items.
+    pub(crate) fn commit_prefix<T>(
+        &self,
+        forks: Vec<cadmpeg_core::decode::Forked<T>>,
+        mut admit: impl FnMut(&T) -> Option<(usize, usize)>,
+        mut take: impl FnMut(T, cadmpeg_core::decode::DecodeTrace),
+    ) -> usize {
+        forks
+            .into_iter()
+            .map_while(|fork| {
+                let (required, work) = admit(&fork.value)?;
+                let (value, trace) =
+                    self.commit_charged(required, work, || self.ctx.commit_fork_with_trace(fork))?;
+                take(value, trace);
+                Some(())
+            })
+            .count()
+    }
+
     /// [`Self::commit_charged`] for a fork with a blend-frame cache, which
     /// this budget absorbs.
     fn admit_fork<T>(

@@ -287,43 +287,33 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
                 },
             )
         });
-        let mut committed = 0usize;
-        let mut inserted_keys: std::collections::HashSet<
+        let mut keys_in_batch: std::collections::HashSet<
             CompactInputKey,
             cadmpeg_ir::identity_hash::FastBuildHasher,
         > = std::collections::HashSet::default();
-        for fork in forks {
-            let work_used = fork.value.work_used;
-            let required_remaining = fork.value.required_remaining;
-            let duplicate_in_batch = !fork.value.from_cache
-                && fork
-                    .value
-                    .cache_key
-                    .as_ref()
-                    .is_some_and(|key| inserted_keys.contains(key));
-            if duplicate_in_batch {
-                break;
-            }
-            let Some((solved, trace)) =
-                budget.commit_charged(required_remaining, work_used, || {
-                    ctx.commit_fork_with_trace(fork)
-                })
-            else {
-                break;
-            };
-            if !solved.from_cache {
-                if let (Some(solves), Some(key)) = (solves, solved.cache_key) {
-                    solves.store_point_chart(ctx, key, solved.parameters.clone(), trace);
-                    inserted_keys.insert(key);
+        budget.commit_prefix(
+            forks,
+            |solved| {
+                // A second search for one key is left to the serial pass,
+                // which finds the first in the cache.
+                let repeated = !solved.from_cache
+                    && solved
+                        .cache_key
+                        .is_some_and(|key| !keys_in_batch.insert(key));
+                (!repeated).then_some((solved.required_remaining, solved.work_used))
+            },
+            |solved, trace| {
+                if !solved.from_cache {
+                    if let (Some(solves), Some(key)) = (solves, solved.cache_key) {
+                        solves.store_point_chart(ctx, key, solved.parameters.clone(), trace);
+                    }
                 }
-            }
-            results.push(SolvedChartBatchItem {
-                parameters: solved.parameters,
-                exhausted: false,
-            });
-            committed += 1;
-        }
-        committed
+                results.push(SolvedChartBatchItem {
+                    parameters: solved.parameters,
+                    exhausted: false,
+                });
+            },
+        )
     } else {
         0
     };
