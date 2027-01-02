@@ -211,7 +211,7 @@ enum IndexedRead {
 
 enum IndexedMemberOutcome {
     Decoded(Vec<u8>, StreamBody),
-    SkippedPart(LossNote),
+    SkippedPart(Box<LossNote>),
 }
 
 enum IndexedMemberError {
@@ -337,11 +337,11 @@ fn read_indexed_streams<'a>(
                     };
                 }
                 Err(error) => {
-                    return Ok(IndexedMemberOutcome::SkippedPart(
+                    return Ok(IndexedMemberOutcome::SkippedPart(Box::new(
                         NxLossCode::SourceScanBounded.note(format!(
                             "Skipped indexed NX zlib member at file offset {file_offset}: {error}"
                         )),
-                    ));
+                    )));
                 }
             };
             let body = classify(&inflated);
@@ -380,7 +380,7 @@ fn read_indexed_streams<'a>(
             }
             IndexedMemberOutcome::SkippedPart(loss) => {
                 skipped.push((file_offset, consumed));
-                losses.push(loss);
+                losses.push(*loss);
             }
         }
     }
