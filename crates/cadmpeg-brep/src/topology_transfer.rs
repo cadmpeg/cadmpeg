@@ -183,77 +183,12 @@ fn transfer_shape(
         }
     };
     let starts = RepeatableStarts::of(ir);
-    let pcurves_start = ir.geometry.pcurves.len();
-    if let Err(error) = ctx.run_part(|| builder.emit_pcurves(ir))? {
-        ir.geometry.pcurves.truncate(pcurves_start);
-        builder.losses.push(
-            cadmpeg_ir::unknown::part::Cause::Unreadable
-                .of(&error)
-                .note(format!(
-                    "shape payload {} pcurves skipped: {error}",
-                    payload.id
-                )),
-        );
-    }
-    let body_roots = ctx.run_part(|| builder.body_roots())?;
-    let body_roots = match body_roots {
-        Ok(roots) => roots,
-        Err(error) => {
-            builder.losses.push(
-                cadmpeg_ir::unknown::part::Cause::Unreadable
-                    .of(&error)
-                    .note(format!(
-                        "shape payload {} roots skipped: {error}",
-                        payload.id
-                    )),
-            );
-            Vec::new()
-        }
-    };
-    for root in body_roots {
-        let bodies_start = ir.geometry.bodies.len();
-        let edges_start = ir.geometry.edges.len();
-        let vertices_start = ir.geometry.vertices.len();
-        let points_start = ir.geometry.points.len();
-        let tess_start = ir.model.tessellations.len();
-        let topo_start = RepeatableStarts::of(ir);
-        let occ_start = builder.occurrences.len();
-        if let Err(error) = ctx.run_part(|| builder.append_body(ctx, ir, root))? {
-            ir.geometry.bodies.truncate(bodies_start);
-            ir.geometry.regions.truncate(topo_start.regions);
-            ir.geometry.shells.truncate(topo_start.shells);
-            ir.geometry.faces.truncate(topo_start.faces);
-            ir.geometry.loops.truncate(topo_start.loops);
-            ir.geometry.coedges.truncate(topo_start.coedges);
-            ir.geometry.edges.truncate(edges_start);
-            ir.geometry.vertices.truncate(vertices_start);
-            ir.geometry.points.truncate(points_start);
-            ir.geometry.pcurves.truncate(topo_start.pcurves);
-            ir.model.tessellations.truncate(tess_start);
-            builder.occurrences.truncate(occ_start);
-            builder.losses.push(
-                cadmpeg_ir::unknown::part::Cause::Unreadable
-                    .of(&error)
-                    .note(format!(
-                        "shape payload {} root shape {} skipped: {error}",
-                        payload.id, root.shape
-                    )),
-            );
-        }
+    builder.emit_pcurves(ir)?;
+    for root in builder.body_roots()? {
+        builder.append_body(ctx, ir, root)?;
     }
     if include_unowned_triangulations {
-        let tess_start = ir.model.tessellations.len();
-        if let Err(error) = ctx.run_part(|| builder.emit_unowned_triangulations(ir))? {
-            ir.model.tessellations.truncate(tess_start);
-            builder.losses.push(
-                cadmpeg_ir::unknown::part::Cause::Unreadable
-                    .of(&error)
-                    .note(format!(
-                        "shape payload {} unowned triangulations skipped: {error}",
-                        payload.id
-                    )),
-            );
-        }
+        builder.emit_unowned_triangulations(ir)?;
     }
     occurrences.extend(builder.occurrences);
     losses.extend(builder.losses);
