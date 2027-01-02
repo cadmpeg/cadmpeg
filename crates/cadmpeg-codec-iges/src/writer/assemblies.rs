@@ -9,8 +9,11 @@ use super::{
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::appearance::AppearanceBinding;
+use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::brep::Topology;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::display::target_record;
+use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::queries::body_reach::{BodyIndex, ReachedIds, UsedRecord};
@@ -19,7 +22,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 struct Graph<'a> {
     definitions: BTreeMap<&'a ProductDefinitionId, &'a ProductDefinition>,
@@ -196,7 +199,18 @@ pub(super) fn synthesize(
         version,
         graph,
         records: BodyRecords::new(ctx, ir)?,
-        part_document: ir.clone(),
+        bindings: ByRecord::new(&ir.model.appearance_bindings, |binding| {
+            target_record(&binding.target.entity)
+        }),
+        attributes: ByRecord::new(&ir.model.attributes, |attribute| {
+            attributed_record(&attribute.target.entity)
+        }),
+        part_document: {
+            let mut document = ir.clone();
+            document.model.appearance_bindings = Vec::new();
+            document.model.attributes = Vec::new();
+            document
+        },
         part: WrittenPart {
             entities: Vec::new(),
             presentations: BTreeMap::new(),
@@ -299,7 +313,10 @@ struct AssemblyWriter<'a, 'c> {
     version: crate::IgesVersion,
     graph: Graph<'a>,
     records: BodyRecords<'a>,
-    /// The document with the geometry of the bodies in hand.
+    bindings: ByRecord<'a, AppearanceBinding>,
+    attributes: ByRecord<'a, SourceAttribute>,
+    /// The document with the geometry of the bodies in hand, and the
+    /// appearance bindings and attributes of its records.
     part_document: CadIr,
     part: WrittenPart,
     definitions: BTreeMap<&'a ProductDefinitionId, usize>,
@@ -311,6 +328,8 @@ impl<'a> AssemblyWriter<'a, '_> {
     /// Writes `geometry` and returns the entities that no other of its
     /// entities names. The others state parts of these.
     fn geometry(&mut self, geometry: Topology) -> Result<Vec<usize>, CodecError> {
+        self.part_document.model.appearance_bindings = self.bindings.of(&geometry);
+        self.part_document.model.attributes = self.attributes.of(&geometry);
         self.part_document.geometry = geometry;
         let parts =
             degrade::parts_dropping(self.ctx, self.token, &self.part_document, self.version)?;
@@ -528,6 +547,65 @@ impl<'a> AssemblyWriter<'a, '_> {
     }
 }
 
+/// The entries of one arena by the record that each names. A part of a model
+/// is written with those of its records, so that the cost of a part does not
+/// grow with the entries for the rest.
+struct ByRecord<'a, T> {
+    all: &'a [T],
+    positions: HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a, T: Clone> ByRecord<'a, T> {
+    fn new(all: &'a [T], record: impl Fn(&'a T) -> Option<&'a Identity>) -> Self {
+        let mut positions = HashMap::<_, Vec<_>>::new();
+        for (position, entry) in all.iter().enumerate() {
+            if let Some(record) = record(entry) {
+                positions.entry(record.as_str()).or_default().push(position);
+            }
+        }
+        Self { all, positions }
+    }
+
+    /// The entries that name a record of `geometry`, in their order.
+    fn of(&self, geometry: &Topology) -> Vec<T> {
+        let mut held = (geometry.identities())
+            .filter_map(|id| self.positions.get(id))
+            .flatten()
+            .copied()
+            .collect::<Vec<_>>();
+        held.sort_unstable();
+        held.into_iter().map(|at| self.all[at].clone()).collect()
+    }
+}
+
+/// The identity of the topology or carrier record that `target` names.
+fn attributed_record(target: &AttributeTarget) -> Option<&Identity> {
+    Some(match target {
+        AttributeTarget::Body(id) => id.as_ref(),
+        AttributeTarget::Region(id) => id.as_ref(),
+        AttributeTarget::Shell(id) => id.as_ref(),
+        AttributeTarget::Face(id) => id.as_ref(),
+        AttributeTarget::Loop(id) => id.as_ref(),
+        AttributeTarget::Coedge(id) => id.as_ref(),
+        AttributeTarget::Edge(id) => id.as_ref(),
+        AttributeTarget::Vertex(id) => id.as_ref(),
+        AttributeTarget::Surface(id) => id.as_ref(),
+        AttributeTarget::Curve(id) => id.as_ref(),
+        AttributeTarget::Point(id) => id.as_ref(),
+        AttributeTarget::Record { id, .. } => id,
+        AttributeTarget::Document
+        | AttributeTarget::Feature(_)
+        | AttributeTarget::Sketch(_)
+        | AttributeTarget::Parameter(_)
+        | AttributeTarget::ProductDefinition(_)
+        | AttributeTarget::Occurrence(_)
+        | AttributeTarget::Tessellation(_)
+        | AttributeTarget::Pmi(_)
+        | AttributeTarget::Drawing(_)
+        | AttributeTarget::Configuration(_) => return None,
+    })
+}
+
 /// The geometry records that each body uses.
 struct BodyRecords<'a> {
     index: BodyIndex<'a>,
@@ -707,6 +785,7 @@ fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
 mod tests {
     use super::*;
     use crate::test_support::with_service_context;
+    use cadmpeg_ir::appearance::AppearanceTarget;
 
     fn id(key: &str) -> ProductDefinitionId {
         format!("test:model:product-definition#{key}")
@@ -716,6 +795,30 @@ mod tests {
 
     fn occurrence_id(key: &str) -> OccurrenceId {
         format!("test:model:occurrence#{key}").try_into().unwrap()
+    }
+
+    #[test]
+    fn a_part_takes_the_entries_of_its_records() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let faces = [0, 1].map(|at| ir.geometry.faces[at].id.clone());
+        for (ordinal, face) in [&faces[1], &faces[0], &faces[1]].into_iter().enumerate() {
+            ir.model.appearance_bindings.push(AppearanceBinding::new(
+                format!("test:model:appearance-binding#{ordinal}")
+                    .try_into()
+                    .unwrap(),
+                AppearanceTarget::Face(face.clone()),
+                "test:model:appearance#red".try_into().unwrap(),
+            ));
+        }
+        let bindings = ByRecord::new(&ir.model.appearance_bindings, |binding| {
+            target_record(&binding.target.entity)
+        });
+        let mut part = ir.geometry.clone();
+        part.faces.retain(|face| face.id == faces[1]);
+        assert_eq!(
+            bindings.of(&part),
+            [0, 2].map(|at| ir.model.appearance_bindings[at].clone())
+        );
     }
 
     #[test]
