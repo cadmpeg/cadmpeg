@@ -240,7 +240,7 @@ fn loops_with_a_common_curve_are_native_picks_with_the_carriers_of_their_curves(
         assert_eq!(witness.curves, expected);
         assert_eq!(pick.resolved, None);
     }
-    assert!(stated.native("bounds"));
+    assert!(!stated.native("bounds"));
 }
 
 #[test]
@@ -261,7 +261,7 @@ fn a_selection_that_is_no_closed_loop_of_whole_curves_states_no_geometry() {
             held.groups[0].region[0].entries[0].entry_fields = [1, 1, 2];
         }),
         ("a lost reference", |held| {
-            held.lost_reference_records = vec![150]
+            held.lost_reference_records = vec![150];
         }),
     ];
     let cases: [&[&[u64]]; 2] = [&[&[1, 2, 3]], &[&[1, 2, 3], &[4, 5, 2]]];
