@@ -334,11 +334,10 @@ fn a_vertex_recipe_limits_an_extrude_in_its_own_occurrence() {
     assert!(point_limit(0, &[], selected, ConstructionRecipeKind::BoundedFace).is_empty());
 }
 
-#[test]
-fn a_sketch_point_limits_an_extrude() {
-    const ID: &str = "sketch-point#7";
-    let stream = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/BulkStream.dat"));
-    let mut point = crate::design::test_support::sketch_point_draft(format!("{stream}:{ID}"), 7);
+/// What limits an Extrude whose target selects the sketch point `id` and ends
+/// at the record `successor`.
+fn sketch_point_limit(id: &str, successor: u32) -> Vec<DatumInputPick> {
+    let mut point = crate::design::test_support::sketch_point_draft(id.to_owned(), 7);
     point.owner_reference = Some(304);
     let point = SketchPoint::try_from(point).unwrap();
     let bytes = crate::design::test_support::nested_selection_envelope(
@@ -348,17 +347,27 @@ fn a_sketch_point_limits_an_extrude() {
         [*b"260", *b"278", *b"364", *b"368"],
         &super::super::tests::compact_identity(304, 7),
         *b"348",
-        SELECTION + 4,
+        successor,
     );
     let selected = (bytes.as_slice(), 0, 1);
-    let picks = point_limit(0, &[point], selected, ConstructionRecipeKind::Vertex);
-    let [pick] = picks.as_slice() else {
-        panic!("one point, found {picks:?}")
-    };
-    assert_eq!(pick.record_index, SELECTION);
-    assert_eq!(
-        pick.name,
-        DatumInputName::SketchPoint(format!("{stream}:{ID}"))
+    point_limit(0, &[point], selected, ConstructionRecipeKind::Vertex)
+}
+
+#[test]
+fn a_sketch_point_limits_an_extrude_also_before_left_out_records() {
+    let stream = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/BulkStream.dat"));
+    let id = format!("{stream}:sketch-point#7");
+    for successor in [SELECTION + 4, SELECTION + 29] {
+        let picks = sketch_point_limit(&id, successor);
+        let [pick] = picks.as_slice() else {
+            panic!("one point, found {picks:?}")
+        };
+        assert_eq!(pick.record_index, SELECTION);
+        assert_eq!(pick.name, DatumInputName::SketchPoint(id.clone()));
+    }
+    assert!(
+        sketch_point_limit(&id, SELECTION + 3).is_empty(),
+        "the identity record has a second header"
     );
 }
 
