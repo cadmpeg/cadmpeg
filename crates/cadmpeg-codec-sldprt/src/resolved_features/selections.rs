@@ -2794,6 +2794,45 @@ fn identified_section_source(payload: &[u8], prefix: usize) -> Option<u32> {
         .map(|(source, _)| source)
 }
 
+/// The complete source records that a sweep cross-section child stores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SectionRecords {
+    /// The record at an earlier placement alone, or with a record after the
+    /// version word that names the same source.
+    Placed,
+    /// The record after the version word alone.
+    Versioned,
+    /// Both, where they name different sources.
+    Contradicting,
+}
+
+/// The source ID that the record at an earlier placement or else the record
+/// after the version word gives, and which of them are complete. The earlier
+/// placement wins where the two name different sources.
+fn placed_section_source(
+    placed: Option<u32>,
+    versioned: Option<u32>,
+) -> Option<(u32, SectionRecords)> {
+    match (placed, versioned) {
+        (Some(placed), Some(versioned)) if placed != versioned => {
+            Some((placed, SectionRecords::Contradicting))
+        }
+        (Some(placed), _) => Some((placed, SectionRecords::Placed)),
+        (None, versioned) => Some((versioned?, SectionRecords::Versioned)),
+    }
+}
+
+fn section_profile_record_at(payload: &[u8], prefix: usize) -> Option<(u32, SectionRecords)> {
+    if !component_child_prefix_at(payload, prefix) {
+        return None;
+    }
+    let versioned = prefix
+        .checked_add(placement::VERSIONED_SOURCE)
+        .and_then(|at| component_source_record_at(payload, at))
+        .map(|(source, _)| source);
+    placed_section_source(component_profile_source_at(payload, prefix), versioned)
+}
+
 /// Whether the ten-byte child prefix at `prefix` carries a complete sweep
 /// section source record whose reference word holds a feature identifier, with
 /// no class declaration before it (open item DI-127).
@@ -2864,11 +2903,21 @@ pub(super) fn component_profile_path_record_at(
 }
 
 pub(super) fn section_profile_source_at(payload: &[u8], prefix: usize) -> Option<u32> {
-    component_profile_path_record_at(payload, prefix).map(|(source, _, _)| source)
+    section_profile_record_at(payload, prefix).map(|(source, _)| source)
 }
 
+/// Whether the sweep cross-section child prefix at `prefix` names its source
+/// only through the record after the u32 word at prefix +81.
 pub(super) fn header_word_source_at(payload: &[u8], prefix: usize) -> bool {
-    component_profile_path_record_at(payload, prefix).is_some_and(|(_, _, header)| header)
+    section_profile_record_at(payload, prefix)
+        .is_some_and(|(_, records)| records == SectionRecords::Versioned)
+}
+
+/// Whether the sweep cross-section child prefix at `prefix` holds two complete
+/// source records that name different sources.
+pub(super) fn contradicting_sources_at(payload: &[u8], prefix: usize) -> bool {
+    section_profile_record_at(payload, prefix)
+        .is_some_and(|(_, records)| records == SectionRecords::Contradicting)
 }
 
 pub(super) fn component_reference_curve_path_at(

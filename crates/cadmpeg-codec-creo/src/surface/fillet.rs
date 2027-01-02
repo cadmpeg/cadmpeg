@@ -2,6 +2,7 @@
 //! Type-41 (`0x29`, `fillet_srf`) named and positional surface decoding.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::psb;
 use crate::scalar;
@@ -152,7 +153,10 @@ pub(crate) fn read_scalars_with(
             body.len().checked_sub(offset)?.checked_mul(64)?,
         )?;
     }
-    let mut values = Vec::with_capacity(count.min(FILLET_SPLINE_SCALAR_CAPACITY));
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(count.min(FILLET_SPLINE_SCALAR_CAPACITY))
+        .ok()?;
     let mut cursor = offset;
     let mut previous = None;
     while values.len() < count {
@@ -164,7 +168,8 @@ pub(crate) fn read_scalars_with(
         if new_len > count {
             return None;
         }
-        values.resize(new_len, value);
+        values.try_reserve(repeat).ok()?;
+        values.extend((0..repeat).map(|_| value));
         previous = Some(value);
         cursor = next;
     }
@@ -174,9 +179,12 @@ pub(crate) fn read_scalars_with(
 fn read_points(body: &[u8], offset: usize, count: usize) -> Option<(Vec<[f64; 3]>, usize)> {
     let scalar_count = count.checked_mul(3)?;
     let (scalars, end) = read_scalars(body, offset, scalar_count)?;
-    let mut points = Vec::with_capacity(count);
+    let mut points = Vec::new();
+    points.try_reserve_exact(count).ok()?;
     for chunk in scalars.chunks_exact(3) {
-        points.push([chunk[0], chunk[1], chunk[2]]);
+        if let [x, y, z] = *chunk {
+            points.push([x, y, z]);
+        }
     }
     Some((points, end))
 }
@@ -466,4 +474,15 @@ pub(crate) fn decode_named_fillet_prototype_body(body: &[u8]) -> Option<FilletSu
     let (pv1, _after_p1) = read_scalars(body, after_p1_name, 1)?;
 
     validate_and_build_carrier(&envelope, pnt, ctr, tan, [pv0[0], pv1[0]])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{read_scalars_with, ScalarLane};
+
+    #[test]
+    fn read_scalars_with_rejects_bogus_count_on_truncated_surface_row() {
+        assert!(read_scalars_with(&[], 0, 4096, ScalarLane::SurfaceRow).is_none());
+        assert!(read_scalars_with(&[0x01], 0, 1024, ScalarLane::SurfaceRow).is_none());
+    }
 }

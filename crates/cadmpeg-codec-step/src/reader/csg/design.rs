@@ -13,7 +13,7 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NativeName};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::shared::{Limit, RadialDimension, Span, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::{
@@ -372,10 +372,10 @@ fn single<O: MemberOrder>(at: Anchor, pick: Picked) -> Selection<O> {
 }
 
 fn step_name(id: u64) -> NativeName {
-    NativeName {
-        codec: cadmpeg_ir::codec_id!("step"),
-        value: NativeNameValue::Text(cadmpeg_core::nonblank_literal!("#{id}")),
-    }
+    NativeName::text(
+        cadmpeg_ir::codec_id!("step"),
+        cadmpeg_core::nonblank_literal!("#{id}"),
+    )
 }
 
 fn profile_pick<O: MemberOrder>(area: u64) -> Selection<O> {

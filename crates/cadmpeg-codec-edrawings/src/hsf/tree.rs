@@ -321,7 +321,7 @@ pub(super) fn decode_colour_map(format: u8, count: u32, colours: &[u8]) -> Optio
         return None;
     }
     let mut view = View::over_retained(colours);
-    let mut table = Vec::with_capacity(n);
+    let mut table = Vec::new();
     for _ in 0..n {
         table.push([view.u8()?, view.u8()?, view.u8()?]);
     }

@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Field access by schema name over one framed node.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use super::{has_base_layout, has_mesh_body_layout, PrimaryEnd, PrimaryRecord, PrimaryRecords};
 use crate::records::{BaseVersion, DataType, SchemaField, SchemaPlan};
@@ -53,8 +60,9 @@ impl<'a> PrimaryRecords<'a> {
         let slot_count = usize::from(header.maximum).checked_add(1)?;
         let mut schema_slots: Vec<Option<std::rc::Rc<SchemaPlan>>> = Vec::new();
         schema_slots.try_reserve_exact(slot_count).ok()?;
-        schema_slots.resize_with(slot_count, || None);
-        let mut records = Vec::with_capacity(expected.len());
+        schema_slots.extend(std::iter::repeat_with(|| None).take(slot_count));
+        let mut records = Vec::new();
+        records.try_reserve_exact(expected.len()).ok()?;
         for image in expected {
             let start = view.position();
             let slot = usize::from(image.kind);
@@ -65,7 +73,8 @@ impl<'a> PrimaryRecords<'a> {
                 let identity_at =
                     payload.checked_add(fields.count.map_or(0, |_| std::mem::size_of::<u32>()))?;
                 let mut at = identity_at.checked_add(fields.identity_width)?;
-                let mut ranges = Vec::with_capacity(fields.widths.len());
+                let mut ranges = Vec::new();
+                ranges.try_reserve_exact(fields.widths.len()).ok()?;
                 for width in &fields.widths {
                     let end = at.checked_add(*width)?;
                     ranges.push(at..end);
@@ -96,8 +105,10 @@ impl<'a> PrimaryRecords<'a> {
                 {
                     return None;
                 }
-                if first && slot < schema_slots.len() {
-                    schema_slots[slot] = Some(std::rc::Rc::clone(&record.definition));
+                if first {
+                    if let Some(cell) = schema_slots.get_mut(slot) {
+                        *cell = Some(std::rc::Rc::clone(&record.definition));
+                    }
                 }
                 if image.layout.get().is_none() {
                     let field_start = record

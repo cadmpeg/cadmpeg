@@ -316,6 +316,53 @@ fn a_distance_is_read_along_its_axis_and_doubled_across_a_centerline() {
 }
 
 #[test]
+fn a_distance_is_measured_at_the_stated_side_of_each_circle() {
+    use CircleSide::{Center, Far, Near};
+
+    let circle = |u, radius| Shape::circle([u, 0.0], radius, None);
+    let agrees = |[a, b]: [Shape; 2], along: DistanceAxis<Planar>, sides, value| {
+        let sides = (false, Some(sides));
+        a.at_distance(b, Some(&along), sides, value, &tolerances())
+            .is_some_and(Residual::holds)
+    };
+    let apart = [circle(0.0, 2.0), circle(10.0, 3.0)];
+    let inside = [circle(0.0, 9.0), circle(1.0, 3.0)];
+    let concentric = [circle(0.0, 9.0), circle(0.0, 3.0)];
+    for (shapes, sides, value) in [
+        (apart, [Center, Center], 10.0),
+        (apart, [Near, Near], 5.0),
+        (apart, [Far, Far], 15.0),
+        (apart, [Near, Far], 11.0),
+        (apart, [Far, Near], 9.0),
+        (apart, [Center, Far], 13.0),
+        (inside, [Near, Far], 5.0),
+        (inside, [Near, Near], 11.0),
+        (concentric, [Near, Near], 6.0),
+        (concentric, [Far, Far], 6.0),
+        (concentric, [Center, Near], 3.0),
+    ] {
+        for along in [DistanceAxis::Aligned, DistanceAxis::Horizontal] {
+            assert!(agrees(shapes, along, sides, value), "{sides:?}");
+        }
+    }
+    assert!(!agrees(apart, DistanceAxis::Aligned, [Near, Near], 10.0));
+    let line = unbounded([0.0, 0.0], [0.0, 1.0]);
+    for (shapes, sides, value) in [
+        ([apart[1], line], [Near, Center], 7.0),
+        ([line, apart[1]], [Center, Far], 13.0),
+        ([inside[1], line], [Near, Center], 2.0),
+    ] {
+        assert!(agrees(shapes, DistanceAxis::Aligned, sides, value));
+    }
+    assert!(!agrees(
+        [line, line],
+        DistanceAxis::Aligned,
+        [Near, Near],
+        0.0
+    ));
+}
+
+#[test]
 fn an_angle_agrees_with_each_sector_of_two_lines() {
     let lines = [
         segment([0.0, 0.0], [2.0, 0.0]),

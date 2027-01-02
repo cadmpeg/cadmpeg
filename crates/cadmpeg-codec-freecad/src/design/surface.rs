@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Faces made from wires and ruled surfaces as their properties store them.
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::operand::{Links, ReadSelection};
@@ -14,20 +13,21 @@ pub(crate) struct ReadFace {
 }
 
 pub(super) fn read_face(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadFace>, CodecError> {
     let class = match crate::native::property(properties, "FaceMakerClass") {
-        Some(property) => super::string_property_value(ctx, property)?,
+        Some(property) => super::string_property_value(property),
         None => None,
     };
-    let sources = required!(crate::native::property(properties, "Sources"));
-    if sources.links().is_empty() {
-        return Ok(None);
-    }
+    let sources = required!(super::combine::read_selection(
+        properties,
+        links,
+        "Sources",
+        1..
+    ));
     Ok(Some(ReadFace {
-        sources: links.selection(sources),
+        sources,
         face_maker: required!(super::operand::face_maker_class(class)),
     }))
 }

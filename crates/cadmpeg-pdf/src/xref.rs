@@ -2,6 +2,7 @@
 //! ISO 32000-1 §7.5.4 / §7.5.8 cross-reference table, cross-reference stream,
 //! hybrid `/XRefStm`, incremental `/Prev` chain, and damaged-table scan rebuild.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -362,20 +363,20 @@ fn parse_xref_stream_section<'a>(
         .get(b"W".as_slice())
         .and_then(PdfObj::as_array)
         .ok_or_else(|| CodecError::Malformed("XRef stream missing /W array".into()))?;
-    if w_arr.len() != 3 {
+    let [w0_obj, w1_obj, w2_obj] = w_arr else {
         return Err(CodecError::Malformed(
             "XRef stream /W must have 3 elements".into(),
         ));
-    }
-    let w0 = w_arr[0]
+    };
+    let w0 = w0_obj
         .as_usize()
         .filter(|&w| w <= 8)
         .ok_or_else(|| CodecError::Malformed("invalid XRef /W[0]".into()))?;
-    let w1 = w_arr[1]
+    let w1 = w1_obj
         .as_usize()
         .filter(|&w| w <= 8)
         .ok_or_else(|| CodecError::Malformed("invalid XRef /W[1]".into()))?;
-    let w2 = w_arr[2]
+    let w2 = w2_obj
         .as_usize()
         .filter(|&w| w <= 8)
         .ok_or_else(|| CodecError::Malformed("invalid XRef /W[2]".into()))?;
@@ -396,12 +397,15 @@ fn parse_xref_stream_section<'a>(
         .and_then(PdfObj::as_array)
     {
         Some(idx_arr) if idx_arr.len().is_multiple_of(2) => {
-            let mut pairs = Vec::with_capacity(idx_arr.len() / 2);
-            for pair in idx_arr.chunks_exact(2) {
-                let start = pair[0]
+            let mut pairs = Vec::new();
+            pairs.try_reserve_exact(idx_arr.len() / 2).map_err(|_| {
+                CodecError::Malformed("XRef /Index buffer allocation failed".into())
+            })?;
+            for [start_obj, count_obj] in idx_arr.as_chunks::<2>().0 {
+                let start = start_obj
                     .as_u32()
                     .ok_or_else(|| CodecError::Malformed("invalid XRef /Index start".into()))?;
-                let count = pair[1]
+                let count = count_obj
                     .as_u32()
                     .ok_or_else(|| CodecError::Malformed("invalid XRef /Index count".into()))?;
                 pairs.push((start, count));
@@ -438,13 +442,22 @@ fn parse_xref_stream_section<'a>(
             let f0 = if w0 == 0 {
                 1_u64
             } else {
-                read_be_u64(&row[..w0])?
+                let f0_bytes = row
+                    .get(..w0)
+                    .ok_or_else(|| CodecError::Malformed("truncated XRef row type field".into()))?;
+                read_be_u64(f0_bytes)?
             };
             let f1_end = w0
                 .checked_add(w1)
                 .ok_or_else(|| CodecError::Malformed("XRef field overflow".into()))?;
-            let f1 = read_be_u64(&row[w0..f1_end])?;
-            let f2 = read_be_u64(&row[f1_end..])?;
+            let f1_bytes = row
+                .get(w0..f1_end)
+                .ok_or_else(|| CodecError::Malformed("truncated XRef row field 1".into()))?;
+            let f2_bytes = row
+                .get(f1_end..)
+                .ok_or_else(|| CodecError::Malformed("truncated XRef row field 2".into()))?;
+            let f1 = read_be_u64(f1_bytes)?;
+            let f2 = read_be_u64(f2_bytes)?;
 
             match f0 {
                 0 => {

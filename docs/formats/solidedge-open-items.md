@@ -894,10 +894,13 @@ operands stay unread: an embedded spline, except for a keypoint at one of its
 ends or on the spline and a tangent at an end that the two curves share; a proxy
 without exactly one embedded marker; an embedded curve as the arc of
 `CLSID_JFilletCns2d`; a reference plane in `CLSID_JEqual2d` or as a mirrored
-operand; a drawn end of a reference plane in `CLSID_JDim`; and a relation
-without a sketch curve. DR-4524 holds the selector `0x100` on an arc or a circle. A
-`CLSID_JKeyPoint2d` that joins this selector to a point of a proxy, or that has
-it on a proxy, stays unread. Relations
+operand; a drawn end of a reference plane in `CLSID_JDim`; a hole position in
+`CLSID_JTangent2d`; and a relation without a sketch curve. The projected line of
+such a tangent relation passes through the centre of the hole, which is not what
+tangency states. Its meaning is not known. A perpendicular relation between a
+hole and a line has the rule of section 5.5. DR-4524 holds the selector `0x100`
+on an arc or a circle. A `CLSID_JKeyPoint2d` that joins this selector to a point
+of a proxy, or that has it on a proxy, stays unread. Relations
 with a null (`0`) operand also stay unread. A shorter relation record uses the
 embedded curve of a proxy operand by the same rules. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
@@ -976,7 +979,8 @@ dimension with one operand, does its axis bit apply at the count offsets `140`,
 orientation bits `0x05` equal to `0x05` in byte 11 mean, does the keypoint
 selector `0x100` on an arc or a circle always name an extreme point, which field
 tells the side of that point, what does `0x100` select on a spline, does byte 15 state
-the driving state of a diameter in kind `5` and without a trailing value, and how should
+the driving state of a diameter in kind `5` and without a trailing value, what does
+each of bit `0x80` of byte 11 and byte 12 equal to `1` mean without the other, and how should
 concentric radial differences, and hole diameters that no hole step states, be
 represented in the neutral IR?
 
@@ -998,9 +1002,13 @@ dimension then adds no constraint and no loss (section 5.5). The dimension stays
 unread when no hole step uses the hole position, when the step states no bore
 diameter, or when the values do not agree. The neutral IR
 `SketchRelation::Radial` refuses a `Point` entity, so the sketch cannot state
-such a diameter. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
-`0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
-IR representation and stays unread. DR-6415 holds kind `9`. Bit `0x01` of byte
+such a diameter. A radial difference (offset 12 equal to `1` and bit
+`0x80` of offset 11 set) measures `|r1 - r2|` of two concentric arcs (section
+5.5). The neutral IR accepts a `Distance` between two circles, but it defines no
+measure for it, and the check of a solved sketch does not compare its value. The
+dimension stays unread until the neutral IR defines that measure. A record with
+bit `0x80` set and offset 12 equal to `0`, or with offset 12 equal to `1` and bit
+`0x80` clear, also stays unread, because the meaning of its value is not known. DR-6415 holds kind `9`. Bit `0x01` of byte
 15 tells whether the header value of a diameter is the radius. This agrees with the trailing value of kind
 `4`, where few records have the bit clear. It is inferred for kind `5` and for
 records without a trailing value (`parameters.diameter-assumed`). The keypoint
@@ -1021,7 +1029,8 @@ and each sketch axis. Save a copy with a hole diameter dimension and a
 diagonal linear dimension whose orientation bits are `0x05`. Save a copy with a
 line start on each of the four quadrants of a circle, and one with a horizontal and
 a vertical dimension to a quadrant. Save a copy with a
-radius and a diameter display of the circle in kind `5`. Compare the header
+dimension between an arc and a projected curve that sets bit `0x80`. Save a copy
+with a radius and a diameter display of the circle in kind `5`. Compare the header
 bytes, operand entries and trailing value block.
 
 ### DR-6415. Meaning of sketch dimension kind `9`

@@ -3,6 +3,8 @@
 //! detection, opening, payload sniffing, and container summary.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -10,11 +12,12 @@ use cadmpeg_container::{ArchiveSnapshot, EntryRecord, PackageEvidence, ZipCompre
 use cadmpeg_core::container::{
     ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel, VerbatimSize,
 };
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::dialect::ThreeDxmlDialect;
@@ -57,6 +60,7 @@ pub(crate) enum OpenedSource<'a> {
 pub(crate) struct OpenedContainer<'a> {
     pub(crate) source: OpenedSource<'a>,
     pub(crate) losses: Vec<LossNote>,
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +200,7 @@ pub(crate) fn open<'a>(
             return Ok(OpenedContainer {
                 source: OpenedSource::StandaloneXml { view: root },
                 losses: Vec::new(),
+                given_up: Vec::new(),
             });
         }
         return Err(CodecError::WrongFormat(
@@ -218,11 +223,19 @@ pub(crate) fn open<'a>(
     let manifest_name = manifest_entry.name.clone();
 
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
     if let Some(note) = snapshot.recovery_note() {
         losses.push(ThreeDxmlLossCode::ContainerNoncanonical.note(note));
     }
 
-    let manifest = read_manifest(ctx, &snapshot, &manifest_name, &mut losses)?;
+    let manifest = read_manifest(
+        ctx,
+        root,
+        &snapshot,
+        &manifest_name,
+        &mut losses,
+        &mut given_up,
+    )?;
 
     Ok(OpenedContainer {
         source: OpenedSource::Archive {
@@ -231,6 +244,7 @@ pub(crate) fn open<'a>(
             manifest,
         },
         losses,
+        given_up,
     })
 }
 
@@ -540,7 +554,9 @@ pub(crate) fn probe_rep_payload_kind(
             let len = slice.len().min(MAX_PAYLOAD_PROBE_BYTES);
             slice.get(..len).map(ToOwned::to_owned)
         }
-        ZipCompression::Deflate => ctx.inflate_probe(stored, MAX_PAYLOAD_PROBE_BYTES, false)?,
+        ZipCompression::Deflate => ctx
+            .run_part(|| ctx.inflate_probe(stored, MAX_PAYLOAD_PROBE_BYTES, false))?
+            .unwrap_or_default(),
         ZipCompression::Zstd | ZipCompression::Unsupported(_) => None,
     };
     Ok(head.as_deref().map(classify_rep_payload_bytes))
@@ -658,11 +674,30 @@ fn probe_manifest_signed(
     }
 }
 
+pub(crate) fn entry_part<'a>(
+    root: View<'a>,
+    snapshot: &ArchiveSnapshot<'_>,
+    member_name: &str,
+) -> Part<'a> {
+    if let Some(stored) = snapshot
+        .entry(member_name)
+        .and_then(|entry| entry.evidence(root))
+    {
+        Part::new("3dxml", "archive-entry", stored, [ArenaClass::Model])
+            .named(member_name.to_owned())
+    } else {
+        Part::at("3dxml", "archive-entry", 0, &[], [ArenaClass::Model])
+            .named(member_name.to_owned())
+    }
+}
+
 fn read_manifest(
     ctx: &DecodeContext<'_>,
+    root: View<'_>,
     snapshot: &ArchiveSnapshot<'_>,
     member_name: &str,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<Box<ManifestInfo>>, CodecError> {
     let Some(entry) = snapshot.entry(member_name) else {
         return Ok(None);
@@ -679,27 +714,21 @@ fn read_manifest(
         )));
         return Ok(None);
     }
-    let view = match snapshot.open(ctx, member_name) {
-        Ok(view) => view,
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
-        Err(error) => {
-            losses.push(ThreeDxmlLossCode::ManifestUnreadable.note(format!(
-                "`{member_name}` member could not be expanded: {error}"
-            )));
-            return Ok(None);
-        }
-    };
     let is_3dxc_named = is_3dxc_manifest_name(member_name);
-    match xml::parse_manifest(ctx, view.window(), member_name, is_3dxc_named) {
+    let outcome = ctx.run_part(|| {
+        let view = snapshot.open(ctx, member_name)?;
+        xml::parse_manifest(ctx, view.window(), member_name, is_3dxc_named)
+    })?;
+    match outcome {
         Ok(info) => Ok(Some(Box::new(info))),
-        Err(
-            error @ (CodecError::ResourceLimit(_) | CodecError::Io(_) | CodecError::WrongFormat(_)),
-        ) => Err(error),
+        Err(CodecError::WrongFormat(reason)) => Err(CodecError::WrongFormat(reason)),
         Err(error) => {
+            let part = entry_part(root, snapshot, member_name);
             losses.push(
                 ThreeDxmlLossCode::ManifestUnreadable
-                    .note(format!("`{member_name}` could not be parsed: {error}")),
+                    .note(format!("`{member_name}` could not be read: {error}")),
             );
+            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
             Ok(None)
         }
     }

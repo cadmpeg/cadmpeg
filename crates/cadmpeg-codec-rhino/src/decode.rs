@@ -760,239 +760,246 @@ impl<'a> DecodeContext<'a> {
             None => 0..objects,
         };
         for source_order in orders {
-            let Some(object) = self.scan.objects[source_order].framed() else {
-                continue;
-            };
-            if self.instance_selection.is_none() && self.is_definition_member(object) {
-                if is_annotation(object.class_uuid) {
-                    self.report.typed_losses.push(
+            let ctx = self.expand.ctx();
+            let outcome = ctx.run_part(|| self.decode_object(source_order))?;
+            if let Err(error) = outcome {
+                if matches!(error, cadmpeg_core::CodecError::ResourceLimit(_)) {
+                    self.mark_failed(
+                        source_order,
+                        Cause::Unreadable.of(&error),
+                        format_args!("object record failed: {error}"),
+                    );
+                } else {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn decode_object(&mut self, source_order: usize) -> Result<(), cadmpeg_core::CodecError> {
+        let Some(object) = self.scan.objects[source_order].framed() else {
+            return Ok(());
+        };
+        if self.instance_selection.is_none() && self.is_definition_member(object) {
+            if is_annotation(object.class_uuid) {
+                self.report
+                    .typed_losses
+                    .push(
                         RhinoLossCode::ReferenceAnnotationNotPlaced.note(format_args!(
                             "no placement of its definition holds object record {source_order}"
                         )),
                     );
+            }
+            return Ok(());
+        }
+        self.record_presentation(&object.identity);
+        if crate::instances::is_reference_class(object.class_uuid) {
+            self.expand_reference(source_order)?;
+            return Ok(());
+        }
+        if crate::subd::supported_class(object.class_uuid) {
+            self.decode_subd(source_order, object)?;
+            return Ok(());
+        }
+        if crate::brep::supported_class(object.class_uuid) {
+            self.decode_brep(source_order, object)?;
+            return Ok(());
+        }
+        if crate::extrusion::supported_class(object.class_uuid) {
+            self.decode_extrusion(source_order, object)?;
+            return Ok(());
+        }
+        if object.class_uuid == crate::hatch::CLASS {
+            self.decode_hatch(source_order, object)?;
+            return Ok(());
+        }
+        if object.class_uuid == crate::detail::CLASS {
+            self.decode_detail(source_order, object)?;
+            return Ok(());
+        }
+        if object.class_uuid == crate::cage::CLASS {
+            if let Some((scale, key)) =
+                self.prepare_scaled_native(source_order, object, "NURBS cage")
+            {
+                let decoded = crate::cage::decode(
+                    self.expand,
+                    object.class_data_range.clone(),
+                    scale,
+                    self.archive(),
+                );
+                if let Some(cage) = self.decoded_payload(source_order, "NURBS cage", decoded)? {
+                    let native = self
+                        .native_object(source_order, &object.identity, key)
+                        .cage(&cage);
+                    self.push_native(source_order, "NURBS cage", native, None)?;
                 }
-                continue;
             }
-            self.record_presentation(&object.identity);
-            if crate::instances::is_reference_class(object.class_uuid) {
-                self.expand_reference(source_order)?;
-                continue;
-            }
-            if crate::subd::supported_class(object.class_uuid) {
-                self.decode_subd(source_order, object)?;
-                continue;
-            }
-            if crate::brep::supported_class(object.class_uuid) {
-                self.decode_brep(source_order, object)?;
-                continue;
-            }
-            if crate::extrusion::supported_class(object.class_uuid) {
-                self.decode_extrusion(source_order, object)?;
-                continue;
-            }
-            if object.class_uuid == crate::hatch::CLASS {
-                self.decode_hatch(source_order, object)?;
-                continue;
-            }
-            if object.class_uuid == crate::detail::CLASS {
-                self.decode_detail(source_order, object)?;
-                continue;
-            }
-            if object.class_uuid == crate::cage::CLASS {
-                if let Some((scale, key)) =
-                    self.prepare_scaled_native(source_order, object, "NURBS cage")
-                {
-                    let decoded = crate::cage::decode(
-                        self.expand,
-                        object.class_data_range.clone(),
-                        scale,
-                        self.archive(),
-                    );
-                    if let Some(cage) = self.decoded_payload(source_order, "NURBS cage", decoded)? {
-                        let native = self
-                            .native_object(source_order, &object.identity, key)
-                            .cage(&cage);
-                        self.push_native(source_order, "NURBS cage", native, None)?;
-                    }
-                }
-                continue;
-            }
-            if object.class_uuid == crate::morph::CLASS {
-                if let Some((scale, key)) =
-                    self.prepare_scaled_native(source_order, object, "morph control")
-                {
-                    let decoded = crate::morph::decode(
-                        self.expand,
-                        object.class_data_range.clone(),
-                        scale,
-                        self.archive(),
-                    );
-                    if let Some(morph) =
-                        self.decoded_payload(source_order, "morph control", decoded)?
-                    {
-                        let native = self
-                            .native_object(source_order, &object.identity, key)
-                            .morph(&morph);
-                        if self.push_native(
-                            source_order,
-                            "morph control",
-                            native,
-                            Some(RhinoLossCode::MorphDeformationNotApplied),
-                        )? {
-                            for captive in &morph.captive_ids {
-                                self.charge_unresolved_object(
-                                    source_order,
-                                    "morph captive",
-                                    *captive,
-                                );
-                            }
+            return Ok(());
+        }
+        if object.class_uuid == crate::morph::CLASS {
+            if let Some((scale, key)) =
+                self.prepare_scaled_native(source_order, object, "morph control")
+            {
+                let decoded = crate::morph::decode(
+                    self.expand,
+                    object.class_data_range.clone(),
+                    scale,
+                    self.archive(),
+                );
+                if let Some(morph) = self.decoded_payload(source_order, "morph control", decoded)? {
+                    let native = self
+                        .native_object(source_order, &object.identity, key)
+                        .morph(&morph);
+                    if self.push_native(
+                        source_order,
+                        "morph control",
+                        native,
+                        Some(RhinoLossCode::MorphDeformationNotApplied),
+                    )? {
+                        for captive in &morph.captive_ids {
+                            self.charge_unresolved_object(source_order, "morph captive", *captive);
                         }
                     }
                 }
-                continue;
             }
-            if object.class_uuid == crate::curves::curve_on_surface::CLASS {
-                self.decode_curve_on_surface(source_order, object)?;
-                continue;
-            }
-            if object.class_uuid == crate::polyedge::CURVE_CLASS {
-                self.decode_polyedge(source_order, object)?;
-                continue;
-            }
-            if !crate::curves::supported_class(object.class_uuid)
-                && !crate::mesh::supported_class(object.class_uuid)
-            {
-                continue;
-            }
-            let Some(scale) = self.neutral_scale() else {
-                self.scan_unbound_unit_warning(source_order, "simple geometry");
-                continue;
+            return Ok(());
+        }
+        if object.class_uuid == crate::curves::curve_on_surface::CLASS {
+            self.decode_curve_on_surface(source_order, object)?;
+            return Ok(());
+        }
+        if object.class_uuid == crate::polyedge::CURVE_CLASS {
+            self.decode_polyedge(source_order, object)?;
+            return Ok(());
+        }
+        if !crate::curves::supported_class(object.class_uuid)
+            && !crate::mesh::supported_class(object.class_uuid)
+        {
+            return Ok(());
+        }
+        let Some(scale) = self.neutral_scale() else {
+            self.scan_unbound_unit_warning(source_order, "simple geometry");
+            return Ok(());
+        };
+        if crate::mesh::supported_class(object.class_uuid) {
+            let identity = &object.identity;
+            let Some(key) = self.checked_object_key(identity, source_order) else {
+                return Ok(());
             };
-            if crate::mesh::supported_class(object.class_uuid) {
-                let identity = &object.identity;
-                let Some(key) = self.checked_object_key(identity, source_order) else {
-                    continue;
-                };
-                let decoded = crate::mesh::decode(
-                    self.expand,
-                    self.scan.data,
-                    object.class_data_range.clone(),
-                    self.archive(),
-                    crate::mesh::MeshDecodeOptions {
-                        writer_version: self.scan.metadata.properties.writer_version,
-                        association: Some(self.source_association(identity)?),
-                        id: crate::mesh::MeshId::Ready(
-                            cadmpeg_ir::ids::TessellationId::mint(format!(
-                                "rhino:object:tessellation#{key}"
-                            ))
-                            .map_err(|error| {
-                                cadmpeg_core::CodecError::Malformed(error.to_string())
-                            })?,
-                        ),
-                        scale,
-                        userdata: &object.userdata,
-                    },
-                    &mut self.mesh_budget,
-                );
-                if let Some(mesh) = self.decoded_payload(source_order, "mesh", decoded)? {
-                    self.report
-                        .typed_losses
-                        .extend(crate::class_wrapper::repeated_userdata(
-                            &object.userdata,
-                            crate::subd::SUBD_MESH_PROXY_USERDATA,
-                            UserdataSource::Any,
-                            format_args!("mesh object at offset {}", object.range.start),
-                            "first serialized record wins",
-                        ));
-                    let proxy = userdata_records(
+            let decoded = crate::mesh::decode(
+                self.expand,
+                self.scan.data,
+                object.class_data_range.clone(),
+                self.archive(),
+                crate::mesh::MeshDecodeOptions {
+                    writer_version: self.scan.metadata.properties.writer_version,
+                    association: Some(self.source_association(identity)?),
+                    id: crate::mesh::MeshId::Ready(
+                        cadmpeg_ir::ids::TessellationId::mint(format!(
+                            "rhino:object:tessellation#{key}"
+                        ))
+                        .map_err(|error| cadmpeg_core::CodecError::Malformed(error.to_string()))?,
+                    ),
+                    scale,
+                    userdata: &object.userdata,
+                },
+                &mut self.mesh_budget,
+            );
+            if let Some(mesh) = self.decoded_payload(source_order, "mesh", decoded)? {
+                self.report
+                    .typed_losses
+                    .extend(crate::class_wrapper::repeated_userdata(
                         &object.userdata,
                         crate::subd::SUBD_MESH_PROXY_USERDATA,
-                        crate::subd::SUBD_MESH_PROXY_USERDATA,
                         UserdataSource::Any,
-                    )
-                    .next()
-                    .cloned();
-                    let mut proxy_transferred = false;
-                    if let (Some(extra), Some(fingerprint)) = (proxy, mesh.proxy_fingerprint) {
-                        let subd_id = {
-                            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SubdId::compose(
-                                &cadmpeg_ir::identity_namespace!("rhino", "object", "subd"),
-                                key.clone(),
-                            ))
-                        }?;
-                        let mut proxy_warnings = Diagnostics::new();
-                        let proxy_writer_version = extra
-                            .save_context
-                            .map(|value| i64::from(value.writer_version.cast_unsigned()))
-                            .or(self.scan.metadata.properties.writer_version);
-                        let proxy_result = crate::subd::decode_mesh_proxy(
-                            self.scan.data,
-                            &extra,
-                            self.archive(),
-                            crate::subd::SubdDecodeOptions {
-                                writer_version: proxy_writer_version,
-                                scale,
-                                id: subd_id,
-                            },
-                            fingerprint,
-                            &mut proxy_warnings,
-                        );
-                        for warning in proxy_warnings {
-                            self.scan_diagnostic(source_order, &warning);
-                        }
-                        match proxy_result {
-                                Ok(Some(decoded)) => {
-                                    proxy_transferred = self.commit_subd_surface(
-                                        source_order,
-                                        &key,
-                                        decoded,
-                                    )?;
-                                    if proxy_transferred {
-                                        self.mark_decoded(source_order);
-                                    } else {
-                                        self.scan_warning(source_order, format_args!("valid SubD mesh proxy rejected by IR validation; parent mesh retained"));
-                                    }
-                                }
-                                Ok(None) => self.scan_warning(source_order, format_args!("SubD mesh proxy failed its validity or parent-mesh identity checks; parent mesh retained")),
-                                Err(crate::subd::SubdError::Resource(limit)) => {
-                                    return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
-                                }
-                                Err(error) => self.scan_warning(source_order, format_args!("SubD mesh proxy dropped: {error}; parent mesh retained")),
-                            }
+                        format_args!("mesh object at offset {}", object.range.start),
+                        "first serialized record wins",
+                    ));
+                let proxy = userdata_records(
+                    &object.userdata,
+                    crate::subd::SUBD_MESH_PROXY_USERDATA,
+                    crate::subd::SUBD_MESH_PROXY_USERDATA,
+                    UserdataSource::Any,
+                )
+                .next()
+                .cloned();
+                let mut proxy_transferred = false;
+                if let (Some(extra), Some(fingerprint)) = (proxy, mesh.proxy_fingerprint) {
+                    let subd_id = {
+                        Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SubdId::compose(
+                            &cadmpeg_ir::identity_namespace!("rhino", "object", "subd"),
+                            key.clone(),
+                        ))
+                    }?;
+                    let mut proxy_warnings = Diagnostics::new();
+                    let proxy_writer_version = extra
+                        .save_context
+                        .map(|value| i64::from(value.writer_version.cast_unsigned()))
+                        .or(self.scan.metadata.properties.writer_version);
+                    let proxy_result = crate::subd::decode_mesh_proxy(
+                        self.scan.data,
+                        &extra,
+                        self.archive(),
+                        crate::subd::SubdDecodeOptions {
+                            writer_version: proxy_writer_version,
+                            scale,
+                            id: subd_id,
+                        },
+                        fingerprint,
+                        &mut proxy_warnings,
+                    );
+                    for warning in proxy_warnings {
+                        self.scan_diagnostic(source_order, &warning);
                     }
-                    if !proxy_transferred && self.commit_mesh(source_order, mesh)? {
-                        self.mark_decoded(source_order);
-                    } else if !proxy_transferred {
-                        self.mark_failed(
-                            source_order,
-                            Cause::Undecoded,
-                            format_args!("mesh candidate was not committed"),
-                        );
+                    match proxy_result {
+                        Ok(Some(decoded)) => {
+                            proxy_transferred =
+                                self.commit_subd_surface(source_order, &key, decoded)?;
+                            if proxy_transferred {
+                                self.mark_decoded(source_order);
+                            } else {
+                                self.scan_warning(source_order, format_args!("valid SubD mesh proxy rejected by IR validation; parent mesh retained"));
+                            }
+                        }
+                        Ok(None) => self.scan_warning(source_order, format_args!("SubD mesh proxy failed its validity or parent-mesh identity checks; parent mesh retained")),
+                        Err(crate::subd::SubdError::Resource(limit)) => {
+                            return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
+                        }
+                        Err(error) => self.scan_warning(source_order, format_args!("SubD mesh proxy dropped: {error}; parent mesh retained")),
                     }
                 }
-                continue;
+                if !proxy_transferred && self.commit_mesh(source_order, mesh)? {
+                    self.mark_decoded(source_order);
+                } else if !proxy_transferred {
+                    self.mark_failed(
+                        source_order,
+                        Cause::Undecoded,
+                        format_args!("mesh candidate was not committed"),
+                    );
+                }
             }
-            let decoded = crate::curves::decode(
-                self.expand.ctx(),
-                self.scan.data,
-                object.class_uuid,
-                object.class_data_range.clone(),
-                crate::curves::CurveSpace::Model(scale),
-                self.archive(),
+            return Ok(());
+        }
+        let decoded = crate::curves::decode(
+            self.expand.ctx(),
+            self.scan.data,
+            object.class_uuid,
+            object.class_data_range.clone(),
+            crate::curves::CurveSpace::Model(scale),
+            self.archive(),
+        );
+        let Some(value) = self.decoded_payload(source_order, "simple geometry", decoded)? else {
+            return Ok(());
+        };
+        if self.commit_geometry(source_order, value)? {
+            self.mark_decoded(source_order);
+        } else {
+            self.mark_failed(
+                source_order,
+                Cause::Undecoded,
+                format_args!("simple geometry candidate was not committed"),
             );
-            let Some(value) = self.decoded_payload(source_order, "simple geometry", decoded)?
-            else {
-                continue;
-            };
-            if self.commit_geometry(source_order, value)? {
-                self.mark_decoded(source_order);
-            } else {
-                self.mark_failed(
-                    source_order,
-                    Cause::Undecoded,
-                    format_args!("simple geometry candidate was not committed"),
-                );
-            }
         }
         Ok(())
     }
@@ -1526,7 +1533,21 @@ impl<'a> DecodeContext<'a> {
         let original_selection = self.instance_selection.take();
         let original_display = self.instance_display;
         let original_expansion_budget = self.expansion_budget;
-        let outcome = expand(self);
+        let mut outcome = None;
+        let ctx = self.expand.ctx();
+        let part_outcome = ctx.run_part(|| match expand(self) {
+            Err(ReferenceFailure::Codec(error)) => Err(error),
+            other => {
+                outcome = Some(other);
+                Ok(())
+            }
+        })?;
+        let outcome = match part_outcome {
+            Ok(()) => outcome.ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Rhino instance expansion produced no outcome")
+            })?,
+            Err(error) => Err(ReferenceFailure::Codec(error)),
+        };
         self.instance_selection = original_selection;
         let refusal = match outcome {
             Ok(value) => {
@@ -1551,6 +1572,9 @@ impl<'a> DecodeContext<'a> {
                 Some(format!(
                     "expansion rejected atomically by IR admission: {findings}"
                 ))
+            }
+            Err(ReferenceFailure::Codec(error @ cadmpeg_core::CodecError::ResourceLimit(_))) => {
+                Some(format!("retained: {error}"))
             }
             Err(ReferenceFailure::Codec(error)) => return Err(error),
             Err(ReferenceFailure::Semantic(message)) => Some(format!("retained: {message}")),

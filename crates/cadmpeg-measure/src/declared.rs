@@ -853,6 +853,12 @@ fn resolve_occurrence_bodies<'ir>(
             ),
         ));
     }
+    if let Some(reason) = space.open_by.first() {
+        return Err(Unmeasured::gap(
+            Gap::PerPathUnavailable,
+            format!("the values of occurrence {occurrence_id} or of one in it are open: {reason}"),
+        ));
+    }
     let class = match measure.quantity {
         DeclaredQuantity::SheetArea { .. } | DeclaredQuantity::SheetCentroid { .. } => {
             BodyKind::Sheet

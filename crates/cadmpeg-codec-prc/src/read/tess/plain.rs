@@ -330,7 +330,11 @@ pub(crate) fn parse_face_primitives(
 /// still assume normal indices were present; faces are therefore ordered by
 /// stored `start_triangulated` and packed sequentially without normal slots.
 pub(crate) fn compute_face_starts(tess: &Tess3d) -> Result<Vec<usize>, BitError> {
-    let mut starts = vec![0usize; tess.faces.len()];
+    let mut starts = Vec::new();
+    starts
+        .try_reserve_exact(tess.faces.len())
+        .map_err(|_| BitError::invalid(0, "face starts allocation failed"))?;
+    starts.extend((0..tess.faces.len()).map(|_| 0usize));
     if !tess.must_calculate_normals {
         for (slot, face) in starts.iter_mut().zip(&tess.faces) {
             *slot = usize::try_from(face.start_triangulated)

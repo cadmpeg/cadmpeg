@@ -367,7 +367,12 @@ impl<'ir> Couplings<'ir> {
     fn standing(&self, named: &BTreeSet<Part<'ir>>) -> Vec<[Part<'ir>; 2]> {
         let sides = self.sides();
         let placed: Vec<_> = (self.ir.model.occurrences.iter())
-            .filter_map(|occurrence| Some((occurrence, sides.current(&occurrence.id)?.grounded)))
+            .filter_map(|occurrence| {
+                Some((
+                    occurrence,
+                    sides.current(&occurrence.id)?.state.or_as_held().grounded,
+                ))
+            })
             .collect();
         let fixing: BTreeSet<_> = placed
             .iter()

@@ -9,7 +9,7 @@ use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference,
 };
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
-use cadmpeg_ir::design::names::{CodecName, NameKind, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NameKind, NativeName};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
@@ -364,10 +364,7 @@ pub(super) fn picked_record(target: PickTarget, record: &str) -> Result<Picked, 
     let value = NonBlankString::new(record)
         .ok_or_else(|| CodecError::malformed("CATIA record name is blank"))?;
     Ok(Picked {
-        native: Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("catia"),
-            value: NativeNameValue::Text(value),
-        }),
+        native: Some(NativeName::text(cadmpeg_ir::codec_id!("catia"), value)),
         ..Picked::new(target)
     })
 }
