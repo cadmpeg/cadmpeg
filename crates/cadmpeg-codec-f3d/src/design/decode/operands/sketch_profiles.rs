@@ -576,18 +576,15 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
                 cursor = next;
             }
         }
-        (next_header(cursor, selection_record_index)? == cursor).then_some((
-            regions,
-            atomic_regions,
-            cursor,
-        ))
+        let companion = exact_indexed_header_at(bytes, cursor, selection_record_index)?;
+        Some((regions, atomic_regions, cursor, companion))
     };
     let mut readings = MEMBER_LENS.into_iter().filter_map(read);
-    let (Some((regions, atomic_regions, companion_at)), None) = (readings.next(), readings.next())
+    let (Some((regions, atomic_regions, companion_at, companion_class_tag)), None) =
+        (readings.next(), readings.next())
     else {
         return None;
     };
-    let companion_class_tag = exact_indexed_header_at(bytes, companion_at, selection_record_index)?;
     Some(DesignSketchProfileRegionSelection {
         record_index: selection_record_index,
         byte_offset: u64::try_from(selection_at).ok()?,

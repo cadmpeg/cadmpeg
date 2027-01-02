@@ -505,37 +505,34 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
             });
         // DR-322: a scope with one distance and no start group, or a
         // one-sided scope whose one group belongs to its first side.
-        let selected_start_without_group = matches!(
-            extrude_start,
-            records::feature::extrude::DesignExtrudeStart::FromFace
-        ) && ((matches!(
-            extrude_extent,
-            records::feature::extrude::DesignExtrudeExtent::OneSidedDistance
-                | records::feature::extrude::DesignExtrudeExtent::SymmetricDistance
-        ) && LimitGroups::read(
-            scope,
-            prologue,
-            scope_groups,
-        )
-        .start_absent)
-            || (matches!(
+        let selected_start_without_group =
+            matches!(
+                extrude_start,
+                records::feature::extrude::DesignExtrudeStart::FromFace
+            ) && ((matches!(
                 extrude_extent,
-                records::feature::extrude::DesignExtrudeExtent::OneSidedThroughAll
-            ) && face_groups.is_empty()
-                && target_shape_group_count == 1)
-            || (matches!(
-                extrude_extent,
-                records::feature::extrude::DesignExtrudeExtent::OneSidedToFace
-                    | records::feature::extrude::DesignExtrudeExtent::OneSidedThroughAll
-            ) && face_groups.len() == 1 && face_groups.iter().all(|group| {
-                group.extrude_face_role()
+                records::feature::extrude::DesignExtrudeExtent::OneSidedDistance
+                    | records::feature::extrude::DesignExtrudeExtent::SymmetricDistance
+            ) && LimitGroups::read(scope, prologue, scope_groups).start_absent)
+                || (matches!(
+                    extrude_extent,
+                    records::feature::extrude::DesignExtrudeExtent::OneSidedThroughAll
+                ) && face_groups.is_empty()
+                    && target_shape_group_count == 1)
+                || (matches!(
+                    extrude_extent,
+                    records::feature::extrude::DesignExtrudeExtent::OneSidedToFace
+                        | records::feature::extrude::DesignExtrudeExtent::OneSidedThroughAll
+                ) && face_groups.len() == 1
+                    && face_groups.iter().all(|group| {
+                        group.extrude_face_role()
                     == Some(
                         records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
                     )
                     && (extrude_extent
                         == records::feature::extrude::DesignExtrudeExtent::OneSidedToFace
                         || group.role() == DesignOperandRole::ROLE_0X5)
-            })));
+                    })));
         // DR-360: a one-sided face target whose roster stores every
         // expected group except its termination group.
         let termination_missing = expected_face_roles.as_deref().is_some_and(|expected| {
