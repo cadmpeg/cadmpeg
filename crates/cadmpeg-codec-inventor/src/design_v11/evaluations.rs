@@ -10,6 +10,8 @@
 //! The state at the current position is the current state, which names the
 //! history state as its native record (§5.5).
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use crate::native::arena;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -239,7 +241,7 @@ pub(crate) fn project(
     charge(&unplaced, losses);
     let mut records = &current_records;
     let mut bases = BaseChain::new(StateBase::Current(at.clone()), 0, &ctx.policy().limits);
-    let mut evaluations = Vec::with_capacity(planned.len());
+    let mut evaluations = Vec::new();
     let mut minted = BTreeMap::<u32, usize>::new();
     for Planned {
         position,

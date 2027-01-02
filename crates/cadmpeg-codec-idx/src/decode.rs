@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `ProSTEP` iViP EDMD / IDX document decode orchestration.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};

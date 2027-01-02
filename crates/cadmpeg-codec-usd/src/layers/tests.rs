@@ -205,3 +205,47 @@ fn a_corrupt_usdz_companion_layer_or_texture_is_reported_without_refusing_the_me
         .iter()
         .any(|loss| { loss.message.contains("tex.png") }));
 }
+
+#[test]
+fn usdz_expand_part_limit_isolates_companion_layer_without_fusing_session() {
+    use cadmpeg_core::decode::{DecodePolicy, ResourceLimits};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+    use std::io::Cursor;
+
+    let root_layer = b"#usda 1.0\n(\n    subLayers = [@./sub.usda@]\n)\ndef Mesh \"M\"\n{\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n}\n";
+    let sub_plain = b"#usda 1.0\ndef Xform \"S\" {}\n";
+    let sub_len = u16::try_from(sub_plain.len()).unwrap();
+    let sub_inv = !sub_len;
+    let mut sub_deflate = vec![
+        0x01,
+        sub_len.to_le_bytes()[0],
+        sub_len.to_le_bytes()[1],
+        sub_inv.to_le_bytes()[0],
+        sub_inv.to_le_bytes()[1],
+    ];
+    sub_deflate.extend_from_slice(sub_plain);
+    let pkg = archive(&[
+        RawEntry::stored("root.usda", root_layer),
+        RawEntry::compressed("sub.usda", 8, &sub_deflate, sub_plain),
+    ]);
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_decompressed_bytes_per_expand: 8,
+                ..ResourceLimits::default()
+            },
+            ..DecodePolicy::default()
+        },
+        ..DecodeOptions::default()
+    };
+    let decoded = crate::UsdCodec
+        .decode(&mut Cursor::new(&pkg), &options)
+        .expect("part-scoped expand limit must isolate companion layer");
+    assert_eq!(decoded.ir().model.tessellations.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::UsdLossCode::CompositionLayerUnavailable.kind()));
+}

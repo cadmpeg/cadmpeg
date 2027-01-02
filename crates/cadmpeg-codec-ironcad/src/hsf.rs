@@ -3,6 +3,8 @@
 //! (`ironcad.md` §1.12).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_container::compression::inflate_zlib_member_owned;

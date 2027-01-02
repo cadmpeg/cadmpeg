@@ -231,8 +231,8 @@ impl Joint {
         if !one_axis
             || !same(radii[0].min(radii[1]), self.inside_radius)
             || !same(radii[0].max(radii[1]), self.inside_radius + self.thickness)
-            || !perpendicular(axis, self.normal)
-            || !perpendicular(axis, *end.frame().axis().as_raw())
+            || !axis.is_perpendicular_to(self.normal, EPS_JOINT_DIRECTION)
+            || !axis.is_perpendicular_to(*end.frame().axis().as_raw(), EPS_JOINT_DIRECTION)
         {
             return false;
         }
@@ -246,7 +246,7 @@ impl Joint {
         same(near.project(far.origin().get()).1.abs(), self.thickness)
             && edges
                 .iter()
-                .all(|plane| perpendicular(normal(plane), self.normal))
+                .all(|plane| normal(plane).is_perpendicular_to(self.normal, EPS_JOINT_DIRECTION))
             && edges
                 .iter()
                 .filter(|plane| parallel(normal(plane), axis))
@@ -264,10 +264,6 @@ const BEND_CAPS: usize = 2;
 
 fn parallel(a: Vector3, b: Vector3) -> bool {
     a.cross(b).norm() <= EPS_JOINT_DIRECTION * a.norm() * b.norm()
-}
-
-fn perpendicular(a: Vector3, b: Vector3) -> bool {
-    a.dot(b).abs() <= EPS_JOINT_DIRECTION * a.norm() * b.norm()
 }
 
 type Carriers<'a> = HashMap<&'a str, &'a SolvedSurfaceGeometry>;

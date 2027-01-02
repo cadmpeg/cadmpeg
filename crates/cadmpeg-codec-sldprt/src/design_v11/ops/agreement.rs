@@ -2,6 +2,7 @@
 //! Whether the stored geometry of a sketch has a relation between its own entities.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, PlanarCurve, SketchRelation, SketchSpace, SpatialCurve,
@@ -194,7 +195,7 @@ impl Net {
     fn derivative(&self) -> Option<Self> {
         let degree = self.degree()?;
         if degree == 0 {
-            let poles = vec![[0.0; 3]; self.poles.len()];
+            let poles = self.poles.iter().map(|_| [0.0; 3]).collect();
             return Some(Self {
                 knots: self.knots.clone(),
                 poles,

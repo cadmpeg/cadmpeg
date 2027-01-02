@@ -5,6 +5,8 @@
 //! A kind whose typed form cannot be built stays an unresolved operation of
 //! that family.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -393,7 +395,7 @@ fn project(
             op,
             solid,
         } => {
-            let mut profiles = Vec::with_capacity(sections.len());
+            let mut profiles = Vec::new();
             let mut readable = false;
             let mut reasons = Vec::new();
             for (index, section) in sections.iter().enumerate() {

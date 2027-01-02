@@ -2,6 +2,8 @@
 //! Name records and the generated-name attributes of the active body.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
@@ -481,7 +483,7 @@ pub(super) struct EdgeSketchName {
 
 impl EdgeSketchName {
     pub(super) fn generated(&self) -> GeneratedName {
-        let mut tail = Vec::with_capacity(16);
+        let mut tail = Vec::new();
         tail.extend_from_slice(&0u32.to_le_bytes());
         tail.extend_from_slice(&0u32.to_le_bytes());
         tail.extend_from_slice(&self.entity.to_le_bytes());

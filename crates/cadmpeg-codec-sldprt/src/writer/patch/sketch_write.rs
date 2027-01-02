@@ -1,6 +1,7 @@
 //! Sketch record patching in native streams.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -180,12 +181,12 @@ pub(super) fn patch_line_profile(
         Ok::<_, cadmpeg_core::CodecError>(())
     })?;
     let payload = &mut lane.native_payload;
-    let cap = edits
-        .sizes
-        .len()
-        .checked_add(edits.ranges.len())
-        .ok_or_else(|| cadmpeg_core::CodecError::malformed("SLDPRT sketch edit count overflows"))?;
-    let mut splices = Vec::with_capacity(cap);
+    if edits.sizes.len().checked_add(edits.ranges.len()).is_none() {
+        return Err(cadmpeg_core::CodecError::malformed(
+            "SLDPRT sketch edit count overflows",
+        ));
+    }
+    let mut splices = Vec::new();
     for (at, size) in edits.sizes {
         let end = at.checked_add(4).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed("SLDPRT sketch stream size field leaves its lane")

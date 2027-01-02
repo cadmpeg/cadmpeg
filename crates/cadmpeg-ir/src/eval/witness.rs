@@ -10,7 +10,7 @@ use crate::geometry::{
 };
 use crate::math::Point3;
 use crate::scalar::{FinitePoint3, UnitVector3};
-use crate::topology::{Edge, Face, Sense};
+use crate::topology::{Edge, Face};
 
 impl Witness {
     /// The witness of `edge` on `curve`, with the positions of its two
@@ -54,11 +54,7 @@ impl Witness {
         let flat = solved.flattened();
         let (point, direction) = match flat.as_deref() {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
-                let normal = *plane.frame().axis();
-                let outward = match face.sense {
-                    Sense::Forward => normal,
-                    Sense::Reversed => normal.reversed(),
-                };
+                let outward = face.sense.orient(*plane.frame().axis());
                 (Some(plane.origin()), Some(outward))
             }
             Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {

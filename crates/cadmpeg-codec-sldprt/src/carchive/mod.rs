@@ -28,6 +28,7 @@ pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 mod tests;
 
 pub(crate) mod boundary;
+pub(crate) mod display_states;
 pub(crate) mod face_moves;
 pub(crate) mod flex;
 mod layered_map;
@@ -78,6 +79,8 @@ pub(crate) struct Walk {
     /// map index of that object.
     pub(crate) top_references: Vec<(usize, u32)>,
     pub(crate) numbered: Vec<NumberedObject>,
+    /// The strings of the objects of a `Config-N` stream, by map index.
+    pub(crate) strings: BTreeMap<u32, String>,
     pub(crate) status: Status,
     #[cfg(test)]
     pub(crate) trace: Vec<reader::Trace>,
@@ -118,6 +121,7 @@ pub(crate) struct Walk {
     pub(crate) member_parts: Vec<(usize, reader::MemberPart)>,
     pub(crate) thread_values: Vec<reader::ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    pub(crate) wall_caps: Vec<usize>,
     /// The motions of the moves and copies of bodies.
     pub(crate) body_moves: Vec<reader::WalkedBodyMove>,
     pub(crate) turn_ends: Vec<(usize, u32)>,
@@ -380,21 +384,43 @@ struct Rest {
     last_tag: Option<(usize, u16)>,
 }
 
-fn read<'b>(
+/// What a stream continues of the stream before it.
+pub(crate) struct Carried<'a> {
+    /// The class of each map index.
+    pub(crate) classes: &'a BTreeMap<u32, String>,
+    /// The strings of the objects, by map index.
+    pub(crate) strings: Option<&'a BTreeMap<u32, String>>,
+}
+
+impl<'a> From<&'a BTreeMap<u32, String>> for Carried<'a> {
+    fn from(classes: &'a BTreeMap<u32, String>) -> Self {
+        Self {
+            classes,
+            strings: None,
+        }
+    }
+}
+
+fn read<'b, 'a>(
     ctx: &'b DecodeContext<'b>,
-    known: &BTreeMap<u32, String>,
+    carried: impl Into<Carried<'a>>,
     resolved: &'b [u8],
     opening: Opening,
     ver: Option<u32>,
     names: &[crate::records::FeatureInputName],
 ) -> (Walk, Rest) {
-    let known = known
+    let carried = carried.into();
+    let known = carried
+        .classes
         .iter()
         .map(|(&index, name)| (index, Arc::<str>::from(name.as_str())))
         .collect::<HashMap<_, _>>();
     let mut r = reader::Reader::new(ctx, resolved, opening.at, known, opening.counter, ver);
     if !opening.passed_indices {
         r.without_passed_indices();
+    }
+    if let Some(strings) = carried.strings {
+        r.carry_strings(strings);
     }
     let mut top_references = Vec::new();
     #[cfg(test)]
@@ -491,6 +517,7 @@ fn finish(
     let numbered = numbered.collect();
     let flexes = flex::flexes(&r);
     let walk = Walk {
+        strings: BTreeMap::new(),
         top_references: Vec::new(),
         numbered,
         stop_site,
@@ -533,6 +560,7 @@ fn finish(
         weld_beads,
         molds,
         thin_walls: r.thin_walls,
+        wall_caps: r.wall_caps,
         body_moves: r.body_moves,
         turn_ends: r.turn_ends,
         turn_faces: r.turn_faces,
@@ -663,16 +691,16 @@ pub(crate) fn walk_part(
 }
 
 /// Walk `resolved` (a `Config-N-ResolvedFeatures` stream) from `opening` with
-/// the class map `map` its `Config-N` stream ended with (`ftop.run`).
-pub(crate) fn walk_configuration(
+/// what its `Config-N` stream ended with (`ftop.run`).
+pub(crate) fn walk_configuration<'a>(
     ctx: &DecodeContext<'_>,
-    map: &BTreeMap<u32, String>,
+    carried: impl Into<Carried<'a>>,
     resolved: &[u8],
     opening: Opening,
     ver: Option<u32>,
     names: &[crate::records::FeatureInputName],
 ) -> Result<Walk, cadmpeg_core::CodecError> {
-    refusal_as_error(read(ctx, map, resolved, opening, ver, names).0)
+    refusal_as_error(read(ctx, carried, resolved, opening, ver, names).0)
 }
 
 fn refusal_as_error(walk: Walk) -> Result<Walk, cadmpeg_core::CodecError> {
@@ -930,7 +958,11 @@ fn exact_class_index_map(
 fn part_walk(r: reader::Reader<'_>, read: bool) -> Option<Walk> {
     let part = r.trace.first();
     let part = part.is_some_and(|object| &*object.class == "moPart_c");
-    (read && part && r.p == r.len()).then(|| finish(r, Status::End, &[]).0)
+    (read && part && r.p == r.len()).then(|| {
+        let strings = r.strings_by_index();
+        let (walk, _) = finish(r, Status::End, &[]);
+        Walk { strings, ..walk }
+    })
 }
 
 fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {

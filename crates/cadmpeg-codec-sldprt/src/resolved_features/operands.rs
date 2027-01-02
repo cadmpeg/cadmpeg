@@ -1,5 +1,7 @@
 //! Scalar operand marker resolution over the link graph.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use super::relation_table::LaneHandles;
 use super::selections::{
     operand_accepts_marker, operand_allows_compatible_ordinal_fallback,
@@ -44,7 +46,7 @@ pub(crate) fn resolve_scalar_operand_markers<'a>(
             stated.is_none_or(|array| point == (array == ArrayKind::Point))
         })
     };
-    let mut resolved = Vec::with_capacity(operands.len());
+    let mut resolved = Vec::new();
     let mut cache = HashMap::new();
     for operand in operands {
         let key = (operand.kind, operand.entity_index);

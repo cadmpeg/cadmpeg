@@ -9,6 +9,8 @@
 //! little-endian. The counts account for every byte after the header.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -77,7 +79,7 @@ pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody,
         .checked_add(cadmpeg_core::decode::u64_from_index(triangles))
         .ok_or_else(|| malformed("counts"))?;
     ctx.charge_entities(count, "solidcraft mesh body")?;
-    let mut vertices = Vec::with_capacity(positions);
+    let mut vertices = Vec::new();
     for _ in 0..positions {
         let [x, y, z] = point(&mut view)?;
         vertices.push(
@@ -85,7 +87,7 @@ pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody,
                 .ok_or_else(|| malformed("a position is not finite"))?,
         );
     }
-    let mut corners = Vec::with_capacity(triangles);
+    let mut corners = Vec::new();
     for _ in 0..triangles {
         let mut triangle = [0_u32; 3];
         for slot in &mut triangle {
@@ -103,7 +105,7 @@ pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody,
             triangles: corners,
         }
     } else {
-        let mut shaded = Vec::with_capacity(triangles);
+        let mut shaded = Vec::new();
         for triangle in corners {
             let mut corner_normals = [FiniteVector3::ZERO; 3];
             for slot in &mut corner_normals {

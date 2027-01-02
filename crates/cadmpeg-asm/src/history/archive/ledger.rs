@@ -10,7 +10,14 @@
 //! Every reservation is an RAII [`MemoryReservation`] that gives its bytes
 //! back when dropped. The ledger tracks physical residency only; it never
 //! changes logical `DecodeContext` admission.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

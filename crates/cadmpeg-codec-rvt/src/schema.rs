@@ -6,6 +6,8 @@
 //! decoding shares names across all records in the document.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
@@ -345,7 +347,7 @@ fn parse_with(
     plans_vec
         .try_reserve_exact(classes.len())
         .map_err(|_| CodecError::Malformed("schema plan table allocation failed".into()))?;
-    plans_vec.resize_with(classes.len(), OnceLock::new);
+    plans_vec.extend((0..classes.len()).map(|_| OnceLock::new()));
     Ok(Ok(Schema {
         classes,
         guid_lists,
@@ -688,7 +690,7 @@ impl Parser<'_, '_> {
                 "schema field count {field_count} exceeds limit"
             ))));
         }
-        let mut fields = Vec::with_capacity(field_count.min(64));
+        let mut fields = Vec::new();
         for _ in 0..field_count {
             match self.parse_field(0)? {
                 Ok(f) => fields.push(f),
@@ -717,7 +719,10 @@ impl Parser<'_, '_> {
         if self.view.take(guid_bytes).is_none() {
             return Ok(Err(SchemaError("truncated schema GUID table".into())));
         }
-        self.classes[ordinal] = Some(SchemaClass {
+        let Some(slot) = self.classes.get_mut(ordinal) else {
+            return Ok(Err(SchemaError("schema class ordinal out of range".into())));
+        };
+        *slot = Some(SchemaClass {
             tag,
             name,
             parent_tag: parent_ref.tag,

@@ -23,7 +23,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use super::super::graph::{
     analytic_point, bounded_occurrence_range, edge_pcurve_parameters, evaluate_pcurve,
     interval_end, pcurve_nurbs_knots, B5Graph, B5Pcurve, B5SphereGreatCirclePcurve, B5Surface,
-    POINT_TOLERANCE,
+    B5Topology, POINT_TOLERANCE,
 };
 use super::super::vecmath::{components, coordinates};
 use super::edges::ordered_subrange;
@@ -790,13 +790,14 @@ pub(super) fn emit_pcurves(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     graph: &B5Graph,
+    body: &B5Topology,
     plan: &TransferPlan,
     admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<PcurveUses, cadmpeg_core::CodecError> {
     let pcurve_plan = &plan.pcurve_plan;
     let mut occurrence_groups =
         BTreeMap::<u32, BTreeMap<[u64; 2], ([FiniteReal; 2], Vec<(u32, usize)>)>>::new();
-    for loop_ in graph.loops.values() {
+    for loop_ in body.loops.values() {
         for (index, member) in loop_.members.iter().enumerate() {
             let object_id = member.pcurve;
             let edge_id = member.edge;

@@ -335,3 +335,29 @@ fn reports_unreadable_compression_preview_and_scan_cap_losses() {
         Some("true")
     );
 }
+
+#[test]
+fn survives_truncation_and_propagates_session_limit() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let mut sample = Vec::new();
+    build_rof_fdb_header(&mut sample);
+    push_bl(&mut sample, KIND_ROOT, &[0x11; 40]);
+
+    let len = sample.len();
+    for cut in [0, 1, 16, len / 2, len - 1] {
+        drop(PlnCodec.inspect(&mut Cursor::new(&sample[..cut]), &InspectOptions::default()));
+        drop(PlnCodec.decode(&mut Cursor::new(&sample[..cut]), &DecodeOptions::default()));
+    }
+
+    let mut session_opts = DecodeOptions::default();
+    session_opts.policy.limits.max_input_bytes = 0;
+    let err = PlnCodec
+        .decode(&mut Cursor::new(&sample), &session_opts)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ACIS 1.x through 7.0 unstamped text subtype grammars (`asm.md` §7.2, §7.5).
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use super::{
     bs_curve_block, bs_surface_block, nullable_bs2, nullable_surface_flex, sense_word,
@@ -291,7 +299,8 @@ pub(super) fn netsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Op
         }
         *count = n_usize;
     }
-    let intersections = curve_counts[0].checked_mul(curve_counts[1])?;
+    let [first_count, second_count] = curve_counts;
+    let intersections = first_count.checked_mul(second_count)?;
     if intersections.checked_mul(2)? > cur.prims.len().checked_sub(cur.pos)? {
         return None;
     }

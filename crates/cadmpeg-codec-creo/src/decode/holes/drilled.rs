@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::axis::Axis;
-use crate::vecmath::unit_length;
+use crate::vecmath::{unit_length, EPS_RADIUS_AGREEMENT};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::math::{Point3, Vector3};

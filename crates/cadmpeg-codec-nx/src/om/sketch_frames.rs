@@ -4,6 +4,8 @@
 //!
 //! `siemens_nx.md` §7.1 "**Owned features.**" states them.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use super::operation_record::OperationPayload;
 use super::pattern_members::History;
 
@@ -20,7 +22,7 @@ pub(crate) fn sketch_frames(
         .then(|| History::read(section, operations))
         .flatten();
     let Some(history) = history else {
-        return vec![None; operations.len()];
+        return operations.iter().map(|_| None).collect();
     };
     operations
         .iter()
