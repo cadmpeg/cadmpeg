@@ -128,7 +128,7 @@ fn check_typed_references_impl<'s, 'a: 's>(
         let (Some((arena, id)), Some(state)) = (entity, state) else {
             return;
         };
-        if let Some(kind) = topology_kind(arena) {
+        if let Some((kind, arena)) = topology_kind(arena) {
             let (owner, id, state) = (owner.to_owned(), id.to_owned(), state.clone());
             state_targets.push((owner, kind, arena, id, state));
         }
@@ -440,24 +440,24 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     Ok(())
 }
 
-/// The kind of the records of a topology or geometry arena.
-fn topology_kind(arena: &str) -> Option<EntityKind> {
+/// The kind and the name of a topology or geometry arena.
+fn topology_kind(arena: &str) -> Option<(EntityKind, &'static str)> {
     match arena {
-        "bodies" => Some(EntityKind::Body),
-        "regions" => Some(EntityKind::Region),
-        "shells" => Some(EntityKind::Shell),
-        "faces" => Some(EntityKind::Face),
-        "loops" => Some(EntityKind::Loop),
-        "coedges" => Some(EntityKind::Coedge),
-        "edges" => Some(EntityKind::Edge),
-        "vertices" => Some(EntityKind::Vertex),
-        "points" => Some(EntityKind::Point),
-        "surfaces" => Some(EntityKind::Surface),
-        "curves" => Some(EntityKind::Curve),
-        "subds" => Some(EntityKind::SubdSurface),
-        "pcurves" => Some(EntityKind::Pcurve),
-        "procedural_surfaces" => Some(EntityKind::ProceduralSurface),
-        "procedural_curves" => Some(EntityKind::ProceduralCurve),
+        "bodies" => Some((EntityKind::Body, "bodies")),
+        "regions" => Some((EntityKind::Region, "regions")),
+        "shells" => Some((EntityKind::Shell, "shells")),
+        "faces" => Some((EntityKind::Face, "faces")),
+        "loops" => Some((EntityKind::Loop, "loops")),
+        "coedges" => Some((EntityKind::Coedge, "coedges")),
+        "edges" => Some((EntityKind::Edge, "edges")),
+        "vertices" => Some((EntityKind::Vertex, "vertices")),
+        "points" => Some((EntityKind::Point, "points")),
+        "surfaces" => Some((EntityKind::Surface, "surfaces")),
+        "curves" => Some((EntityKind::Curve, "curves")),
+        "subds" => Some((EntityKind::SubdSurface, "subds")),
+        "pcurves" => Some((EntityKind::Pcurve, "pcurves")),
+        "procedural_surfaces" => Some((EntityKind::ProceduralSurface, "procedural_surfaces")),
+        "procedural_curves" => Some((EntityKind::ProceduralCurve, "procedural_curves")),
         _ => None,
     }
 }

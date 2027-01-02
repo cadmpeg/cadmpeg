@@ -15,7 +15,6 @@
 use serde_json::Value;
 
 use cadmpeg_ir::design::configuration::Overrides;
-use cadmpeg_ir::design::feature::FeatureDefinition;
 use cadmpeg_ir::queries::design::dimensions::{definition_dimensions, DefinitionDimension};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Finding;

@@ -737,10 +737,6 @@ pub(super) fn names_in(value: &Value, contains: &impl Fn(&str) -> bool) -> bool 
     }
 }
 
-pub(super) fn names(value: &Value, gone: &BTreeSet<String>) -> bool {
-    names_in(value, &|text| gone.contains(text))
-}
-
 fn reads(expression: &Value) -> bool {
     if expression.get("kind").and_then(Value::as_str) != Some("neutral") {
         return true;

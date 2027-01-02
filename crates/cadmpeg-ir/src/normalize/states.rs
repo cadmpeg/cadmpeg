@@ -127,8 +127,9 @@ impl<F: FnMut(Option<&OccurrencePath>, &mut Option<StateRef>)> Visit for WriteTa
         path: &mut Option<P>,
         state: &mut Option<S>,
     ) -> bool {
-        let path = (path as &dyn Any).downcast_ref::<Option<OccurrencePath>>();
-        let state = (state as &mut dyn Any).downcast_mut::<Option<StateRef>>();
+        let (path, state): (&dyn Any, &mut dyn Any) = (path, state);
+        let path = path.downcast_ref::<Option<OccurrencePath>>();
+        let state = state.downcast_mut::<Option<StateRef>>();
         if let (Some(path), Some(state)) = (path, state) {
             (self.0)(path.as_ref(), state);
         }
@@ -177,8 +178,9 @@ impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> Visit for 
         path: &mut Option<P>,
         state: &mut Option<S>,
     ) -> bool {
-        let path = (path as &dyn Any).downcast_ref::<Option<OccurrencePath>>();
-        let state = (state as &mut dyn Any).downcast_mut::<Option<StateRef>>();
+        let (path, state): (&dyn Any, &mut dyn Any) = (path, state);
+        let path = path.downcast_ref::<Option<OccurrencePath>>();
+        let state = state.downcast_mut::<Option<StateRef>>();
         let (Some(path), Some(state)) = (path, state) else {
             return false;
         };

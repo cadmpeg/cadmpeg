@@ -275,20 +275,20 @@ trait Below {
     fn unbox(self) -> Self::Value;
 }
 
-impl<'a, R> Below for &'a mut Node<R> {
+impl<R> Below for &mut Node<R> {
     type Value = Self;
     fn below(self) -> Vec<Self> {
-        self.operands_mut().into_iter().collect()
+        self.operands_mut().collect()
     }
     fn unbox(self) -> Self {
         self
     }
 }
 
-impl<'a, R> Below for &'a Node<R> {
+impl<R> Below for &Node<R> {
     type Value = Self;
     fn below(self) -> Vec<Self> {
-        self.operands().into_iter().collect()
+        self.operands().collect()
     }
     fn unbox(self) -> Self {
         self
@@ -470,7 +470,7 @@ walks!([] NativeOption, this, visit => {
             NativeOption::Frame(value) => step!(visit, "frame", value),
             NativeOption::List(values) => {
                 visit.enter(&"list");
-                for (index, value) in values.into_iter().enumerate() {
+                for (index, value) in IntoIterator::into_iter(values).enumerate() {
                     visit.enter(&index);
                     pending.push((visit.mark(), value));
                     visit.leave();

@@ -76,6 +76,10 @@ pub(crate) trait Visit: Sized {
 
 /// What a reading walk takes: the hooks of [`Visit`] over a borrowed value,
 /// and the way from the record to each value.
+#[expect(
+    clippy::ref_option,
+    reason = "one walk body calls this trait and `Visit` with the same fields"
+)]
 pub(crate) trait Look: Sized {
     fn id(&mut self, _: &str) {}
 

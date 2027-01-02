@@ -29,7 +29,8 @@ struct Dimensions {
 impl Look for Dimensions {
     // A pick holds no dimension of the definition.
     fn node<T: Nodes>(&mut self, record: &T) -> bool {
-        !(record as &dyn Any).is::<Picked>()
+        let record: &dyn Any = record;
+        !record.is::<Picked>()
     }
 
     fn dimension(

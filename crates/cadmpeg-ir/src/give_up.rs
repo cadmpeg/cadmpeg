@@ -48,7 +48,7 @@ mod references;
 pub(crate) mod restate;
 pub(crate) mod stand_in;
 
-use restate::{names, Restate, Schema};
+use restate::{Restate, Schema};
 
 #[derive(Debug, Default)]
 pub struct Released {

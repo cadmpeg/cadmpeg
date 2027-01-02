@@ -139,7 +139,7 @@ walks!([] Statement, this, visit => {
             } => {
                 step!(visit, "condition", condition);
                 for (name, list) in [("then", then), ("otherwise", otherwise)] {
-                    for (index, statement) in list.into_iter().enumerate() {
+                    for (index, statement) in IntoIterator::into_iter(list).enumerate() {
                         visit.enter(&name);
                         visit.enter(&index);
                         pending.push((visit.mark(), statement));
