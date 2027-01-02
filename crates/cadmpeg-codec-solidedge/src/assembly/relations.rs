@@ -24,6 +24,8 @@
 //!
 //! Stored lengths are metres and the native record states millimetres.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -401,7 +403,7 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
             occurrences,
             planes,
         } => {
-            let mut connectors = Vec::with_capacity(2);
+            let mut connectors = Vec::new();
             for (occurrence, &(origin, normal)) in occurrences.iter().zip(planes) {
                 connectors.push(plane_connector(occurrence.clone(), origin, normal));
             }
@@ -428,7 +430,7 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
             occurrences,
             planes,
         } => {
-            let mut connectors = Vec::with_capacity(2);
+            let mut connectors = Vec::new();
             for (occurrence, &(origin, normal)) in occurrences.iter().zip(planes) {
                 connectors.push(plane_connector(occurrence.clone(), origin, normal));
             }
@@ -470,7 +472,7 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
             cylinders,
             contact,
         } => {
-            let mut connectors = Vec::with_capacity(2);
+            let mut connectors = Vec::new();
             for (occurrence, &((origin, axis), radius_mm)) in occurrences.iter().zip(cylinders) {
                 let ref_dir = ReferenceRule::SOLID_EDGE_PLANE.direction(axis);
                 let surface = CylinderSurface::try_new(
@@ -514,7 +516,7 @@ fn axial_connectors(
     occurrences: &[OccurrenceId],
     axes: &[LocalPick],
 ) -> Result<[JointConnector; 2], CodecError> {
-    let mut connectors = Vec::with_capacity(2);
+    let mut connectors = Vec::new();
     for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
         connectors.push(axis_connector(Some(occurrence.clone()), origin, direction));
     }
@@ -836,7 +838,9 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
     }
     let found = collection::listing(bytes);
     let ids: Vec<u32> = if bytes.get(references_collection::FORM) == Some(&1) {
-        let (rows, _) = bytes[old_constraints_collection::LEN.min(bytes.len())..]
+        let (rows, _) = bytes
+            .get(old_constraints_collection::LEN..)
+            .unwrap_or_default()
             .as_chunks::<{ old_constraint_entry::LEN }>();
         let rows = rows.iter().take(found.declared);
         let controls: BTreeSet<Option<u32>> = rows
@@ -962,7 +966,7 @@ fn pair(
     bytes: &[u8],
     allow_assembly_line: bool,
 ) -> Result<Vec<OperandRecord>, String> {
-    let mut operands = Vec::with_capacity(2);
+    let mut operands = Vec::new();
     for (reference_at, pick_at) in [
         (assembly_planar::OPERAND_FIRST, assembly_planar::PICK_FIRST),
         (
@@ -1038,7 +1042,12 @@ fn placement(
             "axial"
         };
         record.operands = pair(cluster, types, placements, bytes, false)?;
-        record.unread_controls = Some(NativeBytes::new(bytes[PLANAR_CONTROLS_START..].to_vec()));
+        record.unread_controls = Some(NativeBytes::new(
+            bytes
+                .get(PLANAR_CONTROLS_START..)
+                .ok_or("truncated planar controls")?
+                .to_vec(),
+        ));
         return Ok(Relation {
             record,
             grounded: None,
@@ -1151,8 +1160,16 @@ fn placement(
             })
             .collect::<Result<_, String>>()?;
             record.selectors = Some([
-                u32::from(bytes[assembly_point::SELECTOR_FIRST]),
-                u32::from(bytes[assembly_point::SELECTOR_SECOND]),
+                u32::from(
+                    *bytes
+                        .get(assembly_point::SELECTOR_FIRST)
+                        .ok_or("truncated point selector")?,
+                ),
+                u32::from(
+                    *bytes
+                        .get(assembly_point::SELECTOR_SECOND)
+                        .ok_or("truncated point selector")?,
+                ),
             ]);
             record.suppressed = relation_suppressed(bytes, assembly_point::STATE, &mut notes)?;
             let flags = word(bytes, assembly_point::FLAGS)?;
@@ -1185,7 +1202,11 @@ fn placement(
             record.ratio_values = Some(values.map(Result::ok));
             expect_word(bytes, assembly_gear::ONE, ONE, &mut notes)?;
             record.flags = Some(word(bytes, assembly_gear::FLAGS)?);
-            record.mode = Some(u32::from(bytes[assembly_gear::MODE]));
+            record.mode = Some(u32::from(
+                *bytes
+                    .get(assembly_gear::MODE)
+                    .ok_or("truncated gear mode")?,
+            ));
         }
         PLANAR_CLASS => {
             check_len(bytes, assembly_planar::LEN, "planar relation")?;
@@ -1474,11 +1495,12 @@ fn angular(
                 assembly_angular_three_picks::DIRECTION_SECOND_VALUE,
             ),
         ] {
-            if bytes[at] != want {
-                notes.push(format!(
-                    "the control byte at offset {at} is {:#x}, not {want:#x}",
-                    bytes[at]
-                ));
+            if let Some(&actual) = bytes.get(at) {
+                if actual != want {
+                    notes.push(format!(
+                        "the control byte at offset {at} is {actual:#x}, not {want:#x}"
+                    ));
+                }
             }
         }
     }

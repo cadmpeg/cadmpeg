@@ -5,6 +5,8 @@
 //!
 //! Stored lengths are metres; the design states millimetres.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -604,7 +606,7 @@ pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Sel
         let raw_seeds =
             framed_monikers(proxy.bytes, &records, monikers::MonikerQuery::SmoothEdgeSeq);
         if let Some(raw_seeds) = raw_seeds {
-            let mut seed_picks = Vec::with_capacity(raw_seeds.len());
+            let mut seed_picks = Vec::new();
             for raw in raw_seeds {
                 let pick = native_pick(
                     Some(NativeName {

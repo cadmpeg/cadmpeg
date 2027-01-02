@@ -6,6 +6,8 @@
 //! plane and seed placement of each external reference determine the result
 //! placement. Unread external references use the placed pair with an assumption.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -120,7 +122,11 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 fn reflect(normal: [f64; 3], vector: [f64; 3]) -> [f64; 3] {
     let along = 2.0 * dot(normal, vector);
-    [0, 1, 2].map(|i| vector[i] - along * normal[i])
+    [
+        vector[0] - along * normal[0],
+        vector[1] - along * normal[1],
+        vector[2] - along * normal[2],
+    ]
 }
 
 fn read_making(bytes: &[u8]) -> Option<Making> {
@@ -166,8 +172,11 @@ impl Making {
             3 | 4 => None,
             _ => return None,
         };
-        if expected.is_some_and(|axis| (0..3).any(|i| (axis[i] - self.normal[i]).abs() > EPS_AXIS))
-        {
+        if expected.is_some_and(|axis| {
+            axis.into_iter()
+                .zip(self.normal)
+                .any(|(expected, actual)| (expected - actual).abs() > EPS_AXIS)
+        }) {
             return None;
         }
         let reversed = [MirrorReversal::X, MirrorReversal::Y, MirrorReversal::Z]
@@ -191,16 +200,32 @@ impl Making {
         let columns = axes.map(|axis| reflect(normal, turned(reflect(self.normal, axis))));
         let offset = 2.0 * dot(self.normal, self.point);
         let image = turned(self.normal.map(|value| offset * value));
-        let from_plane = [0, 1, 2].map(|i| image[i] + seed[i][3] - origin[i]);
+        let from_plane = [
+            image[0] + seed[0][3] - origin[0],
+            image[1] + seed[1][3] - origin[1],
+            image[2] + seed[2][3] - origin[2],
+        ];
         let reflected = reflect(normal, from_plane);
-        let rows = [0, 1, 2].map(|i| {
+        let rows = [
             [
-                columns[0][i],
-                columns[1][i],
-                columns[2][i],
-                reflected[i] + origin[i],
-            ]
-        });
+                columns[0][0],
+                columns[1][0],
+                columns[2][0],
+                reflected[0] + origin[0],
+            ],
+            [
+                columns[0][1],
+                columns[1][1],
+                columns[2][1],
+                reflected[1] + origin[1],
+            ],
+            [
+                columns[0][2],
+                columns[1][2],
+                columns[2][2],
+                reflected[2] + origin[2],
+            ],
+        ];
         Transform::affine(rows)
             .is_some_and(|expected| stored.agrees_with(expected, EPS_MIRROR_MM, EPS_MIRROR_ROT))
     }
@@ -364,10 +389,10 @@ fn read_mirror(
         return None;
     }
     let pair_count = pairs.len().checked_div(PAIR_ENTRY_LEN)?;
-    let mut seed_ids = Vec::with_capacity(pair_count);
-    let mut copy_ids = Vec::with_capacity(pair_count);
-    let mut seed_picks = Vec::with_capacity(pair_count);
-    let mut results = Vec::with_capacity(pair_count);
+    let mut seed_ids = Vec::new();
+    let mut copy_ids = Vec::new();
+    let mut seed_picks = Vec::new();
+    let mut results = Vec::new();
     let mut native_options = NativeOptions::new();
     native_options.insert(
         cadmpeg_ir::codec_name!("solidedge:copy-reference-object"),
@@ -582,7 +607,7 @@ fn order_mirrors(decoded: Vec<DecodedMirror>) -> Vec<DecodedMirror> {
         .iter()
         .filter_map(|(&id, &deg)| (deg == 0).then_some(id))
         .collect();
-    let mut ordered = Vec::with_capacity(by_id.len());
+    let mut ordered = Vec::new();
     while let Some(id) = ready.pop_first() {
         if let Some(item) = by_id.remove(&id) {
             ordered.push(item);
@@ -622,7 +647,7 @@ pub(super) fn project(
         return BTreeSet::new();
     }
     let mut created_copies = BTreeSet::new();
-    let mut features = Vec::with_capacity(ordered.len());
+    let mut features = Vec::new();
     for item in ordered {
         created_copies.extend(item.copies);
         features.push(item.feature);
