@@ -15,7 +15,7 @@ use cadmpeg_ir::ContainerKind;
 use crate::loss::U3dLossCode;
 use crate::test_support::{
     assemble_pdf, build_2d_pdf, build_3d_pdf_annotation, build_3d_pdf_embedded_file,
-    build_3d_pdf_prc_only, build_minimal_u3d, build_u3d_file,
+    build_3d_pdf_prc_only, build_block, build_minimal_u3d, build_u3d_file,
     build_u3d_with_compressed_and_pending_blocks, build_u3d_with_uncompressed_triangle,
     pdf_dict_obj, pdf_stream_obj,
 };
@@ -843,7 +843,13 @@ fn damaged_block_huge_counts_and_truncations_survive_without_panic() {
     payload.extend_from_slice(&0_u32.to_le_bytes()); // base_specular_count
     payload.extend_from_slice(&0_u32.to_le_bytes()); // base_texcoord_count
     payload.extend_from_slice(&[0_u8; 2]); // truncated compressed stream
-    let huge_u3d = build_u3d_file(false, Some(0.001), &[(0xFFFF_FF3B, &payload)]);
+    let huge_u3d = build_u3d_file(
+        0,
+        Some(0.001),
+        &[],
+        &[],
+        &[build_block(0xFFFF_FF3B, &payload, &[])],
+    );
     let decoded = U3dCodec
         .decode(&mut Cursor::new(&huge_u3d), &DecodeOptions::default())
         .expect("huge declared face count in compressed block must not abort file");
@@ -859,13 +865,17 @@ fn damaged_block_huge_counts_and_truncations_survive_without_panic() {
         *byte = 4;
     }
     let two_stream_pdf = assemble_pdf(&[
-        pdf_dict_obj(1, b"<< /Type /Catalog /Pages 2 0 R >>"),
-        pdf_dict_obj(2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
-        pdf_dict_obj(3, b"<< /Type /Page /Parent 2 0 R /Annots [4 0 R 6 0 R] >>"),
-        pdf_dict_obj(4, b"<< /Type /Annot /Subtype /3D /3DD 5 0 R >>"),
-        pdf_stream_obj(5, b"/Type /3D /Subtype /U3D", &u3d, false),
-        pdf_dict_obj(6, b"<< /Type /Annot /Subtype /3D /3DD 7 0 R >>"),
-        pdf_stream_obj(7, b"/Type /3D /Subtype /U3D", &bad_u3d, false),
+        pdf_dict_obj(1, 0, "<< /Type /Catalog /Pages 2 0 R >>"),
+        pdf_dict_obj(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        pdf_dict_obj(
+            3,
+            0,
+            "<< /Type /Page /Parent 2 0 R /Annots [4 0 R 6 0 R] >>",
+        ),
+        pdf_dict_obj(4, 0, "<< /Type /Annot /Subtype /3D /3DD 5 0 R >>"),
+        pdf_stream_obj(5, 0, "/Type /3D /Subtype /U3D", &u3d, false),
+        pdf_dict_obj(6, 0, "<< /Type /Annot /Subtype /3D /3DD 7 0 R >>"),
+        pdf_stream_obj(7, 0, "/Type /3D /Subtype /U3D", &bad_u3d, false),
     ]);
     let pdf_decoded = U3dCodec
         .decode(&mut Cursor::new(&two_stream_pdf), &DecodeOptions::default())
