@@ -131,6 +131,23 @@ fn needs_no_context(stored: &[DesignProfilePlaces], picks: &[Picked], source: &S
             .profiles_stand(stored, source.component, picks, agree)
 }
 
+/// Whether `pick` states the component that holds it. The context of a datum is
+/// stated after the operation is read.
+fn states_component(pick: &Picked, source: &Source<'_>) -> bool {
+    let PickTarget::Datum { feature, .. } = &pick.target else {
+        return pick.context.is_some();
+    };
+    pick.context.is_some()
+        || source
+            .read
+            .datum_reach(
+                source.scope,
+                source.component,
+                (feature, picked_record(pick)),
+            )
+            .is_some_and(|reach| reach.context.is_some())
+}
+
 /// The record that names `pick`.
 pub(in crate::design_v11) fn picked_record(pick: &Picked) -> Option<u32> {
     let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
@@ -279,8 +296,22 @@ pub(in crate::design_v11) fn state_revolve(
             .filter(|places| !held.contains(places))
             .all(|places| stands(places, source)),
         None => {
+            let have_one_frame = || {
+                [(of_profile, profile_picks), (of_axis, axis_picks)]
+                    .into_iter()
+                    .filter(|(_, picks)| {
+                        picks.is_empty() || !picks.iter().all(|pick| states_component(pick, source))
+                    })
+                    .filter_map(|(places, _)| places)
+                    .all(coincides)
+            };
             stored.iter().all(|places| stands(places, source))
-                && (held.is_empty() || picks.is_empty() || needs_no_context(&held, &picks, source))
+                && (held.is_empty()
+                    || picks.is_empty()
+                    || have_one_frame()
+                        && source
+                            .read
+                            .profiles_stand(&held, source.component, &picks, agree))
         }
     };
     if !stands {
