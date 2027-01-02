@@ -309,6 +309,17 @@ impl<'a> TextLexer<'a> {
     }
 
     fn finite_real(&mut self, label: &str) -> Result<FiniteReal, CodecError> {
+        if let Some((value, len)) = parse_plain_decimal(self.rest.as_bytes()) {
+            // `len` ends after ASCII bytes (`-`, `.`, `0..=9`), so it is a UTF-8 boundary.
+            if let Some(tail) = self.rest.get(len..) {
+                self.rest = tail.trim_ascii_start();
+                return FiniteReal::new(value).ok_or_else(|| {
+                    CodecError::malformed(format_args!(
+                        "non-finite {label} in text B-rep Curves table"
+                    ))
+                });
+            }
+        }
         let value = self.next(label)?.parse::<f64>().map_err(|_| {
             CodecError::malformed(format_args!("invalid {label} in text B-rep Curves table"))
         })?;
@@ -324,6 +335,140 @@ impl<'a> TextLexer<'a> {
             CodecError::malformed(format_args!("truncated {label} in text B-rep Curves table"))
         })
     }
+}
+
+const POW10_F64: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
+
+const POW10_U64: [u64; 16] = [
+    1,
+    10,
+    100,
+    1_000,
+    10_000,
+    100_000,
+    1_000_000,
+    10_000_000,
+    100_000_000,
+    1_000_000_000,
+    10_000_000_000,
+    100_000_000_000,
+    1_000_000_000_000,
+    10_000_000_000_000,
+    100_000_000_000_000,
+    1_000_000_000_000_000,
+];
+
+const EIGHT_ASCII_ZEROS: u64 = u64::from_ne_bytes([b'0'; 8]);
+const BILLION: u64 = 1_000_000_000;
+
+/// Exact Clinger fast path for plain ASCII decimals (`[-]?<int>(.<frac>)?`)
+/// with at most 15 significant digits and at most 22 effective fractional
+/// digits. Returns `None` on anything else so callers fall back to `f64::from_str`.
+pub(super) fn parse_plain_decimal(bytes: &[u8]) -> Option<(f64, usize)> {
+    let mut index = 0_usize;
+    let negative = match bytes.first() {
+        Some(b'-') => {
+            index = 1;
+            true
+        }
+        Some(_) => false,
+        None => return None,
+    };
+    let mut mantissa = 0_u64;
+    let mut sig_digits = 0_usize;
+    let mut saw_digit = false;
+    while let Some(&byte) = bytes.get(index) {
+        let Some(digit) = byte.checked_sub(b'0').filter(|&digit| digit <= 9) else {
+            break;
+        };
+        saw_digit = true;
+        if digit != 0 || mantissa != 0 {
+            if sig_digits >= 15 {
+                return None;
+            }
+            mantissa = mantissa.checked_mul(10)?.checked_add(u64::from(digit))?;
+            sig_digits = sig_digits.checked_add(1)?;
+        }
+        index = index.checked_add(1)?;
+    }
+    let mut frac_digits = 0_usize;
+    if bytes.get(index) == Some(&b'.') {
+        index = index.checked_add(1)?;
+        let mut pending_zeros = 0_usize;
+        loop {
+            if let Some(chunk) = bytes.get(index..).and_then(|tail| tail.first_chunk::<8>()) {
+                if u64::from_ne_bytes(*chunk) == EIGHT_ASCII_ZEROS {
+                    saw_digit = true;
+                    pending_zeros = pending_zeros.checked_add(8)?;
+                    index = index.checked_add(8)?;
+                    continue;
+                }
+            }
+            let Some(&byte) = bytes.get(index) else {
+                break;
+            };
+            let Some(digit) = byte.checked_sub(b'0').filter(|&digit| digit <= 9) else {
+                break;
+            };
+            saw_digit = true;
+            if digit == 0 {
+                pending_zeros = pending_zeros.checked_add(1)?;
+            } else {
+                let step = pending_zeros.checked_add(1)?;
+                let next_sig = sig_digits.checked_add(step)?;
+                let next_frac = frac_digits.checked_add(step)?;
+                if next_frac > 22 {
+                    return None;
+                }
+                if mantissa == 0 {
+                    mantissa = u64::from(digit);
+                    sig_digits = 1;
+                } else {
+                    if next_sig > 15 {
+                        return None;
+                    }
+                    let scale = *POW10_U64.get(step)?;
+                    mantissa = mantissa.checked_mul(scale)?.checked_add(u64::from(digit))?;
+                    sig_digits = next_sig;
+                }
+                frac_digits = next_frac;
+                pending_zeros = 0;
+            }
+            index = index.checked_add(1)?;
+        }
+    }
+    if !saw_digit {
+        return None;
+    }
+    if let Some(&next) = bytes.get(index) {
+        if !next.is_ascii_whitespace() {
+            return None;
+        }
+    }
+    let magnitude = if mantissa == 0 {
+        0.0
+    } else {
+        let exact = match u32::try_from(mantissa) {
+            Ok(small) => f64::from(small),
+            Err(_) => {
+                // `mantissa < 10^15`, so `hi < 10^6` and `lo < 10^9` fit in `u32`
+                // and `hi * 1e9 + lo` is exact in binary64.
+                let hi = u32::try_from(mantissa.checked_div(BILLION)?).ok()?;
+                let lo = u32::try_from(mantissa.checked_rem(BILLION)?).ok()?;
+                f64::from(hi).mul_add(1e9, f64::from(lo))
+            }
+        };
+        if frac_digits == 0 {
+            exact
+        } else {
+            exact / *POW10_F64.get(frac_digits)?
+        }
+    };
+    let value = if negative { -magnitude } else { magnitude };
+    Some((value, index))
 }
 
 pub(super) struct BinaryCursor<'a> {
