@@ -5,8 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::references::InstanceTarget;
@@ -58,7 +59,8 @@ pub(crate) fn emit_ir(
         .map(|d| d.id.clone())
         .collect();
     let mut missing_geom_by_class: BTreeMap<String, usize> = BTreeMap::new();
-    let mut derived_body_count = 0_usize;
+    // The bodies that the decoder builds for elements without saved geometry.
+    let mut built = Topology::default();
 
     // 1. Emit type definitions (walls, hosts, MEP curves, curtain symbols).
     emit_type_definitions(building, model, ir, &mut existing_defs);
@@ -89,9 +91,8 @@ pub(crate) fn emit_ir(
 
         let ch103_has_geom = attach_elem_geom(elem_geoms, wall.id, &mut def);
         if !wall.has_saved_geom && !ch103_has_geom {
-            if let Some(body_id) = try_derive_wall_body(wall, type_info, ir) {
-                def.bodies.push(body_id.clone());
-                annotations.exactness(body_id, Exactness::Derived);
+            if let Some(body_id) = try_derive_wall_body(wall, type_info, &mut built) {
+                def.bodies.push(body_id);
                 push_def_attr(
                     ir,
                     wall.id,
@@ -101,7 +102,6 @@ pub(crate) fn emit_ir(
                         "derived_straight_wall".to_owned(),
                     ))],
                 );
-                derived_body_count += 1;
             } else {
                 *missing_geom_by_class
                     .entry(wall.class_name.clone())
@@ -1176,9 +1176,8 @@ pub(crate) fn emit_ir(
 
         let ch103_has_geom = attach_elem_geom(elem_geoms, curve.id, &mut def);
         if !curve.has_saved_geom && !ch103_has_geom {
-            if let Some((body_id, src)) = try_derive_mep_body(curve, type_info, ir) {
-                def.bodies.push(body_id.clone());
-                annotations.exactness(body_id, Exactness::Derived);
+            if let Some((body_id, src)) = try_derive_mep_body(curve, type_info, &mut built) {
+                def.bodies.push(body_id);
                 push_def_attr(
                     ir,
                     curve.id,
@@ -1186,7 +1185,6 @@ pub(crate) fn emit_ir(
                     "rvt.geometry_source",
                     vec![Some(AttributeValue::String(src.to_owned()))],
                 );
-                derived_body_count += 1;
             } else {
                 *missing_geom_by_class
                     .entry(curve.class_name.clone())
@@ -1333,11 +1331,16 @@ pub(crate) fn emit_ir(
         record_placement(&mut placements, model, sys.id, def_id, label, None);
     }
 
-    if derived_body_count > 0 {
+    if !built.bodies.is_empty() {
         losses.push(RvtLossCode::BuildingBodyDerived.note(format!(
-            "derived {derived_body_count} exact building solid(s) from parametric definitions"
+            "derived {} exact building solid(s) from parametric definitions",
+            built.bodies.len()
         )));
     }
+    for key in built_keys(&built) {
+        annotations.exactness(key, Exactness::Derived);
+    }
+    ir.geometry.append(built);
     for (class_name, count) in missing_geom_by_class {
         losses.push(RvtLossCode::BuildingGeometryMissing.note(format!(
             "{count} `{class_name}` element(s) carry no saved geometry and cannot be derived deterministically"
@@ -1605,10 +1608,36 @@ fn push_compound_attrs(ir: &mut CadIr, type_id: u64, cs: &CompoundStructureData,
     }
 }
 
+/// The key of each record in the arenas that the body builders fill.
+fn built_keys(built: &Topology) -> impl Iterator<Item = AnnotationKey> + '_ {
+    let bodies = built.bodies.iter().map(|record| (&record.id).into());
+    let regions = built.regions.iter().map(|record| (&record.id).into());
+    let shells = built.shells.iter().map(|record| (&record.id).into());
+    let faces = built.faces.iter().map(|record| (&record.id).into());
+    let loops = built.loops.iter().map(|record| (&record.id).into());
+    let coedges = built.coedges.iter().map(|record| (&record.id).into());
+    let edges = built.edges.iter().map(|record| (&record.id).into());
+    let vertices = built.vertices.iter().map(|record| (&record.id).into());
+    let points = built.points.iter().map(|record| (&record.id).into());
+    let curves = built.curves.iter().map(|record| (&record.id).into());
+    let surfaces = built.surfaces.iter().map(|record| (&record.id).into());
+    bodies
+        .chain(regions)
+        .chain(shells)
+        .chain(faces)
+        .chain(loops)
+        .chain(coedges)
+        .chain(edges)
+        .chain(vertices)
+        .chain(points)
+        .chain(curves)
+        .chain(surfaces)
+}
+
 fn try_derive_wall_body(
     wall: &super::WallRecord,
     type_info: Option<&super::WallTypeRecord>,
-    ir: &mut CadIr,
+    built: &mut Topology,
 ) -> Option<BodyId> {
     if wall.class_name != "SWall"
         || !wall.joins.is_empty()
@@ -1655,7 +1684,7 @@ fn try_derive_wall_body(
     ];
     let name = format!("Wall:{}", wall.id);
     build_prism_body(
-        ir,
+        built,
         DocKey::Main,
         wall.id,
         &PrismSpec {
@@ -1674,7 +1703,7 @@ fn try_derive_wall_body(
 fn try_derive_mep_body(
     curve: &super::MepCurveRecord,
     type_info: Option<&super::MepTypeRecord>,
-    ir: &mut CadIr,
+    built: &mut Topology,
 ) -> Option<(BodyId, &'static str)> {
     let line = curve.line?;
     let p0 = line.start_point();
@@ -1686,7 +1715,7 @@ fn try_derive_mep_body(
                 return None;
             }
             let bid = build_cylinder_body(
-                ir,
+                built,
                 DocKey::Main,
                 curve.id,
                 p0,
@@ -1705,7 +1734,7 @@ fn try_derive_mep_body(
             match shape {
                 DuctSectionShape::Round => {
                     let bid = build_cylinder_body(
-                        ir,
+                        built,
                         DocKey::Main,
                         curve.id,
                         p0,
@@ -1750,7 +1779,7 @@ fn try_derive_mep_body(
                     ];
                     let name = format!("Duct:{}", curve.id);
                     let bid = build_prism_body(
-                        ir,
+                        built,
                         DocKey::Main,
                         curve.id,
                         &PrismSpec {

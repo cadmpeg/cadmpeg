@@ -6,7 +6,10 @@ use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::attributes::AttributeValue;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::ProductDefinitionKind;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::{CadIr, Exactness, ExternalDocument};
 
 use crate::ids;
@@ -195,6 +198,44 @@ fn derives_straight_unjoined_wall_and_refuses_joined_or_cut_walls() {
                 .iter()
                 .any(|v| matches!(v, Some(AttributeValue::String(s)) if s == "Concrete"))
     }));
+}
+
+/// The file stores the line, height and layers of the wall, and no B-rep.
+#[test]
+fn every_record_of_a_derived_wall_body_is_derived() {
+    let mut b = BuildingModel::default();
+    b.wall_types
+        .insert(100, basic_wall_type(100, 0.656_167_979));
+    b.walls.insert(101, straight_wall(101, 100, false));
+    let mut ir = make_ir_with_root();
+    let stored = ids::point_id(ids::DocKey::Main, 7, 0);
+    ir.geometry.points.push(Point::new(
+        stored.clone(),
+        FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("a finite point"),
+        None,
+    ));
+    let mut annotations = AnnotationBuilder::new();
+    emit_ir(
+        &b,
+        &make_base_model(),
+        &std::collections::BTreeMap::new(),
+        &mut ir,
+        &mut annotations,
+        &mut Vec::new(),
+    );
+    let annotations = annotations.build();
+    let unmarked: Vec<&str> = ir
+        .geometry
+        .identities()
+        .filter(|id| {
+            annotations
+                .exactness()
+                .get(*id)
+                .is_none_or(|note| note.entity() != Exactness::Derived)
+        })
+        .collect();
+    assert_eq!(unmarked, [stored.as_str()]);
+    assert_eq!(ir.geometry.bodies.len(), 1);
 }
 
 #[test]
