@@ -146,7 +146,6 @@ fn merge_pi_adjacent_circle_pieces(
     second: [f64; 2],
     tolerance: f64,
 ) -> Option<[f64; 2]> {
-    use std::f64::consts::TAU;
     let try_join = |left: [f64; 2], right: [f64; 2]| -> Option<[f64; 2]> {
         if !angle_at_pi(left[1], tolerance) || !angle_at_pi(right[0], tolerance) {
             return None;
