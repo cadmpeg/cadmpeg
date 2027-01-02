@@ -3,6 +3,8 @@
 //! classification, and container summary.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -246,7 +248,9 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         if header.is_legacy() {
             return Ok(Confidence::High);
         }
-        let after = &bytes[DWF_HEADER_LEN..];
+        let Some(after) = bytes.get(DWF_HEADER_LEN..) else {
+            return Ok(Confidence::No);
+        };
         if after.is_empty()
             || ArchiveSnapshot::starts_archive(after)
             || ZIP_LOCAL_SIG.starts_with(after)
@@ -570,22 +574,15 @@ pub(crate) fn read_xml_member<T>(
         )));
         return Ok(None);
     }
-    let view = match snapshot.open(ctx, member_name) {
-        Ok(view) => view,
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
-        Err(error) => {
-            losses.push(loss_code.note(format!(
-                "XML member `{member_name}` could not be expanded: {error}"
-            )));
-            return Ok(None);
-        }
-    };
-    match parser(ctx, view.window()) {
+    let outcome = ctx.run_part(|| {
+        let view = snapshot.open(ctx, member_name)?;
+        parser(ctx, view.window())
+    })?;
+    match outcome {
         Ok(parsed) => Ok(Some(parsed)),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
         Err(error) => {
             losses.push(loss_code.note(format!(
-                "XML member `{member_name}` could not be parsed: {error}"
+                "XML member `{member_name}` could not be read: {error}"
             )));
             Ok(None)
         }
@@ -612,9 +609,8 @@ pub(crate) fn read_member_bytes(
     {
         return Ok(None);
     }
-    match snapshot.open(ctx, member_name) {
+    match ctx.run_part(|| snapshot.open(ctx, member_name))? {
         Ok(view) => Ok(Some(view.window().to_vec())),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
         Err(_) => Ok(None),
     }
 }
@@ -635,9 +631,14 @@ pub(crate) fn probe_member_head(
         ZipCompression::Stored => {
             let slice = stored.window();
             let len = slice.len().min(MAX_PROBE_BYTES);
-            Ok(Some(slice[..len].to_vec()))
+            Ok(slice.get(..len).map(ToOwned::to_owned))
         }
-        ZipCompression::Deflate => ctx.inflate_probe(stored, MAX_PROBE_BYTES, false),
+        ZipCompression::Deflate => {
+            match ctx.run_part(|| ctx.inflate_probe(stored, MAX_PROBE_BYTES, false))? {
+                Ok(head) => Ok(head),
+                Err(_) => Ok(None),
+            }
+        }
         ZipCompression::Zstd | ZipCompression::Unsupported(_) => Ok(None),
     }
 }
@@ -663,8 +664,9 @@ fn open_zip_snapshot<'a>(
         Err(primary_error) => {
             if has_dwf_prefix {
                 let bytes = root.window();
-                if bytes.len() > DWF_HEADER_LEN
-                    && ArchiveSnapshot::starts_with_member(&bytes[DWF_HEADER_LEN..])
+                if bytes
+                    .get(DWF_HEADER_LEN..)
+                    .is_some_and(ArchiveSnapshot::starts_with_member)
                 {
                     if let (Some(start), Some(end)) = (
                         root.start().checked_add(DWF_HEADER_LEN),

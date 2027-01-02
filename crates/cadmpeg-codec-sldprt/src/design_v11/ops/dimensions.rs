@@ -304,13 +304,14 @@ impl Reader<'_> {
                     b,
                     along: Some(along),
                     doubled: doubled.then_some(true),
+                    sides: None,
                     value: value?,
                 })
             }
         }
     }
 
-    fn measured(&self, row: &RowDimension, read: &RowRelations) -> Option<Form> {
+    fn measured(&mut self, row: &RowDimension, read: &RowRelations) -> Option<Form> {
         use ArrayKind::{Arc, Line, Point};
         let at = self.context.sketch_anchor(&row.owner);
         let operands = row.operands.as_ref()?.iter();

@@ -682,6 +682,58 @@ fn a_part_without_a_neutral_region_records_no_assumed_source() {
     assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
+/// The transition shows the picked part with the foot of its left side on a
+/// line that is too short for a neutral region. The stored rings close with
+/// the whole left side and without the curve that the Sketch lost.
+#[test]
+fn stored_rings_state_a_part_that_the_transition_shows_without_a_neutral_region() {
+    const SHORT: u64 = 124;
+    let segments = [
+        (SHORT, (0.0, 5.0e-6), (0.0, 0.0)),
+        CAPPED_PART[0],
+        CAPPED_PART[1],
+        CAPPED_PART[2],
+        CAPPED_PART[3],
+        CAPPED_PART[4],
+    ];
+    let mut members = LEFT_PART.to_vec();
+    members.push((301, [1, 1]));
+    let bound = bind_with_work(
+        &ProfileGeometryWork::new(),
+        Form::Counted,
+        &segments,
+        &[&segments[1..5]],
+        &[(0, false, &members)],
+        (Some(&[]), After::InsertedCap),
+    );
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = bound.regions()
+    else {
+        panic!("not one trimmed region: {:?}", bound.losses);
+    };
+    assert!(hole_boundaries.is_empty());
+    let sketch_id = neutral_sketch_id(&placement());
+    let mut curves = outer_boundary
+        .iter()
+        .map(|use_| use_.entity.clone())
+        .collect::<Vec<_>>();
+    curves.sort();
+    let mut expected =
+        LEFT_PART.map(|(id, _)| neutral_sketch_curve_id(&sketch_id, id, secondary(id)));
+    expected.sort();
+    assert_eq!(curves, expected);
+    for (code, held) in [
+        (F3dLossCode::FeatureProfileRegionIdentitiesStale, true),
+        (F3dLossCode::FeatureProfileTransitionRegionAssumed, false),
+        (F3dLossCode::FeatureProfileAfterStateCapAssumed, false),
+        (F3dLossCode::FeatureProfileRegionUnresolved, false),
+    ] {
+        assert_eq!(bound.holds(code), held, "{:?}", bound.losses);
+    }
+}
+
 #[test]
 fn a_part_that_closes_against_a_flag_is_not_left_out_of_the_profile() {
     const SECOND: u64 = 124;
@@ -1034,10 +1086,14 @@ fn a_ring_with_a_lost_curve_takes_the_region_whose_material_a_cut_removes() {
 /// The Cut of `MIDDLE_PART` beside air over the left part, whose outer side
 /// is `left`.
 fn cut_beside_air(form: Form, left: &[Segment], members: &[Member]) -> Bound {
+    cut_beside_air_at(DIVIDED, form, left, members)
+}
+
+fn cut_beside_air_at(divider: Segment, form: Form, left: &[Segment], members: &[Member]) -> Bound {
     let mut rectangle = RECTANGLE[..3].to_vec();
     rectangle.extend(left);
     let mut segments = rectangle.clone();
-    segments.extend([DIVIDED, SECOND]);
+    segments.extend([divider, SECOND]);
     bind_with_work(
         &ProfileGeometryWork::new(),
         form,
@@ -1046,6 +1102,40 @@ fn cut_beside_air(form: Form, left: &[Segment], members: &[Member]) -> Bound {
         &[(0, false, members)],
         (None, After::CutBesideAir),
     )
+}
+
+/// The ring also names the outer side of the left part, with the area beyond it.
+/// The long sides can have another number of pieces now than the ring counts.
+#[test]
+fn a_part_over_air_is_left_out_when_the_rings_give_the_area_to_its_other_sides() {
+    let segments = [
+        RECTANGLE[0],
+        RECTANGLE[1],
+        RECTANGLE[2],
+        (LEFT, (0.0, 0.0), (0.0, 10.0)),
+        (DIVIDER, (8.0, 10.0), (8.0, 0.0)),
+        SECOND,
+    ];
+    for pieces in [3, 4] {
+        let members = [
+            (BOTTOM, [2, pieces]),
+            (UNLISTED, [1, 1]),
+            (TOP, [2, pieces]),
+            (DIVIDER, [1, 1]),
+            (LEFT, [1, 1]),
+        ];
+        for form in [Form::Counted, Form::Group] {
+            let bound = bind_with_work(
+                &ProfileGeometryWork::new(),
+                form,
+                &segments,
+                &[],
+                &[(0, false, &members)],
+                (None, After::CutBesideAir),
+            );
+            assert_middle_part_without_a_ring_curve(&bound);
+        }
+    }
 }
 
 #[test]
@@ -1074,6 +1164,39 @@ fn a_part_over_air_is_left_out_when_the_rings_omit_an_older_side_of_it() {
                 &bound.profile,
                 ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
             ));
+        }
+    }
+}
+
+/// The divider runs down, so its ring gives the area to the middle part. No side
+/// counts for the pick of the part over air. Where the rings name its outer side,
+/// a lost curve can have divided the part.
+#[test]
+fn a_part_over_air_with_a_later_side_is_assumed_to_be_out_of_the_profile() {
+    const LATER: u64 = LOST + 6;
+    let (_, start, end) = RECTANGLE[3];
+    let divider = (DIVIDER, (8.0, 10.0), (8.0, 0.0));
+    let mut named = MIDDLE_PART.to_vec();
+    named.push((LEFT, [1, 1]));
+    for form in [Form::Counted, Form::Group] {
+        for (left, members, assumed) in [
+            (LATER, &MIDDLE_PART[..], true),
+            (MARKED, &MIDDLE_PART, true),
+            (LEFT, &named, false),
+        ] {
+            let bound = cut_beside_air_at(divider, form, &[(left, start, end)], members);
+            let regions = match &bound.profile {
+                ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) => {
+                    regions.as_slice().len()
+                }
+                _ => 0,
+            };
+            assert_eq!(regions, usize::from(assumed), "{left}");
+            assert_eq!(
+                bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+                assumed,
+                "{left}"
+            );
         }
     }
 }
@@ -1189,6 +1312,54 @@ fn a_new_body_shows_its_profile_against_its_stored_rings() {
                     .into()
             );
         }
+    }
+}
+
+#[test]
+fn the_changed_material_settles_a_profile_whose_ring_lost_a_curve() {
+    let segments = [
+        (BOTTOM, (8.0, 0.0), (12.0, 0.0)),
+        (RIGHT, (12.0, 0.0), (12.0, 10.0)),
+        (TOP, (12.0, 10.0), (8.0, 10.0)),
+        (LEFT, (8.0, 10.0), (8.0, 0.0)),
+    ];
+    let ring = [BOTTOM, LOST, TOP, LEFT].map(|id| (id, [1, 1]));
+    let gone: [Member; 1] = [(301, [1, 1])];
+    let rings: [(u32, bool, &[Member]); 2] = [(0, false, &ring), (1, false, &gone)];
+    for (operation, stored, is_assumed) in [
+        (DesignExtrudeOperation::NewBody, &rings[..1], false),
+        (DesignExtrudeOperation::Join, &rings[..1], false),
+        (DesignExtrudeOperation::NewBody, &rings[..], false),
+        // The lost ring can be a part inside the older body.
+        (DesignExtrudeOperation::Join, &rings[..], true),
+    ] {
+        let bound = bind_with_work(
+            &ProfileGeometryWork::new(),
+            Form::Counted,
+            &segments,
+            &[&segments],
+            stored,
+            (Some(&[]), After::Added(operation)),
+        );
+        assert!(
+            matches!(
+                &bound.profile,
+                ProfileRef::Planar(
+                    PlanarProfileRef::SketchRegions { .. }
+                        | PlanarProfileRef::SketchProfiles { .. }
+                )
+            ),
+            "{operation:?} {:?}",
+            bound.profile
+        );
+        assert!(bound.inferred);
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+            is_assumed,
+            "{operation:?} {} {:?}",
+            stored.len(),
+            bound.losses
+        );
     }
 }
 
@@ -1385,22 +1556,40 @@ fn a_ring_curve_that_a_lengthened_curve_of_the_ring_cuts_off_is_no_part_of_the_o
 }
 
 /// The ring also names a line on from `UNLISTED` past the top side. It is on
-/// the line of an outline curve, and off the outline.
+/// the line of an outline curve, and off the outline. The ring names every
+/// curve of the outline.
 #[test]
-fn two_ring_curves_off_the_outline_keep_the_native_pick() {
+fn ring_curves_off_an_outline_that_their_ring_names_left_the_ring() {
     const BEYOND: u64 = 124;
     let mut ring = RING_OVER_CORNER.to_vec();
     ring.push((BEYOND, [1, 1]));
     let further = [CUT_CORNER, (BEYOND, (12.0, 10.0), (12.0, 14.0))];
     for form in [Form::Counted, Form::Group] {
         let bound = cut_beside(form, &further, &[(0, false, &ring)]);
-        assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+        assert_middle_part_without_a_ring_curve(&bound);
+    }
+}
+
+/// The line `FORMER` ran along `DIVIDER` when the ring was stored, and runs
+/// beside it now.
+#[test]
+fn a_ring_curve_beside_an_outline_curve_left_the_ring() {
+    let beside: Segment = (FORMER, (8.5, 0.0), (8.5, 9.0));
+    let ring = [
+        (BOTTOM, [2, 3]),
+        (UNLISTED, [1, 1]),
+        (TOP, [2, 3]),
+        (DIVIDER, [1, 1]),
+        (FORMER, [1, 1]),
+    ];
+    for form in [Form::Counted, Form::Group] {
+        let bound = cut_beside(form, &[beside], &[(0, false, &ring)]);
+        assert_middle_part_without_a_ring_curve(&bound);
     }
 }
 
 #[test]
 fn a_ring_curve_off_the_outline_without_a_sign_of_an_edit_keeps_the_native_pick() {
-    let beside: Segment = (FORMER, (12.0, 6.0), (20.0, 6.0));
     let partly_named: [Member; 4] = [
         (UNLISTED, [1, 1]),
         (FORMER, [1, 1]),
@@ -1416,8 +1605,7 @@ fn a_ring_curve_off_the_outline_without_a_sign_of_an_edit_keeps_the_native_pick(
         (DIVIDER, [1, 1]),
     ];
     let lost: [Member; 2] = [(BOTTOM, [2, 3]), (LOST, [1, 1])];
-    let cases: [(Segment, Stored<'_>); 3] = [
-        (beside, &[(0, false, &RING_OVER_CORNER)]),
+    let cases: [(Segment, Stored<'_>); 2] = [
         (CUT_CORNER, &[(0, false, &partly_named)]),
         (CUT_CORNER, &[(0, false, &closed), (1, false, &lost)]),
     ];

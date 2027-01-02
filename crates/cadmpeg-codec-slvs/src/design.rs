@@ -474,6 +474,7 @@ pub(crate) fn lower_design(
                     b: Operand::Entity(eb),
                     along: None,
                     doubled: None,
+                    sides: None,
                     value: Dimension::Literal(dist),
                 },
             )

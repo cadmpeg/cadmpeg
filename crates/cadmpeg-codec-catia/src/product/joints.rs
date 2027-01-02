@@ -366,10 +366,10 @@ pub(super) fn occurrence_path(path: &[Step]) -> OccurrencePath {
                         codec: cadmpeg_ir::codec_id!("catia"),
                         value: NativeNameValue::Integers(vec![i64::from(*entity_id)]),
                     }),
-                    Step::Named(name) => StepRef::Native(NativeName {
-                        codec: cadmpeg_ir::codec_id!("catia"),
-                        value: NativeNameValue::Text(name.clone()),
-                    }),
+                    Step::Named(name) => StepRef::Native(NativeName::text(
+                        cadmpeg_ir::codec_id!("catia"),
+                        name.clone(),
+                    )),
                 })
             })
             .collect(),

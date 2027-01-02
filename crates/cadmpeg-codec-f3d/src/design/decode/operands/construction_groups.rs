@@ -26,7 +26,6 @@ use crate::layout::{
 };
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
@@ -311,16 +310,12 @@ pub(crate) fn extrude_has_selected_termination(scope: &DesignParameterScope) -> 
     )
 }
 
-/// Whether `scope` has the current layout, starts at a selected face, and ends
-/// each of two sides at a target face.
-pub(crate) fn starts_and_ends_at_faces_of_two_sides(scope: &DesignParameterScope) -> bool {
+/// Whether `scope` has the current layout and ends each of two sides at a target
+/// face.
+pub(crate) fn ends_two_sides_at_faces(scope: &DesignParameterScope) -> bool {
     matches!(
         scope.extrude_prologue(),
         Some(DesignExtrudePrologue::ReferenceAware {
-            common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
-                start: DesignExtrudeStart::FromFace,
-                ..
-            },
             extent: DesignExtrudeExtent::TwoSidedToFaces,
             ..
         })
@@ -372,8 +367,7 @@ pub(super) fn extrude_operand_role(
             ))
         }
         DesignOperandRole::ROLE_0X12
-            if is_class_296_two_sided_to_faces_scope(scope)
-                || starts_and_ends_at_faces_of_two_sides(scope) =>
+            if is_class_296_two_sided_to_faces_scope(scope) || ends_two_sides_at_faces(scope) =>
         {
             Some(PendingExtrudeRole::Faces(
                 DesignExtrudeFaceEncoding::LegacyTermination,
@@ -575,9 +569,13 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return NotAGroup;
     };
     cursor = next;
-    if take_at(record_bytes, &mut cursor, 10) != Some(&[0; 10]) {
+    let Some(zero_end) = cursor.checked_add(10_usize) else {
+        return NotAGroup;
+    };
+    if record_bytes.get(cursor..zero_end) != Some(&[0; 10]) {
         return NotAGroup;
     }
+    cursor = zero_end;
     let opaque_index_at = cursor;
     let Some(opaque_scalar_at) = cursor.checked_add(4_usize) else {
         return NotAGroup;

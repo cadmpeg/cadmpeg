@@ -44,6 +44,7 @@ fn a_stored_scope_renames_its_nested_identities_and_keeps_its_tokens() {
                 work_plane_construction: Some(plane),
                 input_selections: None,
                 work_plane_entity: None,
+                work_plane_component_transform: None,
             },
         )),
         1,

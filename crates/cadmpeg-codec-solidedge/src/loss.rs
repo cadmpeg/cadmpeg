@@ -98,6 +98,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchDimensionPointsAssumed,
     SketchDimensionKindAssumed,
     SketchDimensionReferenceAssumed,
+    SketchExtremePointAssumed,
     SketchDimensionFormulaUnread,
     SketchProxyTagAssumed,
     SketchProjectedOperandAssumed,
@@ -112,6 +113,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchCurrentMemberAssumed,
     SketchSharedCurveLinkNotTransferred,
     FeatureExtentUnread,
+    FeatureAxisSourceUnread,
     FeatureRevolveSenseAssumed,
     FeatureRevolveAngleAssumed,
     FeatureLoftGuidesAssumed,
@@ -572,6 +574,10 @@ impl SolidEdgeLossCode {
                 "sketch.dimension-reference-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SketchExtremePointAssumed => (
+                "sketch.extreme-point-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SketchDimensionFormulaUnread => (
                 "sketch.dimension-formula-unread",
                 LossTaxonomy::RecordNotTyped,
@@ -621,6 +627,10 @@ impl SolidEdgeLossCode {
             Self::FeatureProfileSideAssumed => (
                 "feature.profile-side-assumed",
                 LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::FeatureAxisSourceUnread => (
+                "feature.axis-source-unread",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::FeatureRevolveSenseAssumed => (
                 "feature.revolve-sense-assumed",
@@ -1358,6 +1368,10 @@ mod tests {
             (
                 SolidEdgeLossCode::FeaturePatternCurveAssumed,
                 "feature.pattern-curve-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureAxisSourceUnread,
+                "feature.axis-source-unread",
             ),
             (
                 SolidEdgeLossCode::SheetMetalTabAssumed,

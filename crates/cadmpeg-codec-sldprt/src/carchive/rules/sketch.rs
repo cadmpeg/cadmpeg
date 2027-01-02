@@ -4930,6 +4930,7 @@ const MESH_VERTEX_NAME_REACH: usize = 32;
 /// name.
 pub(crate) fn meshvertex(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
+    r.note_facet_vertex();
     let reach = at_off(r.p, MESH_VERTEX_HANDLE_REACH, "mesh vertex reach")?;
     let Some(run) = r.find(&M12345, r.p, reach) else {
         return Err(bad(format!("mesh vertex handle at +{}", r.p)));
@@ -4966,7 +4967,9 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
     let id = r.u32()?;
     let stamp = r.u32()?;
+    let handle_at = r.p;
     let handle = r.ptr(None)?;
+    r.note_block_reference(handle_at, &handle);
     let slot = handle.value().and_then(V::as_int);
     let slot = slot.and_then(|slot| u16::try_from(slot).ok());
     if let (Some(slot), Some(&(_, at))) = (slot, r.open.last()) {
@@ -6069,6 +6072,22 @@ fn line_at(r: &Reader<'_>, run: usize) -> Option<([f64; 3], usize)> {
     crate::axis_tail::unit_direction_values(line).zip(at.checked_add(LINE_RANGE_AND_FRAME))
 }
 
+/// Where a linear pattern reads the tail of its direction, when that direction is the normal of the
+/// plane whose line has its handle block at `run`. The pattern reads the segment itself: a zero f64,
+/// then the length, the start and the unit direction, and a zero byte.
+pub(crate) fn pattern_plane_line(r: &Reader<'_>, run: usize) -> Option<usize> {
+    let owner = r.open.iter().rev().nth(1)?;
+    if &*owner.0 != "moLPattern_c" {
+        return None;
+    }
+    let (_, end) = line_at(r, run)?;
+    let range = run.checked_add(PLANE_LINE_HANDLE)?;
+    let length = range.checked_add(8)?;
+    (r.zeros(range, 8) && !r.zeros(length, 8) && r.zeros(end, 1))
+        .then(|| range.checked_add(4))
+        .flatten()
+}
+
 /// The bytes of a line's range (two f64), point and direction.
 const LINE_RANGE_AND_FRAME: usize = 64;
 
@@ -6811,6 +6830,12 @@ fn temp_axis_halves_at(r: &Reader<'_>, values_end: usize) -> Option<usize> {
         })
 }
 
+/// The seven values of a temporary axis, whose place the reader keeps for the reference.
+fn axis_values(r: &mut Reader<'_>) -> Res<V> {
+    r.note_axis();
+    f64s(r, TEMP_AXIS_VALUES)
+}
+
 pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let e = r.ptr(None)?;
     if let Some(start) = mate_selection_start(r, r.p).filter(|_| r.st.mate) {
@@ -6845,7 +6870,7 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
         {
             return Ok(V::from(e));
         }
-        let ax = f64s(r, TEMP_AXIS_VALUES)?;
+        let ax = axis_values(r)?;
         r.expect_zeros(z, &format!("temp axis {z} zero"))?;
         let nm = r.cstring()?;
         return Ok(V::List(vec![V::from(e), ax, V::Str(nm)]));
@@ -6917,18 +6942,18 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     if !off(values_end, z).is_some_and(|p| r.eq(p, &STRING_MARKER)) {
         if temp_axis_halves_at(r, values_end).is_some() {
             // No name: zero bytes with two f64 `0.5` among them, then the next object.
-            let ax = f64s(r, 7)?;
+            let ax = axis_values(r)?;
             r.p = at_off(values_end, TEMP_AXIS_HALVES_BLOCK, "tempaxis halves end")?;
             return Ok(V::List(vec![V::from(e), ax]));
         }
         if let Some(next) = object_after_zeros(r, values_end, TEMP_AXIS_UNNAMED_ZEROS) {
             // No name: zero bytes, then the next object.
-            let ax = f64s(r, 7)?;
+            let ax = axis_values(r)?;
             r.p = next;
             return Ok(V::List(vec![V::from(e), ax]));
         }
     }
-    let ax = f64s(r, 7)?;
+    let ax = axis_values(r)?;
     r.expect_zeros(z, &format!("temp axis {z} zero"))?;
     let nm = r.cstring()?;
     Ok(V::List(vec![V::from(e), ax, V::Str(nm)]))
@@ -8083,6 +8108,7 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
         position: [x, y, z],
         format,
         on_path: false,
+        path: None,
     };
     reader.u32()?;
     reader.u32()?;
@@ -8122,10 +8148,12 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
         reader.texts.push(text);
         return Ok(V::map([("text", V::Str(kind)), ("pos", pos)]));
     }
+    let from = reader.p;
     reader.st.sk.set_byref(true);
     let path = reader.ptr(None);
     reader.st.sk.set_byref(false);
     let path = path?;
+    text.path = reader.sketch_curve_in(&(from..reader.p));
     let (body, form) = text_path_body(reader, reader.p)?;
     if form == PathBlock::Searched {
         reader.layout_assumptions.push(
@@ -8501,9 +8529,10 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("sgBlock triples"));
     }
     for _ in 0..n {
+        let instance = r.u32()?;
         r.u32()?;
-        r.u32()?;
-        r.u32()?;
+        let entity = r.u32()?;
+        r.note_block_entity(instance, entity);
     }
     r.u32()?;
     let handle = r.ptr(Some(&["sgPointHandle", "sgLineHandle"]))?;

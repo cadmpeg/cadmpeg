@@ -143,6 +143,7 @@ impl Serialize for DesignParameterScope {
             );
             emit_some!("extrude_limit_faces", extrude.extrude_limit_faces);
             emit_some!("extrude_limit_vertices", extrude.extrude_limit_vertices);
+            emit_opt!("extrude_shown_end", extrude.extrude_shown_end.as_ref());
             emit_opt!(
                 "extrude_opposed_normal",
                 extrude.extrude_opposed_normal.as_ref()
@@ -384,6 +385,10 @@ impl Serialize for DesignParameterScope {
                 frame.input_selections.as_ref()
             );
             emit_opt!("work_plane_entity", frame.work_plane_entity);
+            emit_opt!(
+                "work_plane_component_transform",
+                frame.work_plane_component_transform.as_ref()
+            );
         }
         emit_opt!("work_axis_construction", self.work_axis_construction());
         if let Some(frame) = self.joint_origin_frame() {
@@ -416,6 +421,12 @@ impl Serialize for DesignParameterScope {
         }
         emit_opt!("derived_base_source", self.derived_base_source.as_ref());
         emit_opt!("derived_base_run", self.derived_base_run.as_ref());
+        if self.derived_base_without_bodies {
+            emit!(
+                "derived_base_without_bodies",
+                self.derived_base_without_bodies
+            );
+        }
         emit_opt!("component_item", self.component_item.as_ref());
         if self.component_unread {
             emit!("component_unread", self.component_unread);

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The walk over swept solids and the loft (§6.3).
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+
+use super::{Visit, VisitMut, Walk, WalkMut};
 use crate::design::ops::swept::{
     AreaStation, CenterlineAt, Connector, Correspondence, Extrude, ExtrudeDirection, ExtrudeDraft,
     ExtrudeOrigin, Guide, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart,
@@ -103,7 +107,6 @@ walk_fields! {
         section_law: _,
     }
     struct LoftSmoothing { angle, deviation }
-    struct PathExtent { along, against }
     enum PointCondition { TangentToPlane { weight, plane }, Tangent { weight }, Sharp }
     struct PointSection { point, condition }
     struct Primitive { shape, placement, output, native_options, source_settings }
@@ -228,4 +231,28 @@ walk_fields! {
         Generated { shape, turn: _ },
     }
     enum Twist { Law(f0), Angle(f0) }
+}
+
+impl Walk for PathExtent {
+    fn walk<'a, V: Visit<'a>>(
+        &'a self,
+        _: &DecodeContext<'_>,
+        visit: &mut V,
+    ) -> Result<(), CodecError> {
+        let Self { along, against } = self;
+        for fraction in [along, against].into_iter().flatten() {
+            visit.path_fraction(fraction)?;
+        }
+        Ok(())
+    }
+}
+
+impl WalkMut for PathExtent {
+    fn walk_mut<V: VisitMut>(
+        &mut self,
+        _: &DecodeContext<'_>,
+        _: &mut V,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
 }

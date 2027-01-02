@@ -1047,8 +1047,17 @@ Lengths are in the profile frame:
 | 26 | `u32` flags |
 
 A member of class `CLSID_JBspCurve2d` is a spline curve.
-The `u32` at object offset 18 is the pole count `n`.
-The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame.
+The spline body starts at object offset 10. The embedded spline of a topology
+proxy has the same body (§5.5). These offsets are relative to the start of the
+body:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` `1` or `2`, not part of the curve |
+| 4 | `u32` flag word, not part of the curve |
+| 8 | `u32` pole count `n` |
+| 16 | `n` pairs of `f64` x and y in the profile frame |
+
 One byte follows the last pole. Then come a `u32` count `m` of distinct
 knots, `m` `u32` multiplicities, and `m` `f64` knot values in increasing
 order. The first multiplicity is the order of the curve, and the
@@ -1057,7 +1066,8 @@ is unread with `sketch.unread`; the sketch states its other curves.
 If a curve member does not read, the owning feature has unstated members.
 Unread constraints do not set this field.
 No weight field is known. Each readable spline is read as polynomial with
-`sketch.polynomial-assumed`.
+`sketch.polynomial-assumed`. The projection of an embedded spline adds no second
+charge to that of its sketch spline.
 
 A member of class `CLSID_JKeyPoint2d` joins two curves and stores no
 coordinate (§5.5). Members of other classes are constraints, dimensions and
@@ -1261,7 +1271,8 @@ dimension objects. Each keypoint selector names a point of a curve in its
 stored coordinates: `0x1` selects the stored start, `0x2` selects the stored
 end, `0x4` selects the centre (or the point itself for `CLSID_JHole2d`),
 `0x20` selects the midpoint of a line, arc or bounded elliptical arc, and
-`0x40` selects a `CLSID_JPoint2d` itself. For a
+`0x40` selects a `CLSID_JPoint2d` itself. The selector `0x100` on an arc or a
+circle is read as an extreme point by the assumption below. For a
 clockwise arc or elliptical arc (direction `0`, §5.2), `0x1` maps to the
 canonical counterclockwise end and `0x2` maps to the canonical start.
 
@@ -1273,6 +1284,19 @@ A `CLSID_JKeyPoint2d` object has 46 bytes:
 | 12 | `u32` identifier of the second curve |
 | 34 | `u32` keypoint selector on the first curve |
 | 42 | `u32` keypoint selector on the second curve |
+
+The selector `0x100` on an arc or a circle names an extreme point (quadrant) of
+the curve. This is an assumption (DR-4524). In a `CLSID_JKeyPoint2d` object of
+46 bytes, the extreme point is in the x direction: it is at the x of the centre
+plus or minus the radius, and it has the y of the centre. The object does not
+store which of the two points it names. The decoder uses the one that is at the
+other point of the relation in the saved geometry. CADIR has no keypoint kind for
+an extreme point, so the decoder states two constraints: the other point is on
+the curve, and the other point is horizontally aligned with the centre. It
+charges `sketch.extreme-point-assumed`. The relation stays unread when neither or
+both extreme points are at the other point, when the extreme point is not on the
+arc, and when the other point is not a point of a curve of the same sketch. The
+selector `0x100` on a spline has no known meaning and stays unread.
 
 A `CLSID_JPointOn2d` object has 34 bytes:
 
@@ -1374,6 +1398,17 @@ parallel to the sketch x axis, `CLSID_JHoriz2d` states a horizontal line and
 
 `CLSID_JPerpendicular2d` relates two lines or a line radial to a circular arc
 or circle. `CLSID_JColinear2d` relates two lines.
+
+A 22-byte `CLSID_JPerpendicular2d` object can also relate a `CLSID_JHole2d` and
+a line, in each order. The line passes through the centre of the hole, as it
+does for a circle. The sketch states a hole position as a point. Thus the
+decoder states that this point and the line coincide. The line is the embedded
+line of a topology proxy, as stated below, or a line of the sketch. A centre that
+is not on the line or its extension is counted in `sketch.relation-disagrees`.
+The relation stays unread between a hole and another curve, and in the 18-byte
+record. A `CLSID_JTangent2d` object can relate a hole and a projected line that
+passes through the centre of the hole. A tangent line does not do that, and the
+relation stays unread (DR-4523).
 
 A `CLSID_JFix2d` object has 30 bytes:
 
@@ -1541,6 +1576,9 @@ tangent arc:
 | 12 | `u32` identifier of the fillet arc |
 | 16 | `u32` identifier of the second curve |
 
+`FilletCns` is the older name of this class. Its object has the same length and
+the same fields, and the decoder reads it in the same way.
+
 A `CLSID_JOffsetCns2d` object holds `N` pairs of curves:
 
 | Offset | Field |
@@ -1573,9 +1611,10 @@ When every source identifier in a `CLSID_JOffsetCns2d` record names a
 `0xC8 0x02 vv 0x43 0x02`, `0xC8 0x02 vv 0x47 0x02`, `0xC8 0x04 vv 0x49 0x02`,
 `0xC8 0x04 vv 0x41 0x06`, `0xC8 0x02 vv 0x46 0x02`, `0xC8 0x02 vv 0x42 0x00`,
 `0xC8 0x02 vv 0x42 0xFF`, `0xC8 0x04 vv 0x49 0x00`, `0xC8 0x04 vv 0x48 0x00` to
-`0xC8 0x04 vv 0x48 0x03` or `0xC8 0x0B vv 0x07 0x00` at offset 16 (or 20 when flags bit `0x80000000` is
-set, with bit `0x80` of `vv` set) and one unique embedded 2D line, circle or arc
-marker (`0x02 0xC0 0x13 0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
+`0xC8 0x04 vv 0x48 0x03`, `0xC8 0x0B vv 0x07 0x00`, `0xC8 0x0B vv 0x03 0x00`,
+`0xC8 0x0B vv 0x05 0x00` or `0xC8 0x0B vv 0x09 0x00` at offset 16 (or 20 when flags bit `0x80000000` is
+set, with bit `0x80` of `vv` set) and one unique embedded 2D marker of a spline (below) or of a line,
+circle or arc (`0x02 0xC0 0x13 0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
 ...` followed by centre `f64` pair, radius `f64`, direction byte `0`/`1`, and
 start/end angle `f64` pair), the decoder compares each destination sketch curve
 with its projected curve. When every pair matches its destination curve within tolerance
@@ -1597,6 +1636,26 @@ sketch curve on another line or circle is counted in
 `sketch.relation-disagrees`, and so is a sketch curve with other ends on its
 projected curve when the record states a distance other than zero. With another
 source kind, a proxy pair at distance zero with other ends stays unread.
+
+The marker of an embedded spline is
+`02 00 43 83 94 E1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00`.
+The spline body of §5.2 follows this marker. Its poles are in sketch
+coordinates, in metres. The first `u32` of an embedded body is `1`. The projected
+spline and the sketch spline have the same poles and knots within the length
+tolerance. The decoder compares them in the same direction and in the reversed
+direction, in which the poles have the opposite order and the knot intervals
+too. An equal sketch spline has the derivation mode `Project`. With source
+kind `1` and a zero distance, or in a link:
+
+- A sketch spline with the same knots and another pole is counted in
+  `sketch.relation-disagrees`.
+- A sketch spline with other knots stays unread with its own reason. A trimmed
+  spline has other knots, and the decoder does not compare the parts of two
+  splines.
+
+An offset record of another kind or distance states nothing for a sketch spline
+that is not equal to its projected spline. A comparison of the ends of two
+splines (below) does not prove that one is the offset of the other.
 
 A sketch in the context of an assembly can include an edge of another part. The
 source identifier of the pair then names a `CLSID_JExtRefObject` (§6.2), and the
@@ -1644,9 +1703,12 @@ source proxy of a link or of an offset pair can also have a variant byte of an
 older save, with one of the tags of the relation operands below. Such a record
 charges `sketch.proxy-tag-assumed`. The decoder states the link as it states a
 pair of source kind `1` with a zero distance. The decoder assumes that a full
-circle can have kind `4`. No embedded marker of an ellipse or a spline is known,
-so a link from such a source stays unread. Another kind, another length and another value after offset 20 stay
-unread.
+circle can have kind `4`. The kind of a linked spline is not known. When the
+sketch curve and the embedded curve are splines, the decoder assumes that a kind
+outside the table is the kind of a spline, and charges
+`sketch.projected-operand-assumed` when it states the link (DR-4523). No embedded
+marker of an ellipse is known, so a link from such a source stays unread. Another
+kind, another length and another value after offset 20 stay unread.
 
 The `0xC8 0x04 vv 0x41 0x06` projected-profile-curve
 proxy also supplies projected points and lines for `CLSID_JKeyPoint2d`,
@@ -1659,8 +1721,8 @@ and its state flags at offset 15:
 | Offset | Field |
 | ---: | --- |
 | 8 | `u8` dimension kind |
-| 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: radial difference) |
-| 12 | `u8` radial-difference flag (`1` for concentric radial difference) |
+| 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: concentric radial difference when byte 12 is `1`); in an angle with one operand, bit `0x04` selects the sketch axis |
+| 12 | `u8` radial-difference flag (`1` for concentric radial difference when bit `0x80` of byte 11 is set) |
 | 15 | `u8` state flags; bit `0x01` is set for a driving dimension |
 | 17 | `u8` legacy measure flags; bit `0x01` selects an axis distance |
 
@@ -1668,7 +1730,7 @@ and its state flags at offset 15:
 | ---: | --- |
 | 1 | linear distance |
 | 2 | radius |
-| 3 | angle between two lines |
+| 3 | angle between two lines, or between one line and a sketch axis |
 | 4 | diameter |
 | 5 | diameter, single-operand extended form |
 | 9 | distance from a reference line |
@@ -1728,11 +1790,11 @@ A record of an older save stores `n` at one of these offsets:
 | `112` | 38 | keypoint selector at entry offset 26, or point index at entry offset 18 |
 | `100` | 38 | keypoint selector at entry offset 26 |
 | `92` | 30 | keypoint selector at entry offset 26 |
-| `88` | 22 | none |
+| `88` | 22 | point index at entry offset 18 |
 
 The entries start at `b + 4`. Each entry starts with the `u32` curve identifier.
 An entry of 30 bytes stores the keypoint selector at entry offset 26. An entry
-of 22 bytes stores no selector. The value starts 16 bytes after the last
+of 22 bytes stores a point index and no keypoint selector. The value starts 16 bytes after the last
 operand, at `b + 20 + e * n`. The kind and the orientation flags have the same
 offsets in all forms.
 
@@ -1746,13 +1808,29 @@ point indices do not give the stored value, the decoder reads the keypoint
 selectors at entry offset 26 and the orientation flags at offset 11. The order
 of these two readings is an assumption (DR-5496). If both readings give the
 stored value at different points, the decoder uses the point indices and charges
-`sketch.dimension-points-assumed`.
+`sketch.dimension-points-assumed`. In this comparison, a selector that names an
+extreme point stands for the centre of its curve, because the decoder states the
+distance to the centre.
+
+A two-operand record with the count at `88` stores a point index at entry offset 18.
+The index has the meaning that it has in the form with the count at `112`. Bit
+`0x01` at offset 17 has no known meaning in this form: the orientation flags at
+offset 11 select the axis as they do with a keypoint selector. The indices `0`
+and `1` occur, on lines and hole positions. The meaning of index `2` in this form
+is an assumption (DR-5496): the decoder states a distance to that point only when
+the saved geometry gives the value, and charges
+`sketch.dimension-points-assumed`. If it does not give the value, the dimension
+stays unread. An index that names no point of its curve leaves the dimension
+unread, unless the value is a distance of whole lines.
 
 At the count offsets `144`, `124`, `112`, `100`, `92` and `88`, the `u32` eight
 bytes after the last operand names a reference line, or is zero. With a reference
 line, the value is the perpendicular distance from that line to the selected
 point of the other operand. The orientation flags do not give that distance. A
 nonzero reference must name one of the two operands.
+
+In an angle with one operand, the word is zero, or its meaning is not known. The
+rule for that angle follows below.
 
 In a dimension of kind `1` between two sketch curves at the count offsets `144`,
 `124` and `100`, this use of the word is an assumption (DR-5496). The decoder first
@@ -1779,10 +1857,13 @@ record it can also state the extent of the line along x or y, which the
 orientation flags select. The decoder states the extent only if the value
 agrees with it and does not agree with the length.
 
-A two-operand record with 22-byte entries states a dimension only if the value
+A two-operand linear record with 22-byte entries states a dimension only if the value
 is the distance between two parallel lines, or if both entries name one line
-and the value is its length or its extent. All other two-operand records of
-this form stay unread, because the entries store no selector.
+and the value is its length or its extent, or if the value is the distance of the
+points that the indices select. The decoder tests the whole parallel lines before
+the reference line and the points. If the selected points do not give the value,
+the decoder counts the dimension in `sketch.relation-disagrees`. An angle of kind
+`3` in this form stays unread.
 
 That bit `0x01` at offset 15 is the driving state in the forms with the count at
 `92` and `88` is an assumption (DR-5496). The decoder charges
@@ -1802,11 +1883,59 @@ For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
 (`0x00`), vertical (`0x04`) or aligned (`0x01`) distance.
 
+A dimension of kind `1` with byte 12 equal to `1` and bit `0x80` of byte 11 set
+measures between two concentric arcs. The value is the absolute difference of
+the two radii. The record has the count at `144`, `124` or `112`, and both
+operands have the keypoint selector `0x1` or both have `0x4`. Two circles follow
+the same rule by the same geometry. CADIR gives no measure for a distance
+between two circles, so the decoder states no relation, and the dimension stays
+unread (DR-4524). A record of kind `1` with bit `0x80` of byte 11 set and byte
+12 equal to `0`, or with byte 12 equal to `1` and bit `0x80` clear, has no known
+meaning and stays unread, also when an operand is a topology proxy.
+
+A dimension of kind `3` with two operands is the angle between two lines. With
+one operand, it is the angle between that sketch line and an axis of the sketch.
+Bit `0x04` of byte 11 selects the axis: set for the local y axis, clear for the
+local x axis. This applies at the count offsets `144`, `124`, `112`, `100`, `92`
+and `88` when the reference word is zero. The value is in radians. Let `h` be
+the direction of the line from its start to its end, measured counterclockwise
+from the axis. The value is `h`, `2π - h`, `π - h` or `π + h`. Two lines have
+the same four sectors. The bits `0x08`, `0x10` and `0x20` of byte 11 differ
+between these records, and their meaning is not known (DR-4524).
+
+The decoder states the axis as `Operand::Frame(XAxis / YAxis)` and first, then
+the line, without a sector. It compares the value with the axis of the bit only.
+A value that no sector of that axis gives is counted in
+`sketch.relation-disagrees`, also when the other axis gives it. A dimension with
+one operand stays unread in `sketch.relations-unread` in these cases:
+
+- The reference word is not zero. The value then agrees with neither axis, and
+  its meaning is not known.
+- The count is at offset `140`, `136`, `120` or `104`. The axis bit and the
+  reference word are not known in these forms.
+- The operand is not a line.
+
+An angle of zero or less, or of `2π` or more, stays unread for one operand and
+for two.
+
+In a linear dimension, the keypoint selector `0x100` on an arc or a circle is
+also read as an extreme point (DR-4524). For a vertical distance it is an extreme
+point in the x direction, which has the y of the centre. For a horizontal distance
+it is an extreme point in the y direction, which has the x of the centre. In these
+two cases, the distance to the centre is the same constraint. When the saved
+geometry gives the value, the decoder states the distance to the centre and
+charges `sketch.extreme-point-assumed`. A distance from a line must also run along
+the x or the y axis: the line is parallel to the other axis. If the reference word
+names that line, its direction gives the axis; if not, the axis must be that of
+the orientation flags. An aligned distance, and a value that is not the distance to
+the centre, stay unread. The second group contains each distance along the axis in
+which the extreme point and the centre differ by the radius.
+
 An operand of a relation can name a `CLSID_JMTopologyProxy` in place of a
 sketch curve. The proxy then stands for a model edge, a reference plane seen
 edge-on, or a curve of another profile. It holds the geometry of the operand in
-sketch coordinates, in metres, as one embedded 2D line, circle or arc after the
-19-byte marker of its class. The proxies with these tags hold such a curve. The
+sketch coordinates, in metres, as one embedded 2D line, circle, arc or spline
+after the 19-byte marker of its class. The proxies with these tags hold such a curve. The
 tag is at offset 16, or at offset 20 when bit `0x80000000` of the flags word at
 offset 8 is set, and `vv` is the variant byte of §7.6:
 
@@ -1822,6 +1951,9 @@ offset 8 is set, and `vv` is the variant byte of §7.6:
 | `C8 04 vv 49 02` | `01` |
 | `C8 04 vv 49 00` | `01` |
 | `C8 0B vv 07 00` | `FF` |
+| `C8 0B vv 03 00` | |
+| `C8 0B vv 05 00` | |
+| `C8 0B vv 09 00` | |
 
 The fifth byte belongs to the tag in newer saves only. In older saves it takes
 the values of the second column, and the proxy holds the same content. That the
@@ -1852,10 +1984,13 @@ The relations use the embedded curve in this way:
   selectors of a circle and an arc are those of a sketch curve. In a shorter
   record, the point number names the point of the embedded line by the table of
   the shorter records: `0` is the first point, `1` is the second point and `2` is
-  the middle. This applies also to a reference plane seen edge-on.
+  the middle. This applies also to a reference plane seen edge-on. On a spline,
+  `0x1` is the start and `0x2` is the end, as on a sketch spline. Its middle point
+  and its point numbers in a shorter record stay unread.
 - `CLSID_JParallel2d`, `CLSID_JPerpendicular2d` and `CLSID_JTangent2d`: the
   relation holds between the sketch curve and the embedded curve. A line that
-  is perpendicular to a circle passes through its centre.
+  is perpendicular to a circle passes through its centre. An embedded line that
+  is perpendicular to a `CLSID_JHole2d` passes through the centre of the hole.
 - `CLSID_JSymmetric2d`: the axis at offset 8 is the embedded line, and the
   sketch curves at offsets 12 and 16 are mirror images in it.
 - `CLSID_JDim`: the operand entry has the same layout for a proxy as for a
@@ -1879,6 +2014,10 @@ These uses of the embedded curve are an assumption (DR-4523):
   point that it names on a sketch arc or circle.
 - `CLSID_JIntersect2d`: one or both intersecting curves are embedded curves. The
   keypoint lies on both curves.
+- `CLSID_JPointOn2d` and `CLSID_JIntersect2d` with an embedded spline: the
+  keypoint lies on the spline. The extension of a spline is not known. Thus a
+  keypoint that is not on the spline leaves a current record unread. In a shorter
+  record, it is a disagreement, as on a sketch spline.
 - `CLSID_JSymmetric2d`: one or both mirrored curves are embedded curves. A
   relation that has a reference plane as a mirrored curve stays unread.
 - `CLSID_JFilletCns2d`: the fillet arc is a sketch curve, and one or both curves
@@ -1906,15 +2045,16 @@ of these rules that gives the stored value:
 
 The keypoint selector of the proxy entry names a point of the embedded curve as
 it does for `CLSID_JKeyPoint2d`. A point index of a record with the count at
-`112` names a point of the embedded curve by the same table as a point of a
-sketch curve. For a record with a proxy operand, the decoder tries the keypoint
+`112` or `88` names a point of the embedded curve by the same table as a point of a
+sketch curve. For a record with a proxy operand that stores both, the decoder tries the keypoint
 selectors before the point indices. This order is an assumption (DR-5496), with
 `sketch.dimension-points-assumed` when both give the value at different points.
 
 The ends of the embedded line of a reference plane are the extents of its
 display and have no lasting meaning. The decoder states no distance to such an
 end: a dimension whose value only that end gives stays unread. A selector
-`0x100` on an arc has no known meaning, so its dimension stays unread. A
+`0x100` on an arc or a circle, of the sketch or embedded, has the meaning that it
+has between two sketch curves. A
 dimension with a readable proxy whose value no rule gives is counted in
 `sketch.relation-disagrees`.
 
@@ -1924,14 +2064,17 @@ on it. The relation states the proxy as that plane when the plane resolves and
 the embedded line lies on it. It states another proxy as `Operand::Model` with a
 native pick that carries the curve as a 3D witness. A relation that the saved
 geometry does not have is counted in `sketch.relation-disagrees`. A proxy
-without an embedded marker, with more than one, with a marker of another class
-such as a spline, or with a value that is not finite stays unread. All embedded
+without an embedded marker, with more than one, with a marker of another class,
+or with a value that is not finite stays unread. A relation that needs more of an
+embedded spline than its points, its ends and its end tangents stays unread, such
+as a mirrored spline. A relation that uses an embedded spline charges
+`sketch.polynomial-assumed` (§5.2). All embedded
 markers start with `02` and end with the thirteen bytes
 `D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00`.
 
 A member list can name the proxy itself. The proxy is an operand and not a
 relation. It is counted as an unread member only when no relation or dimension
-of the sketch names it.
+of the sketch and no axis of a read revolve or helix (§6.4, §6.5) names it.
 
 Each unread profile member is counted by class and reason in
 `sketch.relations-unread`. Because all profiles of a `CLSID_JProfileSet` with
@@ -1997,7 +2140,8 @@ and references when it has no neutral expression.
 
 The saved curves decide these relations: a horizontal or vertical line, two
 parallel, perpendicular, tangent, equal, concentric or collinear curves, two
-points that coincide or align, and a point on a line or on a circle. A line
+points that coincide or align, a point on a line or on a circle, and the centre
+of a hole on a line that is perpendicular to the hole. A line
 and a circle that are perpendicular are compared only when one of them is a
 projected curve. An offset
 of two lines must be the same at both ends of the line. Two offset arcs must
@@ -2328,6 +2472,48 @@ axis in model space, and the three `f64` at offset 37 are the unit axis
 direction. When present, the `f64` at offset 69 is the finite axis length in
 metres. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
 
+The full form of the axis object holds one source block of 48 bytes, which
+names the object that the axis follows. The start of the block varies with the
+length of the object: `244` in an object of about 560 bytes, and `253` in one of
+660 to 680 bytes. Find it by its class identifier and the other fixed fields. The
+class identifier occurs again later in the object, at `464` or `557`. The `u32`
+values `0` and `1` follow it there. That block is no source block, and its use is
+not known.
+
+| Offset in the block | Field |
+| ---: | --- |
+| 0 | class identifier `D0 81 00 D6 01 12 CE 11 8E 3B 08 00 36 01 EC 31` |
+| 16 | `u32` `16` |
+| 20 | `u32` `0x80000000` |
+| 24 | `u32` identifier of the source object |
+| 28 | identifier `C0 FD 6A A1 C5 AE CD 11 8B A4 08 00 36 24 FC 01` |
+| 44 | `u32` `16` |
+
+The short form of 183, 187 or 203 bytes has no source block and names no
+source. The source is one of these objects:
+
+- A `CLSID_JLine2d` of the sketch of the step. The axis follows that line.
+- A `CLSID_JMTopologyProxy` that holds one line in the coordinates of the sketch
+  (§5.5). The axis follows the axis of the sketch or the reference plane that
+  the relation rules of §5.5 give. An axis on a reference plane is the line
+  where that plane and the plane of the sketch meet. For a model edge, and for a
+  plane that does not resolve, the axis follows a native pick that carries the
+  line as a 3D witness.
+
+The stored direction can be opposite to the source line. The turn uses the
+stored direction. The decoder then states the input as reversed.
+
+The decoder states the source only when both ends of its line are within
+`1e-4` mm of the stored axis and the sine of the angle between them is not more
+than `1e-6`. The same limits apply to an axis of the sketch that a proxy gives,
+and a reference plane must be within `1e-4` mm of both ends. These cases keep
+only the stored point and direction and charge `feature.axis-source-unread`: a
+line, a sketch axis or a reference plane that is not on the axis, a line that is
+not in the sketch of the step, a source of another class, a source object that is
+absent, a proxy without exactly one line, an incomplete source block, and more
+than one source block. The use of a proxy with the tag of an older save charges
+`sketch.proxy-tag-assumed`.
+
 A revolved feature of extent kind `13` turns by the stored angle, which can be
 a full turn. A feature of extent kind `17` stores the same side, axis and angle
 slots, and its angle is `2π`. If the angle of kind `17` is smaller, the decoder
@@ -2370,6 +2556,12 @@ list header `0x80000010`, count `5`, and `0x80000000`.
 | 676 | thin-wall remove-inside object |
 | 696 | thin-wall thickness object |
 | 716 | thin-wall side object |
+
+The axis can name its source, as the axis of a revolved feature does (§6.4).
+The z axis of the helix frame follows that source, under the same conditions and
+with the same loss. A helix that runs from the end of its axis has a z axis
+opposite to the stored direction, and the input is reversed where that z axis is
+opposite to the source line.
 
 Taper side `4` and an absent side apply the angle inward. Side `5`
 applies the angle outward. A positive inward angle decreases the radius

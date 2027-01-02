@@ -3,9 +3,10 @@
 use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
-use cadmpeg_ir::design::names::NameKind;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::options::{BodyForm, BooleanOp};
-use cadmpeg_ir::design::selection::{Picks, SelectionRule};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, SelectionRule};
 
 use super::super::dressup::unread;
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
@@ -750,7 +751,7 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
             chain: None,
             partial: false,
             name: "Sweep1".to_owned(),
-            section: None,
+            section: crate::carchive::reader::WalkedSweepSection::Unread,
             path,
             options: options.map(|(diameter_m, thin)| WalkedSweepOptions {
                 thin,
@@ -826,6 +827,8 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
     let face = |side| Some(WalkedEntity::Face(list(side)));
     let edge = |side| Some(WalkedEntity::Edge(vec![list(side), list(side + 1)]));
     let read = |lists: Vec<Vec<Option<WalkedEntity>>>| {
+        let mut members = lists.iter().flatten().flatten();
+        let names_loop = members.any(|member| matches!(member, WalkedEntity::Loop(_)));
         let mut exact = ExactProfiles::default();
         let lists = lists
             .into_iter()
@@ -834,7 +837,10 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         walk_of(&mut exact, &lane.id).fillet_lists = lists;
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
-        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let code = SldprtLossCode::DesignLoopEdgesAssumed.kind();
+        let assumed = typed.operations.iter().any(|note| note.code == code);
+        assert_eq!(assumed, names_loop);
         let feature = timeline_feature(&timeline, "Fillet1");
         let Operation::Fillet(fillet) = &feature.definition.operation else {
             panic!("expected fillet")
@@ -938,6 +944,48 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
         };
         assert_eq!(count, picked);
     }
+    // The third list holds loops: the face of each, and the faces around it.
+    let side = |index: u32| WalkedFaceHop {
+        own: index.to_le_bytes().to_vec(),
+        ..hop("moExtensionSurfIdRep_c")
+    };
+    let around = |sides: &[u32]| {
+        let hops = sides.iter().map(|index| side(*index)).collect();
+        Some(WalkedEntity::Loop(hops))
+    };
+    let of_loops = |sides: &[u32]| {
+        let loops = vec![around(sides)];
+        let lists = vec![vec![edge(1)], vec![], loops, vec![], vec![None]];
+        let FilletSet::Edges { edges, .. } = read(lists) else {
+            panic!("a fillet of edges")
+        };
+        let Picks::Rule { terms, .. } = edges.picks else {
+            panic!("the terms of a fillet with a loop")
+        };
+        let rules = terms.iter().map(|term| &term.rule).collect::<Vec<_>>();
+        assert_eq!(rules, [&SelectionRule::Explicit, &SelectionRule::LoopEdges]);
+        let index = |name: &TopoName| match name {
+            TopoName::Generated { index, .. } => index.unwrap(),
+            _ => panic!("a face of the boss"),
+        };
+        match terms[1].seeds.as_slice() {
+            [Picked {
+                target: PickTarget::Entity(face),
+                ..
+            }, Picked {
+                target: PickTarget::Entity(TopoName::Bounded { faces, ends, .. }),
+                ..
+            }] => (
+                index(face),
+                faces.iter().map(index).collect::<Vec<_>>(),
+                ends.iter().map(index).collect::<Vec<_>>(),
+            ),
+            _ => panic!("a face and an edge"),
+        }
+    };
+    assert_eq!(of_loops(&[9, 3, 4, 5, 6]), (9, vec![3, 9], vec![4, 6]));
+    assert_eq!(of_loops(&[9, 3, 4]), (9, vec![3, 9], vec![4]));
+    assert_eq!(of_loops(&[9, 3]), (9, vec![3, 9], vec![]));
 }
 
 #[test]
@@ -1320,6 +1368,48 @@ fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
             Picks::Unread => panic!("the edges are read"),
         };
         assert_eq!(read, picked);
+    }
+}
+
+#[test]
+fn a_scanned_edge_that_a_chamfer_does_not_take_orders_no_feature() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Chamfer Name="Chamfer1" id="44"><Dimension Name="D1">2mm</Dimension></Chamfer><Feature Name="Later" id="50"/></Keywords>"#,
+        &[
+            ("moICE_c", "Boss", 42),
+            ("Chamfer_c", "Chamfer1", 44),
+            ("moICE_c", "Later", 50),
+        ],
+    );
+    let list = |producer, side| vec![74, producer, 7, 0, side];
+    let edge = |producer| vec![list(producer, 1), list(producer, 2)];
+    for listed in [true, false] {
+        let mut native = crate::test_support::native::sldprt_native(&ir);
+        let record = native.feature_histories[0].features[1].id.clone();
+        let names = native.feature_input_lanes[0].names.clone();
+        let mut lane = super::super::dressup::lane("0", &record, &[(edge(50), None)]);
+        lane.names = names;
+        let name = lane.names.iter().find(|name| name.value == "Chamfer1");
+        let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+        let mut exact = ExactProfiles::default();
+        if listed {
+            let lists = [vec![Some(WalkedEntity::Edge(edge(42)))], vec![], vec![]];
+            let lists = lists.into_iter().map(|members| WalkedList { at, members });
+            walk_of(&mut exact, &lane.id).fillet_lists = lists.collect();
+        }
+        native.feature_input_lanes = vec![lane];
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let [boss, chamfer, later] =
+            ["Boss", "Chamfer1", "Later"].map(|name| &timeline_feature(&timeline, name).id);
+        let orders = |feature: &FeatureId| {
+            let pair = (feature.clone(), chamfer.clone());
+            typed.named.contains(&pair)
+        };
+        assert_eq!((orders(boss), orders(later)), (listed, !listed));
     }
 }
 

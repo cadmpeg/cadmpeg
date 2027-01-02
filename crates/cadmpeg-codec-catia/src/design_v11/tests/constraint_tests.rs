@@ -755,6 +755,7 @@ fn a_line_length_is_the_distance_of_the_ends_of_the_line() {
         b,
         along: Some(DistanceAxis::Aligned),
         doubled: None,
+        sides: None,
         value,
     } = stated(&result)
     else {
@@ -808,6 +809,7 @@ fn a_line_length_is_the_distance_of_the_ends_of_the_line() {
         b: Operand::Entity(end_id),
         along: Some(DistanceAxis::Aligned),
         doubled: None,
+        sides: None,
         value,
     } = stated(&named)
     else {

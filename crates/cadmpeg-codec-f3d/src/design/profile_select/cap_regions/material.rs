@@ -20,10 +20,16 @@
 //! have that curve on its outline, and the rings would name it. When this rule
 //! does not decide each such region, the rings pick the ones around which they
 //! run.
+//!
+//! A region over which nothing changes can hold a point where no face shows
+//! whether the step had work there. Such a region is open: the rings can rule it
+//! out as above, and the reading states no regions when they pick it.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use cadmpeg_core::CodecError;
@@ -31,6 +37,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalEdgeSample, AsmHistoricalEnvelope,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
+    HistoricalFaceSurface,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -41,27 +48,33 @@ use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use super::{
     boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance, edge_piece,
     full_circle, oriented_loops, parallel_vectors, refined_samples, ring_bounds, sides_of_middle,
-    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame,
-    Sampled, Step, SIDE_OFFSET,
+    Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame, Sampled, Step, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::geometry::elliptical_arcs::EllipticalArcs;
-use crate::design::geometry::{atomic_regions_with, ProfileGeometryWork};
+use crate::design::geometry::{atomic_regions_with, boundary_use_chords, ProfileGeometryWork};
 use crate::design::profile_select::ring_names::{Claim, Named, NamedSides, RingNames};
 use crate::design::profile_select::transition_check::OutlineEdits;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse};
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
+mod curved_wall;
+pub(in crate::design::profile_select) mod divided;
 mod half_cylinder;
 pub(in crate::design::profile_select) mod ring_areas;
 
+use curved_wall::{arc_chords, box_corners, surface_hull, Section};
 use half_cylinder::{Cylinder, Edge, HalfCylinder};
 
 const PERPENDICULAR_WALL: f64 = 1.0e-9;
 // resource-cap: MAX_COLUMN_FACES = 4
 const MAX_COLUMN_FACES: usize = 20_000_000;
+// resource-cap: MAX_WALL_CHORDS = 4
+const MAX_WALL_CHORDS: usize = 400_000;
+// resource-cap: MAX_CHORD_TESTS = 4
+const MAX_CHORD_TESTS: usize = 200_000_000;
 const EVERYWHERE: Aabb2 = Aabb2 {
     min_u: f64::NEG_INFINITY,
     min_v: f64::NEG_INFINITY,
@@ -102,6 +115,8 @@ impl Height {
 struct Sheet {
     height: Height,
     pieces: Vec<PlanarSegment>,
+    /// One piece of each edge: the middle one of the chords along a curved wall.
+    middles: Vec<PlanarSegment>,
     bounds: Aabb2,
     /// The boxes of the edges that are read from samples alone.
     sampled: Vec<Aabb2>,
@@ -206,11 +221,30 @@ struct CoverFace {
 }
 
 enum Wall {
-    Plane { at: Point2, normal: Vector3 },
-    Cylinder { center: Point2, radius: f64 },
+    Plane {
+        at: Point2,
+        normal: Vector3,
+    },
+    Cylinder {
+        center: Point2,
+        radius: f64,
+    },
+    /// A spline surface or an elliptical cylinder.
+    Curved(Rc<Section>),
 }
 
 impl Wall {
+    /// Whether this and `new` are curved walls and the section of this one runs
+    /// through all `corners` of `new`.
+    fn holds_curved(&self, new: &Self, corners: &[Point2], tolerance: f64) -> bool {
+        match (self, new) {
+            (Self::Curved(section), Self::Curved(_)) => corners
+                .iter()
+                .all(|corner| section.passes(*corner, tolerance)),
+            _ => false,
+        }
+    }
+
     fn same_carrier(&self, other: &Self, frame: &PlaneFrame, tolerance: f64) -> bool {
         match (self, other) {
             (
@@ -256,6 +290,9 @@ struct State<'a> {
     envelopes: FastMap<i64, Option<&'a AsmHistoricalEnvelope>>,
     edge_envelopes: FastMap<i64, Option<&'a AsmHistoricalEnvelope>>,
     senses: FastMap<i64, Option<bool>>,
+    surfaces: FastMap<i64, Option<&'a HistoricalFaceSurface>>,
+    sections: RefCell<FastMap<i64, Option<Rc<Section>>>>,
+    chords_left: Cell<usize>,
     tolerance: f64,
 }
 
@@ -284,6 +321,14 @@ impl<'a> State<'a> {
                 .iter()
                 .map(|row| (row.face, row.forward)),
         );
+        let mut surfaces = FastMap::default();
+        cadmpeg_core::decode::extend_unique(
+            &mut surfaces,
+            topology
+                .face_samples
+                .iter()
+                .map(|row| (row.face, &row.surface)),
+        );
         Self {
             frame,
             topology,
@@ -293,8 +338,86 @@ impl<'a> State<'a> {
             envelopes,
             edge_envelopes,
             senses,
+            surfaces,
+            sections: RefCell::default(),
+            chords_left: Cell::new(MAX_WALL_CHORDS),
             tolerance,
         }
+    }
+
+    /// The section of a face that is a side wall on a spline surface or on an
+    /// elliptical cylinder.
+    fn section(&self, face: i64) -> Option<Rc<Section>> {
+        if let Some(section) = self.sections.borrow().get(&face) {
+            return section.clone();
+        }
+        let surface = self.surfaces.get(&face).copied().flatten();
+        let section = surface
+            .and_then(|surface| Section::of(surface, self.frame, self.tolerance))
+            .map(Rc::new);
+        self.sections.borrow_mut().insert(face, section.clone());
+        section
+    }
+
+    /// The chords along the projection of an edge of `face` that lies on a
+    /// curved side wall beside it.
+    fn chords_on_wall(
+        &self,
+        face: i64,
+        edge: i64,
+        (from, to): (Point3, Point3),
+    ) -> Option<Vec<PlanarSegment>> {
+        let ends = [from, to].map(|end| self.frame.project(end));
+        let sample = self.index.edge_samples.at_most_one(edge).ok()?;
+        let interior = sample.map(|sample| self.frame.project(sample.interior));
+        let limit = self.chords_left.get();
+        let chords = self
+            .index
+            .edge_faces(edge)
+            .flatten()
+            .filter(|owner| *owner != face)
+            .filter_map(|owner| self.section(owner))
+            .find_map(|section| section.chords_between(ends, interior, self.tolerance, limit))?;
+        self.chords_left.set(limit.checked_sub(chords.len())?);
+        Some(chords)
+    }
+
+    /// The chords along the projection of an edge of `face` that lies on a
+    /// curved side wall or on a cylinder along the normal beside it.
+    fn chords_beside(
+        &self,
+        face: i64,
+        edge: i64,
+        (from, to): (Point3, Point3),
+    ) -> Option<Vec<PlanarSegment>> {
+        if let Some(chords) = self.chords_on_wall(face, edge, (from, to)) {
+            return Some(chords);
+        }
+        let is_wall = |owner: i64| {
+            let surface = self.index.face_surface(owner).ok().flatten();
+            let cylinder = surface
+                .and_then(|surface| self.index.surface_cylinders.at_most_one(surface).ok()?);
+            cylinder.is_some_and(|cylinder| parallel_vectors(cylinder.axis, self.frame.normal))
+        };
+        let mut owners = self.index.edge_faces(edge).flatten();
+        if !owners.any(|owner| owner != face && is_wall(owner)) {
+            return None;
+        }
+        let (piece, points) = edge_piece(
+            self.frame,
+            &self.index,
+            face,
+            edge,
+            (from, to),
+            self.tolerance,
+        )?;
+        if points.is_some() {
+            return None;
+        }
+        let limit = self.chords_left.get();
+        let chords = arc_chords(&piece, self.tolerance, limit)?;
+        self.chords_left.set(limit.checked_sub(chords.len())?);
+        Some(chords)
     }
 
     fn points_up(&self, face: i64) -> Option<bool> {
@@ -358,6 +481,9 @@ impl<'a> State<'a> {
             };
             return Some(Reading::Covers(vec![self.sheet(face, height)]));
         }
+        if let Some(section) = self.section(face) {
+            return Some(Reading::Wall(Wall::Curved(section)));
+        }
         Some(Reading::Covers(vec![self.unread(face, None)]))
     }
 
@@ -386,26 +512,30 @@ impl<'a> State<'a> {
         }
     }
 
-    /// The box of a face on the Sketch plane, and the heights of the face.
+    /// The box of a face on the Sketch plane, and the heights of the face. A
+    /// face without a stored box lies in the box of its surface.
     fn face_box(&self, face: i64) -> Option<(Aabb2, Span)> {
-        self.envelope_box(self.envelopes.get(&face).copied().flatten()?)
+        if let Some(envelope) = self.envelopes.get(&face).copied().flatten() {
+            return self.envelope_box(envelope);
+        }
+        let surface = self.surfaces.get(&face).copied().flatten()?;
+        self.box_of(surface_hull(surface)?)
     }
 
     fn envelope_box(&self, envelope: &AsmHistoricalEnvelope) -> Option<(Aabb2, Span)> {
-        let mut corners = Vec::with_capacity(8);
+        self.box_of(box_corners(envelope.low, envelope.high))
+    }
+
+    fn box_of(&self, points: impl IntoIterator<Item = Point3>) -> Option<(Aabb2, Span)> {
+        let mut places = Vec::new();
         let [mut low, mut high] = [f64::INFINITY, f64::NEG_INFINITY];
-        for x in [envelope.low.x, envelope.high.x] {
-            for y in [envelope.low.y, envelope.high.y] {
-                for z in [envelope.low.z, envelope.high.z] {
-                    let corner = Point3::new(x, y, z);
-                    corners.push(self.frame.project(corner));
-                    let height = self.frame.height(corner);
-                    low = low.min(height);
-                    high = high.max(height);
-                }
-            }
+        for point in points {
+            places.push(self.frame.project(point));
+            let height = self.frame.height(point);
+            low = low.min(height);
+            high = high.max(height);
         }
-        let bounds = ring_bounds(&corners)?.expanded(self.tolerance);
+        let bounds = ring_bounds(&places)?.expanded(self.tolerance);
         Some((bounds, [low, high]))
     }
 
@@ -432,17 +562,22 @@ impl<'a> State<'a> {
         let edges = oriented_loops(&self.index, face)?
             .into_iter()
             .flatten()
-            .map(|(edge, from, to)| self.edge_on_cylinder(edge, [from, to]))
+            .map(|(edge, from, to)| self.edge_on_cylinder(face, edge, [from, to]))
             .collect::<Option<Vec<_>>>()?;
         let (bounds, _) = self.face_box(face).unwrap_or((EVERYWHERE, ANY_HEIGHT));
         HalfCylinder::both(&carrier, &edges, bounds, self.tolerance)
     }
 
-    fn edge_on_cylinder(&self, edge: i64, ends: [Point3; 2]) -> Option<Edge> {
+    fn edge_on_cylinder(&self, face: i64, edge: i64, ends: [Point3; 2]) -> Option<Edge> {
         let (curve, sample) = self.edge(edge)?;
         let axis = match curve.carrier {
             Some(curve) => self.index.curve_axis(curve).ok()?,
             None => None,
+        };
+        let chords = if axis.is_none() {
+            self.chords_beside(face, edge, ends.into())
+        } else {
+            None
         };
         let bounds = self.edge_envelopes.get(&edge).copied().flatten();
         Some(Edge {
@@ -462,17 +597,24 @@ impl<'a> State<'a> {
                     ]
                 },
             ),
+            chords,
         })
     }
 
     fn sheet(&self, face: i64, height: Height) -> Cover {
         let read = |height: Height| {
             let mut pieces = Vec::new();
+            let mut middles = Vec::new();
             let mut sampled = Vec::new();
             let mut loose = Vec::new();
             let mut has_chords = false;
             let mut boxes = Aabb2::EMPTY;
             for (edge, from, to) in oriented_loops(&self.index, face)?.into_iter().flatten() {
+                if let Some(chords) = self.chords_on_wall(face, edge, (from, to)) {
+                    middles.extend(chords.get(chords.len() / 2));
+                    pieces.extend(chords);
+                    continue;
+                }
                 let read = self
                     .circle_piece(edge, (from, to))
                     .map(|piece| (piece, None))
@@ -490,6 +632,10 @@ impl<'a> State<'a> {
                     // The chord in place of the edge moves the outline of the
                     // face within the box of the edge alone.
                     let envelope = self.edge_envelopes.get(&edge).copied().flatten()?;
+                    if envelope.low == envelope.high {
+                        // An edge at one point, as at the apex of a cone.
+                        continue;
+                    }
                     let (bounds, _) = self.envelope_box(envelope)?;
                     boxes = boxes.union(bounds);
                     has_chords = true;
@@ -498,6 +644,7 @@ impl<'a> State<'a> {
                     let [start, end] = [from, to].map(|point| self.frame.project(point));
                     if distance(start, end) > self.tolerance {
                         pieces.push(PlanarSegment::Line { start, end });
+                        middles.push(PlanarSegment::Line { start, end });
                     }
                     continue;
                 };
@@ -514,6 +661,7 @@ impl<'a> State<'a> {
                     );
                 }
                 pieces.push(piece);
+                middles.push(piece);
             }
             let bounds = pieces
                 .iter()
@@ -522,6 +670,7 @@ impl<'a> State<'a> {
             (!pieces.is_empty()).then_some(Sheet {
                 height,
                 pieces,
+                middles,
                 bounds,
                 sampled,
                 loose,
@@ -767,12 +916,12 @@ struct Change {
 }
 
 impl Change {
-    /// The change between the state `previous` and the state `state` of an
-    /// Extrude, and the topology before it.
+    /// The change between the states of an Extrude, the later one first, and
+    /// the topology before it.
     fn of_step(
         frame: &PlaneFrame,
         resolution: ScopedExtrudeProfileResolution<'_>,
-        (state, previous): (i64, i64),
+        states: (i64, i64),
         travel: &ExtrudeTravel,
     ) -> Option<(Self, Arc<AsmHistoricalTopology>)> {
         let adds = match travel.operation {
@@ -780,9 +929,8 @@ impl Change {
             DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody => true,
             DesignExtrudeOperation::Intersect => return None,
         };
-        let histories = resolution.histories;
-        let (before, after) = unique_state_pair_with_envelopes(histories, previous, state)?;
-        let step = Step::of(histories, (state, previous))?;
+        let step = Step::of(resolution.histories, states)?;
+        let (before, after) = step.pair_with_envelopes()?;
         let delta = &step.transition.topology;
         let tolerance = resolution.linear_tolerance;
         let change = Self::of(frame, [&before, &after], delta, adds, tolerance)?;
@@ -850,10 +998,11 @@ impl Change {
         let held = Self::held_faces([&before, &after], &states, &Revised::by(delta));
         let corners = new_walls
             .into_iter()
-            .filter(|(wall, _)| {
-                !old_walls
-                    .iter()
-                    .any(|old| wall.same_carrier(old, frame, tolerance))
+            .filter(|(wall, corners)| {
+                !old_walls.iter().any(|old| {
+                    wall.same_carrier(old, frame, tolerance)
+                        || old.holds_curved(wall, corners, tolerance)
+                })
             })
             .flat_map(|(_, corners)| corners)
             .collect();
@@ -1002,6 +1151,19 @@ impl Change {
         })
     }
 
+    /// The number of pieces around the faces that have chords along a wall.
+    fn chords(&self) -> usize {
+        let faces = self.before.faces().chain(self.after.faces());
+        faces
+            .filter_map(|face| match &face.cover {
+                Cover::Sheet(sheet) => Some(sheet),
+                Cover::Half(_) | Cover::Unread { .. } => None,
+            })
+            .filter(|sheet| sheet.pieces.len() > sheet.middles.len())
+            .map(|sheet| sheet.pieces.len())
+            .sum()
+    }
+
     /// Whether either state has a face on a cylinder across the normal.
     fn has_half(&self) -> bool {
         let mut faces = self.before.faces().chain(self.after.faces());
@@ -1091,10 +1253,7 @@ impl Change {
             .iter()
             .map(|piece| Aabb2::from(piece.bounds()))
             .fold(Aabb2::EMPTY, Aabb2::union);
-        let is_inside = |point: Point2| {
-            carrier_pieces_contain(region, point, tolerance)
-                && region.iter().all(|piece| piece.distance(point) > tolerance)
-        };
+        let is_inside = |point: Point2| is_clear_inside(region, point, tolerance);
         let mut points = Vec::new();
         let is_over_low = |height: f64| height - reach[0] > tolerance;
         for face in self.after.faces() {
@@ -1128,7 +1287,7 @@ impl Change {
                     let middle = sheet.has_chords.then(|| middle_of(common));
                     points.extend(middle.filter(|point| is_asked(*point)));
                     let sides = sheet
-                        .pieces
+                        .middles
                         .iter()
                         .filter_map(|piece| part_within(piece, bounds))
                         .filter_map(|part| sides_of_middle(&part, SIDE_OFFSET * tolerance));
@@ -1192,37 +1351,52 @@ impl Change {
         )
     }
 
+    /// The points beside the middles of the edges of the plane and conical faces
+    /// that the step makes, takes or changes, inside these faces.
+    fn points_at_edges(&self, tolerance: f64) -> Vec<Point2> {
+        let is_held = |face: i64| self.held.as_ref().is_some_and(|held| held.contains(&face));
+        let mut points = Vec::new();
+        for face in self.before.faces().chain(self.after.faces()) {
+            let Cover::Sheet(sheet) = &face.cover else {
+                continue;
+            };
+            if is_held(face.face) || !sheet.loose.is_empty() {
+                continue;
+            }
+            let sides = sheet
+                .middles
+                .iter()
+                .filter_map(|piece| sides_of_middle(piece, SIDE_OFFSET * tolerance));
+            points.extend(
+                sides
+                    .flat_map(|(left, right)| [left, right])
+                    .filter(|point| carrier_pieces_contain(&sheet.pieces, *point, tolerance)),
+            );
+        }
+        points
+    }
+
     /// Whether material changes off all `regions`, beside an edge of a face that
     /// the step makes, takes or changes, or along such a face on a cylinder.
     /// `None` when the faces are too many to tell.
     fn changes_beside(&self, regions: &[Vec<PlanarSegment>], tolerance: f64) -> Option<bool> {
         let is_held = |face: i64| self.held.as_ref().is_some_and(|held| held.contains(&face));
-        let mut points = Vec::new();
+        let mut points = self.points_at_edges(tolerance);
         for face in self.before.faces().chain(self.after.faces()) {
-            if is_held(face.face) {
+            let Cover::Half(half) = &face.cover else {
+                continue;
+            };
+            if is_held(face.face) || !half.bounds.is_finite() {
                 continue;
             }
-            match &face.cover {
-                Cover::Sheet(sheet) if sheet.loose.is_empty() => points.extend(
-                    sheet
-                        .pieces
+            let asked = half.probes(half.bounds, SIDE_OFFSET * tolerance);
+            points.extend(asked.into_iter().filter(|point| {
+                matches!(half.meets(*point, tolerance), Meets::At(_))
+                    && regions
                         .iter()
-                        .filter_map(|piece| sides_of_middle(piece, SIDE_OFFSET * tolerance))
-                        .flat_map(|(left, right)| [left, right])
-                        .filter(|point| carrier_pieces_contain(&sheet.pieces, *point, tolerance)),
-                ),
-                Cover::Half(half) if half.bounds.is_finite() => {
-                    let asked = half.probes(half.bounds, SIDE_OFFSET * tolerance);
-                    points.extend(asked.into_iter().filter(|point| {
-                        matches!(half.meets(*point, tolerance), Meets::At(_))
-                            && regions
-                                .iter()
-                                .flatten()
-                                .all(|piece| piece.distance(*point) > tolerance)
-                    }));
-                }
-                Cover::Sheet(_) | Cover::Half(_) | Cover::Unread { .. } => {}
-            }
+                        .flatten()
+                        .all(|piece| piece.distance(*point) > tolerance)
+            }));
         }
         let faces = self.before.faces.checked_add(self.after.faces)?;
         if points.len().checked_mul(faces)? > MAX_COLUMN_FACES {
@@ -1290,12 +1464,38 @@ type UseKey<'a> = (&'a SketchEntityId, [u64; 2]);
 /// One use of a curve on the boundary of a region.
 struct Side<'a> {
     key: UseKey<'a>,
+    /// The line or arc of the use, or the chords along its spline or ellipse.
+    along: Vec<PlanarSegment>,
+    /// The middle one of these pieces.
     piece: PlanarSegment,
-    /// Whether the piece runs in the direction of the curve.
+    /// Whether the pieces run in the direction of the curve.
     is_forward: bool,
 }
 
-impl Side<'_> {
+impl<'a> Side<'a> {
+    fn of(
+        use_: &'a SketchProfileBoundaryUse,
+        entities: &[SketchEntity],
+        work: &ProfileGeometryWork,
+        tolerance: f64,
+    ) -> Option<Self> {
+        let (along, is_forward) = match boundary_use_carrier(use_, entities, Some(work)) {
+            Some(piece) => (vec![piece], !use_.descends()),
+            None => (boundary_use_chords(use_, entities, work, tolerance)?, true),
+        };
+        let piece = *along.get(along.len() / 2)?;
+        Some(Self {
+            key: use_.sorted_interval_key(),
+            along,
+            piece,
+            is_forward,
+        })
+    }
+
+    fn length(&self) -> f64 {
+        self.along.iter().map(PlanarSegment::length).sum()
+    }
+
     /// The parameter of the curve at the middle of the piece.
     fn middle_parameter(&self) -> f64 {
         let (_, [low, high]) = self.key;
@@ -1327,25 +1527,71 @@ struct Outline<'a> {
 
 impl Outline<'_> {
     fn segments(&self) -> Vec<PlanarSegment> {
-        self.sides.iter().map(|side| side.piece).collect()
+        self.sides
+            .iter()
+            .flat_map(|side| &side.along)
+            .copied()
+            .collect()
     }
+
+    fn has_chords(&self) -> bool {
+        self.sides.iter().any(|side| side.along.len() > 1)
+    }
+}
+
+/// Whether `point` lies inside `outline` and off each of its pieces.
+fn is_clear_inside(outline: &[PlanarSegment], point: Point2, tolerance: f64) -> bool {
+    carrier_pieces_contain(outline, point, tolerance)
+        && outline
+            .iter()
+            .all(|piece| piece.distance(point) > tolerance)
+}
+
+/// The sample point of a region. A region beside a spline or an ellipse has one
+/// inside its chords.
+fn sample_point(
+    sampled: &[Sampled<'_>],
+    region: usize,
+    outline: &Outline<'_>,
+    tolerance: f64,
+) -> Option<Point2> {
+    let sample = sampled[region].point;
+    if sample.is_some() || !outline.has_chords() {
+        return sample;
+    }
+    ring_areas::point_inside(sampled, region, tolerance)
+        .filter(|point| is_clear_inside(&outline.segments(), *point, tolerance))
+}
+
+/// Whether the chords along the splines and the ellipses of each region are few
+/// enough to compare them with the points beside its sides and beside the edges
+/// of `faces`.
+fn has_few_chords(outlines: &[Outline<'_>], faces: usize) -> bool {
+    let compared = outlines.iter().try_fold(0_usize, |sum, outline| {
+        let chords = outline
+            .sides
+            .iter()
+            .filter(|side| side.along.len() > 1)
+            .map(|side| side.along.len())
+            .sum::<usize>();
+        let points = outline.sides.len().checked_add(faces)?.checked_mul(4)?;
+        sum.checked_add(points.checked_mul(chords)?)
+    });
+    compared.is_some_and(|compared| compared <= MAX_CHORD_TESTS)
 }
 
 fn outlines<'a>(
     sampled: &'a [Sampled<'a>],
     entities: &[SketchEntity],
     work: &ProfileGeometryWork,
+    tolerance: f64,
 ) -> Option<Vec<Outline<'a>>> {
     let mut out = Vec::with_capacity(sampled.len());
     for (index, region) in sampled.iter().enumerate() {
         let mut sides = Vec::new();
         for ring in std::iter::once(index).chain(region.nested.iter().copied()) {
             for use_ in &sampled[ring].region.boundary {
-                sides.push(Side {
-                    key: use_.sorted_interval_key(),
-                    piece: boundary_use_carrier(use_, entities, Some(work))?,
-                    is_forward: !use_.descends(),
-                });
+                sides.push(Side::of(use_, entities, work, tolerance)?);
             }
         }
         out.push(Outline { sides });
@@ -1353,16 +1599,16 @@ fn outlines<'a>(
     Some(out)
 }
 
-/// The points of `region` that are read, and the points beside it that lie in
-/// no region.
+/// The points of a region that are read, with its sample `point`, and the points
+/// beside it that lie in no region.
 fn probes<'a>(
-    region: &Sampled<'_>,
+    point: Option<Point2>,
     outline: &Outline<'a>,
     uses: &HashMap<UseKey<'a>, Option<()>>,
     tolerance: f64,
 ) -> (Vec<Point2>, Vec<Point2>) {
     let pieces = outline.segments();
-    let mut inside = Vec::from_iter(region.point);
+    let mut inside = Vec::from_iter(point);
     let mut outside = Vec::new();
     for side in &outline.sides {
         let Some((left, right)) = sides_of_middle(&side.piece, SIDE_OFFSET * tolerance) else {
@@ -1454,10 +1700,16 @@ struct Picked {
 }
 
 /// Whether all heights that the step changes over one of the regions are
-/// material of a body before it. A Join copies the faces of each target body
-/// into its result, and the state after it can keep the target body.
-fn copies_another_body(before: &State<'_>, regions: &[Picked], tolerance: f64) -> bool {
-    let bodies = before
+/// material of other bodies before it. A Join copies the faces of each target
+/// body into its result, and the state after it can keep the target body. A
+/// body with material outside the result is no target.
+fn copies_another_body(
+    (before, change): (&State<'_>, &Change),
+    sampled: &[Sampled<'_>],
+    regions: &[Picked],
+    tolerance: f64,
+) -> bool {
+    let mut bodies = before
         .topology
         .bodies
         .iter()
@@ -1467,17 +1719,39 @@ fn copies_another_body(before: &State<'_>, regions: &[Picked], tolerance: f64) -
             bodies: vec![covers],
         })
         .collect::<Vec<_>>();
-    regions.iter().any(|region| {
-        region.columns.iter().all(|(point, spans)| {
-            // The copy of a face that is not read hides the point in the result.
-            let held = bodies
-                .iter()
-                .filter_map(|body| body.over(*point, tolerance))
-                .flatten()
-                .collect();
-            without(spans, &joined_spans(held, tolerance), tolerance).is_empty()
+    let is_copied = |bodies: &[Solids]| {
+        regions.iter().any(|region| {
+            region.columns.iter().all(|(point, spans)| {
+                // The copy of a face that is not read hides the point in the result.
+                let held = bodies
+                    .iter()
+                    .filter_map(|body| body.over(*point, tolerance))
+                    .flatten()
+                    .collect();
+                without(spans, &joined_spans(held, tolerance), tolerance).is_empty()
+            })
         })
-    })
+    };
+    if !is_copied(&bodies) {
+        return false;
+    }
+    bodies.retain(|body| {
+        let compared = body
+            .faces
+            .checked_add(change.after.faces)
+            .and_then(|faces| faces.checked_mul(sampled.len()));
+        if compared.is_none_or(|compared| compared > MAX_COLUMN_FACES) {
+            return true;
+        }
+        let mut points = sampled.iter().filter_map(|region| region.point);
+        points.all(|point| {
+            let own = body.over(point, tolerance);
+            let result = change.after.over(point, tolerance);
+            own.zip(result)
+                .is_none_or(|(own, result)| without(&own, &result, tolerance).is_empty())
+        })
+    });
+    is_copied(&bodies)
 }
 
 /// The regions that each side bounds.
@@ -1570,14 +1844,117 @@ fn curves_around<'a>(
         .collect()
 }
 
-/// The regions that the step changes, and the regions without work for the
-/// step.
-fn picked(
+/// What the step does over the points of a region that are read.
+struct RegionReading {
+    /// Whether each point beside the sides of the region and its sample point
+    /// are read.
+    is_whole: bool,
+    read: Vec<(Point2, Over)>,
+}
+
+impl RegionReading {
+    fn changes(&self) -> bool {
+        self.read
+            .iter()
+            .any(|(_, over)| matches!(over, Over::Changed(_)))
+    }
+
+    fn leaves(&self, change: &Change, reach: Span, tolerance: f64) -> bool {
+        self.read
+            .iter()
+            .any(|(_, over)| change.leaves(over, reach, tolerance))
+    }
+}
+
+/// The lowest and the highest height that changes over each point.
+fn changed_columns(readings: &[RegionReading]) -> Option<Vec<Span>> {
+    readings
+        .iter()
+        .flat_map(|reading| &reading.read)
+        .filter_map(|(_, over)| match over {
+            Over::Changed(spans) => Some(spans),
+            Over::Same(_) | Over::Beside(_) => None,
+        })
+        .map(|spans| Some([spans.first()?[0], spans.last()?[1]]))
+        .collect()
+}
+
+fn reach_of(columns: &[Span]) -> Option<Span> {
+    columns
+        .iter()
+        .copied()
+        .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
+}
+
+/// Read the regions whose points show neither a change nor a part that the step
+/// leaves at the points beside the edges of the faces that the step makes, takes
+/// or changes. A change over a narrow part of a region can miss all other
+/// points. `None` when a change there has the other direction.
+fn read_at_edges(
+    change: &Change,
+    outlines: &[Outline<'_>],
+    readings: &mut [RegionReading],
+    tolerance: f64,
+) -> Option<()> {
+    let reach = reach_of(&changed_columns(readings)?);
+    let unseen = readings
+        .iter()
+        .enumerate()
+        .filter(|(_, reading)| {
+            !reading.changes()
+                && !reach.is_some_and(|reach| reading.leaves(change, reach, tolerance))
+        })
+        .map(|(region, _)| (region, outlines[region].segments()))
+        .collect::<Vec<_>>();
+    if unseen.is_empty() {
+        return Some(());
+    }
+    let points = change.points_at_edges(tolerance);
+    let pieces = unseen.iter().map(|(_, pieces)| pieces.len()).sum::<usize>();
+    let compared = change
+        .before
+        .faces
+        .checked_add(change.after.faces)
+        .and_then(|faces| faces.checked_add(pieces))
+        .and_then(|compared| compared.checked_mul(points.len()));
+    if compared.is_none_or(|compared| compared > MAX_COLUMN_FACES) {
+        return Some(());
+    }
+    for point in points {
+        let region = unseen
+            .iter()
+            .find(|(_, pieces)| is_clear_inside(pieces, point, tolerance));
+        let Some((region, _)) = region else {
+            continue;
+        };
+        match change.over(point, tolerance).ok()? {
+            Some(over @ (Over::Changed(_) | Over::Same(_))) => {
+                readings[*region].read.push((point, over));
+            }
+            Some(Over::Beside(_)) | None => {}
+        }
+    }
+    Some(())
+}
+
+/// What the step does over the regions of a Sketch, without the regions over
+/// which it leaves material, or air for a Join.
+struct Shown {
+    /// The regions that it changes.
+    changed: Vec<Picked>,
+    /// The regions over which nothing changes.
+    idle: Vec<usize>,
+    /// The regions of `idle` with a point where no face shows whether the step
+    /// had work there.
+    open: FastSet<usize>,
+}
+
+fn shown_by(
     change: &Change,
     travel: &ExtrudeTravel,
     (sampled, outlines): (&[Sampled<'_>], &[Outline<'_>]),
     tolerance: f64,
-) -> Option<(Vec<Picked>, Vec<usize>)> {
+) -> Option<Shown> {
     let sides = outlines.iter().flat_map(|outline| &outline.sides);
     let uses = cadmpeg_core::decode::unique_index(sides.map(|side| (side.key, ())));
     let points = uses
@@ -1588,11 +1965,21 @@ fn picked(
     if points.checked_mul(faces)? > MAX_COLUMN_FACES {
         return None;
     }
+    if points.checked_mul(change.chords())? > MAX_CHORD_TESTS || !has_few_chords(outlines, faces) {
+        return None;
+    }
     let mut readings = Vec::with_capacity(sampled.len());
-    for (region, outline) in sampled.iter().zip(outlines) {
-        let (inside, outside) = probes(region, outline, &uses, tolerance);
+    for (region, outline) in outlines.iter().enumerate() {
+        let point = sample_point(sampled, region, outline, tolerance);
+        let (inside, outside) = probes(point, outline, &uses, tolerance);
         for point in outside {
-            if matches!(change.over(point, tolerance).ok()?, Some(Over::Changed(_))) {
+            let is_changed = matches!(change.over(point, tolerance).ok()?, Some(Over::Changed(_)));
+            // A sliver between two regions gives each of them a side of its own.
+            if is_changed
+                && !outlines
+                    .iter()
+                    .any(|outline| carrier_pieces_contain(&outline.segments(), point, tolerance))
+            {
                 return None;
             }
         }
@@ -1606,29 +1993,23 @@ fn picked(
                     .map(|over| (point, over)),
             );
         }
-        readings.push((read.len() == asked, read));
+        readings.push(RegionReading {
+            is_whole: read.len() == asked,
+            read,
+        });
     }
-    let columns = readings
-        .iter()
-        .flat_map(|(_, read)| read)
-        .filter_map(|(_, over)| match over {
-            Over::Changed(spans) => Some([spans.first()?[0], spans.last()?[1]]),
-            Over::Same(_) | Over::Beside(_) => None,
-        })
-        .collect::<Vec<Span>>();
-    let reach = columns
-        .iter()
-        .copied()
-        .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])?;
+    read_at_edges(change, outlines, &mut readings, tolerance)?;
+    let columns = changed_columns(&readings)?;
+    let reach = reach_of(&columns)?;
     if !fits_travel(travel, &columns, reach, tolerance) {
         return None;
     }
     let mut selected = Vec::new();
     let mut idle = Vec::new();
-    for (region, (whole, read)) in readings.into_iter().enumerate() {
-        let left = read
-            .iter()
-            .any(|(_, over)| change.leaves(over, reach, tolerance));
+    let mut open = FastSet::default();
+    for (region, reading) in readings.into_iter().enumerate() {
+        let left = reading.leaves(change, reach, tolerance);
+        let RegionReading { is_whole, read } = reading;
         let fits = read
             .iter()
             .all(|(_, over)| change.fits_picked(over, reach, tolerance));
@@ -1642,7 +2023,12 @@ fn picked(
         match (!columns.is_empty(), left) {
             (true, false) if fits => selected.push(Picked { region, columns }),
             (false, true) => {}
-            (false, false) if fits && whole => idle.push(region),
+            (false, false) if is_whole => {
+                idle.push(region);
+                if !fits {
+                    open.insert(region);
+                }
+            }
             _ => return None,
         }
     }
@@ -1660,7 +2046,11 @@ fn picked(
     if asks_edges && change.changes_beside(&regions, tolerance)? {
         return None;
     }
-    Some((selected, idle))
+    Some(Shown {
+        changed: selected,
+        idle,
+        open,
+    })
 }
 
 /// Whether each corner of a new side wall lies on the outline of `regions`.
@@ -1672,8 +2062,19 @@ fn holds_corners(
     tolerance: f64,
 ) -> bool {
     let net = NetOutline::of(sampled, regions, entities, work, tolerance);
+    let mut outline = Vec::new();
+    for (use_, carrier) in net.uses.iter().zip(&net.carriers) {
+        match carrier {
+            Some(piece) => outline.push(*piece),
+            None => outline.extend(
+                boundary_use_chords(use_, entities, work, tolerance)
+                    .into_iter()
+                    .flatten(),
+            ),
+        }
+    }
     change.corners.iter().all(|corner| {
-        let mut pieces = net.carriers.iter().flatten();
+        let mut pieces = outline.iter();
         pieces.any(|piece| piece.distance(*corner) <= tolerance)
     })
 }
@@ -1687,7 +2088,11 @@ enum Idle {
     /// these regions alone off its ring.
     Claimed,
     /// They pick the regions around which they run.
-    BySides,
+    BySides {
+        /// Whether exterior rings name each curve that is on these regions alone,
+        /// so that an edit can have taken it off its ring.
+        is_claimed: bool,
+    },
 }
 
 impl Idle {
@@ -1698,9 +2103,7 @@ impl Idle {
         selected: &[Picked],
         resolution: ScopedExtrudeProfileResolution<'_>,
     ) -> Self {
-        if !rules_out(names, outlines, idle, selected, resolution.linear_tolerance) {
-            return Self::BySides;
-        }
+        let is_ruled_out = rules_out(names, outlines, idle, selected, resolution.linear_tolerance);
         let picked = selected.iter().map(|picked| picked.region);
         let claim = names.claim(
             &curves_around(sampled, idle.iter().copied()),
@@ -1708,9 +2111,11 @@ impl Idle {
             resolution,
         );
         match claim {
-            Claim::None => Self::RuledOut,
-            Claim::Outline => Self::Claimed,
-            Claim::Inner => Self::BySides,
+            Claim::None if is_ruled_out => Self::RuledOut,
+            Claim::Outline if is_ruled_out => Self::Claimed,
+            _ => Self::BySides {
+                is_claimed: claim == Claim::Outline,
+            },
         }
     }
 }
@@ -1747,7 +2152,7 @@ fn asked_sides<'h, 'k>(
         let named = on_left.and_then(beside);
         let across = on_left.and_then(|left| beside(!left));
         Asked {
-            length: side.piece.length(),
+            length: side.length(),
             around: &holders[&side.key],
             named,
             is_one_sided: (named, across) == (Some(Named::Here), Some(Named::Across)),
@@ -1763,6 +2168,22 @@ fn is_half(sides: &[Asked<'_>], counts: impl Fn(&Asked<'_>) -> bool) -> bool {
     counted.map(|side| side.length).sum::<f64>() > 0.5 * whole
 }
 
+/// Whether the rings show at `side` that `region` is not picked: they name it
+/// with the area across, where a region of `taken` lies, or they do not name it
+/// and no region of `possible` lies across.
+fn is_against(
+    region: usize,
+    side: &Asked<'_>,
+    taken: &FastSet<usize>,
+    possible: &FastSet<usize>,
+) -> bool {
+    match side.named {
+        Some(Named::Across) => side.is_across(region, taken),
+        Some(Named::Nowhere) => !side.is_across(region, possible),
+        Some(Named::Here | Named::Later) | None => false,
+    }
+}
+
 /// The regions of `idle` that the stored rings pick. `None` when they decide one
 /// of these regions neither way.
 ///
@@ -1775,9 +2196,10 @@ fn is_half(sides: &[Asked<'_>], counts: impl Fn(&Asked<'_>) -> bool) -> bool {
 /// against it.
 ///
 /// A region that no side counts for goes out when more than half of its outline
-/// counts against the pick, or when a curve that can be later than the rings
-/// divides it from a region that is not picked. At the pick the two were one
-/// area, or the rings would name the curve.
+/// counts against the pick, where a side with the area across counts too when no
+/// region that can be picked lies there. It also goes out when a curve that can
+/// be later than the rings divides it from a region that is not picked: at the
+/// pick the two were one area, or the rings would name the curve.
 ///
 /// Rings that give the area to one side of a curve alone, with a picked region
 /// on each side, contradict the pick.
@@ -1800,14 +2222,6 @@ fn picked_by_sides(
         lacks_a_side(names, outlines, &holders, region, possible, tolerance)
     };
     let is_for = |side: &Asked<'_>| side.named == Some(Named::Here);
-    let is_against =
-        |region: usize, side: &Asked<'_>, taken: &FastSet<usize>, possible: &FastSet<usize>| {
-            match side.named {
-                Some(Named::Across) => side.is_across(region, taken),
-                Some(Named::Nowhere) => !side.is_across(region, possible),
-                Some(Named::Here | Named::Later) | None => false,
-            }
-        };
     let mut taken = shown.iter().copied().collect::<FastSet<_>>();
     let mut possible = shown.iter().chain(idle).copied().collect::<FastSet<_>>();
     let mut left = idle.to_vec();
@@ -1839,8 +2253,12 @@ fn picked_by_sides(
                 && side.around.iter().any(|other| *other != region)
                 && !side.is_across(region, possible)
         };
+        let counts_against = |side: &Asked<'_>| {
+            is_against(region, side, &taken, possible)
+                || (side.named == Some(Named::Across) && !side.is_across(region, possible))
+        };
         lacks_side(region, possible)
-            || is_half(sides, |side| is_against(region, side, &taken, possible))
+            || is_half(sides, counts_against)
             || (sides.iter().all(|side| side.named.is_some()) && sides.iter().any(is_divided_later))
     });
     let contradicts = |region: &usize| {
@@ -1848,6 +2266,53 @@ fn picked_by_sides(
         sides.any(|side| side.is_one_sided && side.is_across(*region, &taken))
     };
     (left.is_empty() && !picked.iter().any(contradicts)).then_some(picked)
+}
+
+/// The regions of `idle` that the stored rings most likely pick. A region that
+/// lacks a side in the rings goes out. Of the others, a region is picked when a
+/// side counts for its pick as in [`picked_by_sides`], and goes out when none
+/// does. `None` when sides count for and against a region, and when the rings
+/// contradict the pick as they do there.
+fn likely_by_sides(
+    (names, sides): (&RingNames, &NamedSides<'_>),
+    outlines: &[Outline<'_>],
+    idle: &[usize],
+    shown: &[usize],
+    tolerance: f64,
+) -> Option<Vec<usize>> {
+    let holders = holders_of_sides(outlines);
+    let taken = shown.iter().copied().collect::<FastSet<_>>();
+    let mut possible = shown.iter().chain(idle).copied().collect::<FastSet<_>>();
+    let mut left = idle.to_vec();
+    take_out(&mut left, &mut possible, |region, possible| {
+        lacks_a_side(names, outlines, &holders, region, possible, tolerance)
+    });
+    let mut picked = Vec::new();
+    for region in left {
+        let asked = asked_sides(sides, &outlines[region], &holders, tolerance);
+        if !asked.iter().any(|side| side.named == Some(Named::Here)) {
+            continue;
+        }
+        let is_against = |side: &Asked<'_>| {
+            is_against(region, side, &taken, &possible)
+                || (side.is_one_sided && side.is_across(region, &taken))
+        };
+        if asked.iter().any(is_against) {
+            return None;
+        }
+        picked.push(region);
+    }
+    Some(picked)
+}
+
+/// What the reading does with a region without work for the step that the
+/// stored rings decide neither way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::design::profile_select) enum Undecided {
+    /// It states no profile.
+    Refused,
+    /// It takes the more likely case.
+    Assumed,
 }
 
 /// The regions over which the step of an Extrude changes material.
@@ -1876,15 +2341,36 @@ pub(in crate::design::profile_select) fn changed_regions(
     resolution: ScopedExtrudeProfileResolution<'_>,
     states: (i64, i64),
     travel: &ExtrudeTravel,
-    names: Option<&RingNames>,
+    rings: (Option<&RingNames>, Undecided),
 ) -> Result<Option<ChangedRegions>, CodecError> {
-    let tolerance = resolution.linear_tolerance;
-    let work = resolution.profile_work;
     let frame = PlaneFrame::of_sketch(sketch);
     let Some((change, before)) = Change::of_step(&frame, resolution, states, travel) else {
         return Ok(None);
     };
-    let arcs = EllipticalArcs::Outside;
+    let step = (&frame, &change, &*before);
+    let without_arcs =
+        EllipticalArcs::Outside.within(sketch, resolution.entities, resolution.profile_work);
+    for arcs in [EllipticalArcs::Edges, without_arcs] {
+        let shown = changed_regions_with(sketch, resolution, step, travel, rings, arcs)?;
+        if shown.is_some() || arcs == without_arcs {
+            return Ok(shown);
+        }
+    }
+    Ok(None)
+}
+
+/// The changed regions of the arrangement that takes the elliptical arcs of the
+/// Sketch as `arcs` states.
+fn changed_regions_with(
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    (frame, change, before): (&PlaneFrame, &Change, &AsmHistoricalTopology),
+    travel: &ExtrudeTravel,
+    (names, undecided): (Option<&RingNames>, Undecided),
+    arcs: EllipticalArcs,
+) -> Result<Option<ChangedRegions>, CodecError> {
+    let tolerance = resolution.linear_tolerance;
+    let work = resolution.profile_work;
     let Some(regions) = atomic_regions_with(
         sketch,
         resolution.entities,
@@ -1898,11 +2384,16 @@ pub(in crate::design::profile_select) fn changed_regions(
     };
     let sampled = refined_samples(sketch, resolution, (&regions[..], arcs));
     let curves = (resolution.entities, work);
-    let Some(outlines) = outlines(&sampled, resolution.entities, work) else {
+    let Some(outlines) = outlines(&sampled, resolution.entities, work, tolerance) else {
         return Ok(None);
     };
     let read = (sampled.as_slice(), outlines.as_slice());
-    let Some((shown, idle)) = picked(&change, travel, read, tolerance) else {
+    let Some(Shown {
+        changed: shown,
+        idle,
+        open,
+    }) = shown_by(change, travel, read, tolerance)
+    else {
         return Ok(None);
     };
     let mut selected = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
@@ -1912,33 +2403,62 @@ pub(in crate::design::profile_select) fn changed_regions(
         let Some(names) = names else {
             return Ok(None);
         };
-        let decided = Idle::of(names, read, &idle, &shown, resolution);
-        if decided != Idle::RuledOut {
+        if undecided == Undecided::Assumed {
             let around = names.sides(resolution).and_then(|sides| {
-                picked_by_sides((names, &sides), &outlines, &idle, &selected, tolerance)
+                likely_by_sides((names, &sides), &outlines, &idle, &selected, tolerance)
             });
             let Some(around) = around else {
                 return Ok(None);
             };
-            is_claimed = around.is_empty();
-            if is_claimed && decided != Idle::Claimed {
-                return Ok(None);
-            }
             taken = around.len();
             selected.extend(around);
             selected.sort_unstable();
+            let out = idle.iter().filter(|region| !selected.contains(region));
+            let claim = names.claim(
+                &curves_around(&sampled, out.copied()),
+                &curves_around(&sampled, selected.iter().copied()),
+                resolution,
+            );
+            if claim != Claim::None {
+                return Ok(None);
+            }
+        } else {
+            let decided = Idle::of(names, read, &idle, &shown, resolution);
+            if decided != Idle::RuledOut {
+                let around = names.sides(resolution).and_then(|sides| {
+                    picked_by_sides((names, &sides), &outlines, &idle, &selected, tolerance)
+                });
+                let Some(around) = around else {
+                    return Ok(None);
+                };
+                is_claimed = around.is_empty();
+                if is_claimed && decided == (Idle::BySides { is_claimed: false }) {
+                    return Ok(None);
+                }
+                taken = around.len();
+                selected.extend(around);
+                selected.sort_unstable();
+            }
         }
+    }
+    if selected.iter().any(|region| open.contains(region)) {
+        return Ok(None);
     }
     let has_whole_holes = selected.iter().all(|region| {
         let sample = &sampled[*region];
         let holes = sample.region.holes.as_ref();
         holes.is_some_and(|holes| holes.is_empty() == sample.nested.is_empty())
     });
-    if !has_whole_holes || !holds_corners(&change, &sampled, &selected, curves, tolerance) {
+    if !has_whole_holes || !holds_corners(change, &sampled, &selected, curves, tolerance) {
         return Ok(None);
     }
     if travel.operation == DesignExtrudeOperation::Join
-        && copies_another_body(&State::new(&frame, &before, tolerance), &shown, tolerance)
+        && copies_another_body(
+            (&State::new(frame, before, tolerance), change),
+            &sampled,
+            &shown,
+            tolerance,
+        )
     {
         return Ok(None);
     }

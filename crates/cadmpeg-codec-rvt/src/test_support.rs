@@ -4,9 +4,9 @@
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
 
+use cadmpeg_container::member_options;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 use cadmpeg_test_support::compound::directory_entry;
-use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 const CFB_SECTOR: usize = 512;
@@ -450,8 +450,9 @@ pub(crate) fn build_project_information_zip(
     let mut cursor = Cursor::new(Vec::new());
     {
         let mut writer = ZipWriter::new(&mut cursor);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-        writer.start_file("project.xml", options).unwrap();
+        writer
+            .start_file("project.xml", member_options(CompressionMethod::Deflated))
+            .unwrap();
         writer.write_all(xml.as_bytes()).unwrap();
         writer.finish().unwrap();
     }

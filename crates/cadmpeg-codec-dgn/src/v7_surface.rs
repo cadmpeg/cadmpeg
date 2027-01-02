@@ -3,6 +3,7 @@
 //! point strings, B-spline surfaces, and Type 18/19 surface/solid headers.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::decode::View;
 
@@ -184,7 +185,10 @@ pub(crate) fn parse_parametric_curve_vertices(elem: &[u8], is_3d: bool) -> Optio
     if elem.len() < needed {
         return None;
     }
-    let mut vertices = Vec::with_capacity(count);
+    let mut vertices = Vec::new();
+    if vertices.try_reserve_exact(count).is_err() {
+        return None;
+    }
     let mut off = data_start;
     for _ in 0..count {
         vertices.push(read_me_point(elem, off, is_3d)?);
@@ -208,7 +212,10 @@ pub(crate) fn parse_point_string_points(elem: &[u8], is_3d: bool) -> Option<Vec<
     if elem.len() < points_end {
         return None;
     }
-    let mut points = Vec::with_capacity(count);
+    let mut points = Vec::new();
+    if points.try_reserve_exact(count).is_err() {
+        return None;
+    }
     let mut off = data_start;
     for _ in 0..count {
         points.push(read_me_point(elem, off, is_3d)?);
@@ -323,9 +330,15 @@ pub(crate) fn reshape_poles_uv<T: Copy>(
     if flat.len() != expected {
         return None;
     }
-    let mut rows = Vec::with_capacity(num_u);
+    let mut rows = Vec::new();
+    if rows.try_reserve_exact(num_u).is_err() {
+        return None;
+    }
     for u in 0..num_u {
-        let mut row = Vec::with_capacity(num_v);
+        let mut row = Vec::new();
+        if row.try_reserve_exact(num_v).is_err() {
+            return None;
+        }
         for v in 0..num_v {
             let idx = v.checked_mul(num_u)?.checked_add(u)?;
             row.push(*flat.get(idx)?);
@@ -420,7 +433,10 @@ pub(crate) fn parse_raw_bspline_knot_chunk(
     if count == 0 || count > max_knots {
         return None;
     }
-    let mut knots = Vec::with_capacity(count);
+    let mut knots = Vec::new();
+    if knots.try_reserve_exact(count).is_err() {
+        return None;
+    }
     let mut off = GRAPHIC_HEADER_LEN;
     for _ in 0..count {
         let raw = read_me_i32(elem, off)?;
@@ -448,7 +464,10 @@ pub(crate) fn parse_raw_bspline_weight_chunk(
     if count == 0 || count > max_weights {
         return None;
     }
-    let mut weights = Vec::with_capacity(count);
+    let mut weights = Vec::new();
+    if weights.try_reserve_exact(count).is_err() {
+        return None;
+    }
     let mut off = GRAPHIC_HEADER_LEN;
     for _ in 0..count {
         let raw = read_me_u32(elem, off)?;

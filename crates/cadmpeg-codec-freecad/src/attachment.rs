@@ -7,8 +7,8 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::enumeration::Enumeration;
 use crate::native::{
-    has_link, legacy_support, stored_property, support_property, AttachmentRecord, LinkTarget,
-    ObjectRecord, PropertyRecord, SUPPORT_NAMES,
+    has_link, legacy_support, stored_property, support_property, AttachmentRecord, ChosenSupport,
+    LinkTarget, ObjectRecord, PropertyRecord, SUPPORT_NAMES,
 };
 use crate::product::{readable_property, stored_frame};
 
@@ -26,12 +26,7 @@ pub(crate) fn transfer(
             continue;
         };
         let mode = stored_property(owned, "MapMode");
-        // A sketch of an early version states no mode. A shape binder names its
-        // own operand `Support`, so an object without a mode is taken only there.
-        let attached = mode.is_some()
-            || crate::type_names::is_sketch(&object.type_name)
-            || stored_property(owned, SUPPORT_NAMES[0]).is_some();
-        let chosen = support_property(|name| stored_property(owned, name)).filter(|_| attached);
+        let chosen = attachment_support(&object.type_name, |name| stored_property(owned, name));
         if let Some(chosen) = &chosen {
             if let Some(replaced) = chosen.replaced {
                 losses.push(
@@ -51,7 +46,8 @@ pub(crate) fn transfer(
             .and_then(crate::placement::placement_matrix_unreported);
         let supports = readable_property(losses, support, support_links)?;
         let stored_mode = readable_property(losses, mode, map_mode_value)?;
-        let map_mode = if attached {
+        let map_mode = if takes_attachment(&object.type_name, &|name| stored_property(owned, name))
+        {
             match effective_map_mode_value(|name| stored_property(owned, name)) {
                 Some(Ok(FLAT_FACE)) => Some(FLAT_FACE),
                 _ => stored_mode,
@@ -90,6 +86,26 @@ fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, C
         }
     }
     Ok(property.links().to_vec())
+}
+
+/// The support of an object that an attachment rule applies to. A sketch of an
+/// early version states no mode. A shape binder names its own operand
+/// `Support`, so any other object needs a mode or an `AttachmentSupport`.
+pub(crate) fn attachment_support<'a>(
+    type_name: &str,
+    get: impl Fn(&str) -> Option<&'a PropertyRecord>,
+) -> Option<ChosenSupport<'a>> {
+    let attached = takes_attachment(type_name, &get);
+    support_property(get).filter(|_| attached)
+}
+
+fn takes_attachment<'a>(
+    type_name: &str,
+    get: &impl Fn(&str) -> Option<&'a PropertyRecord>,
+) -> bool {
+    crate::type_names::is_sketch(type_name)
+        || get(SUPPORT_NAMES[0]).is_some()
+        || effective_map_mode_value(get).is_some()
 }
 
 /// The `MapMode` restored from `MapMode` and any non-dynamic

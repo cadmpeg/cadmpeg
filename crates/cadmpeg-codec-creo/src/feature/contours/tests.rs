@@ -60,14 +60,18 @@ fn positional(faces: &[Face<'_>], first_count: bool) -> Vec<u8> {
 fn infer(body: &[u8]) -> Option<Vec<u32>> {
     let payload = [b"#AllFeatur\n".as_slice(), SCHEMA, body].concat();
     let start = payload.len().checked_sub(body.len()).expect("row start");
-    read(&payload, start..payload.len())
+    edges(&payload, start..payload.len())
+}
+
+fn edges(payload: &[u8], row: std::ops::Range<usize>) -> Option<Vec<u32>> {
+    read(payload, row).map(|replaced| replaced.into_keys().collect())
 }
 
 #[test]
 fn labelled_before_and_after_boundaries_are_complete() {
-    assert_eq!(read(SCHEMA, 0..SCHEMA.len()), Some(vec![]));
+    assert_eq!(edges(SCHEMA, 0..SCHEMA.len()), Some(vec![]));
     let broken = SCHEMA.strip_suffix(END).expect("array only");
-    assert_eq!(read(broken, 0..broken.len()), None);
+    assert_eq!(edges(broken, 0..broken.len()), None);
 }
 
 #[test]
@@ -122,7 +126,7 @@ fn count_replay_uses_the_last_boundary_in_the_same_stream() {
         \xe0\x00removed\0\xf8\x01\xf7\x46\xfb\
         \xe0\x00inserted\0\xf8\x01\xf7\x47\xfb";
     let payload = [declarations.as_slice(), inherited.as_slice()].concat();
-    assert_eq!(read(&payload, declarations.len()..payload.len()), None);
+    assert_eq!(edges(&payload, declarations.len()..payload.len()), None);
 }
 
 #[test]
@@ -232,8 +236,8 @@ fn a_protrusion_can_declare_contours_for_a_later_round() {
     ]
     .concat();
     let payload = [prefix.as_slice(), round.as_slice()].concat();
-    assert_eq!(read(&payload, prefix.len()..payload.len()), Some(vec![12]));
-    assert_eq!(read(&round, 0..round.len()), None);
+    assert_eq!(edges(&payload, prefix.len()..payload.len()), Some(vec![12]));
+    assert_eq!(edges(&round, 0..round.len()), None);
 }
 
 #[test]

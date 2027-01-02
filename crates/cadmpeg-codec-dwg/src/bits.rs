@@ -3,6 +3,8 @@
 //! (R13 through R2018+).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::dialect::DwgVersion;
 
@@ -97,7 +99,8 @@ pub(crate) struct DwgColor {
 impl DwgColor {
     /// Returns the color method byte encoded in the top byte of `rgb` on R2004+.
     pub(crate) const fn method_byte(&self) -> u8 {
-        self.rgb.to_le_bytes()[3]
+        let [_, _, _, method] = self.rgb.to_le_bytes();
+        method
     }
 
     /// Returns `true` when this color inherits `ByLayer` across R13–R2018+.
@@ -121,11 +124,12 @@ impl DwgColor {
     /// Returns the resolved ACI index (`0` = `ByBlock`, `256` = `ByLayer`, `1..=255` = palette),
     /// or `None` when the color encodes true RGB (`0xC2`).
     pub(crate) fn resolved_aci(&self) -> Option<u16> {
+        let [aci, _, _, _] = self.rgb.to_le_bytes();
         match self.method_byte() {
             0xC0 => Some(256),
             0xC1 => Some(0),
             0xC2 => None,
-            0xC3 => Some(u16::from(self.rgb.to_le_bytes()[0])),
+            0xC3 => Some(u16::from(aci)),
             _ => Some(self.index),
         }
     }
@@ -372,7 +376,9 @@ impl<'a> BitReader<'a> {
             self.bit_pos = end;
             return Ok(slice.to_vec());
         }
-        let mut out = Vec::with_capacity(len);
+        let mut out = Vec::new();
+        out.try_reserve_exact(len)
+            .map_err(|_| BitError::InvalidLength)?;
         for _ in 0..len {
             out.push(self.read_rc()?);
         }

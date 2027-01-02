@@ -3151,6 +3151,11 @@ impl<'a> F3dDecodeSession<'a> {
                             crate::design::decode::operands::lost_references::LostReferences::read(
                                 scan,
                             )?;
+                        records.failed_steps =
+                            crate::design::decode::operands::failed_steps::FailedSteps::read(
+                                scan,
+                                &records.design_parameter_scopes,
+                            )?;
                     }
                     records
                 },

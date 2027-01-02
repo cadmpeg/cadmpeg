@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The bodies of a history head that store a null body key.
+//! The bodies of a history head that store a null body key or no region.
+
+use std::collections::BTreeMap;
 
 use super::*;
 
@@ -95,4 +97,30 @@ fn a_body_that_stores_a_key_in_an_earlier_state_is_apart_from_the_working_bodies
         assert_eq!((found.len(), found), (1, null));
         assert!(empty.is_empty());
     }
+}
+
+#[test]
+fn a_body_without_a_region_is_in_no_state() {
+    let bytes = crate::test_support::history_stream::emptied_body_smbh();
+    let (all, wanted) = head_bodies_and_states(&bytes);
+    assert_eq!(all.len(), 2);
+    crate::test_support::with_decode_context(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let (_, states) = read_unnamed(ctx, &bytes, &wanted, &reader).expect("history read");
+        let held = states
+            .0
+            .iter()
+            .map(|(want, state)| {
+                let state = state.as_ref().unwrap_or_else(|reason| panic!("{reason}"));
+                let bodies = state.records.bodies.iter().map(|body| body.id.clone());
+                (want.state, bodies.collect::<BTreeSet<_>>())
+            })
+            .collect::<BTreeMap<_, _>>();
+        let held = held.into_values().collect::<Vec<_>>();
+        let [earlier, head] = held.as_slice() else {
+            panic!("two states: {held:?}");
+        };
+        assert_eq!(*head, all);
+        assert!(earlier.len() == 1 && earlier.is_subset(&all), "{earlier:?}");
+    });
 }

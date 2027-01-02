@@ -231,7 +231,7 @@ pub(crate) fn direct_shape_entry(
     }
     let Some(part) = crate::native::unique_child_element(
         root,
-        "Part",
+        crate::property_type::PART_SHAPE_TAG,
         format_args!(
             "exact-shape property {} has multiple direct Part carriers",
             property.id

@@ -4,6 +4,8 @@
 //! can leave out pcurves, write a zero with the other sign, and hold one curve
 //! record for each edge where the `Tip`'s shape shares one.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
@@ -86,7 +88,7 @@ fn signatures(records: &Topology) -> Result<[Vec<(&str, Signature)>; 2], CodecEr
         let signature = bytes(&curve.geometry.solved(), &[])?;
         curves.insert(curve.id.as_str(), signature);
     }
-    let mut edges = Vec::with_capacity(records.edges.len());
+    let mut edges = Vec::new();
     for edge in &records.edges {
         let curve = edge
             .carrier
@@ -126,7 +128,7 @@ fn signatures(records: &Topology) -> Result<[Vec<(&str, Signature)>; 2], CodecEr
         let signature = bytes(&surface.geometry.solved(), &[])?;
         surfaces.insert(surface.id.as_str(), signature);
     }
-    let mut faces = Vec::with_capacity(records.faces.len());
+    let mut faces = Vec::new();
     for face in &records.faces {
         let Some(surface) = surfaces.get(face.surface.as_str()) else {
             continue;

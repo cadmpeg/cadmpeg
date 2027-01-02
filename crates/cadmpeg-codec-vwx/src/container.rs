@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Vectorworks` `.vwx` outer-header detection, opening, and container summary.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
