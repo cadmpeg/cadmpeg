@@ -313,6 +313,7 @@ mod tests {
             shown: std::collections::HashSet::new(),
             loose: std::collections::HashSet::new(),
             by_name: HashMap::new(),
+            sketched: HashMap::new(),
         };
         decoded.repeat_dimensions(&histories);
         ["D1", "D2"]

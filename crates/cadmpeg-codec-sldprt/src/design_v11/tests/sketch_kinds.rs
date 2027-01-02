@@ -166,9 +166,11 @@ fn a_dimension_without_a_named_operand_or_parameter_is_counted() {
         sketch: sketch.clone(),
         class: "sgPntPntDist".to_owned(),
         name: name.to_owned(),
+        value: None,
         measure: Some(1),
         operands,
         sides: None,
+        direction: None,
     };
     read.row_relations.dimensions = vec![
         dimension("operand", "D1", None),
@@ -184,6 +186,58 @@ fn a_dimension_without_a_named_operand_or_parameter_is_counted() {
     let note = losses.iter().find(|note| note.code == code);
     let note = note.expect("a loss for the dimensions");
     assert!(note.message.starts_with("2 "), "{note:#?}");
+}
+
+/// `docs/formats/sldprt.md`, "Sketch objects": the relation code says whether a distance is a doubled
+/// one, and a dimension whose value the geometry does not have is stated and charged.
+#[test]
+fn a_dimension_of_another_value_than_the_geometry_is_stated_and_charged() {
+    use crate::design_read::relations::{ArrayKind, RowDimension, RowPlace};
+    use cadmpeg_ir::design::ops::sketch::SketchRelation;
+    use cadmpeg_ir::design::stated_relation::SketchLocus;
+
+    const ID: &str = "sldprt:model:sketch-constraint#dimension:sized";
+    let stated = |value: f64, measure: u32, lines: [usize; 2]| {
+        let (mut ir, native, mut read) = sketch_and_extrude();
+        read.sketch_constraints.clear();
+        let place = |line: usize| {
+            let entity = mint(&format!("sldprt:model:sketch-entity#test:l{line}"));
+            (ArrayKind::Line, RowPlace::Own(SketchLocus::Entity(entity)))
+        };
+        read.row_relations.dimensions = vec![RowDimension {
+            id: mint(ID),
+            sketch: read.sketches[0].id.clone(),
+            class: "sgLLDist".to_owned(),
+            name: "D1".to_owned(),
+            value: Some(value),
+            measure: Some(measure),
+            operands: Some(lines.map(place).to_vec()),
+            sides: None,
+            direction: None,
+        }];
+        let losses = project_read(
+            &mut ir,
+            &read,
+            &native.feature_histories,
+            &native.feature_input_lanes,
+        );
+        let unstated = SldprtLossCode::DesignSketchDimensionUnstated.kind();
+        assert!(losses.iter().all(|note| note.code != unstated));
+        let mut constraints = ir.design.sketch_constraints.iter();
+        let found = constraints.find(|constraint| constraint.id.as_str() == ID);
+        let SketchRelation::Distance { doubled, value, .. } =
+            &found.expect("a stated dimension").relation
+        else {
+            panic!("a distance");
+        };
+        assert!(matches!(value, Dimension::Parameter(_)));
+        let differs = SldprtLossCode::DesignSketchDimensionDiffers.kind();
+        let differs = losses.iter().any(|note| note.code == differs);
+        (*doubled, differs)
+    };
+    assert_eq!(stated(0.05, 1, [1, 3]), (None, false));
+    assert_eq!(stated(0.03, 1, [0, 2]), (None, false));
+    assert_eq!(stated(0.03, 41, [0, 2]), (Some(true), true));
 }
 
 #[test]

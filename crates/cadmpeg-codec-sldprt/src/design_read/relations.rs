@@ -490,11 +490,15 @@ pub(crate) struct RowDimension {
     pub(crate) class: String,
     /// The name of its parameter.
     pub(crate) name: String,
+    /// The value that the sketch stores with it, in metres or in radians.
+    pub(crate) value: Option<f64>,
     pub(crate) measure: Option<u32>,
     /// The operands, or none where a handle names no record that has a place.
     pub(crate) operands: Option<Vec<(ArrayKind, RowPlace)>>,
     /// The number of the side of each operand at which an arc is measured.
     pub(crate) sides: Option<[u16; 2]>,
+    /// The direction from which the angle of one line is measured.
+    pub(crate) direction: Option<[f64; 3]>,
 }
 
 /// The polygons and the patterns of one relation group of `sketch`.

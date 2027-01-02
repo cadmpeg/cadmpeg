@@ -1063,3 +1063,23 @@ fn the_sides_of_a_distance_follow_its_last_handle() {
         });
     }
 }
+
+#[test]
+fn the_direction_of_an_angle_follows_the_words_after_its_last_handle() {
+    const END: usize = 16;
+    for (zero, expected) in [(0_u32, Some([0.0, -1.0, 0.0])), (1, None)] {
+        let mut bytes = vec![0; END];
+        bytes.extend([1_u16, 1, 3].iter().flat_map(|word| word.to_le_bytes()));
+        bytes.extend(zero.to_le_bytes());
+        bytes.extend([0.0_f64, -1.0, 0.0].iter().flat_map(|at| at.to_le_bytes()));
+        crate::test_support::carchive::read_with(&bytes, None, |reader| {
+            reader.trace.push(Trace {
+                class: "sgPointHandle".into(),
+                body: 6,
+                at: 4,
+            });
+            reader.ends.insert(4, END);
+            assert_eq!(reader.dimension_direction(0), expected);
+        });
+    }
+}

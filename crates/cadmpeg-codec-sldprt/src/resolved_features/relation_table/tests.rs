@@ -767,10 +767,12 @@ fn the_instances_of_the_taken_dimensions_lie_in_their_objects() {
         end: at + 100,
         class: "sgCircleDim".into(),
         name: name.into(),
+        value: None,
         measure: Some(15),
         applied: true,
         operands: vec![("sgArcHandle".into(), Some(slot))],
         sides: None,
+        direction: None,
     };
     let instance = |offset: u64| crate::records::FeatureInputRelationInstance {
         id: format!("instance#{offset}"),

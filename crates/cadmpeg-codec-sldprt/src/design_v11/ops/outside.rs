@@ -103,8 +103,10 @@ pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) members: Vec<SketchConstraintId>,
     /// The rows with an operand that has no name in the design.
     pub(in crate::design_v11) unnamed: Vec<SketchConstraintId>,
-    /// The offsets whose dimension has another value than their geometry.
+    /// The offsets whose dimension has no parameter in the design.
     pub(in crate::design_v11) unsized_offsets: Vec<SketchConstraintId>,
+    /// The offsets whose dimension has another value than their geometry.
+    pub(in crate::design_v11) differing: Vec<SketchConstraintId>,
     /// The points and the tangents on an ellipse past the ends of its arc.
     pub(in crate::design_v11) past_arcs: Vec<SketchConstraintId>,
 }
@@ -168,11 +170,14 @@ pub(in crate::design_v11) fn rows(
             } else {
                 offset_distance
             };
-            let Some(offset) = reader.offset(operands, row.size.as_deref(), measure) else {
+            let Some((offset, held)) = reader.offset(operands, row.size.as_deref(), measure) else {
                 continue;
             };
             if row.size.is_some() && matches!(offset.distance, Dimension::Literal(_)) {
                 stated.unsized_offsets.push(row.relation.clone());
+            }
+            if !held {
+                stated.differing.push(row.relation.clone());
             }
             let statement = Statement::Relations(SketchRelation::Offset(offset), Vec::new());
             stated.relations.push((row.relation.clone(), statement));
@@ -644,13 +649,14 @@ fn placed_copy<'a>(
 
 impl Reader<'_> {
     /// The offset of the second operand from the first, which is the older curve. The distance is
-    /// the one that `measure` gives, bound to the dimension `size` where that has its value.
+    /// the one that `measure` gives, or the dimension `size` in its direction. The flag is unset
+    /// where the two have not the same value.
     fn offset(
         &mut self,
         operands: Vec<(ArrayKind, Operand<Planar>)>,
         size: Option<&str>,
         measure: fn(&PlanarCurve, &PlanarCurve) -> Option<f64>,
-    ) -> Option<SketchOffset<Planar>> {
+    ) -> Option<(SketchOffset<Planar>, bool)> {
         let [(_, source), (_, result)] = <[_; 2]>::try_from(operands).ok()?;
         let (Operand::Entity(source), Operand::Entity(result)) = (source, result) else {
             return None;
@@ -661,12 +667,12 @@ impl Reader<'_> {
             return None;
         };
         let distance = measure(from, to)?;
-        let near = |value: f64| {
-            let near = (value.abs() - distance.abs()).abs() <= EPS_OFFSET_MM;
-            Length::new(value).filter(|_| near)
-        };
+        let held = std::cell::Cell::new(true);
         let sized = size.and_then(|size| {
-            let Value(value) = self.value(size, &LENGTH, near)?;
+            let Value(value) = self.value(size, &LENGTH, |value| {
+                held.set((value.abs() - distance.abs()).abs() <= EPS_OFFSET_MM);
+                Length::new(value)
+            })?;
             let negative = value.is_some_and(|value| value.get() < 0.0);
             Some((self.bind(size, &LENGTH, value)?, negative))
         });
@@ -677,10 +683,11 @@ impl Reader<'_> {
             Some((bound @ Dimension::Parameter(_), _)) => bound,
             _ => Dimension::Literal(Length::new(distance)?),
         };
-        Some(SketchOffset {
+        let offset = SketchOffset {
             pairs: vec![[source, result]],
             ..SketchOffset::new(distance)
-        })
+        };
+        Some((offset, held.get()))
     }
 
     /// The pick of what a record projected from outside its sketch names.
