@@ -5,6 +5,7 @@
 //! the rule that gives them (`picks`), and the source's group-level
 //! selection record (`native`).
 
+use crate::nodes::Go as _;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::marker::PhantomData;

@@ -18,9 +18,10 @@ use serde_json::{Map, Value};
 
 use super::{DecodeBody, Decoded};
 use crate::arenas::home::EntityRewrite;
+use crate::design::rename::rename_identities;
 use crate::document::CadIr;
 use crate::ids::{is_valid_identity, Identity, ProductDefinitionId};
-use crate::nodes::{rename_identities, Nodes};
+use crate::nodes::Nodes;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use crate::source_fidelity::SourceFidelity;
 use crate::NativeRecord;

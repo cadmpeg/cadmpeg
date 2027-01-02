@@ -118,7 +118,6 @@ modules = [
     "src/validate/design/sheets.rs",
     "src/validate/design/states.rs",
     "src/validate/process/operations.rs",
-    "src/validate/process/walk.rs",
     "src/validate/referential_integrity.rs",
     "src/validate/topology/graphs.rs",
     "src/validate/topology/procedural_owners.rs",

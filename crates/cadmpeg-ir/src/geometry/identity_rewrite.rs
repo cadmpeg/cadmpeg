@@ -2,6 +2,7 @@
 //! Rewrite the identities owned by these fields.
 
 use super::helix::HelixSurfaceProfile;
+use crate::nodes::Go as _;
 
 impl<
         const CAPACITY: usize,

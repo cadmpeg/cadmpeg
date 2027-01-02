@@ -14,6 +14,7 @@ use super::selection::{
     Keyed, MemberOrder, Members, Ordered, PickDomain, PickResolution, Picked, Unordered,
     UnresolvedPick,
 };
+use crate::nodes::Go as _;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;

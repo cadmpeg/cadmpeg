@@ -98,6 +98,7 @@ pub use vectors::{
 };
 
 use crate::math::portable::Portable;
+use crate::nodes::Go as _;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

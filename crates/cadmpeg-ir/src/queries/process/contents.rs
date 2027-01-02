@@ -12,7 +12,7 @@ use std::fmt;
 
 use crate::design::dimension::ParamRef;
 use crate::design::selection::{Anchor, PickContext, Picked};
-use crate::nodes::{Look, Nodes};
+use crate::nodes::{Held, Look, Nodes};
 use crate::process::state::ProcessStateOf;
 use crate::queries::process::{OwnerKey, ProcessRecords};
 
@@ -181,18 +181,19 @@ impl Look for Contents {
         } else if let Some(anchor) = record.downcast_ref::<Anchor>() {
             // An anchor is the `at` of a selection: its place is the
             // selection's.
-            let selection = self.at.len().saturating_sub(1);
-            self.found
-                .anchors
-                .push((At(self.at[..selection].to_vec()), anchor.clone()));
+            if let Some((_, selection)) = self.at.split_last() {
+                self.found
+                    .anchors
+                    .push((At(selection.to_vec()), anchor.clone()));
+            }
         }
         true
     }
 
-    fn choice<T: Nodes, P: Nodes + Ord>(&mut self, value: &Option<T>, parameters: &BTreeSet<P>) {
+    fn choice<C: Held, P: Nodes + Ord>(&mut self, value: &C, parameters: &BTreeSet<P>) {
         self.found.choices.push(ChoiceSite {
             at: At(self.at.clone()),
-            has_value: value.is_some(),
+            has_value: value.held(),
             parameters: parameters
                 .iter()
                 .filter_map(|parameter| parameter.key().map(str::to_owned))

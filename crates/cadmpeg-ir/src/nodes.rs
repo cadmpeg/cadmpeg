@@ -12,7 +12,24 @@ use std::fmt::{Display, Write as _};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::ids::{Identity, IdentityError};
+/// A typed identity, as a walk hands it over.
+pub(crate) trait Named {
+    fn text(&self) -> &str;
+
+    /// Takes `text` for this identity. `false` where it is not one.
+    fn rename(&mut self, text: String) -> bool;
+}
+
+/// A cached value that a walk asks for.
+pub(crate) trait Held {
+    fn held(&self) -> bool;
+}
+
+impl<T> Held for Option<T> {
+    fn held(&self) -> bool {
+        self.is_some()
+    }
+}
 
 /// What a changing walk takes. Each method takes nothing unless the visitor
 /// states it.
@@ -29,8 +46,8 @@ pub(crate) trait Visit: Sized {
     fn id(&mut self, _: &str) {}
 
     /// A typed identity that the visitor can replace.
-    fn identity(&mut self, identity: &mut Identity) {
-        self.id(identity.as_str());
+    fn identity(&mut self, identity: &mut dyn Named) {
+        self.id(identity.text());
     }
 
     /// A record, before its fields. `false` where the visitor walked them or
@@ -40,12 +57,7 @@ pub(crate) trait Visit: Sized {
     }
 
     /// An instance target, by its parts. `false` as for [`Visit::node`].
-    fn target<E: Entity, P: Nodes, S: Nodes>(
-        &mut self,
-        _: &mut E,
-        _: &mut Option<P>,
-        _: &mut Option<S>,
-    ) -> bool {
+    fn target<E: Entity, P: Nodes, S: Nodes>(&mut self, _: &mut E, _: &mut P, _: &mut S) -> bool {
         true
     }
 
@@ -76,39 +88,24 @@ pub(crate) trait Visit: Sized {
 
 /// What a reading walk takes: the hooks of [`Visit`] over a borrowed value,
 /// and the way from the record to each value.
-#[expect(
-    clippy::ref_option,
-    reason = "one walk body calls this trait and `Visit` with the same fields"
-)]
 pub(crate) trait Look: Sized {
     fn id(&mut self, _: &str) {}
 
-    fn identity(&mut self, identity: &Identity) {
-        self.id(identity.as_str());
+    fn identity(&mut self, identity: &dyn Named) {
+        self.id(identity.text());
     }
 
     fn node<T: Nodes>(&mut self, _: &T) -> bool {
         true
     }
 
-    fn target<E: Entity, P: Nodes, S: Nodes>(
-        &mut self,
-        _: &E,
-        _: &Option<P>,
-        _: &Option<S>,
-    ) -> bool {
+    fn target<E: Entity, P: Nodes, S: Nodes>(&mut self, _: &E, _: &P, _: &S) -> bool {
         true
     }
 
-    fn choice<T: Nodes, P: Nodes + Ord>(&mut self, _: &Option<T>, _: &BTreeSet<P>) {}
+    fn choice<C: Held, P: Nodes + Ord>(&mut self, _: &C, _: &BTreeSet<P>) {}
 
-    fn construction<K: Nodes + Ord + Clone, T: Nodes>(
-        &mut self,
-        _cached: bool,
-        _: &Option<T>,
-        _: &BTreeMap<K, T>,
-    ) {
-    }
+    fn construction<C, M>(&mut self, _cached: bool, _: &C, _: &M) {}
 
     /// The workpiece that a process record reads its picks on. `selection`
     /// where the picks are a selection of the workpiece's entities.
@@ -166,39 +163,6 @@ impl Look for Ids<'_> {
 /// map key.
 pub(crate) fn add_ids<T: Nodes + ?Sized>(record: &T, ids: &mut BTreeSet<String>) {
     record.look(&mut Ids(ids));
-}
-
-struct Rename<'a> {
-    new: &'a dyn Fn(&str) -> Option<String>,
-    result: Result<(), IdentityError>,
-}
-
-impl Visit for Rename<'_> {
-    const KEYS: bool = true;
-
-    fn identity(&mut self, identity: &mut Identity) {
-        let Some(new) = (self.new)(identity.as_str()) else {
-            return;
-        };
-        match Identity::new(new) {
-            Ok(new) => *identity = new,
-            Err(error) => self.result = Err(error),
-        }
-    }
-}
-
-/// Replaces each typed identity that `record` holds and `new` gives another
-/// for.
-pub(crate) fn rename_identities<T: Nodes + ?Sized>(
-    record: &mut T,
-    new: &dyn Fn(&str) -> Option<String>,
-) -> Result<(), IdentityError> {
-    let mut rename = Rename {
-        new,
-        result: Ok(()),
-    };
-    record.nodes(&mut rename);
-    rename.result
 }
 
 /// A variant's name in `snake_case`, as serde writes it in a path.

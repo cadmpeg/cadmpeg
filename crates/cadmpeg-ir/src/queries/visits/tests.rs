@@ -236,10 +236,9 @@ fn a_deleted_occurrence_of_a_target_path_is_a_use() {
     let occurrence: OccurrenceId = id("occurrence", 1);
     let target = InstanceTarget {
         entity: body_id(1),
-        path: Some(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence.clone()),
-            configuration: None,
-        }])),
+        path: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            occurrence.clone(),
+        ))])),
         state: None,
     };
     let path_only = set(&[occurrence.as_str()]);

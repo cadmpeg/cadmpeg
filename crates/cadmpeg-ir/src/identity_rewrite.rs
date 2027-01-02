@@ -14,19 +14,28 @@ macro_rules! step {
 /// Both walks of a type from one listing of its fields. `shown` also shows
 /// the value to the visitor.
 macro_rules! walks {
+    (@leaf) => {
+        fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
+        fn look_fields<Looker: crate::nodes::Look>(&self, _: &mut Looker) {}
+    };
+    (shown [$($generics:tt)*] $ty:ty, $this:ident, $visit:ident => {}) => {
+        impl<$($generics)*> crate::nodes::Nodes for $ty {
+            shown_node!();
+            walks!(@leaf);
+        }
+    };
+    ([$($generics:tt)*] $ty:ty, $this:ident, $visit:ident => {}) => {
+        impl<$($generics)*> crate::nodes::Nodes for $ty {
+            walks!(@leaf);
+        }
+    };
     (@both $this:ident, $visit:ident => $body:block) => {
-        #[allow(unused_variables)]
         fn fields<Visitor: crate::nodes::Visit>(&mut self, $visit: &mut Visitor) {
-            #[allow(unused_imports)]
-            use crate::nodes::{Go as _, Visit as _};
             let $this = self;
             $body
         }
 
-        #[allow(unused_variables)]
         fn look_fields<Looker: crate::nodes::Look>(&self, $visit: &mut Looker) {
-            #[allow(unused_imports)]
-            use crate::nodes::{Go as _, Look as _};
             let $this = self;
             $body
         }
@@ -65,7 +74,7 @@ macro_rules! nodes_wrapper {
     ($type:ty) => {
         walks!([] $type, this, visit => {
             let Self(value) = this;
-            value.go(visit);
+            crate::nodes::Go::go(value, visit);
         });
     };
 }
@@ -319,7 +328,7 @@ macro_rules! rewrite_record {
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; ($($field:ident),* $(,)?)) => {
         walks!(shown [$($generic: crate::nodes::Nodes $(+ $bound)?),*] $type, this, visit => {
                 let Self($($field),*) = this;
-                $($field.go(visit);)*
+                $(crate::nodes::Go::go($field, visit);)*
         });
         rewrite_record_identity!($type, [$($generic $(: $bound)?),*]; ($($field),*));
     };
@@ -371,7 +380,11 @@ macro_rules! rewrite_enum_identity {
 
 macro_rules! rewrite_enum {
     ($type:ty, []; {$($variant:ident),* $(,)?}) => {
-        walks!(shown [] $type, this, visit => { match this { $(Self::$variant => {},)* } });
+        walks!(shown [] $type, this, visit => {});
+        // A variant that gains data has to be walked.
+        const _: fn(&$type) = |value| match value {
+            $(<$type>::$variant => {},)*
+        };
         rewrite_enum_identity!($type, []; {$($variant),*});
     };
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {
@@ -381,7 +394,7 @@ macro_rules! rewrite_enum {
             match this {
                 $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
                     visit.enter(&crate::nodes::Snake(stringify!($variant)));
-                    $($($tuple.go(visit);)*)?
+                    $($(crate::nodes::Go::go($tuple, visit);)*)?
                     $($(step!(visit, stringify!($field), $field);)*)?
                     visit.leave();
                 },)*

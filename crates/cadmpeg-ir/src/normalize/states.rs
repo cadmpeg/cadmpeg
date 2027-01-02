@@ -27,10 +27,11 @@ use crate::design::evaluation::StateBase;
 use crate::design::ids::ConfigurationId;
 use crate::design::ids::ContainerId;
 use crate::design::refs::{Evaluated, InState, Member, Position, StateRef};
+use crate::design::rename::rename_identities;
 use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Design, Model, Process};
-use crate::ids::{Identity, IdentityError, ProductDefinitionId};
-use crate::nodes::{rename_identities, Entity, Look, Nodes, RecordLook, Visit};
+use crate::ids::{IdentityError, ProductDefinitionId};
+use crate::nodes::{Entity, Look, Named, Nodes, RecordLook, Visit};
 use crate::process::state::ProcessBase;
 use crate::queries::effective::PathResolver;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
@@ -66,12 +67,7 @@ impl<F> Look for ReadTargets<'_, F>
 where
     F: FnMut(&str, Option<(&str, &str)>, Option<&OccurrencePath>, &Option<StateRef>),
 {
-    fn target<E: Entity, P: Nodes, S: Nodes>(
-        &mut self,
-        entity: &E,
-        path: &Option<P>,
-        state: &Option<S>,
-    ) -> bool {
+    fn target<E: Entity, P: Nodes, S: Nodes>(&mut self, entity: &E, path: &P, state: &S) -> bool {
         if let Some((path, state)) = path_and_state(path, state) {
             (self.visit)(self.owner, entity.topology(), path, state);
         }
@@ -124,8 +120,8 @@ impl<F: FnMut(Option<&OccurrencePath>, &mut Option<StateRef>)> Visit for WriteTa
     fn target<E: Entity, P: Nodes, S: Nodes>(
         &mut self,
         _: &mut E,
-        path: &mut Option<P>,
-        state: &mut Option<S>,
+        path: &mut P,
+        state: &mut S,
     ) -> bool {
         let (path, state): (&dyn Any, &mut dyn Any) = (path, state);
         let path = path.downcast_ref::<Option<OccurrencePath>>();
@@ -155,8 +151,8 @@ struct Holding<'h, 's, F> {
 }
 
 impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> Look for Holding<'_, 's, F> {
-    fn identity(&mut self, identity: &Identity) {
-        let held = (self.held)(self.path, identity.as_str());
+    fn identity(&mut self, identity: &dyn Named) {
+        let held = (self.held)(self.path, identity.text());
         self.renamed |= held.is_some_and(|held| held.id.is_some());
         let held = held.map(|held| held.state);
         self.alike &= held.is_some() && (self.state.is_none() || self.state == held);
@@ -175,8 +171,8 @@ impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> Visit for 
     fn target<E: Entity, P: Nodes, S: Nodes>(
         &mut self,
         entity: &mut E,
-        path: &mut Option<P>,
-        state: &mut Option<S>,
+        path: &mut P,
+        state: &mut S,
     ) -> bool {
         let (path, state): (&dyn Any, &mut dyn Any) = (path, state);
         let path = path.downcast_ref::<Option<OccurrencePath>>();

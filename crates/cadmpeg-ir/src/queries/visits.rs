@@ -490,8 +490,8 @@ impl Visit for Targets {
     fn target<E: Entity, P: Nodes, S: Nodes>(
         &mut self,
         entity: &mut E,
-        _: &mut Option<P>,
-        state: &mut Option<S>,
+        _: &mut P,
+        state: &mut S,
     ) -> bool {
         let state = as_a::<Option<StateRef>>(state).and_then(|state| state.clone());
         self.0.push(Target {
@@ -562,11 +562,11 @@ impl Visit for Names<'_> {
     fn target<E: Entity, P: Nodes, S: Nodes>(
         &mut self,
         entity: &mut E,
-        path: &mut Option<P>,
-        state: &mut Option<S>,
+        path: &mut P,
+        state: &mut S,
     ) -> bool {
         let outer = self.elsewhere;
-        self.elsewhere |= state.is_some();
+        self.elsewhere |= as_a::<Option<StateRef>>(state).is_some_and(|state| state.is_some());
         entity.nodes(self);
         path.nodes(self);
         state.nodes(self);

@@ -24,6 +24,7 @@ pub mod swept;
 pub(super) mod admitted;
 
 use crate::math::{Point2, Point3};
+use crate::nodes::Go as _;
 use crate::scalar::{FinitePoint2, FinitePoint3};
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::scalar::{IncreasingParameterInterval, ParameterInterval};

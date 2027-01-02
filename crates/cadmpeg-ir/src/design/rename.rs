@@ -3,7 +3,8 @@
 
 use crate::design::feature::Feature;
 use crate::design::ops::sketch::{Planar, Sketch, SketchConstraint, SketchEntity};
-use crate::ids::IdentityError;
+use crate::ids::{Identity, IdentityError};
+use crate::nodes::{Named, Nodes, Visit};
 
 /// A design record whose typed identities can be replaced.
 pub trait RenameIdentities {
@@ -19,6 +20,37 @@ pub trait RenameIdentities {
     ) -> Result<(), IdentityError>;
 }
 
+struct Rename<'a> {
+    new: &'a dyn Fn(&str) -> Option<String>,
+    refused: Option<String>,
+}
+
+impl Visit for Rename<'_> {
+    const KEYS: bool = true;
+
+    fn identity(&mut self, identity: &mut dyn Named) {
+        if let Some(new) = (self.new)(identity.text()) {
+            if !identity.rename(new.clone()) {
+                self.refused = Some(new);
+            }
+        }
+    }
+}
+
+/// Replaces each typed identity that `record` holds and `new` gives another
+/// for.
+pub(crate) fn rename_identities<T: Nodes + ?Sized>(
+    record: &mut T,
+    new: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), IdentityError> {
+    let mut rename = Rename { new, refused: None };
+    record.nodes(&mut rename);
+    match rename.refused {
+        Some(text) => Identity::new(text).map(drop),
+        None => Ok(()),
+    }
+}
+
 macro_rules! rename {
     ($($record:ty),* $(,)?) => {
         $(
@@ -27,7 +59,7 @@ macro_rules! rename {
                     &mut self,
                     new: &dyn Fn(&str) -> Option<String>,
                 ) -> Result<(), IdentityError> {
-                    crate::nodes::rename_identities(self, new)
+                    rename_identities(self, new)
                 }
             }
         )*

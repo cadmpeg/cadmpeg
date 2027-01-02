@@ -9,6 +9,7 @@ use super::sum::ScaledValue;
 use super::{FiniteReal, NonZeroReal, PositiveReal, UnitCosine};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::nodes::Go as _;
 use crate::scalar::{IncreasingParameterInterval, ParameterInterval};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

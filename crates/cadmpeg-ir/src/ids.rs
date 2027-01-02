@@ -16,6 +16,7 @@
 pub mod comparison;
 pub mod component;
 
+use crate::nodes::Go as _;
 use cadmpeg_core::text::push_lower_hex;
 
 fn deserialize_local_id<'de, D: serde::Deserializer<'de>>(
@@ -895,6 +896,16 @@ macro_rules! opaque_ids {
     )*};
 }
 opaque_ids!(IdentityKey);
+
+impl crate::nodes::Named for Identity {
+    fn text(&self) -> &str {
+        self.as_str()
+    }
+
+    fn rename(&mut self, text: String) -> bool {
+        Identity::new(text).map(|new| *self = new).is_ok()
+    }
+}
 
 impl crate::nodes::Nodes for Identity {
     fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
