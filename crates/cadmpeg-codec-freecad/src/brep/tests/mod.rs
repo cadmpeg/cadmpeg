@@ -30,7 +30,7 @@ fn binds_only_the_direct_shape_entry_as_typed_payload() {
         owner: crate::native::native_id("object", "Shape"),
         name: "SuppressedShape".into(),
         type_name: "Part::PropertyPartShape".into(),
-        family: crate::native::PropertyFamily::Geometry,
+        family: crate::property_type::PropertyFamily::Geometry,
         status: None,
         body: crate::native::PropertyBody::Persisted {
             values: Vec::new(),

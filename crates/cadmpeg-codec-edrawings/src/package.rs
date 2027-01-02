@@ -4,6 +4,8 @@
 //! streams.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -185,9 +187,8 @@ impl<'a> Package<'a> {
                 if archive.entry(MATERIALS_MEMBER).is_none() {
                     return Ok(None);
                 }
-                match archive.open(ctx, MATERIALS_MEMBER) {
+                match ctx.run_part(|| archive.open(ctx, MATERIALS_MEMBER))? {
                     Ok(view) => Ok(Some(view)),
-                    Err(error) if error.is_fatal() => Err(error),
                     Err(error) => {
                         losses.push(EdrawingsLossCode::AppearanceMaterialsUnreadable.note(
                             format!("materials.xml could not be opened from the package and was ignored ({error})"),

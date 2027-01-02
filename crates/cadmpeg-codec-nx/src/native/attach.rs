@@ -229,7 +229,9 @@ pub(super) fn attach(
     losses: &mut Vec<LossNote>,
 ) -> Result<(History, Vec<GivenUpPart>), CodecError> {
     let snapshot = AttachSnapshot::capture(ir, annotations, unknowns, losses);
-    match attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses) {
+    match ctx
+        .run_part(|| attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses))?
+    {
         Ok(history) => {
             let mut given_up = Vec::new();
             for (entry, kind, refusal, label) in [
@@ -276,7 +278,6 @@ pub(super) fn attach(
             }
             Ok((history, given_up))
         }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
             let attached = snapshot.attached_records(token, ir, unknowns);
             snapshot.restore(ir, annotations, unknowns, losses);

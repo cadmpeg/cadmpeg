@@ -376,16 +376,15 @@ fn read_layout(
         })));
     }
     let count = required!(if kind.ends_with("Scaled") {
-        super::unsigned_selector(ctx, properties, "Occurrences", &["App::PropertyInteger"], 2)?
+        super::unsigned_selector(properties, "Occurrences", &["App::PropertyInteger"], 2)
     } else {
         let absent_default = if kind.ends_with("PolarPattern") { 3 } else { 2 };
         super::unsigned_selector(
-            ctx,
             properties,
             "Occurrences",
             &["App::PropertyIntegerConstraint", "App::PropertyInteger"],
             absent_default,
-        )?
+        )
     });
     let count = required!(admitted_count(count));
     let mode = required!(super::enumeration_selector(properties, "Mode", 0));
@@ -400,12 +399,11 @@ fn read_layout(
             ctx, properties, "", count, mode, links, sources
         )?);
         let count2 = required!(super::unsigned_selector(
-            ctx,
             properties,
             "Occurrences2",
             &["App::PropertyIntegerConstraint"],
             1
-        )?);
+        ));
         let count2 = required!(admitted_count(count2));
         if count2 == 1 {
             return Ok(Some(ReadLayout::Single(ReadStage::Linear(first))));
@@ -430,7 +428,7 @@ fn read_layout(
             references,
             Edges::LinesAndCircles
         )?);
-        let reversed = required!(super::bool_selector(ctx, properties, "Reversed", false)?);
+        let reversed = required!(super::bool_selector(properties, "Reversed", false));
         let origin = required!(FinitePoint3::new(origin));
         let spacing = read_spacing(ctx, properties, ("Angle", ""), count, mode, sources.entries)?;
         if spacing.is_none() && count > 1 {
@@ -450,7 +448,6 @@ fn read_layout(
 }
 
 pub(super) fn read_legacy_draft_array(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadPattern>, CodecError> {
@@ -463,16 +460,15 @@ pub(super) fn read_legacy_draft_array(
     }
     let base_object = required!(link.object());
     let base_feature = required!(sources.features.get(base_object)).clone();
-    let fuse = required!(super::bool_selector(ctx, properties, "Fuse", false)?);
+    let fuse = required!(super::bool_selector(properties, "Fuse", false));
     let array_type = required!(super::enumeration_selector(properties, "ArrayType", 0));
     let read_count = |name: &str| {
         let raw = super::unsigned_selector(
-            ctx,
             properties,
             name,
             &["App::PropertyInteger", "App::PropertyIntegerConstraint"],
             1,
-        )?;
+        );
         raw.and_then(admitted_count).ok_or(None)
     };
     let read_vector = |name: &str, types: &[&str]| {
@@ -550,7 +546,7 @@ pub(super) fn read_legacy_draft_array(
             let angle = required!(super::scalar_named(properties, "Angle"));
             if count > 1
                 && (angle.get() <= 0.0
-                    || angle.get() > 360.0 + crate::product::array_layout::EPS_FULL_TURN_DEGREES)
+                    || angle.get() > 360.0 + crate::native::FULL_TURN_RAD.to_degrees())
             {
                 return Ok(None);
             }
@@ -612,7 +608,7 @@ pub(super) fn read_consumed_path_array(
     }
     let base_object = required!(link.object());
     let base_feature = required!(sources.features.get(base_object)).clone();
-    let fuse = required!(super::bool_selector(ctx, properties, "Fuse", false)?);
+    let fuse = required!(super::bool_selector(properties, "Fuse", false));
     let lookup = |target: &str| {
         Some((
             *sources.references.objects.get(target)?,
@@ -700,12 +696,7 @@ fn read_linear(
         Some(axis) => (Some(axis.direction), axis.pick),
         None => (None, ReadLinePick::None),
     };
-    let reversed = required!(super::bool_selector(
-        ctx,
-        properties,
-        &name("Reversed"),
-        false
-    )?);
+    let reversed = required!(super::bool_selector(properties, &name("Reversed"), false));
     let spacing = read_spacing(
         ctx,
         properties,
@@ -742,8 +733,8 @@ pub(super) fn read_spacing(
 ) -> Result<Option<ReadSpacing>, CodecError> {
     let name = |base: &str| format!("{base}{suffix}");
     let list = |name: &str| match crate::native::property(properties, name) {
-        Some(property) => super::numeric_list(ctx, property, entries),
-        None => Ok(Some(Vec::new())),
+        Some(property) => super::numeric_list(property, entries),
+        None => Some(Vec::new()),
     };
     let intervals = usize::try_from(count)
         .map_err(|_| CodecError::malformed(format_args!("FreeCAD count {count} exceeds usize")))?
@@ -760,8 +751,8 @@ pub(super) fn read_spacing(
             let offset = required!(super::scalar_named(properties, &name("Offset")));
             let (mut spacings, mut pattern) = (Vec::new(), Vec::new());
             if count > 1 {
-                spacings = required!(list(&name("Spacings"))?);
-                pattern = required!(list(&name("SpacingPattern"))?);
+                spacings = required!(list(&name("Spacings")));
+                pattern = required!(list(&name("SpacingPattern")));
             }
             let fits = spacings.is_empty() || spacings.len() == intervals;
             spacings.truncate(intervals);

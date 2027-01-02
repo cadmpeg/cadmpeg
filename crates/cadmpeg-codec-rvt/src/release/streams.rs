@@ -179,7 +179,7 @@ pub(crate) fn parse_partition_table(bytes: &[u8]) -> Result<PartitionTableMetada
     }
 
     let mut replaced_name = false;
-    let mut entries = Vec::with_capacity(count.min(64));
+    let mut entries = Vec::new();
     let mut pos = 10_usize;
     for _ in 0..count {
         let Some(raw_guid) = read_guid16(bytes, pos) else {

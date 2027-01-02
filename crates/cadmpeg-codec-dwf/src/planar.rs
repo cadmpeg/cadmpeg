@@ -62,7 +62,7 @@ const CONFORMAL_AXIS_TOL: f64 = 1e-6;
 pub(crate) const MM_PER_INCH: f64 = 25.4;
 
 /// Millimeters per XPS/CSS 96-DPI device-independent pixel.
-pub(crate) const XPS_PX_TO_MM: f64 = 25.4 / 96.0;
+pub(crate) const XPS_PX_TO_MM: f64 = cadmpeg_ir::design::units::MM_PER_CSS_PX;
 
 /// Converts a DWF/XPS unit token into millimeters per source unit.
 pub(crate) fn unit_to_mm(name: &str) -> Option<f64> {
@@ -78,7 +78,7 @@ pub(crate) fn unit_to_mm(name: &str) -> Option<f64> {
         "in" | "inch" | "inches" => Some(MM_PER_INCH),
         "ft" | "foot" | "feet" => Some(MM_PER_INCH * 12.0),
         "yd" | "yard" | "yards" => Some(MM_PER_INCH * 36.0),
-        "pt" | "point" | "points" => Some(MM_PER_INCH / 72.0),
+        "pt" | "point" | "points" => Some(cadmpeg_ir::design::units::MM_PER_POINT),
         "px" | "pixel" | "pixels" => Some(XPS_PX_TO_MM),
         _ => None,
     }

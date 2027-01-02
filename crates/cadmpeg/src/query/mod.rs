@@ -529,6 +529,12 @@ struct RefusalProbe {
     /// Keep this lenient so query can project future target-refusal variants.
     #[serde(default)]
     target: Option<Value>,
+    /// Detection confidence and candidate format ids on ambiguous-input refusals.
+    #[serde(default)]
+    detection: Option<Value>,
+    /// Format id on unregistered or unsupported input refusals.
+    #[serde(default)]
+    format: Option<String>,
 }
 
 /// Lenient format identity: a classified one states its layers, and an
@@ -1357,6 +1363,15 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                         "refusal_target".to_owned(),
                         serde_json::value::to_raw_value(target)?.into(),
                     ));
+                }
+                if let Some(detection) = &refusal.detection {
+                    rows.push((
+                        "refusal_detection".to_owned(),
+                        serde_json::value::to_raw_value(detection)?.into(),
+                    ));
+                }
+                if let Some(format) = &refusal.format {
+                    rows.push(("refusal_format".to_owned(), format.clone().into()));
                 }
             }
             if let Some(generator) = &report.generator {
