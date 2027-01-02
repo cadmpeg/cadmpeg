@@ -276,8 +276,11 @@ fn runs_piece(
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    if periodic && (piece[1] - piece[0] - TAU).abs() <= parameter_tolerance {
-        return Ok((high - low - TAU).abs() <= parameter_tolerance);
+    if periodic
+        && piece[1] > piece[0]
+        && cadmpeg_ir::scalar::is_full_turn(piece[1] - piece[0], parameter_tolerance)
+    {
+        return Ok(high > low && cadmpeg_ir::scalar::is_full_turn(high - low, parameter_tolerance));
     }
     Ok(same_curve_param(
         entity,

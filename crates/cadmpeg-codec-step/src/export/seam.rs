@@ -952,7 +952,7 @@ impl<'ov> SeamState<'ov> {
                 (self.tol / station.radius).clamp(ANGLE_TOLERANCE_MIN, ANGLE_TOLERANCE_MAX);
             if let Some(range) = edge.param_range() {
                 let span = (range.get()[1] - range.get()[0]).abs();
-                if (span - TAU).abs() > angle_tol {
+                if !cadmpeg_ir::scalar::is_full_turn(span, angle_tol) {
                     return None;
                 }
             }

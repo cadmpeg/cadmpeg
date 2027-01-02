@@ -139,7 +139,10 @@ fn outline(
         let periodic = periodic_ids.contains(&first_use.entity);
         let (first_low, first_high, descends) = bounds(first_use);
         let (last_low, last_high, _) = bounds(last_use);
-        let wrapped = periodic && group.len() >= 2 && ((last_high - first_low) - TAU).abs() <= eps;
+        let wrapped = periodic
+            && group.len() >= 2
+            && last_high > first_low
+            && cadmpeg_ir::scalar::is_full_turn(last_high - first_low, eps);
         if wrapped {
             let mut joined_use = last_use.clone();
             let range = if descends {
@@ -158,7 +161,7 @@ fn outline(
         if periodic && (wrapped || group.len() == 1) {
             let last = merged.last_mut()?;
             let (low, high, descends) = bounds(last);
-            if ((high - low) - TAU).abs() <= eps {
+            if high > low && cadmpeg_ir::scalar::is_full_turn(high - low, eps) {
                 let range = if descends { [TAU, 0.0] } else { [0.0, TAU] };
                 last.parameter_range = DirectedParameterRange::new(range).ok()?;
             }

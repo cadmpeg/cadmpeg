@@ -101,7 +101,7 @@ fn is_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bo
                     _ => None,
                 })
                 .sum::<f64>();
-            return (turn - TAU).abs() <= angular;
+            return cadmpeg_ir::scalar::is_full_turn(turn, angular);
         }
     }
     edges.iter().any(|edge| {

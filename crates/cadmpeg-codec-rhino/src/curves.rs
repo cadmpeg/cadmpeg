@@ -1058,10 +1058,12 @@ fn checked_polycurve_parameter(
 }
 
 fn canonical_circle(circle: &Circle, angle: [f64; 2], domain: [f64; 2], delta: f64) -> bool {
-    (delta - TAU).abs() < CIRCLE_TOLERANCE
+    delta > 0.0
+        && cadmpeg_ir::scalar::is_full_turn(delta, CIRCLE_TOLERANCE)
         && angle[0].abs() < CIRCLE_TOLERANCE
         && (domain[0]).abs() < CIRCLE_TOLERANCE
-        && (domain[1] - TAU).abs() < CIRCLE_TOLERANCE
+        && domain[1] > 0.0
+        && cadmpeg_ir::scalar::is_full_turn(domain[1], CIRCLE_TOLERANCE)
         && circle.xaxis.is_unit_within(CIRCLE_TOLERANCE)
 }
 

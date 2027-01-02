@@ -517,7 +517,9 @@ pub(crate) fn resolve_arc(
         } else {
             f64::rem_euclid(a1 - a2, TAU)
         };
-        if sweep <= MIN_CURVE_LENGTH_MM || (TAU - sweep).abs() <= MIN_CURVE_LENGTH_MM {
+        if sweep <= ANGLE_SPAN_TOL_RAD
+            || cadmpeg_ir::scalar::is_full_turn(sweep, ANGLE_SPAN_TOL_RAD)
+        {
             return Some(ResolvedArc::FullCircle { center, radius });
         }
         return Some(ResolvedArc::Segment(Seg2d::Arc {

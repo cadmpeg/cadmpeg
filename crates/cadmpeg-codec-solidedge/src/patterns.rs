@@ -622,7 +622,12 @@ fn read_profile_pattern(
                 ..
             } = circular.angular.spacing
             {
-                if is_full_turn(counts[0], step.get()) {
+                if f64::from(counts[0]) * step.get() > 0.0
+                    && cadmpeg_ir::scalar::is_full_turn(
+                        f64::from(counts[0]) * step.get(),
+                        FULL_TURN_TOLERANCE,
+                    )
+                {
                     for index in &mut skipped {
                         let first = index
                             .0
@@ -1456,10 +1461,6 @@ pub(crate) fn mirror_copy_entries(
     Some((copy_list_id, pairs))
 }
 
-fn is_full_turn(count: u32, step: f64) -> bool {
-    (f64::from(count) * step - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE
-}
-
 fn is_partial_clockwise(operation: &FeatureOperation, arc_direction: Option<u8>) -> bool {
     let FeatureOperation::Pattern(pat) = operation else {
         return false;
@@ -1474,7 +1475,10 @@ fn is_partial_clockwise(operation: &FeatureOperation, arc_direction: Option<u8>)
     else {
         return false;
     };
-    count > 1 && arc_direction == Some(0) && !is_full_turn(count, step.get())
+    let total = f64::from(count) * step.get();
+    count > 1
+        && arc_direction == Some(0)
+        && !(total > 0.0 && cadmpeg_ir::scalar::is_full_turn(total, FULL_TURN_TOLERANCE))
 }
 
 /// The copy index of smart-pattern occurrence `result_idx + 1` in the emitted
@@ -1520,7 +1524,15 @@ fn smart_pattern_instance_index(
             }
             let coord = match arc_direction {
                 Some(1) => occ,
-                Some(0) if is_full_turn(count, step) => count.checked_sub(occ)?,
+                Some(0)
+                    if f64::from(count) * step > 0.0
+                        && cadmpeg_ir::scalar::is_full_turn(
+                            f64::from(count) * step,
+                            FULL_TURN_TOLERANCE,
+                        ) =>
+                {
+                    count.checked_sub(occ)?
+                }
                 _ => return None,
             };
             Some(InstanceIndex(vec![i32::try_from(coord).ok()?]))

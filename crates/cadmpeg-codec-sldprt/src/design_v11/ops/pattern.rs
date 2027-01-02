@@ -3,8 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::f64::consts::TAU;
-
 use cadmpeg_core::convert::truncate_f64_to_u32;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
@@ -491,7 +489,9 @@ impl Reader<'_> {
         .or_else(|| held(&|name| Some(name) != angle))
         .unwrap_or_default();
         let turn = angle.and_then(|name| self.value(name, &ANGLE, Angle::new)?.0);
-        let spacing = if turn.is_some_and(|turn| (turn.get() - TAU).abs() <= EPS_FULL_TURN_RAD) {
+        let spacing = if turn.is_some_and(|turn| {
+            turn.get() > 0.0 && cadmpeg_ir::scalar::is_full_turn(turn.get(), EPS_FULL_TURN_RAD)
+        }) {
             Spacing::Span {
                 count: self.count(count),
                 span: angle.and_then(|name| self.named_size(name, &ANGLE, Angle::new)),
@@ -1130,7 +1130,6 @@ fn is_former_step(whole: f64, step: f64, counts: [u32; 2]) -> bool {
 mod tests {
     use super::is_former_step;
     use std::f64::consts::TAU;
-
     #[test]
     fn a_step_that_does_not_give_the_total_is_a_former_one() {
         for (step, counts, former) in [
