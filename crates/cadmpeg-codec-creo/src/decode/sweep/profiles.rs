@@ -171,8 +171,11 @@ pub(in super::super) fn oriented_arc_range(
 fn forward_arc_sweep(start: f64, end: f64) -> f64 {
     let raw_span = end - start;
     if raw_span.is_finite()
-        && (raw_span - std::f64::consts::TAU).abs()
-            <= EPS_PARAMETER_SCALE * raw_span.abs().max(std::f64::consts::TAU)
+        && raw_span > 0.0
+        && is_full_turn(
+            raw_span,
+            EPS_PARAMETER_SCALE * raw_span.abs().max(std::f64::consts::TAU),
+        )
     {
         std::f64::consts::TAU
     } else if raw_span.is_finite() {

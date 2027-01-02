@@ -468,7 +468,8 @@ impl Shapes<'_, '_, '_, '_> {
                 let upper = before[0][1] < before[1][1];
                 let (direction, mut amount) =
                     pole_travel(before[1][0], to[0], upper, chart.reversed);
-                if amount < FULL_TURN_RAD || TAU - amount < FULL_TURN_RAD {
+                if amount < FULL_TURN_RAD || cadmpeg_ir::scalar::is_full_turn(amount, FULL_TURN_RAD)
+                {
                     amount = if edge == next { TAU } else { 0.0 };
                 }
                 to[0] = direction.mul_add(amount, before[1][0]);
