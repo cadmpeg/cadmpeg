@@ -34,6 +34,13 @@ impl<'a> BodyRecords<'a> {
         Self { geometry, by_body }
     }
 
+    /// Whether the records of `body` include `record`.
+    pub(super) fn uses(&self, body: &BodyId, record: &str) -> bool {
+        self.by_body
+            .get(body)
+            .is_some_and(|reached| reached.contains(record))
+    }
+
     pub(super) fn subset(&self, selected: &[BodyId]) -> Result<Topology, CodecError> {
         let mut ids = ReachedIds::default();
         for body in selected {

@@ -69,6 +69,7 @@ use crate::SourceRecord;
 
 use cadmpeg_parasolid::xt::encode::{
     writable_model, write_transmit_header, write_transmit_stream, EmitterProfile, PartStructure,
+    RecordRefusal, Refused,
 };
 
 use self::body_records::BodyRecords;
@@ -1362,9 +1363,9 @@ fn generated_partitions(
     ir: &CadIr,
     configurations: &[Configuration],
     linear_resolution: f64,
-) -> Result<Generated, CodecError> {
+) -> Result<Generated, Refused> {
     if ir.geometry.faces.is_empty() {
-        return faceless_partitions(ir, configurations, linear_resolution);
+        return Ok(faceless_partitions(ir, configurations, linear_resolution)?);
     }
     if !configurations.is_empty() {
         return configuration_partitions(ir, configurations, linear_resolution);
@@ -1379,23 +1380,27 @@ fn push_partition(
     index: u32,
     linear_resolution: f64,
     generated: &mut Generated,
-) -> Result<(), CodecError> {
-    if let Some(face) = document
+) -> Result<(), Refused> {
+    let partial = document
         .geometry
         .faces
         .iter()
-        .find(|face| face.loops.boundary().is_none())
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "SLDPRT writes no partial face: {}",
-            face.id
-        )));
+        .filter(|face| face.loops.boundary().is_none())
+        .map(|face| {
+            let reason = format!("SLDPRT writes no partial face: {}", face.id);
+            refusal(face.id.as_str(), reason)
+        })
+        .collect::<Vec<_>>();
+    if !partial.is_empty() {
+        return Err(Refused::Records(partial));
     }
     let writable = writable_model(document)?;
-    if let Some(body) = writable.opaque.bodies.first() {
-        return Err(CodecError::NotImplemented(format!(
-            "SLDPRT has no record for the surface of any face of body {body}"
-        )));
+    if !writable.opaque.bodies.is_empty() {
+        let opaque = writable.opaque.bodies.iter().map(|body| {
+            let reason = format!("SLDPRT has no record for the surface of any face of body {body}");
+            refusal(body, reason)
+        });
+        return Err(Refused::Records(opaque.collect()));
     }
     let mut profile = emitter_profile();
     profile.body_linear_resolution = linear_resolution;
@@ -1416,11 +1421,19 @@ fn push_partition(
     Ok(())
 }
 
+fn refusal(record: &str, reason: String) -> RecordRefusal {
+    RecordRefusal {
+        record: record.to_owned(),
+        combined: false,
+        error: CodecError::NotImplemented(reason),
+    }
+}
+
 pub(crate) fn configuration_partitions(
     ir: &CadIr,
     configurations: &[Configuration],
     linear_resolution: f64,
-) -> Result<Generated, CodecError> {
+) -> Result<Generated, Refused> {
     let configured = configurations
         .iter()
         .flat_map(|configuration| {
@@ -1441,7 +1454,8 @@ pub(crate) fn configuration_partitions(
         return Err(CodecError::malformed(format_args!(
             "SLDPRT body {} belongs to no configuration",
             body.id.as_str()
-        )));
+        ))
+        .into());
     }
     let mut configurations = configurations.iter().collect::<Vec<_>>();
     configurations.sort_by_key(|configuration| configuration.ordinal);
@@ -1454,6 +1468,8 @@ pub(crate) fn configuration_partitions(
         .collect::<HashSet<_>>();
     let records = BodyRecords::new(&ir.geometry);
     let display = DisplayIndex::of(ir);
+    // The refusals of every partition, so that one pass names all of them.
+    let mut refused = Vec::new();
     for configuration in configurations {
         let stored = match configuration.bodies.as_deref() {
             Some(_) => None,
@@ -1481,18 +1497,26 @@ pub(crate) fn configuration_partitions(
                 )?;
             }
             None if !bodies.is_empty() => {
-                push_partition(
-                    &partition_document(ir, &records, &display, &bodies)?,
-                    index,
-                    linear_resolution,
-                    &mut generated,
-                )?;
+                let document = partition_document(ir, &records, &display, &bodies)?;
+                match push_partition(&document, index, linear_resolution, &mut generated) {
+                    Ok(()) => {}
+                    Err(Refused::Records(records)) => refused.extend(records),
+                    Err(Refused::Other(error))
+                        if refused.is_empty() || matches!(error, CodecError::ResourceLimit(_)) =>
+                    {
+                        return Err(error.into())
+                    }
+                    Err(Refused::Other(_)) => break,
+                }
             }
             None => {
                 let section = bodiless_partition(index, &mut generated.bodiless)?;
                 generated.sections.push(section);
             }
         }
+    }
+    if !refused.is_empty() {
+        return Err(Refused::Records(refused));
     }
     Ok(generated)
 }

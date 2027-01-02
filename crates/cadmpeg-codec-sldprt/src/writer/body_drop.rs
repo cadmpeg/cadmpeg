@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies the B-rep encoder cannot write (§3.4, "Content the target cannot
-//! hold"). Where the bodies do not encode together, they are added one group
-//! at a time. A group that fails is halved, and its first half is settled
-//! before the second is tried. A body that fails alone is not written.
+//! hold"). The encoder names the records that it refuses, and the bodies that
+//! use them are left out together. Where a refusal names no body, the bodies
+//! are added one group at a time. A group that fails is halved, and its first
+//! half is settled before the second is tried. A body that fails alone is not
+//! written.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::ConfigurationId;
@@ -14,7 +16,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_parasolid::xt::encode::{RecordRefusal, Refused};
 
+use super::body_records::BodyRecords;
 use crate::loss::SldprtLossCode;
 
 pub(super) struct Encoded<T> {
@@ -26,9 +30,9 @@ pub(super) struct Encoded<T> {
 pub(super) fn encode_without_unwritable_bodies<T>(
     ir: &CadIr,
     state: Option<&ConfigurationId>,
-    encode: impl Fn(&CadIr) -> Result<T, CodecError>,
+    encode: impl Fn(&CadIr) -> Result<T, Refused>,
 ) -> Result<Encoded<T>, CodecError> {
-    let mut error = match encode(ir) {
+    let mut refused = match encode(ir) {
         Ok(partitions) => {
             return Ok(Encoded {
                 partitions,
@@ -36,7 +40,7 @@ pub(super) fn encode_without_unwritable_bodies<T>(
                 losses: Vec::new(),
             })
         }
-        Err(error) => bounded(error)?,
+        Err(refused) => bounded(refused)?,
     };
     let mut bodies = ir.geometry.bodies.iter().collect::<Vec<_>>();
     let owners = ir.geometry.body_owners();
@@ -48,24 +52,54 @@ pub(super) fn encode_without_unwritable_bodies<T>(
     bodies.sort_by_key(|body| (!with_faces.contains(&body.id), body.kind == BodyKind::Wire));
     let bodies = bodies.into_iter().map(|body| body.id.clone());
     let bodies = bodies.collect::<Vec<_>>();
+    let records = BodyRecords::new(&ir.geometry);
+    let mut reasons = HashMap::<BodyId, String>::new();
     let mut entries = Vec::new();
     let mut encoded = None;
-    let owned = subset(ir, &bodies)?;
-    if record_count(&owned)? < record_count(ir)? {
-        match encode(&owned) {
+    let mut open = bodies.clone();
+    // Leave out together all the bodies that a refusal names.
+    while let Refused::Records(refusals) = &refused {
+        let mut named = named_bodies(&records, &open, refusals);
+        // Where no body with a face is left, the bodies without one encode.
+        if open
+            .iter()
+            .all(|body| !with_faces.contains(body) || named.contains_key(body))
+        {
+            named.retain(|body, _| with_faces.contains(body));
+        }
+        if named.is_empty() {
+            break;
+        }
+        open.retain(|body| !named.contains_key(body));
+        reasons.extend(named);
+        let trial = subset(ir, &open)?;
+        match encode(&trial) {
             Ok(partitions) => {
-                entries.push(format!("geometry no body owns ({error})"));
-                encoded = Some((partitions, owned));
+                encoded = Some((partitions, trial));
+                break;
             }
-            Err(left) => error = bounded(left)?,
+            Err(next) => refused = bounded(next)?,
         }
     }
-    if encoded.is_none() {
-        if bodies.is_empty() {
+    let mut error = CodecError::from(refused);
+    if encoded.is_none() && reasons.is_empty() {
+        let owned = subset(ir, &bodies)?;
+        if record_count(&owned)? < record_count(ir)? {
+            match encode(&owned) {
+                Ok(partitions) => {
+                    entries.push(format!("geometry no body owns ({error})"));
+                    encoded = Some((partitions, owned));
+                }
+                Err(left) => error = bounded(left)?.into(),
+            }
+        }
+        if encoded.is_none() && bodies.is_empty() {
             return Err(error);
         }
+    }
+    if encoded.is_none() && !open.is_empty() {
         let mut kept = Vec::new();
-        let mut open = vec![(bodies, Some(error))];
+        let mut open = vec![(open, Some(error))];
         while let Some((mut group, known)) = open.pop() {
             let error = if let Some(error) = known {
                 error
@@ -77,11 +111,11 @@ pub(super) fn encode_without_unwritable_bodies<T>(
                         encoded = Some((partitions, trial));
                         continue;
                     }
-                    Err(error) => bounded(error)?,
+                    Err(refused) => bounded(refused)?.into(),
                 }
             };
             if let [body] = group.as_slice() {
-                entries.push(entry(ir, body, &error.to_string()));
+                reasons.insert(body.clone(), error.to_string());
                 continue;
             }
             let mid = group
@@ -99,6 +133,10 @@ pub(super) fn encode_without_unwritable_bodies<T>(
             (encode(&empty)?, empty)
         }
     };
+    entries.extend(bodies.iter().filter_map(|body| {
+        let reason = reasons.get(body)?;
+        Some(entry(ir, body, reason))
+    }));
     let of = state.map_or_else(String::new, |configuration| {
         format!(" of the state configuration {configuration} stores")
     });
@@ -115,11 +153,38 @@ pub(super) fn encode_without_unwritable_bodies<T>(
     })
 }
 
+/// The bodies of `bodies` that use a refused record, each with its first
+/// reason. A combined refusal of a record that several bodies use names none of
+/// them: fewer of them may write it.
+fn named_bodies(
+    records: &BodyRecords<'_>,
+    bodies: &[BodyId],
+    refusals: &[RecordRefusal],
+) -> HashMap<BodyId, String> {
+    let mut named = HashMap::new();
+    for refusal in refusals {
+        let users = || {
+            bodies
+                .iter()
+                .filter(|body| records.uses(body, &refusal.record))
+        };
+        if refusal.combined && users().nth(1).is_some() {
+            continue;
+        }
+        for body in users() {
+            named
+                .entry(body.clone())
+                .or_insert_with(|| refusal.error.to_string());
+        }
+    }
+    named
+}
+
 /// The error of one trial; a resource limit ends the write.
-fn bounded(error: CodecError) -> Result<CodecError, CodecError> {
-    match error {
-        CodecError::ResourceLimit(_) => Err(error),
-        error => Ok(error),
+fn bounded(refused: Refused) -> Result<Refused, CodecError> {
+    match refused {
+        Refused::Other(error @ CodecError::ResourceLimit(_)) => Err(error),
+        refused => Ok(refused),
     }
 }
 

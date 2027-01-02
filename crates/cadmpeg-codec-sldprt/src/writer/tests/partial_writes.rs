@@ -2,25 +2,28 @@
 //! A body or a mesh the target cannot hold costs no other body or mesh.
 
 use super::{loss, plan_losses};
+use crate::design_read::configurations::Configuration;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::ir::encode_decode;
 use crate::test_support::parasolid::{owned_triangle, triangle_body, triangle_sheet};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::legacy_cache::CacheContract;
+use cadmpeg_ir::geometry::pcurve::{CirclePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, LinearSweepSurfaceConstruction};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, ProceduralSurfaceId, SurfaceId};
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, PcurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveReal};
+use cadmpeg_ir::scalar::{DirectedParameterRange, ParameterInterval};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
-use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve};
+use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve, PcurveUse};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::solids::source_less_cube;
@@ -370,9 +373,7 @@ fn a_failure_that_names_no_record_leaves_out_only_the_body_that_causes_it() {
     let [kept, failing] = [0, 1].map(|at| ir.geometry.bodies[at].id.clone());
     let encoded = crate::writer::body_drop::encode_without_unwritable_bodies(&ir, None, |trial| {
         if trial.geometry.bodies.iter().any(|body| body.id == failing) {
-            return Err(cadmpeg_core::CodecError::malformed(
-                "the node count overflows",
-            ));
+            return Err(cadmpeg_core::CodecError::malformed("the node count overflows").into());
         }
         Ok(trial.geometry.bodies.len())
     })
@@ -426,4 +427,151 @@ fn a_generated_partition_reports_its_omissions_beside_an_opaque_curve() {
     ));
     ir.finalize();
     assert!(loss(&plan_losses(&ir), omitted).is_some());
+}
+
+#[test]
+fn bodies_that_refusals_name_are_left_out_in_one_further_encode() {
+    let source = triangle_sheet(&[
+        owned_triangle(0, 700, 0.0),
+        owned_triangle(200, 701, 10.0),
+        owned_triangle(400, 702, 20.0),
+        owned_triangle(600, 703, 30.0),
+    ])
+    .stream_body();
+    let mut ir = crate::SldprtCodec
+        .decode(
+            &mut std::io::Cursor::new(sldprt_with_body(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap()
+        .into_parts()
+        .0;
+    let bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(bodies.len(), 4);
+    let owners = ir.geometry.body_owners();
+    let surface_of = |body: &BodyId| {
+        let faces = owners.of_faces(&ir.geometry.faces);
+        let face = ir
+            .geometry
+            .faces
+            .iter()
+            .find(|face| faces[&face.id] == body);
+        face.unwrap().surface.clone()
+    };
+    let cones = [surface_of(&bodies[1]), surface_of(&bodies[3])];
+    for surface in &mut ir.geometry.surfaces {
+        if cones.contains(&surface.id) {
+            surface.geometry = cone_on(&surface.geometry, 0.5);
+        }
+    }
+    ir.geometry.bodies[2].kind = BodyKind::Wire;
+    // Each partition holds one body that encodes and one that is refused.
+    let configurations = [[0, 1], [2, 3]]
+        .into_iter()
+        .zip(0..)
+        .map(|(members, index)| Configuration {
+            id: mint::<ConfigurationId>(&format!("other:model:configuration#{index}")),
+            ordinal: index,
+            active: index == 0,
+            source_index: Some(index),
+            name: None,
+            material: None,
+            properties: std::collections::BTreeMap::default(),
+            bodies: Some(
+                members
+                    .map(|at| bodies[at].clone())
+                    .into_iter()
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap(),
+            ),
+            native_ref: None,
+        })
+        .collect::<Vec<_>>();
+    let encodes = std::cell::Cell::new(0);
+    let encoded = crate::writer::body_drop::encode_without_unwritable_bodies(&ir, None, |trial| {
+        encodes.set(encodes.get() + 1);
+        crate::writer::generated_partitions(
+            trial,
+            &configurations,
+            cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
+        )
+    })
+    .unwrap();
+    assert_eq!(encodes.get(), 2);
+    let kept = encoded.reduced.unwrap().geometry.bodies;
+    assert_eq!(
+        kept.iter().map(|body| &body.id).collect::<Vec<_>>(),
+        [&bodies[0]]
+    );
+    let [loss] = encoded.losses.as_slice() else {
+        panic!("one loss: {:?}", encoded.losses);
+    };
+    assert!(loss.message.starts_with("3 body or bodies"));
+    for body in &bodies[1..] {
+        assert!(loss.message.contains(body.as_str()), "{}", loss.message);
+    }
+}
+
+/// One sheet alone holds the shared circle within the arcs of a conic, and the
+/// other does too; the extent of both does not.
+#[test]
+fn a_shared_conic_pcurve_too_long_for_both_bodies_leaves_out_only_one() {
+    let mut ir = two_sheets(0.0);
+    let geometry = &mut ir.geometry;
+    let pcurve = mint::<PcurveId>("other:model:pcurve#shared");
+    let [first, second] = [0, 1].map(|at| geometry.loops[at].coedges()[0].clone());
+    let (center, x_axis, y_axis, radius) = {
+        let coedge = geometry.coedges.iter().find(|row| row.id == first).unwrap();
+        let edge = geometry.edges.iter().find(|row| row.id == coedge.edge);
+        let ends = edge.unwrap().ends.as_ref().unwrap();
+        let ends = coedge.sense.along([&ends.start, &ends.end]);
+        let face = &geometry.loops[0].face;
+        let face = geometry.faces.iter().find(|row| row.id == *face).unwrap();
+        let surface = geometry.surfaces.iter().find(|row| row.id == face.surface);
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.unwrap().geometry.solved() else {
+            panic!("a plane");
+        };
+        let [start, end] = ends.map(|id| {
+            let vertex = geometry.vertices.iter().find(|row| row.id == *id).unwrap();
+            let point = geometry.points.iter().find(|row| row.id == vertex.point);
+            let point = point.unwrap().position().get();
+            plane.project_direction(point.vector_from(plane.origin().get()))
+        });
+        let center = Point2::new(f64::midpoint(start.u, end.u), f64::midpoint(start.v, end.v));
+        let radius = (start.u - center.u).hypot(start.v - center.v);
+        let x_axis = Point2::new((start.u - center.u) / radius, (start.v - center.v) / radius);
+        (center, x_axis, Point2::new(-x_axis.v, x_axis.u), radius)
+    };
+    let circle = CirclePcurve::try_new(center, x_axis, y_axis, radius).unwrap();
+    geometry.pcurves.push(Pcurve {
+        id: pcurve.clone(),
+        geometry: PcurveGeometry::Circle(circle),
+        metadata: PcurveMetadata::default(),
+    });
+    let half = std::f64::consts::PI;
+    for (coedge, turns) in [(first, 0.0), (second, 4.0)] {
+        let coedge = geometry.coedges.iter_mut().find(|row| row.id == coedge);
+        coedge.unwrap().pcurves = vec![PcurveUse {
+            parameter_range: Some(
+                DirectedParameterRange::new([turns * half, (turns + 1.0) * half]).unwrap(),
+            ),
+            ..PcurveUse::new(pcurve.clone())
+        }];
+    }
+    ir.finalize();
+    let bodies = [0, 1].map(|at| ir.geometry.bodies[at].id.clone());
+    let losses = plan_losses(&ir);
+    let omitted = &loss(&losses, "writer.bodies-omitted").unwrap().message;
+    assert!(
+        omitted.starts_with("1 body or bodies")
+            && omitted.contains(bodies[1].as_str())
+            && !omitted.contains(&format!("{} (", bodies[0].as_str())),
+        "{omitted}"
+    );
 }

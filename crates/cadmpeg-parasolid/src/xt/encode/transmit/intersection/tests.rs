@@ -71,7 +71,7 @@ fn is_charted(ir: &CadIr, geometry: &CurveGeometry) -> bool {
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     chart(&super::ChartIndex::new(ir), geometry, &context)
         .expect("the evaluation stays within limits")
-        .is_some()
+        .is_ok()
 }
 
 #[test]
@@ -610,7 +610,7 @@ fn many_charts_keep_within_the_work_of_the_model_and_are_found_again() {
     let written = |index: &super::ChartIndex<'_>, geometry: &CurveGeometry| {
         chart(index, geometry, &context)
             .expect("the evaluation stays within limits")
-            .is_some()
+            .is_ok()
     };
 
     let index = super::ChartIndex::new(&ir);
@@ -650,7 +650,7 @@ fn a_chart_that_the_write_found_is_not_searched_again() {
         index.chart_work = WorkBudget::new(limit);
         let written = chart(&index, &carrier, &context)
             .expect("the evaluation stays within limits")
-            .is_some();
+            .is_ok();
         (written, index.chart_work.consumed())
     };
     let (written, work) = work_within(usize::MAX);
@@ -684,7 +684,7 @@ fn a_chart_with_other_parameters_ends_its_search_early() {
         let index = super::ChartIndex::new(&ir);
         let written = chart(&index, &carrier, &context)
             .expect("the evaluation stays within limits")
-            .is_some();
+            .is_ok();
         (written, index.chart_work.consumed())
     };
     let (written, whole) = work_with(angles.len());

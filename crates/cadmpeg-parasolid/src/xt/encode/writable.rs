@@ -76,6 +76,7 @@ use super::construction::{
 use super::describe;
 use super::parts::PartStructure;
 use super::profile::EmitterProfile;
+use super::refusal::Refused;
 use super::transmit::intersection::{chart, written_surface, ChartIndex, FoundSteps};
 use super::transmit::{
     restated_sweep_length, write_stream, FinInterval, FinIntervals, TRANSMIT_DESCRIPTION,
@@ -223,12 +224,13 @@ impl WritableModel<'_> {
     ///
     /// # Errors
     ///
-    /// Returns the errors of that function.
+    /// Returns the errors of that function, and names every record that has no
+    /// transmit record where it can.
     pub fn transmit_stream(
         &self,
         profile: &EmitterProfile<'_>,
         parts: &PartStructure,
-    ) -> Result<Vec<u8>, CodecError> {
+    ) -> Result<Vec<u8>, Refused> {
         write_stream(&self.ir, profile, parts, TRANSMIT_DESCRIPTION, &self.found)
     }
 }
@@ -927,8 +929,8 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
                 cache: Some(cache),
             } => {
                 match chart(&chart_index, &curve.geometry, &context) {
-                    Ok(Some(_)) => return None,
-                    Ok(None) => {}
+                    Ok(Ok(_)) => return None,
+                    Ok(Err(_)) => {}
                     Err(limit) => return Some(Err(limit)),
                 }
                 let written = cache

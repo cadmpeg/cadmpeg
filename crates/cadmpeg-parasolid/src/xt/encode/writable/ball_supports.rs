@@ -102,7 +102,7 @@ fn charts(
         };
         if asked.contains(construction)
             && (!holds_chart(&index, &curve.geometry)
-                || chart(&index, &curve.geometry, &context)?.is_some())
+                || chart(&index, &curve.geometry, &context)?.is_ok())
         {
             found.insert(construction.clone());
         }
