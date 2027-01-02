@@ -16,6 +16,8 @@
 //! that form's (u, v): the face keeps its analytic carrier, its pcurves are
 //! omitted, and its sense compares the form's normal with the carrier's.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
@@ -161,8 +163,8 @@ fn nurbs_curve(curve: &Curve) -> Result<SolvedCurveGeometry, Refusal> {
             None,
         ),
         Curve::RationalSpline { knots, homogeneous } => {
-            let mut points = Vec::with_capacity(homogeneous.len());
-            let mut weights = Vec::with_capacity(homogeneous.len());
+            let mut points = Vec::new();
+            let mut weights = Vec::new();
             for row in homogeneous {
                 if row[3] == 0.0 {
                     return Err("a rational spline pole has weight zero");
@@ -396,11 +398,11 @@ fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
             v_knots,
             homogeneous,
         } => {
-            let mut rows = Vec::with_capacity(homogeneous.len());
-            let mut weights = Vec::with_capacity(homogeneous.len());
+            let mut rows = Vec::new();
+            let mut weights = Vec::new();
             for row in homogeneous {
-                let mut points = Vec::with_capacity(row.len());
-                let mut lane = Vec::with_capacity(row.len());
+                let mut points = Vec::new();
+                let mut lane = Vec::new();
                 for pole in row {
                     if pole[3] == 0.0 {
                         return Err("a rational spline pole has weight zero");
@@ -955,7 +957,7 @@ pub(super) fn analytic_pcurves(
                 trans_axis,
             );
             let mut stack: Vec<[f64; 2]> = Vec::new();
-            let mut bounds = Vec::with_capacity(splits.len().checked_add(2)?);
+            let mut bounds = Vec::new();
             bounds.push(t0);
             bounds.extend(splits);
             bounds.push(t1);
@@ -1012,8 +1014,8 @@ pub(super) fn pcurve(
             None,
         ),
         Curve2::RationalSpline { knots, homogeneous } => {
-            let mut points = Vec::with_capacity(homogeneous.len());
-            let mut weights = Vec::with_capacity(homogeneous.len());
+            let mut points = Vec::new();
+            let mut weights = Vec::new();
             for row in homogeneous {
                 if row[2] == 0.0 {
                     return Err("a rational pcurve pole has weight zero");

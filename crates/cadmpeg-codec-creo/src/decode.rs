@@ -143,6 +143,9 @@ pub(crate) fn decode(
     for expansion in &scan.framing.expansion_losses {
         given_up.push(give_up_unexpanded_section(ctx, &scan, expansion)?);
     }
+    for failure in &scan.framing.part_failures {
+        given_up.push(give_up_section_failure(ctx, &scan, failure)?);
+    }
     GivenUpPart::commit_all(
         given_up,
         ctx,
@@ -200,4 +203,30 @@ fn give_up_unexpanded_section(
         expansion.message
     );
     ctx.give_up_part(part, expansion.cause, expansion.cause.error(why))
+}
+
+fn give_up_section_failure(
+    ctx: &DecodeContext<'_>,
+    scan: &container::ContainerScan<'_>,
+    failure: &container::SectionPartFailure,
+) -> Result<GivenUpPart, CodecError> {
+    let bytes = scan
+        .framing
+        .data
+        .get(failure.section_offset..failure.section_end)
+        .unwrap_or_default();
+    let part = Part::at(
+        "creo",
+        failure.kind,
+        cadmpeg_core::decode::u64_from_index(failure.section_offset),
+        bytes,
+        [ArenaClass::Model, ArenaClass::Design],
+    )
+    .digest_only();
+    let why = format!(
+        "{}: {}",
+        crate::loss::CreoLossCode::ContainerCensus.kind(),
+        failure.message
+    );
+    ctx.give_up_part(part, failure.cause, failure.cause.error(why))
 }

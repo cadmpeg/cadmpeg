@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, lies_on, shows_part_of, Checked, Stored, StoredRegion};
+use super::{compare, lies_on, shows_part_of, Checked, ShownBy, Stored, StoredRegion};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ExtrudeProfileResolution, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
@@ -84,7 +84,7 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
 }
 
 fn check(shown: &PlanarProfileRef, stored: Stored) -> Checked {
-    with_circles(|sketch, resolution| compare(shown, stored, sketch, resolution))
+    with_circles(|sketch, resolution| compare((shown, ShownBy::Faces), stored, sketch, resolution))
 }
 
 fn with_circles<T>(
@@ -101,27 +101,36 @@ fn with_circles<T>(
             )
         })
         .collect::<Vec<_>>();
+    let profiles = (0..LOOPS)
+        .map(|index| {
+            vec![SketchEntityUse {
+                entity: circle(index),
+                reversed: false,
+            }]
+        })
+        .collect();
+    with_curves(&entities, profiles, read)
+}
+
+fn with_curves<T>(
+    entities: &[SketchEntity],
+    profiles: Vec<Vec<SketchEntityUse>>,
+    read: impl FnOnce(&Sketch, ScopedExtrudeProfileResolution<'_>) -> Result<T, CodecError>,
+) -> T {
     let sketch = Sketch {
         id: sketch_id(),
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
         origin: None,
-        profiles: (0..LOOPS)
-            .map(|index| {
-                vec![SketchEntityUse {
-                    entity: circle(index),
-                    reversed: false,
-                }]
-            })
-            .collect(),
+        profiles,
         native_ref: None,
     };
     let work = ProfileGeometryWork::new();
     let scope_histories = ScopeHistories::default();
     crate::test_support::with_decode_context(|ctx| {
         let resolution = ExtrudeProfileResolution {
-            entities: &entities,
+            entities,
             spatial_sketches: &[],
             spatial_entities: &[],
             histories: &[],
@@ -161,6 +170,25 @@ fn closed_rings_replace_other_regions() {
             panic!("the stored rings: {shown:?}");
         };
         assert_eq!(region_count(&profile), 2);
+    }
+}
+
+#[test]
+fn regions_are_the_same_when_they_cover_the_same_area_at_the_same_place() {
+    let discs = |indices: &[usize]| {
+        let regions = indices.iter().copied().map(disc).collect();
+        PlanarProfileRef::sketch_regions(sketch_id(), regions).unwrap()
+    };
+    // The circles 1 and 2 have one radius and two centers.
+    for (left, right, same) in [
+        (&[1, 2][..], &[2, 1][..], true),
+        (&[1][..], &[2][..], false),
+        (&[1][..], &[1, 2][..], false),
+    ] {
+        let found = with_circles(|sketch, resolution| {
+            super::same_regions(&loops(left), &discs(right), sketch, resolution)
+        });
+        assert_eq!(found, same, "{left:?} {right:?}");
     }
 }
 
@@ -413,6 +441,68 @@ fn regions_on_the_other_side_of_every_stored_curve_are_refused() {
         };
         let checked = check(&shown, rings);
         assert_eq!(matches!(checked, Checked::Assumed(_)), assumed, "{sides:?}");
+    }
+}
+
+/// The curves 0 to 3 run clockwise around a rectangle, and the curves 4 to 7 run
+/// along them.
+#[test]
+fn a_second_curve_along_an_outline_curve_states_its_side_too() {
+    const FORWARD: [bool; 2] = [true, false];
+    const REVERSED: [bool; 2] = [false, true];
+    let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)];
+    let line = |index: usize, from: (f64, f64), to: (f64, f64)| {
+        let [from, to] = [from, to].map(|(u, v)| Point2::new(u, v));
+        SketchEntity::new(
+            circle(index),
+            sketch_id(),
+            SketchGeometry::line(from, to).unwrap(),
+        )
+    };
+    let boundary = (0..4)
+        .map(|side| SketchProfileBoundaryUse {
+            entity: circle(side),
+            parameter_range: DirectedParameterRange::new([0.0, 1.0]).unwrap(),
+            reversed: true,
+        })
+        .collect();
+    let rectangle = SketchProfileRegion::trimmed(boundary, Vec::new()).unwrap();
+    let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![rectangle]).unwrap();
+    for (against, second, assumed) in [
+        (true, Some(FORWARD), true),
+        (true, Some(REVERSED), false),
+        (false, Some(REVERSED), true),
+        (false, Some(FORWARD), false),
+        (true, None, false),
+    ] {
+        let sides = (0..4).map(|side| [corners[side], corners[(side + 1) % 4]]);
+        let entities = sides
+            .enumerate()
+            .flat_map(|(side, [from, to])| {
+                let along = if against { [from, to] } else { [to, from] };
+                [line(side, to, from), line(side + 4, along[0], along[1])]
+            })
+            .collect::<Vec<_>>();
+        let all = [0, 1, 2, 3, 4, 5, 6, 7];
+        let first = (0..4).map(|side| (circle(side), FORWARD));
+        let along = (4..8).filter_map(|side| Some((circle(side), second?)));
+        let rings = Stored {
+            sides: first.chain(along).collect(),
+            ..stored(&all, &all, &[], false)
+        };
+        let checked = with_curves(&entities, Vec::new(), |sketch, resolution| {
+            compare((&shown, ShownBy::Faces), rings, sketch, resolution)
+        });
+        assert_eq!(
+            matches!(checked, Checked::Assumed(_)),
+            assumed,
+            "{against} {second:?}"
+        );
+        assert_eq!(
+            matches!(checked, Checked::Refused),
+            !assumed,
+            "{against} {second:?}"
+        );
     }
 }
 

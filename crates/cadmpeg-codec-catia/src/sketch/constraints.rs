@@ -607,6 +607,7 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
             b,
             along: Some(DistanceAxis::Aligned),
             doubled: Some(false),
+            sides: None,
             value: Dimension::Literal(Length::new(value)?),
         };
         let shape_of = |op: &Operand<Planar>| match op {
@@ -638,6 +639,7 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
             b,
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(Length::new(value)?),
         })
     }
@@ -821,6 +823,7 @@ fn line_length<'n>(
             b,
             along: Some(along),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(value),
         }))
 }
@@ -924,6 +927,7 @@ fn relation(
             b,
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value: length()?,
         },
         (DISTANCE, [Point, Point, Line(_)]) => SketchRelation::Distance {
@@ -931,6 +935,7 @@ fn relation(
             b,
             along: Some(DistanceAxis::Along(operands.get(2)?.operand())),
             doubled: None,
+            sides: None,
             value: length()?,
         },
         (

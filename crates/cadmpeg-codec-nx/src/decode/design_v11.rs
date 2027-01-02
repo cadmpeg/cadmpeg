@@ -7,6 +7,8 @@
 //! part with no decoded history states a scope only where it holds expressions
 //! or arrangements; its bodies are then unproduced (§5.5).
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -87,7 +89,7 @@ fn state(
     let param_index = operation::ParameterIndex::new(&parameters.stated);
     let mut unread = unread::Unread::default();
     let mut emitted_sketches = BTreeSet::new();
-    let mut features = Vec::with_capacity(history.operations.len());
+    let mut features = Vec::new();
     for operation in &history.operations {
         let mut stated =
             operation::state(operation, &param_index, &emitted_sketches, &ir.tolerances)?;

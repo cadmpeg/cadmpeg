@@ -310,7 +310,7 @@ fn eval_boundary_raw(
                 .tangent
                 .map(crate::scalar::FinitePoint2::get)
                 .map_err(|f| f.map(|_| UNREACHED_POINT))?;
-            let jet = model_surface_jet(
+            let jet = model_surface_jet::<false>(
                 admission,
                 index,
                 surface,

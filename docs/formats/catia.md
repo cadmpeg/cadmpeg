@@ -1734,11 +1734,9 @@ Increasing allocation references are followed by an optional `00`, exactly
 `ceil((n+4)/8)` packed bytes, and terminal `03` or `01`. Releases V5R28 and
 later write the `00`; V5R21 to V5R27 omit it. An uncompressed roster has the
 packed bytes and the terminal `ff ff` or `00 00`. The packed control is `3`;
-bit `4+i` is the member orientation. Zero is a face whose side is the side of
-its carrier chart normal, and one is a face reversed against that normal. The
-loops of the face turn with that side. The rule is the same for every carrier
-kind, and the stored display triangles of the face have the same side. In this
-group, owned-child and tagged references count
+bit `4+i` is the member orientation. For a standalone roster, zero follows the
+carrier chart normal and one opposes it. For a selected group, the bit
+interpretation remains open (SN-23). In this group, owned-child and tagged references count
 forward from the end of their frame's allocation. Width-coded and compact
 backward references count backward from its start. In the forward-only
 partition form, each roster member reference selects an allocation start.
@@ -1789,6 +1787,33 @@ of the frame with the flag `03`.
 Its address scope includes the contiguous allocations before a class-`65`
 body owner. A body owner retains that allocation scope. An unframed gap
 ends the contiguous frame sequence of a run.
+
+On a rolling-ball face the decoder tries the recovered transverse limits
+before a join inferred from neighboring trims. If a shared edge cannot
+transfer to its second surface, the decoder can fit a curve through the
+midpoints of the two readings at equal fractions in the same direction.
+The readings must first agree within the 0.005 mm search limit. Each
+parameter curve must lift to the shared curve within 0.001 mm at the
+check points. Both faces must retain their holes. The decoder reports
+`topology.shared-boundary-reconciled` when it replaces a shared edge.
+
+A meridian within the chart rounding allowance can bound a spherical
+great circle. For a triangular cap with a reflected circle, the two
+adjacent meridian edges can supply the three vertices for a second fit.
+They must agree at their common vertex within 0.001 mm.
+
+A cylinder trim can supply a shared great-circle endpoint when its
+station agrees with the fitted endpoint and the point lies within
+0.001 mm of the sphere. Two primary stations on distinct edges of one
+face can also locate a corner when a second face confirms the position
+on a shared edge. Each incident curve end and vertex must lie within
+the CADIR coincidence tolerance (0.01 mm) of the chosen point.
+
+At a recovered corner the decoder can extend the rolling surface fit
+within the native rail limits. It moves the end poles of a clamped edge
+to the selected vertices only if the resulting curve lifts from every
+incident face within 0.001 mm. Otherwise it keeps the original curve.
+It reports the change under `topology.shared-boundary-reconciled`.
 
 The counted class-`62` sheet loop tail begins with
 `<80+n> <sense> <packed:ceil(3*n/8) bytes>` for `n` edges.

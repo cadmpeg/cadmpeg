@@ -1672,6 +1672,38 @@ fn an_extrude_up_to_a_vertex_of_an_edge_names_the_edge() {
     }
 }
 
+/// The faces at a vertex can share a name, and the part can lack the feature of one.
+#[test]
+fn an_extrude_up_to_a_vertex_of_few_faces_names_their_edge_or_their_face() {
+    use crate::carchive::reader::WalkedEntity;
+    use cadmpeg_ir::design::names::{Generator, NameKind, TopoName};
+
+    let [one, other, third, lost] =
+        [(8, 3), (8, 4), (8, 5), (999, 1)].map(|(source, index)| vec![74, source, 7, 0, index]);
+    for (faces, expected) in [
+        (vec![&one, &other, &third, &lost], Some(None)),
+        (vec![&one, &other, &one], Some(Some(NameKind::Edge))),
+        (vec![&one, &other, &lost], Some(Some(NameKind::Edge))),
+        (vec![&one], Some(Some(NameKind::Face))),
+        (vec![&lost], None),
+    ] {
+        let vertex = WalkedEntity::Vertex(faces.into_iter().cloned().collect());
+        let named = match up_to(vertex) {
+            PickTarget::Entity(TopoName::Meeting { faces, .. }) => {
+                assert_eq!(faces.len(), 3);
+                Some(None)
+            }
+            PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Vertex,
+                generator: Some(Generator::Entity(on)),
+                ..
+            }) => Some(on.kind()),
+            _ => None,
+        };
+        assert_eq!(named, expected);
+    }
+}
+
 /// The regions of a contour chooser, here one known by its box, are what the extrude takes.
 #[test]
 fn an_extrude_picks_the_contour_that_its_profile_names() {
@@ -1688,22 +1720,22 @@ fn an_extrude_picks_the_contour_that_its_profile_names() {
     let (origin, normal, across) = stated.sketches[0].resolved_placement().unwrap();
     let up = normal.as_raw().cross(*across.as_raw());
     let center = origin.get() + across.as_raw().scale(25.0) + up.scale(15.0);
-    let taken = |offset: f64, chains: Vec<Vec<u32>>| {
-        let around = ContourBox {
+    let taken = |offset: Option<f64>, chains: Vec<Vec<u32>>| {
+        let chosen = offset.is_some();
+        let around = offset.map(|offset| ContourBox {
             center: [center.x + offset, center.y, center.z].map(|value| value / 1000.0),
             diagonal: 2.0 * 2.0_f64.sqrt() * radius / 1000.0,
-        };
+        });
         let selection = WalkedSelection {
             name: "Sketch1".to_owned(),
-            regions: if chains.is_empty() {
-                vec![WalkedRegion {
+            regions: around
+                .map(|around| WalkedRegion {
                     curves: Vec::new(),
                     around: Some(around),
-                }]
-            } else {
-                Vec::new()
-            },
-            chosen: chains.is_empty(),
+                })
+                .into_iter()
+                .collect(),
+            chosen,
             chains,
         };
         let selected = |objects: &mut Objects<'_>, _: &str, _: &mut DesignRead| {
@@ -1722,12 +1754,17 @@ fn an_extrude_picks_the_contour_that_its_profile_names() {
             _ => None,
         });
         let unmatched = boss.noted(SldprtLossCode::DesignProfileContourUnmatched);
-        (picks.collect::<Vec<_>>(), unmatched)
+        let passed_over = boss.noted(SldprtLossCode::DesignProfileContourPassedOver);
+        (picks.collect::<Vec<_>>(), [unmatched, passed_over])
     };
-    assert_eq!(taken(0.0, Vec::new()), (vec![Some(hole)], false));
-    assert_eq!(taken(1.0, Vec::new()), (vec![None], true));
-    // A chain alone that names no curve of the sketch selects nothing.
-    assert_eq!(taken(0.0, vec![vec![9999]]), (vec![None], true));
+    let chosen = || vec![Some(hole.clone())];
+    let whole = || vec![None];
+    assert_eq!(taken(Some(0.0), Vec::new()), (chosen(), [false, false]));
+    assert_eq!(taken(Some(1.0), Vec::new()), (whole(), [true, false]));
+    // A chain that names no curve of the sketch selects nothing.
+    let lost = || vec![vec![9999]];
+    assert_eq!(taken(None, lost()), (whole(), [true, false]));
+    assert_eq!(taken(Some(0.0), lost()), (chosen(), [false, true]));
 }
 
 /// A boss with a draft `D3` whose dimension stores the point `foot` of the profile, in metres, and

@@ -313,3 +313,37 @@ fn source_less_gui_file_property_requests_its_named_payload() {
         ["GuiDocument.xml", "side.txt", "Opaque.bin"]
     );
 }
+
+#[test]
+fn the_archive_is_the_one_a_zip_writer_gives_member_by_member() {
+    let mut noise = 1_u32;
+    let large = (0..300_000_u32)
+        .map(|at| {
+            noise = noise.wrapping_mul(48_271).wrapping_add(at);
+            noise.to_be_bytes()[0] & 0x3f
+        })
+        .collect::<Vec<_>>();
+    let members: [(&str, &[u8]); 4] = [
+        ("Document.xml", b"<Document/>"),
+        ("Large.brp", &large),
+        ("Empty.bin", b""),
+        ("\u{dc}nic\u{f6}de.brp", b"shape shape shape"),
+    ];
+
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in members {
+        writer
+            .start_file(
+                name,
+                cadmpeg_container::member_options(zip::CompressionMethod::Deflated),
+            )
+            .expect("start a member");
+        std::io::Write::write_all(&mut writer, bytes).expect("write a member");
+    }
+    let expected = writer.finish().expect("finish").into_inner();
+
+    assert_eq!(
+        super::deflated_archive(&members).expect("an archive"),
+        expected
+    );
+}

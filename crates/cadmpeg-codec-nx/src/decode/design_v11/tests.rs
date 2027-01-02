@@ -259,7 +259,7 @@ pub(super) fn install_expressions(ir: &mut CadIr, rows: &[(&str, &str, &str, Opt
         .unwrap();
 }
 
-fn design_findings(ir: &CadIr) -> Vec<String> {
+pub(super) fn design_findings(ir: &CadIr) -> Vec<String> {
     cadmpeg_check::validate::validate_neutral(ir)
         .expect("validation")
         .findings

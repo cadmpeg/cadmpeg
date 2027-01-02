@@ -9,7 +9,7 @@ mod inversion;
 
 use cadmpeg_ir::eval::decode::{curve_point, curve_tangent};
 use cadmpeg_ir::eval::edge_range::closes_within_rounding;
-use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{curve_foot_plain, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -672,7 +672,7 @@ impl<'ir> CurveChart<'ir> {
             reach: 0.0,
         };
         let mut last_span = None;
-        let foot = curve_foot(&search, point, start, |at| {
+        let foot = curve_foot_plain(&search, point, start, |at| {
             let (place, tangent) =
                 self.point_and_tangent_with_local(eval, at.get(), &mut last_span)?;
             Ok::<_, MeasureFailure>(FinitePoint3::new(place).map(|point| FootJet {

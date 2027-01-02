@@ -653,6 +653,22 @@ pub(super) fn resolve_direct_face_recipe_clauses<S: BuildHasher>(
     resolved
 }
 
+/// The face of the current model that the bounded-face recipe of `operand`
+/// describes, where no other rule gives the operand a face.
+pub(crate) fn face_of_current_model(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+) -> Option<i64> {
+    let is_open = operand.resolved_face_slots.is_empty()
+        && operand.resolved_active_face.is_none()
+        && operand.recipe_face_bindings.is_none()
+        && operand.preceding_candidate_faces.is_empty()
+        && operand.changed_candidate_faces.is_empty()
+        && operand.historical_support_contexts.is_empty();
+    is_open
+        .then(|| super::face_recipe::own_name::current_own_face(operand))
+        .flatten()
+}
+
 pub(crate) fn datum_referenced_faces<'a>(
     program: &[i32],
     candidates: &'a [cadmpeg_ir::ids::FaceId],

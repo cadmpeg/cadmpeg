@@ -15,6 +15,8 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use super::super::{parameter_cache::memoize, rolling_ball_patch::fit_edge_with_error};
 use super::{curve_point, interval_parameter, Use, GAP_MM};
 
+const POLE_COSINE_TOLERANCE: f64 = 1.0e-7;
+const ENDPOINT_ROUNDOFF_MM: f64 = 1.0e-6;
 const LOCUS_STEPS: u32 = 64;
 const PROJECTION_STEPS: u32 = 48;
 const UV_FIT_TOLERANCE: f64 = 1.0e-6;
@@ -57,17 +59,28 @@ fn fit_on_surface(
         .find_map(|tolerance| fit_edge_with_error(range, &uv_at, *tolerance))?;
     let nurbs = PcurveNurbs::project(&fit, |pole| Point2::new(pole.x, pole.y)).ok()?;
     let pcurve = PcurveGeometry::Nurbs { nurbs };
+    let error = lift_error(curve, &pcurve, max_lift, lift)?;
+    Some((pcurve, error))
+}
+
+fn lift_error(
+    curve: &NurbsCurve,
+    pcurve: &PcurveGeometry,
+    max_lift: f64,
+    lift: impl Fn(Point2) -> Option<Point3>,
+) -> Option<f64> {
+    let range = curve.full_knot_endpoints();
     let mut error = 0.0_f64;
     for step in 0..=LOCUS_STEPS {
         let parameter = interval_parameter(range, f64::from(step) / f64::from(LOCUS_STEPS));
-        let lifted = lift(evaluate_uv(&pcurve, parameter)?)?;
+        let lifted = lift(evaluate_uv(pcurve, parameter)?)?;
         let gap = lifted.distance(curve_point(curve, parameter)?);
         if gap > max_lift {
             return None;
         }
         error = error.max(gap);
     }
-    Some((pcurve, error))
+    Some(error)
 }
 
 pub(super) fn align(first: &Use, second: &mut Use, surface: &SolvedSurfaceGeometry) -> Option<()> {
@@ -173,6 +186,34 @@ fn align_with_tolerance(
     Some(())
 }
 
+pub(super) fn shared_center(
+    first: &Use,
+    second: &Use,
+    first_surface: &SolvedSurfaceGeometry,
+    second_surface: &SolvedSurfaceGeometry,
+) -> Option<(Use, Use)> {
+    let same = edge_relation(first, second)?;
+    let range = first.curve.full_knot_endpoints();
+    let other = second.curve.full_knot_endpoints();
+    let eval = |t| {
+        let fraction = cadmpeg_ir::scalar::parameter_fraction(t, range[0], range[1])?.get();
+        let p = curve_point(&first.curve, t)?;
+        let q = curve_point(
+            &second.curve,
+            interval_parameter(other, if same { fraction } else { 1.0 - fraction }),
+        )?;
+        Some([p.x.midpoint(q.x), p.y.midpoint(q.y), p.z.midpoint(q.z)])
+    };
+    let mut center = first.clone();
+    center.curve = fit_edge_with_error(range, eval, GAP_MM / 16.0)?;
+    for ((_, pt), t) in center.vertices.iter_mut().zip(range) {
+        *pt = curve_point(&center.curve, t)?;
+    }
+    let right = reproject_with_order(&center, second, second_surface, GAP_MM, same)?;
+    let left = reproject_with_order(&center, first, first_surface, GAP_MM, true)?;
+    Some((left, right))
+}
+
 pub(super) fn reproject(
     edge: &Use,
     occurrence: &Use,
@@ -205,6 +246,16 @@ fn reproject_with_tolerance(
     max_lift: f64,
 ) -> Option<Use> {
     let same = edge_relation(edge, occurrence)?;
+    reproject_with_order(edge, occurrence, surface, max_lift, same)
+}
+
+fn reproject_with_order(
+    edge: &Use,
+    occurrence: &Use,
+    surface: &SolvedSurfaceGeometry,
+    max_lift: f64,
+    same: bool,
+) -> Option<Use> {
     let [lo, hi] = occurrence.curve.full_knot_endpoints();
     let occurrence_range = if same { [lo, hi] } else { [hi, lo] };
     let seed_fn = |fraction| {
@@ -225,6 +276,12 @@ fn reproject_with_tolerance(
                 let mut uv = eval::analytic_surface_parameters_solved(analytic, point)?.get();
                 if let Some(seed) = seed {
                     uv = lifted(uv, seed, analytic.parameter_periods());
+                    // Longitude at a pole comes from the incident meridian.
+                    if matches!(analytic, SolvedSurfaceGeometry::Sphere(_))
+                        && uv.v.cos().abs() < POLE_COSINE_TOLERANCE
+                    {
+                        uv.u = seed.u;
+                    }
                 }
                 let lifted = solved_lift(surface, uv)?;
                 (point.distance(lifted) <= max_lift).then_some([uv.u, uv.v, 0.0])
@@ -276,6 +333,62 @@ pub(super) fn project_spline(
     };
     let project = memoize(project);
     fit_on_surface(&edge.curve, project, &UV_FITS, GAP_MM, lift)
+}
+
+/// Only clamped curves interpolate their first and last poles.
+pub(super) fn at_vertices(edge: &Use, ends: [Point3; 2]) -> Option<(NurbsCurve, f64)> {
+    let curve = &edge.curve;
+    let range = curve.full_knot_endpoints();
+    if cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+        curve.degree(),
+        curve.knots(),
+        curve.pole_count(),
+    )? != range
+        || edge.vertices[0].0 == edge.vertices[1].0
+    {
+        return None;
+    }
+    let mut gap = 0.0_f64;
+    let last = curve.pole_count().checked_sub(1)?;
+    let mut indices = 0..;
+    let fitted = curve.map_control_points(|point| {
+        let target = match indices.next() {
+            Some(0) => ends[0],
+            Some(n) if n == last => ends[1],
+            _ => return point,
+        };
+        gap = gap.max(point.distance(target));
+        target
+    })?;
+    (gap > ENDPOINT_ROUNDOFF_MM && gap <= cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
+        .then_some((fitted, gap))
+}
+
+pub(super) fn fits_surface(edge: &Use, surface: &SolvedSurfaceGeometry) -> bool {
+    lift_error(&edge.curve, &edge.pcurve, GAP_MM, |uv| {
+        solved_lift(surface, uv)
+    })
+    .is_some()
+}
+
+pub(super) fn on_recovered_curve(
+    edge: &Use,
+    occurrence: &Use,
+    surface: &SolvedSurfaceGeometry,
+) -> Option<Use> {
+    let same = occurrence.vertices[0].0 == edge.vertices[0].0;
+    if same && edge.curve.full_knot_endpoints() == occurrence.curve.full_knot_endpoints() {
+        if let Some(lift_error_mm) = lift_error(&edge.curve, &occurrence.pcurve, GAP_MM, |uv| {
+            solved_lift(surface, uv)
+        }) {
+            return Some(Use {
+                curve: edge.curve.clone(),
+                lift_error_mm,
+                ..occurrence.clone()
+            });
+        }
+    }
+    reproject_with_order(edge, occurrence, surface, GAP_MM, same)
 }
 
 #[cfg(test)]
@@ -331,6 +444,45 @@ mod tests {
         let (_, error) =
             project_spline(&side, &spline, |t| Some(Point2::new(t, 0.5))).expect("projected edge");
         assert!((error - above).abs() < 1.0e-9, "{error}");
+    }
+
+    #[test]
+    fn shared_curve_must_lift_on_both_incident_planes() {
+        let plane = |z| {
+            SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("plane"),
+            )
+        };
+        let first = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
+        let raised = |z| {
+            let mut side = first.clone();
+            side.forward = false;
+            side.curve = NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(0.0, 0.0, z), Point3::new(1.0, 0.0, z)],
+                None,
+                false,
+            )
+            .expect("line");
+            for (_, p) in &mut side.vertices {
+                p.z = z;
+            }
+            side
+        };
+        let second = raised(0.0015);
+        assert!(reproject(&first, &second, &plane(0.0015)).is_none());
+        let (a, b) =
+            shared_center(&first, &second, &plane(0.0), &plane(0.0015)).expect("shared line");
+        assert_ne!(a.forward, b.forward);
+        assert_eq!(a.curve, b.curve);
+        assert!((curve_point(&a.curve, 0.5).expect("midpoint").z - 0.00075).abs() < 1e-12);
+        assert!(shared_center(&first, &raised(0.0021), &plane(0.0), &plane(0.0021)).is_none());
     }
 
     #[test]

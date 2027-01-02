@@ -885,3 +885,193 @@ fn ambiguous_input_writes_typed_refusal_envelope_for_each_command() {
     let stderr = String::from_utf8_lossy(&query.stderr);
     assert!(stderr.contains("ambiguous") && stderr.contains("pass --input-format"));
 }
+
+#[test]
+fn prefix_truncated_by_max_input_bytes_reports_resource_limit() {
+    let dir = tempdir().unwrap();
+    let compound = dir.path().join("compound.bin");
+    let mut bytes = vec![0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+    bytes.extend(std::iter::repeat_n(0_u8, 64));
+    fs::write(&compound, &bytes).unwrap();
+    let c = compound.to_str().unwrap();
+
+    for (index, (command, args, has_stdout_json)) in [
+        ("inspect", vec!["inspect", c, "--json"], true),
+        ("check", vec!["check", c, "--json"], true),
+        ("measure", vec!["measure", c, "--json"], true),
+        ("diff", vec!["diff", c, c, "--json"], true),
+        ("dump", vec!["dump", c], false),
+        ("convert", vec!["convert", c, "--to", "cadir"], false),
+        (
+            "edit",
+            vec!["edit", c, "--set", "w=1mm", "--to", "cadir"],
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let report = dir
+            .path()
+            .join(format!("prefix-limit-{command}-{index}.json"));
+        let out = dir
+            .path()
+            .join(format!("prefix-limit-{command}-{index}.cadir.json"));
+        let mut cmd = cadmpeg();
+        cmd.args(&args).args([
+            "--limits",
+            "service",
+            "--max-input-bytes",
+            "4",
+            "--report",
+            report.to_str().unwrap(),
+        ]);
+        if matches!(command, "dump" | "convert" | "edit") {
+            cmd.args(["-o", out.to_str().unwrap()]);
+        }
+        let output = cmd.output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{command}: {args:?}");
+        assert!(!out.exists(), "{command}");
+        let written: serde_json::Value = read_json(&report);
+        assert_eq!(written["command"], command, "{written}");
+        assert_eq!(written["status"], "failed", "{written}");
+        assert!(written.get("error").is_none(), "{command}: {written}");
+        assert_eq!(
+            written["refusal"]["stage"], "decode",
+            "{command}: {written}"
+        );
+        assert_eq!(
+            written["refusal"]["code"], "resource_limit",
+            "{command}: {written}"
+        );
+        assert_eq!(
+            written["refusal"]["resource"],
+            cadmpeg_core::json!({
+                "dimension": "input_bytes",
+                "reason": "budget_exceeded",
+                "limit": 4,
+                "used": 4,
+                "requested": 1,
+                "operation": "complete input",
+            }),
+            "{command}: {written}"
+        );
+        if has_stdout_json {
+            let stdout: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+            assert_eq!(stdout, written, "{command}");
+        } else {
+            assert!(output.stdout.is_empty(), "{command}");
+        }
+    }
+
+    let query = cadmpeg()
+        .args([
+            "query",
+            "summary",
+            c,
+            "--limits",
+            "service",
+            "--max-input-bytes",
+            "4",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(query.status.code(), Some(2));
+    assert!(query.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&query.stderr);
+    assert!(stderr.contains("during complete input"), "{stderr}");
+}
+
+#[test]
+fn non_cadir_json_reports_typed_unrecognized_input() {
+    let dir = tempdir().unwrap();
+    let other_json = dir.path().join("other.json");
+    fs::write(&other_json, r#"{"version":1,"nodes":[],"features":[]}"#).unwrap();
+    let valid = fixture(dir.path(), "valid.cadir.json", &unit_cube().unwrap());
+    let j = other_json.to_str().unwrap();
+    let v = valid.to_str().unwrap();
+
+    for (index, (command, args, has_stdout_json)) in [
+        ("check", vec!["check", j, "--json"], true),
+        ("measure", vec!["measure", j, "--json"], true),
+        ("diff", vec!["diff", j, v, "--json"], true),
+        ("diff", vec!["diff", v, j, "--json"], true),
+        ("dump", vec!["dump", j], false),
+        ("convert", vec!["convert", j, "--to", "cadir"], false),
+        (
+            "edit",
+            vec!["edit", j, "--set", "w=1mm", "--to", "cadir"],
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let report = dir.path().join(format!("non-cadir-{command}-{index}.json"));
+        let out = dir
+            .path()
+            .join(format!("non-cadir-{command}-{index}.cadir.json"));
+        let mut cmd = cadmpeg();
+        cmd.args(&args).args(["--report", report.to_str().unwrap()]);
+        if matches!(command, "dump" | "convert" | "edit") {
+            cmd.args(["-o", out.to_str().unwrap()]);
+        }
+        let output = cmd.output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{command}: {args:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("neither a recognized CAD file nor a valid .cadir.json document"),
+            "{command}: {stderr}"
+        );
+        assert!(!out.exists(), "{command}");
+        let written: serde_json::Value = read_json(&report);
+        assert_eq!(written["command"], command, "{written}");
+        assert_eq!(written["status"], "failed", "{written}");
+        assert!(written.get("error").is_none(), "{command}: {written}");
+        assert_eq!(
+            written["refusal"]["stage"], "detect",
+            "{command}: {written}"
+        );
+        assert_eq!(
+            written["refusal"]["code"], "unrecognized_input",
+            "{command}: {written}"
+        );
+        if has_stdout_json {
+            let stdout: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+            assert_eq!(stdout, written, "{command}");
+        } else {
+            assert!(output.stdout.is_empty(), "{command}");
+        }
+    }
+}
+
+#[test]
+fn decode_sidecar_input_reports_typed_unrecognized_input() {
+    let dir = tempdir().unwrap();
+    let sidecar = dir.path().join("part.fidelity.json");
+    fs::write(&sidecar, r#"{"ir_sha256":"00"}"#).unwrap();
+    let report = dir.path().join("sidecar-report.json");
+    let output = cadmpeg()
+        .args([
+            "check",
+            sidecar.to_str().unwrap(),
+            "--json",
+            "--report",
+            report.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("is a decode sidecar; pass the CADIR document beside it"),
+        "{stderr}"
+    );
+    let written: serde_json::Value = read_json(&report);
+    let stdout: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    assert_eq!(stdout, written);
+    assert_eq!(written["status"], "failed");
+    assert!(written.get("error").is_none(), "{written}");
+    assert_eq!(written["refusal"]["stage"], "detect");
+    assert_eq!(written["refusal"]["code"], "unrecognized_input");
+}

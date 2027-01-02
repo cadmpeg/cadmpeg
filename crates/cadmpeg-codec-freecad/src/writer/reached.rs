@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
 
-use cadmpeg_core::decode::ResourceLimit;
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -20,6 +20,7 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::{Coedge, Edge};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::FreecadLossCode;
@@ -126,6 +127,105 @@ impl<'a> Gaps<'a> {
     }
 }
 
+/// The edges or coedges that one worker measures at a time.
+const CHUNK: usize = 16;
+
+/// A gap at a record.
+enum Found<'a> {
+    Vertex(&'a str, f64),
+    Edge(&'a str, f64),
+}
+
+/// The gaps `found` into the widest of each record.
+fn apply<'a>(found: Vec<Found<'a>>, vertices: &mut Gaps<'a>, edges: &mut Gaps<'a>) {
+    for found in found {
+        match found {
+            Found::Vertex(id, gap) => vertices.add(id, gap),
+            Found::Edge(id, gap) => edges.add(id, gap),
+        }
+    }
+}
+
+/// The points along `edge`, and the gaps from its ends to them.
+fn along<'a>(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'a>,
+    edge: &'a Edge,
+) -> Result<Option<(Vec<Found<'a>>, Along<'a>)>, ResourceLimit> {
+    let curve = edge
+        .curve()
+        .and_then(|id| index.curves(id.as_str(), StandardIndex));
+    let (Some(geometry), Some(range)) = (
+        curve.and_then(|curve| curve.geometry.solved()),
+        edge.param_range(),
+    ) else {
+        return Ok(None);
+    };
+    let [start, end] = range.get();
+    let mut points = Vec::new();
+    for part in 0..=PARTS {
+        let at = (end - start).mul_add(f64::from(part) / f64::from(PARTS), start);
+        let point = curve_point(admission, geometry, at);
+        points.extend(finite_or_refusal(point)?.map(|point| (at, point.get())));
+    }
+    let mut found = Vec::new();
+    if let (Some(ends), Some(&first), Some(&last)) = (&edge.ends, points.first(), points.last()) {
+        for (vertex, reached) in [(&ends.start, first.1), (&ends.end, last.1)] {
+            if let Some((position, _)) = index.vertex_position(vertex.as_str()) {
+                found.push(Found::Vertex(vertex.as_str(), position.distance(reached)));
+            }
+        }
+    }
+    let along = Along {
+        curve: geometry,
+        part: (end - start) / f64::from(PARTS),
+        points,
+    };
+    Ok(Some((found, along)))
+}
+
+/// The gaps from the edge of `coedge` and its vertices to the surface of its
+/// face.
+fn on_surface<'a>(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'a>,
+    points: &BTreeMap<&str, Along<'_>>,
+    coedge: &Coedge,
+) -> Result<Vec<Found<'a>>, ResourceLimit> {
+    let surface = index
+        .loops(coedge.owner_loop.as_str(), StandardIndex)
+        .and_then(|ring| index.faces(ring.face.as_str(), StandardIndex))
+        .and_then(|face| index.surfaces(face.surface.as_str(), StandardIndex))
+        .and_then(|surface| surface.geometry.solved());
+    let (Some(surface), Some(edge)) = (surface, index.edges(coedge.edge.as_str(), StandardIndex))
+    else {
+        return Ok(Vec::new());
+    };
+    let gap = |point: &Point3| surface.signed_distance(*point).map(f64::abs);
+    let mut found = Vec::new();
+    if let Some(along) = points.get(edge.id.as_str()) {
+        if let Some(widest) = along.widest(admission, gap)? {
+            found.push(Found::Edge(edge.id.as_str(), widest));
+        }
+    }
+    let form = RevolvedForm::of(surface);
+    for vertex in edge.ends.iter().flat_map(|ends| [&ends.start, &ends.end]) {
+        let Some((position, _)) = index.vertex_position(vertex.as_str()) else {
+            continue;
+        };
+        if let Some(gap) = gap(position) {
+            found.push(Found::Vertex(vertex.as_str(), gap));
+        }
+        for (_, pole) in form.iter().flat_map(poles) {
+            let gap = pole.distance(*position);
+            if gap <= POLE_GAP_MM {
+                found.push(Found::Edge(edge.id.as_str(), gap));
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// The new tolerances of the vertices and of the edges of `ir`, by their place
 /// in the arena.
 pub(super) struct Reached {
@@ -134,78 +234,23 @@ pub(super) struct Reached {
 }
 
 impl Reached {
-    pub(super) fn of(
-        admission: EvaluationAdmission<'_, '_>,
-        ir: &CadIr,
-    ) -> Result<Self, ResourceLimit> {
+    pub(super) fn of(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Self, ResourceLimit> {
         let index = ModelIndex::new_model_only(ir);
         let mut points = BTreeMap::new();
         let (mut vertices, mut edges) = (Gaps::default(), Gaps::default());
-        for edge in &ir.geometry.edges {
-            let curve = edge
-                .curve()
-                .and_then(|id| index.curves(id.as_str(), StandardIndex));
-            let (Some(geometry), Some(range)) = (
-                curve.and_then(|curve| curve.geometry.solved()),
-                edge.param_range(),
-            ) else {
-                continue;
-            };
-            let [start, end] = range.get();
-            let mut points_along = Vec::new();
-            for part in 0..=PARTS {
-                let at = (end - start).mul_add(f64::from(part) / f64::from(PARTS), start);
-                let point = curve_point(admission, geometry, at);
-                points_along.extend(finite_or_refusal(point)?.map(|point| (at, point.get())));
-            }
-            if let (Some(ends), Some(&first), Some(&last)) =
-                (&edge.ends, points_along.first(), points_along.last())
-            {
-                for (vertex, reached) in [(&ends.start, first.1), (&ends.end, last.1)] {
-                    if let Some((position, _)) = index.vertex_position(vertex.as_str()) {
-                        vertices.add(vertex.as_str(), position.distance(reached));
-                    }
-                }
-            }
-            let along = Along {
-                curve: geometry,
-                part: (end - start) / f64::from(PARTS),
-                points: points_along,
-            };
-            points.insert(edge.id.as_str(), along);
+        let measured = ctx.try_map_chunks(&ir.geometry.edges, CHUNK, |ctx, edge| {
+            let along = along(EvaluationAdmission::Write(ctx), &index, edge)?;
+            Ok::<_, ResourceLimit>(along.map(|along| (edge.id.as_str(), along)))
+        })?;
+        for (id, (found, along)) in measured.flatten() {
+            apply(found, &mut vertices, &mut edges);
+            points.insert(id, along);
         }
-        for coedge in &ir.geometry.coedges {
-            let surface = index
-                .loops(coedge.owner_loop.as_str(), StandardIndex)
-                .and_then(|ring| index.faces(ring.face.as_str(), StandardIndex))
-                .and_then(|face| index.surfaces(face.surface.as_str(), StandardIndex))
-                .and_then(|surface| surface.geometry.solved());
-            let (Some(surface), Some(edge)) =
-                (surface, index.edges(coedge.edge.as_str(), StandardIndex))
-            else {
-                continue;
-            };
-            let gap = |point: &Point3| surface.signed_distance(*point).map(f64::abs);
-            if let Some(along) = points.get(edge.id.as_str()) {
-                if let Some(widest) = along.widest(admission, gap)? {
-                    edges.add(edge.id.as_str(), widest);
-                }
-            }
-            let form = RevolvedForm::of(surface);
-            for vertex in edge.ends.iter().flat_map(|ends| [&ends.start, &ends.end]) {
-                let Some((position, _)) = index.vertex_position(vertex.as_str()) else {
-                    continue;
-                };
-                if let Some(gap) = gap(position) {
-                    vertices.add(vertex.as_str(), gap);
-                }
-                for (_, pole) in form.iter().flat_map(poles) {
-                    let gap = pole.distance(*position);
-                    if gap <= POLE_GAP_MM {
-                        edges.add(edge.id.as_str(), gap);
-                    }
-                }
-            }
+        let measured = ctx.try_map_chunks(&ir.geometry.coedges, CHUNK, |ctx, coedge| {
+            on_surface(EvaluationAdmission::Write(ctx), &index, &points, coedge)
+        })?;
+        for found in measured {
+            apply(found, &mut vertices, &mut edges);
         }
         let linear = ir.tolerances.linear;
         let mut wider_edges = Vec::new();

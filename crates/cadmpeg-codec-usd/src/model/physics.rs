@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(super) mod chain;
+pub(super) mod coupling;
 mod primitive;
 
 use std::cell::LazyCell;
@@ -142,34 +143,78 @@ fn report_physics_drops(out: &mut Vec<String>, path: &str, items: &[(&str, bool,
     }
 }
 
+/// Whether `type_name` is a physics prim that the decoder does not transfer
+/// into its own record, such as a collision group or an unsupported joint.
+pub(super) fn is_unread_physics_type(type_name: Option<&str>) -> bool {
+    let Some(name) = type_name else {
+        return false;
+    };
+    name == "PhysicsCollisionGroup"
+        || ((name.starts_with("Physics") || name.starts_with("PhysxPhysics"))
+            && name.ends_with("Joint"))
+}
+
 impl super::Builder<'_, '_, '_, '_> {
     fn joint_frame(&self, data: &JointData, side: usize) -> Option<Transform> {
         self.transform(joint_frame(data, side)?.into())
     }
 
-    /// which has no occurrences.
+    pub(super) fn collect_joint(&mut self, prim: &Prim<'_>, kind: JointType) {
+        self.tallies.schemas(prim, |schema| {
+            schema == "PhysicsArticulationRootAPI"
+                || schema.starts_with(super::DRIVE_API_PREFIX)
+                || schema.starts_with(super::LIMIT_API_PREFIX)
+                || crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_some()
+        });
+        let data = crate::schema::physics::joint(prim, kind, &mut self.issues);
+        self.pending_joints.push(PendingJoint {
+            path: prim.path.clone(),
+            chained: false,
+            data,
+        });
+    }
+
+    /// Collects scenes, joints, and skipped physics prims below a container
+    /// that has no occurrences.
     pub(super) fn collect_unplaced(
         &mut self,
         index: usize,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        let stage = self.stage;
-        let Some(prim) = stage.prims.get(index) else {
-            return Ok(());
-        };
-        if super::physx::is_scene_type(prim.type_name()) {
-            return self.scene(prim);
-        }
-        if let Some(kind) = prim.type_name().and_then(JointType::of) {
-            let data = crate::schema::physics::joint(prim, kind, &mut self.issues);
-            self.pending_joints.push(PendingJoint {
-                path: prim.path.clone(),
-                chained: false,
-                data,
-            });
-            return Ok(());
-        }
-        for child in prim.children.clone() {
-            self.collect_unplaced(child)?;
+        let mut pending = vec![index];
+        let mut seen = BTreeSet::new();
+        while let Some(index) = pending.pop() {
+            if !seen.insert(index) {
+                continue;
+            }
+            let stage = self.stage;
+            let Some(prim) = stage.prims.get(index) else {
+                continue;
+            };
+            if super::physx::is_scene_type(prim.type_name()) {
+                self.scene(prim)?;
+                continue;
+            }
+            if let Some(kind) = prim.type_name().and_then(JointType::of) {
+                self.collect_joint(prim, kind);
+                continue;
+            }
+            if coupling::is_tendon_type(prim.type_name()) {
+                self.pending_tendons.push(prim.path.clone());
+                continue;
+            }
+            if self.chains.link(prim) || super::role(prim.type_name()) == super::Role::Consumed {
+                continue;
+            }
+            if is_unread_physics_type(prim.type_name()) {
+                let name = prim.type_name().unwrap_or("untyped").to_owned();
+                let entry = self.tallies.skipped_types.entry(name).or_default();
+                if let Some(next) = entry.checked_add(1) {
+                    *entry = next;
+                }
+                continue;
+            }
+            // Push in reverse so children are collected in stage order.
+            pending.extend(prim.children.iter().rev().copied());
         }
         Ok(())
     }
@@ -807,6 +852,7 @@ impl super::Builder<'_, '_, '_, '_> {
             }
             let joint_id = id;
             admitted.insert(joint_id.clone());
+            self.admitted_joints.insert(path.clone());
             self.admit("usd_joint")?;
             if let Some(prim) = self.stage.find(&path) {
                 self.articulation_joint(prim, bodies, feature.as_ref())?;
@@ -814,6 +860,7 @@ impl super::Builder<'_, '_, '_, '_> {
             let target = feature.map(|feature| {
                 self.joint_paths.insert(path.clone(), feature.clone());
                 self.joint_features.insert(joint_id, feature.clone());
+                self.joint_bodies.insert(feature.clone(), bodies.clone());
                 SolverTarget::Joint { joint: feature }
             });
             if target.is_some() {

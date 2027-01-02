@@ -4,6 +4,7 @@
 //! An unchanged decode with a verified document baseline replays its retained
 //! source image byte for byte. Otherwise the semantic writer emits the current
 //! supported neutral profile and refuses unsupported models or native records.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::card::write::CardWriter;
 use crate::directory::{integer_field, render_field};
@@ -68,7 +69,7 @@ use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, state_edge_ranges, Ed
 use cadmpeg_lower::solved_carriers::solved_where;
 use cadmpeg_lower::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f64::consts::TAU;
 use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1712,15 +1713,14 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     {
         return true;
     }
-    if ir.geometry.faces.iter().any(|face| {
-        face.loops.stated().any(|loop_id| {
-            ir.geometry
-                .loops
-                .iter()
-                .find(|loop_| loop_.id == *loop_id)
-                .is_some_and(|loop_| loop_.vertices().next().is_some())
-        })
-    }) {
+    let vertex_loops = (ir.geometry.loops.iter())
+        .filter(|loop_| loop_.vertices().next().is_some())
+        .map(|loop_| &loop_.id)
+        .collect::<HashSet<_>>();
+    if !vertex_loops.is_empty()
+        && (ir.geometry.faces.iter())
+            .any(|face| face.loops.stated().any(|id| vertex_loops.contains(id)))
+    {
         return true;
     }
     let used_edges = ir.geometry.coedges.iter().map(|coedge| &coedge.edge);
@@ -1751,6 +1751,8 @@ fn procedural_reduction_loss(index: &TopologyIndex<'_>) -> Result<Option<LossNot
     let mut unsolved_curves = BTreeSet::<&str>::new();
     let mut native_surfaces = Vec::new();
     let mut reduced = BTreeSet::new();
+    let surface_owners = ir.geometry.procedural_surface_owners();
+    let curve_owners = ir.geometry.procedural_curve_owners();
     for procedural in &ir.geometry.procedural_surfaces {
         if matches!(
             procedural.definition(),
@@ -1758,15 +1760,12 @@ fn procedural_reduction_loss(index: &TopologyIndex<'_>) -> Result<Option<LossNot
         ) {
             continue;
         }
-        let owner = ir
-            .geometry
-            .procedural_surface_owner(&procedural.id)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "IGES procedural surface {} has no unique carrier",
-                    procedural.id
-                ))
-            })?;
+        let owner = surface_owners.get(procedural.id.as_str()).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "IGES procedural surface {} has no unique carrier",
+                procedural.id
+            ))
+        })?;
         let surface = required(
             |id| index.records.surfaces(id),
             "solved surface",
@@ -1797,15 +1796,12 @@ fn procedural_reduction_loss(index: &TopologyIndex<'_>) -> Result<Option<LossNot
         }
     }
     for procedural in &ir.geometry.procedural_curves {
-        let owner = ir
-            .geometry
-            .procedural_curve_owner(&procedural.id)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "IGES procedural curve {} has no unique carrier",
-                    procedural.id
-                ))
-            })?;
+        let owner = curve_owners.get(procedural.id.as_str()).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "IGES procedural curve {} has no unique carrier",
+                procedural.id
+            ))
+        })?;
         let curve = required(
             |id| index.records.curves(id),
             "solved curve",
@@ -8088,7 +8084,7 @@ fn encode_nurbs(
     let part = nurbs_over(nurbs, range)?;
     let nurbs = part.as_ref();
     let control_count = nurbs.control_points().len();
-    let weights = match nurbs.weights() {
+    let weights: Vec<FiniteReal> = match nurbs.weights() {
         Some(weights) => {
             if weights.iter().any(|weight| weight.get() <= 0.0) {
                 return Err(CodecError::NotImplemented(
@@ -8099,7 +8095,7 @@ fn encode_nurbs(
         }
         None => {
             let poles = nurbs.control_points();
-            vec![FiniteReal::ONE; poles.len()]
+            poles.iter().map(|_| FiniteReal::ONE).collect()
         }
     };
     let polynomial = weights
@@ -8751,7 +8747,9 @@ fn generated_global(
         WRITER_DRAFTING_STANDARD_FLAG.to_string(),
     ];
     let table = crate::version::VersionFlag::from_write_version(version).global_table();
-    fields.resize_with(table.global_field_count(), || global_hollerith(""));
+    while fields.len() < table.global_field_count() {
+        fields.push(global_hollerith(""));
+    }
     for (number, text) in restated.fields() {
         if let Some(field) = number
             .checked_sub(1)

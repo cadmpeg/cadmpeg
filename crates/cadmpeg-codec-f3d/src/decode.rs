@@ -22,7 +22,6 @@ mod cam;
 use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 
 use cadmpeg_ir::annotations::{ProvenanceBatch, StreamHandle};
@@ -56,6 +55,9 @@ use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::sab;
 use cadmpeg_asm::stream_error::StreamFailure;
 use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
+use cadmpeg_f3d_native::records::parameters::{
+    is_feature_input_source_kind, DesignParameter, DesignParameterKind,
+};
 
 fn index_selected_body_key(
     index: &mut std::collections::HashMap<String, std::collections::HashSet<u64>>,
@@ -418,7 +420,7 @@ fn constraint_name<'a>(
 fn design_projection_gaps(
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
-) -> Result<DesignProjectionGaps, CodecError> {
+) -> DesignProjectionGaps {
     let scope_keys = native
         .design_parameter_scopes
         .iter()
@@ -665,21 +667,11 @@ fn design_projection_gaps(
         }
     }
 
-    let authored_scopes = readable(
-        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
+    let unplaced_linked_scopes =
+        crate::design::feature_project::reverse_normal::unplaced_linked_scopes(
             &native.design_parameter_scopes,
             native.order_records(),
-        ),
-    )?;
-    let unplaced_linked_scopes = authored_scopes
-        .as_ref()
-        .map(|ordinals| {
-            crate::design::feature_project::reverse_normal::unplaced_linked_scopes(
-                &native.design_parameter_scopes,
-                ordinals,
-            )
-        })
-        .unwrap_or_default();
+        );
     let mut gaps = DesignProjectionGaps {
         unplaced_linked_scopes,
         assumed_reference_image_flags: native
@@ -885,7 +877,7 @@ fn design_projection_gaps(
         .filter(|reference| !repaired_lost_edge_reference_ids.contains(reference.id.as_str()))
         .map(|reference| reference.id.as_str())
         .collect();
-    Ok(gaps)
+    gaps
 }
 
 const UNTYPED_UNITS: &str =
@@ -1046,6 +1038,27 @@ fn report_parameter_findings(report: &mut DecodeBody, prereqs: &prereqs::Product
     }
 }
 
+/// A user parameter in a language whose name for it the decoder does not know
+/// reads as a feature parameter when nothing but that name states which it is.
+fn report_assumed_source_kinds(report: &mut DecodeBody, parameters: &[DesignParameter]) {
+    let assumed = parameters
+        .iter()
+        .filter(|parameter| {
+            parameter.kind() == DesignParameterKind::Feature
+                && parameter.owner_record_index().is_none()
+                && !parameter.flags().detached
+                && !is_feature_input_source_kind(parameter.source_kind().as_str())
+        })
+        .map(|parameter| parameter.id.as_str())
+        .collect();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::ParameterSourceKindAssumed,
+        &assumed,
+        "parameter(s) without an owner state a source kind that is neither a known feature input nor a known user parameter name; they are read as feature parameters.",
+    );
+}
+
 fn report_unparsed_parameter_owners(report: &mut DecodeBody, parameters: &[String]) {
     push_named(
         &mut report.losses,
@@ -1130,8 +1143,8 @@ fn report_design_projection_gaps(
     report: &mut DecodeBody,
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
-) -> Result<(), CodecError> {
-    let gaps = design_projection_gaps(native, sketches)?;
+) {
+    let gaps = design_projection_gaps(native, sketches);
     let history_budget_skips = native
         .asm_histories
         .iter()
@@ -1143,6 +1156,18 @@ fn report_design_projection_gaps(
         F3dLossCode::HistoryBindingBudgetExceeded,
         &history_budget_skips,
         "ASM history stream(s) retain only their state headers, with no bulletin boards, history records or historical topology, because their estimated retained size exceeded the decode session's remaining retained-byte allowance.",
+    );
+    let stopped_derivations = native
+        .sketch_derivations
+        .iter()
+        .filter(|derivation| derivation.recipe_search_exhausted)
+        .map(|derivation| derivation.id.as_str())
+        .collect::<NamedRecords>();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::FaceRecipeMatchWorkExceeded,
+        &stopped_derivations,
+        "sketch derivation source(s) stay unresolved because their recipe search reached its work limit.",
     );
     let recipe_search_skips = native
         .design_edge_operands
@@ -1423,7 +1448,6 @@ fn report_design_projection_gaps(
     ] {
         push_named(&mut report.losses, code, records, finding);
     }
-    Ok(())
 }
 
 /// The first BREP entry of each selected basename. An entry whose payload does
@@ -1524,7 +1548,7 @@ fn try_decode_text_model(
                 }),
                 sha256: Some(cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes)),
                 history_boundary: None,
-                cached_history_header: None,
+                scanned_history: None,
                 lazy: false,
             },
             decoded,
@@ -2057,6 +2081,7 @@ impl<'a> F3dDecodeSession<'a> {
             &prereqs.design_parameter_unparsed,
         )?;
         report_parameter_findings(&mut self.report, &prereqs);
+        report_assumed_source_kinds(&mut self.report, &prereqs.design_parameters);
         report_unparsed_parameter_owners(
             &mut self.report,
             &prereqs.design_parameter_owner_unparsed,
@@ -2909,7 +2934,7 @@ impl<'a> F3dDecodeSession<'a> {
                             &mut self.report,
                             &self.native,
                             &self.sketches,
-                        )?;
+                        );
                     }
                 }
                 Some(index)
@@ -2947,7 +2972,7 @@ impl<'a> F3dDecodeSession<'a> {
                 apply_bodyless_material_losses(&mut self.report, &self.ir, &mut inputs);
                 let mesh_projection = inputs.mesh_projection;
                 if projected && history {
-                    report_design_projection_gaps(&mut self.report, &self.native, &self.sketches)?;
+                    report_design_projection_gaps(&mut self.report, &self.native, &self.sketches);
                 }
                 ctx.admit_entities(
                     u64_from_index(self.ir.entity_count()),

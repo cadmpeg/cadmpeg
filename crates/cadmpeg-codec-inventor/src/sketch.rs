@@ -2,6 +2,7 @@
 //! Typed planar-sketch records and closed neutral sketch graphs.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::pmdc::class_offsets::{
     ANGLE_TYPE, CIRCLE_CENTER_TYPE, DIAMETER_TYPE, DISTANCE_TYPE, EQUAL_DISTANCE_TYPE,
@@ -3912,7 +3913,7 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
             Some(PlanarCurve::Line { .. })
         )
     };
-    let mut used = vec![false; curves.len()];
+    let mut used: Vec<bool> = curves.iter().map(|_| false).collect();
     for links in loops(&ref_ends).closed {
         if links.len() > 1 && bounds_area(&links, is_line) {
             for link in &links {
@@ -4019,7 +4020,7 @@ pub(crate) fn block_curve_offsets(curves: &[&PmDcSketchEntity]) -> Option<Vec<u3
                 if curve_ends(points) == Some(CurveEnds::Closed)
         )
     };
-    let mut offsets = vec![0; curves.len()];
+    let mut offsets: Vec<u32> = (0..curves.len()).map(|_| 0).collect();
     let mut next = 0u32;
     for (offset, _) in offsets
         .iter_mut()

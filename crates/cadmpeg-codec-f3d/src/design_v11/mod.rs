@@ -61,6 +61,7 @@ mod move_faces;
 mod native_values;
 mod operation;
 mod output_states;
+mod outside_faces;
 pub(crate) mod parameters;
 mod patch;
 pub(crate) mod pattern;
@@ -730,7 +731,18 @@ pub(crate) fn project(
     };
     index.mirrors = mirrors.clone();
     index.body_tails = [body_tails.as_slice(), member_body_tails].concat();
+    let names_outside_faces = scope_records
+        .iter()
+        .any(|scope| !scope.extrude_outside_targets().is_empty());
+    let face_tags = match ir.native.own(token) {
+        Some(namespace) if merged_document && names_outside_faces => {
+            cadmpeg_f3d_native::native::load_persistent_subentity_tags(ctx, namespace)?
+        }
+        _ => Vec::new(),
+    };
     let inserted = merged_document.then(|| combine_tools::Inserted {
+        face_tags: &face_tags,
+        geometry: &ir.geometry,
         assets: held_assets,
         references: &records.xref_references,
         visibilities: &records.body_visibilities,

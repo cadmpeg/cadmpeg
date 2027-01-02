@@ -34,6 +34,8 @@ pub(crate) enum UrdfLossCode {
     InvalidAttribute,
     /// The kinematic graph contains a cycle, duplicate link/child, or missing link reference.
     InvalidGraph,
+    /// A collision mesh exceeds `MuJoCo`'s STL triangle limit even as a convex hull.
+    MeshTooManyTriangles,
 }
 }
 
@@ -54,6 +56,7 @@ impl UrdfLossCode {
             Self::UnsupportedElement => ("element.unsupported", DecodeDiagnostic),
             Self::InvalidAttribute => ("attribute.invalid", DecodeDiagnostic),
             Self::InvalidGraph => ("graph.invalid", DecodeDiagnostic),
+            Self::MeshTooManyTriangles => ("mesh.too-many-triangles", DecodeDiagnostic),
         }
     }
 
@@ -89,6 +92,10 @@ mod tests {
             (UrdfLossCode::UnsupportedElement, "element.unsupported"),
             (UrdfLossCode::InvalidAttribute, "attribute.invalid"),
             (UrdfLossCode::InvalidGraph, "graph.invalid"),
+            (
+                UrdfLossCode::MeshTooManyTriangles,
+                "mesh.too-many-triangles",
+            ),
         ];
         assert_eq!(UrdfLossCode::ALL.len(), expected.len());
         for (variant, text) in expected {

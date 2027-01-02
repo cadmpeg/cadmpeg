@@ -3,6 +3,7 @@
 //! verbatim from `decode.rs`.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -1801,7 +1802,7 @@ impl Serialize for ScalarTokens<'_> {
             ),
             Self::Missing(count) => {
                 let empty: &[u8] = &[];
-                serializer.collect_seq(std::iter::repeat_n(NativeBytes::from(empty), *count))
+                serializer.collect_seq((0..*count).map(|_| NativeBytes::from(empty)))
             }
         }
     }

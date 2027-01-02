@@ -55,6 +55,7 @@ fn code_strings_are_pinned() {
             "physics.joint-property-not-transferred",
             "physics.solver-property-not-transferred",
             "physics.property-not-transferred",
+            "physics.coupling-conflict",
             "export.vertex-precision",
             "export.face-not-written",
             "export.mesh-coarse",

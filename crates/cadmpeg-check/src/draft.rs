@@ -388,7 +388,10 @@ impl<A> ModelDraft<A> {
                 }
             },
         };
-        let mut staged = Vec::with_capacity(self.staged.entity_count());
+        let mut staged = Vec::new();
+        staged
+            .try_reserve_exact(self.staged.entity_count())
+            .map_err(|_| CodecError::malformed("draft identity staging allocation failed"))?;
         macro_rules! check_external_identities {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
                 $(for (index, entity) in self.staged.$home.$field.iter().enumerate() {

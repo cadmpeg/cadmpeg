@@ -10,6 +10,8 @@
 //! The state at the current position is the current state, which names the
 //! history state as its native record (§5.5).
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use crate::native::arena;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +29,7 @@ use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
+use cadmpeg_ir::queries::StateClosure;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 
@@ -188,6 +191,8 @@ pub(crate) fn project(
         );
     }
     let mut unknowns = Vec::new();
+    let closure = StateClosure::new(ir);
+    let mut closed = Vec::new();
     for (body, feature, state) in held {
         if current_records != state.geometry
             && StateDelta::between_topologies(&state.geometry, &current_records)
@@ -206,24 +211,22 @@ pub(crate) fn project(
             continue;
         }
         let ordinal = body.ordinal;
-        if let Some(why) = close_state(ctx, ir, (ordinal, state), &mut document, &mut unknowns)? {
-            unplaced.push((body, why));
-            continue;
+        match close_state(
+            ctx,
+            &closure,
+            (ordinal, state),
+            &mut document,
+            &mut unknowns,
+        )? {
+            Some(why) => unplaced.push((body, why)),
+            None => closed.push(body),
         }
-        let recorded = active.is_some_and(|record| record.ordinal == ordinal);
-        let named = name_body(ir, body, recorded);
-        let state = Some(StateRef {
-            ordinal,
-            state_id: body.identifier,
-        });
-        let recorded = recorded || features.iter().any(|row| row.state_after == state);
-        charge_unnamed(body, named, recorded, losses);
     }
     let mut open = Vec::new();
     for (index, plan) in planned.iter().rev() {
         if let Some(why) = close_state(
             ctx,
-            ir,
+            &closure,
             (plan.ordinal, plan.state),
             &mut document,
             &mut unknowns,
@@ -236,10 +239,20 @@ pub(crate) fn project(
             unplaced.extend(plan.bodies.into_iter().map(|body| (body, why.clone())));
         }
     }
+    for body in closed {
+        let recorded = active.is_some_and(|record| record.ordinal == body.ordinal);
+        let named = name_body(ir, body, recorded);
+        let state = Some(StateRef {
+            ordinal: body.ordinal,
+            state_id: body.identifier,
+        });
+        let recorded = recorded || features.iter().any(|row| row.state_after == state);
+        charge_unnamed(body, named, recorded, losses);
+    }
     charge(&unplaced, losses);
     let mut records = &current_records;
     let mut bases = BaseChain::new(StateBase::Current(at.clone()), 0, &ctx.policy().limits);
-    let mut evaluations = Vec::with_capacity(planned.len());
+    let mut evaluations = Vec::new();
     let mut minted = BTreeMap::<u32, usize>::new();
     for Planned {
         position,
@@ -304,7 +317,7 @@ pub(crate) fn project(
 
 fn close_state<'a>(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    closure: &StateClosure<'_>,
     (ordinal, state): (u32, &'a StateRecords),
     document: &mut BTreeMap<String, Option<&'a [u8]>>,
     retained: &mut Vec<(u32, UnknownRecord)>,
@@ -314,7 +327,7 @@ fn close_state<'a>(
         .iter()
         .map(|record| (record.id().as_str(), record))
         .collect::<BTreeMap<_, _>>();
-    let targets = ir.open_references(ctx, &state.geometry, &own.keys().copied().collect())?;
+    let targets = closure.open_references(ctx, &state.geometry, &own.keys().copied().collect())?;
     let mut kept = Vec::new();
     for target in targets {
         let Some(&record) = own.get(target.as_str()) else {

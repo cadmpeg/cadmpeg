@@ -82,6 +82,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
     }
     let index = TopologyIndex::new(ir);
     let source = ownership::SourceOwnership::build(ctx, token, ir)?;
+    let lookup = super::CurveLookup::new(ir);
     let mut free = FreeRecords::default();
     let mut restated = BTreeSet::new();
     let mut losses = Vec::new();
@@ -96,7 +97,7 @@ pub(super) fn wire_bodies_as_free_records<'ir>(
                         continue;
                     };
                     let carrier = trimmed_carrier(ctx, &index, edge).and_then(|curve| {
-                        collect_constituents(ctx, &index, &curve, &mut free)?;
+                        collect_constituents(ctx, (&index, &lookup), &curve, &mut free)?;
                         Ok(curve)
                     });
                     match carrier {
@@ -342,11 +343,10 @@ fn trimmed_carrier(
 /// curve states that range, and leaves with its body.
 fn collect_constituents<'ir>(
     ctx: &DecodeContext<'_>,
-    index: &TopologyIndex<'ir>,
+    (index, lookup): (&TopologyIndex<'ir>, &super::CurveLookup<'ir>),
     curve: &Curve,
     free: &mut FreeRecords<'ir>,
 ) -> Result<(), CodecError> {
-    let lookup = super::CurveLookup::new(index.ir);
     let mut found = BTreeSet::new();
     let mut constituents = Vec::new();
     let mut ranges = BTreeMap::new();
@@ -362,7 +362,7 @@ fn collect_constituents<'ir>(
         let further = listed(child);
         if further.is_empty() {
             let geometry = flatten_curve(solved_curve(child)?)?;
-            let range = curve_reference_span(ctx, index.ir, &lookup, &id, &geometry)?.range;
+            let range = curve_reference_span(ctx, index.ir, lookup, &id, &geometry)?.range;
             let range =
                 IncreasingParameterInterval::from_finite_endpoints(range).ok_or_else(|| {
                     CodecError::malformed(format_args!(

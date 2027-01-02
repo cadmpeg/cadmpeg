@@ -21,7 +21,7 @@ use cadmpeg_ir::eval::canal::{
     canal_parameters, curve_follow, distance_hessian, plane_row, section_rates, section_turn,
     surface_follow, turned_radius, Rows, SectionRates,
 };
-use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{curve_foot_plain, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -362,7 +362,7 @@ fn nearest_parameter(
         trials: CANAL_FOOT_TRIALS,
         reach: 0.0,
     };
-    let foot = curve_foot(&search, point, seed, |t| {
+    let foot = curve_foot_plain(&search, point, seed, |t| {
         let (point, tangent) = curve.point_and_tangent(eval, t.get())?;
         Ok::<_, MeasureFailure>(FinitePoint3::new(point).map(|point| FootJet {
             partials: FiniteVector3::new(tangent).map(|tangent| [tangent]),

@@ -159,7 +159,7 @@ fn a_locator_of_version_two_names_its_component_without_a_zero_byte_before_its_s
 }
 
 #[test]
-fn an_extrude_takes_the_places_of_its_sole_profile_group() {
+fn an_extrude_takes_the_places_that_each_of_its_profile_groups_stores() {
     let scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:scope#40",
         DesignScopePayload::Extrude(None),
@@ -183,16 +183,23 @@ fn an_extrude_takes_the_places_of_its_sole_profile_group() {
         profile_group(41, 130),
         profile_group(40, 140),
     ];
-    let stored = [(groups[0].id.clone(), places.clone())];
-    let bound = |groups: &[_]| {
+    let sole = vec![(groups[0].id.clone(), places.clone())];
+    let bound = |groups: &[_], stored: &[_]| {
         let native = PlanarProfileRef::Native(scope.id.clone());
         let mut extrusion = new_body(&scope, ProfileRef::Planar(native));
-        bind_extrude_profiles(std::slice::from_mut(&mut extrusion), groups, &stored);
+        bind_extrude_profiles(std::slice::from_mut(&mut extrusion), groups, stored);
         extrusion.profile_places
     };
-    assert_eq!(bound(&groups[..2]), Some(places));
-    assert_eq!(bound(&groups[1..]), None);
-    assert_eq!(bound(&groups), None);
+    assert_eq!(bound(&groups[..2], &sole), Some(places.clone()));
+    assert_eq!(bound(&groups[1..], &sole), None);
+    assert_eq!(bound(&groups, &sole), None);
+
+    let mut both = sole;
+    both.push((groups[2].id.clone(), places.clone()));
+    both[1].1.group_record_index = 140;
+    assert_eq!(bound(&groups, &both), Some(places));
+    both[1].1.source = own(&["bbbbbbbb-1111-1111-1111-111111111111"]);
+    assert_eq!(bound(&groups, &both), None);
 }
 
 #[test]

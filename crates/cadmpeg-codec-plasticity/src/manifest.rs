@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plasticity JSON manifest schema and bounded parsing.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;

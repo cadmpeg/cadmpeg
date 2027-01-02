@@ -9,6 +9,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{ConstructionInput, FrameValue, InputReference, Relation};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -105,7 +107,11 @@ pub(crate) struct Solved {
 
 /// Finds the joint between each pair of parts that mates relate. A pair that
 /// cannot move is tied in `assembly`.
-pub(crate) fn solve(ir: &CadIr, assembly: &mut Assembly) -> Solved {
+pub(crate) fn solve(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    assembly: &mut Assembly,
+) -> Result<Solved, CodecError> {
     let sides = JointSides::new(ir);
     let of = parts_of(&assembly.parts);
     let mut solved = Solved::default();
@@ -201,76 +207,32 @@ pub(crate) fn solve(ir: &CadIr, assembly: &mut Assembly) -> Solved {
         let [first, second] = pair.map(node);
         union_to_least(&mut parents, first, second);
     }
-    // The motion between two groups of parts, with the number of the mates that
-    // leave it: a group that grows takes the mates of both its halves.
-    let mut found: BTreeMap<[usize; 2], (usize, Freedom)> = BTreeMap::new();
-    let (pairs, moving) = loop {
-        let moving: BTreeSet<[usize; 2]> = moving
-            .iter()
-            .map(|pair| ordered(pair.map(|part| root(&mut parents, node(part)))))
-            .collect();
-        let mut pairs: BTreeMap<[usize; 2], Vec<(&Mate<'_>, bool)>> = BTreeMap::new();
-        for mate in &mates {
-            let [first, second] = mate.parts.map(|part| root(&mut parents, node(part)));
-            let pair = ordered([first, second]);
-            if first != second && !moving.contains(&pair) {
-                pairs.entry(pair).or_default().push((mate, first > second));
-            }
-        }
-        let mut rigid = Vec::new();
-        for (pair, mates) in &pairs {
-            if found
-                .get(pair)
-                .is_some_and(|(count, _)| *count == mates.len())
-            {
-                continue;
-            }
-            let equations: Vec<Equation> = mates
-                .iter()
-                .flat_map(|(mate, exchanged)| {
-                    let equations = mate.equations.iter().copied();
-                    equations.map(|equation| {
-                        if *exchanged {
-                            equation.exchanged()
-                        } else {
-                            equation
-                        }
-                    })
-                })
-                .collect();
-            let freedom = left(&equations);
-            if matches!(freedom, Freedom::Rigid) {
-                rigid.push((*pair, mates[0].0.parts));
-            }
-            found.insert(*pair, (mates.len(), freedom));
-        }
-        if rigid.is_empty() {
-            break (pairs, moving);
-        }
-        for ([first, second], parts) in rigid {
-            union_to_least(&mut parents, first, second);
-            match parts {
-                [Some(first), Some(second)] => assembly.tied.push([first, second]),
-                [Some(part), None] | [None, Some(part)] => {
-                    assembly.grounded.insert(part);
-                }
-                [None, None] => {}
-            }
-        }
-    };
-    let jointed = found.iter().filter_map(|(pair, (_, freedom))| {
-        (pairs.contains_key(pair) && matches!(freedom, Freedom::Joint(_))).then_some(*pair)
-    });
-    let ranks = ranks(root(&mut parents, world), jointed.chain(moving));
+    let mut graph = MateGraph::new(ctx, &mates, world, parents, &moving)?;
+    graph.run(ctx, assembly)?;
+    let (pairs, moving, mut slot_parents, min_node) = graph.finish(ctx)?;
+    let jointed = pairs
+        .iter()
+        .filter_map(|(pair, (_, freedom))| matches!(freedom, Freedom::Joint(_)).then_some(*pair));
+    let world_root = min_node[root(&mut slot_parents, world)];
+    let ranks = ranks(world_root, jointed.chain(moving));
     let present: BTreeSet<&FeatureId> = ir.design.features.iter().map(|held| &held.id).collect();
-    for (pair, mates) in pairs {
-        let Some((_, Freedom::Joint(freed))) = found.get(&pair) else {
-            let mates = mates.iter().filter(|(mate, _)| !mate.equations.is_empty());
-            let unnamed = mates.map(|(mate, _)| mate.feature.clone());
+    for (pair, (pair_mates, freedom)) in pairs {
+        let Freedom::Joint(freed) = freedom else {
+            let unnamed = pair_mates
+                .iter()
+                .map(|&index| &mates[index])
+                .filter(|mate| !mate.equations.is_empty())
+                .map(|mate| mate.feature.clone());
             solved.unnamed.extend(unnamed);
             continue;
         };
-        let (mate, exchanged) = mates[0];
+        let Some(&first_mate) = pair_mates.first() else {
+            continue;
+        };
+        let mate = &mates[first_mate];
+        let first_group = min_node[root(&mut slot_parents, node(mate.parts[0]))];
+        let second_group = min_node[root(&mut slot_parents, node(mate.parts[1]))];
+        let exchanged = first_group > second_group;
         // The index in the mate of the side that is the first of the joint. The
         // side nearer to the ground comes first, so that a tree of joints from
         // the ground holds each joint as it is stated.
@@ -280,13 +242,336 @@ pub(crate) fn solve(ir: &CadIr, assembly: &mut Assembly) -> Solved {
         let first = usize::from((first == 1) != exchanged);
         let ends =
             [first, 1 - first].map(|side| mate.parts[side].map(|index| &assembly.parts[index]));
-        match between(freed, ends) {
+        match between(&freed, ends) {
             Ok(joint) if present.contains(&joint.id) => {}
             Ok(joint) => solved.joints.push(joint),
             Err(bent) => solved.bent.extend(bent),
         }
     }
-    solved
+    Ok(solved)
+}
+
+/// The active mate and motion-joint edge between two rigid groups.
+struct PairEdge {
+    /// Indices into `mates`, sorted when `sorted` is true. Empty when `moving`.
+    mates: Vec<usize>,
+    /// Whether `mates` is already in ascending index order.
+    sorted: bool,
+    /// Whether a stated motion joint connects these two groups.
+    moving: bool,
+    /// Whether `mates` changed and `left` must be evaluated again.
+    dirty: bool,
+    /// Cached result of `left`, paired with the slot that served as part 0.
+    cached: Option<(usize, Freedom)>,
+}
+
+/// Incremental pair graph over rigid groups of parts.
+///
+/// Groups keep stable storage slots merged small-to-large by initial degree
+/// weight, while `min_node` tracks the least original node in each group so
+/// canonical pair ordering matches `union_to_least`.
+struct MateGraph<'a, 'ir> {
+    mates: &'a [Mate<'ir>],
+    world: usize,
+    slot_parents: Vec<usize>,
+    min_node: Vec<usize>,
+    weight: Vec<usize>,
+    neighbors: Vec<BTreeSet<usize>>,
+    edges: BTreeMap<[usize; 2], PairEdge>,
+    dirty_candidates: Vec<[usize; 2]>,
+}
+
+type FinishedGraph = (
+    BTreeMap<[usize; 2], (Vec<usize>, Freedom)>,
+    Vec<[usize; 2]>,
+    Vec<usize>,
+    Vec<usize>,
+);
+
+impl<'a, 'ir> MateGraph<'a, 'ir> {
+    fn new(
+        ctx: &DecodeContext<'_>,
+        mates: &'a [Mate<'ir>],
+        world: usize,
+        mut parents: Vec<usize>,
+        moving: &[[Option<usize>; 2]],
+    ) -> Result<Self, CodecError> {
+        let mut slot_parents: Vec<usize> =
+            (0..=world).map(|index| root(&mut parents, index)).collect();
+        let min_node: Vec<usize> = (0..=world).collect();
+        let mut neighbors: Vec<BTreeSet<usize>> = (0..=world).map(|_| BTreeSet::new()).collect();
+        let mut edges: BTreeMap<[usize; 2], PairEdge> = BTreeMap::new();
+        for pair in moving {
+            let [first, second] = pair.map(|part| root(&mut slot_parents, part.unwrap_or(world)));
+            if first == second {
+                continue;
+            }
+            let key = ordered([first, second]);
+            neighbors[first].insert(second);
+            neighbors[second].insert(first);
+            edges.entry(key).or_insert_with(|| PairEdge {
+                mates: Vec::new(),
+                sorted: true,
+                moving: true,
+                dirty: false,
+                cached: None,
+            });
+        }
+        let mut dirty_candidates = Vec::new();
+        for (index, mate) in mates.iter().enumerate() {
+            ctx.charge_entities(1, "group assembly mate")?;
+            let [first, second] = mate
+                .parts
+                .map(|part| root(&mut slot_parents, part.unwrap_or(world)));
+            if first == second {
+                continue;
+            }
+            let key = ordered([first, second]);
+            if let Some(edge) = edges.get_mut(&key) {
+                if edge.moving {
+                    continue;
+                }
+                edge.mates.push(index);
+            } else {
+                neighbors[first].insert(second);
+                neighbors[second].insert(first);
+                edges.insert(
+                    key,
+                    PairEdge {
+                        mates: vec![index],
+                        sorted: true,
+                        moving: false,
+                        dirty: true,
+                        cached: None,
+                    },
+                );
+                dirty_candidates.push(key);
+            }
+        }
+        let weight: Vec<usize> = neighbors.iter().map(BTreeSet::len).collect();
+        Ok(Self {
+            mates,
+            world,
+            slot_parents,
+            min_node,
+            weight,
+            neighbors,
+            edges,
+            dirty_candidates,
+        })
+    }
+
+    fn run(&mut self, ctx: &DecodeContext<'_>, assembly: &mut Assembly) -> Result<(), CodecError> {
+        loop {
+            let mut wave: BTreeMap<[usize; 2], [usize; 2]> = BTreeMap::new();
+            for [first, second] in std::mem::take(&mut self.dirty_candidates) {
+                let first = root(&mut self.slot_parents, first);
+                let second = root(&mut self.slot_parents, second);
+                if first == second {
+                    continue;
+                }
+                let slot_pair = ordered([first, second]);
+                if self
+                    .edges
+                    .get(&slot_pair)
+                    .is_some_and(|edge| edge.dirty && !edge.moving)
+                {
+                    let canonical = ordered([self.min_node[first], self.min_node[second]]);
+                    wave.insert(canonical, slot_pair);
+                }
+            }
+            if wave.is_empty() {
+                break;
+            }
+            let mut rigid = Vec::new();
+            for (canonical, slot_pair) in wave {
+                let Some(edge) = self.edges.get_mut(&slot_pair) else {
+                    continue;
+                };
+                if !edge.sorted {
+                    ctx.charge_entities(u64_from_index(edge.mates.len()), "group assembly mate")?;
+                    edge.mates.sort_unstable();
+                    edge.sorted = true;
+                }
+                let first_slot = if self.min_node[slot_pair[0]] == canonical[0] {
+                    slot_pair[0]
+                } else {
+                    slot_pair[1]
+                };
+                let equations = equations_of(
+                    self.mates,
+                    &mut self.slot_parents,
+                    self.world,
+                    &edge.mates,
+                    first_slot,
+                );
+                let freedom = left(ctx, &equations)?;
+                if matches!(freedom, Freedom::Rigid) {
+                    if let Some(&first_mate) = edge.mates.first() {
+                        rigid.push((slot_pair, self.mates[first_mate].parts));
+                    }
+                }
+                edge.dirty = false;
+                edge.cached = Some((first_slot, freedom));
+            }
+            if rigid.is_empty() {
+                break;
+            }
+            for ([first, second], parts) in rigid {
+                match parts {
+                    [Some(first), Some(second)] => assembly.tied.push([first, second]),
+                    [Some(part), None] | [None, Some(part)] => {
+                        assembly.grounded.insert(part);
+                    }
+                    [None, None] => {}
+                }
+                self.merge_slots(ctx, first, second)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn merge_slots(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        first: usize,
+        second: usize,
+    ) -> Result<(), CodecError> {
+        let first = root(&mut self.slot_parents, first);
+        let second = root(&mut self.slot_parents, second);
+        if first == second {
+            return Ok(());
+        }
+        let (small, large) = if self.weight[first] <= self.weight[second] {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        self.slot_parents[small] = large;
+        self.min_node[large] = self.min_node[large].min(self.min_node[small]);
+        if let Some(total) = self.weight[large].checked_add(self.weight[small]) {
+            self.weight[large] = total;
+        }
+        let moved_neighbors = std::mem::take(&mut self.neighbors[small]);
+        for neighbor in moved_neighbors {
+            self.neighbors[neighbor].remove(&small);
+            let old_key = ordered([small, neighbor]);
+            let Some(mut moved_edge) = self.edges.remove(&old_key) else {
+                continue;
+            };
+            if neighbor == large {
+                continue;
+            }
+            let new_key = ordered([large, neighbor]);
+            if let Some(target) = self.edges.get_mut(&new_key) {
+                if target.moving || moved_edge.moving {
+                    ctx.charge_entities(1, "group assembly mate")?;
+                    target.moving = true;
+                    target.mates.clear();
+                    target.sorted = true;
+                    target.dirty = false;
+                    target.cached = None;
+                } else {
+                    let (shorter_len, swapped) = if target.mates.len() < moved_edge.mates.len() {
+                        (target.mates.len(), true)
+                    } else {
+                        (moved_edge.mates.len(), false)
+                    };
+                    ctx.charge_entities(u64_from_index(shorter_len), "group assembly mate")?;
+                    if swapped {
+                        std::mem::swap(&mut target.mates, &mut moved_edge.mates);
+                    }
+                    target.mates.extend(moved_edge.mates);
+                    target.sorted = false;
+                    target.dirty = true;
+                    self.dirty_candidates.push(new_key);
+                }
+            } else {
+                ctx.charge_entities(1, "group assembly mate")?;
+                self.neighbors[large].insert(neighbor);
+                self.neighbors[neighbor].insert(large);
+                let was_dirty = moved_edge.dirty;
+                self.edges.insert(new_key, moved_edge);
+                if was_dirty {
+                    self.dirty_candidates.push(new_key);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, ctx: &DecodeContext<'_>) -> Result<FinishedGraph, CodecError> {
+        let mut surviving: Vec<([usize; 2], [usize; 2], PairEdge)> = self
+            .edges
+            .into_iter()
+            .map(|(slot_pair, edge)| {
+                let canonical = ordered([self.min_node[slot_pair[0]], self.min_node[slot_pair[1]]]);
+                (canonical, slot_pair, edge)
+            })
+            .collect();
+        surviving.sort_unstable_by_key(|(canonical, _, _)| *canonical);
+        let mut pairs: BTreeMap<[usize; 2], (Vec<usize>, Freedom)> = BTreeMap::new();
+        let mut moving = Vec::new();
+        for (canonical, slot_pair, mut edge) in surviving {
+            if edge.moving {
+                moving.push(canonical);
+                continue;
+            }
+            if !edge.sorted {
+                ctx.charge_entities(u64_from_index(edge.mates.len()), "group assembly mate")?;
+                edge.mates.sort_unstable();
+                edge.sorted = true;
+            }
+            let first_slot = if self.min_node[slot_pair[0]] == canonical[0] {
+                slot_pair[0]
+            } else {
+                slot_pair[1]
+            };
+            let freedom = match edge.cached {
+                Some((cached_first_slot, freedom))
+                    if root(&mut self.slot_parents, cached_first_slot) == first_slot =>
+                {
+                    freedom
+                }
+                _ => {
+                    ctx.charge_entities(u64_from_index(edge.mates.len()), "group assembly mate")?;
+                    let equations = equations_of(
+                        self.mates,
+                        &mut self.slot_parents,
+                        self.world,
+                        &edge.mates,
+                        first_slot,
+                    );
+                    left(ctx, &equations)?
+                }
+            };
+            pairs.insert(canonical, (edge.mates, freedom));
+        }
+        Ok((pairs, moving, self.slot_parents, self.min_node))
+    }
+}
+
+fn equations_of(
+    mates: &[Mate<'_>],
+    slot_parents: &mut [usize],
+    world: usize,
+    mate_indices: &[usize],
+    first_slot: usize,
+) -> Vec<Equation> {
+    let mut equations = Vec::new();
+    for &mate_index in mate_indices {
+        let mate = &mates[mate_index];
+        let mate_first = root(slot_parents, mate.parts[0].unwrap_or(world));
+        let exchanged = mate_first != first_slot;
+        for &equation in &mate.equations {
+            equations.push(if exchanged {
+                equation.exchanged()
+            } else {
+                equation
+            });
+        }
+    }
+    equations
 }
 
 fn ordered([first, second]: [usize; 2]) -> [usize; 2] {
@@ -899,5 +1184,267 @@ fn gap(first: Element, second: Element) -> f64 {
             along.perpendicular_part(way).norm()
         }
         _ => way.norm(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type PairResults = BTreeMap<[usize; 2], (Vec<usize>, Freedom)>;
+
+    struct ReferenceSolved {
+        pairs: PairResults,
+        moving: BTreeSet<[usize; 2]>,
+        parents: Vec<usize>,
+    }
+
+    /// Reference fixed-point solver matching the original full-rescan loop,
+    /// used to verify exact equivalence with [`MateGraph`].
+    fn reference_solve(
+        ctx: &DecodeContext<'_>,
+        mates: &[Mate<'_>],
+        world: usize,
+        mut parents: Vec<usize>,
+        moving: &[[Option<usize>; 2]],
+        assembly: &mut Assembly,
+    ) -> ReferenceSolved {
+        let node = |part: Option<usize>| part.unwrap_or(world);
+        let mut found: BTreeMap<[usize; 2], (usize, Freedom)> = BTreeMap::new();
+        let (pairs, moving_set) = loop {
+            let moving_set: BTreeSet<[usize; 2]> = moving
+                .iter()
+                .map(|pair| ordered(pair.map(|part| root(&mut parents, node(part)))))
+                .collect();
+            let mut pairs: BTreeMap<[usize; 2], Vec<(usize, bool)>> = BTreeMap::new();
+            for (index, mate) in mates.iter().enumerate() {
+                let [first, second] = mate.parts.map(|part| root(&mut parents, node(part)));
+                let pair = ordered([first, second]);
+                if first != second && !moving_set.contains(&pair) {
+                    pairs.entry(pair).or_default().push((index, first > second));
+                }
+            }
+            let mut rigid = Vec::new();
+            for (pair, bucket) in &pairs {
+                if found
+                    .get(pair)
+                    .is_some_and(|(count, _)| *count == bucket.len())
+                {
+                    continue;
+                }
+                let equations: Vec<Equation> = bucket
+                    .iter()
+                    .flat_map(|&(index, exchanged)| {
+                        mates[index].equations.iter().copied().map(move |equation| {
+                            if exchanged {
+                                equation.exchanged()
+                            } else {
+                                equation
+                            }
+                        })
+                    })
+                    .collect();
+                let freedom = left(ctx, &equations).unwrap();
+                if matches!(freedom, Freedom::Rigid) {
+                    rigid.push((*pair, mates[bucket[0].0].parts));
+                }
+                found.insert(*pair, (bucket.len(), freedom));
+            }
+            if rigid.is_empty() {
+                break (pairs, moving_set);
+            }
+            for ([first, second], parts) in rigid {
+                union_to_least(&mut parents, first, second);
+                match parts {
+                    [Some(first), Some(second)] => assembly.tied.push([first, second]),
+                    [Some(part), None] | [None, Some(part)] => {
+                        assembly.grounded.insert(part);
+                    }
+                    [None, None] => {}
+                }
+            }
+        };
+        let out = pairs
+            .into_iter()
+            .map(|(pair, bucket)| {
+                let indices = bucket.into_iter().map(|(index, _)| index).collect();
+                let (_, freedom) = found.remove(&pair).unwrap();
+                (pair, (indices, freedom))
+            })
+            .collect();
+        ReferenceSolved {
+            pairs: out,
+            moving: moving_set,
+            parents,
+        }
+    }
+
+    fn plane_equations(normal: UnitVector3, point: Point3) -> Vec<Equation> {
+        let across = normal.derived_basis();
+        vec![
+            Equation::Angle([across[0], normal]),
+            Equation::Angle([across[1], normal]),
+            Equation::InPlane {
+                point,
+                on: 1,
+                normal,
+            },
+        ]
+    }
+
+    fn assert_same_freedom(actual: &Freedom, expected: &Freedom) {
+        match (actual, expected) {
+            (Freedom::Rigid, Freedom::Rigid) | (Freedom::Unnamed, Freedom::Unnamed) => {}
+            (Freedom::Joint(a), Freedom::Joint(b)) => {
+                assert_eq!(a.motion, b.motion);
+                assert_eq!(a.limits, b.limits);
+                assert_eq!(a.first, b.first);
+                assert_eq!(
+                    a.frame.to_transform().affine_rows(),
+                    b.frame.to_transform().affine_rows()
+                );
+            }
+            _ => panic!("freedom mismatch: actual={actual:?} expected={expected:?}"),
+        }
+    }
+
+    #[test]
+    fn incremental_graph_matches_reference_solver_across_random_assemblies() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let axes = [
+            UnitVector3::X_AXIS,
+            UnitVector3::Y_AXIS,
+            UnitVector3::Z_AXIS,
+        ];
+        let mut seed = 0x517c_c1b7_2722_0a95_u64;
+        let mut next = |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % u64::try_from(bound).unwrap()).unwrap()
+        };
+
+        for case in 0..80 {
+            let parts = 3 + next(8);
+            let world = parts;
+            let mate_count = 4 + next(24);
+            let moving_count = next(4);
+            let ids: Vec<FeatureId> = (0..mate_count)
+                .map(|index| {
+                    FeatureId::mint(format!("test:design:feature#m-{case}-{index}")).unwrap()
+                })
+                .collect();
+            let pick_part = |value: usize| (value < parts).then_some(value);
+            let mut mates = Vec::new();
+            for feature in &ids {
+                let first = next(parts + 1);
+                let second = next(parts + 1);
+                if first == second {
+                    continue;
+                }
+                let kind = next(5);
+                let equations = match kind {
+                    0..=2 => plane_equations(
+                        axes[kind],
+                        Point3::new(
+                            f64::from(u32::try_from(first).unwrap()),
+                            f64::from(u32::try_from(second).unwrap()),
+                            0.0,
+                        ),
+                    ),
+                    3 => {
+                        // Concentric axis along Z.
+                        let normal = UnitVector3::Z_AXIS;
+                        let basis = normal.derived_basis();
+                        let at = Point3::new(10.0, 5.0, 0.0);
+                        vec![
+                            Equation::Angle([basis[0], normal]),
+                            Equation::Angle([basis[1], normal]),
+                            Equation::InPlane {
+                                point: at,
+                                on: 1,
+                                normal: basis[0],
+                            },
+                            Equation::InPlane {
+                                point: at,
+                                on: 1,
+                                normal: basis[1],
+                            },
+                        ]
+                    }
+                    _ => Vec::new(), // Open mate with no equations.
+                };
+                mates.push(Mate {
+                    feature,
+                    parts: [pick_part(first), pick_part(second)],
+                    equations,
+                });
+            }
+            let moving: Vec<[Option<usize>; 2]> = (0..moving_count)
+                .map(|_| [pick_part(next(parts + 1)), pick_part(next(parts + 1))])
+                .collect();
+            let mut initial_assembly = Assembly::default();
+            if next(2) == 1 {
+                initial_assembly.grounded.insert(next(parts));
+            }
+            let mut parents: Vec<usize> = (0..=world).collect();
+            for &part in &initial_assembly.grounded {
+                union_to_least(&mut parents, world, part);
+            }
+
+            let mut ref_assembly = Assembly {
+                grounded: initial_assembly.grounded.clone(),
+                ..Assembly::default()
+            };
+            let ReferenceSolved {
+                pairs: ref_pairs,
+                moving: ref_moving,
+                parents: mut ref_parents,
+            } = reference_solve(
+                &ctx,
+                &mates,
+                world,
+                parents.clone(),
+                &moving,
+                &mut ref_assembly,
+            );
+
+            let mut inc_assembly = Assembly {
+                grounded: initial_assembly.grounded.clone(),
+                ..Assembly::default()
+            };
+            let mut graph = MateGraph::new(&ctx, &mates, world, parents, &moving).unwrap();
+            graph.run(&ctx, &mut inc_assembly).unwrap();
+            let (inc_pairs, inc_moving, mut inc_parents, min_node) = graph.finish(&ctx).unwrap();
+
+            assert_eq!(inc_assembly.tied, ref_assembly.tied, "case {case} tied");
+            assert_eq!(
+                inc_assembly.grounded, ref_assembly.grounded,
+                "case {case} grounded"
+            );
+            assert_eq!(
+                inc_pairs.keys().copied().collect::<Vec<_>>(),
+                ref_pairs.keys().copied().collect::<Vec<_>>(),
+                "case {case} keys"
+            );
+            for (pair, (inc_mates, inc_freedom)) in &inc_pairs {
+                let (ref_mates, ref_freedom) = &ref_pairs[pair];
+                assert_eq!(inc_mates, ref_mates, "case {case} pair {pair:?} mates");
+                assert_same_freedom(inc_freedom, ref_freedom);
+            }
+            let expected_moving: BTreeSet<[usize; 2]> = ref_moving
+                .into_iter()
+                .filter(|pair| pair[0] != pair[1])
+                .collect();
+            let actual_moving: BTreeSet<[usize; 2]> = inc_moving.into_iter().collect();
+            assert_eq!(actual_moving, expected_moving, "case {case} moving");
+            for node in 0..=world {
+                assert_eq!(
+                    min_node[root(&mut inc_parents, node)],
+                    root(&mut ref_parents, node),
+                    "case {case} group root of {node}"
+                );
+            }
+        }
     }
 }

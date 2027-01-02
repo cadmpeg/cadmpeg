@@ -325,6 +325,7 @@ fn an_owned_state_that_a_later_item_does_not_follow_stops_its_history() {
         &heads(&histories(&STORED)),
         &["BREP.x", "BREP.y", "BREP.z"],
         &[BTreeSet::new(), BTreeSet::new(), BTreeSet::new()],
+        &|_, _| true,
     );
     assert_eq!(
         plan.planned
@@ -370,6 +371,7 @@ fn a_reading_after_a_contradiction_leaves_the_owned_state_out() {
                 &heads(&histories(&STORED)),
                 &["BREP.x", "BREP.y", "BREP.z"],
                 &[BTreeSet::new(), BTreeSet::new(), BTreeSet::new()],
+                &|_, _| true,
             );
             let targets = plan
                 .planned

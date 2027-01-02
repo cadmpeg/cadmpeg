@@ -1,6 +1,7 @@
 //! Owned sweep path references and generated circular sections.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub(crate) mod paths;
 pub(super) mod read;
@@ -39,7 +40,7 @@ fn bind<E, G>(
     entity: impl Fn(paths::Curve<G>) -> Option<E>,
     same: impl Fn(&E, &E) -> Option<bool>,
 ) -> Option<Vec<usize>> {
-    let mut bound = Vec::with_capacity(curves.len());
+    let mut bound = Vec::new();
     let mut added = Vec::new();
     for curve in curves {
         let mut represented = (0..entities.len()).filter(|at| represents(&entities[*at], &curve));

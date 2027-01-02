@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral topology to text B-rep construction.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -21,7 +24,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_lower::joined_knots::{curve_direction, surface_direction, weighted_pole, Joined};
-use cadmpeg_lower::use_intervals::UseIntervals;
+use cadmpeg_lower::use_intervals::{UseIntervals, UseModel};
 
 use cadmpeg_brep::topology_transfer::occt_parabola_range;
 use intervals::interval_from_ends;
@@ -37,22 +40,19 @@ use crate::native::CONFUSION_MM as EPS_VERTEX;
 /// The share of a period by which a fitted boundary may pass the seam.
 const EPS_PERIOD: f64 = 1.0e-4;
 
-/// The document whose bodies are written.
-pub(super) struct Source<'a, 'ctx, 'arena> {
+/// The document whose bodies are written. Threads that write bodies share one.
+pub(super) struct Source<'a> {
     ir: &'a CadIr,
     index: ModelIndex<'a>,
-    uses: UseIntervals<'a, 'ctx, 'arena>,
-    admission: EvaluationAdmission<'ctx, 'arena>,
+    uses: Arc<UseModel<'a>>,
 }
 
-impl<'a, 'ctx, 'arena> Source<'a, 'ctx, 'arena> {
-    pub(super) fn new(ctx: &'ctx DecodeContext<'arena>, ir: &'a CadIr) -> Self {
-        let admission = EvaluationAdmission::Write(ctx);
+impl<'a> Source<'a> {
+    pub(super) fn new(ir: &'a CadIr) -> Self {
         Self {
             ir,
             index: ModelIndex::new_model_only(ir),
-            uses: UseIntervals::new(ir, admission, EPS_VERTEX),
-            admission,
+            uses: Arc::new(UseModel::new(ir, EPS_VERTEX)),
         }
     }
 
@@ -114,7 +114,9 @@ struct Shape {
 }
 
 struct Shapes<'s, 'a, 'ctx, 'arena> {
-    source: &'s Source<'a, 'ctx, 'arena>,
+    source: &'s Source<'a>,
+    uses: UseIntervals<'a, 'ctx, 'arena>,
+    admission: EvaluationAdmission<'ctx, 'arena>,
     records: Vec<Shape>,
     ids: BTreeMap<String, usize>,
     /// The records without a shape of their own that the text holds.
@@ -530,7 +532,7 @@ impl Shapes<'_, '_, '_, '_> {
         if let Some(trimmed) = trimmed {
             self.state_trims(&written, sense, trimmed);
         }
-        let mut children = Vec::with_capacity(wires.len());
+        let mut children = Vec::new();
         for (position, edges) in wires.into_iter().enumerate() {
             let id = format!("{}:wire:{position}", face.id);
             children.push((self.add(&id, "Wi\n".to_owned(), edges), sense));
@@ -570,7 +572,7 @@ fn spline_text(
 }
 
 fn knots_text(knots: &[f64], multiplicities: &[usize]) -> String {
-    let mut runs = Vec::with_capacity(2 * knots.len());
+    let mut runs = Vec::new();
     for (knot, count) in knots.iter().zip(multiplicities) {
         runs.extend([number(*knot), count.to_string()]);
     }
@@ -712,10 +714,14 @@ fn axes_text(point: Point3, axes: [Vector3; 3]) -> String {
 }
 
 fn new_shapes<'s, 'a, 'ctx, 'arena>(
-    source: &'s Source<'a, 'ctx, 'arena>,
+    source: &'s Source<'a>,
+    ctx: &'ctx DecodeContext<'arena>,
 ) -> Shapes<'s, 'a, 'ctx, 'arena> {
+    let admission = EvaluationAdmission::Write(ctx);
     Shapes {
         source,
+        uses: UseIntervals::of(Arc::clone(&source.uses), admission),
+        admission,
         records: Vec::new(),
         ids: BTreeMap::new(),
         held: Vec::new(),
@@ -796,7 +802,7 @@ fn finish(shapes: Shapes<'_, '_, '_, '_>, uses: &[(usize, Option<Transform>)]) -
     let count = shapes.records.len() + usize::from(compound);
     let mut located = 0_usize;
     let mut locations = String::new();
-    let mut roots = Vec::with_capacity(uses.len());
+    let mut roots = Vec::new();
     for &(root, transform) in uses {
         let location = transform.map_or(0, |transform| {
             located += 1;
@@ -856,8 +862,12 @@ fn finish(shapes: Shapes<'_, '_, '_, '_>, uses: &[(usize, Option<Transform>)]) -
 /// The text B-rep of `body`, whose topology is complete, with each of its faces
 /// that has a text form. A region that lacks a face is written as a compound
 /// of its shells.
-pub(super) fn body(source: &Source<'_, '_, '_>, body: &Body) -> Result<WrittenBody, CodecError> {
-    let mut shapes = new_shapes(source);
+pub(super) fn body(
+    ctx: &DecodeContext<'_>,
+    source: &Source<'_>,
+    body: &Body,
+) -> Result<WrittenBody, CodecError> {
+    let mut shapes = new_shapes(source, ctx);
     let root = add_body(&mut shapes, body)?;
     Ok(finish(shapes, &[(root, body.transform)]))
 }
@@ -865,10 +875,11 @@ pub(super) fn body(source: &Source<'_, '_, '_>, body: &Body) -> Result<WrittenBo
 /// One text B-rep of every placed body, or `None` where no body has a text
 /// form. A body that has none is an omitted member.
 pub(super) fn placed_bodies(
-    source: &Source<'_, '_, '_>,
+    ctx: &DecodeContext<'_>,
+    source: &Source<'_>,
     placed: &[(BodyId, Transform)],
 ) -> Result<Option<WrittenBody>, CodecError> {
-    let mut shapes = new_shapes(source);
+    let mut shapes = new_shapes(source, ctx);
     let mut roots = BTreeMap::new();
     for body in &source.ir.geometry.bodies {
         if !placed.iter().any(|(id, _)| *id == body.id) {

@@ -178,7 +178,7 @@ fn region_groups(regions: &[&[Ring]]) -> Vec<DesignProfileRegionGroup> {
             cursor += 4;
             DesignProfileRegionGroup {
                 region,
-                further: Vec::new(),
+                ..DesignProfileRegionGroup::default()
             }
         })
         .collect()

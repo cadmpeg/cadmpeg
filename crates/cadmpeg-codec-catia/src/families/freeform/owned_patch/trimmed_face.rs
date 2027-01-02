@@ -64,6 +64,7 @@ const TWO_EDGE_RING_JOIN_MM: f64 = 1.0e-4;
 const PARALLEL_SINE: f64 = 1.0e-10;
 const ROOT_STEPS: u32 = 32;
 const UV_AREA: f64 = 1.0e-10;
+const RECOVERED_JOIN_PRIORITY: u8 = 8;
 const CHART_SLACK: f64 = 1.0e-5;
 const ROLLING_TRANSVERSE_CHART_SLACK: f64 = 5.0e-5;
 const TRIM_STEPS: u32 = 64;
@@ -1810,8 +1811,34 @@ impl DecodedFace<'_> {
                     &context,
                 )
             })?;
-        patch.priority = super::sheet_group::ROLLING_BOUNDARY_RETRY_PRIORITY;
+        // Use the native transverse limits before a recovered join.
+        patch.priority = RECOVERED_JOIN_PRIORITY.checked_sub(1)?;
         Some(patch)
+    }
+
+    /// Leave projection room at a displaced trim without extrapolating
+    /// the native rolling rail or shrinking a previously extended span.
+    pub(super) fn extended_corner_surface(&self, patch: &Patch) -> Option<SolvedSurfaceGeometry> {
+        let SolvedSurfaceGeometry::Nurbs(s) = &patch.surface else {
+            return None;
+        };
+        let [bounds, _] = self.carrier.bounds()?;
+        let u = [*s.u_knots().first()?, *s.u_knots().last()?];
+        let v = [*s.v_knots().first()?, *s.v_knots().last()?];
+        let margin = cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
+        let expanded = [
+            (u[0] - margin).max(bounds[0]).min(u[0]),
+            (u[1] + margin).min(bounds[1]).max(u[1]),
+        ];
+        if expanded == u {
+            return None;
+        }
+        let surface = self.carrier.solved([expanded, v])?;
+        patch
+            .sides
+            .iter()
+            .all(|side| edge_alignment::fits_surface(side, &surface))
+            .then_some(surface)
     }
 
     pub(super) fn recover_from_shell_edges(
@@ -1819,6 +1846,37 @@ impl DecodedFace<'_> {
         edges: &BTreeMap<usize, &Use>,
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Option<Patch> {
+        if matches!(self.carrier, Carrier::Sphere(_))
+            && self.inner.is_empty()
+            && self.outer.trims.len() == 3
+            && self.trims().any(|trim| {
+                trim.sphere_circle
+                    .is_some_and(|circle| circle.equator_reflected)
+            })
+        {
+            let mut sites = BTreeMap::new();
+            for trim in self.trims().filter(|trim| trim.pcurve.is_line()) {
+                let [a, b] = trim.range.map(|t| trim.uv(t));
+                if (a?[0] - b?[0]).abs() > UV_JOIN {
+                    return None;
+                }
+                let edge = edges.get(&trim.edge)?;
+                for &(id, pt) in &edge.vertices {
+                    if !trim.vertices.contains(&id)
+                        || sites
+                            .insert(id, pt)
+                            .is_some_and(|q| q.distance(pt) > GAP_MM)
+                    {
+                        return None;
+                    }
+                }
+            }
+            if sites.len() == 3 {
+                let mut patch = self.patch(Some(&sites))?;
+                patch.priority = super::sheet_group::VERTEX_RETRY_PRIORITY;
+                return Some(patch);
+            }
+        }
         shell_edges::recover(self, edges, refusal)
     }
 
@@ -2419,7 +2477,9 @@ fn extend_sphere_circles(trims: &mut [Trim], [lo, hi]: [f64; 2]) {
                 return None;
             }
             let [a, b] = [trim.uv(trim.range[0])?, trim.uv(trim.range[1])?];
-            ((a[0] - b[0]).abs() <= UV_JOIN && a[0] >= lo && a[0] <= hi).then_some(a[0])
+            ((a[0] - b[0]).abs() <= UV_JOIN
+                && (lo - CHART_SLACK..=hi + CHART_SLACK).contains(&a[0]))
+            .then_some(a[0])
         })
         .collect::<Vec<_>>();
     let count = trims.len();
@@ -3201,7 +3261,7 @@ fn fit_ring(
         surface_fit: carrier.surface_fit(),
         surface: solved,
         priority: u8::from(recover)
-            .checked_mul(8)?
+            .checked_mul(RECOVERED_JOIN_PRIORITY)?
             .checked_add(u8::from(extended_join_used).checked_mul(6)?)?
             .checked_add(match carrier {
                 Carrier::OwnedRollingBall { .. } | Carrier::OffsetTensor(..) => 4,

@@ -100,6 +100,24 @@ fn the_smallest_boundary_with_a_stored_state_comes_first() {
 }
 
 #[test]
+fn a_place_is_a_position_only_where_geometry_is_on_record() {
+    let places = |ir: &CadIr| {
+        let ids = ids();
+        timeline(ir, &ids, PLAIN)
+            .positions(1)
+            .map(|boundary| boundary.end())
+            .collect::<Vec<_>>()
+    };
+    assert!(places(&document(&[])).is_empty());
+    assert!(places(&document(&[("Extrude1", EvaluationStatus::Stale)])).is_empty());
+    assert_eq!(
+        places(&document(&[("Extrude1", EvaluationStatus::Current)])),
+        [2]
+    );
+    assert_eq!(places(&document_with_current(&[])), [5]);
+}
+
+#[test]
 fn a_boundary_states_what_it_freezes_and_what_stays_live() {
     let ir = document(&[("Extrude2", EvaluationStatus::Current)]);
     let ids = ids();

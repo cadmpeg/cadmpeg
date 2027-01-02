@@ -2,6 +2,8 @@
 //! Partial Loft definitions with source selections and parameter bindings.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -78,7 +80,7 @@ pub(super) fn project(
                     options.insert(key, option);
                 }
             }
-            let mut sections = Vec::with_capacity(partial.sections.len());
+            let mut sections = Vec::new();
             let mut unread_sections = 0_usize;
             for (record, condition) in partial.sections.iter().zip(&partial.conditions) {
                 let Some((profile, read)) =
@@ -100,7 +102,7 @@ pub(super) fn project(
             if sections.len() != partial.sections.len() {
                 return Ok(None);
             }
-            let mut guides = Vec::with_capacity(partial.rails.len());
+            let mut guides = Vec::new();
             let mut read_rails = 0_usize;
             for rail in &partial.rails {
                 let Some((path, read)) =
@@ -316,8 +318,10 @@ pub(super) fn loft_sections<'a>(
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<PartialLoft<'a>> {
     let slots = source.properties.references();
+    let &[s0, s1, s2, _, _, _, _, s7, s8, s9, s10, _, _, s13] = slots else {
+        return None;
+    };
     if source.properties.marker() != 2
-        || slots.len() != 14
         || slots.iter().enumerate().any(|(slot, reference)| {
             reference.index() != 0 && ![0, 1, 2, 7, 8, 9, 10, 13].contains(&slot)
         })
@@ -332,16 +336,15 @@ pub(super) fn loft_sections<'a>(
         Some(list.references())
     };
     if !matches!(
-        operands.record(slots[2])?.kind,
+        operands.record(s2)?.kind,
         PmDcFeaturePropertyKind::Boolean { value: false, .. }
     ) {
         return None;
     }
-    let PmDcFeaturePropertyKind::Boolean { value: closed, .. } = operands.record(slots[9])?.kind
-    else {
+    let PmDcFeaturePropertyKind::Boolean { value: closed, .. } = operands.record(s9)?.kind else {
         return None;
     };
-    let mode_record = operands.record(slots[10])?;
+    let mode_record = operands.record(s10)?;
     if mode_record.identity.type_id.as_str()
         != crate::pmdc::type_id_string(crate::feature::loft_sweep::LOFT_MODE_TYPE)
     {
@@ -358,8 +361,8 @@ pub(super) fn loft_sections<'a>(
     if mode > 1 {
         return None;
     }
-    let boolean = operands.boolean(slots[1], slots[13])?;
-    let members = section_list(slots[0])?;
+    let boolean = operands.boolean(s1, s13)?;
+    let members = section_list(s0)?;
     if members.len() < 2 {
         return None;
     }
@@ -370,8 +373,8 @@ pub(super) fn loft_sections<'a>(
     {
         return None;
     }
-    let mut sections = Vec::with_capacity(members.len());
-    let mut conditions = Vec::with_capacity(members.len());
+    let mut sections = Vec::new();
+    let mut conditions = Vec::new();
     let mut interior_condition_assumed = false;
     for (index, member) in members.iter().enumerate() {
         let record = operands.record(*member)?;
@@ -383,12 +386,12 @@ pub(super) fn loft_sections<'a>(
     }
     let mut rails = Vec::new();
     let mut centerline = None;
-    if slots[7].index() != 0 {
-        let auxiliary = section_list(slots[7])?;
+    if s7.index() != 0 {
+        let auxiliary = section_list(s7)?;
         if auxiliary.is_empty() {
             return None;
         }
-        let mut records = Vec::with_capacity(auxiliary.len());
+        let mut records = Vec::new();
         for member in auxiliary {
             let record = operands.record(*member)?;
             section_condition(&operands, record)?;
@@ -409,8 +412,8 @@ pub(super) fn loft_sections<'a>(
     }
     let mut point_map = Vec::new();
     let mut point_map_native = false;
-    if slots[8].index() != 0 {
-        match operands.record(slots[8]) {
+    if s8.index() != 0 {
+        match operands.record(s8) {
             Some(record) => match &record.kind {
                 PmDcFeaturePropertyKind::References {
                     family: PmDcFeatureReferenceFamily::MappedPoints,

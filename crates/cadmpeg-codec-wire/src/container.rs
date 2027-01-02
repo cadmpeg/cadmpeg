@@ -2,6 +2,8 @@
 //! `Autodesk Alias` `.wire` header detection, opening, and container summary.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -18,7 +20,6 @@ use crate::loss::WireLossCode;
 
 /// Length of the opaque leading prefix preceding the product banner at `0x0C`.
 pub(crate) const PREFIX_LEN: usize = 0x0C;
-const PREFIX_HEX_LEN: usize = PREFIX_LEN * 2;
 /// Start offset of the ASCII product banner field.
 pub(crate) const PRODUCT_OFFSET: usize = PREFIX_LEN;
 /// Length of the product banner field (`0x0C..0x24`).
@@ -218,7 +219,7 @@ pub(crate) fn declared_entries(header: &WireHeader) -> Vec<(NonBlankString, Stri
 /// Encodes the 12-byte leading header prefix as lowercase hexadecimal.
 pub(crate) fn format_prefix_hex(prefix: &[u8; PREFIX_LEN]) -> String {
     use std::fmt::Write as _;
-    let mut out = String::with_capacity(PREFIX_HEX_LEN);
+    let mut out = String::new();
     for &byte in prefix {
         if write!(&mut out, "{byte:02x}").is_err() {
             break;

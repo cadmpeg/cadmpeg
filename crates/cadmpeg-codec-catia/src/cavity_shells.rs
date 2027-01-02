@@ -240,6 +240,7 @@ mod tests {
                 &mut ir,
                 &mut Annotations::default(),
                 &mut losses,
+                &crate::face_family::FaceFamilies::default(),
             )
         })
         .expect("bind and orient");

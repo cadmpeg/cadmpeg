@@ -94,6 +94,29 @@ fn a_component_without_a_known_place_does_not_keep_the_normal() {
     assert!(!kept(3, &[occurrence(3, 70, SPUN)]));
 }
 
+#[test]
+fn the_normal_goes_through_each_occurrence_into_the_component() {
+    let inside = |component: u64, occurrences: &[DesignComponentOccurrence]| {
+        let occurrences = occurrences.iter().collect::<Vec<_>>();
+        in_component(UP, component, &components(), &occurrences)
+    };
+    let nested = [occurrence(2, 10, TIPPED), occurrence(3, 20, SPUN)];
+    let near = |found: Option<Vector3>, [x, y, z]: [f64; 3]| {
+        1.0 - found.unwrap().dot(Vector3::new(x, y, z)) < 1.0e-12
+    };
+    assert!(near(inside(1, &nested), [0.0, 0.0, 1.0]));
+    assert!(near(inside(2, &nested), [0.0, 1.0, 0.0]));
+    assert!(near(inside(3, &nested), [1.0, 0.0, 0.0]));
+    for occurrences in [
+        vec![occurrence(2, 10, SPUN)],
+        vec![occurrence(3, 70, SPUN)],
+        vec![occurrence(3, 10, TIPPED), occurrence(3, 10, SPUN)],
+        vec![occurrence(2, 20, SPUN), occurrence(3, 20, SPUN)],
+    ] {
+        assert_eq!(inside(3, &occurrences), None);
+    }
+}
+
 /// What stays of one selection whose component an occurrence tips. The Extrude
 /// can store the untipped place of its component at the pick.
 fn remaining(cached_faces: Option<usize>, has_place: bool) -> Vec<SketchlessProfile> {

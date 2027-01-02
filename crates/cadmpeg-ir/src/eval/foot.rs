@@ -388,6 +388,30 @@ pub fn curve_foot<E>(
     search: &FootSearch<1>,
     target: Point3,
     seed: FiniteReal,
+    jet: impl FnMut(FiniteReal) -> Result<Option<FootJet<1>>, E>,
+) -> Result<Option<Foot<1>>, E> {
+    curve_foot_with::<E, false>(search, target, seed, jet)
+}
+
+/// [`curve_foot`] using [`crate::numeric::solve::projection_step_plain`] for
+/// each Newton step.
+///
+/// # Errors
+///
+/// Returns the first refusal of `jet`.
+pub fn curve_foot_plain<E>(
+    search: &FootSearch<1>,
+    target: Point3,
+    seed: FiniteReal,
+    jet: impl FnMut(FiniteReal) -> Result<Option<FootJet<1>>, E>,
+) -> Result<Option<Foot<1>>, E> {
+    curve_foot_with::<E, true>(search, target, seed, jet)
+}
+
+fn curve_foot_with<E, const PLAIN_STEP: bool>(
+    search: &FootSearch<1>,
+    target: Point3,
+    seed: FiniteReal,
     mut jet: impl FnMut(FiniteReal) -> Result<Option<FootJet<1>>, E>,
 ) -> Result<Option<Foot<1>>, E> {
     if !target.is_finite() {
@@ -413,6 +437,13 @@ pub fn curve_foot<E>(
     let mut precomputed: Option<([FiniteReal; 1], Vector3, f64)> = None;
     let mut nearest = here.distance;
     let mut contracted = f64::INFINITY;
+    let step_for = |tangent: Vector3, residual: Vector3| {
+        if PLAIN_STEP {
+            crate::numeric::solve::projection_step_plain(tangent, residual)
+        } else {
+            projection_step(tangent, residual)
+        }
+    };
     for _ in 0..search.steps {
         let distance = here.distance;
         if distance <= reach_s {
@@ -425,7 +456,7 @@ pub fn curve_foot<E>(
                 return Ok(Some(unscaled_foot(here.into_foot(false), target, shift)));
             };
             let tangent = scale_finite_vec(tangent, -shift);
-            let Some(step) = projection_step(tangent.get(), here.residual) else {
+            let Some(step) = step_for(tangent.get(), here.residual) else {
                 return Ok(Some(unscaled_foot(here.into_foot(false), target, shift)));
             };
             let step = [search.axes[0].cut(here.parameters[0], step).unwrap_or(step)];
@@ -496,7 +527,7 @@ pub fn curve_foot<E>(
             } else if flat && cand_distance <= trial_limit {
                 if let Some([tangent]) = cand_jet.partials {
                     let tangent = scale_finite_vec(tangent, -shift);
-                    if let Some(raw_step) = projection_step(tangent.get(), cand_residual) {
+                    if let Some(raw_step) = step_for(tangent.get(), cand_residual) {
                         let cand_step = [search.axes[0]
                             .cut(parameters[0], raw_step)
                             .unwrap_or(raw_step)];

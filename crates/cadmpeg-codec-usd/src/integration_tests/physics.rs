@@ -17,6 +17,8 @@ mod articulations;
 mod chains;
 mod couplings;
 mod joint_frames;
+mod mimics;
+mod scopes;
 mod unread;
 
 const FLOAT_TOLERANCE: f64 = 1e-6;

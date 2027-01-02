@@ -63,7 +63,7 @@ impl Dim {
 
     const NONE: Self = Self::new(0, 0, 0, 0, false);
 
-    fn over(self, other: Self) -> Option<Self> {
+    pub(crate) fn over(self, other: Self) -> Option<Self> {
         Some(Self::new(
             self.length.checked_sub(other.length)?,
             self.mass.checked_sub(other.mass)?,
@@ -119,8 +119,8 @@ impl Unit {
     }
 }
 
-const DISTANCE: Dim = Dim::new(1, 0, 0, 0, false);
-const DEGREES: Dim = Dim::new(0, 0, 1, 0, true);
+pub(crate) const DISTANCE: Dim = Dim::new(1, 0, 0, 0, false);
+pub(crate) const DEGREES: Dim = Dim::new(0, 0, 1, 0, true);
 const MASS: Dim = Dim::new(0, 1, 0, 0, false);
 const INERTIA: Dim = Dim::new(2, 1, 0, 0, false);
 const FORCE: Dim = Dim::new(1, 1, 0, -2, false);
@@ -452,7 +452,21 @@ fn resolve(
                             push_unique(unread, format!("{axis} ({stated})"));
                             Freedom::Angular
                         }),
-                        None => Freedom::Angular,
+                        None => {
+                            let rel = format!("physxMimicJoint:{instance}:referenceJoint");
+                            let (targets, unmapped) = prim.relationship_targets_checked(&rel);
+                            if unmapped {
+                                return Err(UnitMissing::UnmappedLeader);
+                            }
+                            match targets.first() {
+                                Some(leader) => stage
+                                    .find(leader)
+                                    .and_then(Prim::type_name)
+                                    .and_then(JointType::of)
+                                    .map_or(Freedom::Angular, JointType::freedom),
+                                None => Freedom::Angular,
+                            }
+                        }
                     }
                 }
                 None => {

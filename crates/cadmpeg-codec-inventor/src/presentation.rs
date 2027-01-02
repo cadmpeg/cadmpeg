@@ -2,6 +2,7 @@
 //! Typed `PmApp` document-default and rendering-style records.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -686,7 +687,7 @@ fn collect_thread_overlays(
     reference_targets: &RecordReferenceTargets,
     out: &mut Vec<Located<PmGraphicsThreadOverlay>>,
 ) -> Result<(), CodecError> {
-    let mut by_ordinal = std::collections::HashMap::with_capacity(table.records.len());
+    let mut by_ordinal = std::collections::HashMap::new();
     for record in &table.records {
         by_ordinal
             .entry(record.ordinal)

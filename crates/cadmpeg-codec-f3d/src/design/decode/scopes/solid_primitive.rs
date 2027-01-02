@@ -5,6 +5,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::typed_reference_to;
 use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::shared_frames::exact_fixed_scalar;
@@ -379,19 +380,14 @@ fn exact_typed_reference_box_prologue(
     let members: Vec<u32> = scope.reference_members().values().copied().collect();
     for (ordinal, member) in members.iter().enumerate() {
         let entry = at(typed_box::REFERENCES)?.checked_add(ordinal.checked_mul(stride)?)?;
-        if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, entry)
-            != Some((*member, *TYPED_BOX_TABLE_GUIDS.get(ordinal)?))
-        {
+        if typed_reference_to(bytes, entry, TYPED_BOX_TABLE_GUIDS.get(ordinal)?) != Some(*member) {
             return None;
         }
     }
     for (ordinal, member_ordinal) in TYPED_BOX_PREFIX_MEMBERS.into_iter().enumerate() {
         let entry = at(typed_box::TYPED_REFERENCES)?.checked_add(ordinal.checked_mul(stride)?)?;
-        if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, entry)
-            != Some((
-                *members.get(member_ordinal)?,
-                *TYPED_BOX_TABLE_GUIDS.get(member_ordinal)?,
-            ))
+        if typed_reference_to(bytes, entry, TYPED_BOX_TABLE_GUIDS.get(member_ordinal)?)
+            != Some(*members.get(member_ordinal)?)
         {
             return None;
         }
