@@ -251,15 +251,20 @@ pub(super) fn resolve_context_occurrence(
     let mut usage_ids = Vec::new();
     let mut claimed_records = vec![context_id, pds_id];
     let mut active = BTreeSet::new();
-    if !resolve_usage_chain(
-        usage_id,
-        exchange,
-        &mut active,
-        &mut usage_ids,
-        &mut claimed_records,
-        ctx,
-    )? || usage_ids.is_empty()
-    {
+    let resolved = match ctx.run_part(|| {
+        resolve_usage_chain(
+            usage_id,
+            exchange,
+            &mut active,
+            &mut usage_ids,
+            &mut claimed_records,
+            ctx,
+        )
+    })? {
+        Ok(ok) => ok,
+        Err(_) => return Ok(None),
+    };
+    if !resolved || usage_ids.is_empty() {
         return Ok(None);
     }
 
@@ -400,15 +405,22 @@ pub(super) fn resolve_target_paths(
     let mut prefix = base_steps.to_vec();
     let mut active = BTreeSet::new();
     active.insert(last_proto);
-    descend_to_owners(
-        last_proto,
-        &owners,
-        graph,
-        &mut active,
-        &mut prefix,
-        &mut paths,
-        ctx,
-    )?;
+    if ctx
+        .run_part(|| {
+            descend_to_owners(
+                last_proto,
+                &owners,
+                graph,
+                &mut active,
+                &mut prefix,
+                &mut paths,
+                ctx,
+            )
+        })?
+        .is_err()
+    {
+        return Ok(Vec::new());
+    }
     Ok(paths)
 }
 
