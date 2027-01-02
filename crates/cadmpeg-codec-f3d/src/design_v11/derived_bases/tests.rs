@@ -346,6 +346,7 @@ fn an_item_that_is_off_accounts_only_for_bodies_that_the_file_does_not_store() {
     let in_another_stream = &[(OTHER_STREAM, 7, Some("a"))][..];
     let held = &[(STREAM, 7, Some("a"))][..];
     let unread = &[(STREAM, 7, None)][..];
+    let two_bodies = &[(STREAM, 7, Some("a")), (STREAM, 7, Some("b"))][..];
     for (state, rows, at_scope, off) in [
         (State::Suppressed, absent, false, true),
         (State::Suppressed, absent, true, true),
@@ -355,6 +356,7 @@ fn an_item_that_is_off_accounts_only_for_bodies_that_the_file_does_not_store() {
         (State::Suppressed, held, false, false),
         (State::RolledBack, held, false, false),
         (State::Suppressed, unread, false, false),
+        (State::Suppressed, two_bodies, false, false),
     ] {
         let mut feature = if at_scope {
             of_scope(&owner, native())

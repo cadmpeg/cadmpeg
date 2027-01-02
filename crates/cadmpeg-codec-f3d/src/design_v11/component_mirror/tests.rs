@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::super::body::tests::{noted_with, picks, scope_at, Document, STREAM};
 use super::super::place::tests::mirror_step;
@@ -14,6 +14,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut, DesignScopeTailFlags,
 };
 use cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -66,7 +67,15 @@ fn projected(
     stored: &[Stored<'_>],
     groups: &[DesignTimelineGroup],
 ) -> Projected {
-    let mirrors = items(document);
+    projected_with(document, &items(document), stored, groups)
+}
+
+fn projected_with(
+    document: &Document,
+    mirrors: &Items<'_>,
+    stored: &[Stored<'_>],
+    groups: &[DesignTimelineGroup],
+) -> Projected {
     crate::test_support::with_decode_context(|ctx| {
         project(
             ctx,
@@ -74,7 +83,7 @@ fn projected(
             &document.records.design_parameter_scopes,
             &document.records.design_feature_timelines,
             ItemRecords {
-                mirrors: Some(&mirrors),
+                mirrors: Some(mirrors),
                 ..ItemRecords::default()
             },
             groups,
@@ -327,6 +336,42 @@ fn a_scope_at_the_position_of_the_item_stands_before_the_mirror() {
     assert_eq!((folders[0].first, folders[0].last), (0, 1));
     assert_eq!(projected.items[&ids[0]], (STREAM.to_owned(), 45));
     assert_eq!(projected.items[&ids[1]], (STREAM.to_owned(), 50));
+}
+
+/// The item has no scope tail, so its state is that of the derived base scope
+/// whose position it takes. A scope that is a timeline item keeps its position.
+#[test]
+fn an_item_has_the_state_of_the_derived_base_scope_whose_position_it_takes() {
+    const DERIVED: u32 = 45;
+    for (listed, record) in [(false, u64::from(DERIVED)), (true, ITEM)] {
+        let mut scopes = pair(8.0);
+        let mut derived = scope_at(DesignFeatureKind::native("Derived Base Feature"), DERIVED);
+        derived.derived_base_bodiless_owner = Some(Located {
+            value: u32::try_from(ITEM).unwrap(),
+            offset: 0,
+        });
+        scopes.push(derived);
+        let document = document(scopes, &[ITEM, 50, 51]);
+        let derived = &document.records.design_parameter_scopes[2];
+        let mut stored = vec![Stored {
+            scope: derived,
+            id: neutral_feature_id(derived),
+            ordinal: 0,
+            name: "Feature".to_owned(),
+            suppressed: false,
+            sketch: None,
+        }];
+        let timeline_items = listed
+            .then_some((STREAM, u64::from(DERIVED)))
+            .into_iter()
+            .collect::<HashSet<_>>();
+        let mut mirrors = items(&document);
+        mirrors.take_positions(&mut stored, &timeline_items);
+        assert_eq!(stored.len(), usize::from(listed));
+        let projected = projected_with(&document, &mirrors, &[], &[group()]);
+        let item = item_feature_id(STREAM, ITEM);
+        assert_eq!(projected.items[&item], (STREAM.to_owned(), record));
+    }
 }
 
 #[test]

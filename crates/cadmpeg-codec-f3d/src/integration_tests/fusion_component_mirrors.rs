@@ -15,7 +15,8 @@ use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 
 use crate::layout::{
     derived_base_mirror_companion as presentation, derived_base_mirror_scope as mirror_scope,
-    derived_base_source_pair_prefix as source_pair,
+    derived_base_source_pair_prefix as source_pair, derived_base_zero_body_owner as bodiless,
+    derived_base_zero_body_prefix as zero_body,
 };
 use crate::loss::F3dLossCode;
 use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
@@ -283,6 +284,9 @@ enum First<'a> {
     /// current history state, and its preceding one has the number of the
     /// current one of the second scope.
     OfAnotherOwner,
+    /// It is in the form without a result body, which names its owner once. It
+    /// changes no history state.
+    WithoutBody,
 }
 
 /// The Mirror with its second scope in the source-pair form, whose result body
@@ -301,6 +305,7 @@ fn source_pair_archive(first: &First<'_>) -> Vec<u8> {
     const HISTORY_STATE: usize = 508;
     const PREVIOUS_HISTORY_STATE: usize = 587;
     const SECOND_STATE: u32 = 3;
+    const SOURCE_COPY: u64 = 872;
 
     with_member(
         include_bytes!("../../../../corpus/f3d/mirror_two_components.f3d"),
@@ -314,7 +319,9 @@ fn source_pair_archive(first: &First<'_>) -> Vec<u8> {
             };
             let ownerless = match *first {
                 First::Mirror { ownerless } => ownerless,
-                First::SourcePair { .. } | First::OfAnotherOwner => &[&FIRST, &SECOND],
+                First::SourcePair { .. } | First::OfAnotherOwner | First::WithoutBody => {
+                    &[&FIRST, &SECOND]
+                }
             };
             for scope in ownerless {
                 replace(
@@ -367,6 +374,19 @@ fn source_pair_archive(first: &First<'_>) -> Vec<u8> {
                         );
                     }
                     pairs.push((&FIRST, SOURCE_BODY, FIRST_RESULT_BODY));
+                }
+                First::WithoutBody => {
+                    replace(
+                        FIRST.start + zero_body::ZERO_BODY_MARKER - 1,
+                        &[&[1, 2, 0, 0, 0][..], &local(SOURCE_COPY)].concat(),
+                        &[&[0, zero_body::ZERO_BODY_MARKER_VALUE][..], &[0; 14]].concat(),
+                    );
+                    replace(FIRST.start + bodiless::MARKER, &[0; 11], &local(OWNER));
+                    replace(
+                        FIRST.start + HISTORY_STATE,
+                        &SECOND_STATE.to_le_bytes(),
+                        &2_u32.to_le_bytes(),
+                    );
                 }
             }
             pairs.push((&SECOND, second_source, RESULT_BODY));
@@ -590,6 +610,28 @@ fn a_mirror_reports_its_own_scope_beside_a_scope_of_another_owner() {
     assert_eq!(unstated(&result), [[SECOND.record]]);
 }
 
+#[test]
+fn a_mirror_reports_no_scope_whose_frame_has_no_result_body() {
+    let result = with_a_source_pair(&First::WithoutBody);
+    let scope = f3d_native(result.ir())
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.record_index == FIRST.record)
+        .expect("the scope without a body")
+        .clone();
+    assert!(scope.derived_base_without_bodies);
+    let owner = scope
+        .derived_base_bodiless_owner
+        .expect("the frame names its owner");
+    assert_eq!(u64::from(owner.value), OWNER);
+    assert_eq!(
+        usize::try_from(owner.offset),
+        Ok(FIRST.start + bodiless::RECORD_INDEX)
+    );
+    mirror_at_its_item(result.ir());
+    assert_eq!(unstated(&result), [[SECOND.record]]);
+}
+
 /// The suppressed or rolled-back mirror stores no result body.
 #[test]
 fn a_rolled_back_mirror_reports_no_scope() {
@@ -604,10 +646,9 @@ fn a_rolled_back_mirror_reports_no_scope() {
     assert!(unstated(&result).is_empty());
 }
 
-/// Each of two member documents has the same scopes, and the loss names each
-/// scope once.
-#[test]
-fn an_archive_reports_the_scopes_of_each_member_once() {
+/// An archive with the edited Mirror in two member documents and the unedited
+/// one in a third.
+fn archive_of_mirrors() -> Vec<u8> {
     let part = source_pair_archive(&First::SourcePair {
         result: FIRST_RESULT_BODY,
         second_source: SOURCE_BODY,
@@ -622,7 +663,7 @@ fn an_archive_reports_the_scopes_of_each_member_once() {
             ("whole.f3d", XREF_ROLE),
         ],
     );
-    let archive = f3z_archive(
+    f3z_archive(
         "root.f3d",
         &[
             ("root.f3d", &root),
@@ -630,9 +671,18 @@ fn an_archive_reports_the_scopes_of_each_member_once() {
             ("b.f3d", &part),
             ("whole.f3d", whole),
         ],
-    );
+    )
+}
+
+/// Each of two member documents has the same scopes, and the loss names each
+/// scope once.
+#[test]
+fn an_archive_reports_the_scopes_of_each_member_once() {
     let result = F3dCodec
-        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .decode(
+            &mut Cursor::new(archive_of_mirrors()),
+            &DecodeOptions::default(),
+        )
         .expect("decode the archive");
     assert_eq!(unstated(&result), [[SECOND.record], [SECOND.record]]);
     let losses = result
@@ -650,15 +700,17 @@ fn an_archive_reports_the_scopes_of_each_member_once() {
 
 #[test]
 fn a_decode_without_modeling_history_reports_no_scope() {
-    let archive = source_pair_archive(&First::Mirror {
+    let document = source_pair_archive(&First::Mirror {
         ownerless: &[&FIRST, &SECOND],
     });
     let options = DecodeOptions {
         demand: DecodeDemand::everything().without(Product::ModelingHistory),
         ..DecodeOptions::default()
     };
-    let result = F3dCodec
-        .decode(&mut Cursor::new(archive), &options)
-        .expect("decode the edited file");
-    assert!(unstated(&result).is_empty());
+    for file in [document, archive_of_mirrors()] {
+        let result = F3dCodec
+            .decode(&mut Cursor::new(file), &options)
+            .expect("decode the edited file");
+        assert!(unstated(&result).is_empty());
+    }
 }
