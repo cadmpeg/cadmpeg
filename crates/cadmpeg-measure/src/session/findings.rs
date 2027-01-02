@@ -506,9 +506,27 @@ impl<'ir> Stage<'_, 'ir> {
         let closed = measured.closed.clone();
         measured.origins.retain(|body, _| closed.contains(body));
         self.origins(measured, &closed);
-        self.record_unsummed_shells(measured, &faces);
-        let results = self.faces(measured, &faces, Work::Orientation)?;
-        self.keep_faces(measured, &faces, results);
+        let (suspects, rest) = self.split_unchartable_suspects(measured, &faces);
+        if !suspects.is_empty() {
+            let results = self.faces(measured, &suspects, Work::Orientation)?;
+            for (&(face, _), (result, exhausted)) in suspects.iter().zip(&results) {
+                if !exhausted {
+                    if let Some(Err(missing)) = &result.flux {
+                        if missing.reason != UnavailableReason::EvaluationWorkExhausted {
+                            measured
+                                .unsummed_shells
+                                .entry(face.shell.as_str())
+                                .or_insert_with(|| missing.clone());
+                        }
+                    }
+                }
+            }
+            self.keep_faces(measured, &suspects, results);
+        }
+        if !rest.is_empty() {
+            let results = self.faces(measured, &rest, Work::Orientation)?;
+            self.keep_faces(measured, &rest, results);
+        }
         let coarse = faces.iter().map(|(face, _)| face.id.as_str()).collect();
         self.detail(measured, &coarse)?;
         self.witnesses(measured)
@@ -580,11 +598,11 @@ impl<'ir> Stage<'_, 'ir> {
         }
     }
 
-    fn record_unsummed_shells(
+    fn split_unchartable_suspects(
         &self,
-        measured: &mut Measured<'ir>,
+        measured: &Measured<'ir>,
         faces: &[(&'ir Face, FaceNeeds)],
-    ) {
+    ) -> (Vec<(&'ir Face, FaceNeeds)>, Vec<(&'ir Face, FaceNeeds)>) {
         let owners = &self.measurer.owners;
         let placements = self.placements;
         let mut shells: BTreeSet<&'ir ShellId> = BTreeSet::new();
@@ -597,10 +615,12 @@ impl<'ir> Stage<'_, 'ir> {
                 }
             }
         }
-        for shell in shells {
+        let mut chosen: BTreeSet<&'ir str> = BTreeSet::new();
+        'scan: for shell in shells {
+            let mut fallback: Option<&'ir str> = None;
             for face in owners.stated_shell_faces(shell) {
                 if self.ctx.resource_refusal().is_some() || !self.pass.charge_committed(1) {
-                    return;
+                    break 'scan;
                 }
                 let body = owners.face_body(face);
                 let input = FaceInput {
@@ -613,12 +633,29 @@ impl<'ir> Stage<'_, 'ir> {
                     flux_origin: None,
                     unsummed: None,
                 };
-                if let Some(missing) = input.clearly_unchartable(face) {
-                    measured.unsummed_shells.insert(shell.as_str(), missing);
-                    break;
+                match input.unchartable_rank(face) {
+                    Some(0) => {
+                        chosen.insert(face.id.as_str());
+                        fallback = None;
+                        break;
+                    }
+                    Some(_) if fallback.is_none() => {
+                        fallback = Some(face.id.as_str());
+                    }
+                    _ => {}
                 }
             }
+            if let Some(id) = fallback {
+                chosen.insert(id);
+            }
         }
+        if chosen.is_empty() {
+            return (Vec::new(), faces.to_vec());
+        }
+        faces
+            .iter()
+            .copied()
+            .partition(|&(face, _)| chosen.contains(face.id.as_str()))
     }
 
     fn faces(
@@ -2017,6 +2054,134 @@ mod tests {
                 .contains(crate::reason::UnavailableReason::CarrierUnknown.code()),
             "Stage::rows volume must not substitute second face's carrier.unknown: {unavailable:?}"
         );
+        ctx.finish_session().expect("session");
+    }
+
+    #[test]
+    fn a_wrong_suspect_guess_keeps_its_shell_flux() {
+        use crate::face::FaceNeeds;
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::{ProceduralSurface, SurfaceGeometry};
+        use cadmpeg_ir::ids::ProceduralSurfaceId;
+        use cadmpeg_ir::math::Vector3;
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("fixture");
+        let shell_id = ir.geometry.shells[0].id.clone();
+        ir.finalize();
+        let face_id = ir.geometry.faces[0].id.clone();
+        let surface_id = ir.geometry.faces[0].surface.clone();
+        let plane = match &ir
+            .geometry
+            .surfaces
+            .iter()
+            .find(|s| s.id == surface_id)
+            .expect("surface")
+            .geometry
+        {
+            cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane),
+            ) => plane.clone(),
+            _ => panic!("expected plane"),
+        };
+        let origin = plane.origin().get();
+        let eu = *plane.frame().reference().as_raw();
+        let ev = plane.frame().axis().as_raw().cross(eu);
+        let directrix = cadmpeg_ir::ids::CurveId::mint("test:model:curve#directrix").unwrap();
+        ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+            directrix.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(origin, eu).unwrap(),
+                ),
+            ),
+        ));
+        let construction = ProceduralSurfaceId::mint("test:model:construction#sweep").unwrap();
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::LinearSweep(
+                cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
+                    directrix,
+                    Vector3::new(ev.x, ev.y, ev.z),
+                )
+                .unwrap(),
+            ),
+            None,
+        ));
+        ir.geometry
+            .surfaces
+            .iter_mut()
+            .find(|s| s.id == surface_id)
+            .expect("surface")
+            .geometry = SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        };
+        ir.finalize();
+
+        let ctx = service_context();
+        let session = MeasureSession::new(
+            MeasureInput {
+                ir: &ir,
+                fidelity: None,
+                geometry_transferred: true,
+            },
+            MeasureOptions::default(),
+        );
+        let placements = session.body_placements().expect("placements");
+        let pass = PassAllowance::new(1 << 26);
+        let stage = super::Stage {
+            measurer: &session,
+            ctx: &ctx,
+            pass: &pass,
+            placements: &placements,
+        };
+        let mut measured = super::Measured::default();
+        let all_faces: Vec<(&cadmpeg_ir::topology::Face, FaceNeeds)> = ir
+            .geometry
+            .faces
+            .iter()
+            .map(|face| (face, FaceNeeds::Orientation))
+            .collect();
+        let edges = ir.geometry.edges.iter().map(|e| e.id.as_str()).collect();
+        stage
+            .edges(&mut measured, edges, Work::Orientation)
+            .expect("edges");
+        measured.closed = stage.closed(&measured.edges, |_| true);
+        let closed = measured.closed.clone();
+        stage.origins(&mut measured, &closed);
+        let (suspects, _) = stage.split_unchartable_suspects(&measured, &all_faces);
+        assert_eq!(
+            suspects
+                .iter()
+                .map(|(face, _)| face.id.as_str())
+                .collect::<Vec<_>>(),
+            [face_id.as_str()],
+            "the cache-less procedural face should be picked as the shell suspect"
+        );
+        stage.checks(&mut measured).expect("checks");
+
+        assert!(
+            !measured.unsummed_shells.contains_key(shell_id.as_str()),
+            "a chartable suspect must not mark its shell unsummed"
+        );
+        assert!(
+            matches!(
+                measured
+                    .faces
+                    .get(face_id.as_str())
+                    .and_then(|r| r.flux.as_ref()),
+                Some(Ok(_))
+            ),
+            "suspect face should keep its measured flux"
+        );
+        for face in &ir.geometry.faces {
+            let result = measured.faces.get(face.id.as_str()).expect("face");
+            assert!(
+                matches!(result.flux, Some(Ok(_))),
+                "face {} lost its flux after wrong suspect guess",
+                face.id.as_str()
+            );
+        }
         ctx.finish_session().expect("session");
     }
 }
