@@ -1095,8 +1095,11 @@ fn a_native_step_reports_a_list_that_it_states_in_part() {
         root_id: None,
         nodes,
         steps: Vec::new(),
+        ranked: Vec::new(),
+        damaged_steps: BTreeMap::new(),
         var_defs: Vec::new(),
         suppressed_ids: BTreeSet::new(),
+        suppression_unread: false,
         damaged_nodes: Vec::new(),
         scan_capped: false,
     };

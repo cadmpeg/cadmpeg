@@ -126,6 +126,6 @@ fn a_size_that_names_no_standard_keeps_its_other_parts() {
     let (size, [kind, designation, _]) =
         super::standard_size(["", "Tapped hole", "M6"].map(str::to_owned));
     assert!(size.is_none());
-    assert_eq!(kind.as_deref(), Some("Tapped hole"));
-    assert_eq!(designation.as_deref(), Some("M6"));
+    assert_eq!(kind, cadmpeg_core::text::NonBlankString::new("Tapped hole"));
+    assert_eq!(designation, cadmpeg_core::text::NonBlankString::new("M6"));
 }

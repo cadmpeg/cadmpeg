@@ -758,11 +758,10 @@ fn an_opacity_outside_the_unit_range_is_reported_and_read_as_opaque() {
     let decoded = FbxCodec
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .expect("decode");
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| crate::loss::FbxLossCode::AppearanceOpacityUnread.matches_kind(&loss.code)));
+    assert!(decoded.report().losses.iter().any(|loss| loss.code
+        == crate::loss::FbxLossCode::AppearanceOpacityUnread
+            .note("")
+            .code));
 }
 
 #[test]
