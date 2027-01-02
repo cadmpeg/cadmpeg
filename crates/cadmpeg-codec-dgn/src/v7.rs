@@ -89,10 +89,11 @@ pub(crate) fn is_v7(prefix: &[u8]) -> bool {
         return false;
     };
     let deleted = (w0 >> 15) & 1 != 0;
-    let complex = (w0 >> 7) & 1 != 0;
     let [_, w0_hi] = w0.to_le_bytes();
     let etype = w0_hi & 0x7F;
-    if etype != ELEMENT_TYPE_TCB || deleted || complex {
+    // ISFF Type 9 TCB headers may set high flag bits in word 0 low byte
+    // (such as 0xC8 on 3D design files); only reject deleted headers.
+    if etype != ELEMENT_TYPE_TCB || deleted {
         return false;
     }
     if !(TCB_MIN_WTF..=TCB_MAX_WTF).contains(&wtf) {

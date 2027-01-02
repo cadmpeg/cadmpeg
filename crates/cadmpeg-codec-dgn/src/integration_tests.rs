@@ -13,8 +13,9 @@ use cadmpeg_ir::ContainerKind;
 
 use crate::loss::DgnLossCode;
 use crate::test_support::{
-    build_cfb, build_ole_property_set, build_v7_tcb, build_v8_header_stream, f64_to_vax_d_float,
-    synthetic_v7_document, synthetic_v8_document, vt_cf_dib, vt_i2, zlib_compress, CfbNode,
+    build_cfb, build_ole_property_set, build_v7_element, build_v7_tcb, build_v8_header_stream,
+    f64_to_vax_d_float, synthetic_v7_document, synthetic_v8_document, vt_cf_dib, vt_i2,
+    zlib_compress, CfbNode,
 };
 use crate::v7::vax_d_float_to_f64;
 use crate::DgnCodec;
@@ -402,4 +403,39 @@ fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_v8_container() {
         DecodeFailure::Codec(CodecError::ResourceLimit(limit))
             if limit.scope == LimitScope::Session
     ));
+}
+
+#[test]
+fn detects_and_decodes_v7_tcb_with_high_word0_flags() {
+    let mut tcb = build_v7_tcb(true, 10, 100, *b"mm", *b"su", [0.0, 0.0, 0.0]);
+    tcb[0] = 0xC8;
+    let mut doc = tcb;
+    doc.extend_from_slice(&build_v7_element(8, 0, false, 176));
+    doc.extend_from_slice(&0xFFFF_u16.to_le_bytes());
+
+    assert_eq!(detect_bytes(&doc), Confidence::High);
+    let decoded = decode_bytes(&doc, DecodeDepth::Design);
+    let source = decoded.ir().source.as_ref().expect("source meta");
+    assert_eq!(
+        source.dialects().unwrap().primary().dialect().as_str(),
+        "dgn:v7"
+    );
+    assert_eq!(
+        source.attributes.get("dgn.version").map(String::as_str),
+        Some("v7")
+    );
+    assert_eq!(
+        source
+            .attributes
+            .get("dgn.v7.dimension")
+            .map(String::as_str),
+        Some("3")
+    );
+    assert_eq!(
+        source
+            .attributes
+            .get("dgn.v7.has_eof_sentinel")
+            .map(String::as_str),
+        Some("true")
+    );
 }
