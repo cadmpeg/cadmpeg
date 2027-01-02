@@ -36,7 +36,7 @@ use roxmltree::Node;
 
 use crate::loss::ThreeDxmlLossCode;
 use crate::materials::ResolvedMaterialSpec;
-use crate::xml::{self, ColorParse, RgbaColor};
+use crate::xml::{self, ColorParse, RgbaColor, WidthParse};
 
 // resource-cap: MAX_REP_TREE_NODES = 4
 const MAX_REP_TREE_NODES: usize = 65_536;
@@ -366,9 +366,7 @@ pub(crate) fn parse_xml_rep_str(
                     ColorParse::Absent => {}
                 },
                 "LineAttributes" => {
-                    if let Some(w) = xml::parse_line_width(child) {
-                        line_width = Some(w);
-                    }
+                    read_line_width(child, label, &mut line_width, &mut out, losses);
                     match xml::parse_line_color(child) {
                         ColorParse::Color(c) => line_color = Some(c),
                         ColorParse::Invalid => {
@@ -1266,6 +1264,27 @@ fn parse_index_run(
     valid.then_some(run)
 }
 
+/// Takes the width that `line_attrs` states. One that is no width keeps the
+/// inherited width and is reported.
+fn read_line_width(
+    line_attrs: Node<'_, '_>,
+    label: &str,
+    width: &mut Option<f64>,
+    out: &mut ParsedXmlRep,
+    losses: &mut Vec<LossNote>,
+) {
+    match xml::parse_line_width(line_attrs) {
+        WidthParse::Width(stated) => *width = Some(stated),
+        WidthParse::Invalid => {
+            out.had_errors = true;
+            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
+                "`{label}` contains an invalid `<LineAttributes>` width"
+            )));
+        }
+        WidthParse::Absent => {}
+    }
+}
+
 fn parse_edges_element(
     edges_node: Node<'_, '_>,
     label: &str,
@@ -1279,9 +1298,7 @@ fn parse_edges_element(
     for child in edges_node.children().filter(Node::is_element) {
         match child.tag_name().name() {
             "LineAttributes" => {
-                if let Some(w) = xml::parse_line_width(child) {
-                    line_width = Some(w);
-                }
+                read_line_width(child, label, &mut line_width, out, losses);
                 match xml::parse_line_color(child) {
                     ColorParse::Color(c) => line_color = Some(c),
                     ColorParse::Invalid => {
@@ -1321,9 +1338,7 @@ fn parse_polyline_element(
     let mut width = inherited_width;
     for child in node.children().filter(Node::is_element) {
         if child.tag_name().name() == "LineAttributes" {
-            if let Some(w) = xml::parse_line_width(child) {
-                width = Some(w);
-            }
+            read_line_width(child, label, &mut width, out, losses);
             match xml::parse_line_color(child) {
                 ColorParse::Color(c) => color = Some(c),
                 ColorParse::Invalid => {

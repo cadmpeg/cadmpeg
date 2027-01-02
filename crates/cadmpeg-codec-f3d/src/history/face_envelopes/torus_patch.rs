@@ -202,10 +202,7 @@ pub(super) fn extremes(torus: &TorusSurface, sense: Sense, sides: &[Side]) -> Op
     // lies to the left of each side.
     let is_inside = |side: &Side, angles: [f64; 2], offset: f64| {
         let out = chart.outward(angles);
-        let normal = match sense {
-            Sense::Forward => out,
-            Sense::Reversed => out.scale(-1.0),
-        };
+        let normal = out.scale(sense.sign());
         let around_tube = chart.outward([angles[0], angles[1] + PI / 2.0]);
         normal.cross(side.along).dot(around_tube) * offset < 0.0
     };

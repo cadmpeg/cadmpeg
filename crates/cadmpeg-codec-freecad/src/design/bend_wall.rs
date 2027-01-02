@@ -7,7 +7,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -139,13 +138,12 @@ pub(super) fn is_command(
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     owned: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<ReadBendWall, CodecError> {
     Ok(ReadBendWall {
-        parameters: super::native_parameters(ctx, owned)?,
-        wall: read_wall(ctx, owned, links)?,
+        parameters: super::native_parameters(owned),
+        wall: read_wall(owned, links)?,
         contour: read_contour(owned, links),
     })
 }
@@ -162,7 +160,6 @@ fn read_contour(owned: &[&PropertyRecord], links: &Links<'_>) -> Option<Contour>
 }
 
 fn read_wall(
-    ctx: &DecodeContext<'_>,
     owned: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Result<ReadWall, &'static str>, CodecError> {
@@ -173,7 +170,7 @@ fn read_wall(
         ("SupplAngleRef", "its angle is measured from a reference"),
     ] {
         let set = stated!(
-            super::bool_selector(ctx, owned, name, false)?,
+            super::bool_selector(owned, name, false),
             "a flag it stores is not readable"
         );
         if set {
@@ -181,7 +178,7 @@ fn read_wall(
         }
     }
     let unfold = stated!(
-        super::bool_selector(ctx, owned, "unfold", false)?,
+        super::bool_selector(owned, "unfold", false),
         "a flag it stores is not readable"
     );
     for (name, reason) in [
@@ -283,7 +280,7 @@ fn read_wall(
         }
     }
     let auto_miter = stated!(
-        super::bool_selector(ctx, owned, "AutoMiter", false)?,
+        super::bool_selector(owned, "AutoMiter", false),
         "a flag it stores is not readable"
     );
     let corner = match (
@@ -350,13 +347,7 @@ pub(super) fn element_numbers<'a>(
     let numbers = link
         .subelements
         .iter()
-        .map(|name| {
-            name.rsplit('.')
-                .next()?
-                .strip_prefix(kind)?
-                .parse::<usize>()
-                .ok()
-        })
+        .map(|name| crate::native::element_index(name, kind))
         .collect::<Option<Vec<_>>>()?;
     let distinct = numbers.iter().collect::<HashSet<_>>().len() == numbers.len();
     (distinct && !numbers.is_empty()).then_some((link.object.as_str(), numbers))

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Input-sized BREP parser allocation tests.
 
-use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
+use crate::native::{PropertyBody, PropertyRecord, RetainedXml};
+use crate::property_type::PropertyFamily;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 fn shape_property(xml: &str) -> PropertyRecord {

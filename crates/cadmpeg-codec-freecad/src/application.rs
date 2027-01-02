@@ -6,9 +6,8 @@ use std::collections::HashMap;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 use serde::Serialize;
 
-use crate::native::{
-    EntryFacts, EntryRecord, LinkTarget, ObjectRecord, PropertyFamily, PropertyRecord,
-};
+use crate::native::{EntryFacts, EntryRecord, LinkTarget, ObjectRecord, PropertyRecord};
+use crate::property_type::PropertyFamily;
 
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,

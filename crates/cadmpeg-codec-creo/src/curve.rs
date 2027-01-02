@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::vecmath::EPS_RADIUS_AGREEMENT;
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::collections::insert_consistent_option;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -33,7 +34,6 @@ const EPS_DIMENSION_SOLUTION: f64 = 1.0e-9;
 const EPS_ORDINATE_AGREEMENT: f64 = 1.0e-9;
 const EPS_CIRCLE_RESIDUAL: f64 = 1.0e-9;
 const EPS_ANGLE_AGREEMENT: f64 = 1.0e-6;
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CurvePrototype {
