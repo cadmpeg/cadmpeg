@@ -1709,9 +1709,38 @@ pub(crate) fn compose(
     composed
 }
 
-impl CadIr {
+/// The ids of one document that decide whether the records of a state close.
+/// It reads the ids of the whole document once, for any number of states.
+pub struct StateClosure<'a> {
+    topology: HashSet<&'a str, FastBuildHasher>,
+    index: crate::index::ModelIndex<'a>,
+}
+
+impl<'a> StateClosure<'a> {
+    pub fn new(ir: &'a CadIr) -> Self {
+        let mut topology = HashSet::default();
+        let deltas = ir
+            .design
+            .evaluations
+            .iter()
+            .filter_map(|evaluation| evaluation.content.as_ref())
+            .map(|content| &content.delta.records);
+        for records in std::iter::once(&ir.geometry).chain(deltas) {
+            macro_rules! ids {
+                ($($field:ident $arm:ident),*) => {$(
+                    topology.extend(records.$field.iter().map(ArenaRecord::record_identity));
+                )*};
+            }
+            topology_arenas!(ids);
+        }
+        Self {
+            topology,
+            index: crate::index::ModelIndex::build(ir),
+        }
+    }
+
     /// The ids that the records of `state` reference and that keep `state`
-    /// from closing as the state of an evaluation of this document (§5.4):
+    /// from closing as the state of an evaluation of the document (§5.4):
     /// each id that `state` does not hold and that is a `Topology` record of
     /// the document, no record of it, or one of `own`, the records the state
     /// holds outside its topology, which the caller compares with the
@@ -1729,29 +1758,12 @@ impl CadIr {
         use crate::schema::rewrite::typed::RewriteIdentities;
 
         let mut held: HashSet<&str, FastBuildHasher> = HashSet::default();
-        let mut topology = BTreeSet::new();
-        let deltas = self
-            .design
-            .evaluations
-            .iter()
-            .filter_map(|evaluation| evaluation.content.as_ref())
-            .map(|content| &content.delta.records);
-        macro_rules! ids {
+        macro_rules! held_ids {
             ($($field:ident $arm:ident),*) => {$(
                 held.extend(state.$field.iter().map(ArenaRecord::record_identity));
-                topology.extend(self.geometry.$field.iter().map(ArenaRecord::record_identity));
             )*};
         }
-        topology_arenas!(ids);
-        for records in deltas {
-            macro_rules! delta_ids {
-                ($($field:ident $arm:ident),*) => {$(
-                    topology.extend(records.$field.iter().map(ArenaRecord::record_identity));
-                )*};
-            }
-            topology_arenas!(delta_ids);
-        }
-        let index = crate::index::ModelIndex::build(self);
+        topology_arenas!(held_ids);
         let mut seen_open: HashSet<String, FastBuildHasher> = HashSet::default();
         macro_rules! scan {
             ($($field:ident $arm:ident),*) => {$(
@@ -1760,7 +1772,7 @@ impl CadIr {
                         let inside = held.contains(target);
                         if ((!inside && own.contains(target))
                             || crate::queries::states::leaves_state(
-                                inside, target, &topology, &index,
+                                inside, target, &self.topology, &self.index,
                             ))
                             && !seen_open.contains(target)
                         {
@@ -1774,7 +1786,9 @@ impl CadIr {
         topology_arenas!(scan);
         Ok(seen_open.into_iter().collect())
     }
+}
 
+impl CadIr {
     pub(super) fn body_owner(&self, body: &BodyId) -> Option<&ProductDefinitionId> {
         crate::products::body_owner(&self.model.product_definitions, body)
             .map(|definition| &definition.id)

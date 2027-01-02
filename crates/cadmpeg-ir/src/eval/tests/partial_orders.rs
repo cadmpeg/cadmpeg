@@ -95,7 +95,7 @@ fn first_order_walk_has_the_bits_of_the_second_order_walk() {
                 let jet = EvaluationAdmission::Standard
                     .within_model(|admission| {
                         let order = SurfaceOrder::Second;
-                        model_surface_jet(admission, &index, surface, u, v, order, None)
+                        model_surface_jet::<false>(admission, &index, surface, u, v, order, None)
                     })
                     .expect("a point");
                 let [du, dv] = FiniteVector3::raw_array(jet.first.expect("first partials"));

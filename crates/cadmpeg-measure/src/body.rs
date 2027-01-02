@@ -5,12 +5,15 @@
 mod volume;
 
 use crate::FastMap;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{Body, Face, Sense, Shell};
+use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Loop, Sense, Shell};
+use cadmpeg_ir::CadIr;
 
 use crate::cached_values::Placement;
 use crate::canonical::Carrier;
@@ -31,6 +34,8 @@ use crate::tolerance::{model_tolerance, TANGENT_WITNESS_ANGLE};
 use crate::value::{
     measured, BoxKind, BoxValue, Candidate, Errors, Method, Quantity, Scalar, Unavailable, Unit,
 };
+
+type FastSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
 const LISTED_OPEN_EDGES: usize = 16;
 
@@ -610,6 +615,87 @@ pub(crate) fn closure<'ir>(
         open,
         natural_edge_faces,
     }
+}
+
+/// Whether [`closure`] can pass over `edge` as degenerate: an edge without a
+/// curve between one vertex, or a curve collapsed to a point or traversed over
+/// an empty range.
+fn can_be_degenerate(curves: &FastMap<&str, &Curve>, edge: &Edge) -> bool {
+    let Some(curve) = edge.carrier.curve() else {
+        return edge.ends.as_ref().is_none_or(|ends| ends.start == ends.end);
+    };
+    let empty_range = matches!(&edge.carrier, EdgeCarrier::Bounded(_, range)
+        if range.endpoints()[0] == range.endpoints()[1]);
+    empty_range
+        || curves
+            .get(curve.as_str())
+            .and_then(|curve| curve.geometry.solved())
+            .is_some_and(|geometry| {
+                matches!(geometry.unplaced(), SolvedCurveGeometry::Degenerate(_))
+            })
+}
+
+/// The shells of `shells` that topology alone shows to be open, each once, in
+/// the order of their first mention: an edge that cannot be degenerate is used more often in one sense than in
+/// the other. The measurement reports each of them as open, and can find more.
+#[must_use]
+pub fn open_shells<'ir>(
+    ir: &'ir CadIr,
+    shells: impl IntoIterator<Item = &'ir ShellId>,
+) -> Vec<&'ir ShellId> {
+    let geometry = &ir.geometry;
+    let children = geometry.child_lists();
+    let loops: FastMap<&str, &Loop> = geometry
+        .loops
+        .iter()
+        .map(|lp| (lp.id.as_str(), lp))
+        .collect();
+    let coedges: FastMap<&str, &Coedge> = geometry
+        .coedges
+        .iter()
+        .map(|coedge| (coedge.id.as_str(), coedge))
+        .collect();
+    let edges: FastMap<&str, &Edge> = geometry
+        .edges
+        .iter()
+        .map(|edge| (edge.id.as_str(), edge))
+        .collect();
+    let curves: FastMap<&str, &Curve> = geometry
+        .curves
+        .iter()
+        .map(|curve| (curve.id.as_str(), curve))
+        .collect();
+    let records: FastSet<&ShellId> = geometry.shells.iter().map(|shell| &shell.id).collect();
+    let mut asked = FastSet::default();
+    shells
+        .into_iter()
+        .filter(|&shell| records.contains(shell) && asked.insert(shell))
+        .filter(|shell| {
+            // The uses in the forward sense less those in the reversed sense.
+            let mut balance: FastMap<&str, isize> = crate::fast_map();
+            for coedge in children
+                .stated_shell_faces(shell)
+                .iter()
+                .flat_map(|face| face.loops.stated())
+                .filter_map(|id| loops.get(id.as_str()))
+                .flat_map(|lp| lp.coedges())
+                .filter_map(|id| coedges.get(id.as_str()))
+            {
+                *balance.entry(coedge.edge.as_str()).or_default() +=
+                    if coedge.sense == Sense::Forward {
+                        1
+                    } else {
+                        -1
+                    };
+            }
+            balance.into_iter().any(|(id, balance)| {
+                balance != 0
+                    && edges
+                        .get(id)
+                        .is_some_and(|edge| !can_be_degenerate(&curves, edge))
+            })
+        })
+        .collect()
 }
 
 /// A material density in kilograms per cubic metre: finite and positive.

@@ -78,6 +78,8 @@ impl FaceFamily {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FaceFamilies {
     families: HashMap<FaceId, FaceFamily>,
+    /// Sheet shells whose selected roster states the side of each face.
+    pub(crate) selected_sheets: HashSet<cadmpeg_ir::ids::ShellId>,
     /// Faces whose surface is a class-`3d` copy.
     copied: HashSet<FaceId>,
     /// The population that states each standard body.
@@ -134,6 +136,7 @@ impl FaceFamilies {
         self.families.clear();
         self.copied.clear();
         self.bodies.clear();
+        self.selected_sheets.clear();
     }
 
     pub(crate) fn record_standard(&mut self, id: FaceId, ordinal: usize) -> Result<(), CodecError> {
@@ -222,6 +225,7 @@ impl FaceFamilies {
         self.families.extend(other.families);
         self.copied.extend(other.copied);
         self.bodies.extend(other.bodies);
+        self.selected_sheets.extend(other.selected_sheets);
     }
 }
 
