@@ -277,7 +277,7 @@ fn keeps_registered_non_presentation_properties_native() {
 }
 
 #[test]
-fn refuses_a_transparency_percentage_outside_its_domain() {
+fn reads_a_transparency_percentage_outside_its_domain_as_opaque() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="Model"/></Objects>
 <ObjectData Count="1"><Object name="Model"><Properties Count="0"/></Object></ObjectData>
@@ -290,18 +290,23 @@ fn refuses_a_transparency_percentage_outside_its_domain() {
 <Property name="Transparency" type="App::PropertyPercent"><Integer value="{percent}"/></Property>
 </Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#
         );
-        let recovered = decode_gui(document, gui.as_bytes())
-            .expect("independent persistence survives malformed GUI metadata");
-        let loss = assert_gui_metadata_recovery(&recovered);
-        assert_eq!(
-            loss.code,
-            cadmpeg_ir::unknown::part::record_unreadable_kind(),
-            "transparency {percent}"
-        );
+        let result = decode_gui(document, gui.as_bytes()).expect("decode");
+        assert!(gui_document_given_up(&result).is_none());
         assert!(
-            recovered.ir().model.appearances.is_empty(),
+            result.report().losses.iter().any(|loss| {
+                loss.code
+                    == crate::loss::FreecadLossCode::AppearanceStateNotTransferred
+                        .note("")
+                        .code
+                    && loss.message.contains("taken as opaque")
+            }),
             "transparency {percent}"
         );
+        let [appearance] = result.ir().model.appearances.as_slice() else {
+            panic!("one appearance for transparency {percent}")
+        };
+        let color = appearance.base_color.expect("base color");
+        assert!((color.a.get() - 1.0).abs() < f64::EPSILON);
     }
 }
 

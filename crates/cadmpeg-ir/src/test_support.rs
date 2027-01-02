@@ -120,6 +120,7 @@ pub fn suppress_by_parameter(ir: &mut crate::CadIr, id: &FeatureId) {
     let parameter = ParameterId::try_from("test:design:parameter#suppression").expect("id");
     let scope = ProductDefinitionId::try_from("test:model:definition#suppression").expect("id");
     ir.design.parameters.push(DesignParameter {
+        name: cadmpeg_core::text::NonBlankString::new("suppression"),
         kind: Some(ValueKind::Boolean),
         value: Some(ParameterValue::Boolean(true)),
         ..driven_parameter(parameter.clone(), scope)

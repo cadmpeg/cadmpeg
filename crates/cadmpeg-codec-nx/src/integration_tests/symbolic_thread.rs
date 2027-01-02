@@ -89,7 +89,7 @@ fn symbolic_thread_pipeline_checks_witness_without_inventing_faces_or_extent() {
 
 #[test]
 fn a_thread_without_a_profile_keeps_its_designation_as_a_native_option() {
-    let result = decode_with_profile(3, "");
+    let result = decode_with_profile(3, " ");
     let FeatureOperation::Thread(thread) = &result.ir().design.features[0].definition.operation
     else {
         panic!("thread")
