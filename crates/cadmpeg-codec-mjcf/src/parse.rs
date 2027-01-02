@@ -371,6 +371,14 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<MjcfModel, 
     Ok(parser.model)
 }
 
+struct BodyFrame<'a> {
+    body_idx: usize,
+    world_pose: Pose,
+    body_class: &'a str,
+    next_depth: usize,
+    children: roxmltree::Children<'a, 'a>,
+}
+
 struct Parser<'a> {
     doc: &'a Document<'a>,
     root: Node<'a, 'a>,
@@ -819,14 +827,14 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn parse_body(
+    fn enter_body(
         &mut self,
         node: Node<'a, 'a>,
         parent: Option<usize>,
         parent_world: &Pose,
-        inherited_class: &str,
+        inherited_class: &'a str,
         depth: usize,
-    ) -> Result<(), CodecError> {
+    ) -> Result<BodyFrame<'a>, CodecError> {
         if depth > MAX_DEPTH {
             return Err(CodecError::malformed(format!(
                 "MJCF <body> nesting exceeds maximum depth of {MAX_DEPTH}"
@@ -855,7 +863,38 @@ impl<'a> Parser<'a> {
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("MJCF body depth overflowed"))?;
 
-        for child in node.children().filter(Node::is_element) {
+        Ok(BodyFrame {
+            body_idx,
+            world_pose,
+            body_class,
+            next_depth,
+            children: node.children(),
+        })
+    }
+
+    fn parse_body(
+        &mut self,
+        node: Node<'a, 'a>,
+        parent: Option<usize>,
+        parent_world: &Pose,
+        inherited_class: &'a str,
+        depth: usize,
+    ) -> Result<(), CodecError> {
+        let mut stack = Vec::new();
+        stack.push(self.enter_body(node, parent, parent_world, inherited_class, depth)?);
+
+        while let Some(frame) = stack.last_mut() {
+            let Some(child) = frame.children.next() else {
+                stack.pop();
+                continue;
+            };
+            if !child.is_element() {
+                continue;
+            }
+            let body_idx = frame.body_idx;
+            let world_pose = frame.world_pose;
+            let body_class = frame.body_class;
+            let next_depth = frame.next_depth;
             self.tick_node()?;
             match child.tag_name().name() {
                 "inertial" => {
@@ -907,7 +946,14 @@ impl<'a> Parser<'a> {
                     self.model.sites.push(site);
                 }
                 "body" => {
-                    self.parse_body(child, Some(body_idx), &world_pose, body_class, next_depth)?;
+                    let next = self.enter_body(
+                        child,
+                        Some(body_idx),
+                        &world_pose,
+                        body_class,
+                        next_depth,
+                    )?;
+                    stack.push(next);
                 }
                 "include" => {
                     let file = child.attribute("file").unwrap_or("<unnamed>");
