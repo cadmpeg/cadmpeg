@@ -405,7 +405,7 @@ pub(crate) fn open<'a>(
     }
 
     if let Some(header) = parse_binary_header(bytes) {
-        return open_binary(header, bytes, container_only);
+        return Ok(open_binary(header, bytes, container_only));
     }
 
     Err(CodecError::WrongFormat(
@@ -552,11 +552,7 @@ fn open_cfb<'a>(
     })
 }
 
-fn open_binary(
-    header: BinaryHeader,
-    bytes: &[u8],
-    container_only: bool,
-) -> Result<OpenedCkd, CodecError> {
+fn open_binary(header: BinaryHeader, bytes: &[u8], container_only: bool) -> OpenedCkd {
     let body_start = header.body_offset.min(bytes.len());
     let body = bytes.get(body_start..).unwrap_or(&[]);
     let mut meta = CkdMetadata {
@@ -594,7 +590,7 @@ fn open_binary(
         }
     }
 
-    Ok(OpenedCkd {
+    OpenedCkd {
         framing: ContainerFraming::Binary,
         binary_header: Some(header),
         cfb_entries: Vec::new(),
@@ -605,7 +601,7 @@ fn open_binary(
         scan_capped,
         losses,
         given_up: Vec::new(),
-    })
+    }
 }
 
 fn probe_cfb_summary_metadata<'a>(

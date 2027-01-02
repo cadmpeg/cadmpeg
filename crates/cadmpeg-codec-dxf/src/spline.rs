@@ -120,6 +120,7 @@ pub(crate) fn interpolate_fit_points(fit_points: &[[f64; 3]]) -> Option<NurbsCur
     let t_end = params[last_pt];
     let knot_count = n.checked_add(6)?;
     let mut knots = Vec::new();
+    knots.try_reserve_exact(knot_count).ok()?;
     knots.extend_from_slice(&[t0, t0, t0, t0]);
     knots.extend_from_slice(&params[1..last_pt]);
     knots.extend_from_slice(&[t_end, t_end, t_end, t_end]);
