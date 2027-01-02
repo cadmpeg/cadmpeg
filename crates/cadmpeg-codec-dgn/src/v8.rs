@@ -303,7 +303,7 @@ struct ModelTextFields {
     bad_utf16: usize,
 }
 
-fn parse_model_text_fields(buf: &[u8]) -> Result<ModelTextFields, CodecError> {
+fn parse_model_text_fields(buf: &[u8]) -> ModelTextFields {
     let mut fields = ModelTextFields::default();
     let mut offset = 0usize;
     while let Some(header_end) = offset.checked_add(12).filter(|&end| end <= buf.len()) {
@@ -378,7 +378,7 @@ fn parse_model_text_fields(buf: &[u8]) -> Result<ModelTextFields, CodecError> {
         }
         offset = val_end;
     }
-    Ok(fields)
+    fields
 }
 
 pub(crate) fn read_models(
@@ -417,7 +417,7 @@ pub(crate) fn read_models(
         match read_bounded_stream(ctx, snapshot, stream, MAX_MODEL_HEADER_BYTES)? {
             Ok(view) => match inflate_dgn_stream(ctx, view, 0)? {
                 Ok(buf) => {
-                    let fields = parse_model_text_fields(&buf)?;
+                    let fields = parse_model_text_fields(&buf);
                     if fields.bad_utf16 > 0 {
                         losses.push(DgnLossCode::MetadataUnreadable.note(format!(
                             "`{path}` contains {} model header field(s) with malformed UTF-16LE text",
@@ -899,7 +899,7 @@ mod tests {
         buf.extend_from_slice(&MODEL_FIELD_NAME.to_le_bytes());
         buf.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
         buf.extend_from_slice(&payload);
-        let fields = parse_model_text_fields(&buf).unwrap();
+        let fields = parse_model_text_fields(&buf);
         assert_eq!(fields.name.as_deref(), Some("Mod\u{fffd}"));
         assert_eq!(fields.bad_utf16, 1);
     }

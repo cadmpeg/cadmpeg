@@ -61,13 +61,7 @@ impl<'a> AcdsBinder<'a> {
         Self {
             records,
             by_handle,
-            used: {
-                let mut used = Vec::new();
-                for _ in 0..records.len() {
-                    used.push(false);
-                }
-                used
-            },
+            used: records.iter().map(|_| false).collect(),
             non_empty_indices,
             external_entity_count,
         }

@@ -1111,11 +1111,7 @@ fn resample_profile(pts: &[[f64; 3]], target: usize, closed: bool) -> Vec<[f64; 
     }
     let total = cum.last().copied().unwrap_or(0.0);
     if total <= DEGENERATE_LEN_TOL {
-        let mut out = Vec::new();
-        for _ in 0..target {
-            out.push(pts[0]);
-        }
-        return out;
+        return (0..target).map(|_| pts[0]).collect();
     }
     let mut out = Vec::new();
     let denom = if closed {

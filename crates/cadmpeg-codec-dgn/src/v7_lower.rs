@@ -1348,13 +1348,9 @@ fn build_knot_vector(
                 let lo = first_int.min(0.0);
                 let hi = last_int.max(1.0);
                 let mut out = Vec::new();
-                for _ in 0..order {
-                    out.push(lo);
-                }
+                out.extend((0..order).map(|_| lo));
                 out.extend_from_slice(rk);
-                for _ in 0..order {
-                    out.push(hi);
-                }
+                out.extend((0..order).map(|_| hi));
                 if is_non_decreasing(&out) && out[order.checked_sub(1)?] < out[num_poles] {
                     return Some(out);
                 }
@@ -1366,16 +1362,12 @@ fn build_knot_vector(
     let spans = num_poles.checked_sub(order)?.checked_add(1)?;
     let spans_f = u32::try_from(spans).ok().map(f64::from)?;
     let mut out = Vec::new();
-    for _ in 0..order {
-        out.push(0.0);
-    }
+    out.extend((0..order).map(|_| 0.0));
     for i in 1..spans {
         let i_f = u32::try_from(i).ok().map(f64::from)?;
         out.push(i_f / spans_f);
     }
-    for _ in 0..order {
-        out.push(1.0);
-    }
+    out.extend((0..order).map(|_| 1.0));
     if out.len() == full_len {
         Some(out)
     } else {
