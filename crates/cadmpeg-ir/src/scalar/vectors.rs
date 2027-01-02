@@ -1083,7 +1083,7 @@ macro_rules! checked_feature_geometry {
         rewrite_scalar!($name);
         walks!([] $name, this, visit => {
             let Self(value) = this;
-            value.go(visit);
+            crate::nodes::Go::go(value, visit);
         });
 
         impl $name {
@@ -1701,7 +1701,7 @@ macro_rules! nodes_tuple {
         $(
             walks!([] $name, this, visit => {
                 let Self(value) = this;
-                value.go(visit);
+                crate::nodes::Go::go(value, visit);
             });
         )*
     };

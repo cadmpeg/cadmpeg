@@ -77,12 +77,14 @@ impl SourceMeta {
     }
 }
 
-walks!([] SourceMeta, this, visit => {
-    let Self {
+walks!([] SourceMeta, this, visit => {});
+// A new field has to be walked or named here.
+const _: fn(&SourceMeta) = |meta| {
+    let SourceMeta {
         identity: _,
         attributes: _,
-    } = this;
-});
+    } = meta;
+};
 
 /// Whether source geometry is a standalone object or a support of another object.
 /// Supports retain their mathematics when their owner cannot be projected; writers

@@ -1084,7 +1084,7 @@ pub struct TextContent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::Nodes)]
 pub enum TextMirror {
     /// Left and right exchange: about the line perpendicular to the baseline
     /// through the middle of the ink's extent along the text direction.

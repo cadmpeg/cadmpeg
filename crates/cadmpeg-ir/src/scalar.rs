@@ -305,7 +305,7 @@ macro_rules! checked_scalar {
         rewrite_scalar!($name);
         walks!([] $name, this, visit => {
             let Self(value) = this;
-            value.go(visit);
+            crate::nodes::Go::go(value, visit);
         });
 
         impl $name {
