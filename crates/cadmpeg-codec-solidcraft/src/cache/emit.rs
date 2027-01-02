@@ -9,6 +9,7 @@
 //! partner is the next use in its edge's radial order.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -268,7 +269,7 @@ pub(super) fn emit(
         if record.uses.is_empty() {
             continue;
         }
-        let mut uses: Vec<UseKey> = Vec::with_capacity(record.uses.len());
+        let mut uses: Vec<UseKey> = Vec::new();
         let mut seen: HashSet<UseKey, FastBuildHasher> =
             HashSet::with_capacity_and_hasher(record.uses.len(), FastBuildHasher::default());
         let mut valid = true;
@@ -306,7 +307,7 @@ pub(super) fn emit(
         }
     }
 
-    let mut positions = Vec::with_capacity(brep.vertices.len());
+    let mut positions = Vec::new();
     for (vertex, record) in brep.vertices.iter().enumerate() {
         let position = FinitePoint3::new(Point3::new(
             record.point[0],
@@ -326,7 +327,7 @@ pub(super) fn emit(
 
     let mut untyped_curves = 0_usize;
     let mut approximated = 0_usize;
-    let mut edge_carriers: Vec<Option<(usize, [f64; 2])>> = Vec::with_capacity(brep.edges.len());
+    let mut edge_carriers: Vec<Option<(usize, [f64; 2])>> = Vec::new();
     for (edge, record) in brep.edges.iter().enumerate() {
         let start = index(record.vertices[0], positions.len(), "vertex")?;
         let end = index(record.vertices[1], positions.len(), "vertex")?;
@@ -411,7 +412,7 @@ pub(super) fn emit(
         sink.annotations.exactness(&surface, Exactness::Derived);
         let face_id = ids.face(face);
         let reversed = !forward;
-        let mut loops = Vec::with_capacity(record.loops.len());
+        let mut loops = Vec::new();
         for (loop_index, native) in record.loops.iter().enumerate() {
             let loop_id = ids.loop_id(face, loop_index);
             let boundary = match native {
@@ -425,7 +426,7 @@ pub(super) fn emit(
                     } else {
                         (0..edges.len()).collect()
                     };
-                    let mut ring = Vec::with_capacity(edges.len());
+                    let mut ring = Vec::new();
                     for position in order {
                         let oriented = &edges[position];
                         let edge = index(oriented.edge, brep.edges.len(), "edge")?;

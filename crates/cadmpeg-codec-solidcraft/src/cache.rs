@@ -16,6 +16,8 @@
 //! with its triangles as a tessellation.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 mod brep;
 mod carrier;
@@ -233,7 +235,7 @@ pub(crate) fn decode<'a>(
 ) -> Result<Outcome<'a>, CodecError> {
     let mut looks = crate::look::Looks::new(object).with_migrated_looks(migrated_looks);
     let mut outcome = Outcome::default();
-    let (selected, total_states, steps) = match select(ctx, package, document) {
+    let (selected, total_states, steps) = match ctx.run_part(|| select(ctx, package, document))? {
         Ok(Selection::Bodies {
             bodies,
             states,
@@ -283,7 +285,7 @@ pub(crate) fn decode<'a>(
         let mut body_builder = AnnotationBuilder::new();
         let mut body_tally = emit::Tally::default();
         if body.slice.window().starts_with(mesh::SIGNATURE) {
-            match mesh_body(ctx, &body, &mut ir.model.tessellations) {
+            match ctx.run_part(|| mesh_body(ctx, &body, &mut ir.model.tessellations))? {
                 Ok(record) => {
                     if let Some(feature) = body.feature {
                         outcome
@@ -312,7 +314,6 @@ pub(crate) fn decode<'a>(
                         .checked_add(1)
                         .ok_or_else(|| malformed("body count overflow"))?;
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => undecoded.push(format!(
                     "{} ({error})",
                     body.name.as_deref().unwrap_or("unnamed")
@@ -320,19 +321,21 @@ pub(crate) fn decode<'a>(
             }
             continue;
         }
-        let emitted = body_record(body.slice).and_then(|saved| {
-            emit::emit(
-                ctx,
-                &saved.solid,
-                &body.key,
-                body.name.clone(),
-                &mut emit::Sink {
-                    geometry: &mut geometry,
-                    annotations: &mut body_builder,
-                    tally: &mut body_tally,
-                },
-            )
-        });
+        let emitted = ctx.run_part(|| {
+            body_record(body.slice).and_then(|saved| {
+                emit::emit(
+                    ctx,
+                    &saved.solid,
+                    &body.key,
+                    body.name.clone(),
+                    &mut emit::Sink {
+                        geometry: &mut geometry,
+                        annotations: &mut body_builder,
+                        tally: &mut body_tally,
+                    },
+                )
+            })
+        })?;
         match emitted {
             Ok(Some(id)) => {
                 if let Some(feature) = body.feature {
@@ -389,7 +392,6 @@ pub(crate) fn decode<'a>(
                 "{} (no shells)",
                 body.name.as_deref().unwrap_or("unnamed")
             )),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => undecoded.push(format!(
                 "{} ({error})",
                 body.name.as_deref().unwrap_or("unnamed")
@@ -397,8 +399,18 @@ pub(crate) fn decode<'a>(
         }
     }
     let mut look_annotations = AnnotationBuilder::new();
-    outcome.looks = Some(looks.finish(ctx, ir, &mut look_annotations)?);
-    annotations.append(look_annotations.build())?;
+    match ctx.run_part(|| looks.finish(ctx, ir, &mut look_annotations))? {
+        Ok(look_losses) => {
+            outcome.looks = Some(look_losses);
+            annotations.append(look_annotations.build())?;
+        }
+        Err(error) => {
+            outcome.unread.insert(ArenaClass::Model);
+            outcome.looks = Some(vec![SolidcraftLossCode::DocumentSectionUndecoded.note(
+                format!("appearances section did not decode ({error}); it stays retained"),
+            )]);
+        }
+    }
     if !mismatched_names.is_empty() {
         outcome.unread.insert(ArenaClass::Model);
         outcome
@@ -621,19 +633,21 @@ pub(crate) fn decode_evaluations(
             let mut geometry = Topology::default();
             let mut body_builder = AnnotationBuilder::new();
             let mut body_tally = emit::Tally::default();
-            let emitted = body_record(body.slice).and_then(|saved| {
-                emit::emit(
-                    ctx,
-                    &saved.solid,
-                    &body.key,
-                    body.name.clone(),
-                    &mut emit::Sink {
-                        geometry: &mut geometry,
-                        annotations: &mut body_builder,
-                        tally: &mut body_tally,
-                    },
-                )
-            });
+            let emitted = ctx.run_part(|| {
+                body_record(body.slice).and_then(|saved| {
+                    emit::emit(
+                        ctx,
+                        &saved.solid,
+                        &body.key,
+                        body.name.clone(),
+                        &mut emit::Sink {
+                            geometry: &mut geometry,
+                            annotations: &mut body_builder,
+                            tally: &mut body_tally,
+                        },
+                    )
+                })
+            })?;
             match emitted {
                 Ok(Some(emitted_id)) => {
                     if let Some(mismatch) = name_faces(&mut geometry, body) {
@@ -662,7 +676,6 @@ pub(crate) fn decode_evaluations(
                     step_failed = true;
                     break;
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
                     undecoded_bodies.push(format!(
                         "{} ({error})",
@@ -964,7 +977,9 @@ fn resolve_table_slice<'a>(
             return Err(malformed("body share matrix"));
         }
     }
-    resolved[table_index] = Some(slice);
+    if let Some(slot) = resolved.get_mut(table_index) {
+        *slot = Some(slice);
+    }
     Ok(slice)
 }
 
@@ -987,7 +1002,10 @@ fn state_bodies<'a>(
         let Some(last) = last else {
             return Err(malformed("a state body run ends past the model bodies"));
         };
-        for model_body in &model_bodies[first..last] {
+        let Some(slice_models) = model_bodies.get(first..last) else {
+            return Err(malformed("a state body run ends past the model bodies"));
+        };
+        for model_body in slice_models {
             let table_index = count(model_body.get("body"), "model body")?;
             let slice = resolve_table_slice(table, slices, shares, resolved, table_index)?;
             let key = model_body.get("key").and_then(Value::as_str).map_or_else(
@@ -1077,7 +1095,7 @@ fn select<'a>(
     let shares = match manifest.get("shares") {
         Some(value) => {
             let entries = value.as_array().ok_or_else(|| malformed("shares"))?;
-            let mut resolved = Vec::with_capacity(entries.len());
+            let mut resolved = Vec::new();
             for entry in entries {
                 let slice_index = count(Some(entry), "share slice")?;
                 if slice_index >= slices.len() {
@@ -1097,7 +1115,7 @@ fn select<'a>(
     let names = records
         .get("names")
         .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
+        .map_or(&[], Vec::as_slice);
     let Some(last) = features
         .iter()
         .rev()
