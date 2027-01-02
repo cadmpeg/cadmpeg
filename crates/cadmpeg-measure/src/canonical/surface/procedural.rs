@@ -52,7 +52,7 @@ impl ProceduralChart<'_> {
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         eval.charge(1)?;
         super::eval_placed_partials(eval, &self.placement, |admission| {
-            cadmpeg_ir::eval::model_surface_partials_by_id(
+            cadmpeg_ir::eval::model_surface_partials_by_id_plain(
                 admission,
                 eval.index,
                 self.surface,
