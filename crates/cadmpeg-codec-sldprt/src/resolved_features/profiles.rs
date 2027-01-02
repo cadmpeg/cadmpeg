@@ -1112,9 +1112,11 @@ impl ExactProfiles {
         owned.collect()
     }
 
-    /// Whether the walk of the lane read the dimension object that holds `offset`.
+    /// Whether a sketch of the lane, where the walk reached its end, has the dimension object that
+    /// holds `offset`.
     pub(crate) fn reads_dimension(&self, lane: &str, offset: u64) -> bool {
-        let sketches = self.slice(lane, |walk| &walk.sketches).iter();
+        let sketches = self.walked_sketches(lane).into_iter().flatten();
+        let sketches = sketches.filter(|sketch| !sketch.origin);
         let mut dimensions = sketches.flat_map(|sketch| &sketch.dimensions);
         dimensions.any(|dimension| {
             (u64_from_index(dimension.at)..u64_from_index(dimension.end)).contains(&offset)
