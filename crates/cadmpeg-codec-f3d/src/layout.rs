@@ -9015,26 +9015,16 @@ pub(crate) mod align_scope_prefix {
     pub(crate) const LEN: usize = 126;
     /// Offset of `first_marker` (`u8`). Spec §3.1.
     pub(crate) const FIRST_MARKER: usize = 21;
-    /// Stated value of `first_marker` (`u8`). Spec §3.1.
-    pub(crate) const FIRST_MARKER_VALUE: u8 = 1;
     /// Offset of `first_reference` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const FIRST_REFERENCE: usize = 22;
-    /// Offset of `first_padding` (`bytes[6]`). Spec §3.1.
-    pub(crate) const FIRST_PADDING: usize = 26;
-    /// Stated value of `first_padding` (`bytes[6]`). Spec §3.1.
-    pub(crate) const FIRST_PADDING_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `source_code` (`u32`, little-endian). Spec §3.1.
     pub(crate) const SOURCE_CODE: usize = 32;
     /// Offset of `second_marker` (`u8`). Spec §3.1.
     pub(crate) const SECOND_MARKER: usize = 36;
-    /// Stated value of `second_marker` (`u8`). Spec §3.1.
-    pub(crate) const SECOND_MARKER_VALUE: u8 = 1;
     /// Offset of `second_reference` (`u32`, little-endian). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const SECOND_REFERENCE: usize = 37;
-    /// Offset of `second_padding` (`bytes[6]`). Spec §3.1.
-    pub(crate) const SECOND_PADDING: usize = 41;
-    /// Stated value of `second_padding` (`bytes[6]`). Spec §3.1.
-    pub(crate) const SECOND_PADDING_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `identity_length` (`u32`, little-endian). Spec §3.1.
     pub(crate) const IDENTITY_LENGTH: usize = 47;
     /// Stated value of `identity_length` (`u32`). Spec §3.1.
@@ -9057,6 +9047,52 @@ pub(crate) mod align_scope_extended_prefix {
     /// Stated value of `extra_code` (`u32`). Spec §3.1.
     #[cfg(test)]
     pub(crate) const EXTRA_CODE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `first_marker` (`u8`). Spec §3.1.
+    pub(crate) const FIRST_MARKER: usize = 25;
+    /// Offset of `source_code` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SOURCE_CODE: usize = 36;
+    /// Offset of `second_marker` (`u8`). Spec §3.1.
+    pub(crate) const SECOND_MARKER: usize = 40;
+    /// Offset of `identity_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const IDENTITY_LENGTH: usize = 51;
+    /// Offset of `tail_zero` (`bytes[3]`). Spec §3.1.
+    pub(crate) const TAIL_ZERO: usize = 127;
+}
+
+/// Byte offsets for the `align_scope_typed_prefix` record.
+///
+/// Spec §3.1. Record length 206 B.
+pub(crate) mod align_scope_typed_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 206;
+    /// Offset of `first_reference` (`bytes[51]`). Spec §3.1.
+    pub(crate) const FIRST_REFERENCE: usize = 21;
+    /// Offset of `source_code` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SOURCE_CODE: usize = 72;
+    /// Offset of `second_reference` (`bytes[51]`). Spec §3.1.
+    pub(crate) const SECOND_REFERENCE: usize = 76;
+    /// Offset of `identity_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const IDENTITY_LENGTH: usize = 127;
+    /// Offset of `tail_zero` (`bytes[3]`). Spec §3.1.
+    pub(crate) const TAIL_ZERO: usize = 203;
+}
+
+/// Byte offsets for the `align_scope_typed_extended_prefix` record.
+///
+/// Spec §3.1. Record length 210 B.
+pub(crate) mod align_scope_typed_extended_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 210;
+    /// Offset of `first_reference` (`bytes[51]`). Spec §3.1.
+    pub(crate) const FIRST_REFERENCE: usize = 25;
+    /// Offset of `source_code` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SOURCE_CODE: usize = 76;
+    /// Offset of `second_reference` (`bytes[51]`). Spec §3.1.
+    pub(crate) const SECOND_REFERENCE: usize = 80;
+    /// Offset of `identity_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const IDENTITY_LENGTH: usize = 131;
+    /// Offset of `tail_zero` (`bytes[3]`). Spec §3.1.
+    pub(crate) const TAIL_ZERO: usize = 207;
 }
 
 /// Byte offsets for the `align_constructor` record.

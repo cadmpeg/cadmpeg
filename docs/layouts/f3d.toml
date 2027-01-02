@@ -39512,6 +39512,164 @@ anchor = "An `Align` prefix precedes its ordered reference table"
 value = [0, 0, 0]
 
 [[record]]
+name = "align_scope_typed_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "Typed references have the 51-byte inline-typed form"
+size = 206
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/align.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+
+[[record.field]]
+name = "header_zero"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "zero"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+value = 0
+
+[[record.field]]
+name = "first_reference"
+offset = 21
+type = "bytes[51]"
+source = "spec"
+anchor = "Typed references have the 51-byte inline-typed form"
+
+[[record.field]]
+name = "source_code"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+
+[[record.field]]
+name = "second_reference"
+offset = 76
+type = "bytes[51]"
+source = "spec"
+anchor = "Typed references have the 51-byte inline-typed form"
+
+[[record.field]]
+name = "identity_length"
+offset = 127
+type = "u32"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+value = 36
+
+[[record.field]]
+name = "identity"
+offset = 131
+type = "bytes[72]"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+
+[[record.field]]
+name = "tail_zero"
+offset = 203
+type = "bytes[3]"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+value = [0, 0, 0]
+
+[[record]]
+name = "align_scope_typed_extended_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "Typed references have the 51-byte inline-typed form"
+size = 210
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/align.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+
+[[record.field]]
+name = "header_zero"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "extra_code"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+value = 1
+
+[[record.field]]
+name = "zero"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+value = 0
+
+[[record.field]]
+name = "first_reference"
+offset = 25
+type = "bytes[51]"
+source = "spec"
+anchor = "Typed references have the 51-byte inline-typed form"
+
+[[record.field]]
+name = "source_code"
+offset = 76
+type = "u32"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+
+[[record.field]]
+name = "second_reference"
+offset = 80
+type = "bytes[51]"
+source = "spec"
+anchor = "Typed references have the 51-byte inline-typed form"
+
+[[record.field]]
+name = "identity_length"
+offset = 131
+type = "u32"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+value = 36
+
+[[record.field]]
+name = "identity"
+offset = 135
+type = "bytes[72]"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+
+[[record.field]]
+name = "tail_zero"
+offset = 207
+type = "bytes[3]"
+source = "spec"
+anchor = "An `Align` prefix precedes its ordered reference table"
+value = [0, 0, 0]
+
+[[record]]
 name = "align_constructor"
 kind = "byte"
 section = "3.1"
