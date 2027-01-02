@@ -127,6 +127,12 @@ impl Caveat {
     pub fn entity(&self) -> Option<&str> {
         self.entity.as_deref()
     }
+
+    /// What the caveat says of this result.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
 }
 
 /// The class of a composed placement.
@@ -304,6 +310,10 @@ pub enum RowPlacement {
         /// owner, which the document does not state.
         #[serde(skip_serializing_if = "Option::is_none")]
         unstated_placement: Option<String>,
+        /// The record that leaves the values of the instance open. The row
+        /// then measures what the records hold.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unsettled_by: Option<String>,
     },
     /// The surface as stored: no face uses it, so no body places it.
     Stored {},

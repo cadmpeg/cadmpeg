@@ -29,6 +29,7 @@ use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::feature::coil::DesignCoilSelection;
 use cadmpeg_f3d_native::records::feature::mirror::{DesignMirrorPlaneFrame, PLANE_FRAME_TYPE};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignWorkPlaneInputSelection,
@@ -319,11 +320,11 @@ pub(in crate::design::decode) fn selection_plane_frame(
     let mut cursor = count_at.checked_add(4)?;
     let (target, _) =
         cadmpeg_f3d_native::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
-    if stream_types.get(target) != Some(PLANE_FRAME_TYPE) {
+    if stream_types.version_of(target, PLANE_FRAME_TYPE.0) != Some(PLANE_FRAME_TYPE.1) {
         return None;
     }
     let record_index = u32::try_from(target).ok()?;
-    let frame_at = *records.offsets(record_index).first()?;
+    let frame_at = records.sole_start(bytes, record_index)?;
     let frame = bytes.get(frame_at..frame_at.checked_add(plane_frame::LEN)?)?;
     if frame.get(plane_frame::ZERO_RUN..plane_frame::ORIGIN)? != [0; 11]
         || frame.get(plane_frame::MARKER) != Some(&1)
@@ -533,6 +534,25 @@ pub(super) fn parse_work_point_sketch_point_frame(
         next_record_index,
         next_byte_offset: u64::try_from(next_at).ok()?,
     })
+}
+
+impl EntitySelectionFrame {
+    /// The frame as the persistent selection of a Coil.
+    pub(in crate::design::decode) fn coil_selection(self) -> Option<DesignCoilSelection> {
+        Some(DesignCoilSelection::Persistent {
+            asset_id: self.asset_id.try_into().ok()?,
+            context_id: self.context_id.try_into().ok()?,
+            serialization_form: self.serialization_form,
+            identity_record_index: self.identity_record_index,
+            primary_identity: self.primary_identity,
+            secondary: self.secondary.map(|identity| {
+                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
+                    identity: identity.identity.value,
+                    curve_identity: identity.curve_identity.map(|value| value.value),
+                }
+            }),
+        })
+    }
 }
 
 pub(in crate::design::decode) fn parse_entity_selection_frame(

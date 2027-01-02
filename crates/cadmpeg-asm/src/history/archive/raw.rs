@@ -12,7 +12,14 @@
 //! checkpoint, so the caller's context is never charged; the recorded
 //! [`DecodeTrace`] replays the framing admission where the caller accepts it.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -530,7 +537,9 @@ impl RawSabArchive {
         Ok(Some(
             chunks
                 .binary_search_by_key(&index, |chunk| chunk.chunk_index)
-                .map_or(ChunkSummary::Other, |pos| chunks[pos].value),
+                .ok()
+                .and_then(|pos| chunks.get(pos))
+                .map_or(ChunkSummary::Other, |chunk| chunk.value),
         ))
     }
 
@@ -777,11 +786,12 @@ impl Tables {
     }
 
     fn rollback(&mut self, mark: [usize; 5]) {
-        self.chunks.truncate(mark[0]);
-        self.refs.truncate(mark[1]);
-        self.geometry.truncate(mark[2]);
-        self.binder_defs.truncate(mark[3]);
-        self.binder_refs.truncate(mark[4]);
+        let [chunks, refs, geometry, binder_defs, binder_refs] = mark;
+        self.chunks.truncate(chunks);
+        self.refs.truncate(refs);
+        self.geometry.truncate(geometry);
+        self.binder_defs.truncate(binder_defs);
+        self.binder_refs.truncate(binder_refs);
     }
 
     fn clear_entries(&mut self) {
@@ -947,8 +957,9 @@ impl<'t, 'g, G: FrameGate<Refusal = StreamFailure>> RecordIndexer<'t, 'g, G> {
         }
         let oversized = byte_len > MAX_RECORD_DESCRIPTOR_BYTES;
         let summarized = (self.state_bits & IDX_COLLECT_CHUNKS != 0) && !oversized;
+        let [s_chunks, s_refs, s_geom, s_bdefs, s_brefs] = self.starts;
         if !summarized {
-            tables.chunks.truncate(self.starts[0]);
+            tables.chunks.truncate(s_chunks);
         }
         if oversized {
             flags |= RevisionMeta::OVERSIZED_STREAMING;
@@ -957,7 +968,7 @@ impl<'t, 'g, G: FrameGate<Refusal = StreamFailure>> RecordIndexer<'t, 'g, G> {
         }
         let stored = |chunk| {
             let slot = TOLERANCE_CHUNKS.iter().position(|&at| at == chunk)?;
-            self.tol_doubles[slot]
+            self.tol_doubles.get(slot).copied().flatten()
         };
         if head == "tvertex" {
             let long_fifth = self.state_bits & IDX_CHUNK4_LONG != 0;
@@ -984,7 +995,8 @@ impl<'t, 'g, G: FrameGate<Refusal = StreamFailure>> RecordIndexer<'t, 'g, G> {
         let attr_owner = layout
             .and_then(AttributeBase::owner_chunk)
             .and_then(raw_ref);
-        let chunk0 = self.head_refs[0].map(|value| match SlotId::new(value) {
+        let [head_ref0, ..] = self.head_refs;
+        let chunk0 = head_ref0.map(|value| match SlotId::new(value) {
             Some(raw) => ChunkRef::Resolved(raw),
             None => ChunkRef::Negative(value),
         });
@@ -1006,11 +1018,11 @@ impl<'t, 'g, G: FrameGate<Refusal = StreamFailure>> RecordIndexer<'t, 'g, G> {
             attr_next,
             attr_owner,
             chunk0,
-            chunks: Span::between(self.starts[0], tables.chunks.len())?,
-            refs: Span::between(self.starts[1], tables.refs.len())?,
-            geometry: Span::between(self.starts[2], tables.geometry.len())?,
-            binder_defs: Span::between(self.starts[3], tables.binder_defs.len())?,
-            binder_refs: Span::between(self.starts[4], tables.binder_refs.len())?,
+            chunks: Span::between(s_chunks, tables.chunks.len())?,
+            refs: Span::between(s_refs, tables.refs.len())?,
+            geometry: Span::between(s_geom, tables.geometry.len())?,
+            binder_defs: Span::between(s_bdefs, tables.binder_defs.len())?,
+            binder_refs: Span::between(s_brefs, tables.binder_refs.len())?,
         })
     }
 }
@@ -1087,9 +1099,13 @@ impl<'b, G: FrameGate<Refusal = StreamFailure>> RecordSink<'b> for RecordIndexer
                 None => self.state_bits |= IDX_OVERFLOW,
             }
             if let Some(slot) = usize::try_from(index).ok().filter(|&slot| slot < 5) {
-                self.head[slot] = value.map_or(ChunkClass::Other, ChunkClass::of);
+                if let Some(cell) = self.head.get_mut(slot) {
+                    *cell = value.map_or(ChunkClass::Other, ChunkClass::of);
+                }
                 if let Some(Token::Ref(reference)) = value {
-                    self.head_refs[slot] = Some(*reference);
+                    if let Some(cell) = self.head_refs.get_mut(slot) {
+                        *cell = Some(*reference);
+                    }
                 }
             }
             if index == 1 && matches!(value, Some(Token::Long(key)) if *key >= 0) {
@@ -1103,7 +1119,9 @@ impl<'b, G: FrameGate<Refusal = StreamFailure>> RecordSink<'b> for RecordIndexer
                     .iter()
                     .position(|&at| u64_from_index(at) == index)
                 {
-                    self.tol_doubles[slot] = Some(*tol);
+                    if let Some(cell) = self.tol_doubles.get_mut(slot) {
+                        *cell = Some(*tol);
+                    }
                 }
             }
             if let Some(tables) = self.tables.as_deref_mut() {
@@ -1265,7 +1283,10 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
     ) -> Result<Option<DeltaStateParts>, StreamFailure> {
         let bytes = self.bytes;
         let width = self.width;
-        let mut states = Vec::with_capacity(offsets.len());
+        let mut states = Vec::new();
+        if states.try_reserve_exact(offsets.len()).is_err() {
+            return Ok(None);
+        }
         let mut changes = Vec::new();
         let mut rows: Vec<Row> = Vec::new();
         let mut snapshots: Vec<(Option<RevisionMeta>, bool)> = Vec::new();
@@ -1371,9 +1392,12 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let remaining = std::sync::atomic::AtomicUsize::new(entity_cap);
         let chunks: Vec<Option<DeltaStateChunk>> =
             cadmpeg_core::parallelism::Schedule::at_once(workers).map(ranges.len(), |idx| {
-                let range = &ranges[idx];
+                let range = ranges.get(idx)?;
                 let mut tables = Tables::default();
-                let mut states = Vec::with_capacity(range.len());
+                let mut states = Vec::new();
+                if states.try_reserve_exact(range.len()).is_err() {
+                    return None;
+                }
                 let mut changes = Vec::new();
                 let mut rows: Vec<Row> = Vec::new();
                 let mut snapshots: Vec<(Option<RevisionMeta>, bool)> = Vec::new();
@@ -1383,7 +1407,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 let mut quota = 0_usize;
                 let result = (|| {
                     for ordinal in range.clone() {
-                        let offset = offsets[ordinal];
+                        let offset = *offsets.get(ordinal)?;
                         let first_change = changes.len();
                         let read = read_delta_state(bytes, offset, width, |item| {
                             if let BulletinBoardItem::Change { kind, .. } = item {
@@ -1502,10 +1526,13 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let mut total_snapshots = 0_usize;
         let mut total_admitted = 0_usize;
         let mut max_depth = 0_usize;
-        let mut ready = Vec::with_capacity(chunks.len());
+        let mut ready = Vec::new();
+        if ready.try_reserve_exact(chunks.len()).is_err() {
+            return None;
+        }
         for chunk_opt in chunks {
             let chunk = chunk_opt?;
-            let table_offsets = [
+            let [tc_off, tr_off, tg_off, tbd_off, tbr_off] = [
                 u32::try_from(total_chunks).ok()?,
                 u32::try_from(total_refs).ok()?,
                 u32::try_from(total_geom).ok()?,
@@ -1532,11 +1559,11 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                     if kind_idx >= chunk.tables.kind_names.len() {
                         return None;
                     }
-                    if meta.chunks.shift(table_offsets[0]).is_none()
-                        || meta.refs.shift(table_offsets[1]).is_none()
-                        || meta.geometry.shift(table_offsets[2]).is_none()
-                        || meta.binder_defs.shift(table_offsets[3]).is_none()
-                        || meta.binder_refs.shift(table_offsets[4]).is_none()
+                    if meta.chunks.shift(tc_off).is_none()
+                        || meta.refs.shift(tr_off).is_none()
+                        || meta.geometry.shift(tg_off).is_none()
+                        || meta.binder_defs.shift(tbd_off).is_none()
+                        || meta.binder_refs.shift(tbr_off).is_none()
                     {
                         return None;
                     }
@@ -1588,13 +1615,20 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             return None;
         }
 
-        let mut states = Vec::with_capacity(total_states);
-        let mut changes = Vec::with_capacity(total_changes);
-        let mut rows = Vec::with_capacity(total_rows);
-        let mut snapshots = Vec::with_capacity(total_snapshots);
+        let mut states = Vec::new();
+        let mut changes = Vec::new();
+        let mut rows = Vec::new();
+        let mut snapshots = Vec::new();
+        if states.try_reserve_exact(total_states).is_err()
+            || changes.try_reserve_exact(total_changes).is_err()
+            || rows.try_reserve_exact(total_rows).is_err()
+            || snapshots.try_reserve_exact(total_snapshots).is_err()
+        {
+            return None;
+        }
         let mut census = SnapshotCensus::default();
         for chunk in ready {
-            let table_offsets = [
+            let [tc_off, tr_off, tg_off, tbd_off, tbr_off] = [
                 u32::try_from(self.tables.chunks.len()).ok()?,
                 u32::try_from(self.tables.refs.len()).ok()?,
                 u32::try_from(self.tables.geometry.len()).ok()?,
@@ -1604,7 +1638,13 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             let change_offset = u32::try_from(changes.len()).ok()?;
             let row_offset = u32::try_from(rows.len()).ok()?;
             let snapshot_offset = snapshots.len();
-            let mut kind_remap = Vec::with_capacity(chunk.tables.kind_names.len());
+            let mut kind_remap = Vec::new();
+            if kind_remap
+                .try_reserve_exact(chunk.tables.kind_names.len())
+                .is_err()
+            {
+                return None;
+            }
             for name in chunk.tables.kind_names {
                 kind_remap.push(self.tables.intern(&name)?);
             }
@@ -1640,11 +1680,11 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                     Some(mut meta) => {
                         let kind_idx = usize::try_from(meta.kind.0).ok()?;
                         meta.kind = *kind_remap.get(kind_idx)?;
-                        meta.chunks = meta.chunks.shift(table_offsets[0])?;
-                        meta.refs = meta.refs.shift(table_offsets[1])?;
-                        meta.geometry = meta.geometry.shift(table_offsets[2])?;
-                        meta.binder_defs = meta.binder_defs.shift(table_offsets[3])?;
-                        meta.binder_refs = meta.binder_refs.shift(table_offsets[4])?;
+                        meta.chunks = meta.chunks.shift(tc_off)?;
+                        meta.refs = meta.refs.shift(tr_off)?;
+                        meta.geometry = meta.geometry.shift(tg_off)?;
+                        meta.binder_defs = meta.binder_defs.shift(tbd_off)?;
+                        meta.binder_refs = meta.binder_refs.shift(tbr_off)?;
                         Some(meta)
                     }
                     None => None,
@@ -1670,11 +1710,12 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             .history_boundary
             .checked_sub(1)
             .map_or(0, |boundary| boundary.min(bytes.len()));
-        let Some(offsets): Option<Vec<usize>> = delta_state_offsets(&bytes[scan_start..], width)
-            .into_iter()
-            .map(|offset| scan_start.checked_add(offset))
-            .collect()
-        else {
+        let Some(offsets): Option<Vec<usize>> = bytes.get(scan_start..).and_then(|tail| {
+            delta_state_offsets(tail, width)
+                .into_iter()
+                .map(|offset| scan_start.checked_add(offset))
+                .collect()
+        }) else {
             return Ok(None);
         };
         let avail = cadmpeg_core::parallelism::available_helpers();
@@ -1848,7 +1889,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let remaining = std::sync::atomic::AtomicUsize::new(entity_cap);
         let chunks: Vec<Option<PrefixChunk>> =
             cadmpeg_core::parallelism::Schedule::at_once(k).map(starts.len(), |idx| {
-                let start = starts[idx];
+                let start = *starts.get(idx)?;
                 let end = idx
                     .checked_add(1)
                     .and_then(|next| starts.get(next))
@@ -1861,10 +1902,10 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let mut chunk_iter = starts.into_iter().zip(chunks).peekable();
         let (_, first_opt) = chunk_iter.next()?;
         let first = first_opt?;
+        let mut cur_pos = first.end_pos;
+        let mut total_count = first.metas.len();
+        let mut max_depth = first.max_depth;
         let mut stitched = vec![first];
-        let mut cur_pos = stitched[0].end_pos;
-        let mut total_count = stitched[0].metas.len();
-        let mut max_depth = stitched[0].max_depth;
 
         while cur_pos < limit {
             while chunk_iter.next_if(|(start, _)| *start < cur_pos).is_some() {}
@@ -1910,7 +1951,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let mut total_brefs = self.tables.binder_refs.len();
         let mut total_kinds = self.tables.kind_names.len();
         for chunk in &stitched {
-            let chunk_offsets = [
+            let [tc_off, tr_off, tg_off, tbd_off, tbr_off] = [
                 u32::try_from(total_chunks).ok()?,
                 u32::try_from(total_refs).ok()?,
                 u32::try_from(total_geom).ok()?,
@@ -1928,11 +1969,11 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 if kind_idx >= chunk.tables.kind_names.len() {
                     return None;
                 }
-                if meta.chunks.shift(chunk_offsets[0]).is_none()
-                    || meta.refs.shift(chunk_offsets[1]).is_none()
-                    || meta.geometry.shift(chunk_offsets[2]).is_none()
-                    || meta.binder_defs.shift(chunk_offsets[3]).is_none()
-                    || meta.binder_refs.shift(chunk_offsets[4]).is_none()
+                if meta.chunks.shift(tc_off).is_none()
+                    || meta.refs.shift(tr_off).is_none()
+                    || meta.geometry.shift(tg_off).is_none()
+                    || meta.binder_defs.shift(tbd_off).is_none()
+                    || meta.binder_refs.shift(tbr_off).is_none()
                 {
                     return None;
                 }
@@ -1963,16 +2004,25 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             return None;
         }
 
-        let mut metas = Vec::with_capacity(active);
+        let mut metas = Vec::new();
+        if metas.try_reserve_exact(active).is_err() {
+            return None;
+        }
         for chunk in stitched {
-            let offsets = [
+            let [tc_off, tr_off, tg_off, tbd_off, tbr_off] = [
                 u32::try_from(self.tables.chunks.len()).ok()?,
                 u32::try_from(self.tables.refs.len()).ok()?,
                 u32::try_from(self.tables.geometry.len()).ok()?,
                 u32::try_from(self.tables.binder_defs.len()).ok()?,
                 u32::try_from(self.tables.binder_refs.len()).ok()?,
             ];
-            let mut kind_remap = Vec::with_capacity(chunk.tables.kind_names.len());
+            let mut kind_remap = Vec::new();
+            if kind_remap
+                .try_reserve_exact(chunk.tables.kind_names.len())
+                .is_err()
+            {
+                return None;
+            }
             for name in chunk.tables.kind_names {
                 kind_remap.push(self.tables.intern(&name)?);
             }
@@ -1984,11 +2034,11 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             for mut meta in chunk.metas {
                 let kind_idx = usize::try_from(meta.kind.0).ok()?;
                 meta.kind = *kind_remap.get(kind_idx)?;
-                meta.chunks = meta.chunks.shift(offsets[0])?;
-                meta.refs = meta.refs.shift(offsets[1])?;
-                meta.geometry = meta.geometry.shift(offsets[2])?;
-                meta.binder_defs = meta.binder_defs.shift(offsets[3])?;
-                meta.binder_refs = meta.binder_refs.shift(offsets[4])?;
+                meta.chunks = meta.chunks.shift(tc_off)?;
+                meta.refs = meta.refs.shift(tr_off)?;
+                meta.geometry = meta.geometry.shift(tg_off)?;
+                meta.binder_defs = meta.binder_defs.shift(tbd_off)?;
+                meta.binder_refs = meta.binder_refs.shift(tbr_off)?;
                 metas.push(meta);
             }
         }
@@ -2038,7 +2088,10 @@ fn partition_delta_offsets(
     let Some(total_bytes) = bytes_len.checked_sub(scan_start) else {
         return Vec::new();
     };
-    let mut ranges = Vec::with_capacity(chunk_count);
+    let mut ranges = Vec::new();
+    if ranges.try_reserve(chunk_count).is_err() {
+        return Vec::new();
+    }
     let mut start = 0_usize;
     for idx in 1..chunk_count {
         if start >= offsets.len() {
@@ -2050,7 +2103,7 @@ fn partition_delta_offsets(
             .and_then(|delta| scan_start.checked_add(delta))
             .unwrap_or(bytes_len);
         let mut end = start;
-        while end < offsets.len() && offsets[end] < target {
+        while offsets.get(end).is_some_and(|&offset| offset < target) {
             let Some(next) = end.checked_add(1) else {
                 break;
             };
@@ -2169,14 +2222,15 @@ fn find_candidate_prefix_start(
             break;
         }
         if let Some(prev) = pos.checked_sub(1) {
-            if bytes[prev] == 0x11 && matches!(bytes[pos], 0x0d | 0x0e) {
-                let len = usize::from(bytes[pos.checked_add(1)?]);
+            if bytes.get(prev) == Some(&0x11) && matches!(bytes.get(pos), Some(0x0d | 0x0e)) {
+                let len = usize::from(*bytes.get(pos.checked_add(1)?)?);
                 if (1..=64).contains(&len) {
                     if let Some(word_end) = probe_end.checked_add(len) {
                         if word_end <= limit
-                            && bytes[probe_end..word_end]
-                                .iter()
-                                .all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                            && bytes.get(probe_end..word_end).is_some_and(|word| {
+                                word.iter()
+                                    .all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                            })
                             && probe_prefix_records(bytes, pos, limit, width)
                         {
                             return Some(pos);
@@ -2343,8 +2397,9 @@ impl<'t, 'g, 'q> ChunkIndexer<'t, 'g, 'q> {
         }
         let oversized = byte_len > MAX_RECORD_DESCRIPTOR_BYTES;
         let summarized = (self.state_bits & IDX_COLLECT_CHUNKS != 0) && !oversized;
+        let [s_chunks, s_refs, s_geom, s_bdefs, s_brefs] = self.starts;
         if !summarized {
-            self.tables.chunks.truncate(self.starts[0]);
+            self.tables.chunks.truncate(s_chunks);
         }
         if oversized {
             flags |= RevisionMeta::OVERSIZED_STREAMING;
@@ -2353,7 +2408,7 @@ impl<'t, 'g, 'q> ChunkIndexer<'t, 'g, 'q> {
         }
         let stored = |chunk| {
             let slot = TOLERANCE_CHUNKS.iter().position(|&at| at == chunk)?;
-            self.tol_doubles[slot]
+            self.tol_doubles.get(slot).copied().flatten()
         };
         if head == "tvertex" {
             let long_fifth = self.state_bits & IDX_CHUNK4_LONG != 0;
@@ -2380,7 +2435,8 @@ impl<'t, 'g, 'q> ChunkIndexer<'t, 'g, 'q> {
         let attr_owner = layout
             .and_then(AttributeBase::owner_chunk)
             .and_then(raw_ref);
-        let chunk0 = self.head_refs[0].map(|value| match SlotId::new(value) {
+        let [head_ref0, ..] = self.head_refs;
+        let chunk0 = head_ref0.map(|value| match SlotId::new(value) {
             Some(raw) => ChunkRef::Resolved(raw),
             None => ChunkRef::Negative(value),
         });
@@ -2402,11 +2458,11 @@ impl<'t, 'g, 'q> ChunkIndexer<'t, 'g, 'q> {
             attr_next,
             attr_owner,
             chunk0,
-            chunks: Span::between(self.starts[0], self.tables.chunks.len())?,
-            refs: Span::between(self.starts[1], self.tables.refs.len())?,
-            geometry: Span::between(self.starts[2], self.tables.geometry.len())?,
-            binder_defs: Span::between(self.starts[3], self.tables.binder_defs.len())?,
-            binder_refs: Span::between(self.starts[4], self.tables.binder_refs.len())?,
+            chunks: Span::between(s_chunks, self.tables.chunks.len())?,
+            refs: Span::between(s_refs, self.tables.refs.len())?,
+            geometry: Span::between(s_geom, self.tables.geometry.len())?,
+            binder_defs: Span::between(s_bdefs, self.tables.binder_defs.len())?,
+            binder_refs: Span::between(s_brefs, self.tables.binder_refs.len())?,
         })
     }
 }
@@ -2477,9 +2533,13 @@ impl<'b> RecordSink<'b> for ChunkIndexer<'_, '_, '_> {
                 None => self.state_bits |= IDX_OVERFLOW,
             }
             if let Some(slot) = usize::try_from(index).ok().filter(|&slot| slot < 5) {
-                self.head[slot] = value.map_or(ChunkClass::Other, ChunkClass::of);
+                if let Some(cell) = self.head.get_mut(slot) {
+                    *cell = value.map_or(ChunkClass::Other, ChunkClass::of);
+                }
                 if let Some(Token::Ref(reference)) = value {
-                    self.head_refs[slot] = Some(*reference);
+                    if let Some(cell) = self.head_refs.get_mut(slot) {
+                        *cell = Some(*reference);
+                    }
                 }
             }
             if index == 1 && matches!(value, Some(Token::Long(key)) if *key >= 0) {
@@ -2493,7 +2553,9 @@ impl<'b> RecordSink<'b> for ChunkIndexer<'_, '_, '_> {
                     .iter()
                     .position(|&at| u64_from_index(at) == index)
                 {
-                    self.tol_doubles[slot] = Some(*tol);
+                    if let Some(cell) = self.tol_doubles.get_mut(slot) {
+                        *cell = Some(*tol);
+                    }
                 }
             }
             if let Some(Token::Ref(reference)) = value {

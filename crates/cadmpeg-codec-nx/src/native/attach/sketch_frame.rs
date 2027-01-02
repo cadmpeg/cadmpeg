@@ -5,7 +5,7 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::native::operation::{DatumKind, Definition, Operation};
+use crate::native::operation::{DatumKind, Operation};
 
 /// `datum`, where it is a coordinate system earlier in the history and `plane`
 /// is its frame.
@@ -17,7 +17,7 @@ pub(super) fn placing_frame(
 ) -> Option<FeatureId> {
     let (datum, plane) = (datum?, plane?);
     let operation = earlier.iter().find(|operation| operation.id == *datum)?;
-    let Definition::Datum(DatumKind::CoordinateSystem(Some(frame))) = &operation.definition else {
+    let Some(DatumKind::CoordinateSystem(Some(frame))) = operation.definition.datum() else {
         return None;
     };
     let same = [

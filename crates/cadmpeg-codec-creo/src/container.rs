@@ -302,6 +302,65 @@ pub(crate) struct ModelName {
     pub(crate) offset: usize,
 }
 
+pub(crate) struct SectionPartFailure {
+    pub(crate) kind: &'static str,
+    pub(crate) section_offset: usize,
+    pub(crate) section_end: usize,
+    pub(crate) cause: cadmpeg_ir::unknown::part::Cause,
+    pub(crate) message: String,
+}
+
+fn first_section_span(
+    sections: &[ScannedSection<'_>],
+    names: &[&str],
+    data_len: usize,
+) -> (String, usize, usize) {
+    sections
+        .iter()
+        .find(|section| names.contains(&section.section.name()))
+        .map_or_else(
+            || ("container".to_owned(), 0, data_len),
+            |section| {
+                (
+                    section.section.name().to_owned(),
+                    section.section.offset(),
+                    section.section.end(),
+                )
+            },
+        )
+}
+
+fn run_section_part<T>(
+    ctx: &DecodeContext<'_>,
+    kind: &'static str,
+    (section_name, section_offset, section_end): (&str, usize, usize),
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    failures: &mut Vec<SectionPartFailure>,
+    decode: impl FnOnce() -> Result<T, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    match ctx.run_part(decode)? {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => {
+            let cause = match error {
+                CodecError::ResourceLimit(_) => cadmpeg_ir::unknown::part::Cause::Undecoded,
+                _ => cadmpeg_ir::unknown::part::Cause::Unreadable,
+            };
+            let message = format!(
+                "section `{section_name}` at offset {section_offset} ({kind}): {error}; skipped"
+            );
+            losses.push(crate::loss::CreoLossCode::ContainerCensus.note(message.clone()));
+            failures.push(SectionPartFailure {
+                kind,
+                section_offset,
+                section_end,
+                cause,
+                message,
+            });
+            Ok(None)
+        }
+    }
+}
+
 pub(crate) struct FramingScan<'a> {
     pub(crate) data: Cow<'a, [u8]>,
     /// The magic/version header line, ASCII, trimmed.
@@ -311,6 +370,7 @@ pub(crate) struct FramingScan<'a> {
     pub(crate) sections: Vec<Section>,
     pub(crate) expanded_sections: Vec<ExpandedSection>,
     pub(crate) expansion_losses: Vec<SectionExpansionLoss>,
+    pub(crate) part_failures: Vec<SectionPartFailure>,
     pub(crate) local_work_cap_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) unowned_physical_geometry: BTreeSet<usize>,
     pub(crate) layout: Layout,
@@ -620,7 +680,12 @@ fn classify(name: &str) -> SectionRole {
 /// Enumerate binary sections from `body_start` to EOF by the `\n#<name>\n`
 /// header rule ([spec §2.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). A candidate header is accepted only when its name is
 /// a printable run and is not one of the header/TOC framing markers.
-fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_>>, CodecError> {
+struct SectionPartLog<'a> {
+    losses: &'a mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    failures: &'a mut Vec<SectionPartFailure>,
+}
+
+fn scan_sections(data: &[u8], body_start: usize) -> Vec<ScannedSection<'_>> {
     let mut hits: Vec<(usize, String)> = Vec::new();
     let mut directory_names: Option<(usize, BTreeSet<&[u8]>)> = None;
     let mut i = body_start;
@@ -645,19 +710,16 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
         if !is_section_name(name_bytes) {
             continue;
         }
-        let name = std::str::from_utf8(name_bytes)
-            .map_err(|_| CodecError::malformed("non-ASCII Creo section name"))?;
+        let Ok(name) = std::str::from_utf8(name_bytes) else {
+            continue;
+        };
         if FRAMING_NAMES.contains(&name) {
             continue;
         }
         if toc_delimited {
             let directory_end = hits.first().map_or(body_start, |(offset, _)| *offset);
             let Some(directory) = data.get(..directory_end) else {
-                return Err(CodecError::malformed(format!(
-                    "creo section `{name}` is TOC-delimited and its directory window ends at \
-                 {directory_end}, past the file length {}",
-                    data.len(),
-                )));
+                continue;
             };
             if directory_names
                 .as_ref()
@@ -685,7 +747,7 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
         let name = raw.to_owned();
         sections.extend(Section::scan(name, *hdr_off, end, None, data));
     }
-    Ok(sections)
+    sections
 }
 
 fn toc_sections<'a>(
@@ -1106,71 +1168,57 @@ pub(crate) fn banner_release_major(data: &[u8]) -> Option<u32> {
     std::str::from_utf8(major).ok()?.parse().ok()
 }
 
-fn legacy_product_release(banner: &[u8]) -> Result<Option<String>, CodecError> {
+fn legacy_product_release(banner: &[u8]) -> Option<String> {
     let mut words = banner
         .split(u8::is_ascii_whitespace)
         .filter(|word| !word.is_empty());
     while let Some(word) = words.next() {
         if word == b"Version" || word == b"Release" {
-            let Some(release) = words.next() else {
-                return Ok(None);
-            };
+            let release = words.next()?;
             if release.iter().all(u8::is_ascii_graphic) {
-                let release = std::str::from_utf8(release)
-                    .map_err(|_| CodecError::malformed("non-ASCII Creo release"))?;
-                return Ok(Some(release.to_owned()));
+                let release = std::str::from_utf8(release).ok()?;
+                return Some(release.to_owned());
             }
-            return Ok(None);
+            return None;
         }
         if let Some(release) = word.strip_prefix(b"Release") {
             if !release.is_empty() && release.iter().all(u8::is_ascii_graphic) {
-                let release = std::str::from_utf8(release)
-                    .map_err(|_| CodecError::malformed("non-ASCII Creo release"))?;
-                return Ok(Some(release.to_owned()));
+                if let Ok(release) = std::str::from_utf8(release) {
+                    return Some(release.to_owned());
+                }
             }
         }
     }
-    Ok(None)
+    None
 }
 
-fn legacy_ascii_framing(data: &[u8]) -> Result<Option<LegacyAsciiFraming>, CodecError> {
+fn legacy_ascii_framing(data: &[u8]) -> Option<LegacyAsciiFraming> {
     let object_offset = if data.starts_with(LEGACY_MAGIC) {
-        let Some((_, after_header)) = legacy::line(data, 0) else {
-            return Ok(None);
-        };
+        let (_, after_header) = legacy::line(data, 0)?;
         let Some((b"NULL", after_null)) = legacy::line(data, after_header) else {
-            return Ok(None);
+            return None;
         };
         after_null
     } else {
-        let Some(offset) = find(data, UGC_HEADER_END, 0)
+        find(data, UGC_HEADER_END, 0)
             .and_then(|offset| offset.checked_add(UGC_HEADER_END.len()))
             .and_then(|offset| offset.checked_add(1))
-            .filter(|offset| offset.checked_sub(1).and_then(|prev| data.get(prev)) == Some(&b'\n'))
-        else {
-            return Ok(None);
-        };
-        offset
+            .filter(|offset| {
+                offset.checked_sub(1).and_then(|prev| data.get(prev)) == Some(&b'\n')
+            })?
     };
-    let Some(body) = data.get(object_offset..) else {
-        return Ok(None);
-    };
+    let body = data.get(object_offset..)?;
     if !body.starts_with(LEGACY_OBJECT_START) {
-        return Ok(None);
+        return None;
     }
-    let Some(object_header_end) = find(body, b"\n", LEGACY_OBJECT_START.len()) else {
-        return Ok(None);
-    };
+    let object_header_end = find(body, b"\n", LEGACY_OBJECT_START.len())?;
     let schema = &body[LEGACY_OBJECT_START.len()..object_header_end];
     if schema.is_empty() || !schema.iter().all(u8::is_ascii_digit) {
-        return Ok(None);
+        return None;
     }
-    let schema =
-        std::str::from_utf8(schema).map_err(|_| CodecError::malformed("non-ASCII Creo schema"))?;
+    let schema = std::str::from_utf8(schema).ok()?;
     let schema = schema.to_owned();
-    let Some(mut from) = object_header_end.checked_add(1) else {
-        return Ok(None);
-    };
+    let mut from = object_header_end.checked_add(1)?;
     while let Some(object_end) = find(body, LEGACY_OBJECT_END, from) {
         if let Some(banner) = object_end
             .checked_add(LEGACY_OBJECT_END.len())
@@ -1179,23 +1227,21 @@ fn legacy_ascii_framing(data: &[u8]) -> Result<Option<LegacyAsciiFraming>, Codec
             .filter(|tail| tail.starts_with(LEGACY_BANNER_START))
         {
             let banner_end = find(banner, b"\n", 0).unwrap_or(banner.len());
-            let Some(banner_offset) = data.len().checked_sub(banner.len()) else {
-                return Ok(None);
-            };
-            return Ok(Some(LegacyAsciiFraming {
+            let banner_offset = data.len().checked_sub(banner.len())?;
+            return Some(LegacyAsciiFraming {
                 schema,
-                product_release: legacy_product_release(&banner[..banner_end])?,
+                product_release: legacy_product_release(&banner[..banner_end]),
                 banner_offset,
                 object_offset,
                 persistence: legacy::Persistence::default(),
-            }));
+            });
         }
         let Some(next_from) = object_end.checked_add(1) else {
             break;
         };
         from = next_from;
     }
-    Ok(None)
+    None
 }
 
 fn legacy_scope_ranges(
@@ -1693,9 +1739,31 @@ fn surface_prototypes_per_section<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
     refusals: &mut Vec<PrototypeFieldRefusal>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    failures: &mut Vec<SectionPartFailure>,
 ) -> Result<Vec<Vec<SurfacePrototypeRecord>>, CodecError> {
     sections
-        .map(|section| surface::named_prototype_records(ctx, section.region, refusals))
+        .map(|section| {
+            let mut section_refusals = Vec::new();
+            let decoded = run_section_part(
+                ctx,
+                "section-surface-prototypes",
+                (
+                    section.section.name(),
+                    section.section.offset(),
+                    section.section.end(),
+                ),
+                losses,
+                failures,
+                || surface::named_prototype_records(ctx, section.region, &mut section_refusals),
+            )?;
+            if let Some(records) = decoded {
+                refusals.extend(section_refusals);
+                Ok(records)
+            } else {
+                Ok(Vec::new())
+            }
+        })
         .collect()
 }
 
@@ -1726,7 +1794,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     section_prototypes: &[Vec<SurfacePrototypeRecord>],
     all_contours: &mut Vec<SurfaceContourRecord>,
     unresolved_contours: &mut surface::UnresolvedContourChains,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    log: &mut SectionPartLog<'_>,
 ) -> Result<
     (
         Vec<Vec<SurfaceParameterRecord>>,
@@ -1739,15 +1807,31 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     for ((section, rows), prototypes) in sections.zip(section_rows).zip(section_prototypes) {
         let base = section.section.offset();
         let mut section_contours = Vec::new();
-        let decoded = surface::parameter_records_for_rows_cached(
+        let mut section_losses = Vec::new();
+        let decoded = run_section_part(
             ctx,
-            section.scalars(),
-            section.region,
-            rows,
-            prototypes,
-            Some((&mut section_contours, unresolved_contours)),
-            losses,
-        )?;
+            "section-surface-parameters",
+            (
+                section.section.name(),
+                section.section.offset(),
+                section.section.end(),
+            ),
+            log.losses,
+            log.failures,
+            || {
+                surface::parameter_records_for_rows_cached(
+                    ctx,
+                    section.scalars(),
+                    section.region,
+                    rows,
+                    prototypes,
+                    Some((&mut section_contours, unresolved_contours)),
+                    &mut section_losses,
+                )
+            },
+        )?
+        .unwrap_or_default();
+        log.losses.extend(section_losses);
         all_records.extend(decoded.iter().cloned().map(|mut record| {
             add_offset(&mut record.offset, base);
             add_offset(&mut record.body_offset, base);
@@ -2856,7 +2940,7 @@ pub(crate) fn scan_bytes<'a>(
         ));
     }
 
-    let mut legacy_ascii = legacy_ascii_framing(&data)?;
+    let mut legacy_ascii = legacy_ascii_framing(&data);
     let mut expansion_losses = Vec::new();
     let mut directory_rows = Vec::new();
     if let Some(framing) = &legacy_ascii {
@@ -2883,19 +2967,29 @@ pub(crate) fn scan_bytes<'a>(
     let body_start = toc_end.or(header_end).unwrap_or(0);
 
     let mut local_work_cap_losses = Vec::new();
+    let mut part_failures = Vec::new();
     let sections = if legacy_ascii.is_some() {
         legacy_sections(&data, directory_rows, &mut local_work_cap_losses)
     } else {
         toc_sections(&data, header_end.unwrap_or(0), &mut local_work_cap_losses)
     };
     let sections = if sections.is_empty() {
-        scan_sections(&data, body_start)?
+        scan_sections(&data, body_start)
     } else {
         sections
     };
     if let Some(framing) = &mut legacy_ascii {
         let scopes = legacy_scope_ranges(&data, framing, &sections);
-        framing.persistence = legacy::scan(&data, scopes)?;
+        if let Some(persistence) = run_section_part(
+            ctx,
+            "legacy-persistence",
+            ("legacy_ascii", framing.object_offset, data.len()),
+            &mut local_work_cap_losses,
+            &mut part_failures,
+            || legacy::scan(&data, scopes),
+        )? {
+            framing.persistence = persistence;
+        }
     }
     let mut model_name = legacy_ascii
         .is_some()
@@ -2942,7 +3036,12 @@ pub(crate) fn scan_bytes<'a>(
     } else {
         readable_sections.as_slice()
     };
-    let primitives = scan_primitives(ctx, &expanded_sections)?;
+    let primitives = scan_primitives_isolated(
+        ctx,
+        &expanded_sections,
+        &mut local_work_cap_losses,
+        &mut part_failures,
+    )?;
     let references = reference_scan(sections, &mut local_work_cap_losses);
     let assembly = assembly_scan(sections, legacy_ascii.as_ref());
     let drawing = drawing_scan(sections, &expanded_sections);
@@ -2956,10 +3055,18 @@ pub(crate) fn scan_bytes<'a>(
         model_name.clone_from(&common_name);
     }
     let legacy_ascii = layout.legacy_ascii();
-    let legacy_geometry = legacy_ascii
-        .map(|framing| crate::legacy_geometry::scan(ctx, &framing.persistence))
-        .transpose()?
-        .unwrap_or_default();
+    let legacy_geometry = match legacy_ascii {
+        Some(framing) => run_section_part(
+            ctx,
+            "legacy-geometry",
+            ("legacy_ascii", framing.object_offset, data.len()),
+            &mut local_work_cap_losses,
+            &mut part_failures,
+            || crate::legacy_geometry::scan(ctx, &framing.persistence),
+        )?
+        .unwrap_or_default(),
+        None => crate::legacy_geometry::LegacyGeometryScan::default(),
+    };
     let legacy_rounds = legacy_ascii
         .map(|framing| {
             crate::legacy_feature::scan(&framing.persistence, &legacy_geometry.topology_rows)
@@ -3006,7 +3113,16 @@ pub(crate) fn scan_bytes<'a>(
     );
     let mut unowned_physical_geometry = BTreeSet::new();
     let model_geometry_sections = model_geometry_sections(sections, &mut unowned_physical_geometry);
-    let census = geom_census(sections)?;
+    let census_span = first_section_span(sections, &[VISIBGEOM], data.len());
+    let census = run_section_part(
+        ctx,
+        "section-census",
+        (&census_span.0, census_span.1, census_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || geom_census(sections),
+    )?
+    .unwrap_or_default();
     let unit_heap_name = expanded_sections
         .iter()
         .find(|section| section.name.contains("UnitSystemDef_L03"))
@@ -3287,15 +3403,24 @@ pub(crate) fn scan_bytes<'a>(
         ctx,
         nonvisible_geometry_sections.iter(),
         &mut nonvisible_prototype_refusals,
+        &mut local_work_cap_losses,
+        &mut part_failures,
     )?;
     let mut prototype_refusals = Vec::new();
     let model_prototypes_per_section = surface_prototypes_per_section(
         ctx,
         model_geometry_sections.iter(),
         &mut prototype_refusals,
+        &mut local_work_cap_losses,
+        &mut part_failures,
     )?;
-    let cross_prototypes_per_section =
-        surface_prototypes_per_section(ctx, cross_sections(sections), &mut prototype_refusals)?;
+    let cross_prototypes_per_section = surface_prototypes_per_section(
+        ctx,
+        cross_sections(sections),
+        &mut prototype_refusals,
+        &mut local_work_cap_losses,
+        &mut part_failures,
+    )?;
     let mut unresolved_contour_chains = surface::UnresolvedContourChains::default();
     let mut nonvisible_surface_contours = Vec::new();
     let (nonvisible_params_per_section, nonvisible_surface_parameters) =
@@ -3306,15 +3431,35 @@ pub(crate) fn scan_bytes<'a>(
             &nonvisible_prototypes_per_section,
             &mut nonvisible_surface_contours,
             &mut unresolved_contour_chains,
-            &mut local_work_cap_losses,
+            &mut SectionPartLog {
+                losses: &mut local_work_cap_losses,
+                failures: &mut part_failures,
+            },
         )?;
-    charge_assumed_arc_bounds(
-        &nonvisible_surface_parameters,
-        |surface_id, _| {
-            crate::identity::compose_checked(&crate::identity::NOVISGEOM_SURFACE, surface_id)
-        },
+    let novis_span = first_section_span(sections, &["NovisGeom"], data.len());
+    run_section_part(
+        ctx,
+        "section-arc-bounds",
+        (&novis_span.0, novis_span.1, novis_span.2),
         &mut local_work_cap_losses,
-    )?;
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            charge_assumed_arc_bounds(
+                &nonvisible_surface_parameters,
+                |surface_id, _| {
+                    crate::identity::compose_checked(
+                        &crate::identity::NOVISGEOM_SURFACE,
+                        surface_id,
+                    )
+                },
+                &mut section_losses,
+            )?;
+            Ok(section_losses)
+        },
+    )?
+    .into_iter()
+    .for_each(|notes| local_work_cap_losses.extend(notes));
     let mut surface_contours = Vec::new();
     let (model_params_per_section, surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3324,13 +3469,30 @@ pub(crate) fn scan_bytes<'a>(
             &model_prototypes_per_section,
             &mut surface_contours,
             &mut unresolved_contour_chains,
-            &mut local_work_cap_losses,
+            &mut SectionPartLog {
+                losses: &mut local_work_cap_losses,
+                failures: &mut part_failures,
+            },
         )?;
-    charge_assumed_arc_bounds(
-        &surface_parameters,
-        |surface_id, rail| Ok(crate::identity::ruled_rail(surface_id, rail)?.into()),
+    let vis_span = first_section_span(sections, &[VISIBGEOM], data.len());
+    run_section_part(
+        ctx,
+        "section-arc-bounds",
+        (&vis_span.0, vis_span.1, vis_span.2),
         &mut local_work_cap_losses,
-    )?;
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            charge_assumed_arc_bounds(
+                &surface_parameters,
+                |surface_id, rail| Ok(crate::identity::ruled_rail(surface_id, rail)?.into()),
+                &mut section_losses,
+            )?;
+            Ok(section_losses)
+        },
+    )?
+    .into_iter()
+    .for_each(|notes| local_work_cap_losses.extend(notes));
     let mut cross_section_surface_contours = Vec::new();
     let (cross_params_per_section, cross_section_surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3340,18 +3502,39 @@ pub(crate) fn scan_bytes<'a>(
             &cross_prototypes_per_section,
             &mut cross_section_surface_contours,
             &mut unresolved_contour_chains,
-            &mut local_work_cap_losses,
+            &mut SectionPartLog {
+                losses: &mut local_work_cap_losses,
+                failures: &mut part_failures,
+            },
         )?;
-    charge_assumed_arc_bounds(
-        &cross_section_surface_parameters,
-        |surface_id, _| {
-            crate::identity::compose_checked(
-                &cadmpeg_ir::identity_namespace!("creo", "cross_section_geometry", "surface_row"),
-                surface_id,
-            )
-        },
+    let xsec_span = first_section_span(sections, &["Xsections"], data.len());
+    run_section_part(
+        ctx,
+        "section-arc-bounds",
+        (&xsec_span.0, xsec_span.1, xsec_span.2),
         &mut local_work_cap_losses,
-    )?;
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            charge_assumed_arc_bounds(
+                &cross_section_surface_parameters,
+                |surface_id, _| {
+                    crate::identity::compose_checked(
+                        &cadmpeg_ir::identity_namespace!(
+                            "creo",
+                            "cross_section_geometry",
+                            "surface_row"
+                        ),
+                        surface_id,
+                    )
+                },
+                &mut section_losses,
+            )?;
+            Ok(section_losses)
+        },
+    )?
+    .into_iter()
+    .for_each(|notes| local_work_cap_losses.extend(notes));
     unresolved_contour_chains.finish(&mut local_work_cap_losses);
     let tabulated_cylinder_curve_replays = collect_section_records(
         model_geometry_sections.iter(),
@@ -3362,38 +3545,98 @@ pub(crate) fn scan_bytes<'a>(
             add_offset(&mut r.surface_row_offset, b);
         },
     );
-    let plane_local_systems = plane_local_systems_for_section_data(
+    let plane_local_systems = run_section_part(
         ctx,
-        model_geometry_sections.iter(),
-        &model_rows_per_section,
-        &model_params_per_section,
+        "section-planes",
+        (&vis_span.0, vis_span.1, vis_span.2),
         &mut local_work_cap_losses,
-    )?;
-    let cross_section_plane_local_systems = plane_local_systems_for_section_data(
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            let systems = plane_local_systems_for_section_data(
+                ctx,
+                model_geometry_sections.iter(),
+                &model_rows_per_section,
+                &model_params_per_section,
+                &mut section_losses,
+            )?;
+            Ok((systems, section_losses))
+        },
+    )?
+    .map_or_else(Vec::new, |(systems, notes)| {
+        local_work_cap_losses.extend(notes);
+        systems
+    });
+    let cross_section_plane_local_systems = run_section_part(
         ctx,
-        cross_sections(sections),
-        &cross_rows_per_section,
-        &cross_params_per_section,
+        "section-planes",
+        (&xsec_span.0, xsec_span.1, xsec_span.2),
         &mut local_work_cap_losses,
-    )?;
-    let plane_envelopes = plane_envelopes_for_section_rows(
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            let systems = plane_local_systems_for_section_data(
+                ctx,
+                cross_sections(sections),
+                &cross_rows_per_section,
+                &cross_params_per_section,
+                &mut section_losses,
+            )?;
+            Ok((systems, section_losses))
+        },
+    )?
+    .map_or_else(Vec::new, |(systems, notes)| {
+        local_work_cap_losses.extend(notes);
+        systems
+    });
+    let plane_envelopes = run_section_part(
         ctx,
-        model_geometry_sections.iter(),
-        &model_rows_per_section,
+        "section-plane-envelopes",
+        (&vis_span.0, vis_span.1, vis_span.2),
         &mut local_work_cap_losses,
-        &plane_local_systems,
-        true,
-        |_| true,
-    )?;
-    let cross_section_plane_envelopes = plane_envelopes_for_section_rows(
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            let envelopes = plane_envelopes_for_section_rows(
+                ctx,
+                model_geometry_sections.iter(),
+                &model_rows_per_section,
+                &mut section_losses,
+                &plane_local_systems,
+                true,
+                |_| true,
+            )?;
+            Ok((envelopes, section_losses))
+        },
+    )?
+    .map_or_else(Vec::new, |(envelopes, notes)| {
+        local_work_cap_losses.extend(notes);
+        envelopes
+    });
+    let cross_section_plane_envelopes = run_section_part(
         ctx,
-        cross_sections(sections),
-        &cross_rows_per_section,
+        "section-plane-envelopes",
+        (&xsec_span.0, xsec_span.1, xsec_span.2),
         &mut local_work_cap_losses,
-        &cross_section_plane_local_systems,
-        false,
-        |_| true,
-    )?;
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            let envelopes = plane_envelopes_for_section_rows(
+                ctx,
+                cross_sections(sections),
+                &cross_rows_per_section,
+                &mut section_losses,
+                &cross_section_plane_local_systems,
+                false,
+                |_| true,
+            )?;
+            Ok((envelopes, section_losses))
+        },
+    )?
+    .map_or_else(Vec::new, |(envelopes, notes)| {
+        local_work_cap_losses.extend(notes);
+        envelopes
+    });
     let outline_planes = surface::placed_outline_planes(&plane_envelopes, &plane_local_systems);
     let positional_frame_planes =
         surface::positional_frame_planes(&surface_parameters, &surface_rows);
@@ -3428,16 +3671,56 @@ pub(crate) fn scan_bytes<'a>(
         |r| r.offset,
         |r, b| add_offset(&mut r.offset, b),
     );
-    let mut curve_expressions = curve_expressions(
+    let mut curve_expressions = run_section_part(
         ctx,
-        sections,
-        model_name
-            .as_ref()
-            .and_then(|model| relation_model_name(&model.name)),
-    )?;
-    let mut datum_boundary_planes =
-        datum_boundary_planes(ctx, sections, &mut local_work_cap_losses)?;
-    let datum_cylinders = datum_cylinders(ctx, sections, &mut local_work_cap_losses)?;
+        "section-curve-expressions",
+        (&vis_span.0, vis_span.1, vis_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || {
+            curve_expressions(
+                ctx,
+                sections,
+                model_name
+                    .as_ref()
+                    .and_then(|model| relation_model_name(&model.name)),
+            )
+        },
+    )?
+    .unwrap_or_default();
+    let datum_span = first_section_span(sections, &["ActDatums"], data.len());
+    let mut datum_boundary_planes = run_section_part(
+        ctx,
+        "section-datum-planes",
+        (&datum_span.0, datum_span.1, datum_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            let planes = datum_boundary_planes(ctx, sections, &mut section_losses)?;
+            Ok((planes, section_losses))
+        },
+    )?
+    .map_or_else(Vec::new, |(planes, notes)| {
+        local_work_cap_losses.extend(notes);
+        planes
+    });
+    let datum_cylinders = run_section_part(
+        ctx,
+        "section-datum-cylinders",
+        (&datum_span.0, datum_span.1, datum_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            let cylinders = datum_cylinders(ctx, sections, &mut section_losses)?;
+            Ok((cylinders, section_losses))
+        },
+    )?
+    .map_or_else(Vec::new, |(cylinders, notes)| {
+        local_work_cap_losses.extend(notes);
+        cylinders
+    });
     crate::datum::boundary_planes::BoundaryPlane::mark_admitted(
         &mut datum_boundary_planes,
         &surface_rows,
@@ -3476,26 +3759,46 @@ pub(crate) fn scan_bytes<'a>(
         crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
         &mut local_work_cap_losses,
     );
-    let nonvisible_curve_parameters = collect_relocated_records(
-        nonvisible_curve_sections.iter().map(|(o, s)| (*o, s)),
-        |section| curve::parameter_records_from_section(ctx, section),
-        |r| r.offset,
-        |r, b| {
-            add_offset(&mut r.offset, b);
-            add_offset(&mut r.body_offset, b);
-            add_offset(&mut r.suffix_offset, b);
+    let nonvisible_curve_parameters = run_section_part(
+        ctx,
+        "section-curve-parameters",
+        (&novis_span.0, novis_span.1, novis_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || {
+            collect_relocated_records(
+                nonvisible_curve_sections.iter().map(|(o, s)| (*o, s)),
+                |section| curve::parameter_records_from_section(ctx, section),
+                |r| r.offset,
+                |r, b| {
+                    add_offset(&mut r.offset, b);
+                    add_offset(&mut r.body_offset, b);
+                    add_offset(&mut r.suffix_offset, b);
+                },
+            )
         },
-    )?;
-    let curve_parameters = collect_relocated_records(
-        model_curve_sections.iter().map(|(o, s)| (*o, s)),
-        |section| curve::parameter_records_from_section(ctx, section),
-        |r| r.offset,
-        |r, b| {
-            add_offset(&mut r.offset, b);
-            add_offset(&mut r.body_offset, b);
-            add_offset(&mut r.suffix_offset, b);
+    )?
+    .unwrap_or_default();
+    let curve_parameters = run_section_part(
+        ctx,
+        "section-curve-parameters",
+        (&vis_span.0, vis_span.1, vis_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || {
+            collect_relocated_records(
+                model_curve_sections.iter().map(|(o, s)| (*o, s)),
+                |section| curve::parameter_records_from_section(ctx, section),
+                |r| r.offset,
+                |r, b| {
+                    add_offset(&mut r.offset, b);
+                    add_offset(&mut r.body_offset, b);
+                    add_offset(&mut r.suffix_offset, b);
+                },
+            )
         },
-    )?;
+    )?
+    .unwrap_or_default();
     let Ok(nonvisible_curve_topology_rows) = collect_relocated_records(
         nonvisible_curve_sections.iter().map(|(o, s)| (*o, s)),
         |section| Ok::<_, std::convert::Infallible>(curve::topology_rows_from_section(section)),
@@ -3524,19 +3827,57 @@ pub(crate) fn scan_bytes<'a>(
         &mut curve_topology_rows,
         prototype_topology_rows.into_iter(),
     );
-    let cross_section_curve_rows = collect_relocated_records(
-        cross_sections(sections).map(|s| (s.section.offset(), s.region)),
-        |bytes| curve::depdb_cross_section_rows(ctx, bytes, &mut local_work_cap_losses),
-        |r| r.offset,
-        |r, b| add_offset(&mut r.offset, b),
-    )?;
+    let cross_section_curve_rows = run_section_part(
+        ctx,
+        "section-cross-curves",
+        (&xsec_span.0, xsec_span.1, xsec_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            let rows = collect_relocated_records(
+                cross_sections(sections).map(|s| (s.section.offset(), s.region)),
+                |bytes| curve::depdb_cross_section_rows(ctx, bytes, &mut section_losses),
+                |r| r.offset,
+                |r, b| add_offset(&mut r.offset, b),
+            )?;
+            Ok((rows, section_losses))
+        },
+    )?
+    .map_or_else(Vec::new, |(rows, notes)| {
+        local_work_cap_losses.extend(notes);
+        rows
+    });
     let mut pcurves = curve::pcurve_endpoints(
         &curve_parameters,
         &curve_topology_rows,
         &mut local_work_cap_losses,
     );
-    let mut two_chart_scan =
-        two_chart_pcurves_with_modes(ctx, &model_curve_sections, &mut local_work_cap_losses)?;
+    let mut two_chart_scan = run_section_part(
+        ctx,
+        "section-two-chart-pcurves",
+        (&vis_span.0, vis_span.1, vis_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            let scan =
+                two_chart_pcurves_with_modes(ctx, &model_curve_sections, &mut section_losses)?;
+            Ok((scan, section_losses))
+        },
+    )?
+    .map_or_else(
+        || TwoChartPcurveScan {
+            samples: Vec::new(),
+            angular_ids: BTreeSet::new(),
+            legacy_compatible_ids: BTreeSet::new(),
+            ambiguous_ids: BTreeSet::new(),
+        },
+        |(scan, notes)| {
+            local_work_cap_losses.extend(notes);
+            scan
+        },
+    );
     if matches!(layout, Layout::LegacyAscii(_)) {
         append_legacy_curve_witnesses(
             &mut curve_topology_rows,
@@ -3546,14 +3887,24 @@ pub(crate) fn scan_bytes<'a>(
         );
         two_chart_scan.samples = legacy_geometry.two_chart_pcurves;
     }
-    let cap_chart_pcurves = collect_relocated_records(
-        model_curve_sections
-            .iter()
-            .map(|(offset, section)| (*offset, section)),
-        |section| curve::cap_chart_pcurve_samples_from_section(ctx, section),
-        |record| record.offset,
-        |record, base| add_offset(&mut record.offset, base),
-    )?;
+    let cap_chart_pcurves = run_section_part(
+        ctx,
+        "section-cap-chart-pcurves",
+        (&vis_span.0, vis_span.1, vis_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || {
+            collect_relocated_records(
+                model_curve_sections
+                    .iter()
+                    .map(|(offset, section)| (*offset, section)),
+                |section| curve::cap_chart_pcurve_samples_from_section(ctx, section),
+                |record| record.offset,
+                |record, base| add_offset(&mut record.offset, base),
+            )
+        },
+    )?
+    .unwrap_or_default();
     let fc_curve_coordinates = curve::fc_coordinates(&curve_parameters);
     let fc05_circles = curve::fc05_circles(&curve_parameters);
     let fc05_cylinder_cap_pairs =
@@ -3578,8 +3929,28 @@ pub(crate) fn scan_bytes<'a>(
         .cloned()
         .collect();
     let (half_edges, loops) = topology::build(&joined_topology_rows);
-    let vertex_orbits = topology::vertex_orbits(&half_edges)?;
-    let mut face_components = topology::face_components(&curve_topology_rows)?;
+    let vertex_orbits = run_section_part(
+        ctx,
+        "section-vertex-orbits",
+        (&vis_span.0, vis_span.1, vis_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || topology::vertex_orbits(&half_edges),
+    )?
+    .unwrap_or_else(|| topology::VertexOrbits {
+        vertices: Vec::new(),
+        incidence: Vec::new(),
+        unstatable_orbits: Vec::new(),
+    });
+    let mut face_components = run_section_part(
+        ctx,
+        "section-face-components",
+        (&vis_span.0, vis_span.1, vis_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || topology::face_components(&curve_topology_rows),
+    )?
+    .unwrap_or_default();
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
     let (mut datum_planes, mut datum_frames) = datum_planes(sections, &mut local_work_cap_losses);
     let feature_operation_states = feature_operation_states(sections);
@@ -3602,8 +3973,20 @@ pub(crate) fn scan_bytes<'a>(
     model_dimensions.sort_by_key(|row| row.offset);
     let feature_operations = feature::operations::project_states(&feature_operation_states);
     let feature_reference_names = feature_reference_names(sections, &mut local_work_cap_losses);
-    let structural_feature_ids =
-        structural_feature_ids(sections, &surface_rows, &curve_topology_rows)?;
+    let feature_span = first_section_span(
+        sections,
+        &["AllFeatur", "FeatDefs", "DEPDB_DATA"],
+        data.len(),
+    );
+    let structural_feature_ids = run_section_part(
+        ctx,
+        "section-parent-features",
+        (&vis_span.0, vis_span.1, vis_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || structural_feature_ids(sections, &surface_rows, &curve_topology_rows),
+    )?
+    .unwrap_or_default();
     let datum_feature_owners = datum_feature_owners(sections, &mut local_work_cap_losses);
     let candidate_feature_ids = candidate_feature_ids(
         &structural_feature_ids,
@@ -3643,9 +4026,34 @@ pub(crate) fn scan_bytes<'a>(
         feature_rows.iter().map(|row| row.feature_id),
     );
     let feature_round_replay_scalars = feature::rows::round_replay_scalars(&feature_rows);
-    let feature_choices = feature::rows::choices(&feature_rows)?;
-    let feature_choice_fields = feature::rows::choice_fields(&feature_choices)?;
-    let depdb_recipe_rows = depdb_recipe_rows(sections)?;
+    let feature_choices = run_section_part(
+        ctx,
+        "section-feature-choices",
+        (&feature_span.0, feature_span.1, feature_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || feature::rows::choices(&feature_rows),
+    )?
+    .unwrap_or_default();
+    let feature_choice_fields = run_section_part(
+        ctx,
+        "section-feature-choice-fields",
+        (&feature_span.0, feature_span.1, feature_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || feature::rows::choice_fields(&feature_choices),
+    )?
+    .unwrap_or_default();
+    let depdb_span = first_section_span(sections, &["DEPDB_DATA"], data.len());
+    let depdb_recipe_rows = run_section_part(
+        ctx,
+        "section-depdb-recipes",
+        (&depdb_span.0, depdb_span.1, depdb_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || depdb_recipe_rows(sections),
+    )?
+    .unwrap_or_default();
     let section_owner_rows = sections
         .iter()
         .filter(|section| section.section.name() == "AllFeatur")
@@ -3653,16 +4061,40 @@ pub(crate) fn scan_bytes<'a>(
             feature::rows::section_owner_rows(section.region, section.section.offset())
         })
         .collect::<Vec<_>>();
-    let mut feature_geometry_tables = feature_geometry_tables(&feature_rows, &depdb_recipe_rows)?;
-    for table in feature::rows::geometry_tables(&section_owner_rows)? {
+    let mut feature_geometry_tables = run_section_part(
+        ctx,
+        "section-feature-geometry-tables",
+        (&feature_span.0, feature_span.1, feature_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || feature_geometry_tables(&feature_rows, &depdb_recipe_rows),
+    )?
+    .unwrap_or_default();
+    for table in run_section_part(
+        ctx,
+        "section-owner-geometry-tables",
+        (&feature_span.0, feature_span.1, feature_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || feature::rows::geometry_tables(&section_owner_rows),
+    )?
+    .unwrap_or_default()
+    {
         if table.kind.datum_ids().is_some() {
             feature_geometry_tables.retain(|existing| existing.offset != table.offset);
             feature_geometry_tables.push(table);
         }
     }
     feature_geometry_tables.sort_by_key(|table| table.offset);
-    let feature_loop_history_entries =
-        feature::rows::loop_history_entries(&feature_rows, &feature_geometry_tables)?;
+    let feature_loop_history_entries = run_section_part(
+        ctx,
+        "section-loop-history",
+        (&feature_span.0, feature_span.1, feature_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || feature::rows::loop_history_entries(&feature_rows, &feature_geometry_tables),
+    )?
+    .unwrap_or_default();
     let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows);
     let feature_affected_ids =
         feature_affected_ids(&feature_rows, &depdb_recipe_rows, &feature_entity_tables);
@@ -3676,16 +4108,39 @@ pub(crate) fn scan_bytes<'a>(
         |r| r.row.offset,
         |r, b| add_offset(&mut r.row.offset, b),
     );
-    let nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
+    let nonvisible_plane_envelopes = run_section_part(
         ctx,
-        nonvisible_geometry_sections.iter(),
-        &nonvisible_rows_per_section,
+        "section-plane-envelopes",
+        (&novis_span.0, novis_span.1, novis_span.2),
         &mut local_work_cap_losses,
-        &[],
-        true,
-        |_| true,
-    )?;
-    let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            let envelopes = plane_envelopes_for_section_rows(
+                ctx,
+                nonvisible_geometry_sections.iter(),
+                &nonvisible_rows_per_section,
+                &mut section_losses,
+                &[],
+                true,
+                |_| true,
+            )?;
+            Ok((envelopes, section_losses))
+        },
+    )?
+    .map_or_else(Vec::new, |(envelopes, notes)| {
+        local_work_cap_losses.extend(notes);
+        envelopes
+    });
+    let (feature_definitions, raw_replay_definitions) = run_section_part(
+        ctx,
+        "section-feature-definitions",
+        (&feature_span.0, feature_span.1, feature_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || feature_definitions_and_replays(sections),
+    )?
+    .unwrap_or_default();
     let feature_definitions = feature::definitions::section_owners::reconcile(
         feature_definitions,
         &raw_replay_definitions,
@@ -3704,11 +4159,27 @@ pub(crate) fn scan_bytes<'a>(
     );
     append_feature_definitions(
         &mut feature_definitions,
-        feature_row_definitions(&feature_rows)?,
+        run_section_part(
+            ctx,
+            "section-feature-row-definitions",
+            (&feature_span.0, feature_span.1, feature_span.2),
+            &mut local_work_cap_losses,
+            &mut part_failures,
+            || feature_row_definitions(&feature_rows),
+        )?
+        .unwrap_or_default(),
     );
     append_feature_definitions(
         &mut feature_definitions,
-        feature_row_definitions(&unlisted_feature_rows)?,
+        run_section_part(
+            ctx,
+            "section-feature-row-definitions",
+            (&feature_span.0, feature_span.1, feature_span.2),
+            &mut local_work_cap_losses,
+            &mut part_failures,
+            || feature_row_definitions(&unlisted_feature_rows),
+        )?
+        .unwrap_or_default(),
     );
     feature_definitions
         .as_mut_slice()
@@ -3723,8 +4194,15 @@ pub(crate) fn scan_bytes<'a>(
     feature_definitions
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
-    let section_owner_ranges =
-        section_owner_ranges(sections, feature_rows.iter().chain(&unlisted_feature_rows))?;
+    let section_owner_ranges = run_section_part(
+        ctx,
+        "section-owner-ranges",
+        (&feature_span.0, feature_span.1, feature_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || section_owner_ranges(sections, feature_rows.iter().chain(&unlisted_feature_rows)),
+    )?
+    .unwrap_or_default();
     let feature_definitions =
         feature::definitions::name_definitions_by_owner(feature::definitions::bind_section_owners(
             feature_definitions,
@@ -3803,14 +4281,24 @@ pub(crate) fn scan_bytes<'a>(
         Some("ASSEMBLY") => Some("assembly"),
         _ => None,
     };
-    curve::reevaluate_expression_records(
+    // discarded-value: failed expression re-evaluation preserves previously decoded curve expressions
+    let _ = run_section_part(
         ctx,
-        &mut curve_expressions,
-        model_name
-            .as_ref()
-            .and_then(|model| relation_model_name(&model.name)),
-        model_type,
-        &relation_dimension_symbols,
+        "section-curve-expressions",
+        (&vis_span.0, vis_span.1, vis_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || {
+            curve::reevaluate_expression_records(
+                ctx,
+                &mut curve_expressions,
+                model_name
+                    .as_ref()
+                    .and_then(|model| relation_model_name(&model.name)),
+                model_type,
+                &relation_dimension_symbols,
+            )
+        },
     )?;
     let feature_revolution_extents =
         feature::rows::revolution_extents(&feature_rows, &model_dimensions);
@@ -3830,13 +4318,28 @@ pub(crate) fn scan_bytes<'a>(
         &placement_sources,
         &feature_entity_tables,
     );
-    let hidden_planes = plane_local_systems_for_section_data(
+    let hidden_planes = run_section_part(
         ctx,
-        nonvisible_geometry_sections.iter(),
-        &nonvisible_rows_per_section,
-        &nonvisible_params_per_section,
+        "section-planes",
+        (&novis_span.0, novis_span.1, novis_span.2),
         &mut local_work_cap_losses,
-    )?;
+        &mut part_failures,
+        || {
+            let mut section_losses = Vec::new();
+            let planes = plane_local_systems_for_section_data(
+                ctx,
+                nonvisible_geometry_sections.iter(),
+                &nonvisible_rows_per_section,
+                &nonvisible_params_per_section,
+                &mut section_losses,
+            )?;
+            Ok((planes, section_losses))
+        },
+    )?
+    .map_or_else(Vec::new, |(planes, notes)| {
+        local_work_cap_losses.extend(notes);
+        planes
+    });
     placement::stored::reconcile(
         &mut feature_section_transforms,
         &feature_definitions,
@@ -3844,7 +4347,15 @@ pub(crate) fn scan_bytes<'a>(
         &hidden_planes,
         &mut local_work_cap_losses,
     );
-    let (feature_entities, feature_entity_references) = feature_entity_graph(sections)?;
+    let (feature_entities, feature_entity_references) = run_section_part(
+        ctx,
+        "section-feature-entities",
+        (&feature_span.0, feature_span.1, feature_span.2),
+        &mut local_work_cap_losses,
+        &mut part_failures,
+        || feature_entity_graph(sections),
+    )?
+    .unwrap_or_default();
     let declared_body_count = geomlists_value(sections, b"n_bodies\0");
     let first_quilt_ptr = geomlists_value(sections, b"first_quilt_ptr\0").or_else(|| {
         legacy_ascii
@@ -3880,6 +4391,7 @@ pub(crate) fn scan_bytes<'a>(
             sections: retained_sections,
             expanded_sections,
             expansion_losses,
+            part_failures,
             local_work_cap_losses,
             unowned_physical_geometry,
             layout,
@@ -4008,6 +4520,77 @@ pub(crate) fn scan_bytes<'a>(
     })
 }
 
+fn scan_primitives_isolated(
+    ctx: &DecodeContext<'_>,
+    expanded_sections: &[ExpandedSection],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    failures: &mut Vec<SectionPartFailure>,
+) -> Result<PrimitiveScan, CodecError> {
+    let mut double_xar_tables = Vec::new();
+    let mut primitive_scalar_arrays = Vec::new();
+    let mut primitive_triangle_strips = Vec::new();
+    let mut conflicting_triangle_strips = Vec::new();
+    let mut unread_triangle_strips = Vec::new();
+    let mut primitive_namespace_seen = false;
+    for section in expanded_sections {
+        let end = section
+            .source_offset
+            .checked_add(section.compressed_length)
+            .unwrap_or(section.source_offset);
+        if let Some(tables) = run_section_part(
+            ctx,
+            "section-double-xar",
+            (&section.name, section.source_offset, end),
+            losses,
+            failures,
+            || crate::double_xar::tables(ctx, &section.name, &section.data),
+        )? {
+            for table in tables {
+                double_xar_tables.push(ModelDoubleXarTable {
+                    section_name: section.name.clone(),
+                    section_source_offset: section.source_offset,
+                    expanded_offset: table.offset,
+                    body_offset: table.body_offset,
+                    logical_count: table.logical_count,
+                    entries: table.entries,
+                });
+            }
+        }
+        if section.name == "SolidPrimdata" {
+            if primitive_namespace_seen {
+                let message = format!(
+                    "section `{}` at offset {} (section-primitives): duplicate SolidPrimdata identity namespace; skipped",
+                    section.name, section.source_offset
+                );
+                losses.push(crate::loss::CreoLossCode::ContainerCensus.note(message.clone()));
+                failures.push(SectionPartFailure {
+                    kind: "section-primitives",
+                    section_offset: section.source_offset,
+                    section_end: end,
+                    cause: cadmpeg_ir::unknown::part::Cause::Unreadable,
+                    message,
+                });
+                continue;
+            }
+            primitive_namespace_seen = true;
+            let arrays = primdata::scalar_arrays(&section.data);
+            primitive_scalar_arrays.extend(arrays);
+            let scan = primdata::triangle_strips(&section.data);
+            primitive_triangle_strips.extend(scan.strips);
+            conflicting_triangle_strips.extend(scan.conflicting);
+            unread_triangle_strips.extend(scan.unread);
+        }
+    }
+    Ok(PrimitiveScan {
+        double_xar_tables,
+        scalar_arrays: primitive_scalar_arrays,
+        triangle_strips: primitive_triangle_strips,
+        conflicting_triangle_strips,
+        unread_triangle_strips,
+    })
+}
+
+#[cfg(test)]
 fn scan_primitives(
     ctx: &DecodeContext<'_>,
     expanded_sections: &[ExpandedSection],

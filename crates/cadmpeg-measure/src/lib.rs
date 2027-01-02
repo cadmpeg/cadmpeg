@@ -99,7 +99,7 @@ pub(crate) fn fast_map_with_capacity<K, V>(capacity: usize) -> FastMap<K, V> {
         cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     )
 }
-pub use body::Density;
+pub use body::{open_shells, Density};
 pub use declared::{
     check_findings, check_findings_with_index, compare_declared, compare_declared_with_index,
     declared_findings, declared_findings_with_index, ComparisonResult, ComparisonValue,
@@ -117,7 +117,9 @@ pub fn placed_instance_bodies(
     ir: &cadmpeg_ir::CadIr,
 ) -> std::collections::BTreeSet<cadmpeg_ir::ids::BodyId> {
     match instances::enumerate_instances(ir) {
-        Ok(list) => list.into_iter().map(|inst| inst.body.clone()).collect(),
+        Ok(found) => (found.placed.into_iter())
+            .map(|placed| placed.or_as_held().body.clone())
+            .collect(),
         Err(_) => std::collections::BTreeSet::new(),
     }
 }

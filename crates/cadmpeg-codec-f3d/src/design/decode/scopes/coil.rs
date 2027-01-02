@@ -14,6 +14,7 @@ use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_prefix;
+use crate::design::decode::operands::entity_selections::EntitySelectionFrame;
 use crate::design::decode::operands::face_operand_frames::{
     parse_face_operand_with_index, RecipeIndex,
 };
@@ -44,7 +45,6 @@ use cadmpeg_f3d_native::records::feature::coil::DesignCoilSelection;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameter;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 
@@ -125,10 +125,11 @@ pub(super) fn exact_coil_placement(
         }
         let selection_record_index = *scope.reference_members().values().next()?;
         let transform_record_index = *scope.reference_members().values().nth(1)?;
-        let (selection_start, _) = sole(records.frames(selection_record_index))?;
+        let (selection_start, _) = records.sole_frame(bytes, selection_record_index)?;
         let selection_class_tag =
             exact_indexed_header_at(bytes, selection_start, selection_record_index)?;
-        let (transform_start, transform_paired) = sole(records.frames(transform_record_index))?;
+        let (transform_start, transform_paired) =
+            records.sole_frame(bytes, transform_record_index)?;
         let transform_class_tag =
             exact_indexed_header_at(bytes, transform_start, transform_record_index)?;
         let transform_paired_class_tag =
@@ -247,21 +248,7 @@ pub(super) fn exact_coil_placement(
             u64::try_from(selection_start).ok()?,
             selection_class_tag,
         );
-        let persistent_selection = persistent_frame.and_then(|selection| {
-            Some(DesignCoilSelection::Persistent {
-                asset_id: selection.asset_id.try_into().ok()?,
-                context_id: selection.context_id.try_into().ok()?,
-                serialization_form: selection.serialization_form,
-                identity_record_index: selection.identity_record_index,
-                primary_identity: selection.primary_identity,
-                secondary: selection.secondary.map(|identity| {
-                    cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
-                        identity: identity.identity.value,
-                        curve_identity: identity.curve_identity.map(|identity| identity.value),
-                    }
-                }),
-            })
-        });
+        let persistent_selection = persistent_frame.and_then(EntitySelectionFrame::coil_selection);
         let selection = match persistent_selection {
             Some(selection) => selection,
             None => match exact_coil_face_selection(

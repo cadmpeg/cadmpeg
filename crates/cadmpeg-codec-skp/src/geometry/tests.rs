@@ -821,7 +821,8 @@ fn order_curve_edges_handles_many_cycles_and_star_graph_linearly() {
     let chain_start = next_v;
     push_edge(chain_start + 1, chain_start + 2);
     push_edge(chain_start, chain_start + 1);
-    let ordered = order_curve_edges(&edge_ids, &prepared);
+    let ctx = service_decode_context();
+    let ordered = order_curve_edges(&ctx, &edge_ids, &prepared).expect("order edges");
     assert_eq!(ordered.len(), edge_ids.len());
     // Open chain is walked first from one of its degree-1 endpoints; self-loop and cycles follow.
     let chain_head = &ordered[..2];
@@ -842,7 +843,8 @@ fn order_curve_edges_handles_many_cycles_and_star_graph_linearly() {
         }));
         star_edges.push(EdgeIdx::from_usize(idx).expect("edge idx fits"));
     }
-    let star_ordered = order_curve_edges(&star_edges, &star_prepared);
+    let star_ordered =
+        order_curve_edges(&ctx, &star_edges, &star_prepared).expect("order star edges");
     assert_eq!(star_ordered.len(), 200);
 }
 

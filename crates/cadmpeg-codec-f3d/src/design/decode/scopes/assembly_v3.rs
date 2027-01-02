@@ -43,18 +43,12 @@ const ADDITIONAL_TAIL_TYPE_GUID: &str =
     cadmpeg_f3d_native::records::body_ownership::roster::OWNER_GUID;
 
 fn is_additional_tail(types: &StreamTypes<'_>, record: u32) -> bool {
-    types.get(u64::from(record)).is_some_and(|(guid, version)| {
-        guid.eq_ignore_ascii_case(ADDITIONAL_TAIL_TYPE_GUID) && version == 1
-    })
+    types.version_of(record, ADDITIONAL_TAIL_TYPE_GUID) == Some(1)
 }
 
 pub(crate) fn registered(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
     scope.kind() == DesignFeatureKind::Assemble
-        && types
-            .get(u64::from(scope.record_index))
-            .is_some_and(|(guid, version)| {
-                matches!(version, 3..=5) && guid.eq_ignore_ascii_case(TYPE_GUID)
-            })
+        && matches!(types.version_of(scope.record_index, TYPE_GUID), Some(3..=5))
 }
 
 pub(crate) fn short_closing_slot(scope: &DesignParameterScope) -> Option<OptionalTailReference> {
@@ -440,8 +434,10 @@ impl Fields<'_, '_> {
         }
         let (guid, _) =
             lp_ascii_filtered_view(self.bytes, at.checked_add(9)?, 36..=36, u8::is_ascii)?;
-        let (expected, _) = self.types.get(u64::from(target))?;
-        Some(guid.eq_ignore_ascii_case(expected))
+        let target = u64::from(target);
+        self.types
+            .contains_key(target)
+            .then(|| self.types.is(target, guid))
     }
 
     fn guid(&mut self) -> Option<()> {
@@ -554,9 +550,10 @@ fn parse_with_layout(
     let second = fields.view.position().checked_sub(start)?;
     fields.reference()?;
     let joint = fields.reference()?;
-    if !types.get(u64::from(joint)).is_some_and(|(guid, version)| {
-        guid.eq_ignore_ascii_case(JOINT_TYPE_GUID) && layout.joint_versions.contains(&version)
-    }) {
+    if !types
+        .version_of(joint, JOINT_TYPE_GUID)
+        .is_some_and(|version| layout.joint_versions.contains(&version))
+    {
         return None;
     }
     fields.guid()?;
@@ -1024,12 +1021,7 @@ pub(crate) fn valid_alignment(
                     .checked_add(stride)
                     .map(u64_from_index)
                     .and_then(|offset| scope.byte_offset().checked_add(offset))
-            || !types
-                .get(u64::from(joint.value))
-                .is_some_and(|(guid, version)| {
-                    guid.eq_ignore_ascii_case(JOINT_TYPE_GUID)
-                        && version == separate_joint::JOINT_VERSION
-                })
+            || types.version_of(joint.value, JOINT_TYPE_GUID) != Some(separate_joint::JOINT_VERSION)
     }) {
         return false;
     }

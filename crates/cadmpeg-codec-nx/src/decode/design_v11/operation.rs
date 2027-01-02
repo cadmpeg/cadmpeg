@@ -19,8 +19,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::names::{
-    CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName, NativeNameValue,
-    TopoName,
+    CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName, TopoName,
 };
 use cadmpeg_ir::design::ops::body::{
     DeleteFaces, Pattern, PatternInstances, PatternMember, PatternSeeds,
@@ -60,8 +59,9 @@ use cadmpeg_ir::units::Tolerances;
 use crate::native::expression_parameter_id;
 use crate::native::operation::{
     Block, ChamferRecord, Cylinder, DatumKind, Definition, DraftRecord, Extrude as ExtrudeRecord,
-    FaceOperand, Operation, PatternRecord, PickedEdge, PrimitiveMode, Revolve as RevolveRecord,
-    Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide, WaveSource,
+    FaceOperand, Operation, PatternRecord, PickedEdge, PickedFace, PrimitiveMode,
+    Revolve as RevolveRecord, Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide,
+    WaveSource,
 };
 use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimit, ResolvedExtrudeLimits,
@@ -69,6 +69,7 @@ use crate::om::feature_constructions::{
 };
 
 mod body;
+mod datum;
 mod hole;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -334,6 +335,7 @@ pub(super) fn state(
                 }
             }))))
         }
+        Definition::ConstructedDatum(value) => datum::state(value, operation, parameters),
         Definition::BridgeCurve => Stated::partly_read(curve(CurveDefinition::Bridge {
             ends: [bridge_end(), bridge_end()],
         })),
@@ -484,25 +486,27 @@ fn picked_edges<O: MemberOrder>(edges: Option<&[PickedEdge]>) -> Selection<O> {
     };
     let picks = edges
         .iter()
-        .map(|edge| {
-            Picked::new(PickTarget::Entity(TopoName::Bounded {
-                faces: edge
-                    .faces
-                    .iter()
-                    .map(|face| TopoName::Generated {
-                        kind: NameKind::Face,
-                        feature: face.feature.clone(),
-                        role: face.curve.as_ref().map(|_| GenerationRole::Side),
-                        generator: face.curve.clone().map(Generator::SketchEntity),
-                        index: Some(face.label),
-                    })
-                    .collect(),
-                ends: BTreeSet::new(),
-                index: Some(edge.number),
-            }))
-        })
+        .map(|edge| Picked::new(PickTarget::Entity(picked_edge(edge))))
         .collect();
     Selection::named(Anchor::Input, picks).unwrap_or_else(|_| unread())
+}
+
+fn picked_edge(edge: &PickedEdge) -> TopoName {
+    TopoName::Bounded {
+        faces: edge.faces.iter().map(picked_face).collect(),
+        ends: BTreeSet::new(),
+        index: Some(edge.number),
+    }
+}
+
+fn picked_face(face: &PickedFace) -> TopoName {
+    TopoName::Generated {
+        kind: NameKind::Face,
+        feature: face.feature.clone(),
+        role: face.curve.as_ref().map(|_| GenerationRole::Side),
+        generator: face.curve.clone().map(Generator::SketchEntity),
+        index: Some(face.label),
+    }
 }
 
 fn input(role: Option<InputRole>, reference: InputReference) -> ConstructionInput {
@@ -557,10 +561,10 @@ fn coincident<K: ConstructionKind>(subject: Subject, with: AnyConstruction) -> C
 }
 
 pub(super) fn native_name(name: &str) -> Option<NativeName> {
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("nx"),
-        value: NativeNameValue::Text(NonBlankString::new(name)?),
-    })
+    Some(NativeName::text(
+        cadmpeg_ir::codec_id!("nx"),
+        NonBlankString::new(name)?,
+    ))
 }
 
 fn pick(name: &str) -> Option<Picked> {

@@ -617,7 +617,10 @@ fn project_neutral_subfigures(
         let InstanceFields::Valid(local) = instance.fields else {
             continue;
         };
-        let Some(def_transform) = definitions[&instance.definition].transform else {
+        let Some(def_transform) = definitions
+            .get(&instance.definition)
+            .and_then(|def| def.transform)
+        else {
             continue;
         };
         if let Ok(combined) = local.compose(def_transform) {
@@ -682,8 +685,11 @@ fn project_neutral_subfigures(
         }
     }
     for &def_seq in &projected_defs {
+        let Some(def) = definitions.get(&def_seq) else {
+            continue;
+        };
         let mut seen = BTreeSet::new();
-        for &member in &definitions[&def_seq].members {
+        for &member in &def.members {
             if projected_instances.contains(&member)
                 && instance_parents
                     .get(&member)
@@ -700,7 +706,9 @@ fn project_neutral_subfigures(
 
     for &def_seq in &projected_defs {
         ctx.charge_entities(1, "iges_product_definition")?;
-        let def = &definitions[&def_seq];
+        let Some(def) = definitions.get(&def_seq) else {
+            continue;
+        };
         let mut product = ProductDefinition::new(
             crate::ids::product_definition(&crate::ids::Stem::directory(def_seq)),
             Storage::Embedded,
@@ -712,11 +720,15 @@ fn project_neutral_subfigures(
     }
     for &inst_seq in &projected_instances {
         ctx.charge_entities(1, "iges_product_occurrence")?;
-        let instance = &instances[&inst_seq];
+        let (Some(instance), Some(&transform)) =
+            (instances.get(&inst_seq), instance_transforms.get(&inst_seq))
+        else {
+            continue;
+        };
         let mut occurrence = Occurrence::new(
             crate::ids::occurrence(&crate::ids::Stem::directory(inst_seq)),
             crate::ids::product_definition(&crate::ids::Stem::directory(instance.definition)),
-            Some(instance_transforms[&inst_seq]),
+            Some(transform),
         );
         if let Some(entry) = entries.get(inst_seq) {
             if !entry.status.is_visible() {

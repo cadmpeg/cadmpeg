@@ -7,6 +7,7 @@ use super::point_data::{exact_point_data, ExactPointData, PointDataVersion};
 use super::point_direction::{
     point_direction_carrier_at, point_direction_input_loss, FrameTail, PointDirectionBoundary,
 };
+use super::shared_frames::FACE_SELECTION_TYPE_GUID;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::metastream::exact_indexed_header_at;
@@ -33,8 +34,6 @@ use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GU
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 
-const HOLE_FACE_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
-
 const RECONSTRUCTED_PLANE_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 
 const POINT_DATA_HOST_POINT: u32 = 17;
@@ -50,6 +49,7 @@ const MAX_HOLE_STANDARD_NAME: usize = 256;
 pub(in crate::design::decode) struct ExactHole {
     pub(in crate::design::decode) construction: DesignHoleConstruction,
     pub(in crate::design::decode) input_loss: Option<LossNote>,
+    pub(in crate::design::decode) location_loss: Option<LossNote>,
 }
 
 pub(in crate::design::decode) fn exact_hole_construction(
@@ -66,12 +66,10 @@ pub(in crate::design::decode) fn exact_hole_construction(
     let face_selection = exact_hole_face_selection(bytes, records, scope, stream_types, None);
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
-        let Some((type_guid, version)) = stream_types.get(u64::from(*record_index)) else {
+        let Some(version) = stream_types.version_of(*record_index, POINT_DIRECTION_TYPE_GUID)
+        else {
             continue;
         };
-        if !type_guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) {
-            continue;
-        }
         for (start, paired_at) in records.frames(*record_index) {
             let Some(carrier) = point_direction_carrier_at(
                 ctx,
@@ -160,6 +158,7 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 .replace(ExactHole {
                     construction: next,
                     input_loss,
+                    location_loss: None,
                 })
                 .is_some()
             {
@@ -186,7 +185,19 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 }
                 _ => None,
             };
-            candidate.construction.locations = hole_locations(bytes, records, scope, stream_types);
+            let (mut locations, unread) = hole_locations(bytes, records, scope, stream_types);
+            // The rules over all locations need every location. Sketch points
+            // are placed one by one, so the read ones stand.
+            if unread != 0 && !candidate.construction.placed_by_sketch_points() {
+                locations.clear();
+            }
+            candidate.construction.locations = locations;
+            candidate.location_loss = (unread != 0).then(|| {
+                crate::loss::F3dLossCode::FeatureHolePositionUnread.note(format!(
+                    "Hole {}: {unread} of its point records are not read.",
+                    scope.id
+                ))
+            });
         }
         candidate
     }))
@@ -197,13 +208,13 @@ fn hole_locations(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
-) -> Vec<DesignHoleLocation> {
-    scope
+) -> (Vec<DesignHoleLocation>, usize) {
+    let read: Vec<Option<DesignHoleLocation>> = scope
         .reference_members()
         .values()
         .filter_map(|record_index| {
-            let (type_guid, version) = stream_types.get(u64::from(*record_index))?;
-            (type_guid == POINT_DATA_TYPE_GUID).then_some((record_index, version))
+            let version = stream_types.version_of(*record_index, POINT_DATA_TYPE_GUID)?;
+            Some((record_index, version))
         })
         .map(|(record_index, version)| {
             let ExactPointData {
@@ -256,8 +267,9 @@ fn hole_locations(
                 edge,
             })
         })
-        .collect::<Option<Vec<_>>>()
-        .unwrap_or_default()
+        .collect();
+    let unread = read.iter().filter(|location| location.is_none()).count();
+    (read.into_iter().flatten().collect(), unread)
 }
 
 /// The Design record that the tracked identity of the entity selection
@@ -268,16 +280,13 @@ fn tracked_record(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     selection: u32,
 ) -> Option<u32> {
-    if stream_types.get(u64::from(selection)) != Some((HOLE_FACE_SELECTION_TYPE_GUID, 1)) {
+    if stream_types.version_of(selection, FACE_SELECTION_TYPE_GUID) != Some(1) {
         return None;
     }
-    let mut frames = records.frames(selection);
-    let (Some((start, _)), None) = (frames.next(), frames.next()) else {
-        return None;
-    };
+    let (start, _) = records.sole_frame(bytes, selection)?;
     let mut at = empty_prologue_end(bytes, start)?;
     let (identity, _) = take_reference(bytes, &mut at)?.local()?;
-    if stream_types.get(identity) != Some((TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0)) {
+    if stream_types.version_of(identity, TRACKED_ENTITY_IDENTITY_TYPE_GUID) != Some(0) {
         return None;
     }
     let &[identity_at] = records.offsets(u32::try_from(identity).ok()?) else {
@@ -296,25 +305,23 @@ fn reconstructed_plane(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     selection: u32,
 ) -> Option<DesignHolePlane> {
-    if stream_types.get(u64::from(selection)) != Some((HOLE_FACE_SELECTION_TYPE_GUID, 1)) {
+    if stream_types.version_of(selection, FACE_SELECTION_TYPE_GUID) != Some(1) {
         return None;
     }
     let mut found = None;
     for record_index in selection.checked_add(1)?..=selection.checked_add(MAX_SELECTION_CHAIN)? {
-        match stream_types.get(u64::from(record_index)) {
-            Some((HOLE_FACE_SELECTION_TYPE_GUID, _)) => break,
-            Some((RECONSTRUCTED_PLANE_TYPE_GUID, 0)) => {
-                if let &[start] = records.offsets(record_index) {
-                    if let Some(plane) =
-                        reconstructed_plane_at(bytes, start, selection, record_index)
-                    {
-                        if found.replace(plane).is_some() {
-                            return None;
-                        }
-                    }
+        if stream_types.is(record_index, FACE_SELECTION_TYPE_GUID) {
+            break;
+        }
+        if stream_types.version_of(record_index, RECONSTRUCTED_PLANE_TYPE_GUID) != Some(0) {
+            continue;
+        }
+        if let &[start] = records.offsets(record_index) {
+            if let Some(plane) = reconstructed_plane_at(bytes, start, selection, record_index) {
+                if found.replace(plane).is_some() {
+                    return None;
                 }
             }
-            _ => {}
         }
     }
     found
@@ -546,7 +553,7 @@ fn exact_hole_face_selection(
 ) -> Option<DesignHoleFaceSelection> {
     let mut candidate = None;
     for record_index in scope.reference_members().values() {
-        if stream_types.get(u64::from(*record_index)) != Some((HOLE_FACE_SELECTION_TYPE_GUID, 1))
+        if stream_types.version_of(*record_index, FACE_SELECTION_TYPE_GUID) != Some(1)
             || record.is_some_and(|record| record != *record_index)
         {
             continue;

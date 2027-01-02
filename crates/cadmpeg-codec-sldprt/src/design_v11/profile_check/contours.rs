@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::regions::{Arrangement, Face, FaceUse, TrimmedUse};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{array, Point2};
 
 use super::super::ops::agreement::Track;
 use super::{arrange_all, face_region, faces, rings, taken, Curves};
@@ -72,7 +72,8 @@ fn face_corners(face: &Face) -> Corners {
 /// of the region that it bounds.
 const EPS_BOX_MM: f64 = 1e-3;
 
-/// Whether the outer boundary of `face` has the bounding box `around`.
+/// Whether the outer boundary of `face` has the bounding box `around`, with any place of the box
+/// along the normal of the sketch: a sketch that moves along its normal keeps its regions.
 fn fills(
     own: &Arrangement,
     face: &Face,
@@ -83,15 +84,16 @@ fn fills(
         return false;
     };
     let (origin, normal, across) = frame;
-    let (origin, across) = (origin.get(), *across.as_raw());
-    let up = normal.as_raw().cross(across);
+    let (origin, normal, across) = (origin.get(), *normal.as_raw(), *across.as_raw());
+    let up = normal.cross(across);
     let axes = [
         (origin.x, [across.x, up.x]),
         (origin.y, [across.y, up.y]),
         (origin.z, [across.z, up.z]),
     ];
     let mut diagonal = 0.0_f64;
-    for ((origin, direction), center) in axes.into_iter().zip(around.center) {
+    let mut apart = [0.0_f64; 3];
+    for ((apart, (origin, direction)), center) in apart.iter_mut().zip(axes).zip(around.center) {
         let extents = runs.iter().map(|run| extent(run, curves, direction));
         let Some([low, high]) = extents.collect::<Option<Vec<_>>>().and_then(|extents| {
             extents
@@ -100,12 +102,14 @@ fn fills(
         }) else {
             return false;
         };
-        if (origin + f64::midpoint(low, high) - NATIVE_TO_IR * center).abs() > EPS_BOX_MM {
-            return false;
-        }
+        *apart = origin + f64::midpoint(low, high) - NATIVE_TO_IR * center;
         diagonal += (high - low).powi(2);
     }
-    (diagonal.sqrt() - NATIVE_TO_IR * around.diagonal).abs() <= EPS_BOX_MM
+    let normal = <[f64; 3]>::from(normal);
+    let along = array::dot(apart, normal);
+    let in_plane = std::array::from_fn::<_, 3, _>(|axis| apart[axis] - along * normal[axis]);
+    array::norm(in_plane) <= EPS_BOX_MM
+        && (diagonal.sqrt() - NATIVE_TO_IR * around.diagonal).abs() <= EPS_BOX_MM
 }
 
 /// The least and the greatest coordinate of `run` along `direction`.
@@ -183,6 +187,17 @@ fn arrange_own(
     let own = curves.iter().filter(|(entity, _)| own.contains(*entity));
     let own = own.map(|(entity, curve)| (*entity, *curve));
     arrange_all(sketch, &own.collect(), |_| false).ok()
+}
+
+/// Whether `chains` hold curves that close no region.
+pub(in crate::design_v11) fn open(
+    sketch: &SketchId,
+    chains: &[Vec<SketchEntityId>],
+    curves: &Curves<'_>,
+) -> bool {
+    let named = chains.iter().flatten().collect::<HashSet<_>>();
+    let own = arrange_own(sketch, curves, &named);
+    !named.is_empty() && own.is_some_and(|own| faces(&own).is_ok_and(<[Face]>::is_empty))
 }
 
 /// The regions that a feature takes of a sketch.

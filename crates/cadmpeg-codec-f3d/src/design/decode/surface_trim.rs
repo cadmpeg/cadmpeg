@@ -41,8 +41,7 @@ fn removed_pieces(
     view.seek(empty_prologue_end(bytes, start)?)?;
     let mut pieces = Vec::new();
     for (region_ordinal, list) in marked_references(&mut view)?.into_iter().enumerate() {
-        let mut frames = records.frames(list);
-        let (primary, paired) = frames.next().filter(|_| frames.next().is_none())?;
+        let (primary, paired) = records.sole_frame(bytes, list)?;
         let zeros = primary.checked_add(piece_list::ZERO_RUN)?;
         let count_at = primary.checked_add(piece_list::PIECE_COUNT)?;
         if !zeros_in(bytes, zeros..count_at) {

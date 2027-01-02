@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 //! `IronCAD` compound directory access.
 
 use cadmpeg_container::compound::ledger::{unopened, StreamLedger};

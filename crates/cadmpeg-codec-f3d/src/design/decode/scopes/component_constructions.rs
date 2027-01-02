@@ -14,6 +14,7 @@ use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 
+use crate::design::components::{is_pattern_seed, pattern_copy_ordinal};
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::decode::text::{fixed_guid_end, fixed_utf16_ascii_eq};
 use crate::layout::component_insert_carrier_334_prefix as component_carrier_334;
@@ -1483,9 +1484,7 @@ pub(super) fn bind_component_pattern_occurrences(
     };
     let mut component_guid = None;
     for (ordinal, frame) in instances.frames().enumerate().skip(1) {
-        let expected_ordinal = u32::try_from(ordinal)
-            .ok()
-            .and_then(|value| value.checked_add(1))
+        let expected_ordinal = pattern_copy_ordinal(ordinal)
             .ok_or_else(|| CodecError::malformed("F3D pattern occurrence ordinal exceeds u32"))?;
         let Some(candidate) =
             unique_pattern_occurrence(stream, frame, expected_ordinal, occurrences)
@@ -1510,14 +1509,7 @@ pub(super) fn bind_component_pattern_occurrences(
     let Some(seed) = sole(occurrences.iter().filter(|occurrence| {
         native_stream(&occurrence.id) == Some(stream)
             && occurrence.byte_offset() < byte_offset
-            && occurrence
-                .component_guid
-                .as_str()
-                .eq_ignore_ascii_case(component_guid)
-            && matches!(
-                occurrence.placement(),
-                assembly_features::DesignComponentOccurrencePlacement::Base
-            )
+            && is_pattern_seed(occurrence, component_guid)
     })) else {
         return Ok(());
     };
@@ -1526,9 +1518,7 @@ pub(super) fn bind_component_pattern_occurrences(
     };
     let mut generated = Vec::new();
     for (ordinal, frame) in instances.frames().enumerate().skip(1) {
-        let expected_ordinal = u32::try_from(ordinal)
-            .ok()
-            .and_then(|value| value.checked_add(1))
+        let expected_ordinal = pattern_copy_ordinal(ordinal)
             .ok_or_else(|| CodecError::malformed("F3D pattern occurrence ordinal exceeds u32"))?;
         let candidate = unique_pattern_occurrence(stream, frame, expected_ordinal, occurrences)
             .ok_or_else(|| {

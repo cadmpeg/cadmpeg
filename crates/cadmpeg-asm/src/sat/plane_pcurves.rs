@@ -5,7 +5,14 @@
 //! directions in the stream's length unit. The record grammar types a
 //! face-bound `exp_par_cur` block before the face that names its support is
 //! known, so this pass converts those coordinates once every record is typed.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use super::{length_cm, Record, Token};
 use crate::brep::geometry::coedge_pcurve_ref;
@@ -33,7 +40,7 @@ pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<
     let mut pending = converted.difference(&elsewhere_blocks).peekable();
     while let Some(&(owner, marker)) = pending.next() {
         let scale = scale_at(scales, owner);
-        let record = &mut records[owner];
+        let record = records.get_mut(owner).ok_or(owner)?;
         let mut tokens = record.tokens.to_vec();
         scale_bs2_block(&mut tokens, marker, scale).ok_or(owner)?;
         while let Some(&(_, marker)) = pending.next_if(|(next, _)| *next == owner) {
@@ -63,7 +70,10 @@ pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<
             let scale = scale_at(scales, index);
             let mut tokens = record.tokens.to_vec();
             for (position, value) in pair {
-                tokens[position] = Token::Double(length_cm(value, scale).ok_or(index)?);
+                let scaled = length_cm(value, scale).ok_or(index)?;
+                if let Some(slot) = tokens.get_mut(position) {
+                    *slot = Token::Double(scaled);
+                }
             }
             record.tokens = tokens.into();
         }
@@ -171,7 +181,7 @@ fn exp_par_cur_block(
         Some(definition) => *definitions.get(usize::try_from(definition).ok()?)?,
         None => (index, open),
     };
-    match records[owner].tokens.get(open.checked_add(1)?)? {
+    match records.get(owner)?.tokens.get(open.checked_add(1)?)? {
         Token::Ident(name) | Token::SubIdent(name)
             if matches!(name.as_str(), "exp_par_cur" | "exppc") =>
         {
@@ -182,15 +192,21 @@ fn exp_par_cur_block(
 }
 
 fn scale_bs2_block(tokens: &mut [Token], marker: usize, scale: f64) -> Option<()> {
-    for index in pole_coordinates(tokens, marker).unwrap_or_default() {
-        if let Some(Token::Double(value)) = tokens.get_mut(index) {
-            *value = length_cm(*value, scale)?;
+    let Some((first_pole, poles, per_pole)) = pole_block_layout(tokens, marker) else {
+        return Some(());
+    };
+    for pole in 0..poles {
+        let pole_start = first_pole.checked_add(pole.checked_mul(per_pole)?)?;
+        for coord in [pole_start, pole_start.checked_add(1)?] {
+            if let Some(Token::Double(value)) = tokens.get_mut(coord) {
+                *value = length_cm(*value, scale)?;
+            }
         }
     }
     Some(())
 }
 
-fn pole_coordinates(tokens: &[Token], marker: usize) -> Option<Vec<usize>> {
+fn pole_block_layout(tokens: &[Token], marker: usize) -> Option<(usize, usize, usize)> {
     let rational = match tokens.get(marker)? {
         Token::Ident(name) if name == "nubs" => false,
         Token::Ident(name) if name == "nurbs" => true,
@@ -227,13 +243,7 @@ fn pole_coordinates(tokens: &[Token], marker: usize) -> Option<Vec<usize>> {
     {
         return None;
     }
-    let mut coords = Vec::with_capacity(poles.checked_mul(2)?);
-    for pole in 0..poles {
-        let pole_start = first_pole.checked_add(pole.checked_mul(per_pole)?)?;
-        coords.push(pole_start);
-        coords.push(pole_start.checked_add(1)?);
-    }
-    Some(coords)
+    Some((first_pole, poles, per_pole))
 }
 
 #[cfg(test)]

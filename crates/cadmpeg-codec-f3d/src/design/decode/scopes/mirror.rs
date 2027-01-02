@@ -62,16 +62,15 @@ fn exact_legacy_mirror_scope_count(
         return None;
     }
     let count_record_index = *scope.reference_members().values().nth(3)?;
-    let [start, paired] = records.offsets(count_record_index) else {
-        return None;
-    };
-    if paired.checked_sub(*start)? != mirror_441_count::LEN {
+    let (start, end) = records.sole_frame(bytes, count_record_index)?;
+    let frame = bytes.get(start..end)?;
+    if frame.len() != mirror_441_count::LEN {
         return None;
     }
+    let paired = &start.checked_add(frame.len())?;
     if exact_indexed_header_at(bytes, *paired, count_record_index)? != "267" {
         return None;
     }
-    let frame = bytes.get(*start..*paired)?;
     let owner = crate::design::decode::parameters::parse_parameter_owner(frame)?;
     if owner.class_tag.as_str() != "426"
         || owner.record_index != count_record_index
@@ -99,7 +98,7 @@ fn exact_legacy_mirror_scope_count(
         count_record_index,
         owner
             .evaluated_value_offset
-            .absolute(u64::try_from(*start).ok()?)?,
+            .absolute(u64::try_from(start).ok()?)?,
     ))
 }
 
@@ -383,10 +382,10 @@ fn mirror_combine(
     let construction = scope.mirror_construction()?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let record = marked_record_reference(bytes, empty_prologue_end(bytes, start)?)?;
-    if stream_types.get(u64::from(record)) != Some(MIRROR_SETTINGS_TYPE) {
+    if stream_types.version_of(record, MIRROR_SETTINGS_TYPE.0) != Some(MIRROR_SETTINGS_TYPE.1) {
         return None;
     }
-    let at = *records.offsets(record).first()?;
+    let at = records.sole_start(bytes, record)?;
     let frame = bytes.get(at..at.checked_add(settings_prefix::LEN)?)?;
     let agrees = frame.get(settings_prefix::ZERO_RUN_10..settings_prefix::COMBINE)? == [0; 10]
         && marked_record_reference(frame, settings_prefix::STITCH_TOLERANCE_REFERENCE)

@@ -3,6 +3,8 @@
 //! record-framing parser for PTC Creo Elements/Direct (`CoCreate` /
 //! `OneSpace Designer` / `SolidDesigner`) package, bundle, and content streams.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::take_at;
@@ -389,7 +391,7 @@ pub(crate) fn probe_header_signature(bytes: &[u8]) -> Option<SignatureMatch> {
         return None;
     }
     let probe_len = bytes.len().min(MAX_HEADER_PROBE_BYTES);
-    let window = strip_utf8_bom(&bytes[..probe_len]);
+    let window = strip_utf8_bom(bytes.get(..probe_len)?);
     let first_line_bytes = first_nonempty_line(window)?;
     if first_line_bytes.is_empty()
         || first_line_bytes.len() > 512
@@ -680,12 +682,16 @@ pub(crate) fn parse_stream(bytes: &[u8], work: &WorkBudget) -> Result<ParsedStre
         }
         lines_scanned = lines_scanned.checked_add(1).unwrap_or(lines_scanned);
 
-        let rest = &body[offset..];
+        let Some(rest) = body.get(offset..) else {
+            break;
+        };
         let line_len = rest
             .iter()
             .position(|&b| b == b'\n')
             .map_or(rest.len(), |idx| idx.checked_add(1).unwrap_or(rest.len()));
-        let raw_line = &rest[..line_len];
+        let Some(raw_line) = rest.get(..line_len) else {
+            break;
+        };
         let trimmed_bytes = trim_line_ending(raw_line);
 
         if is_binary_transition(trimmed_bytes) {
@@ -803,7 +809,7 @@ pub(crate) fn parse_stream(bytes: &[u8], work: &WorkBudget) -> Result<ParsedStre
             }
 
             // Skip optional END_MEMBER line immediately following the payload.
-            if let Some(after_end) = skip_optional_end_member(&body[offset..]) {
+            if let Some(after_end) = body.get(offset..).and_then(skip_optional_end_member) {
                 offset = offset.checked_add(after_end).unwrap_or(body.len());
             }
             continue;
@@ -927,11 +933,13 @@ fn resolve_stream_dialect(
     if has_bundle_members {
         return CoCreateDialect::Bdl;
     }
-    if members.len() == 1 && members[0].kind == MemberKind::Assembly {
-        return CoCreateDialect::Sdac;
-    }
-    if members.len() == 1 && members[0].kind == MemberKind::Part {
-        return CoCreateDialect::Sdpc;
+    if let [single] = members {
+        if single.kind == MemberKind::Assembly {
+            return CoCreateDialect::Sdac;
+        }
+        if single.kind == MemberKind::Part {
+            return CoCreateDialect::Sdpc;
+        }
     }
     if nodes.iter().any(|n| n.kind == NodeKind::Assembly)
         && signature.kind == SignatureKind::Contents
@@ -1021,15 +1029,15 @@ fn parse_framed_member_header(line: &str) -> Option<FramedMemberHeader> {
 
 fn skip_optional_end_member(rest: &[u8]) -> Option<usize> {
     let mut pos = 0;
-    while pos < rest.len() && (rest[pos] == b'\r' || rest[pos] == b'\n') {
+    while rest.get(pos).is_some_and(|&b| b == b'\r' || b == b'\n') {
         pos = pos.checked_add(1)?;
     }
-    let slice = &rest[pos..];
+    let slice = rest.get(pos..)?;
     let line_len = slice
         .iter()
         .position(|&b| b == b'\n')
         .map_or(slice.len(), |idx| idx.checked_add(1).unwrap_or(slice.len()));
-    let trimmed = std::str::from_utf8(trim_line_ending(&slice[..line_len]))
+    let trimmed = std::str::from_utf8(trim_line_ending(slice.get(..line_len)?))
         .ok()?
         .trim();
     if trimmed.eq_ignore_ascii_case("END_MEMBER") {
@@ -1069,10 +1077,11 @@ fn parse_member_line(line: &str, in_contents_block: bool) -> Option<StreamMember
 
 fn parse_pipe_member(line: &str) -> Option<StreamMember> {
     let parts: Vec<&str> = line.split('|').map(str::trim).collect();
-    if parts.len() < 2 || parts[0].is_empty() {
+    let &first = parts.first()?;
+    if parts.len() < 2 || first.is_empty() {
         return None;
     }
-    let name = truncate_field(parts[0]);
+    let name = truncate_field(first);
     let kind_str = parts.get(1).copied();
     let declared_size = parts.get(2).and_then(|s| s.parse::<u64>().ok());
     let parent = parts
@@ -1104,8 +1113,7 @@ fn parse_member_fields(rest: &str) -> Option<StreamMember> {
     let mut has_transform = false;
 
     let mut idx = 0;
-    while idx < tokens.len() {
-        let token = &tokens[idx];
+    while let Some(token) = tokens.get(idx) {
         if let Some(keyword) = token.strip_prefix(':') {
             if let Some(val) = tokens.get(idx.checked_add(1).unwrap_or(tokens.len())) {
                 match keyword.to_ascii_lowercase().as_str() {
@@ -1190,8 +1198,7 @@ fn parse_hierarchy_line(line: &str) -> Option<ParsedNodeOutcome> {
     let mut invalid_transform = false;
 
     let mut idx = 0;
-    while idx < tokens.len() {
-        let token = &tokens[idx];
+    while let Some(token) = tokens.get(idx) {
         if let Some(keyword) = token.strip_prefix(':') {
             if let Some(val) = tokens.get(idx.checked_add(1).unwrap_or(tokens.len())) {
                 match keyword.to_ascii_lowercase().as_str() {
@@ -1479,11 +1486,11 @@ fn first_nonempty_line(bytes: &[u8]) -> Option<&[u8]> {
             .iter()
             .position(|&b| b == b'\n')
             .map_or(rest.len(), |idx| idx.checked_add(1).unwrap_or(rest.len()));
-        let line = trim_line_ending(&rest[..len]);
+        let line = trim_line_ending(rest.get(..len)?);
         if !line.iter().all(u8::is_ascii_whitespace) {
             return Some(line);
         }
-        rest = &rest[len..];
+        rest = rest.get(len..)?;
     }
     None
 }

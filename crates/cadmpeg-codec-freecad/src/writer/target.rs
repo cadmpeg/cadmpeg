@@ -7,6 +7,8 @@
 //!
 //! [`Encoder::plan`]: cadmpeg_ir::codec::write::Encoder::plan
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
@@ -28,6 +30,7 @@ use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_lower::edits::dropped_edits;
 
 use super::parametric::edits::ParameterEdits;
+use super::parametric::Refused;
 use super::{recover, write, Omissions, WriteOutcome};
 use crate::dialect::FcstdDialect;
 use crate::framing::{self, ARCHIVE_FRAMING_ID};
@@ -289,14 +292,17 @@ fn construct(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<ExportBo
     if !super::parametric::has_history(ir) {
         return super::synthesis::plan(ctx, input);
     }
-    let reason = match super::parametric::plan(ctx, ir) {
-        Err(CodecError::NotImplemented(reason)) => reason,
-        planned => return planned,
+    let (at, reason) = match super::parametric::plan(ctx, ir) {
+        Err(Refused {
+            at,
+            error: CodecError::NotImplemented(reason),
+        }) => (at, reason),
+        planned => return planned.map_err(|refused| refused.error),
     };
     if super::design::exceeds_parametric(ir) {
         return super::synthesis::plan_with_design(ctx, input, &reason);
     }
-    if let Some((at, reason)) = super::parametric::refusal(ctx, ir) {
+    if let Some(at) = at {
         if let Some(body) = super::parametric::plan_over_stored(ctx, ir, at, &reason)? {
             return Ok(body);
         }
@@ -311,7 +317,7 @@ fn construct_complete(
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
     if super::parametric::has_history(input.ir()) {
-        super::parametric::plan(ctx, input.ir())
+        super::parametric::plan(ctx, input.ir()).map_err(|refused| refused.error)
     } else {
         super::synthesis::plan_every_body(ctx, input)
     }
@@ -546,7 +552,7 @@ pub(super) fn retained_baseline<'a>(
     }
     let mut names = HashSet::new();
     let mut document_xml = None;
-    let mut entries = Vec::with_capacity(records.len());
+    let mut entries = Vec::new();
     for entry in records {
         if !names.insert(entry.name().to_owned()) {
             omitted.push(super::DUPLICATE_ENTRY, entry.id());
@@ -647,7 +653,7 @@ fn read_entries(
     let checked = Schedule::default().map(read.len(), |at| {
         read[at].1.as_ref().and_then(StoredEntry::check)
     });
-    let mut records = Vec::with_capacity(read.len());
+    let mut records = Vec::new();
     let mut unreadable = Vec::new();
     for ((id, record), crc32) in read.into_iter().zip(checked) {
         match (record, crc32) {

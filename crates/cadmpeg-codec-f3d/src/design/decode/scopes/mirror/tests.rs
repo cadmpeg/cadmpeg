@@ -186,3 +186,20 @@ fn a_recipe_program_over_the_limit_costs_the_mirror_plane_and_is_reported() {
     .unwrap();
     assert_eq!(losses.len(), 1, "{losses:?}");
 }
+
+#[test]
+fn a_plane_selection_reads_its_type_in_either_letter_case() {
+    use crate::design::decode::operands::entity_selections::selection_plane_frame;
+    use cadmpeg_f3d_native::records::feature::mirror::PLANE_FRAME_TYPE;
+    let (bytes, header, _) = selection_with_frame(1, [0.0, 0.0, 1.0]);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let lower = PLANE_FRAME_TYPE.0.to_ascii_lowercase();
+    let types = crate::design::decode::meta::StreamTypes::from_iter([(
+        90,
+        (lower.as_str(), PLANE_FRAME_TYPE.1),
+    )]);
+
+    let frame = selection_plane_frame(&bytes, &records, &header, &types).expect("plane frame");
+
+    assert_eq!(frame.record_index, 90);
+}

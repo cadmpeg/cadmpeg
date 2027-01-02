@@ -871,7 +871,8 @@ fn decode_arithmetic(
         return None;
     }
     let mut sum = 0u32;
-    let mut ends = Vec::with_capacity(entries.len());
+    let mut ends = Vec::new();
+    ends.try_reserve_exact(entries.len()).ok()?;
     for entry in entries {
         sum = sum.checked_add(entry.occurrence_count)?;
         ends.push(sum);

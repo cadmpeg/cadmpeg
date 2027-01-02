@@ -921,3 +921,19 @@ fn recipe_envelope_reads_the_program_after_the_family_name_and_reads_only_whole_
     assert_eq!(kept.program, vec![7]);
     assert!(super::recipe_envelope(&bytes, 0, 15, 4, 22).is_none());
 }
+
+#[test]
+fn one_reference_per_operand_skips_an_adjacent_recipes_run() {
+    let mut prefix = vec![0; 10];
+    prefix.extend_from_slice(&0u32.to_le_bytes());
+    prefix.extend_from_slice(&1u32.to_le_bytes());
+    prefix.push(1);
+    prefix.extend_from_slice(&500u32.to_le_bytes());
+    prefix.extend_from_slice(&[0; 6]);
+    // The header of the standard form.
+    prefix.extend_from_slice(&1u32.to_le_bytes());
+    prefix.extend_from_slice(&3u32.to_le_bytes());
+    prefix.extend_from_slice(&1u32.to_le_bytes());
+    assert!(super::is_standard_recipe_reference_frame(&prefix));
+    assert!(super::one_reference_per_operand(&prefix, &[]));
+}

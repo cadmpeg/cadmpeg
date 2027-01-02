@@ -245,11 +245,8 @@ fn position_locator_start(
 ) -> Option<usize> {
     let position = super::position::registered(scope, types)?;
     types
-        .get(u64::from(target.value))
-        .is_some_and(|(guid, version)| {
-            super::position::admits_locator_version(position, version)
-                && guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
-        })
+        .version_of(target.value, WIDE_PATH_LOCATOR_TYPE_GUID)
+        .is_some_and(|version| super::position::admits_locator_version(position, version))
         .then(|| envelope_search_start(scope))
         .flatten()
 }
@@ -340,9 +337,7 @@ pub(super) fn version_four_wide_prefix_loss(
     types: &StreamTypes<'_>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let link = path.link();
-    let (guid, version) = types.get(u64::from(link.locator_record_index))?;
-    if version != 4
-        || !guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
+    if types.version_of(link.locator_record_index, WIDE_PATH_LOCATOR_TYPE_GUID) != Some(4)
         || path.byte_offset().checked_sub(link.locator_byte_offset)?
             != u64_from_index(crate::layout::assembly_wide_null_matrix_locator::LEN)
     {
@@ -661,12 +656,8 @@ fn exact_assembly_operand_path_envelope(
     let zero_marker_position_wrapper = position_identity
         && bytes.get(wrapper_at.checked_add(v4_wrapper::MARKER)?)
             == Some(&v4_wrapper::MARKER_VALUE)
-        && stream_types
-            .get(u64::from(wrapper_record_index))
-            .is_some_and(|(guid, version)| {
-                version == crate::design::decode::occurrence_path::PATH_WRAPPER_VERSION
-                    && guid.eq_ignore_ascii_case(PATH_WRAPPER_TYPE_GUID)
-            });
+        && stream_types.version_of(wrapper_record_index, PATH_WRAPPER_TYPE_GUID)
+            == Some(crate::design::decode::occurrence_path::PATH_WRAPPER_VERSION);
     wrapper_head(bytes, wrapper_at)?;
     if variable_reference && wrapper_class_tag != "397"
         || (!counted_wrapper && path_references.len() != 1)
@@ -705,20 +696,15 @@ fn exact_assembly_operand_path_envelope(
     retain_path(retained, form)?;
     let mut paths = path_spans.into_iter().map(|(record_index, start, limit)| {
         if (compact_as_built || super::assembly_v3::registered(scope, stream_types))
-            && !stream_types
-                .get(u64::from(record_index))
-                .is_some_and(|(guid, version)| {
-                    guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID)
-                        && version
-                            == crate::design::decode::occurrence_path::TYPED_OCCURRENCE_PATH_VERSION
-                })
+            && stream_types.version_of(record_index, TYPED_OCCURRENCE_PATH_TYPE_GUID)
+                != Some(crate::design::decode::occurrence_path::TYPED_OCCURRENCE_PATH_VERSION)
         {
             return None;
         }
         let type_guid = stream_types
             .get(u64::from(record_index))
             .map(|(guid, _)| guid)
-            .filter(|guid| guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID));
+            .filter(|_| stream_types.is(record_index, TYPED_OCCURRENCE_PATH_TYPE_GUID));
         exact_assembly_operand_path(bytes, start, record_index, limit, link.clone(), type_guid)
     });
     let mut path = paths.next()??;

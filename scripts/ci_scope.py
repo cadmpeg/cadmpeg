@@ -45,6 +45,7 @@ PYTHON_ONLY = {
     'render-format-support.py', 'generate-annex-a.py', 'rewrite-f3d-native-callers.py',
     'split-f3d-open-items.py',
     'split-f3d-spec.py',
+    'perf_gate.py', 'perf_inputs.py',
 }
 PYTHON_ONLY |= {'test_' + name.replace('-', '_') for name in PYTHON_ONLY}
 # The pre-PR checker, its per-check modules and their tests read no Rust build
@@ -55,7 +56,8 @@ PREFLIGHT_TOOL = re.compile(r'scripts/(?:preflight(?:_\w+)?|test_preflight\w*)\.
 STATIC_ONLY = {
     'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'LEGAL.md', 'LICENSE',
     'LICENSE-docs', 'README.md', 'SECURITY.md', '.gitignore',
-    'docs/arithmetic-boundaries.toml', 'docs/codec-facade.toml', 'docs/evaluations.toml', 'docs/module-layers.toml',
+    'docs/allocation-boundaries.toml', 'docs/arithmetic-boundaries.toml', 'docs/codec-facade.toml',
+    'docs/evaluations.toml', 'docs/indexing-boundaries.toml', 'docs/module-layers.toml',
     'corpus/README.md', 'corpus/manifest.example.toml',
     '.github/PULL_REQUEST_TEMPLATE.md', '.github/dependabot.yml',
 }

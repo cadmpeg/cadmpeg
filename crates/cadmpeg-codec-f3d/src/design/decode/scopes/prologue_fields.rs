@@ -46,27 +46,47 @@ pub(super) fn u32_pair_at(bytes: &[u8], [first, second]: [usize; 2]) -> Option<[
     ])
 }
 
-pub(super) fn nullable_slots(
+pub(super) fn nullable_slots<const N: usize>(
     bytes: &[u8],
     at: usize,
     typed: bool,
-) -> Option<([Option<u32>; 7], usize)> {
+) -> Option<([Option<u32>; N], usize)> {
+    let mut cursor = at;
+    let mut slots = [None; N];
+    for slot in &mut slots {
+        (*slot, cursor) = nullable_reference(bytes, cursor, typed)?;
+    }
+    Some((slots, cursor))
+}
+
+/// The target of the reference that may stand at `at`, and the position after
+/// it: the byte 0, or a local reference in the spelling `typed` names.
+pub(super) fn nullable_reference(
+    bytes: &[u8],
+    at: usize,
+    typed: bool,
+) -> Option<(Option<u32>, usize)> {
+    if !flag_byte_at(bytes, at)? {
+        return Some((None, at.checked_add(1)?));
+    }
     let width = if typed {
         TYPED_LOCAL_REFERENCE_LEN
     } else {
         MARKED_REFERENCE_LEN
     };
-    let mut cursor = at;
-    let mut slots = [None; 7];
-    for slot in &mut slots {
-        if flag_byte_at(bytes, cursor)? {
-            *slot = Some(local_reference_target(bytes, cursor, typed)?);
-            cursor = cursor.checked_add(width)?;
-        } else {
-            cursor = cursor.checked_add(1)?;
-        }
-    }
-    Some((slots, cursor))
+    let target = local_reference_target(bytes, at, typed)?;
+    Some((Some(target), at.checked_add(width)?))
+}
+
+/// [`nullable_reference`] whose target, where it names one, is in `members`.
+pub(super) fn nullable_member(
+    bytes: &[u8],
+    at: usize,
+    typed: bool,
+    members: &[u32],
+) -> Option<(Option<u32>, usize)> {
+    nullable_reference(bytes, at, typed)
+        .filter(|(target, _)| target.is_none_or(|target| members.contains(&target)))
 }
 
 pub(super) fn reference_slots_end(
@@ -75,12 +95,12 @@ pub(super) fn reference_slots_end(
     presence: [bool; 7],
     members: &[u32],
 ) -> Option<usize> {
-    let (slots, end) = nullable_slots(bytes, at, false)?;
+    let (slots, end) = nullable_slots::<7>(bytes, at, false)?;
     (slots.map(|slot| slot.is_some()) == presence && all_members(&slots, members)).then_some(end)
 }
 
 pub(super) fn member_slots_end(bytes: &[u8], at: usize, members: &[u32]) -> Option<usize> {
-    let (slots, end) = nullable_slots(bytes, at, false)?;
+    let (slots, end) = nullable_slots::<7>(bytes, at, false)?;
     all_members(&slots, members).then_some(end)
 }
 

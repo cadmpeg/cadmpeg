@@ -126,6 +126,11 @@ pub(crate) fn state_document_units(
         if let Some(read) = &read {
             losses.extend(assumption_note(read));
             losses.extend(prefix_note(read));
+        } else if stores_unit_settings(scan) {
+            losses.push(F3dLossCode::SettingsLengthUnitUnread.note(
+                "the design stores display unit settings that name no length unit the decoder \
+                 reads, so the document states no display length unit",
+            ));
         }
     }
 }
@@ -384,6 +389,22 @@ fn document_length_unit_read(scan: &ContainerScan) -> Option<LengthUnitRead> {
         }
     }
     None
+}
+
+/// Whether a design stream registers its `AssetSettings` record or stores a
+/// `UnitSystems` collection.
+fn stores_unit_settings(scan: &ContainerScan) -> bool {
+    scan.entries
+        .iter()
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+        .any(|entry| {
+            matches!(
+                asset_settings_registration(scan, &entry.name),
+                AssetSettingsRegistration::Record(_)
+            ) || scan
+                .entry_bytes(&entry.name)
+                .is_ok_and(|bytes| collection_counts(bytes).next().is_some())
+        })
 }
 
 fn stream_length_unit(
@@ -695,6 +716,25 @@ pub(crate) mod tests {
                 .map(|loss| loss.code.clone())
                 .collect::<Vec<_>>(),
             [F3dLossCode::SettingsLengthUnitCustomAssumed.kind()]
+        );
+    }
+
+    #[test]
+    fn a_collection_that_states_no_known_unit_is_reported() {
+        let bytes = stream([
+            "centimeter",
+            "millimeter",
+            "meter",
+            "inch",
+            "foot",
+            "furlong",
+        ]);
+        let (unit, losses) = stated(&bytes);
+        assert_eq!(unit, None);
+        let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
+        assert_eq!(
+            codes,
+            [crate::loss::F3dLossCode::SettingsLengthUnitUnread.kind()]
         );
     }
 

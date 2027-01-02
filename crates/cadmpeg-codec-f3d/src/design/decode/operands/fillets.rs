@@ -89,25 +89,32 @@ pub(crate) fn edge_operand_keys(operands: &[DesignEdgeOperand]) -> EdgeOperandKe
         .collect()
 }
 
-/// parameters, neither fixed lanes nor an admitted list of sets, and no radius
+/// Whether `scope` is a Fillet with operand groups and owned parameters that
+/// has neither fixed lanes nor an admitted list of sets.
+fn fillet_set_list_is_unread(
+    scope: &DesignParameterScope,
+    groups: &ScopeGroups<'_>,
+    owners: &[DesignParameterOwner],
+) -> bool {
+    design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Fillet)
+        && scope.fixed_fillet_parameters().is_none()
+        && scope
+            .fillet_sets()
+            .is_none_or(|list| list.treating_sets().is_empty())
+        && scope.full_rounds().is_none()
+        && scope.referenced_owners(owners).next().is_some()
+        && !groups.of_scope(scope).is_empty()
+}
+
+/// Whether the set list of `scope` is unread and no radius group stands for it.
 pub(crate) fn fillet_set_list_is_unadmitted(
     scope: &DesignParameterScope,
     groups: &ScopeGroups<'_>,
     radius_groups: &[DesignFilletRadiusGroup],
     owners: &[DesignParameterOwner],
 ) -> bool {
-    if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet)
-        || scope.fixed_fillet_parameters().is_some()
-        || scope
-            .fillet_sets()
-            .is_some_and(|list| !list.treating_sets().is_empty())
-        || scope.full_rounds().is_some()
-    {
-        return false;
-    }
     let stream = native_stream(&scope.id);
-    scope.referenced_owners(owners).next().is_some()
-        && !groups.of_scope(scope).is_empty()
+    fillet_set_list_is_unread(scope, groups, owners)
         && radius_groups.iter().all(|group| {
             native_stream(&group.id) != stream || group.scope_record_index != scope.record_index
         })
@@ -122,10 +129,15 @@ pub(crate) fn fillet_set_list_losses(
     let groups = ScopeGroups::of(groups);
     scopes
         .iter()
-        .filter(|scope| fillet_set_list_is_unadmitted(scope, &groups, radius_groups, owners))
+        .filter(|scope| {
+            // A list that is read in part is charged by its reader where a
+            // radius group stands for it.
+            (scope.fillet_sets().is_none() && fillet_set_list_is_unread(scope, &groups, owners))
+                || fillet_set_list_is_unadmitted(scope, &groups, radius_groups, owners)
+        })
         .map(|scope| {
             crate::loss::F3dLossCode::FeatureFilletSetListNative.note(format!(
-                "scope {} retains its operand groups and owned parameters because its fillet set list is not an admitted form",
+                "scope {} has a fillet set list that is not an admitted form; its corner style, tangent chain and curvature continuity are not stated",
                 scope.id
             ))
         })

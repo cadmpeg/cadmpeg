@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::sheet_metal_rule::typed;
+use super::prologue_fields::nullable_reference;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::design::{design_feature_family, DesignFeatureFamily};
@@ -121,11 +121,15 @@ pub(in crate::design) fn exact_fixed_scalar(
                 || repeated_owner != owner
                 || trailing_owner != owner
                 || companion_indices != [record_index.checked_add(1)?, record_index.checked_add(2)?]
-                || parameter.1 != "7A6A3D31-BE74-4E19-9115-20642944C2E4"
-                || !matches!(
-                    presentation.1,
-                    "6CCF41D5-40BE-48ED-A834-18F3EAED6C57" | "8C780195-72C0-4A56-A911-E43AB14357F2"
-                )
+                || !parameter
+                    .1
+                    .eq_ignore_ascii_case("7A6A3D31-BE74-4E19-9115-20642944C2E4")
+                || ![
+                    "6CCF41D5-40BE-48ED-A834-18F3EAED6C57",
+                    "8C780195-72C0-4A56-A911-E43AB14357F2",
+                ]
+                .iter()
+                .any(|guid| guid.eq_ignore_ascii_case(presentation.1))
                 || slice(typed_extrude_scalar::ZERO_RUN, typed_extrude_scalar::VALUE)
                     != Some(&[0; 4])
             {
@@ -189,12 +193,7 @@ pub(in crate::design::decode) fn marked_reference(bytes: &[u8], at: usize) -> Op
 }
 
 pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize) -> Option<u32> {
-    if bytes.get(at) != Some(&1)
-        || bytes.get(at.checked_add(5_usize)?..at.checked_add(11_usize)?)? != [0; 6]
-    {
-        return None;
-    }
-    View::u32_le_at(bytes, at.checked_add(1_usize)?)
+    cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, false)
 }
 
 /// The target of a reference, or `None` for a null reference.
@@ -249,14 +248,9 @@ impl Members<'_> {
     }
 
     pub(super) fn reference(&mut self) -> Option<Nullable> {
-        match self.0.u8()? {
-            0 => return Some(Nullable::Absent),
-            1 => {}
-            _ => return None,
-        }
-        let target = self.0.u32_le()?;
-        self.zeros(const { MARKED_REFERENCE_LEN - 5 })?;
-        Some(Nullable::Record(target))
+        let (target, len) = nullable_reference(self.0.unread(), 0, false)?;
+        self.0.skip(len)?;
+        Some(target.map_or(Nullable::Absent, Nullable::Record))
     }
 
     pub(super) fn run(&mut self) -> Option<Vec<u32>> {
@@ -321,16 +315,17 @@ pub(super) fn bind_typed_scope<T>(
     read: impl Fn(&DesignParameterScope) -> Option<T>,
     slot: impl for<'a> Fn(DesignScopePayloadMut<'a>) -> Option<&'a mut Option<T>>,
 ) {
-    for scope in scopes
-        .iter_mut()
-        .filter(|scope| scope.kind() == kind && typed(types, scope.record_index, guid, version))
-    {
+    for scope in scopes.iter_mut().filter(|scope| {
+        scope.kind() == kind && types.version_of(scope.record_index, guid) == Some(version)
+    }) {
         let value = read(scope);
         if let Some(slot) = slot(scope.payload_mut()) {
             *slot = value;
         }
     }
 }
+
+pub(super) const FACE_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
 pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = local_reference_len(false);
 

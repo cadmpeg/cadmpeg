@@ -937,11 +937,16 @@ impl<'r> Replay<'_, 'r> {
     /// field lists, or when a node has no bytes to write.
     pub fn write(&self) -> Result<Written, TransmitError> {
         let order = self.transmit_order();
-        let mut out = Vec::with_capacity(self.last_written_len.get().max(self.frame.header.len()));
+        let mut out = Vec::new();
+        out.try_reserve(self.last_written_len.get().max(self.frame.header.len()))
+            .map_err(|_| TransmitError::Reframe)?;
         out.extend_from_slice(self.frame.header);
         let mut written = BTreeMap::<u16, &SchemaPlan>::new();
         let mut seen_kinds: Vec<Option<&SchemaPlan>> = Vec::new();
-        let mut expected = Vec::with_capacity(self.state.nodes.len());
+        let mut expected = Vec::new();
+        expected
+            .try_reserve_exact(self.state.nodes.len())
+            .map_err(|_| TransmitError::Reframe)?;
         let mut write = |kind: u16,
                          xmt: u32,
                          plan: &'r SchemaPlan,
@@ -959,9 +964,17 @@ impl<'r> Replay<'_, 'r> {
                 written.insert(kind, plan);
                 if slot >= seen_kinds.len() {
                     let needed = slot.checked_add(1).ok_or(TransmitError::Reframe)?;
-                    seen_kinds.resize(needed, None);
+                    let grow = needed
+                        .checked_sub(seen_kinds.len())
+                        .ok_or(TransmitError::Reframe)?;
+                    seen_kinds
+                        .try_reserve_exact(grow)
+                        .map_err(|_| TransmitError::Reframe)?;
+                    seen_kinds.extend(std::iter::repeat_with(|| None).take(grow));
                 }
-                seen_kinds[slot] = Some(plan);
+                if let Some(cell) = seen_kinds.get_mut(slot) {
+                    *cell = Some(plan);
+                }
                 out.extend_from_slice(declaration.ok_or(TransmitError::Reframe)?);
             }
             out.extend_from_slice(encoding.ok_or(TransmitError::Reframe)?);

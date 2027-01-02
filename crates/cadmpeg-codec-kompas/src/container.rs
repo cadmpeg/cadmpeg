@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ASCON KOMPAS-3D container detection, ZIP and OLE2 CFBF opening,
 //! cross-format disambiguation, stream classification, and `ContainerSummary`.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -352,7 +359,7 @@ pub(crate) fn detect_whole(
             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
             Err(_) => return Ok(Confidence::No),
         };
-        return Ok(if is_kompas_cfb_snapshot(ctx, &snapshot) {
+        return Ok(if is_kompas_cfb_snapshot(ctx, &snapshot)? {
             Confidence::High
         } else {
             Confidence::No
@@ -392,7 +399,7 @@ pub(crate) fn open<'a>(
                 "input is not a readable KOMPAS-3D OLE2 compound container".into(),
             ),
         })?;
-        if !is_kompas_cfb_snapshot(ctx, &snapshot) {
+        if !is_kompas_cfb_snapshot(ctx, &snapshot)? {
             return Err(CodecError::WrongFormat(
                 "OLE2 compound file does not carry KOMPAS-3D stream or metadata markers".into(),
             ));
@@ -587,10 +594,11 @@ pub(crate) fn inventory_zip(
         if entry.is_folder() {
             continue;
         }
-        inv.total_members = inv
-            .total_members
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("ZIP archive member count overflows u64"))?;
+        let Some(next_total) = inv.total_members.checked_add(1) else {
+            inv.probe_capped = true;
+            break;
+        };
+        inv.total_members = next_total;
         classify_member_into_inventory(&entry.name, &mut inv);
     }
 
@@ -628,10 +636,11 @@ pub(crate) fn inventory_ole2(
     let mut inv = StreamInventory::default();
     for entry in snapshot.entries() {
         if let CompoundEntry::Stream(stream) = entry {
-            inv.total_members = inv
-                .total_members
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("OLE2 stream count overflows u64"))?;
+            let Some(next_total) = inv.total_members.checked_add(1) else {
+                inv.probe_capped = true;
+                break;
+            };
+            inv.total_members = next_total;
             classify_member_into_inventory(stream.path(), &mut inv);
         }
     }
@@ -651,7 +660,7 @@ pub(crate) fn inventory_ole2(
             let Some(stream) = snapshot.stream(&stream_path) else {
                 continue;
             };
-            if let Some(head) = probe_ole2_stream_head(ctx, snapshot, stream) {
+            if let Some(head) = probe_ole2_stream_head(ctx, snapshot, stream)? {
                 probe_c3d_bytes(&head, &mut inv.c3d_markers);
             }
         }
@@ -822,9 +831,8 @@ fn read_xml_member(
         )));
         return Ok(None);
     }
-    let view = match snapshot.open(ctx, member_name) {
+    let view = match ctx.run_part(|| snapshot.open(ctx, member_name))? {
         Ok(view) => view,
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
         Err(error) => {
             losses.push(KompasLossCode::ManifestUnreadable.note(format!(
                 "XML member `{member_name}` could not be expanded: {error}"
@@ -859,9 +867,14 @@ fn probe_zip_member_head(
         ZipCompression::Stored => {
             let slice = stored.window();
             let len = slice.len().min(MAX_PROBE_BYTES);
-            Ok(Some(slice[..len].to_vec()))
+            Ok(slice.get(..len).map(<[u8]>::to_vec))
         }
-        ZipCompression::Deflate => ctx.inflate_probe(stored, MAX_PROBE_BYTES, false),
+        ZipCompression::Deflate => {
+            match ctx.run_part(|| ctx.inflate_probe(stored, MAX_PROBE_BYTES, false))? {
+                Ok(head) => Ok(head),
+                Err(_) => Ok(None),
+            }
+        }
         ZipCompression::Zstd | ZipCompression::Unsupported(_) => Ok(None),
     }
 }
@@ -870,19 +883,19 @@ fn probe_ole2_stream_head(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     entry: &CompoundStreamEntry,
-) -> Option<Vec<u8>> {
+) -> Result<Option<Vec<u8>>, CodecError> {
     if entry.logical_size() == 0
         || entry.logical_size() > ole2::MAX_OLE_STREAM_BYTES
         || entry.chain_error().is_some()
     {
-        return None;
+        return Ok(None);
     }
-    let Ok(view) = snapshot.open(ctx, entry) else {
-        return None;
+    let Ok(view) = ctx.run_part(|| snapshot.open(ctx, entry))? else {
+        return Ok(None);
     };
     let slice = view.window();
     let len = slice.len().min(MAX_PROBE_BYTES);
-    Some(slice[..len].to_vec())
+    Ok(slice.get(..len).map(<[u8]>::to_vec))
 }
 
 fn probe_c3d_bytes(bytes: &[u8], markers: &mut BTreeSet<String>) {
@@ -898,33 +911,37 @@ fn probe_c3d_bytes(bytes: &[u8], markers: &mut BTreeSet<String>) {
     if xml::contains_ci(bytes, b"mbmodel") {
         markers.insert("MbModel".to_owned());
     }
-    if bytes.len() >= 2
-        && (bytes[0] & 0x0f) == 8
-        && (bytes[0] >> 4) <= 7
-        && ((u16::from(bytes[0]) << 8) | u16::from(bytes[1])).is_multiple_of(31)
-    {
-        markers.insert("zlib".to_owned());
+    if let (Some(&cmf), Some(&flg)) = (bytes.first(), bytes.get(1)) {
+        if (cmf & 0x0f) == 8
+            && (cmf >> 4) <= 7
+            && ((u16::from(cmf) << 8) | u16::from(flg)).is_multiple_of(31)
+        {
+            markers.insert("zlib".to_owned());
+        }
     }
 }
 
-fn is_kompas_cfb_snapshot(ctx: &DecodeContext<'_>, snapshot: &CompoundSnapshot<'_>) -> bool {
+fn is_kompas_cfb_snapshot(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+) -> Result<bool, CodecError> {
     let has = |path: &str| snapshot.entry(path).is_some();
     if has_foreign_cfb_marker(has) {
-        return false;
+        return Ok(false);
     }
     if has_strong_kompas_cfb_evidence(has) {
-        return true;
+        return Ok(true);
     }
     if !has_any_kompas_cfb_candidate(has) {
-        return false;
+        return Ok(false);
     }
 
     // Check content-level markers inside `MetaInfo`, `FileHeader`, or `\x05SummaryInformation`.
     for stream_name in ["MetaInfo", "MetaInfo.xml", "FileHeader"] {
         if let Some(entry) = snapshot.stream(stream_name) {
-            if let Some(head) = probe_ole2_stream_head(ctx, snapshot, entry) {
+            if let Some(head) = probe_ole2_stream_head(ctx, snapshot, entry)? {
                 if ole2::stream_bytes_mention_kompas(&head) {
-                    return true;
+                    return Ok(true);
                 }
             }
         }
@@ -934,14 +951,14 @@ fn is_kompas_cfb_snapshot(ctx: &DecodeContext<'_>, snapshot: &CompoundSnapshot<'
             && summary_entry.logical_size() <= ole2::MAX_OLE_STREAM_BYTES
             && summary_entry.chain_error().is_none()
         {
-            if let Ok(view) = snapshot.open(ctx, summary_entry) {
+            if let Ok(view) = ctx.run_part(|| snapshot.open(ctx, summary_entry))? {
                 if ole2::summary_info_mentions_kompas(view) {
-                    return true;
+                    return Ok(true);
                 }
             }
         }
     }
-    false
+    Ok(false)
 }
 
 fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence, CodecError> {

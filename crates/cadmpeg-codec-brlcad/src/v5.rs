@@ -3,13 +3,18 @@
 //! parsing, `ID_BOT` mesh parsing, and `ID_COMBINATION` tree parsing.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{index_from_u32, index_from_u64, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{
+    index_from_u32, index_from_u64, ArenaClass, DecodeContext, View, WorkBudget,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::csg::{self, CsgPrimitiveKind, ParsedCsgPrimitive};
 use crate::csg_extended::{self, ExtendedPrimitiveKind, ParsedExtendedPrimitive};
@@ -535,6 +540,7 @@ pub(crate) fn parse_v5(
     mut root: View<'_>,
     budget: &WorkBudget,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<ParsedV5, CodecError> {
     if !looks_like_v5_header(root.window()) {
         return Err(CodecError::WrongFormat(
@@ -635,9 +641,12 @@ pub(crate) fn parse_v5(
             break;
         }
 
-        let record_end = record_offset
-            .checked_add(total_bytes)
-            .ok_or_else(|| CodecError::Malformed("BRL-CAD v5 record end overflow".into()))?;
+        let Some(record_end) = record_offset.checked_add(total_bytes) else {
+            losses.push(BrlcadLossCode::ContainerMalformed.note(format!(
+                "BRL-CAD v5 record at offset {record_offset} end overflows"
+            )));
+            break;
+        };
         let Some(record_view) = root.child(record_offset, record_end) else {
             break;
         };
@@ -682,12 +691,15 @@ pub(crate) fn parse_v5(
         }
 
         // Interior payload excludes the trailing Magic2 byte.
-        let interior_end = record_end
-            .checked_sub(1)
-            .ok_or_else(|| CodecError::Malformed("BRL-CAD v5 interior end underflow".into()))?;
-        let interior_start = record_offset
-            .checked_add(fixed_and_len)
-            .ok_or_else(|| CodecError::Malformed("BRL-CAD v5 interior start overflow".into()))?;
+        let (Some(interior_end), Some(interior_start)) = (
+            record_end.checked_sub(1),
+            record_offset.checked_add(fixed_and_len),
+        ) else {
+            losses.push(BrlcadLossCode::ContainerMalformed.note(format!(
+                "BRL-CAD v5 interior bounds overflow at offset {record_offset}"
+            )));
+            continue;
+        };
         let Some(mut interior) = record_view.child(interior_start, interior_end) else {
             losses.push(BrlcadLossCode::ContainerMalformed.note(format!(
                 "BRL-CAD v5 interior bounds invalid at offset {record_offset}"
@@ -754,10 +766,28 @@ pub(crate) fn parse_v5(
                     parse_avs(attr_view.unread(), &name, &mut attributes, losses);
                 }
                 DB5_ZZZ_GZIP => {
-                    if let Some(inflated) =
-                        v5_gzip::inflate_gzip_section(ctx, attr_view, &name, "attribute", losses)?
-                    {
-                        parse_avs(&inflated, &name, &mut attributes, losses);
+                    let mut part_losses = Vec::new();
+                    let outcome = ctx.run_part(|| {
+                        v5_gzip::inflate_gzip_section(
+                            ctx,
+                            attr_view,
+                            &name,
+                            "attribute",
+                            &mut part_losses,
+                        )
+                    })?;
+                    losses.extend(part_losses);
+                    match outcome {
+                        Ok(Some(inflated)) => {
+                            parse_avs(&inflated, &name, &mut attributes, losses);
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            let part =
+                                Part::new("brlcad", "gzip-section", attr_view, [ArenaClass::Model])
+                                    .named(format!("{name}#attributes"));
+                            given_up.push(ctx.give_up_part(part, Cause::Unreadable, err)?);
+                        }
                     }
                 }
                 other => {
@@ -802,7 +832,21 @@ pub(crate) fn parse_v5(
             match body_compression {
                 DB5_ZZZ_UNCOMPRESSED => Some(bv),
                 DB5_ZZZ_GZIP => {
-                    body_owned = v5_gzip::inflate_gzip_section(ctx, bv, &name, "body", losses)?;
+                    let mut part_losses = Vec::new();
+                    let outcome = ctx.run_part(|| {
+                        v5_gzip::inflate_gzip_section(ctx, bv, &name, "body", &mut part_losses)
+                    })?;
+                    losses.extend(part_losses);
+                    match outcome {
+                        Ok(inflated) => {
+                            body_owned = inflated;
+                        }
+                        Err(err) => {
+                            let part = Part::new("brlcad", "gzip-section", bv, [ArenaClass::Model])
+                                .named(format!("{name}#body"));
+                            given_up.push(ctx.give_up_part(part, Cause::Unreadable, err)?);
+                        }
+                    }
                     None
                 }
                 other => {
@@ -1182,7 +1226,10 @@ fn parse_bot_body(
         return None;
     }
 
-    let mut vertices = Vec::with_capacity(num_vertices);
+    let mut vertices = Vec::new();
+    if vertices.try_reserve_exact(num_vertices).is_err() {
+        return None;
+    }
     for _ in 0..num_vertices {
         let (x, y, z) = if use_floats {
             (
@@ -1197,7 +1244,10 @@ fn parse_bot_body(
     }
 
     let flip_winding = orientation == BOT_ORIENT_CW;
-    let mut faces = Vec::with_capacity(num_faces);
+    let mut faces = Vec::new();
+    if faces.try_reserve_exact(num_faces).is_err() {
+        return None;
+    }
     for _ in 0..num_faces {
         let a = view.u32_be()?;
         let b = view.u32_be()?;
@@ -1297,7 +1347,10 @@ fn parse_bot_normals(
         return None;
     }
 
-    let mut normals = Vec::with_capacity(num_normals);
+    let mut normals = Vec::new();
+    if normals.try_reserve_exact(num_normals).is_err() {
+        return None;
+    }
     for _ in 0..num_normals {
         let (nx, ny, nz) = if use_floats {
             (
@@ -1317,7 +1370,10 @@ fn parse_bot_normals(
         return None;
     }
 
-    let mut out = Vec::with_capacity(num_face_normals);
+    let mut out = Vec::new();
+    if out.try_reserve_exact(num_face_normals).is_err() {
+        return None;
+    }
     for _ in 0..num_face_normals {
         let i0 = index_from_u32(view.u32_be()?);
         let i1 = index_from_u32(view.u32_be()?);
@@ -1426,7 +1482,10 @@ fn parse_comb_body(
         return None;
     }
 
-    let mut matrices = Vec::with_capacity(nmat);
+    let mut matrices = Vec::new();
+    if matrices.try_reserve_exact(nmat).is_err() {
+        return None;
+    }
     for _ in 0..nmat {
         let mut mat = [0.0_f64; 16];
         for slot in &mut mat {
@@ -1441,7 +1500,10 @@ fn parse_comb_body(
     view.skip(leaf_bytes)?;
 
     let sentinel = width_sentinel(wid);
-    let mut leaves = Vec::with_capacity(nleaf);
+    let mut leaves = Vec::new();
+    if leaves.try_reserve_exact(nleaf).is_err() {
+        return None;
+    }
     for leaf_idx in 0..nleaf {
         let unread = leaf_view.unread();
         let Some(nul_pos) = unread.iter().position(|&b| b == 0) else {

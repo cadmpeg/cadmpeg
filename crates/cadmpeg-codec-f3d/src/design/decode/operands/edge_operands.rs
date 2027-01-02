@@ -197,11 +197,10 @@ pub(crate) fn decode_edge_operands(
                         })
                     })
                     .is_some_and(|types| {
-                        !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
-                            guid.eq_ignore_ascii_case(
-                        cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
-                    )
-                        })
+                        !types.is(
+                            record_index,
+                            cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
+                        )
                     })
                 {
                     return Ok(());

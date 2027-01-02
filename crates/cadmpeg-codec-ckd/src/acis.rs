@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+//! Bounded embedded ACIS/ASM binary and text segment probing for `.ckd` files.
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 //! Bounded embedded ACIS SAT/SAB segment probing under `WorkBudget`.
 //!
 //! Recognizes embedded Spatial ACIS / Autodesk ASM binary (`ACIS BinaryFile`,
@@ -100,7 +104,9 @@ pub(crate) fn probe_stream(
             break;
         }
 
-        let remaining = &bytes[cursor..scan_end];
+        let Some(remaining) = bytes.get(cursor..scan_end) else {
+            break;
+        };
         if remaining.starts_with(ACIS_BINARY_MAGIC) {
             if let Some((seg, consumed)) =
                 probe_binary_segment(stream_name, remaining, cursor, AcisSegmentKind::AcisBinary)
@@ -135,7 +141,9 @@ pub(crate) fn probe_stream(
                 cursor = next;
                 continue;
             }
-        } else if is_sat_line_boundary(bytes, cursor) && remaining[0].is_ascii_digit() {
+        } else if is_sat_line_boundary(bytes, cursor)
+            && remaining.first().is_some_and(u8::is_ascii_digit)
+        {
             if let Some((seg, consumed)) = probe_text_segment(stream_name, remaining, cursor) {
                 out.push(seg);
                 let step = consumed.max(1);
@@ -196,7 +204,7 @@ fn probe_binary_segment(
     // Locate the end of this binary segment: either an End-of-ACIS/ASM-data
     // terminator, or a subsequent ACIS/ASM header, or the end of the slice.
     let search_from = magic_len.min(remaining.len());
-    let tail = &remaining[search_from..];
+    let tail = remaining.get(search_from..).unwrap_or(&[]);
     let (end_rel, terminated) = if let Some(term_end) = find_terminator_end(tail) {
         let total = search_from.checked_add(term_end)?;
         (total, true)
@@ -275,13 +283,13 @@ fn probe_text_segment(
 
 fn next_line(bytes: &[u8]) -> Option<(&str, usize)> {
     let limit = bytes.len().min(MAX_SAT_LINE_BYTES);
-    let window = &bytes[..limit];
+    let window = bytes.get(..limit)?;
     let nl = window.iter().position(|&b| b == b'\n')?;
     let line_end = match nl.checked_sub(1) {
         Some(prev) if window.get(prev) == Some(&b'\r') => prev,
         _ => nl,
     };
-    let text = std::str::from_utf8(&window[..line_end]).ok()?;
+    let text = std::str::from_utf8(window.get(..line_end)?).ok()?;
     let after = nl.checked_add(1)?;
     Some((text, after))
 }
@@ -357,8 +365,11 @@ fn find_terminator_end(bytes: &[u8]) -> Option<usize> {
 fn find_text_terminator_end(bytes: &[u8]) -> Option<usize> {
     let pos = find_terminator_end(bytes)?;
     let mut end = pos;
-    while end < bytes.len() && matches!(bytes[end], b' ' | b'\t' | b'\r' | b'\n') {
-        let saw_nl = bytes[end] == b'\n';
+    while let Some(&b) = bytes.get(end) {
+        if !matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+            break;
+        }
+        let saw_nl = b == b'\n';
         end = end.checked_add(1)?;
         if saw_nl {
             break;

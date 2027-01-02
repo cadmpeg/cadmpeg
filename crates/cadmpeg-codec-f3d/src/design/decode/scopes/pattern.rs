@@ -12,7 +12,6 @@ use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::records::identity::{located_references, located_references_at, Located};
 
-use super::point_direction::sole_start;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
@@ -340,7 +339,7 @@ fn selection_entity(
     registrations: &Registrations<'_>,
     record: u32,
 ) -> Option<patterns::DesignPatternAxisEntity> {
-    let start = sole_start(bytes, records, record)?;
+    let start = records.sole_start(bytes, record)?;
     let class_tag = exact_indexed_header_at(bytes, start, record)?;
     [
         (TRACKED_ENTITY_IDENTITY_TYPE_GUID, false),
@@ -1108,14 +1107,10 @@ fn exact_rectangular_pattern_distribution(
     let block_at = bodies_end.checked_sub(layout::ZERO_RUN)?;
     let mut untyped_body_references = 0_u32;
     for body in &bodies {
-        let is_browser_node =
-            stream_types
-                .get(u64::from(body.value))
-                .is_some_and(|(type_guid, _)| {
-                    type_guid.eq_ignore_ascii_case(
-                        cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-                    )
-                });
+        let is_browser_node = stream_types.is(
+            body.value,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+        );
         if !is_browser_node {
             untyped_body_references = untyped_body_references.checked_add(1)?;
         }
@@ -1592,7 +1587,7 @@ fn exact_axis_entity(
     records: &IndexedRecordOffsets,
     record: u32,
 ) -> Option<patterns::DesignPatternAxisEntity> {
-    let start = sole_start(bytes, records, record)?;
+    let start = records.sole_start(bytes, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let at = u64::try_from(start).ok()?;
     let frame = parse_entity_selection_frame(bytes, record, at, class_tag).or_else(|| {
@@ -1851,15 +1846,8 @@ fn exact_circular_pattern_payload(
                 typed: cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, angle_at)
                     .is_some(),
             };
-            let ref_len = form.reference_len();
-            let widening = if ref_len >= PLAIN_REFERENCE_LEN {
-                ref_len.abs_diff(PLAIN_REFERENCE_LEN)
-            } else {
-                0_usize
-            };
-            let Some(axis_at) = start
-                .checked_add(prefix::AXIS)
-                .and_then(|at| at.checked_add(widening))
+            let Some(axis_at) =
+                start.checked_add(form.widened(prefix::AXIS, &[prefix::ANGLE_OWNER]))
             else {
                 continue;
             };
@@ -1868,9 +1856,8 @@ fn exact_circular_pattern_payload(
             {
                 continue;
             }
-            let Some(prefix_end) = widening
-                .checked_mul(2_usize)
-                .and_then(|delta| start.checked_add(prefix::LEN)?.checked_add(delta))
+            let Some(prefix_end) =
+                start.checked_add(form.widened(prefix::LEN, &[prefix::ANGLE_OWNER, prefix::AXIS]))
             else {
                 continue;
             };

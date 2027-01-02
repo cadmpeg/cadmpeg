@@ -274,7 +274,6 @@ struct StreamScopeContext<'a> {
     entry_name: &'a str,
     stream_view: cadmpeg_core::decode::View<'a>,
     bytes: &'a [u8],
-    stream: &'a str,
     records: &'a IndexedRecordOffsets,
     stream_types: &'a crate::design::decode::meta::StreamTypes<'a>,
     registrations: &'a Registrations<'a>,
@@ -283,6 +282,10 @@ struct StreamScopeContext<'a> {
     axis_classes: &'a HashMap<u32, (&'a str, u32)>,
     chamfer_versions: ChamferVersions,
     body_owners: &'a HashMap<u32, Vec<TimelineBodyOwner>>,
+    /// The scope records that a copy-paste owner names.
+    kept_copies: &'a HashSet<u32>,
+    /// The entity headers of the Sketch module in this stream.
+    sketch_entities: &'a [&'a cadmpeg_f3d_native::records::entity_header::DesignEntityHeader],
     split_face_frames: &'a [crate::design::decode::meta::DesignPrimaryFrame<'a>],
     paste_nodes: &'a super::base_feature::PasteNodes,
     mesh_scope_ranges: &'a HashMap<u64, (usize, usize)>,
@@ -461,13 +464,9 @@ fn read_streams(
                 crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
             {
                 for frame in crate::metastream::primary_record_frames(&meta, bytes.len())? {
-                    if stream_types
-                        .get(frame.entity_id)
-                        .is_some_and(|(registered, _)| {
-                            cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
-                                .iter()
-                                .any(|(guid, _, _)| registered.eq_ignore_ascii_case(guid))
-                        })
+                    if cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
+                        .iter()
+                        .any(|(guid, _, _)| stream_types.is(frame.entity_id, guid))
                         && frame.member_end < frame.end
                     {
                         mesh_scope_ranges.insert(frame.entity_id, (frame.start, frame.member_end));
@@ -477,12 +476,23 @@ fn read_streams(
         }
         let placement_owners = std::sync::OnceLock::new();
         let joint_claims = std::sync::OnceLock::new();
+        let kept_copies = body_owners
+            .values()
+            .flatten()
+            .filter_map(TimelineBodyOwner::kept_copy)
+            .collect::<HashSet<_>>();
+        let sketch_entities = sources
+            .entities
+            .iter()
+            .filter(|entity| {
+                native_stream(&entity.id) == Some(stream.as_str()) && entity.in_sketch_module()
+            })
+            .collect::<Vec<_>>();
         let stream_ctx = StreamScopeContext {
             scan,
             entry_name: &entry.name,
             stream_view,
             bytes,
-            stream: &stream,
             records: &records,
             stream_types: &stream_types,
             registrations: &registrations,
@@ -493,6 +503,8 @@ fn read_streams(
             axis_classes: &axis_classes,
             chamfer_versions: ChamferVersions::from_rows(&class_types),
             body_owners: &body_owners,
+            kept_copies: &kept_copies,
+            sketch_entities: &sketch_entities,
             split_face_frames: &split_face_frames,
             paste_nodes: &paste_nodes,
             mesh_scope_ranges: &mesh_scope_ranges,
@@ -583,6 +595,7 @@ fn read_streams(
             &stream_types,
             scan,
             &mut out[stream_scope_start..],
+            &mut losses,
         )?;
         bind_reciprocal_hole_thread_suppression(
             bytes,
@@ -740,7 +753,6 @@ fn decode_header_chunk(
 ) -> Result<HeaderChunkOutput, CodecError> {
     use scope::DesignFeatureKind as Kind;
     let &ParameterScopeSources {
-        entities,
         parameters,
         parameter_owners,
         component_occurrences,
@@ -750,7 +762,6 @@ fn decode_header_chunk(
     let scan = stream_ctx.scan;
     let stream_view = stream_ctx.stream_view;
     let bytes = stream_ctx.bytes;
-    let stream = stream_ctx.stream;
     let records = stream_ctx.records;
     let stream_types = stream_ctx.stream_types;
     let class_types = stream_ctx.class_types;
@@ -937,8 +948,7 @@ fn decode_header_chunk(
             | scope::DesignScopePayloadMut::CombineFaceGroups(slot) => *slot = face_groups,
             _ => {}
         }
-        if type_info.is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(super::position::TYPE_GUID))
-        {
+        if stream_types.is(scope.record_index, super::position::TYPE_GUID) {
             let captured = super::position::decode(
                 ctx,
                 bytes,
@@ -1002,7 +1012,13 @@ fn decode_header_chunk(
                 .zip(end)
                 .and_then(|(start, end)| bytes.get(start..end));
             if let Some((entity, relative_offset)) = frame.and_then(|frame| {
-                sketch_scope_entity(bytes, frame, scope.record_index, stream, entities, records)
+                sketch_scope_entity(
+                    bytes,
+                    frame,
+                    scope.record_index,
+                    stream_ctx.sketch_entities,
+                    records,
+                )
             }) {
                 let Some(entity_reference_offset) = scope
                     .byte_offset()
@@ -1128,6 +1144,7 @@ fn decode_header_chunk(
             if let scope::DesignScopePayloadMut::Hole(slot) = scope.payload_mut() {
                 slot.point = construction.map(|hole| {
                     losses.extend(hole.input_loss);
+                    losses.extend(hole.location_loss);
                     hole.construction
                 });
                 slot.extent = extent;
@@ -1179,11 +1196,14 @@ fn decode_header_chunk(
         }
         {
             let construction = exact_direct_face_operation(bytes, records, &scope);
-            let auxiliary = match &construction {
+            let shell_losses = match &construction {
                 Some(direct_face::DesignDirectFaceOperation::Shell(value)) => {
                     super::direct_face::shell_auxiliary_references_loss(&scope, value)
+                        .into_iter()
+                        .chain(super::direct_face::shell_thickness_losses(&scope, value))
+                        .collect()
                 }
-                _ => None,
+                _ => Vec::new(),
             };
             match (scope.payload_mut(), construction) {
                 (
@@ -1194,7 +1214,7 @@ fn decode_header_chunk(
                     scope::DesignScopePayloadMut::Shell(slot),
                     Some(direct_face::DesignDirectFaceOperation::Shell(value)),
                 ) => {
-                    losses.extend(auxiliary);
+                    losses.extend(shell_losses);
                     *slot = Some(value);
                 }
                 _ => {}
@@ -1218,6 +1238,15 @@ fn decode_header_chunk(
                     envelope,
                     class_types,
                 );
+                if let Some(operation) = &envelope.motion {
+                    losses.extend(marked_move_transform_loss(
+                        bytes,
+                        records,
+                        &scope,
+                        operation,
+                        class_types,
+                    ));
+                }
             }
             if let scope::DesignScopePayloadMut::Align(slot) = scope.payload_mut() {
                 *slot = envelope;
@@ -1744,11 +1773,7 @@ fn decode_header_chunk(
             component_occurrences,
         )?;
         {
-            let stated_by_owned_scope = body_owners
-                .values()
-                .flatten()
-                .any(|owner| owner.is_copy_paste(scope.record_index));
-            let construction = if stated_by_owned_scope {
+            let construction = if stream_ctx.kept_copies.contains(&scope.record_index) {
                 None
             } else {
                 exact_copy_paste_bodies_operation(bytes, records, &scope)
@@ -1814,20 +1839,17 @@ fn sketch_scope_entity<'a>(
     bytes: &[u8],
     frame: &[u8],
     scope_record_index: u32,
-    stream: &str,
-    entities: &'a [cadmpeg_f3d_native::records::entity_header::DesignEntityHeader],
+    sketch_entities: &[&'a cadmpeg_f3d_native::records::entity_header::DesignEntityHeader],
     records: &IndexedRecordOffsets,
 ) -> Option<(
     &'a cadmpeg_f3d_native::records::entity_header::DesignEntityHeader,
     usize,
 )> {
     let first_at = first_marked_reference_offsets(frame);
-    let candidates = entities
+    let candidates = sketch_entities
         .iter()
+        .copied()
         .filter_map(|entity| {
-            if native_stream(&entity.id) != Some(stream) || !entity.in_sketch_module() {
-                return None;
-            }
             let suffix = u32::try_from(entity.entity_id.suffix()).ok()?;
             Some((entity, *first_at.get(&suffix)?))
         })

@@ -478,13 +478,10 @@ pub(crate) fn decode_face_operands(
                 let stream_types =
                     is_sweep_profile.then(|| stream_types_index.by_entity(entry_name));
                 if stream_types.as_ref().is_some_and(|types| {
-                    !types
-                        .get(u64::from(*record_index))
-                        .is_some_and(|(guid, _)| {
-                            guid.eq_ignore_ascii_case(
-                            cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
-                        )
-                        })
+                    !types.is(
+                        *record_index,
+                        cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
+                    )
                 }) {
                     return Ok(());
                 }
@@ -631,11 +628,10 @@ pub(crate) fn decode_face_operands(
                 if datum_scope
                     .then(|| stream_types_index.by_entity(entry_name))
                     .is_some_and(|types| {
-                        !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
-                            guid.eq_ignore_ascii_case(
-                        cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
-                    )
-                        })
+                        !types.is(
+                            record_index,
+                            cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
+                        )
                     })
                 {
                     return Ok(());

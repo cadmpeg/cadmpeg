@@ -33,7 +33,7 @@ fn report() -> DecodeBody {
 
 fn projection_losses(native: &F3dNative, sketches: &Sketches) -> Vec<LossNote> {
     let mut report = report();
-    super::super::report_design_projection_gaps(&mut report, native, sketches).unwrap();
+    super::super::report_design_projection_gaps(&mut report, native, sketches);
     report.losses
 }
 
