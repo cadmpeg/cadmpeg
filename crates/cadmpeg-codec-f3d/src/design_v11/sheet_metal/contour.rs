@@ -22,7 +22,7 @@ use super::{
     sheet_metal, typed_bend_radius, wall_thickness, MM_PER_CM,
 };
 use crate::design_v11::body::Source;
-use crate::design_v11::extrude::chain;
+use crate::design_v11::extrude::{chain, profile_place};
 use crate::design_v11::{read, selections};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
@@ -206,7 +206,10 @@ pub(super) fn typed(
     let settings = stored.settings.as_ref()?.value;
     let ruling = source.read.settings(source.scope, Some(settings))?;
     let ruled = source.read.rule(source.scope, ruling)?;
-    let Profile { selection, curves } = profile(current, source)?;
+    let Profile {
+        mut selection,
+        curves,
+    } = profile(current, source)?;
     let assumed = source.assumed.len();
     let Some(extent) = extent(current, travel, source) else {
         source.assumed.truncate(assumed);
@@ -241,6 +244,10 @@ pub(super) fn typed(
         source,
     );
     let radius = typed_bend_radius(radius, overridden, &mut native_options);
+    let group = current.profile_group.value;
+    if let Some(group) = source.read.group_at(source.scope, group) {
+        profile_place::state_group(&mut selection, group, source);
+    }
     Some(sheet_metal(
         SheetMetalKind::ContourFlange {
             profile: selection,

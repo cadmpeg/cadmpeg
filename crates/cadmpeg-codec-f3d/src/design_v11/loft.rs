@@ -12,6 +12,7 @@ use cadmpeg_ir::design::options::SectionCondition;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::body::{names_bodies, output, Source, TARGET_BODIES};
+use super::extrude::profile_place;
 use crate::design::feature_project::sweep_loft::{loft_groups, LoftGroups};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::path_features::{
@@ -60,7 +61,8 @@ pub(super) fn loft(
         .filter(|group| !is_point(group))
         .map(|group| {
             Section::of(match source.read.profile(source.scope, group, None) {
-                Some(profile) => {
+                Some(mut profile) => {
+                    profile_place::state_group(&mut profile, group, source);
                     if super::sheet_metal::selection_has_sketch_native_pick(&profile) {
                         source.unread.push("the regions of the profile selection");
                     }
@@ -102,7 +104,7 @@ pub(super) fn loft(
         source.role_members(names_bodies, TARGET_BODIES)
     });
     let spine = centerline.map(|centerline| Spine::Centerline {
-        path: source.members(Some(centerline), "the centerline"),
+        path: profile_place::members(centerline, "the centerline", source),
         sections: None,
         stations: Vec::new(),
     });
@@ -119,7 +121,7 @@ pub(super) fn loft(
     }
     let guides = rails
         .iter()
-        .map(|rail| Guide::new(source.members(Some(rail), "a rail")))
+        .map(|rail| Guide::new(profile_place::members(rail, "a rail", source)))
         .collect();
     Some(FeatureOperation::Loft(Box::new(Loft {
         start,
@@ -245,7 +247,7 @@ fn point(
     operand: &'static str,
     source: &mut Source<'_>,
 ) -> PointSection {
-    let selection = source.members(Some(group), "a point section");
+    let selection = profile_place::members(group, "a point section", source);
     let resolved = source.read.point_position(&selection);
     PointSection {
         condition: point_condition(condition, operand, source),
