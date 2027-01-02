@@ -14,8 +14,8 @@ use crate::test_support::history::{
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder,
+    AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalSurfaceRadius, AsmHistoricalTopology, AsmHistoricalTransition,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -988,4 +988,83 @@ fn a_divided_edge_and_an_edge_that_two_members_name_complete_one_set() {
     let (edges, losses) = completed_of(&[(&members, stated, 3.0)], Some(seen), &operands, &[]);
     assert_eq!(edges, [GroupEdges::state(1, [19, 17, 18]).assumed()]);
     assert_eq!(losses, [treated_pieces_note(&group(43, &[54, 50, 58]))]);
+}
+
+/// The edge `edge` with the unit `tangent` at its middle on the circle of 5 mm
+/// about z, and with the axis of the circle where `has_axis`.
+fn arc(topology: &mut AsmHistoricalTopology, edge: i64, tangent: Vector3, has_axis: bool) {
+    topology.edges.push(edge);
+    topology
+        .edge_curves
+        .push(AsmHistoricalOptionalCarrierBinding {
+            entity: edge,
+            carrier: Some(100 + edge),
+        });
+    if has_axis {
+        topology.curve_axes.push(AsmHistoricalCurveAxis {
+            curve: 100 + edge,
+            origin: Point3::new(0.0, 0.0, 0.0),
+            direction: z(),
+        });
+    }
+    let middle = Point3::new(5.0, 0.0, 0.0);
+    topology
+        .edge_samples
+        .push(edge_sample(edge, middle, Some(tangent)));
+}
+
+/// The step that bevels the arcs 17 and 18 of one circle with the cones 20 and
+/// 21. The curve 19 without an axis ends at arc 17, and the axis of cone 20
+/// lies at `x`.
+fn bevels_of_arcs(x: f64) -> ReplacedEdges {
+    let y = Vector3::new(0.0, 1.0, 0.0);
+    let mut input =
+        single_loop_faces(&[(10, &[17, 19]), (11, &[17, 19]), (12, &[18]), (13, &[18])]);
+    arc(&mut input, 17, y, true);
+    arc(&mut input, 18, y, true);
+    arc(&mut input, 19, z(), false);
+    let mut output = single_loop_faces(&[
+        (10, &[30]),
+        (11, &[31]),
+        (12, &[32]),
+        (13, &[33]),
+        (20, &[30, 31]),
+        (21, &[32, 33]),
+    ]);
+    for (surface, x) in [(120, x), (121, 0.0)] {
+        output.surface_cones.push(AsmHistoricalCone {
+            surface,
+            apex: Point3::new(x, 0.0, 6.0),
+            axis: z(),
+            half_angle: std::f64::consts::FRAC_PI_4,
+        });
+    }
+    let transition = face_edge_transition(&[20, 21], &[17, 18, 19]);
+    replaced_edges(&transition, &input, &output).expect("read supports")
+}
+
+#[test]
+fn a_cone_replaces_the_arc_about_its_axis() {
+    let seen = bevels_of_arcs(0.0);
+    assert_eq!(
+        seen,
+        ReplacedEdges {
+            crossed: BTreeSet::from([19]),
+            ..found(&[(17, None), (18, None)], &[])
+        }
+    );
+    let set = (&ONE_MEMBER[..], GroupEdges::Unread, 3.0);
+    let (edges, losses) = completed(&[set], Some(seen));
+    assert_eq!(edges, [GroupEdges::state(1, TIED).assumed()]);
+    assert_eq!(losses, [treated_pieces_note(&group(43, &[50]))]);
+}
+
+#[test]
+fn a_cone_about_another_axis_shows_nothing_of_its_edges() {
+    let seen = bevels_of_arcs(0.5);
+    assert_eq!(seen, found(&[(18, None)], &[]));
+    let set = (&ONE_MEMBER[..], GroupEdges::Unread, 3.0);
+    let (edges, losses) = completed(&[set], Some(seen));
+    assert_eq!(edges, [GroupEdges::Unread]);
+    assert!(losses.is_empty());
 }
