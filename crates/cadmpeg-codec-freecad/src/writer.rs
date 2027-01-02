@@ -1044,8 +1044,8 @@ fn patch_object_touches(
             if !object.is_touched()
                 || node
                     .attribute("Touched")
-                    .and_then(|value| value.parse::<i64>().ok())
-                    .is_some_and(|value| value != 0)
+                    .and_then(crate::native::parse_int_flag)
+                    == Some(true)
             {
                 continue;
             }

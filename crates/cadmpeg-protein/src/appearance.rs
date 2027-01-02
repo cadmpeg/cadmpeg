@@ -309,9 +309,17 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
             break;
         }
         match distance_property(record, suffix) {
-            Ok(Some(value)) => distances[index] = Some(value),
+            Ok(Some(value)) => {
+                if let Some(slot) = distances.get_mut(index) {
+                    *slot = Some(value);
+                }
+            }
             Ok(None) => {}
-            Err(DistanceError::UnknownUnit(_)) => unknown_units[index] = true,
+            Err(DistanceError::UnknownUnit(_)) => {
+                if let Some(slot) = unknown_units.get_mut(index) {
+                    *slot = true;
+                }
+            }
             Err(DistanceError::NonFinite) => {
                 return Err(CodecError::malformed(format_args!(
                     "Protein asset {} distance {suffix} is non-finite after millimetre conversion",

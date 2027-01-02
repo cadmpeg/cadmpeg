@@ -2,6 +2,7 @@
 //! Exact non-null compact indices and bounded counted-lane members.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
@@ -101,7 +102,7 @@ pub(crate) fn try_resolve_array<U, const N: usize>(
     items: [CompactIndexTarget<()>; N],
     mut resolve: impl FnMut(CompactIndexAtom) -> Option<U>,
 ) -> Option<[CompactIndexTarget<U>; N]> {
-    let mut out = Vec::with_capacity(N);
+    let mut out = Vec::new();
     for item in items {
         out.push(item.try_resolve(&mut resolve)?);
     }

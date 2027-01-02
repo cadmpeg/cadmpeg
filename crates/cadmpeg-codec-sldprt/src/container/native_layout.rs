@@ -166,8 +166,8 @@ fn tail_tiles(bytes: &[u8], end: usize, root: usize, count: u16) -> bool {
     let scan_end = last_marker
         .checked_add(MARKER.len())
         .map_or(bytes.len(), |end| end.min(bytes.len()));
-    if first < scan_end {
-        for rel in memchr::memmem::find_iter(&bytes[first..scan_end], &MARKER) {
+    if let Some(window) = bytes.get(first..scan_end) {
+        for rel in memchr::memmem::find_iter(window, &MARKER) {
             let Some(marker) = first.checked_add(rel) else {
                 continue;
             };
@@ -422,8 +422,8 @@ pub(super) fn envelope(
     let marker_end = last_central
         .checked_add(MARKER_LEN)
         .map_or(bytes.len(), |end| end.min(bytes.len()));
-    if MARKER_START < marker_end {
-        for rel in memchr::memmem::find_iter(&bytes[MARKER_START..marker_end], &MARKER) {
+    if let Some(window) = bytes.get(MARKER_START..marker_end) {
+        for rel in memchr::memmem::find_iter(window, &MARKER) {
             let Some(start) = outer_hdr::LEN.checked_add(rel) else {
                 continue;
             };
@@ -462,9 +462,11 @@ pub(super) fn envelope(
         let Some(record_end) = root.checked_add(eocd::LEN) else {
             continue;
         };
-        let record = &bytes[root..record_end];
-        if record[eocd::DISK_NUMBER..CENTRAL_DISK_END] != [0, 0, 0, 0]
-            || record[eocd::COMMENT_LEN..COMMENT_LEN_END] != [0, 0]
+        let Some(record) = bytes.get(root..record_end) else {
+            continue;
+        };
+        if record.get(eocd::DISK_NUMBER..CENTRAL_DISK_END) != Some([0u8; 4].as_slice())
+            || record.get(eocd::COMMENT_LEN..COMMENT_LEN_END) != Some([0u8; 2].as_slice())
         {
             continue;
         }

@@ -48,7 +48,7 @@ pub(crate) fn transfer(
                 property.id
             )));
         }
-        let root_entry = validate_value_root(ctx, property, geometry_kind.value_tag())?;
+        let root_entry = validate_value_root(ctx, property)?;
         if property.side_entries().is_empty() {
             if let Some(entry_name) = &root_entry {
                 if !by_name.contains_key(entry_name.as_str()) {
@@ -95,12 +95,13 @@ pub(crate) fn payload_entry(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
 ) -> Result<Option<String>, CodecError> {
-    let geometry_kind = match property.type_name.as_str() {
-        "Mesh::PropertyMeshKernel" => GeometryKind::Mesh,
-        "Points::PropertyPointKernel" => GeometryKind::Points,
-        _ => return Ok(None),
-    };
-    validate_value_root(ctx, property, geometry_kind.value_tag())
+    if !matches!(
+        property.type_name.as_str(),
+        "Mesh::PropertyMeshKernel" | "Points::PropertyPointKernel"
+    ) {
+        return Ok(None);
+    }
+    validate_value_root(ctx, property)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -109,20 +110,13 @@ enum GeometryKind {
     Points,
 }
 
-impl GeometryKind {
-    fn value_tag(self) -> &'static str {
-        match self {
-            Self::Mesh => "Mesh",
-            Self::Points => "Points",
-        }
-    }
-}
-
 fn validate_value_root(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
-    expected_tag: &str,
 ) -> Result<Option<String>, CodecError> {
+    let expected_tag = crate::property_type::property_type(&property.type_name)
+        .and_then(|spec| spec.root)
+        .unwrap_or_default();
     let document = ctx
         .parse_xml(property.xml.text(), "FreeCAD XML tree")
         .map_err(|error| {
@@ -292,7 +286,7 @@ fn point_transform(
     let Some(text) = document
         .root_element()
         .children()
-        .find(|node| node.is_element() && node.has_tag_name("Points"))
+        .find(|node| node.is_element() && node.has_tag_name(crate::property_type::POINTS_TAG))
         .and_then(|node| node.attribute("mtrx"))
     else {
         return Ok(identity());
@@ -470,7 +464,8 @@ impl<'a> Reader<'a> {
 pub(crate) mod tests {
     use super::{parse_mesh, parse_points};
     use crate::layout::mesh_kernel_side_entry_header as mesh_hdr;
-    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
+    use crate::native::{PropertyBody, PropertyRecord, RetainedXml};
+    use crate::property_type::PropertyFamily;
     use crate::test_support::test_archive::{archive_entries, decode_entries};
     use crate::FcstdCodec;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -811,6 +806,9 @@ pub(crate) mod tests {
             .into_iter()
             .find(|property| property.name == "Payload")
             .expect("property");
-        assert_eq!(property.family, crate::native::PropertyFamily::Unknown);
+        assert_eq!(
+            property.family,
+            crate::property_type::PropertyFamily::Unknown
+        );
     }
 }

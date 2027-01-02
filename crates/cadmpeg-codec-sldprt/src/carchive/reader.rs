@@ -509,6 +509,8 @@ pub(crate) struct WalkedText {
     pub(crate) position: [f64; 3],
     pub(crate) format: Option<WalkedCharFormat>,
     pub(crate) on_path: bool,
+    /// The one sketch curve that the text runs along.
+    pub(crate) path: Option<WalkedEntity>,
 }
 
 /// A `utCharFormat_c` object the walk read (§2.3).
@@ -785,6 +787,8 @@ pub(crate) enum WalkedEntity {
     Surface(u32),
     Face(Vec<u32>),
     Edge(Vec<Vec<u32>>),
+    /// A loop: its face, and the faces across its edges in their order around it.
+    Loop(Vec<WalkedFaceHop>),
     Identity(Box<WalkedFaceHop>),
     Beside(Vec<WalkedFaceHop>),
     /// A curve of the sketch whose feature has the number `sketch`: the class of its handle, and
@@ -1263,7 +1267,10 @@ impl WalkedEntity {
     }
 }
 
+const LOOP_CLASS: &str = "moCompLoop_c";
+
 const ENTITY_CLASSES: &[&str] = &[
+    LOOP_CLASS,
     PLANE_CLASS,
     "moCompRefAxis_c",
     "moCompFace_c",
@@ -1603,6 +1610,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     edge_identities: Vec<(usize, WalkedFaceHop)>,
     edge_sides: Vec<(usize, Vec<WalkedFaceHop>)>,
+    /// The face of each loop that a reference names, and the faces around it in order.
+    loop_refs: Vec<(usize, Vec<WalkedFaceHop>)>,
     /// The edges with a reference that has no list, such as an identity of the edge itself, each
     /// with the lists of the two faces that bound it.
     pub(crate) unlisted_edges: Vec<(WalkedEntity, [Vec<u32>; 2])>,
@@ -1622,6 +1631,9 @@ pub(crate) struct Reader<'b> {
     member_next: Option<usize>,
     pub(crate) thread_values: Vec<ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// Where each `moThinSpec_c` body read that holds the dimension display of its cap ends
+    /// starts, in stream order.
+    pub(crate) wall_caps: Vec<usize>,
     /// The motions of the moves and copies of bodies read, in stream order.
     pub(crate) body_moves: Vec<WalkedBodyMove>,
     /// Where each `moRevEndSpec_c` body read starts, and its end condition, in stream order.
@@ -1948,6 +1960,7 @@ snapshot_fields! {
         edge_refs,
         edge_identities,
         edge_sides,
+        loop_refs,
         unlisted_edges,
         threads,
         flat_faces,
@@ -1956,6 +1969,7 @@ snapshot_fields! {
         lines,
         thread_values,
         thin_walls,
+        wall_caps,
         body_moves,
         turn_ends,
         turn_faces,
@@ -2056,6 +2070,7 @@ impl<'b> Reader<'b> {
             edge_refs: Vec::new(),
             edge_identities: Vec::new(),
             edge_sides: Vec::new(),
+            loop_refs: Vec::new(),
             unlisted_edges: Vec::new(),
             threads: Vec::new(),
             flat_faces: Vec::new(),
@@ -2066,6 +2081,7 @@ impl<'b> Reader<'b> {
             member_next: None,
             thread_values: Vec::new(),
             thin_walls: Vec::new(),
+            wall_caps: Vec::new(),
             body_moves: Vec::new(),
             turn_ends: Vec::new(),
             turn_faces: Vec::new(),
@@ -3207,6 +3223,11 @@ impl<'b> Reader<'b> {
                 .or_else(own)
                 .or_else(|| beside().map(WalkedEntity::Beside));
         }
+        if class == LOOP_CLASS {
+            return only_in(&self.loop_refs, &(at..self.p))
+                .cloned()
+                .map(WalkedEntity::Loop);
+        }
         let mut hops = self.hop_reads[first..].iter().map(|(_, hop)| &**hop);
         if class == "moCompFace_c" {
             let hop = hops.next()?;
@@ -3664,6 +3685,15 @@ impl<'b> Reader<'b> {
             };
             self.sketch_references.insert(at, curve);
         }
+    }
+
+    /// The one sketch curve that the references in `span` name.
+    pub(crate) fn sketch_curve_in(&self, span: &std::ops::Range<usize>) -> Option<WalkedEntity> {
+        let objects = self.trace.iter().rev();
+        let objects = objects.take_while(|object| object.at >= span.start);
+        let objects = objects.filter(|object| object.at < span.end);
+        let named = objects.filter_map(|object| self.sketch_references.get(&object.at));
+        crate::sole::sole(named).cloned()
     }
 
     /// Keep what the reference `pointer` at `reference_at` names, for the sketch record whose
@@ -4286,6 +4316,16 @@ impl<'b> Reader<'b> {
         {
             let hops = hops.iter().map(|(_, hop)| (**hop).clone()).collect();
             self.edge_sides.push((marker, hops));
+        }
+    }
+
+    /// Keep the faces of the loop reference at `marker`, where every one of its `entries` was read
+    /// since the identity hop `from`.
+    pub(crate) fn note_loop_ref(&mut self, marker: usize, entries: u32, from: usize) {
+        let hops = self.hop_reads.get(from..).unwrap_or_default();
+        if hops.len() > 1 && usize::try_from(entries).ok() == Some(hops.len()) {
+            let hops = hops.iter().map(|(_, hop)| (**hop).clone()).collect();
+            self.loop_refs.push((marker, hops));
         }
     }
 

@@ -117,7 +117,9 @@ pub fn placed_instance_bodies(
     ir: &cadmpeg_ir::CadIr,
 ) -> std::collections::BTreeSet<cadmpeg_ir::ids::BodyId> {
     match instances::enumerate_instances(ir) {
-        Ok(list) => list.into_iter().map(|inst| inst.body.clone()).collect(),
+        Ok(found) => (found.placed.into_iter())
+            .map(|placed| placed.or_as_held().body.clone())
+            .collect(),
         Err(_) => std::collections::BTreeSet::new(),
     }
 }
