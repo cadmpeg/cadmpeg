@@ -3,12 +3,13 @@
 //! files into [`cadmpeg_ir::CadIr`].
 //!
 //! [`CgrCodec`] detects `V5_CFV2` containers whose outer `CATIA_V5 CB0001`
-//! stream directory catalogues `SceneGraph` without `Data` or `MainDataStream`,
-//! reconstructs outer logical streams under decode resource ceilings, extracts
-//! `CATPropertySets`, `CATPreview`, and `FINJPL` storage metadata, inventories
-//! nested `V5_CFV2` stores and `A3 FF` `BagRep`/`3DRep` scene trees, and
-//! reports pending scene-graph, visualization-mesh, and material decoding as
-//! explicit losses.
+//! stream directory catalogues `SceneGraph` without `Data` or a non-tree
+//! `MainDataStream`, reconstructs outer logical streams under decode resource
+//! ceilings, extracts `CATPropertySets`, `CATPreview`, and `FINJPL` storage
+//! metadata, decodes nested `V5_CFV2` stores and `A3 FF` / `62 00` scene trees
+//! (surface kinds `FF FF 02 00 01` and `FF FF 00 00 01`, wire kind
+//! `FF FF 02 00 00`, shading normals, face colours, and edge polylines), and
+//! reports unread content as explicit losses.
 //!
 //! <!-- generated: capability cgr -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#catia-graphical-representation-cgr)).

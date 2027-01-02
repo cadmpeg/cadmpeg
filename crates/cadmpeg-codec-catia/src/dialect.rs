@@ -37,7 +37,8 @@ use std::collections::BTreeMap;
 pub(crate) mod registry_ids;
 use self::registry_ids::{
     CATIA_E5_STREAM, CATIA_FBB_ONLY, CATIA_FLOAT_PACKED_INNER_NO_FBB, CATIA_INNER_NO_DIRECTORY,
-    CATIA_NO_GEOMETRY_STORE, CATIA_STANDARD_NESTED, CATIA_UNKNOWN, CATIA_ZERO_ENTITY,
+    CATIA_NO_GEOMETRY_STORE, CATIA_OUTER_GEOMETRY, CATIA_STANDARD_NESTED, CATIA_UNKNOWN,
+    CATIA_ZERO_ENTITY,
 };
 
 const DECLARED_VERSION: &str = "last_save_version";
@@ -48,13 +49,14 @@ const DECLARED_BUILD_DATE: &str = "last_save_build_date";
 
 impl Variant {
     #[cfg(test)]
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::StandardNested,
         Self::FbbOnly,
         Self::ZeroEntity,
         Self::FloatPackedInnerNoFbb,
         Self::E5Stream,
         Self::InnerNoDirectory,
+        Self::OuterGeometry,
         Self::NoGeometryStore,
         Self::Unknown,
     ];
@@ -67,6 +69,7 @@ impl Variant {
             Self::FloatPackedInnerNoFbb => CATIA_FLOAT_PACKED_INNER_NO_FBB,
             Self::E5Stream => CATIA_E5_STREAM,
             Self::InnerNoDirectory => CATIA_INNER_NO_DIRECTORY,
+            Self::OuterGeometry => CATIA_OUTER_GEOMETRY,
             Self::NoGeometryStore => CATIA_NO_GEOMETRY_STORE,
             Self::Unknown => CATIA_UNKNOWN,
         }
@@ -82,6 +85,7 @@ fn matched(variant: Variant) -> DialectMatch {
         | Variant::FloatPackedInnerNoFbb
         | Variant::E5Stream
         | Variant::InnerNoDirectory
+        | Variant::OuterGeometry
         | Variant::NoGeometryStore => DialectMatch::admitted(id),
         Variant::Unknown => DialectMatch::residual(id),
     }

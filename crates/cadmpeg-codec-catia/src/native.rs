@@ -815,7 +815,7 @@ pub(crate) struct CatiaConsolidatedCircle {
     /// Compact persistent record identity.
     record_id: u32,
     /// Width-coded frame token.
-    frame_token: u8,
+    frame_token: u32,
     /// Two centre coordinates in the host-implied carrier plane.
     pub(crate) center_pair: FiniteVector<2>,
     /// Circle radius in millimetres.
@@ -840,7 +840,7 @@ struct CatiaConsolidatedCircleWire {
     byte_offset: u64,
     layout: CatiaCircleLayout,
     record_id: u32,
-    frame_token: u8,
+    frame_token: u32,
     center_pair: FiniteVector<2>,
     radius: cadmpeg_ir::scalar::PositiveLength,
     range: cadmpeg_ir::scalar::IncreasingParameterInterval,

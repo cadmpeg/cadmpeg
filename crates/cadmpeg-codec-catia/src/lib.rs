@@ -92,7 +92,6 @@ mod support;
 mod surface_distance;
 mod surfacic_mesh;
 mod swept_distance;
-mod trim_packet;
 mod value_block;
 mod variant;
 mod visualization_table;

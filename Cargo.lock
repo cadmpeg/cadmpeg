@@ -206,6 +206,7 @@ dependencies = [
  "anyhow",
  "assert_cmd",
  "cadmpeg-asm",
+ "cadmpeg-cgr",
  "cadmpeg-check",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
@@ -269,6 +270,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-cgr"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+]
+
+[[package]]
 name = "cadmpeg-check"
 version = "0.7.19"
 dependencies = [
@@ -286,6 +296,7 @@ dependencies = [
 name = "cadmpeg-codec-3dxml"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-cgr",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -351,6 +362,7 @@ dependencies = [
 name = "cadmpeg-codec-catia"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-cgr",
  "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -379,6 +391,7 @@ dependencies = [
 name = "cadmpeg-codec-cgr"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-cgr",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-test-features",
@@ -1346,6 +1359,7 @@ name = "cadmpeg-registry"
 version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-cgr",
  "cadmpeg-check",
  "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",

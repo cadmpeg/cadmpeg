@@ -495,10 +495,16 @@ pub(crate) fn outer_directory_catpart() -> Vec<u8> {
 }
 
 pub(crate) fn outer_container_catpart(stream: &[u8]) -> (Vec<u8>, u64) {
+    declared_container_catpart("CATPrtCont", stream)
+}
+
+/// A file without a nested store whose outer stream declares one container of
+/// `class` that holds `stream`.
+pub(crate) fn declared_container_catpart(class: &str, stream: &[u8]) -> (Vec<u8>, u64) {
     let declaration = framed_container_declaration(
         [0x01, 0x00, 0x03, 0x00],
         2,
-        "CATPrtCont",
+        class,
         "CATProdCont",
         [0x4bbc_295c, 0x0000_1048, 0x62eb_7b6f, 0x0000_1825],
     );

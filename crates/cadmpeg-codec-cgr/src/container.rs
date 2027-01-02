@@ -10,62 +10,29 @@ use cadmpeg_core::bytes::take_at;
 use std::borrow::Cow;
 use std::ops::Range;
 
-use cadmpeg_core::bytes::{find, find_from};
-use cadmpeg_core::decode::{
-    bounded_len, index_from_u32, u64_from_index, ArenaClass, DecodeContext, View, WorkBudget,
-};
+use cadmpeg_core::bytes::find_from;
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+
+use cadmpeg_cgr::directory::{
+    is_standalone_representation, parse_directory, reconstruct_stream, unique_largest_descriptor,
+    StreamDirectory, OUTER_DIR_LENGTH, OUTER_DIR_OFFSET, OUTER_MAGIC,
+};
 
 use crate::loss::CgrLossCode;
 use crate::metadata::{self, PreviewInfo, SummaryInformation};
-
-/// Outer `V5_CFV2` magic header (`0x00..0x08`).
-pub(crate) const OUTER_MAGIC: &[u8; 8] = b"V5_CFV2\0";
-/// Outer and inner stream directory magic (`CATIA_V5 CB0001\0`).
-pub(crate) const DIR_MAGIC: &[u8; 16] = b"CATIA_V5 CB0001\0";
-/// Trailing sentinel closing a canonical stream directory.
-const DIR_END_SENTINEL: &[u8] = b"CB__END";
 /// `FINJPL  ` segment marker inside the outer body.
 const FINJPL_MARKER: &[u8; 8] = b"FINJPL  ";
 /// Outer header length in bytes.
 pub(crate) const OUTER_HEADER_LEN: usize = 64;
-/// Offset of `directory_offset` (`u32be`) in the outer header.
-const OUTER_DIR_OFFSET: usize = 8;
-/// Offset of `directory_length` (`u32be`) in the outer header.
-const OUTER_DIR_LENGTH: usize = 12;
 /// Offset of `fill_ff` (`[0xFF; 8]`) in the outer header.
 const OUTER_FILL_FF: usize = 16;
 /// Offset of `fill_00` (`[0x00; 32]`) in the outer header.
 const OUTER_FILL_00: usize = 24;
 /// Offset of `hdr_flags` (`[u8; 8]`) in the outer header.
 const OUTER_HDR_FLAGS: usize = 56;
-/// Offset of `logical_stream_length` (`u32be`) within a descriptor header.
-const DESC_LOGICAL_LEN: usize = 12;
-/// Offset of `extent_count` (`u32be`) within a descriptor header.
-const DESC_EXTENT_COUNT: usize = 80;
-/// Size of one extent record in bytes.
-const EXTENT_LEN: usize = 20;
-/// Offset of `phys_off` within an extent record.
-const EXTENT_PHYS_OFF: usize = 0;
-/// Offset of `phys_len` within an extent record.
-const EXTENT_PHYS_LEN: usize = 4;
-/// Offset of `log_len` within an extent record.
-const EXTENT_LOG_LEN: usize = 8;
-/// Offset of `log_off` within an extent record.
-const EXTENT_LOG_OFF: usize = 12;
-/// Offset of `trailing_word` within an extent record.
-const EXTENT_TRAILING_WORD: usize = 16;
-
-/// Maximum directory bytes scanned for stream descriptors.
-// resource-cap: MAX_DIRECTORY_SCAN_BYTES = 2
-const MAX_DIRECTORY_SCAN_BYTES: usize = 16 * 1024 * 1024;
-
-/// Maximum stream descriptors admitted per directory.
-// resource-cap: MAX_DESCRIPTORS = 2
-const MAX_DESCRIPTORS: usize = 8_192;
 
 /// Maximum FINJPL segments retained per outer body.
 // resource-cap: MAX_FINJPL_SEGMENTS = 2
@@ -78,39 +45,6 @@ const MAX_STORAGE_PROPERTIES: usize = 4_096;
 /// Base work allowance for container and stream scanning.
 // resource-cap: MAX_CONTAINER_WORK = 4
 pub(crate) const MAX_CONTAINER_WORK: usize = 256 * 1024;
-
-/// One physical extent belonging to a logical stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Extent {
-    pub(crate) phys_off: u32,
-    pub(crate) phys_len: u32,
-    pub(crate) trailing_word: u32,
-}
-
-impl Extent {
-    pub(crate) fn range(self, base: usize) -> Option<Range<usize>> {
-        let start = base.checked_add(index_from_u32(self.phys_off))?;
-        let end = start.checked_add(index_from_u32(self.phys_len))?;
-        Some(start..end)
-    }
-}
-
-/// One validated stream descriptor in a `CATIA_V5 CB0001` directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StreamDescriptor {
-    pub(crate) name: String,
-    pub(crate) logical_len: u32,
-    pub(crate) extents: Vec<Extent>,
-}
-
-/// Parsed `CATIA_V5 CB0001` stream directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StreamDirectory {
-    pub(crate) base: usize,
-    pub(crate) descriptors: Vec<StreamDescriptor>,
-    pub(crate) has_end_sentinel: bool,
-    pub(crate) capped: bool,
-}
 
 /// Semantic family of a `FINJPL  ` segment's big-endian type word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,31 +94,25 @@ pub(crate) struct ParsedCgr {
     pub(crate) summary_info: Option<SummaryInformation>,
     pub(crate) preview: Option<PreviewInfo>,
     pub(crate) losses: Vec<LossNote>,
-    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 /// Detects standalone CATIA V5 `.cgr` containers within `bytes`.
 ///
 /// Requires the `V5_CFV2\0` magic and an outer `CATIA_V5 CB0001\0` directory
-/// contained within `bytes` that catalogues `SceneGraph` without `Data` and
-/// without `MainDataStream`.
+/// contained within `bytes` that has the standalone representation layout.
 pub(crate) fn detect(bytes: &[u8]) -> Confidence {
     if !bytes.starts_with(OUTER_MAGIC) {
         return Confidence::No;
     }
-    let Some(dir) = parse_outer_directory(bytes, 0, &mut Vec::new()) else {
+    let work = WorkBudget::new(bytes.len().max(1));
+    let Some(dir) = parse_directory(bytes, 0, &work, &mut Vec::new()) else {
         return Confidence::No;
     };
-    if is_standalone_cgr_directory(&dir) {
+    if is_standalone_representation(bytes, &dir) {
         Confidence::High
     } else {
         Confidence::No
     }
-}
-
-pub(crate) fn is_standalone_cgr_directory(dir: &StreamDirectory) -> bool {
-    let has = |name: &str| dir.descriptors.iter().any(|d| d.name == name);
-    has("SceneGraph") && !has("Data") && !has("MainDataStream")
 }
 
 /// Opens and inspects a `.cgr` container from `root`.
@@ -230,7 +158,7 @@ pub(crate) fn open(
     }
 
     let mut noncanonical_reasons = Vec::new();
-    let directory = parse_outer_directory(data, 0, &mut noncanonical_reasons);
+    let directory = parse_directory(data, 0, work, &mut noncanonical_reasons);
     for reason in noncanonical_reasons {
         losses.push(CgrLossCode::ContainerNoncanonical.note(reason));
     }
@@ -250,7 +178,6 @@ pub(crate) fn open(
             summary_info: None,
             preview: None,
             losses,
-            given_up: Vec::new(),
         });
     };
 
@@ -282,10 +209,10 @@ pub(crate) fn open(
         ));
     }
 
-    let is_cgr = is_standalone_cgr_directory(dir);
+    let is_cgr = is_standalone_representation(data, dir);
     if !is_cgr {
         losses.push(CgrLossCode::DirectoryUnreadable.note(
-            "outer V5_CFV2 directory does not match standalone CGR layout (SceneGraph without Data or MainDataStream)",
+            "outer V5_CFV2 directory does not match standalone CGR layout (SceneGraph without Data, and no MainDataStream other than a scene tree)",
         ));
     }
 
@@ -302,9 +229,8 @@ pub(crate) fn open(
         ));
     }
 
-    let mut given_up = Vec::new();
-    let summary_info = extract_summary_information(ctx, data, dir, &mut losses, &mut given_up)?;
-    let preview = extract_preview(ctx, data, dir, &mut losses, &mut given_up)?;
+    let summary_info = extract_summary_information(ctx, data, dir, &mut losses)?;
+    let preview = extract_preview(ctx, data, dir, &mut losses)?;
 
     Ok(ParsedCgr {
         dir_offset,
@@ -317,7 +243,6 @@ pub(crate) fn open(
         summary_info,
         preview,
         losses,
-        given_up,
     })
 }
 
@@ -333,20 +258,6 @@ pub(crate) fn scene_graph_bytes<'a>(
     reconstruct_stream(ctx, data, sg_desc, dir.base).map(Some)
 }
 
-pub(crate) fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len().checked_mul(2).unwrap_or(0));
-    for &byte in bytes {
-        if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
-            out.push(char::from(hi));
-        }
-        if let Some(&lo) = HEX.get(usize::from(byte & 0x0f)) {
-            out.push(char::from(lo));
-        }
-    }
-    out
-}
-
 pub(crate) fn stream_role(name: &str) -> cadmpeg_core::container::ContainerRole {
     use cadmpeg_core::container::ContainerRole;
     match name {
@@ -355,230 +266,6 @@ pub(crate) fn stream_role(name: &str) -> cadmpeg_core::container::ContainerRole 
         "CATPreview" => ContainerRole::Preview,
         _ => ContainerRole::Other,
     }
-}
-
-/// Parses a `CATIA_V5 CB0001\0` outer (or nested) stream directory from `data`.
-pub(crate) fn parse_outer_directory(
-    data: &[u8],
-    base: usize,
-    noncanonical: &mut Vec<String>,
-) -> Option<StreamDirectory> {
-    let header_slice = data.get(base..)?;
-    if !header_slice.starts_with(OUTER_MAGIC) {
-        return None;
-    }
-    let dir_off = index_from_u32(View::u32_be_at(header_slice, OUTER_DIR_OFFSET)?);
-    let dir_len = index_from_u32(View::u32_be_at(header_slice, OUTER_DIR_LENGTH)?);
-    if dir_len < DIR_MAGIC.len() {
-        return None;
-    }
-    let dir_start = base.checked_add(dir_off)?;
-    let dir_end = dir_start.checked_add(dir_len)?;
-    if dir_end > data.len() {
-        let declared_end = u64_from_index(dir_off)
-            .checked_add(u64_from_index(dir_len))
-            .map_or_else(|| "overflow".to_owned(), |end| end.to_string());
-        noncanonical.push(format!(
-            "declared directory range [{dir_off}, {declared_end}) exceeds container length {}",
-            header_slice.len()
-        ));
-        return None;
-    }
-    let dir_bytes = data.get(dir_start..dir_end)?;
-    if !dir_bytes.starts_with(DIR_MAGIC) {
-        return None;
-    }
-
-    let scan_len = dir_bytes.len().min(MAX_DIRECTORY_SCAN_BYTES);
-    let mut capped = scan_len < dir_bytes.len();
-    let mut descriptors = Vec::new();
-    let mut count_at = DESC_EXTENT_COUNT;
-    while count_at < scan_len {
-        let Some(desc_offset) = count_at.checked_sub(DESC_EXTENT_COUNT) else {
-            break;
-        };
-        if let Some(extents) = parse_extents(dir_bytes, desc_offset, base, data.len()) {
-            if descriptors.len() >= MAX_DESCRIPTORS {
-                capped = true;
-                break;
-            }
-            let logical_len = desc_offset
-                .checked_add(DESC_LOGICAL_LEN)
-                .and_then(|off| View::u32_be_at(dir_bytes, off))
-                .unwrap_or(0);
-            let name = descriptor_name(dir_bytes, desc_offset);
-            descriptors.push(StreamDescriptor {
-                name,
-                logical_len,
-                extents,
-            });
-        }
-        let Some(next_count_at) = count_at.checked_add(1) else {
-            break;
-        };
-        count_at = next_count_at;
-    }
-
-    if descriptors.is_empty() {
-        return None;
-    }
-    let has_end_sentinel = find(dir_bytes, DIR_END_SENTINEL).is_some();
-    Some(StreamDirectory {
-        base,
-        descriptors,
-        has_end_sentinel,
-        capped,
-    })
-}
-
-fn parse_extents(
-    dir_bytes: &[u8],
-    desc_offset: usize,
-    physical_base: usize,
-    file_len: usize,
-) -> Option<Vec<Extent>> {
-    let count_at = desc_offset.checked_add(DESC_EXTENT_COUNT)?;
-    let count = index_from_u32(View::u32_be_at(dir_bytes, count_at)?);
-    let logical_len = index_from_u32(View::u32_be_at(
-        dir_bytes,
-        desc_offset.checked_add(DESC_LOGICAL_LEN)?,
-    )?);
-    let stored = dir_bytes.len().checked_sub(count_at.checked_add(4)?)?;
-    if count == 0
-        || count
-            .checked_mul(EXTENT_LEN)
-            .is_none_or(|needed| needed > stored)
-    {
-        return None;
-    }
-    let mut placed = Vec::new();
-    let mut sum_len = 0usize;
-    for index in 0..count {
-        let entry_off = count_at
-            .checked_add(4)?
-            .checked_add(EXTENT_LEN.checked_mul(index)?)?;
-        let phys_off = View::u32_be_at(dir_bytes, entry_off.checked_add(EXTENT_PHYS_OFF)?)?;
-        let phys_len = View::u32_be_at(dir_bytes, entry_off.checked_add(EXTENT_PHYS_LEN)?)?;
-        let log_len = View::u32_be_at(dir_bytes, entry_off.checked_add(EXTENT_LOG_LEN)?)?;
-        let log_off = View::u32_be_at(dir_bytes, entry_off.checked_add(EXTENT_LOG_OFF)?)?;
-        let trailing_word =
-            View::u32_be_at(dir_bytes, entry_off.checked_add(EXTENT_TRAILING_WORD)?)?;
-
-        let phys_len_usize = index_from_u32(phys_len);
-        let log_off_usize = index_from_u32(log_off);
-        let phys_end = physical_base
-            .checked_add(index_from_u32(phys_off))
-            .and_then(|start| start.checked_add(phys_len_usize))?;
-        sum_len = sum_len.checked_add(phys_len_usize)?;
-        if phys_len == 0
-            || log_len != phys_len
-            || phys_end > file_len
-            || sum_len > logical_len
-            || log_off_usize.checked_add(phys_len_usize)? > logical_len
-        {
-            return None;
-        }
-        placed.push((
-            log_off_usize,
-            Extent {
-                phys_off,
-                phys_len,
-                trailing_word,
-            },
-        ));
-    }
-    placed.sort_by_key(|(log_off, _)| *log_off);
-    let mut cursor = 0usize;
-    for (log_off, extent) in &placed {
-        if *log_off != cursor {
-            return None;
-        }
-        cursor = cursor.checked_add(index_from_u32(extent.phys_len))?;
-    }
-    (cursor == logical_len).then(|| placed.into_iter().map(|(_, ext)| ext).collect())
-}
-
-fn descriptor_name(dir_bytes: &[u8], ds: usize) -> String {
-    if let Some(tail_start) = ds.checked_sub(3) {
-        if dir_bytes.get(tail_start..ds) == Some(&[0, 0, 0]) {
-            let mut name_start = tail_start;
-            while let Some(pair_start) = name_start.checked_sub(2) {
-                let Some(hi_idx) = pair_start.checked_add(1) else {
-                    break;
-                };
-                if dir_bytes
-                    .get(pair_start)
-                    .is_some_and(|b| (0x20..0x7f).contains(b))
-                    && dir_bytes.get(hi_idx) == Some(&0)
-                {
-                    name_start = pair_start;
-                } else {
-                    break;
-                }
-            }
-            if let Some(len) = tail_start.checked_sub(name_start) {
-                if len > 0
-                    && View::u16_le_at(dir_bytes, name_start)
-                        .is_some_and(|cell| usize::from(cell) == len)
-                {
-                    if let Some(after_len) = name_start.checked_add(2) {
-                        name_start = after_len;
-                    }
-                }
-            }
-            if let Some(name_bytes) = dir_bytes.get(name_start..tail_start) {
-                if name_bytes.len() >= 6 {
-                    return decode_utf16le_ascii(name_bytes);
-                }
-            }
-        }
-    }
-
-    let Some(header_name_start) = ds.checked_add(0x10) else {
-        return String::new();
-    };
-    let Some(header_end) = ds.checked_add(DESC_EXTENT_COUNT) else {
-        return String::new();
-    };
-    let Some(header_name) = dir_bytes.get(header_name_start..header_end) else {
-        return String::new();
-    };
-    let mut name_len = 0usize;
-    while let (Some(hi_idx), Some(next_len)) = (name_len.checked_add(1), name_len.checked_add(2)) {
-        if header_name
-            .get(name_len)
-            .is_some_and(|b| (0x20..0x7f).contains(b))
-            && header_name.get(hi_idx) == Some(&0)
-        {
-            name_len = next_len;
-        } else {
-            break;
-        }
-    }
-    let Some(after_nul) = name_len.checked_add(2) else {
-        return String::new();
-    };
-    if name_len < 6
-        || header_name.get(name_len..after_nul) != Some(&[0, 0])
-        || header_name
-            .get(after_nul..)
-            .is_none_or(|rest| rest.iter().any(|byte| *byte != 0))
-    {
-        return String::new();
-    }
-    header_name
-        .get(..name_len)
-        .map_or_else(String::new, decode_utf16le_ascii)
-}
-
-fn decode_utf16le_ascii(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
-        if let [lo, _] = *pair {
-            out.push(char::from(lo));
-        }
-    }
-    out
 }
 
 fn has_noncanonical_extent_words(dir: &StreamDirectory) -> bool {
@@ -592,65 +279,6 @@ fn has_noncanonical_extent_words(dir: &StreamDirectory) -> bool {
         }
     }
     false
-}
-
-fn unique_largest_descriptor<'a>(
-    dir: &'a StreamDirectory,
-    name: &str,
-) -> Option<&'a StreamDescriptor> {
-    let mut best: Option<&'a StreamDescriptor> = None;
-    let mut tied = false;
-    for desc in dir.descriptors.iter().filter(|d| d.name == name) {
-        match best {
-            None => {
-                best = Some(desc);
-                tied = false;
-            }
-            Some(current) if desc.logical_len > current.logical_len => {
-                best = Some(desc);
-                tied = false;
-            }
-            Some(current) if desc.logical_len == current.logical_len => {
-                tied = true;
-            }
-            Some(_) => {}
-        }
-    }
-    (!tied).then_some(best).flatten()
-}
-
-fn reconstruct_stream<'a>(
-    ctx: &DecodeContext<'_>,
-    data: &'a [u8],
-    descriptor: &StreamDescriptor,
-    base: usize,
-) -> Result<Cow<'a, [u8]>, CodecError> {
-    if let [single] = descriptor.extents.as_slice() {
-        if let Some(range) = single.range(base) {
-            if let Some(slice) = data.get(range) {
-                return Ok(Cow::Borrowed(slice));
-            }
-        }
-    }
-    let total = bounded_len(u64::from(descriptor.logical_len), 1, data.len())
-        .ok_or_else(|| CodecError::malformed("logical stream length exceeds container"))?;
-    let mut out = ctx.alloc_filled(total, 0_u8, "cgr.logical_stream")?;
-    let mut cursor = 0usize;
-    for extent in &descriptor.extents {
-        let range = extent
-            .range(base)
-            .ok_or_else(|| CodecError::malformed("stream extent offset overflow"))?;
-        let slice = data
-            .get(range)
-            .ok_or_else(|| CodecError::malformed("stream extent out of bounds"))?;
-        let next = cursor
-            .checked_add(slice.len())
-            .ok_or_else(|| CodecError::malformed("logical stream cursor overflow"))?;
-        cadmpeg_core::bytes::overwrite(&mut out, cursor, slice)
-            .map_err(|_| CodecError::malformed("logical stream length mismatch"))?;
-        cursor = next;
-    }
-    Ok(Cow::Owned(out))
 }
 
 fn outer_body_range(data: &[u8], dir_offset: u32, dir_length: u32) -> Option<Range<usize>> {
@@ -692,10 +320,10 @@ fn scan_finjpl_segments(
             );
             break;
         }
-        let Some(haystack) = data.get(..range.end) else {
-            break;
-        };
-        let Some(pos) = find_from(haystack, FINJPL_MARKER, search) else {
+        let Some(pos) = data
+            .get(..range.end)
+            .and_then(|head| find_from(head, FINJPL_MARKER, search))
+        else {
             break;
         };
         positions.push(pos);
@@ -714,7 +342,8 @@ fn scan_finjpl_segments(
     let mut segments = Vec::new();
     if segments.try_reserve_exact(positions.len()).is_err() {
         losses.push(
-            CgrLossCode::BodyScanCapped.note("outer FINJPL segment list allocation was refused"),
+            CgrLossCode::BodyScanCapped
+                .note("outer FINJPL segment vector could not reserve memory"),
         );
         return segments;
     }
@@ -891,28 +520,11 @@ fn is_catia_document_name(value: &str) -> bool {
         })
 }
 
-pub(crate) fn descriptor_part<'a>(
-    data: &'a [u8],
-    desc: &StreamDescriptor,
-    base: usize,
-) -> Part<'a> {
-    let (offset, slice) = desc
-        .extents
-        .first()
-        .and_then(|ext| {
-            let range = ext.range(base)?;
-            Some((u64_from_index(range.start), data.get(range)?))
-        })
-        .unwrap_or((0, &[]));
-    Part::at("cgr", "stream", offset, slice, [ArenaClass::Model]).named(desc.name.clone())
-}
-
 fn extract_summary_information(
     ctx: &DecodeContext<'_>,
     data: &[u8],
     dir: &StreamDirectory,
     losses: &mut Vec<LossNote>,
-    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<SummaryInformation>, CodecError> {
     let mut summaries = Vec::new();
     let mut saw_stream = false;
@@ -922,22 +534,18 @@ fn extract_summary_information(
         .filter(|d| d.name == "CATPropertySets")
     {
         saw_stream = true;
-        match ctx.run_part(|| reconstruct_stream(ctx, data, desc, dir.base))? {
-            Ok(bytes) => {
-                if let Some(parsed) = metadata::parse_summary(&bytes) {
-                    if !summaries.contains(&parsed) {
-                        summaries.push(parsed);
-                    }
-                }
+        let bytes = match ctx.run_part(|| reconstruct_stream(ctx, data, desc, dir.base))? {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                losses.push(CgrLossCode::MetadataUnreadable.note(format!(
+                    "outer CATPropertySets stream could not be reconstructed: {error}"
+                )));
+                continue;
             }
-            Err(err) => {
-                let part = descriptor_part(data, desc, dir.base);
-                given_up.push(ctx.give_up_part(part, Cause::Unreadable, err)?);
-                losses.push(
-                    CgrLossCode::MetadataUnreadable.note(
-                        "outer CATPropertySets stream could not be reconstructed within bounds",
-                    ),
-                );
+        };
+        if let Some(parsed) = metadata::parse_summary(&bytes) {
+            if !summaries.contains(&parsed) {
+                summaries.push(parsed);
             }
         }
     }
@@ -968,20 +576,16 @@ fn extract_preview(
     data: &[u8],
     dir: &StreamDirectory,
     losses: &mut Vec<LossNote>,
-    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<PreviewInfo>, CodecError> {
     let Some(desc) = unique_largest_descriptor(dir, "CATPreview") else {
         return Ok(None);
     };
     let bytes = match ctx.run_part(|| reconstruct_stream(ctx, data, desc, dir.base))? {
         Ok(bytes) => bytes,
-        Err(err) => {
-            let part = descriptor_part(data, desc, dir.base);
-            given_up.push(ctx.give_up_part(part, Cause::Unreadable, err)?);
-            losses.push(
-                CgrLossCode::PreviewUnreadable
-                    .note("the CATPreview stream could not be reconstructed within bounds"),
-            );
+        Err(error) => {
+            losses.push(CgrLossCode::PreviewUnreadable.note(format!(
+                "the CATPreview stream could not be reconstructed: {error}"
+            )));
             return Ok(None);
         }
     };

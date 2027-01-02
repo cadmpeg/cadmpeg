@@ -1651,3 +1651,33 @@ fn malformed_vertex_table_headers_do_not_hide_later_tables() {
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].len(), 3);
 }
+
+#[test]
+fn face_records_in_the_declared_geometry_container_select_a_family() {
+    let face = crate::test_support::test_b2::b2_frame(0x5f, 0x05, &[0x82, 0x03, 0x03, 0x05]);
+    let variant = |class: &str| {
+        let (file, _) =
+            crate::test_support::test_container::declared_container_catpart(class, &face);
+        crate::test_support::with_service_context(|ctx| FamilyScan::read(ctx, &file))
+            .expect("scan")
+            .variant
+    };
+    assert_eq!(variant("CGMGeom"), Variant::OuterGeometry);
+    assert_ne!(variant("CATPrtCont"), Variant::OuterGeometry);
+}
+
+#[test]
+fn outer_geometry_faces_supersede_a9_markers_in_preamble() {
+    let face = crate::test_support::test_b2::b2_frame(0x5f, 0x05, &[0x82, 0x03, 0x03, 0x05]);
+    let decoy_a9 = [0xa9, 0x03, 0x10, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
+    let with_faces = [decoy_a9.as_slice(), &face].concat();
+    let scan_variant = |content: &[u8]| {
+        let (file, _) =
+            crate::test_support::test_container::declared_container_catpart("CGMGeom", content);
+        crate::test_support::with_service_context(|ctx| FamilyScan::read(ctx, &file))
+            .expect("scan")
+            .variant
+    };
+    assert_eq!(scan_variant(&with_faces), Variant::OuterGeometry);
+    assert_eq!(scan_variant(&decoy_a9), Variant::NoGeometryStore);
+}

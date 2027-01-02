@@ -557,6 +557,36 @@ impl<P: Copy, N: Copy> TessellationMesh<P, N> {
         }
     }
 
+    /// Visits each vertex position in mesh order without allocating.
+    pub fn visit_vertices(&self, mut visit: impl FnMut(P)) {
+        match self {
+            Self::List { vertices, .. } | Self::CornerShadedList { vertices, .. } => {
+                for vertex in vertices {
+                    visit(*vertex);
+                }
+            }
+            Self::ShadedList { vertices, .. } => {
+                for vertex in vertices {
+                    visit(vertex.position);
+                }
+            }
+            Self::Strips { strips } => {
+                for strip in strips.as_slice() {
+                    for vertex in strip.vertices() {
+                        visit(*vertex);
+                    }
+                }
+            }
+            Self::ShadedStrips { strips } => {
+                for strip in strips.as_slice() {
+                    for vertex in strip.vertices() {
+                        visit(vertex.position);
+                    }
+                }
+            }
+        }
+    }
+
     /// Number of vertices in the mesh.
     #[must_use]
     pub fn vertex_count(&self) -> usize {
@@ -1598,6 +1628,11 @@ impl Tessellation {
         self.mesh.vertices()
     }
 
+    /// Visits each vertex position in document units without allocating.
+    pub fn visit_vertices(&self, visit: impl FnMut(FinitePoint3)) {
+        self.mesh.visit_vertices(visit);
+    }
+
     /// Number of vertices in the mesh.
     #[must_use]
     pub fn vertex_count(&self) -> usize {
@@ -1696,6 +1731,11 @@ impl Tessellation {
     pub fn with_of(mut self, of: Meshed) -> Self {
         self.of = of;
         self
+    }
+
+    /// Replace what the mesh is in place.
+    pub fn set_of(&mut self, of: Meshed) {
+        self.of = of;
     }
 
     /// Source chordal deflection tolerance.

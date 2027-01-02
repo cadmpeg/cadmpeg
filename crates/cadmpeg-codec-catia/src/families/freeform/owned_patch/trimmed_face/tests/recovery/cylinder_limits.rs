@@ -181,3 +181,28 @@ fn cylinder_ring_with_a_short_side_keeps_the_ring_for_joint_validation() {
         assert_eq!(ir.geometry.faces.len(), 1);
     });
 }
+
+#[test]
+fn tail_three_cylinder_domain_admits_trims_inside_full_turn_and_rejects_outside() {
+    let radius = 1.0_f64;
+    let range_origin = 0.5_f64;
+    let mut full = vec![0; 24];
+    full.push(0x2e);
+    for value in [1.0_f64, 1.0, radius, 1.0, 2.0, 0.0, 3.0] {
+        full.extend(value.to_le_bytes());
+    }
+    full.push(3);
+    full.extend(range_origin.to_le_bytes());
+    let chart = CylinderChart::read(&full).expect("tail-03 cylinder chart");
+    let expected_upper = range_origin + std::f64::consts::TAU * radius;
+    let domain = chart.u_domain.expect("full-turn domain");
+    assert_eq!(domain.lower(), range_origin);
+    assert_eq!(domain.upper(), expected_upper);
+    let carrier = Carrier::Cylinder(chart);
+    // Inside [range_origin, range_origin + TAU * r] but outside stored [u0, u1] = [1.0, 2.0].
+    assert!(clamp_chart(&carrier, [0.6, 1.0]).is_some());
+    assert!(clamp_chart(&carrier, [3.5, 1.0]).is_some());
+    // Outside [range_origin, range_origin + TAU * r].
+    assert!(clamp_chart(&carrier, [range_origin - 0.1, 1.0]).is_none());
+    assert!(clamp_chart(&carrier, [expected_upper + 0.1, 1.0]).is_none());
+}

@@ -1022,3 +1022,26 @@ fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
         "mismatched BackwardDistance(1) must fall back to UnverifiedFirstRef and report assumed"
     );
 }
+
+#[test]
+fn a_line_that_has_no_length_when_omitted_limits_read_as_zero_takes_plane_limits() {
+    let bytes = crate::test_support::test_b2::b2_plane_carrier_stream();
+    let records = consolidated_records(&bytes);
+    let mut plane = records
+        .iter()
+        .filter(|record| record.class() == 0x27)
+        .find_map(|record| SpatialPlane::from_record(&bytes, record))
+        .expect("fixture plane");
+    plane.bounds = Some([[-5.0, 5.0], [-50.0, 50.0]]);
+    let carrier = Carrier::Plane(plane);
+
+    // The first limit is a stored zero and the last is omitted.
+    let trim = LineTrim::constant(0, [None, Some(0.0), None], &carrier).expect("line");
+    assert_eq!(trim.range, [0.0, 50.0]);
+    assert!(trim.limits_from_carrier);
+
+    // An omitted limit that leaves the line a length is zero.
+    let trim = LineTrim::constant(0, [Some(1.0), Some(-3.0), None], &carrier).expect("line");
+    assert_eq!(trim.range, [-3.0, 0.0]);
+    assert!(!trim.limits_from_carrier);
+}

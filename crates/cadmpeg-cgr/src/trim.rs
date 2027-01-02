@@ -1,21 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Trim packets: the byte reader, checked handle partitions, and primitive expansion.
 
-use cadmpeg_core::bytes::take_at;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::sync::{Arc, OnceLock};
+
+use cadmpeg_core::bytes::take_at;
 
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
 
-use crate::wire::bytes::parse_count;
+use crate::points::parse_count;
 
+/// One trim record.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TrimRecord {
-    pub(crate) packet: TrimPacket,
-    pub(crate) frame_vector: Option<FiniteVector<3>>,
+pub struct TrimRecord {
+    /// The handles and their partition.
+    pub packet: TrimPacket,
+    /// The stored unit vector of the record.
+    pub frame_vector: Option<FiniteVector<3>>,
 }
 
-pub(crate) const TRIM_KINDS: std::ops::RangeInclusive<u8> = 0x40..=0x4f;
+/// The record kinds.
+pub const TRIM_KINDS: std::ops::RangeInclusive<u8> = 0x40..=0x4f;
 const DISPLAY_BLOCKS: u8 = 0x07;
 
 // resource-cap: MAX_TRIM_ITEMS_PER_INPUT_BYTE = 4
@@ -27,8 +35,9 @@ const MAX_TRIM_ITEMS_PER_INPUT_BYTE: usize = 16;
 // admitting a materially non-unit frame.
 const FRAME_VECTOR_NORM2_TOLERANCE: f64 = 1.0e-6;
 
+/// The handles of a trim record and their partition into primitives.
 #[derive(Debug, Clone)]
-pub(crate) struct TrimPacket {
+pub struct TrimPacket {
     inner: Arc<TrimPacketData>,
 }
 
@@ -51,7 +60,8 @@ impl PartialEq for TrimPacket {
 }
 
 impl TrimPacket {
-    pub(super) fn from_lanes(
+    /// A packet whose partition accounts for every handle.
+    pub fn from_lanes(
         independent_count: usize,
         strip_lengths: Vec<usize>,
         fan_lengths: Vec<usize>,
@@ -74,53 +84,97 @@ impl TrimPacket {
         })
     }
 
-    pub(crate) fn handles(&self) -> &[u32] {
+    /// The handles in stream order.
+    pub fn handles(&self) -> &[u32] {
         &self.inner.handles
     }
 
-    #[cfg(test)]
-    pub(super) fn independent_count(&self) -> usize {
+    /// Number of independent triangles.
+    pub fn independent_count(&self) -> usize {
         self.inner.independent_count
     }
 
-    #[cfg(test)]
-    pub(super) fn strip_lengths(&self) -> &[usize] {
+    /// Corners of each strip.
+    pub fn strip_lengths(&self) -> &[usize] {
         &self.inner.strip_lengths
     }
 
-    #[cfg(test)]
-    pub(super) fn fan_lengths(&self) -> &[usize] {
+    /// Corners of each fan.
+    pub fn fan_lengths(&self) -> &[usize] {
         &self.inner.fan_lengths
     }
 
-    pub(crate) fn triangles(&self) -> &[[u32; 3]] {
+    /// The triangles of the independent, strip and fan primitives.
+    pub fn triangles(&self) -> &[[u32; 3]] {
         self.inner.triangles.get_or_init(|| self.expand_triangles())
     }
 
+    /// Consumes the packet and returns its triangles without cloning when this
+    /// handle uniquely owns the packet.
+    pub fn into_triangles(self) -> Vec<[u32; 3]> {
+        match Arc::try_unwrap(self.inner) {
+            Ok(data) => {
+                let TrimPacketData {
+                    independent_count,
+                    strip_lengths,
+                    fan_lengths,
+                    handles,
+                    triangles,
+                } = data;
+                triangles.into_inner().unwrap_or_else(|| {
+                    expand_lanes(independent_count, &strip_lengths, &fan_lengths, &handles)
+                })
+            }
+            Err(shared) => shared
+                .triangles
+                .get_or_init(|| expand_packet_triangles(&shared))
+                .clone(),
+        }
+    }
+
     fn expand_triangles(&self) -> Vec<[u32; 3]> {
-        let mut triangles = Vec::new();
-        let (independent, mut remaining) = self
-            .inner
-            .handles
-            .split_at(3 * self.inner.independent_count);
-        for triple in independent.chunks_exact(3) {
-            triangles.push([triple[0], triple[1], triple[2]]);
-        }
-        for &length in &self.inner.strip_lengths {
-            let (strip, tail) = remaining.split_at(length);
-            remaining = tail;
-            triangles.extend(strip_indices(strip.iter().copied(), StripSwap::Leading));
-        }
-        for &length in &self.inner.fan_lengths {
-            let (fan, tail) = remaining.split_at(length);
-            remaining = tail;
-            triangles.extend(fan_indices(fan.iter().copied()));
-        }
-        triangles
+        expand_packet_triangles(&self.inner)
     }
 }
 
-pub(crate) fn read_handle(bytes: &[u8], position: usize, width: usize) -> Option<u32> {
+fn expand_packet_triangles(data: &TrimPacketData) -> Vec<[u32; 3]> {
+    expand_lanes(
+        data.independent_count,
+        &data.strip_lengths,
+        &data.fan_lengths,
+        &data.handles,
+    )
+}
+
+fn expand_lanes(
+    independent_count: usize,
+    strip_lengths: &[usize],
+    fan_lengths: &[usize],
+    handles: &[u32],
+) -> Vec<[u32; 3]> {
+    let mut triangles = Vec::new();
+    let Some(split) = independent_count.checked_mul(3) else {
+        return triangles;
+    };
+    let (independent, mut remaining) = handles.split_at(split);
+    for triple in independent.chunks_exact(3) {
+        triangles.push([triple[0], triple[1], triple[2]]);
+    }
+    for &length in strip_lengths {
+        let (strip, tail) = remaining.split_at(length);
+        remaining = tail;
+        triangles.extend(strip_indices(strip.iter().copied(), StripSwap::Leading));
+    }
+    for &length in fan_lengths {
+        let (fan, tail) = remaining.split_at(length);
+        remaining = tail;
+        triangles.extend(fan_indices(fan.iter().copied()));
+    }
+    triangles
+}
+
+/// The big-endian handle of `width` bytes at `position`.
+pub fn read_handle(bytes: &[u8], position: usize, width: usize) -> Option<u32> {
     match width {
         1 => bytes.get(position).copied().map(u32::from),
         2 => View::u16_be_at(bytes, position).map(u32::from),
@@ -139,28 +193,33 @@ enum TrimLengthLane {
     PackedTwoStrip,
 }
 
+/// Where the parts of one record are.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct TrimRecordLayout {
+pub struct TrimRecordLayout {
     independent_count: usize,
     strip_count: usize,
     lane: TrimLengthLane,
     frame_vector: Option<FiniteVector<3>>,
-    pub(super) handle_offset: usize,
-    pub(super) handle_count: usize,
-    pub(super) end: usize,
+    /// Offset of the handle lane.
+    pub handle_offset: usize,
+    /// Number of handles.
+    pub handle_count: usize,
+    /// Offset after the record.
+    pub end: usize,
 }
 
 fn read_trim_length(bytes: &[u8], position: &mut usize, wide_u16be: bool) -> Option<usize> {
     if wide_u16be {
         let value = View::u16_be_at(bytes, *position)?;
-        *position += 2;
+        *position = position.checked_add(2)?;
         Some(usize::from(value))
     } else {
         parse_count(bytes, position)
     }
 }
 
-pub(super) fn trim_record_layout(
+/// The checked layout of the record at `start`.
+pub fn trim_record_layout(
     bytes: &[u8],
     start: usize,
     width: usize,
@@ -173,12 +232,12 @@ pub(super) fn trim_record_layout(
     if bytes.get(start) != Some(&0x01) {
         return None;
     }
-    let kind = *bytes.get(start + 1)?;
+    let kind = *bytes.get(start.checked_add(1)?)?;
     if !TRIM_KINDS.contains(&kind) {
         return None;
     }
     let mask = kind & 0x0f;
-    let mut position = start + 2;
+    let mut position = start.checked_add(2)?;
     let a = if mask & 1 != 0 {
         parse_count(bytes, &mut position)?
     } else {
@@ -198,19 +257,19 @@ pub(super) fn trim_record_layout(
     if bytes.get(position) != Some(&0xff) {
         return None;
     }
-    position += 1;
+    position = position.checked_add(1)?;
     let handle_count = usize::try_from(View::u32_le_at(bytes, position)?).ok()?;
-    position += 4;
+    position = position.checked_add(4)?;
     if (handle_count == 0) != (mask & DISPLAY_BLOCKS == 0) {
         return None;
     }
     let frame_vector = if mask & 8 != 0 {
         let components = [
             f64::from(View::f32_le_at(bytes, position)?),
-            f64::from(View::f32_le_at(bytes, position + 4)?),
-            f64::from(View::f32_le_at(bytes, position + 8)?),
+            f64::from(View::f32_le_at(bytes, position.checked_add(4)?)?),
+            f64::from(View::f32_le_at(bytes, position.checked_add(8)?)?),
         ];
-        position += 12;
+        position = position.checked_add(12)?;
         let norm2 = components.iter().map(|value| value * value).sum::<f64>();
         let components = FiniteVector::new(components)?;
         if (norm2 - 1.0).abs() >= FRAME_VECTOR_NORM2_TOLERANCE {
@@ -230,8 +289,10 @@ pub(super) fn trim_record_layout(
         && bytes.get(b_start).is_some_and(|encoded| *encoded == 2)
         && handle_count <= usize::from(u8::MAX) * 2
         && bytes
-            .get(position..position + 2)
-            .is_some_and(|packed| usize::from(packed[0]) + usize::from(packed[1]) == handle_count);
+            .get(position..position.checked_add(2)?)
+            .is_some_and(|packed| {
+                usize::from(packed[0]).checked_add(usize::from(packed[1])) == Some(handle_count)
+            });
     let primitive_count = b.checked_add(c)?;
     if !packed_two_strip_lengths && primitive_count > bytes.get(position..).map_or(0, <[u8]>::len) {
         return None;
@@ -278,24 +339,38 @@ pub(super) fn trim_record_layout(
     })
 }
 
-pub(super) fn trim_record(
+/// The record at `start` and the offset after it.
+pub fn trim_record(
     bytes: &[u8],
     start: usize,
     width: usize,
     wide_u16be: bool,
     budget: &WorkBudget,
 ) -> Option<(TrimRecord, usize)> {
+    let (record, end, _) = trim_record_with_encoding(bytes, start, width, wide_u16be, budget)?;
+    Some((record, end))
+}
+
+fn trim_record_with_encoding(
+    bytes: &[u8],
+    start: usize,
+    width: usize,
+    wide_u16be: bool,
+    budget: &WorkBudget,
+) -> Option<(TrimRecord, usize, bool)> {
     let layout = trim_record_layout(bytes, start, width, wide_u16be, budget)?;
     if !budget.charge_by(layout.handle_count) {
         return None;
     }
     let mut position = layout.handle_offset;
+    let mut has_encoded_lengths = false;
     let lengths = match layout.lane {
         TrimLengthLane::Encoded {
             start,
             count,
             wide_u16be,
         } => {
+            has_encoded_lengths = count > 0;
             let mut length_position = start;
             let mut lengths = Vec::new();
             for _ in 0..count {
@@ -317,7 +392,7 @@ pub(super) fn trim_record(
     for _ in 0..layout.handle_count {
         let handle = read_handle(bytes, position, width)?;
         handles.push(handle);
-        position += width;
+        position = position.checked_add(width)?;
     }
 
     let (strip_lengths, fan_lengths) = lengths.split_at_checked(layout.strip_count)?;
@@ -333,10 +408,11 @@ pub(super) fn trim_record(
         packet,
         frame_vector: layout.frame_vector,
     };
-    Some((record, layout.end))
+    Some((record, layout.end, has_encoded_lengths))
 }
 
-pub(super) fn chain_budget(bytes: usize) -> WorkBudget {
+/// The work allowance of a packet chain in `bytes` bytes.
+pub fn chain_budget(bytes: usize) -> WorkBudget {
     WorkBudget::new(
         bytes
             .checked_mul(MAX_TRIM_ITEMS_PER_INPUT_BYTE)
@@ -344,7 +420,8 @@ pub(super) fn chain_budget(bytes: usize) -> WorkBudget {
     )
 }
 
-pub(crate) const fn handle_width(entries: usize) -> usize {
+/// Bytes of a handle into a table of `entries` rows.
+pub const fn handle_width(entries: usize) -> usize {
     match entries {
         0..=0xff => 1,
         0x100..=0xffff => 2,
@@ -352,7 +429,8 @@ pub(crate) const fn handle_width(entries: usize) -> usize {
     }
 }
 
-pub(crate) fn trim_sequence(
+/// `count` records from `start`, in the one length encoding that reads them all.
+pub fn trim_sequence(
     bytes: &[u8],
     start: usize,
     count: usize,
@@ -363,8 +441,11 @@ pub(crate) fn trim_sequence(
     let read = |wide_u16be| {
         let mut records = Vec::new();
         let mut position = start;
+        let mut has_encoded_lengths = false;
         for _ in 0..count {
-            let (record, end) = trim_record(bytes, position, width, wide_u16be, budget)?;
+            let (record, end, encoded) =
+                trim_record_with_encoding(bytes, position, width, wide_u16be, budget)?;
+            has_encoded_lengths |= encoded;
             let selects_rows = record
                 .packet
                 .handles()
@@ -376,14 +457,24 @@ pub(crate) fn trim_sequence(
             records.push(record);
             position = end;
         }
-        Some((records, position))
+        Some((records, position, has_encoded_lengths))
     };
-    let counted = read(false);
-    let wide = if width == 2 { read(true) } else { None };
-    match (counted, wide) {
-        (Some(counted), Some(wide)) if counted == wide => Some(counted),
-        (Some(packets), None) | (None, Some(packets)) => Some(packets),
-        (Some(_), Some(_)) | (None, None) => None,
+    match read(false) {
+        Some((packets, end, false)) => Some((packets, end)),
+        counted => {
+            let wide = if width == 2 { read(true) } else { None };
+            match (counted, wide) {
+                (Some((counted, c_end, _)), Some((wide, w_end, _)))
+                    if counted == wide && c_end == w_end =>
+                {
+                    Some((counted, c_end))
+                }
+                (Some((packets, end, _)), None) | (None, Some((packets, end, _))) => {
+                    Some((packets, end))
+                }
+                (Some(_), Some(_)) | (None, None) => None,
+            }
+        }
     }
 }
 
@@ -431,6 +522,18 @@ mod admission_tests {
             record.packet.triangles().len(),
             (first_len - 2) + (second_len - 2)
         );
+    }
+
+    #[test]
+    fn trim_sequence_handles_width_two_without_encoded_lengths() {
+        use super::trim_sequence;
+
+        // 1 independent triangle (kind 0x41) at width 2 (entries = 300): no encoded lengths.
+        let bytes = [0x01, 0x41, 1, 0xff, 3, 0, 0, 0, 0, 1, 0, 2, 0, 3];
+        let (records, end) = trim_sequence(&bytes, 0, 1, 300, &chain_budget(bytes.len()))
+            .expect("independent triangle at width 2");
+        assert_eq!(records.len(), 1);
+        assert_eq!(end, bytes.len());
     }
 }
 

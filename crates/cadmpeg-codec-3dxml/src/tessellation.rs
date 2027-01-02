@@ -1,273 +1,130 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Clean-room parser and `CADIR` lowerer for `3DXML` 4.x `<XMLRepresentation>`
-//! tessellated `.3DRep` payloads (`BagRepType`, `PolygonalRepType`,
-//! `<VertexBuffer>`, `<Faces>`, `<PolygonalLOD>`, `<Edges>/<Polyline>`, and
-//! `<SurfaceAttributes>` / `<LineAttributes>`).
+//! Reads the tessellated form of a representation: a tree of `<Rep>` nodes, as
+//! the `<Root>` of an `<XMLRepresentation>` member or the `<AssociatedXML>` of
+//! an inline representation.
+//!
+//! A bag (`BagRepType`) holds representations. A polygonal representation
+//! (`PolygonalRepType`) holds one vertex buffer, faces, levels of detail and
+//! edge polylines. The polygonal representations of one bag are the faces and
+//! edges of one body, so they become one mesh and one set of lines.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
-#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
-use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
-use std::collections::BTreeMap;
+use std::ops::Range;
+use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::brep::wire_body::WireBodyIds;
-use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, BodyId, CurveId, EdgeId, PointId, ProductDefinitionId,
-    RegionId, ShellId, TessellationId, VertexId,
-};
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::members::NonEmptyMembers;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{
-    FinitePoint2, FinitePoint3, FiniteReal, FiniteVector3, ParameterInterval,
-};
-use cadmpeg_ir::tessellation::{
-    Meshed, ShadedVertex, Tessellation, TessellationMesh, TessellationTriangleGroup,
-    TextureCoordinateAddressing, TextureCoordinates,
-};
-use cadmpeg_ir::topology::{Color, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
 use roxmltree::Node;
 
 use crate::loss::ThreeDxmlLossCode;
-use crate::materials::ResolvedMaterialSpec;
-use crate::xml::{self, ColorParse, RgbaColor, WidthParse};
+use crate::numbers::{self, TupleExactError};
+use crate::xml_util::{self, ColorParse, MaterialTargetRef, RgbaColor};
 
 // resource-cap: MAX_REP_TREE_NODES = 4
-const MAX_REP_TREE_NODES: usize = 65_536;
+const MAX_REP_TREE_NODES: usize = 1_048_576;
 
 // resource-cap: MAX_REP_TREE_DEPTH = 1
 const MAX_REP_TREE_DEPTH: usize = 128;
 
 // resource-cap: MAX_VERTICES_PER_REP = 4
-const MAX_VERTICES_PER_REP: usize = 2_000_000;
+const MAX_VERTICES_PER_REP: usize = 4_000_000;
 
 // resource-cap: MAX_TRIANGLES_PER_REP = 4
-const MAX_TRIANGLES_PER_REP: usize = 4_000_000;
+const MAX_TRIANGLES_PER_REP: usize = 8_000_000;
 
 // resource-cap: MAX_POLYLINES_PER_REP = 4
-const MAX_POLYLINES_PER_REP: usize = 65_536;
+const MAX_POLYLINES_PER_REP: usize = 1_048_576;
 
-// resource-cap: MAX_XML_REPS = 4
-const MAX_XML_REPS: usize = 16_384;
+// resource-cap: MAX_TEXTURE_CHANNELS = 4
+const MAX_TEXTURE_CHANNELS: usize = 8;
 
-const XML_REP_ROOT_TAG: &str = "XMLRepresentation";
-const BAG_REP_TYPE: &str = "BagRepType";
-const POLYGONAL_REP_TYPE: &str = "PolygonalRepType";
+/// A material named by `<MaterialApplication>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MaterialUse {
+    pub(crate) target: MaterialTargetRef,
+    /// The texture coordinate channel the material reads.
+    pub(crate) channel: Option<u32>,
+}
 
-#[derive(Debug, Clone)]
-pub(crate) struct ParsedFaceGroup {
-    pub(crate) source_id: String,
-    pub(crate) triangles: Vec<u32>,
+/// What the file states about the look of a surface, nearest statement first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Surface {
     pub(crate) color: Option<RgbaColor>,
+    pub(crate) material: Option<MaterialUse>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct ParsedMesh {
-    pub(crate) name: Option<String>,
-    pub(crate) rep_color: Option<RgbaColor>,
-    pub(crate) positions: Vec<FinitePoint3>,
-    pub(crate) normals: Option<Vec<FiniteVector3>>,
-    pub(crate) uvs: Option<Vec<FinitePoint2>>,
-    pub(crate) uv_addressing: TextureCoordinateAddressing,
-    pub(crate) triangles: Vec<[u32; 3]>,
-    pub(crate) face_groups: Vec<ParsedFaceGroup>,
-    pub(crate) has_face_colors: bool,
-    pub(crate) accuracy: Option<f64>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ParsedPolyline {
-    pub(crate) name: Option<String>,
+/// What the file states about the look of a line.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct LineStyle {
     pub(crate) color: Option<RgbaColor>,
     pub(crate) width: Option<f64>,
+}
+
+/// One `<Face>`: its triangles in the mesh of its body.
+#[derive(Debug, Clone)]
+pub(crate) struct ParsedFace {
+    pub(crate) source_id: String,
+    pub(crate) triangles: Range<u32>,
+    pub(crate) surface: Surface,
+}
+
+/// One texture coordinate channel: `dimension` values for each vertex.
+#[derive(Debug, Clone)]
+pub(crate) struct UvSet {
+    pub(crate) channel: u32,
+    pub(crate) dimension: u8,
+    pub(crate) values: Vec<f64>,
+}
+
+/// The faces of one bag that share a vertex layout.
+#[derive(Debug, Clone)]
+pub(crate) struct ParsedBody {
+    pub(crate) key: String,
+    pub(crate) name: Option<String>,
+    /// The largest deviation of the triangles from the surface, as stated.
+    pub(crate) accuracy: Option<f64>,
+    pub(crate) positions: Vec<FinitePoint3>,
+    pub(crate) normals: Option<Vec<FiniteVector3>>,
+    pub(crate) uvs: Vec<UvSet>,
+    pub(crate) triangles: Vec<[u32; 3]>,
+    pub(crate) faces: Vec<ParsedFace>,
+}
+
+/// One `<Polyline>`.
+#[derive(Debug, Clone)]
+pub(crate) struct ParsedLine {
     pub(crate) points: Vec<FinitePoint3>,
+    pub(crate) style: LineStyle,
+}
+
+/// The polylines of one bag.
+#[derive(Debug, Clone)]
+pub(crate) struct ParsedWire {
+    pub(crate) key: String,
+    pub(crate) name: Option<String>,
+    pub(crate) lines: Vec<ParsedLine>,
 }
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ParsedXmlRep {
-    pub(crate) meshes: Vec<ParsedMesh>,
-    pub(crate) polylines: Vec<ParsedPolyline>,
+    pub(crate) bodies: Vec<ParsedBody>,
+    pub(crate) wires: Vec<ParsedWire>,
+    /// Something the representation holds did not reach the parsed form.
     pub(crate) had_errors: bool,
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct AppearanceCache {
-    by_key: BTreeMap<String, AppearanceId>,
-    /// Whether a colour lost a stored alpha outside the unit interval.
-    pub(crate) alpha_refused: bool,
-}
-
-impl AppearanceCache {
-    pub(crate) fn ensure_color(
-        &mut self,
-        ir: &mut CadIr,
-        ctx: &DecodeContext<'_>,
-        schema: &str,
-        color: RgbaColor,
-        name: Option<&str>,
-    ) -> Result<Option<AppearanceId>, CodecError> {
-        let Some((ir_color, refused)) = rgba_to_ir_color(color) else {
-            return Ok(None);
-        };
-        self.alpha_refused |= refused;
-        let key = format!(
-            "color|{schema}|{:016x}|{:016x}|{:016x}|{:016x}|{}",
-            color.r.to_bits(),
-            color.g.to_bits(),
-            color.b.to_bits(),
-            color.a.to_bits(),
-            name.unwrap_or("")
-        );
-        if let Some(existing) = self.by_key.get(&key) {
-            return Ok(Some(existing.clone()));
-        }
-        let ordinal = self.by_key.len();
-        let id = AppearanceId::mint(format!("3dxml:model:appearance#a{ordinal}"))
-            .map_err(|err| CodecError::malformed(format!("invalid appearance id: {err}")))?;
-        let mut app = Appearance::of_color(id.clone(), schema, ir_color);
-        app.name = name.map(str::to_owned);
-        ctx.charge_entities(1, "3DXML appearance")?;
-        ir.model.appearances.push(app);
-        self.by_key.insert(key, id.clone());
-        Ok(Some(id))
-    }
-
-    pub(crate) fn ensure_line_style(
-        &mut self,
-        ir: &mut CadIr,
-        ctx: &DecodeContext<'_>,
-        schema: &str,
-        color: Option<RgbaColor>,
-        width: Option<f64>,
-    ) -> Result<Option<AppearanceId>, CodecError> {
-        let ir_color = color.and_then(rgba_to_ir_color).map(|(ir_color, refused)| {
-            self.alpha_refused |= refused;
-            ir_color
-        });
-        let ir_width = width.and_then(FiniteReal::new);
-        if ir_color.is_none() && ir_width.is_none() {
-            return Ok(None);
-        }
-        let color_key = match color {
-            Some(c) => format!(
-                "{:016x}|{:016x}|{:016x}|{:016x}",
-                c.r.to_bits(),
-                c.g.to_bits(),
-                c.b.to_bits(),
-                c.a.to_bits()
-            ),
-            None => "none".to_owned(),
-        };
-        let width_key = match width {
-            Some(w) => format!("{:016x}", w.to_bits()),
-            None => "none".to_owned(),
-        };
-        let key = format!("line|{schema}|{color_key}|{width_key}");
-        if let Some(existing) = self.by_key.get(&key) {
-            return Ok(Some(existing.clone()));
-        }
-        let ordinal = self.by_key.len();
-        let id = AppearanceId::mint(format!("3dxml:model:appearance#a{ordinal}"))
-            .map_err(|err| CodecError::malformed(format!("invalid appearance id: {err}")))?;
-        let mut app = match ir_color {
-            Some(c) => Appearance::of_color(id.clone(), schema, c),
-            None => {
-                let mut bare = Appearance::new(id.clone());
-                bare.schema = Some(schema.to_owned());
-                bare
-            }
-        };
-        if let Some(w) = ir_width {
-            app.properties
-                .insert(cadmpeg_core::nonblank_const!("line_width"), w);
-        }
-        ctx.charge_entities(1, "3DXML line appearance")?;
-        ir.model.appearances.push(app);
-        self.by_key.insert(key, id.clone());
-        Ok(Some(id))
-    }
-
-    pub(crate) fn ensure_material(
-        &mut self,
-        ir: &mut CadIr,
-        ctx: &DecodeContext<'_>,
-        schema: &str,
-        mat_key: &str,
-        name: Option<&str>,
-        spec: &ResolvedMaterialSpec,
-    ) -> Result<AppearanceId, CodecError> {
-        let ir_color = spec
-            .color
-            .and_then(rgba_to_ir_color)
-            .map(|(ir_color, refused)| {
-                self.alpha_refused |= refused;
-                ir_color
-            });
-        let props_key = spec
-            .properties
-            .iter()
-            .map(|(k, v)| format!("{k}={:016x}", v.get().to_bits()))
-            .collect::<Vec<_>>()
-            .join(",");
-        let tex_key = spec
-            .textures
-            .iter()
-            .map(|t| format!("{}@{}", t.slot, t.paths.join("/")))
-            .collect::<Vec<_>>()
-            .join(",");
-        let key = match spec.color {
-            Some(c) => format!(
-                "mat|{schema}|{mat_key}|{:016x}|{:016x}|{:016x}|{:016x}|{}|{props_key}|{tex_key}",
-                c.r.to_bits(),
-                c.g.to_bits(),
-                c.b.to_bits(),
-                c.a.to_bits(),
-                name.unwrap_or("")
-            ),
-            None => format!(
-                "mat|{schema}|{mat_key}|none|{}|{props_key}|{tex_key}",
-                name.unwrap_or("")
-            ),
-        };
-        if let Some(existing) = self.by_key.get(&key) {
-            return Ok(existing.clone());
-        }
-        let ordinal = self.by_key.len();
-        let id = AppearanceId::mint(format!("3dxml:model:appearance#a{ordinal}"))
-            .map_err(|err| CodecError::malformed(format!("invalid appearance id: {err}")))?;
-        let mut app = match ir_color {
-            Some(c) => Appearance::of_color(id.clone(), schema, c),
-            None => {
-                let mut bare = Appearance::new(id.clone());
-                bare.schema = Some(schema.to_owned());
-                bare
-            }
-        };
-        app.name = name.map(str::to_owned);
-        app.properties.clone_from(&spec.properties);
-        app.textures.clone_from(&spec.textures);
-        ctx.charge_entities(1, "3DXML material appearance")?;
-        ir.model.appearances.push(app);
-        self.by_key.insert(key, id.clone());
-        Ok(id)
+impl ParsedXmlRep {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.bodies.is_empty() && self.wires.is_empty()
     }
 }
 
-/// The colour, and whether its alpha is refused.
-pub(crate) fn rgba_to_ir_color(color: RgbaColor) -> Option<(Color, bool)> {
-    Color::with_alpha_or_opaque(color.r, color.g, color.b, color.a)
-}
-
-/// Parses an `<XMLRepresentation>` `.3DRep` UTF-8 XML payload into clean-room
-/// intermediate meshes and wireframe polylines.
+/// Parses the bytes of an XML representation member.
 pub(crate) fn parse_xml_rep_bytes(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -284,21 +141,13 @@ pub(crate) fn parse_xml_rep_bytes(
     parse_xml_rep_str(ctx, text, label, losses)
 }
 
+/// Parses the text of an XML representation.
 pub(crate) fn parse_xml_rep_str(
     ctx: &DecodeContext<'_>,
     raw_text: &str,
     label: &str,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<ParsedXmlRep>, CodecError> {
-    #[derive(Clone, Copy)]
-    struct Frame<'a, 'input> {
-        node: Node<'a, 'input>,
-        depth: usize,
-        inherited_surface: Option<RgbaColor>,
-        inherited_line: Option<RgbaColor>,
-        inherited_line_width: Option<f64>,
-    }
-
     let text = raw_text.strip_prefix('\u{feff}').unwrap_or(raw_text);
     let doc = match ctx.parse_xml(text, "3DXML XMLRepresentation") {
         Ok(doc) => doc,
@@ -310,1482 +159,987 @@ pub(crate) fn parse_xml_rep_str(
             return Ok(None);
         }
     };
-
     let root = doc.root_element();
-    let root_tag = root.tag_name().name();
-    if root_tag != XML_REP_ROOT_TAG && !matches!(root_tag, "Root" | "BagRep" | "Rep") {
+    let tag = root.tag_name().name();
+    if !matches!(tag, "XMLRepresentation" | "AssociatedXML" | "Root" | "Rep") {
         losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-            "`{label}` root element `<{root_tag}>` is not `<XMLRepresentation>`"
+            "`{label}` root element `<{tag}>` is not a representation"
         )));
         return Ok(None);
     }
+    parse_rep_tree(ctx, root, label, losses).map(Some)
+}
 
-    let mut out = ParsedXmlRep::default();
-    let mut visited: usize = 0;
+/// Parses the representation tree under `root`.
+pub(crate) fn parse_rep_tree(
+    ctx: &DecodeContext<'_>,
+    root: Node<'_, '_>,
+    label: &str,
+    losses: &mut Vec<LossNote>,
+) -> Result<ParsedXmlRep, CodecError> {
+    let mut parser = Parser {
+        ctx,
+        out: ParsedXmlRep::default(),
+        tally: Tally::default(),
+        vertices: 0,
+        triangles: 0,
+        lines: 0,
+        bags: 0,
+    };
+    parser.walk(root)?;
+    let Parser { mut out, tally, .. } = parser;
+    out.had_errors |= tally.report(label, losses);
+    Ok(out)
+}
 
-    let mut stack = vec![Frame {
-        node: root,
-        depth: 0,
-        inherited_surface: None,
-        inherited_line: None,
-        inherited_line_width: None,
-    }];
+/// The problems of one representation, each stated once with its count.
+#[derive(Debug, Default)]
+struct Tally {
+    invalid: std::collections::BTreeMap<String, u64>,
+    unread: std::collections::BTreeMap<String, u64>,
+    coarser_levels: u64,
+}
 
-    while let Some(frame) = stack.pop() {
-        let Some(next_visited) = visited.checked_add(1) else {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` representation node traversal counter overflowed"
-            )));
-            break;
-        };
-        if next_visited > MAX_REP_TREE_NODES {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` exceeded maximum representation node limit"
-            )));
-            break;
+impl Tally {
+    fn report(self, label: &str, losses: &mut Vec<LossNote>) -> bool {
+        let damaged = !self.invalid.is_empty() || !self.unread.is_empty();
+        for (problem, count) in self.invalid {
+            losses.push(
+                ThreeDxmlLossCode::TessellationInvalid
+                    .note(format!("`{label}`: {problem} ({count} time(s))")),
+            );
         }
-        visited = next_visited;
+        for (content, count) in self.unread {
+            losses.push(ThreeDxmlLossCode::RepresentationContentUnread.note(format!(
+                "`{label}`: {content} is not read ({count} time(s))"
+            )));
+        }
+        if self.coarser_levels > 0 {
+            losses.push(ThreeDxmlLossCode::TessellationLodOmitted.note(format!(
+                "`{label}`: {} coarser level(s) of detail are omitted",
+                self.coarser_levels
+            )));
+        }
+        damaged
+    }
+}
 
-        let node = frame.node;
-        let tag = node.tag_name().name();
-        let xsi_type = xml::attr_xsi_type(node);
+struct Parser<'c, 'a> {
+    ctx: &'c DecodeContext<'a>,
+    out: ParsedXmlRep,
+    tally: Tally,
+    vertices: usize,
+    triangles: usize,
+    lines: usize,
+    bags: u32,
+}
 
-        let mut surface_color = frame.inherited_surface;
-        let mut line_color = frame.inherited_line;
-        let mut line_width = frame.inherited_line_width;
+/// What a node inherits from the nodes above it.
+#[derive(Debug, Clone, Default)]
+struct Inherited {
+    surface: Surface,
+    line: LineStyle,
+    accuracy: Option<f64>,
+}
+
+/// The parts of one bag while its representations are read.
+#[derive(Default)]
+struct Bag {
+    ordinal: u32,
+    name: Option<String>,
+    /// Indices into `ParsedXmlRep::bodies`.
+    bodies: Vec<usize>,
+    lines: Vec<ParsedLine>,
+    reps: u32,
+}
+
+fn type_is(node: Node<'_, '_>, name: &str) -> bool {
+    xml_util::attr_xsi_type(node)
+        .is_some_and(|text| text.rsplit(':').next().is_some_and(|local| local == name))
+}
+
+fn is_polygonal(node: Node<'_, '_>) -> bool {
+    type_is(node, "PolygonalRepType")
+        || node
+            .children()
+            .any(|child| matches!(child.tag_name().name(), "VertexBuffer" | "Faces" | "Edges"))
+}
+
+fn positive(node: Node<'_, '_>, name: &str) -> Option<f64> {
+    node.attribute(name)
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+}
+
+impl Parser<'_, '_> {
+    fn invalid(&mut self, problem: impl Into<String>) {
+        let count = self.tally.invalid.entry(problem.into()).or_default();
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
+    }
+
+    fn unread(&mut self, content: impl Into<String>) {
+        let count = self.tally.unread.entry(content.into()).or_default();
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
+    }
+
+    fn walk(&mut self, root: Node<'_, '_>) -> Result<(), CodecError> {
+        // The document element of a member only wraps its `<Root>`.
+        let mut stack: Vec<(Node<'_, '_>, Rc<Inherited>, usize)> = Vec::new();
+        let default_inherited = Rc::new(Inherited::default());
+        if root.tag_name().name() == "XMLRepresentation" {
+            for child in root
+                .children()
+                .filter(Node::is_element)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+            {
+                stack.push((child, Rc::clone(&default_inherited), 0));
+            }
+        } else {
+            stack.push((root, default_inherited, 0));
+        }
+        let mut visited = 0_usize;
+        while let Some((node, inherited, depth)) = stack.pop() {
+            visited = visited.checked_add(1).unwrap_or(MAX_REP_TREE_NODES);
+            if visited > MAX_REP_TREE_NODES || depth > MAX_REP_TREE_DEPTH {
+                self.invalid("the representation tree exceeds its node or depth limit");
+                break;
+            }
+            if !matches!(node.tag_name().name(), "Root" | "Rep" | "AssociatedXML") {
+                self.unread(format!("the element `<{}>`", node.tag_name().name()));
+                continue;
+            }
+            if is_polygonal(node) {
+                // A polygonal representation outside a bag is a body of its own.
+                let mut bag = self.new_bag(node);
+                self.polygonal(node, &inherited, &mut bag)?;
+                self.close_bag(bag);
+                continue;
+            }
+            let inherited = self.attributes_of(node, inherited);
+            let mut bag = self.new_bag(node);
+            let mut nested = Vec::new();
+            // A bag of one representation goes by that name when it has none.
+            if bag.name.is_none() {
+                let mut reps = node
+                    .children()
+                    .filter(|child| child.tag_name().name() == "Rep" && is_polygonal(*child));
+                if let (Some(only), None) = (reps.next(), reps.next()) {
+                    bag.name = xml_util::attr_non_empty(only, "name");
+                }
+            }
+            for child in node.children().filter(Node::is_element) {
+                match child.tag_name().name() {
+                    "SurfaceAttributes" | "LineAttributes" => {}
+                    "Rep" if is_polygonal(child) => self.polygonal(child, &inherited, &mut bag)?,
+                    "Rep" => nested.push(child),
+                    other => self.unread(format!("the element `<{other}>` in a bag")),
+                }
+            }
+            self.close_bag(bag);
+            let Some(depth) = depth.checked_add(1) else {
+                self.invalid("the representation tree exceeds its node or depth limit");
+                break;
+            };
+            stack.extend(
+                nested
+                    .into_iter()
+                    .rev()
+                    .map(|child| (child, Rc::clone(&inherited), depth)),
+            );
+        }
+        Ok(())
+    }
+
+    fn new_bag(&mut self, node: Node<'_, '_>) -> Bag {
+        let ordinal = self.bags;
+        if let Some(next) = self.bags.checked_add(1) {
+            self.bags = next;
+        }
+        Bag {
+            ordinal,
+            name: xml_util::attr_non_empty(node, "name"),
+            ..Bag::default()
+        }
+    }
+
+    fn close_bag(&mut self, bag: Bag) {
+        if !bag.lines.is_empty() {
+            self.out.wires.push(ParsedWire {
+                key: bag.ordinal.to_string(),
+                name: bag.name,
+                lines: bag.lines,
+            });
+        }
+    }
+
+    /// The inherited values as `node` restates them, reusing the parent's
+    /// allocation when `node` sets none of its own.
+    fn attributes_of(&mut self, node: Node<'_, '_>, inherited: Rc<Inherited>) -> Rc<Inherited> {
+        let has_accuracy = positive(node, "accuracy").is_some();
+        let has_attrs = node.children().any(|child| {
+            child.is_element()
+                && matches!(
+                    child.tag_name().name(),
+                    "SurfaceAttributes" | "LineAttributes"
+                )
+        });
+        if !has_accuracy && !has_attrs {
+            return inherited;
+        }
+        let mut next = (*inherited).clone();
+        next.accuracy = positive(node, "accuracy").or(next.accuracy);
         for child in node.children().filter(Node::is_element) {
             match child.tag_name().name() {
-                "SurfaceAttributes" => match xml::parse_surface_color(child) {
-                    ColorParse::Color(c) => surface_color = Some(c),
-                    ColorParse::Invalid => {
-                        out.had_errors = true;
-                        losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                            "`{label}` contains an invalid `<SurfaceAttributes>` color"
-                        )));
-                    }
-                    ColorParse::Absent => {}
-                },
-                "LineAttributes" => {
-                    read_line_width(child, label, &mut line_width, &mut out, losses);
-                    match xml::parse_line_color(child) {
-                        ColorParse::Color(c) => line_color = Some(c),
-                        ColorParse::Invalid => {
-                            out.had_errors = true;
-                            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                                "`{label}` contains an invalid `<LineAttributes>` color"
-                            )));
-                        }
-                        ColorParse::Absent => {}
-                    }
-                }
+                "SurfaceAttributes" => self.surface(child, &mut next.surface),
+                "LineAttributes" => self.line_style(child, &mut next.line),
                 _ => {}
             }
         }
+        Rc::new(next)
+    }
 
-        if is_polygonal_rep(tag, xsi_type.as_deref()) {
-            if out.meshes.len() >= MAX_XML_REPS {
-                out.had_errors = true;
-                losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                    "`{label}` exceeded maximum polygonal representation count"
-                )));
-                continue;
+    fn surface(&mut self, node: Node<'_, '_>, surface: &mut Surface) {
+        for child in node.children().filter(Node::is_element) {
+            match child.tag_name().name() {
+                "Color" => match xml_util::parse_rgba_color_node(child) {
+                    ColorParse::Color(color) => surface.color = Some(color),
+                    ColorParse::Invalid | ColorParse::Absent => {
+                        self.invalid("a surface colour is invalid");
+                    }
+                },
+                "MaterialApplication" => self.material(child, surface),
+                other => self.unread(format!("the surface attribute `<{other}>`")),
             }
-            parse_polygonal_rep(
-                node,
-                label,
-                surface_color,
-                (line_color, line_width),
-                &mut out,
-                losses,
-            );
-            continue;
         }
+    }
 
-        if tag == "Edges" {
-            parse_edges_element(node, label, line_color, line_width, &mut out, losses);
-            continue;
-        }
-
-        if tag == "Polyline" {
-            parse_polyline_element(node, label, line_color, line_width, &mut out, losses);
-            continue;
-        }
-
-        let descend = tag == XML_REP_ROOT_TAG
-            || tag == "Root"
-            || tag == "BagRep"
-            || is_bag_rep(tag, xsi_type.as_deref());
-        if descend {
-            let Some(next_depth) = frame.depth.checked_add(1) else {
-                out.had_errors = true;
-                losses.push(
-                    ThreeDxmlLossCode::TessellationInvalid
-                        .note(format!("`{label}` representation nesting depth overflowed")),
-                );
-                continue;
-            };
-            if next_depth > MAX_REP_TREE_DEPTH {
-                out.had_errors = true;
-                losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                    "`{label}` exceeded maximum representation nesting depth"
-                )));
-                continue;
-            }
-            let mut children: Vec<Node<'_, '_>> =
-                node.children().filter(Node::is_element).collect();
-            children.reverse();
-            for child in children {
-                let child_tag = child.tag_name().name();
-                if matches!(child_tag, "SurfaceAttributes" | "LineAttributes") {
-                    continue;
+    fn material(&mut self, node: Node<'_, '_>, surface: &mut Surface) {
+        let channel = match node.attribute("mappingChannel") {
+            None => None,
+            Some(text) => match text.trim().parse::<u32>() {
+                Ok(channel) => Some(channel),
+                Err(_) => {
+                    self.invalid("a material mapping channel is not a valid index");
+                    None
                 }
-                stack.push(Frame {
-                    node: child,
-                    depth: next_depth,
-                    inherited_surface: surface_color,
-                    inherited_line: line_color,
-                    inherited_line_width: line_width,
-                });
-            }
-        }
-    }
-
-    Ok(Some(out))
-}
-
-fn is_bag_rep(tag: &str, xsi_type: Option<&str>) -> bool {
-    tag == "BagRep"
-        || xsi_type.is_some_and(|t| {
-            local_type_name(t).eq_ignore_ascii_case(BAG_REP_TYPE)
-                || local_type_name(t).eq_ignore_ascii_case("BagRep")
-        })
-}
-
-fn is_polygonal_rep(tag: &str, xsi_type: Option<&str>) -> bool {
-    tag == "PolygonalRep"
-        || xsi_type.is_some_and(|t| {
-            local_type_name(t).eq_ignore_ascii_case(POLYGONAL_REP_TYPE)
-                || local_type_name(t).eq_ignore_ascii_case("PolygonalRep")
-        })
-}
-
-fn local_type_name(xsi_type: &str) -> &str {
-    xsi_type.rsplit(':').next().unwrap_or(xsi_type).trim()
-}
-
-struct VertexBufferData {
-    positions: Vec<FinitePoint3>,
-    normals: Option<Vec<FiniteVector3>>,
-    uvs: Option<Vec<FinitePoint2>>,
-    valid: bool,
-}
-
-fn parse_polygonal_rep(
-    rep_node: Node<'_, '_>,
-    label: &str,
-    rep_surface_color: Option<RgbaColor>,
-    rep_line_style: (Option<RgbaColor>, Option<f64>),
-    out: &mut ParsedXmlRep,
-    losses: &mut Vec<LossNote>,
-) {
-    let (rep_line_color, rep_line_width) = rep_line_style;
-    let rep_name =
-        xml::attr_non_empty(rep_node, "name").or_else(|| xml::attr_non_empty(rep_node, "id"));
-    let mut parent_vb: Option<Node<'_, '_>> = None;
-    let mut primary_faces_nodes: Vec<Node<'_, '_>> = Vec::new();
-    let mut lod_nodes: Vec<Node<'_, '_>> = Vec::new();
-    let mut accuracy = xml::attr_non_empty(rep_node, "accuracy")
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|v| v.is_finite() && *v > 0.0);
-
-    for child in rep_node.children().filter(Node::is_element) {
-        match child.tag_name().name() {
-            "VertexBuffer" => parent_vb = Some(child),
-            "Faces" => primary_faces_nodes.push(child),
-            "PolygonalLOD" => lod_nodes.push(child),
-            "Edges" => {
-                parse_edges_element(child, label, rep_line_color, rep_line_width, out, losses);
-            }
-            "Polyline" => {
-                parse_polyline_element(child, label, rep_line_color, rep_line_width, out, losses);
-            }
-            _ => {}
-        }
-    }
-
-    // Parse primary <Faces> first when present.
-    if !primary_faces_nodes.is_empty() {
-        let Some(vb_node) = parent_vb else {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` has `<Faces>` without a `<VertexBuffer>`"
-            )));
-            return;
-        };
-        let vb = parse_vertex_buffer(vb_node, label, out, losses);
-        if !vb.valid {
-            return;
-        }
-        let mut faces_acc = FacesAccum {
-            triangles: Vec::new(),
-            face_groups: Vec::new(),
-            has_face_colors: false,
-            out,
-            losses,
-        };
-        let mut faces_color = rep_surface_color;
-        for faces_node in &primary_faces_nodes {
-            faces_color = parse_faces_container(
-                *faces_node,
-                label,
-                vb.positions.len(),
-                faces_color,
-                &mut faces_acc,
-            );
-        }
-        let FacesAccum {
-            triangles,
-            face_groups,
-            has_face_colors,
-            out,
-            losses,
-        } = faces_acc;
-        if !triangles.is_empty() {
-            if !lod_nodes.is_empty() {
-                losses.push(ThreeDxmlLossCode::TessellationLodOmitted.note(format!(
-                    "`{label}` preferred primary `<Faces>` and omitted {} coarser `<PolygonalLOD>` level(s)",
-                    lod_nodes.len()
-                )));
-            }
-            let (uvs, uv_addressing) = resolve_uv_addressing(
-                vb.uvs,
-                vb.positions.len(),
-                triangles.len(),
-                label,
-                out,
-                losses,
-            );
-            out.meshes.push(ParsedMesh {
-                name: rep_name,
-                rep_color: faces_color,
-                positions: vb.positions,
-                normals: vb.normals,
-                uvs,
-                uv_addressing,
-                triangles,
-                face_groups,
-                has_face_colors,
-                accuracy,
-            });
-            return;
-        }
-    }
-
-    // No usable primary <Faces>: select finest <PolygonalLOD>.
-    if lod_nodes.is_empty() {
-        return;
-    }
-
-    let selected_idx = select_finest_lod(&lod_nodes);
-    let Some(&selected_lod) = lod_nodes.get(selected_idx) else {
-        return;
-    };
-    if let Some(omitted) = lod_nodes.len().checked_sub(1) {
-        if omitted > 0 {
-            losses.push(ThreeDxmlLossCode::TessellationLodOmitted.note(format!(
-                "`{label}` selected finest `<PolygonalLOD>` level and omitted {omitted} coarser LOD level(s)"
-            )));
-        }
-    }
-    if accuracy.is_none() {
-        accuracy = xml::attr_non_empty(selected_lod, "accuracy")
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0);
-    }
-
-    let lod_vb = selected_lod
-        .children()
-        .find(|child| child.is_element() && child.tag_name().name() == "VertexBuffer")
-        .or(parent_vb);
-    let Some(vb_node) = lod_vb else {
-        out.had_errors = true;
-        losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-            "`{label}` selected `<PolygonalLOD>` without a `<VertexBuffer>`"
-        )));
-        return;
-    };
-    let vb = parse_vertex_buffer(vb_node, label, out, losses);
-    if !vb.valid {
-        return;
-    }
-
-    let mut lod_color = rep_surface_color;
-    let mut found_faces_container = false;
-    let mut lod_acc = FacesAccum {
-        triangles: Vec::new(),
-        face_groups: Vec::new(),
-        has_face_colors: false,
-        out,
-        losses,
-    };
-
-    for child in selected_lod.children().filter(Node::is_element) {
-        match child.tag_name().name() {
-            "SurfaceAttributes" => match xml::parse_surface_color(child) {
-                ColorParse::Color(c) => lod_color = Some(c),
-                ColorParse::Invalid => {
-                    lod_acc.out.had_errors = true;
-                    lod_acc
-                        .losses
-                        .push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                        "`{label}` contains an invalid `<PolygonalLOD>` `<SurfaceAttributes>` color"
-                    )));
-                }
-                ColorParse::Absent => {}
             },
-            "Faces" => {
-                found_faces_container = true;
-                lod_color = parse_faces_container(
-                    child,
-                    label,
-                    vb.positions.len(),
-                    lod_color,
-                    &mut lod_acc,
-                );
-            }
-            "Edges" => {
-                parse_edges_element(
-                    child,
-                    label,
-                    rep_line_color,
-                    rep_line_width,
-                    lod_acc.out,
-                    lod_acc.losses,
-                );
-            }
-            "Polyline" => {
-                parse_polyline_element(
-                    child,
-                    label,
-                    rep_line_color,
-                    rep_line_width,
-                    lod_acc.out,
-                    lod_acc.losses,
-                );
-            }
-            _ => {}
-        }
-    }
-
-    if !found_faces_container {
-        parse_face_children(selected_lod, label, vb.positions.len(), &mut lod_acc);
-    }
-
-    let FacesAccum {
-        triangles,
-        face_groups,
-        has_face_colors,
-        out,
-        losses,
-    } = lod_acc;
-    if !triangles.is_empty() {
-        let (uvs, uv_addressing) = resolve_uv_addressing(
-            vb.uvs,
-            vb.positions.len(),
-            triangles.len(),
-            label,
-            out,
-            losses,
-        );
-        out.meshes.push(ParsedMesh {
-            name: rep_name,
-            rep_color: lod_color,
-            positions: vb.positions,
-            normals: vb.normals,
-            uvs,
-            uv_addressing,
-            triangles,
-            face_groups,
-            has_face_colors,
-            accuracy,
-        });
-    }
-}
-
-fn select_finest_lod(lod_nodes: &[Node<'_, '_>]) -> usize {
-    let mut best_idx = 0_usize;
-    let mut best_acc: Option<f64> = None;
-    for (idx, node) in lod_nodes.iter().enumerate() {
-        let acc = xml::attr_non_empty(*node, "accuracy")
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0);
-        let better = match (best_acc, acc) {
-            (None, Some(_)) => true,
-            (Some(curr), Some(candidate)) => candidate < curr,
-            _ => false,
         };
-        if better {
-            best_idx = idx;
-            best_acc = acc;
+        // `REPLACE` and both sides are what a CADIR binding states.
+        if let Some(blend) = node
+            .attribute("blendType")
+            .filter(|value| *value != "REPLACE")
+        {
+            self.unread(format!("the material blend type `{blend}`"));
         }
-    }
-    best_idx
-}
-
-fn parse_vertex_buffer(
-    vb_node: Node<'_, '_>,
-    label: &str,
-    out: &mut ParsedXmlRep,
-    losses: &mut Vec<LossNote>,
-) -> VertexBufferData {
-    let mut positions: Vec<FinitePoint3> = Vec::new();
-    let mut normals: Option<Vec<FiniteVector3>> = None;
-    let mut uvs: Option<Vec<FinitePoint2>> = None;
-    let mut valid_positions = false;
-
-    for child in vb_node.children().filter(Node::is_element) {
-        match child.tag_name().name() {
-            "Positions" => {
-                if let Some(parsed) = parse_positions(child, label, out, losses) {
-                    positions = parsed;
-                    valid_positions = true;
-                } else {
-                    return VertexBufferData {
-                        positions: Vec::new(),
-                        normals: None,
-                        uvs: None,
-                        valid: false,
-                    };
-                }
-            }
-            "Normals" => {
-                normals = parse_normals(child, label, out, losses);
-            }
-            "TextureCoordinates" => {
-                let dim = xml::attr_non_empty(child, "dimension");
-                if dim.as_deref().is_none_or(|d| d == "2") {
-                    if uvs.is_none() {
-                        uvs = parse_uvs_2d(child, label, out, losses);
-                    }
-                } else {
-                    losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                        "`{label}` ignored `<TextureCoordinates>` with unsupported dimension `{}`",
-                        dim.as_deref().unwrap_or("")
-                    )));
-                }
-            }
-            _ => {}
+        if let Some(side) = node
+            .attribute("mappingSide")
+            .filter(|value| *value != "FRONT_AND_BACK")
+        {
+            self.unread(format!("the material mapping side `{side}`"));
         }
-    }
-
-    if !valid_positions {
-        return VertexBufferData {
-            positions: Vec::new(),
-            normals: None,
-            uvs: None,
-            valid: false,
-        };
-    }
-
-    if let Some(ref norm_vec) = normals {
-        if norm_vec.len() != positions.len() {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Normals>` count ({}) does not match `<Positions>` count ({}); dropped normals",
-                norm_vec.len(),
-                positions.len()
-            )));
-            normals = None;
-        }
-    }
-
-    let valid = !positions.is_empty();
-    VertexBufferData {
-        positions,
-        normals,
-        uvs,
-        valid,
-    }
-}
-
-fn resolve_uv_addressing(
-    uvs: Option<Vec<FinitePoint2>>,
-    vertex_count: usize,
-    triangle_count: usize,
-    label: &str,
-    out: &mut ParsedXmlRep,
-    losses: &mut Vec<LossNote>,
-) -> (Option<Vec<FinitePoint2>>, TextureCoordinateAddressing) {
-    let Some(uv_vec) = uvs else {
-        return (None, TextureCoordinateAddressing::Vertex);
-    };
-    if uv_vec.len() == vertex_count {
-        return (Some(uv_vec), TextureCoordinateAddressing::Vertex);
-    }
-    if triangle_count.checked_mul(3) == Some(uv_vec.len()) {
-        return (Some(uv_vec), TextureCoordinateAddressing::Corner);
-    }
-    out.had_errors = true;
-    losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-        "`{label}` `<TextureCoordinates>` count ({}) does not match `<Positions>` count ({vertex_count}) or triangle corners ({}); dropped UVs",
-        uv_vec.len(),
-        triangle_count.checked_mul(3).unwrap_or(0)
-    )));
-    (None, TextureCoordinateAddressing::Vertex)
-}
-
-fn parse_positions(
-    node: Node<'_, '_>,
-    label: &str,
-    out: &mut ParsedXmlRep,
-    losses: &mut Vec<LossNote>,
-) -> Option<Vec<FinitePoint3>> {
-    let text = node.text()?;
-    let mut values = Vec::new();
-    let max_scalars = MAX_VERTICES_PER_REP.checked_mul(3)?;
-    for token in split_scalar_tokens(text) {
-        if values.len() >= max_scalars {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Positions>` exceeded maximum vertex limit"
-            )));
-            return None;
-        }
-        let Ok(val) = token.parse::<f64>() else {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Positions>` contains non-numeric coordinate `{token}`"
-            )));
-            return None;
-        };
-        if !val.is_finite() {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Positions>` contains non-finite coordinate `{token}`"
-            )));
-            return None;
-        }
-        values.push(val);
-    }
-
-    if !values.len().is_multiple_of(3) {
-        out.had_errors = true;
-        losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-            "`{label}` `<Positions>` scalar count ({}) is not a multiple of 3",
-            values.len()
-        )));
-        return None;
-    }
-
-    let mut positions = Vec::new();
-    if positions.try_reserve_exact(values.len() / 3).is_err() {
-        out.had_errors = true;
-        return None;
-    }
-    for chunk in values.chunks_exact(3) {
-        let &[x, y, z] = chunk else {
-            continue;
-        };
-        let Some(point) = FinitePoint3::new(Point3::new(x, y, z)) else {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Positions>` contains non-finite vertex position"
-            )));
-            return None;
-        };
-        positions.push(point);
-    }
-    Some(positions)
-}
-
-fn parse_normals(
-    node: Node<'_, '_>,
-    label: &str,
-    out: &mut ParsedXmlRep,
-    losses: &mut Vec<LossNote>,
-) -> Option<Vec<FiniteVector3>> {
-    let text = node.text()?;
-    let mut values = Vec::new();
-    let max_scalars = MAX_VERTICES_PER_REP.checked_mul(3)?;
-    for token in split_scalar_tokens(text) {
-        if values.len() >= max_scalars {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Normals>` exceeded maximum vertex limit"
-            )));
-            return None;
-        }
-        let Ok(val) = token.parse::<f64>() else {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Normals>` contains non-numeric component `{token}`"
-            )));
-            return None;
-        };
-        if !val.is_finite() {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Normals>` contains non-finite component `{token}`"
-            )));
-            return None;
-        }
-        values.push(val);
-    }
-
-    if !values.len().is_multiple_of(3) {
-        out.had_errors = true;
-        losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-            "`{label}` `<Normals>` scalar count ({}) is not a multiple of 3",
-            values.len()
-        )));
-        return None;
-    }
-
-    let mut normals = Vec::new();
-    if normals.try_reserve_exact(values.len() / 3).is_err() {
-        out.had_errors = true;
-        return None;
-    }
-    for chunk in values.chunks_exact(3) {
-        let &[nx, ny, nz] = chunk else {
-            continue;
-        };
-        let len_sq = nx * nx + ny * ny + nz * nz;
-        if !len_sq.is_finite() || len_sq == 0.0 {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Normals>` contains zero-length or non-finite normal; dropped normals"
-            )));
-            return None;
-        }
-        let len = len_sq.sqrt();
-        let Some(vec) =
-            FiniteVector3::new(cadmpeg_ir::math::Vector3::new(nx / len, ny / len, nz / len))
-        else {
-            out.had_errors = true;
-            return None;
-        };
-        normals.push(vec);
-    }
-    Some(normals)
-}
-
-fn parse_uvs_2d(
-    node: Node<'_, '_>,
-    label: &str,
-    out: &mut ParsedXmlRep,
-    losses: &mut Vec<LossNote>,
-) -> Option<Vec<FinitePoint2>> {
-    let text = node.text()?;
-    let mut values = Vec::new();
-    let max_scalars = MAX_VERTICES_PER_REP.checked_mul(2)?;
-    for token in split_scalar_tokens(text) {
-        if values.len() >= max_scalars {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<TextureCoordinates>` exceeded maximum vertex limit"
-            )));
-            return None;
-        }
-        let Ok(val) = token.parse::<f64>() else {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<TextureCoordinates>` contains non-numeric component `{token}`"
-            )));
-            return None;
-        };
-        if !val.is_finite() {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<TextureCoordinates>` contains non-finite component `{token}`"
-            )));
-            return None;
-        }
-        values.push(val);
-    }
-
-    if !values.len().is_multiple_of(2) {
-        out.had_errors = true;
-        losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-            "`{label}` `<TextureCoordinates>` scalar count ({}) is not a multiple of 2",
-            values.len()
-        )));
-        return None;
-    }
-
-    let mut uvs = Vec::new();
-    if uvs.try_reserve_exact(values.len() / 2).is_err() {
-        out.had_errors = true;
-        return None;
-    }
-    for chunk in values.chunks_exact(2) {
-        let &[u, v] = chunk else {
-            continue;
-        };
-        let Some(uv) = FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)) else {
-            out.had_errors = true;
-            return None;
-        };
-        uvs.push(uv);
-    }
-    Some(uvs)
-}
-
-struct FacesAccum<'a> {
-    triangles: Vec<[u32; 3]>,
-    face_groups: Vec<ParsedFaceGroup>,
-    has_face_colors: bool,
-    out: &'a mut ParsedXmlRep,
-    losses: &'a mut Vec<LossNote>,
-}
-
-fn parse_faces_container(
-    faces_node: Node<'_, '_>,
-    label: &str,
-    vertex_count: usize,
-    inherited_color: Option<RgbaColor>,
-    acc: &mut FacesAccum<'_>,
-) -> Option<RgbaColor> {
-    let mut faces_color = inherited_color;
-    for child in faces_node.children().filter(Node::is_element) {
-        if child.tag_name().name() == "SurfaceAttributes" {
-            match xml::parse_surface_color(child) {
-                ColorParse::Color(c) => faces_color = Some(c),
-                ColorParse::Invalid => {
-                    acc.out.had_errors = true;
-                    acc.losses
-                        .push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                            "`{label}` contains an invalid `<Faces>` `<SurfaceAttributes>` color"
-                        )));
-                }
-                ColorParse::Absent => {}
-            }
-        }
-    }
-    parse_face_children(faces_node, label, vertex_count, acc);
-    faces_color
-}
-
-fn parse_face_children(
-    parent: Node<'_, '_>,
-    label: &str,
-    vertex_count: usize,
-    acc: &mut FacesAccum<'_>,
-) {
-    let mut invalid_index_count: u64 = 0;
-    let mut malformed_run_count: u64 = 0;
-
-    for child in parent.children().filter(Node::is_element) {
-        if child.tag_name().name() != "Face" {
-            continue;
-        }
-        let start_tri = acc.triangles.len();
-        let mut face_color = None;
-        for fchild in child.children().filter(Node::is_element) {
-            if fchild.tag_name().name() == "SurfaceAttributes" {
-                match xml::parse_surface_color(fchild) {
-                    ColorParse::Color(c) => face_color = Some(c),
-                    ColorParse::Invalid => {
-                        acc.out.had_errors = true;
-                        acc.losses
-                            .push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                            "`{label}` contains an invalid `<Face>` `<SurfaceAttributes>` color"
-                        )));
-                    }
-                    ColorParse::Absent => {}
-                }
-            }
-        }
-
-        if let Some(raw_tris) = child.attribute("triangles") {
-            decode_triangles_attr(
-                raw_tris,
-                vertex_count,
-                &mut acc.triangles,
-                &mut invalid_index_count,
-                &mut malformed_run_count,
-            );
-        }
-        if let Some(raw_strips) = child.attribute("strips") {
-            decode_strips_attr(
-                raw_strips,
-                vertex_count,
-                &mut acc.triangles,
-                &mut invalid_index_count,
-                &mut malformed_run_count,
-            );
-        }
-        if let Some(raw_fans) = child.attribute("fans") {
-            decode_fans_attr(
-                raw_fans,
-                vertex_count,
-                &mut acc.triangles,
-                &mut invalid_index_count,
-                &mut malformed_run_count,
-            );
-        }
-
-        let end_tri = acc.triangles.len();
-        if end_tri > start_tri {
-            if face_color.is_some() {
-                acc.has_face_colors = true;
-            }
-            let mut group_tris = Vec::new();
-            if let Some(cap) = end_tri.checked_sub(start_tri) {
-                if group_tris.try_reserve_exact(cap).is_err() {
-                    return;
-                }
-            }
-            for ord in start_tri..end_tri {
-                if let Ok(ord_u32) = u32::try_from(ord) {
-                    group_tris.push(ord_u32);
-                }
-            }
-            if !group_tris.is_empty() {
-                let source_id = format!("face_{}", acc.face_groups.len());
-                acc.face_groups.push(ParsedFaceGroup {
-                    source_id,
-                    triangles: group_tris,
-                    color: face_color,
+        let mut targets = node
+            .children()
+            .filter(|child| child.tag_name().name() == "MaterialId")
+            .filter_map(|child| child.attribute("id"));
+        match targets.next() {
+            Some(target) => {
+                surface.material = Some(MaterialUse {
+                    target: xml_util::parse_urn_reference(target),
+                    channel,
                 });
             }
+            None => self.invalid("a `<MaterialApplication>` names no material"),
+        }
+        if targets.next().is_some() {
+            self.unread("a second material of one `<MaterialApplication>`");
         }
     }
 
-    if invalid_index_count > 0 || malformed_run_count > 0 {
-        acc.out.had_errors = true;
-        acc.losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-            "`{label}` skipped {invalid_index_count} invalid/out-of-range vertex index reference(s) and {malformed_run_count} malformed primitive run(s)"
-        )));
-    }
-}
-
-fn decode_triangles_attr(
-    raw: &str,
-    vertex_count: usize,
-    triangles: &mut Vec<[u32; 3]>,
-    invalid_index_count: &mut u64,
-    malformed_run_count: &mut u64,
-) {
-    let mut triplet = [0_u32; 3];
-    let mut valid_triplet = true;
-    let mut count: usize = 0;
-    for token in split_scalar_tokens(raw) {
-        if triangles.len() >= MAX_TRIANGLES_PER_REP {
-            xml::increment_u64(malformed_run_count);
-            return;
-        }
-        let Ok(idx) = token.parse::<u32>() else {
-            xml::increment_u64(invalid_index_count);
-            count = 0;
-            valid_triplet = true;
-            continue;
-        };
-        if usize::try_from(idx).map_or(true, |v| v >= vertex_count) {
-            xml::increment_u64(invalid_index_count);
-            valid_triplet = false;
-        } else if let Some(slot) = triplet.get_mut(count) {
-            *slot = idx;
-        }
-        let Some(next) = count.checked_add(1) else {
-            count = 0;
-            valid_triplet = true;
-            continue;
-        };
-        if next == 3 {
-            if valid_triplet {
-                triangles.push(triplet);
+    fn line_style(&mut self, node: Node<'_, '_>, style: &mut LineStyle) {
+        if node.attribute("thickness").is_some() {
+            match positive(node, "thickness") {
+                Some(width) => style.width = Some(width),
+                None => self.invalid("a line thickness is invalid"),
             }
-            count = 0;
-            valid_triplet = true;
-        } else {
-            count = next;
         }
-    }
-    if count != 0 {
-        xml::increment_u64(malformed_run_count);
-    }
-}
-
-fn decode_strips_attr(
-    raw: &str,
-    vertex_count: usize,
-    triangles: &mut Vec<[u32; 3]>,
-    invalid_index_count: &mut u64,
-    malformed_run_count: &mut u64,
-) {
-    for run_str in raw.split(',') {
-        let trimmed = run_str.trim();
-        if trimmed.is_empty() {
-            continue;
+        if let Some(line_type) = node.attribute("lineType").filter(|value| *value != "SOLID") {
+            self.unread(format!("the line type `{line_type}`"));
         }
-        let Some(run) = parse_index_run(trimmed, vertex_count, invalid_index_count) else {
-            continue;
-        };
-        if run.len() < 3 {
-            xml::increment_u64(malformed_run_count);
-            continue;
-        }
-        for triangle in strip_indices(run, StripSwap::Trailing) {
-            if triangles.len() >= MAX_TRIANGLES_PER_REP {
-                xml::increment_u64(malformed_run_count);
-                return;
-            }
-            triangles.push(triangle);
-        }
-    }
-}
-
-fn decode_fans_attr(
-    raw: &str,
-    vertex_count: usize,
-    triangles: &mut Vec<[u32; 3]>,
-    invalid_index_count: &mut u64,
-    malformed_run_count: &mut u64,
-) {
-    for run_str in raw.split(',') {
-        let trimmed = run_str.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Some(run) = parse_index_run(trimmed, vertex_count, invalid_index_count) else {
-            continue;
-        };
-        if run.len() < 3 {
-            xml::increment_u64(malformed_run_count);
-            continue;
-        }
-        for triangle in fan_indices(run) {
-            if triangles.len() >= MAX_TRIANGLES_PER_REP {
-                xml::increment_u64(malformed_run_count);
-                return;
-            }
-            triangles.push(triangle);
-        }
-    }
-}
-
-fn parse_index_run(
-    run_str: &str,
-    vertex_count: usize,
-    invalid_index_count: &mut u64,
-) -> Option<Vec<u32>> {
-    let mut run = Vec::new();
-    let mut valid = true;
-    for token in run_str.split_whitespace() {
-        let Ok(idx) = token.parse::<u32>() else {
-            xml::increment_u64(invalid_index_count);
-            valid = false;
-            continue;
-        };
-        if usize::try_from(idx).map_or(true, |v| v >= vertex_count) {
-            xml::increment_u64(invalid_index_count);
-            valid = false;
-            continue;
-        }
-        run.push(idx);
-    }
-    valid.then_some(run)
-}
-
-/// Takes the width that `line_attrs` states. One that is no width keeps the
-/// inherited width and is reported.
-fn read_line_width(
-    line_attrs: Node<'_, '_>,
-    label: &str,
-    width: &mut Option<f64>,
-    out: &mut ParsedXmlRep,
-    losses: &mut Vec<LossNote>,
-) {
-    match xml::parse_line_width(line_attrs) {
-        WidthParse::Width(stated) => *width = Some(stated),
-        WidthParse::Invalid => {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` contains an invalid `<LineAttributes>` width"
-            )));
-        }
-        WidthParse::Absent => {}
-    }
-}
-
-fn parse_edges_element(
-    edges_node: Node<'_, '_>,
-    label: &str,
-    inherited_line: Option<RgbaColor>,
-    inherited_width: Option<f64>,
-    out: &mut ParsedXmlRep,
-    losses: &mut Vec<LossNote>,
-) {
-    let mut line_color = inherited_line;
-    let mut line_width = inherited_width;
-    for child in edges_node.children().filter(Node::is_element) {
-        match child.tag_name().name() {
-            "LineAttributes" => {
-                read_line_width(child, label, &mut line_width, out, losses);
-                match xml::parse_line_color(child) {
-                    ColorParse::Color(c) => line_color = Some(c),
-                    ColorParse::Invalid => {
-                        out.had_errors = true;
-                        losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                            "`{label}` contains an invalid `<Edges>` `<LineAttributes>` color"
-                        )));
+        for child in node.children().filter(Node::is_element) {
+            match child.tag_name().name() {
+                "Color" => match xml_util::parse_rgba_color_node(child) {
+                    ColorParse::Color(color) => style.color = Some(color),
+                    ColorParse::Invalid | ColorParse::Absent => {
+                        self.invalid("a line colour is invalid");
                     }
-                    ColorParse::Absent => {}
-                }
-            }
-            "Polyline" => {
-                parse_polyline_element(child, label, line_color, line_width, out, losses);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn parse_polyline_element(
-    node: Node<'_, '_>,
-    label: &str,
-    inherited_line: Option<RgbaColor>,
-    inherited_width: Option<f64>,
-    out: &mut ParsedXmlRep,
-    losses: &mut Vec<LossNote>,
-) {
-    if out.polylines.len() >= MAX_POLYLINES_PER_REP {
-        out.had_errors = true;
-        losses.push(
-            ThreeDxmlLossCode::TessellationInvalid
-                .note(format!("`{label}` exceeded maximum polyline count")),
-        );
-        return;
-    }
-    let mut color = inherited_line;
-    let mut width = inherited_width;
-    for child in node.children().filter(Node::is_element) {
-        if child.tag_name().name() == "LineAttributes" {
-            read_line_width(child, label, &mut width, out, losses);
-            match xml::parse_line_color(child) {
-                ColorParse::Color(c) => color = Some(c),
-                ColorParse::Invalid => {
-                    out.had_errors = true;
-                    losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                        "`{label}` contains an invalid `<Polyline>` `<LineAttributes>` color"
-                    )));
-                }
-                ColorParse::Absent => {}
+                },
+                other => self.unread(format!("the line attribute `<{other}>`")),
             }
         }
     }
 
-    let Some(raw_vertices) = node.attribute("vertices") else {
-        return;
-    };
-    let mut scalars = Vec::new();
-    let Some(max_scalars) = MAX_VERTICES_PER_REP.checked_mul(3) else {
-        out.had_errors = true;
-        losses.push(
-            ThreeDxmlLossCode::TessellationInvalid
-                .note(format!("`{label}` `<Polyline>` vertex bound overflowed")),
-        );
-        return;
-    };
-    for token in split_scalar_tokens(raw_vertices) {
-        if scalars.len() >= max_scalars {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Polyline>` exceeded maximum vertex limit"
-            )));
-            return;
+    fn polygonal<'n, 'i>(
+        &mut self,
+        node: Node<'n, 'i>,
+        inherited: &Rc<Inherited>,
+        bag: &mut Bag,
+    ) -> Result<(), CodecError> {
+        let rep_ordinal = bag.reps;
+        if let Some(next) = bag.reps.checked_add(1) {
+            bag.reps = next;
         }
-        let Ok(val) = token.parse::<f64>() else {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Polyline>` contains non-numeric coordinate `{token}`"
-            )));
-            return;
-        };
-        if !val.is_finite() {
-            out.had_errors = true;
-            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-                "`{label}` `<Polyline>` contains non-finite coordinate `{token}`"
-            )));
-            return;
+        let inherited = self.attributes_of(node, Rc::clone(inherited));
+        let mut buffer = None;
+        let mut faces: Vec<Node<'n, 'i>> = Vec::new();
+        let mut levels: Vec<Node<'n, 'i>> = Vec::new();
+        for child in node.children().filter(Node::is_element) {
+            match child.tag_name().name() {
+                "VertexBuffer" => {
+                    if buffer.replace(child).is_some() {
+                        self.invalid("a representation holds a second `<VertexBuffer>`");
+                    }
+                }
+                "Faces" => faces.push(child),
+                "PolygonalLOD" => levels.push(child),
+                "Edges" => self.edges(child, &inherited.line, bag)?,
+                "SurfaceAttributes" | "LineAttributes" => {}
+                other => self.unread(format!("the element `<{other}>` in a representation")),
+            }
         }
-        scalars.push(val);
-    }
-    if !scalars.len().is_multiple_of(3) {
-        out.had_errors = true;
-        losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
-            "`{label}` `<Polyline>` scalar count ({}) is not a multiple of 3",
-            scalars.len()
-        )));
-        return;
-    }
-    let mut points = Vec::new();
-    if points.try_reserve_exact(scalars.len() / 3).is_err() {
-        out.had_errors = true;
-        return;
-    }
-    for chunk in scalars.chunks_exact(3) {
-        let &[x, y, z] = chunk else {
-            continue;
-        };
-        let Some(point) = FinitePoint3::new(Point3::new(x, y, z)) else {
-            out.had_errors = true;
-            return;
-        };
-        points.push(point);
-    }
-    if points.len() >= 2 {
-        out.polylines.push(ParsedPolyline {
-            name: xml::attr_non_empty(node, "name").or_else(|| xml::attr_non_empty(node, "id")),
-            color,
-            width,
-            points,
+        let has_primary = faces.iter().any(|container| {
+            container
+                .children()
+                .any(|face| face.tag_name().name() == "Face")
         });
-    }
-}
-
-fn split_scalar_tokens(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|ch: char| ch.is_ascii_whitespace() || ch == ',')
-        .filter(|tok| !tok.is_empty())
-}
-
-pub(crate) struct RepLowerSink<'a> {
-    pub(crate) appearances: &'a mut AppearanceCache,
-    pub(crate) ir: &'a mut CadIr,
-    pub(crate) losses: &'a mut Vec<LossNote>,
-}
-
-/// Lowers parsed XML representation meshes and polylines into `CadIr`,
-/// attaching them to `owner_def`.
-pub(crate) fn lower_parsed_rep(
-    ctx: &DecodeContext<'_>,
-    parsed: &ParsedXmlRep,
-    owner_def: &cadmpeg_ir::ids::ProductDefinitionId,
-    owner_def_bodies: &mut Vec<BodyId>,
-    rep_key: &str,
-    sink: &mut RepLowerSink<'_>,
-) -> Result<(), CodecError> {
-    for (mesh_idx, mesh) in parsed.meshes.iter().enumerate() {
-        lower_mesh(
-            ctx,
-            mesh,
-            owner_def,
-            &format!("{rep_key}_m{mesh_idx}"),
-            sink,
-        )?;
-    }
-
-    for (poly_idx, polyline) in parsed.polylines.iter().enumerate() {
-        if let Some(body_id) = lower_polyline(
-            ctx,
-            polyline,
-            &format!("{rep_key}_w{poly_idx}"),
-            sink.appearances,
-            sink.ir,
-            sink.losses,
-        )? {
-            owner_def_bodies.push(body_id);
-        }
-    }
-
-    Ok(())
-}
-
-fn lower_mesh(
-    ctx: &DecodeContext<'_>,
-    mesh: &ParsedMesh,
-    owner_def: &ProductDefinitionId,
-    key: &str,
-    sink: &mut RepLowerSink<'_>,
-) -> Result<(), CodecError> {
-    let appearances = &mut *sink.appearances;
-    let ir = &mut *sink.ir;
-    let losses = &mut *sink.losses;
-    let v_bytes = u64_from_index(mesh.positions.len())
-        .checked_mul(u64_from_index(std::mem::size_of::<FinitePoint3>()));
-    let t_bytes = u64_from_index(mesh.triangles.len())
-        .checked_mul(u64_from_index(std::mem::size_of::<[u32; 3]>()));
-    let n_bytes = mesh.normals.as_ref().map_or(Some(0_u64), |n| {
-        u64_from_index(n.len()).checked_mul(u64_from_index(std::mem::size_of::<FiniteVector3>()))
-    });
-    let uv_bytes = mesh.uvs.as_ref().map_or(Some(0_u64), |uvs| {
-        u64_from_index(uvs.len()).checked_mul(u64_from_index(std::mem::size_of::<FinitePoint2>()))
-    });
-    let Some(total_bytes) = v_bytes
-        .and_then(|v| t_bytes.and_then(|t| v.checked_add(t)))
-        .and_then(|vt| n_bytes.and_then(|n| vt.checked_add(n)))
-        .and_then(|vtn| uv_bytes.and_then(|u| vtn.checked_add(u)))
-    else {
-        losses.push(
-            ThreeDxmlLossCode::TessellationInvalid.note(format!("{key}: mesh byte size overflow")),
-        );
-        return Ok(());
-    };
-    ctx.retain_bytes(total_bytes, "retain 3DXML tessellation")?;
-
-    let tess_id = TessellationId::mint(format!("3dxml:model:tessellation#{key}"))
-        .map_err(|err| CodecError::malformed(format!("invalid tessellation id: {err}")))?;
-
-    let tess_mesh = match &mesh.normals {
-        Some(normals) if normals.len() == mesh.positions.len() => {
-            let vertices = mesh
-                .positions
-                .iter()
-                .copied()
-                .zip(normals.iter().copied())
-                .map(|(position, normal)| ShadedVertex { position, normal })
-                .collect();
-            TessellationMesh::ShadedList {
-                vertices,
-                triangles: mesh.triangles.clone(),
+        let mut accuracy = inherited.accuracy;
+        if has_primary {
+            if let Some(next) = self
+                .tally
+                .coarser_levels
+                .checked_add(u64_from_index(levels.len()))
+            {
+                self.tally.coarser_levels = next;
+            }
+        } else if let Some(finest) = finest_level(&levels) {
+            // The levels deviate more the larger their accuracy is.
+            let mut omitted = 0_usize;
+            if let Some(left) = levels.len().checked_sub(1) {
+                omitted = left;
+            }
+            if let Some(next) = self
+                .tally
+                .coarser_levels
+                .checked_add(u64_from_index(omitted))
+            {
+                self.tally.coarser_levels = next;
+            }
+            accuracy = positive(finest, "accuracy").or(accuracy);
+            faces.clear();
+            for child in finest.children().filter(Node::is_element) {
+                match child.tag_name().name() {
+                    "Faces" => faces.push(child),
+                    "VertexBuffer" => buffer = Some(child),
+                    "Edges" => self.edges(child, &inherited.line, bag)?,
+                    other => self.unread(format!("the element `<{other}>` in a level of detail")),
+                }
+            }
+            if faces.is_empty() {
+                // The faces stand directly in the level.
+                faces.push(finest);
             }
         }
-        _ => TessellationMesh::List {
-            vertices: mesh.positions.clone(),
-            triangles: mesh.triangles.clone(),
-        },
-    };
-
-    let mut tess = match Tessellation::from_parts(tess_id.clone(), tess_mesh, Vec::new()) {
-        Ok(t) => t,
-        Err(err) => {
-            losses.push(
-                ThreeDxmlLossCode::TessellationInvalid
-                    .note(format!("{key}: tessellation rejected: {err}")),
-            );
+        if faces.iter().all(|container| {
+            container
+                .children()
+                .all(|face| face.tag_name().name() != "Face")
+        }) {
+            for container in &faces {
+                for child in container.children().filter(Node::is_element) {
+                    let name = child.tag_name().name();
+                    if !matches!(
+                        name,
+                        "Face" | "SurfaceAttributes" | "Faces" | "Edges" | "VertexBuffer"
+                    ) {
+                        self.unread(format!("the element `<{name}>` among faces"));
+                    }
+                }
+            }
             return Ok(());
         }
-    };
-
-    tess = tess.with_of(Meshed::Definition {
-        definition: owner_def.clone(),
-        name: mesh
-            .name
-            .as_deref()
-            .and_then(|s| NonBlankString::new(s.to_owned())),
-        color: None,
-        visible: None,
-    });
-
-    if let Some(acc) = mesh.accuracy {
-        if let Err(err) = tess.set_chordal_deflection(Some(acc)) {
-            losses.push(
-                ThreeDxmlLossCode::TessellationInvalid
-                    .note(format!("{key}: invalid chordal deflection: {err}")),
-            );
-        }
-    }
-
-    if let Some(uvs) = &mesh.uvs {
-        let tc = TextureCoordinates {
-            values: uvs.clone(),
-            ..TextureCoordinates::new(cadmpeg_core::nonblank_const!("UV0"), mesh.uv_addressing)
+        let Some(buffer) = buffer else {
+            self.invalid("faces stand without a `<VertexBuffer>`");
+            return Ok(());
         };
-        match tess.with_texture_coordinates(vec![tc]) {
-            Ok(updated) => tess = updated,
-            Err(err) => {
-                losses.push(
-                    ThreeDxmlLossCode::TessellationInvalid
-                        .note(format!("{key}: texture coordinates rejected: {err}")),
-                );
-                return Ok(());
+        let Some(vertices) = self.vertex_buffer(buffer)? else {
+            return Ok(());
+        };
+        self.append(
+            vertices,
+            &faces,
+            &inherited.surface,
+            accuracy,
+            rep_ordinal,
+            bag,
+        )
+    }
+
+    fn vertex_buffer(&mut self, node: Node<'_, '_>) -> Result<Option<Vertices>, CodecError> {
+        let mut positions = None;
+        let mut normals = None;
+        let mut channels = Vec::new();
+        for child in node.children().filter(Node::is_element) {
+            let text = child.text().unwrap_or("");
+            match child.tag_name().name() {
+                "Positions" => positions = Some(text),
+                "Normals" => normals = Some(text),
+                "TextureCoordinates" => channels.push(child),
+                other => self.unread(format!("the vertex attribute `<{other}>`")),
             }
         }
-    }
-
-    if mesh.has_face_colors && !mesh.face_groups.is_empty() {
-        let groups: Vec<TessellationTriangleGroup> = mesh
-            .face_groups
-            .iter()
-            .map(|fg| {
-                TessellationTriangleGroup::new(Some(fg.source_id.clone()), fg.triangles.clone())
-            })
-            .collect();
-        match tess.clone().with_triangle_groups(groups) {
-            Ok(updated) => tess = updated,
-            Err(err) => {
-                losses.push(
-                    ThreeDxmlLossCode::TessellationInvalid
-                        .note(format!("{key}: triangle groups rejected: {err}")),
-                );
-                return Ok(());
+        let Some(text) = positions else {
+            self.invalid("a `<VertexBuffer>` has no `<Positions>`");
+            return Ok(None);
+        };
+        let mut remaining = 0_usize;
+        if let Some(left) = MAX_VERTICES_PER_REP.checked_sub(self.vertices) {
+            remaining = left;
+        }
+        let positions = match numbers::tuples(
+            text,
+            remaining,
+            |entries| self.charge(entries, std::mem::size_of::<FinitePoint3>()),
+            |[x, y, z]| FinitePoint3::new(Point3::new(x, y, z)),
+        )? {
+            Ok(positions) if positions.is_empty() => {
+                self.invalid("`<Positions>` is empty");
+                return Ok(None);
             }
-        }
-    }
-
-    ctx.charge_entities(1, "3DXML tessellation")?;
-    ir.model.tessellations.push(tess);
-
-    // Emit rep-level appearance binding if specified.
-    if let Some(rep_color) = mesh.rep_color {
-        if let Some(app_id) =
-            appearances.ensure_color(ir, ctx, "3DXMLRGBAColorType", rep_color, None)?
-        {
-            let bind_id =
-                AppearanceBindingId::mint(format!("3dxml:model:appearance_binding#{key}"))
-                    .map_err(|err| {
-                        CodecError::malformed(format!("invalid appearance binding id: {err}"))
-                    })?;
-            ctx.charge_entities(1, "3DXML appearance binding")?;
-            ir.model.appearance_bindings.push(AppearanceBinding::new(
-                bind_id,
-                AppearanceTarget::Tessellation(tess_id.clone()),
-                app_id,
-            ));
-        }
-    }
-
-    // Emit per-face appearance bindings overriding rep-level color.
-    if mesh.has_face_colors {
-        for (fg_idx, fg) in mesh.face_groups.iter().enumerate() {
-            let Some(face_color) = fg.color else {
-                continue;
-            };
-            if let Some(app_id) =
-                appearances.ensure_color(ir, ctx, "3DXMLRGBAColorType", face_color, None)?
-            {
-                let bind_id = AppearanceBindingId::mint(format!(
-                    "3dxml:model:appearance_binding#{key}_f{fg_idx}"
-                ))
-                .map_err(|err| {
-                    CodecError::malformed(format!("invalid appearance binding id: {err}"))
-                })?;
-                ctx.charge_entities(1, "3DXML face appearance binding")?;
-                ir.model.appearance_bindings.push(AppearanceBinding::new(
-                    bind_id,
-                    AppearanceTarget::TriangleGroup {
-                        tessellation: tess_id.clone(),
-                        group: fg.source_id.clone(),
-                    },
-                    app_id,
-                ));
-            }
-        }
-    }
-
-    Ok(())
-}
-
-fn lower_polyline(
-    ctx: &DecodeContext<'_>,
-    polyline: &ParsedPolyline,
-    key: &str,
-    appearances: &mut AppearanceCache,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<Option<BodyId>, CodecError> {
-    let raw_points: Vec<Point3> = polyline.points.iter().map(|p| p.get()).collect();
-    let Ok(members) = NonEmptyMembers::try_from(raw_points) else {
-        return Ok(None);
-    };
-    let poly_curve =
-        match PolylineCurve::new(PolylineSamples::Unparameterized { points: members }, 0.0) {
-            Ok(c) => c,
-            Err(err) => {
-                losses.push(
-                    ThreeDxmlLossCode::TessellationInvalid
-                        .note(format!("{key}: polyline rejected: {err}")),
-                );
+            Ok(positions) => positions,
+            Err(problem) => {
+                self.invalid(format!("`<Positions>` {problem}"));
                 return Ok(None);
             }
         };
+        let count = positions.len();
+        self.vertices = self
+            .vertices
+            .checked_add(count)
+            .unwrap_or(MAX_VERTICES_PER_REP);
 
-    let Some(first) = polyline.points.first().copied() else {
-        return Ok(None);
-    };
-    let Some(last) = polyline.points.last().copied() else {
-        return Ok(None);
-    };
-    let Some(max_param_u32) = polyline.points.len().checked_sub(1) else {
-        return Ok(None);
-    };
-    let max_param = f64::from(u32::try_from(max_param_u32).unwrap_or(1));
-    let Ok(range) = ParameterInterval::new([0.0, max_param]) else {
-        return Ok(None);
-    };
+        let normals = match normals {
+            None => None,
+            Some(text) => match numbers::tuples_exact(
+                text,
+                count,
+                |entries| self.charge(entries, std::mem::size_of::<FiniteVector3>()),
+                |[x, y, z]| FiniteVector3::new(Vector3::new(x, y, z)),
+            )? {
+                Ok(normals) => Some(normals),
+                Err(TupleExactError::WrongCount(actual)) => {
+                    self.invalid(format!(
+                        "`<Normals>` holds {actual} normals for {count} positions and is dropped"
+                    ));
+                    None
+                }
+                Err(TupleExactError::MoreThan(limit)) => {
+                    self.invalid(format!(
+                        "`<Normals>` holds more than {limit} normals for {count} positions and is dropped"
+                    ));
+                    None
+                }
+                Err(TupleExactError::Problem(problem)) => {
+                    self.invalid(format!("`<Normals>` {problem} and is dropped"));
+                    None
+                }
+            },
+        };
 
-    let cid = CurveId::mint(format!("3dxml:geometry:curve#{key}"))
-        .map_err(|err| CodecError::malformed(format!("invalid curve id: {err}")))?;
-    let eid = EdgeId::mint(format!("3dxml:geometry:edge#{key}"))
-        .map_err(|err| CodecError::malformed(format!("invalid edge id: {err}")))?;
-    let p0_id = PointId::mint(format!("3dxml:geometry:point#{key}_0"))
-        .map_err(|err| CodecError::malformed(format!("invalid point id: {err}")))?;
-    let v0_id = VertexId::mint(format!("3dxml:geometry:vertex#{key}_0"))
-        .map_err(|err| CodecError::malformed(format!("invalid vertex id: {err}")))?;
+        let mut uvs: Vec<UvSet> = Vec::new();
+        for node in channels {
+            let dimension = match node.attribute("dimension").map(str::trim) {
+                Some("1D") => 1_u8,
+                Some("2D") => 2,
+                Some("3D") => 3,
+                other => {
+                    self.unread(format!(
+                        "texture coordinates of dimension `{}`",
+                        other.unwrap_or("")
+                    ));
+                    continue;
+                }
+            };
+            let channel = match node.attribute("channel").map(|text| text.trim().parse()) {
+                None => 0,
+                Some(Ok(channel)) => channel,
+                Some(Err(_)) => {
+                    self.invalid("a texture coordinate channel is not a number");
+                    continue;
+                }
+            };
+            if uvs.iter().any(|set| set.channel == channel) || uvs.len() >= MAX_TEXTURE_CHANNELS {
+                self.unread("a repeated or surplus texture coordinate channel");
+                continue;
+            }
+            let Some(limit) = count.checked_mul(usize::from(dimension)) else {
+                self.invalid("`<TextureCoordinates>` size overflows");
+                continue;
+            };
+            match numbers::tuples_exact(
+                node.text().unwrap_or(""),
+                limit,
+                |entries| self.charge(entries, std::mem::size_of::<f64>()),
+                |[value]: [f64; 1]| Some(value),
+            )? {
+                Ok(values) => {
+                    uvs.push(UvSet {
+                        channel,
+                        dimension,
+                        values,
+                    });
+                }
+                Err(TupleExactError::WrongCount(actual)) => self.invalid(format!(
+                    "`<TextureCoordinates>` holds {actual} values for {count} positions and is dropped"
+                )),
+                Err(TupleExactError::MoreThan(cap)) => self.invalid(format!(
+                    "`<TextureCoordinates>` holds more than {cap} values for {count} positions and is dropped"
+                )),
+                Err(TupleExactError::Problem(problem)) => {
+                    self.invalid(format!("`<TextureCoordinates>` {problem} and is dropped"));
+                }
+            }
+        }
+        uvs.sort_by_key(|set| set.channel);
+        Ok(Some(Vertices {
+            positions,
+            normals,
+            uvs,
+        }))
+    }
 
-    let is_closed = first == last && polyline.points.len() >= 3;
-    let ends = if is_closed {
-        ctx.charge_entities(4, "3DXML closed polyline")?;
-        ir.geometry
-            .points
-            .push(Point::new(p0_id.clone(), first, None));
-        ir.geometry.vertices.push(Vertex::new(v0_id.clone(), p0_id));
-        EdgeEnds::new(v0_id.clone(), v0_id)
-    } else {
-        let p1_id = PointId::mint(format!("3dxml:geometry:point#{key}_1"))
-            .map_err(|err| CodecError::malformed(format!("invalid point id: {err}")))?;
-        let v1_id = VertexId::mint(format!("3dxml:geometry:vertex#{key}_1"))
-            .map_err(|err| CodecError::malformed(format!("invalid vertex id: {err}")))?;
-        ctx.charge_entities(6, "3DXML open polyline")?;
-        ir.geometry
-            .points
-            .push(Point::new(p0_id.clone(), first, None));
-        ir.geometry
-            .points
-            .push(Point::new(p1_id.clone(), last, None));
-        ir.geometry.vertices.push(Vertex::new(v0_id.clone(), p0_id));
-        ir.geometry.vertices.push(Vertex::new(v1_id.clone(), p1_id));
-        EdgeEnds::new(v0_id, v1_id)
+    fn charge(&self, count: usize, size: usize) -> Result<(), CodecError> {
+        let bytes = u64_from_index(count)
+            .checked_mul(u64_from_index(size))
+            .ok_or_else(|| CodecError::malformed("tessellation byte count overflow"))?;
+        self.ctx.retain_bytes(bytes, "retain 3DXML tessellation")
+    }
+
+    /// Adds the faces of one representation to the body of its bag that has the
+    /// same vertex layout.
+    fn append(
+        &mut self,
+        vertices: Vertices,
+        containers: &[Node<'_, '_>],
+        surface: &Surface,
+        accuracy: Option<f64>,
+        rep_ordinal: u32,
+        bag: &mut Bag,
+    ) -> Result<(), CodecError> {
+        let layout = vertices.layout(accuracy);
+        let found = bag.bodies.iter().copied().find(|&index| {
+            self.out
+                .bodies
+                .get(index)
+                .is_some_and(|body| body_layout(body) == layout)
+        });
+        let index = match found {
+            Some(index) => index,
+            None => {
+                let variant = bag.bodies.len();
+                let key = if variant == 0 {
+                    bag.ordinal.to_string()
+                } else {
+                    format!("{}-{variant}", bag.ordinal)
+                };
+                let index = self.out.bodies.len();
+                self.out.bodies.push(ParsedBody {
+                    key,
+                    name: bag.name.clone(),
+                    accuracy,
+                    positions: Vec::new(),
+                    normals: vertices.normals.as_ref().map(|_| Vec::new()),
+                    uvs: vertices
+                        .uvs
+                        .iter()
+                        .map(|set| UvSet {
+                            channel: set.channel,
+                            dimension: set.dimension,
+                            values: Vec::new(),
+                        })
+                        .collect(),
+                    triangles: Vec::new(),
+                    faces: Vec::new(),
+                });
+                bag.bodies.push(index);
+                index
+            }
+        };
+        let Some(body) = self.out.bodies.get_mut(index) else {
+            return Ok(());
+        };
+        let Ok(base) = u32::try_from(body.positions.len()) else {
+            return Ok(());
+        };
+        let count = vertices.positions.len();
+        let first_triangle = body.triangles.len();
+        let mut faces = Vec::new();
+        let mut face_ordinal = 0_u32;
+        let mut skipped = Skipped::default();
+        let mut surfaces = Vec::new();
+        for container in containers {
+            for child in container.children().filter(Node::is_element) {
+                match child.tag_name().name() {
+                    "Face" => surfaces.push((child, *container)),
+                    "SurfaceAttributes" | "Faces" | "Edges" | "VertexBuffer" => {}
+                    other => {
+                        let count = self
+                            .tally
+                            .unread
+                            .entry(format!("the element `<{other}>` among faces"))
+                            .or_default();
+                        if let Some(next) = count.checked_add(1) {
+                            *count = next;
+                        }
+                    }
+                }
+            }
+        }
+        for (face, container) in surfaces {
+            let mut look = surface.clone();
+            for node in [container, face] {
+                for child in node.children().filter(Node::is_element) {
+                    if child.tag_name().name() == "SurfaceAttributes" {
+                        self.surface(child, &mut look);
+                    }
+                }
+            }
+            let Some(body) = self.out.bodies.get_mut(index) else {
+                return Ok(());
+            };
+            let start = body.triangles.len();
+            let mut limit = 0_usize;
+            if let Some(left) = MAX_TRIANGLES_PER_REP.checked_sub(self.triangles) {
+                limit = left;
+            }
+            let ctx = self.ctx;
+            face_triangles(
+                face,
+                count,
+                base,
+                limit,
+                &mut body.triangles,
+                &mut skipped,
+                |entries| {
+                    let bytes = u64_from_index(entries)
+                        .checked_mul(u64_from_index(std::mem::size_of::<[u32; 3]>()))
+                        .ok_or_else(|| CodecError::malformed("tessellation byte count overflow"))?;
+                    ctx.retain_bytes(bytes, "retain 3DXML tessellation")
+                },
+            )?;
+            let end = body.triangles.len();
+            let mut added_here = 0_usize;
+            if let Some(left) = end.checked_sub(start) {
+                added_here = left;
+            }
+            self.triangles = self
+                .triangles
+                .checked_add(added_here)
+                .unwrap_or(MAX_TRIANGLES_PER_REP);
+            if let (Ok(start), Ok(end)) = (u32::try_from(start), u32::try_from(end)) {
+                if end > start {
+                    faces.push(ParsedFace {
+                        source_id: format!("r{rep_ordinal}f{face_ordinal}"),
+                        triangles: start..end,
+                        surface: look,
+                    });
+                }
+            }
+            if let Some(next) = face_ordinal.checked_add(1) {
+                face_ordinal = next;
+            }
+        }
+        if skipped.indices > 0 {
+            self.invalid("faces name vertices the buffer does not hold");
+        }
+        if skipped.runs > 0 {
+            self.invalid("faces hold runs that form no triangle");
+        }
+        if skipped.over_limit {
+            self.invalid("the triangle limit is reached");
+        }
+        let Some(body) = self.out.bodies.get_mut(index) else {
+            return Ok(());
+        };
+        let mut added = 0_usize;
+        if let Some(left) = body.triangles.len().checked_sub(first_triangle) {
+            added = left;
+        }
+        if added == 0 {
+            return Ok(());
+        }
+        body.faces.append(&mut faces);
+        body.positions.extend(vertices.positions);
+        if let (Some(all), Some(new)) = (body.normals.as_mut(), vertices.normals) {
+            all.extend(new);
+        }
+        for (all, new) in body.uvs.iter_mut().zip(vertices.uvs) {
+            all.values.extend(new.values);
+        }
+        Ok(())
+    }
+
+    fn edges(
+        &mut self,
+        node: Node<'_, '_>,
+        inherited: &LineStyle,
+        bag: &mut Bag,
+    ) -> Result<(), CodecError> {
+        let mut style = inherited.clone();
+        for child in node.children().filter(Node::is_element) {
+            if child.tag_name().name() == "LineAttributes" {
+                self.line_style(child, &mut style);
+            }
+        }
+        for child in node.children().filter(Node::is_element) {
+            match child.tag_name().name() {
+                "LineAttributes" => {}
+                "Polyline" => self.polyline(child, &style, bag)?,
+                other => self.unread(format!("the element `<{other}>` among edges")),
+            }
+        }
+        Ok(())
+    }
+
+    fn polyline(
+        &mut self,
+        node: Node<'_, '_>,
+        inherited: &LineStyle,
+        bag: &mut Bag,
+    ) -> Result<(), CodecError> {
+        let mut style = inherited.clone();
+        for child in node.children().filter(Node::is_element) {
+            if child.tag_name().name() == "LineAttributes" {
+                self.line_style(child, &mut style);
+            }
+        }
+        if self.lines >= MAX_POLYLINES_PER_REP {
+            self.invalid("the polyline limit is reached");
+            return Ok(());
+        }
+        let Some(text) = node.attribute("vertices") else {
+            self.invalid("a `<Polyline>` states no vertices");
+            return Ok(());
+        };
+        let mut remaining = 0_usize;
+        if let Some(left) = MAX_VERTICES_PER_REP.checked_sub(self.vertices) {
+            remaining = left;
+        }
+        match numbers::tuples(
+            text,
+            remaining,
+            |entries| self.charge(entries, std::mem::size_of::<FinitePoint3>()),
+            |[x, y, z]| FinitePoint3::new(Point3::new(x, y, z)),
+        )? {
+            Ok(points) if points.len() >= 2 => {
+                self.vertices = self
+                    .vertices
+                    .checked_add(points.len())
+                    .unwrap_or(MAX_VERTICES_PER_REP);
+                if let Some(next) = self.lines.checked_add(1) {
+                    self.lines = next;
+                }
+                bag.lines.push(ParsedLine { points, style });
+            }
+            Ok(_) => self.invalid("a `<Polyline>` has fewer than two points"),
+            Err(problem) => self.invalid(format!("a `<Polyline>` {problem}")),
+        }
+        Ok(())
+    }
+}
+
+struct Vertices {
+    positions: Vec<FinitePoint3>,
+    normals: Option<Vec<FiniteVector3>>,
+    uvs: Vec<UvSet>,
+}
+
+/// What two vertex buffers must share to stand in one mesh.
+type Layout = (bool, Vec<(u32, u8)>, Option<u64>);
+
+impl Vertices {
+    fn layout(&self, accuracy: Option<f64>) -> Layout {
+        (
+            self.normals.is_some(),
+            self.uvs
+                .iter()
+                .map(|set| (set.channel, set.dimension))
+                .collect(),
+            accuracy.map(f64::to_bits),
+        )
+    }
+}
+
+fn body_layout(body: &ParsedBody) -> Layout {
+    (
+        body.normals.is_some(),
+        body.uvs
+            .iter()
+            .map(|set| (set.channel, set.dimension))
+            .collect(),
+        body.accuracy.map(f64::to_bits),
+    )
+}
+
+/// The level that deviates least from the surface.
+fn finest_level<'n, 'i>(levels: &[Node<'n, 'i>]) -> Option<Node<'n, 'i>> {
+    levels.iter().copied().min_by(|a, b| {
+        let a = positive(*a, "accuracy").unwrap_or(f64::INFINITY);
+        let b = positive(*b, "accuracy").unwrap_or(f64::INFINITY);
+        a.total_cmp(&b)
+    })
+}
+
+#[derive(Default)]
+struct Skipped {
+    indices: u64,
+    runs: u64,
+    over_limit: bool,
+}
+
+/// Appends the triangles of the `triangles`, `strips` and `fans` lists of a
+/// face without buffering a whole run. Runs are separated by commas. A triangle
+/// that names a missing vertex is skipped alone, so the winding of the rest of
+/// its strip stays.
+fn face_triangles(
+    face: Node<'_, '_>,
+    vertex_count: usize,
+    base: u32,
+    limit: usize,
+    out: &mut Vec<[u32; 3]>,
+    skipped: &mut Skipped,
+    mut charge: impl FnMut(usize) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    const MISSING: u32 = u32::MAX;
+    let start = out.len();
+    let mut push =
+        |corners: [u32; 3], out: &mut Vec<[u32; 3]>, over: &mut bool| -> Result<bool, CodecError> {
+            if corners.contains(&MISSING) {
+                return Ok(true);
+            }
+            if out.len().checked_sub(start).is_some_and(|n| n >= limit) {
+                *over = true;
+                return Ok(false);
+            }
+            charge(1)?;
+            out.push(corners);
+            Ok(true)
+        };
+    let mut over = false;
+    let index = |token: &str, skipped: &mut Skipped| -> u32 {
+        match token.parse::<u32>() {
+            Ok(value) if usize::try_from(value).is_ok_and(|value| value < vertex_count) => {
+                base.checked_add(value).unwrap_or(MISSING)
+            }
+            _ => {
+                if let Some(next) = skipped.indices.checked_add(1) {
+                    skipped.indices = next;
+                }
+                MISSING
+            }
+        }
     };
-
-    ir.geometry.curves.push(Curve::new(
-        cid.clone(),
-        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(poly_curve)),
-    ));
-    let mut edge = Edge::new(eid.clone(), EdgeCarrier::Bounded(cid, range));
-    edge.ends = Some(ends);
-    ir.geometry.edges.push(edge);
-
-    let body_id = BodyId::mint(format!("3dxml:geometry:body#{key}"))
-        .map_err(|err| CodecError::malformed(format!("invalid body id: {err}")))?;
-    let region_id = RegionId::mint(format!("3dxml:geometry:region#{key}"))
-        .map_err(|err| CodecError::malformed(format!("invalid region id: {err}")))?;
-    let shell_id = ShellId::mint(format!("3dxml:geometry:shell#{key}"))
-        .map_err(|err| CodecError::malformed(format!("invalid shell id: {err}")))?;
-    let ids = WireBodyIds {
-        body: body_id.clone(),
-        region: region_id,
-        shell: shell_id,
-    };
-
-    ctx.charge_entities(3, "3DXML polyline wire body")?;
-    if let Some(body) = ir.geometry.push_wire_body(ids, vec![eid], Vec::new()) {
-        body.name.clone_from(&polyline.name);
-        if let Some(color) = polyline.color {
-            // The line style below records a refused alpha of this colour.
-            body.color = rgba_to_ir_color(color).map(|(ir_color, _)| ir_color);
+    for kind in ["triangles", "strips", "fans"] {
+        let Some(text) = face.attribute(kind) else {
+            continue;
+        };
+        if kind == "triangles" {
+            let mut triple = [0_u32; 3];
+            let mut filled = 0_usize;
+            for token in numbers::tokens(text) {
+                let value = index(token, skipped);
+                if let Some(slot) = triple.get_mut(filled) {
+                    *slot = value;
+                }
+                filled = filled.checked_add(1).unwrap_or(filled);
+                if filled == 3 {
+                    filled = 0;
+                    if !push(triple, out, &mut over)? {
+                        skipped.over_limit = true;
+                        return Ok(());
+                    }
+                }
+            }
+            if filled != 0 {
+                if let Some(next) = skipped.runs.checked_add(1) {
+                    skipped.runs = next;
+                }
+            }
+            continue;
+        }
+        for part in text.split(',') {
+            let mut seen = 0_usize;
+            let iter = part.split_ascii_whitespace().map(|token| {
+                seen = seen.checked_add(1).unwrap_or(seen);
+                index(token, skipped)
+            });
+            let triangles: Box<dyn Iterator<Item = [u32; 3]>> = if kind == "strips" {
+                Box::new(strip_indices(iter, StripSwap::Trailing))
+            } else {
+                Box::new(fan_indices(iter))
+            };
+            for triangle in triangles {
+                if !push(triangle, out, &mut over)? {
+                    break;
+                }
+            }
+            if over {
+                skipped.over_limit = true;
+                return Ok(());
+            }
+            if seen > 0 && seen < 3 {
+                if let Some(next) = skipped.runs.checked_add(1) {
+                    skipped.runs = next;
+                }
+            }
         }
     }
-    if let Some(app_id) = appearances.ensure_line_style(
-        ir,
-        ctx,
-        "3DXMLLineAttributes",
-        polyline.color,
-        polyline.width,
-    )? {
-        let bind_id = AppearanceBindingId::mint(format!("3dxml:model:appearance_binding#{key}"))
-            .map_err(|err| {
-                CodecError::malformed(format!("invalid appearance binding id: {err}"))
-            })?;
-        ctx.charge_entities(1, "3DXML polyline appearance binding")?;
-        ir.model.appearance_bindings.push(AppearanceBinding::new(
-            bind_id,
-            AppearanceTarget::Body(body_id.clone()),
-            app_id,
-        ));
+    skipped.over_limit |= over;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{face_triangles, Skipped};
+
+    #[test]
+    fn face_triangles_stops_without_charging_at_zero_limit() {
+        let doc = roxmltree::Document::parse(
+            r#"<Face triangles="0 1 2 0 1 2" strips="0 1 2 3 4" fans="0 1 2 3"/>"#,
+        )
+        .expect("xml");
+        let mut out = Vec::new();
+        let mut skipped = Skipped::default();
+        let mut charged = 0_usize;
+        face_triangles(
+            doc.root_element(),
+            5,
+            0,
+            0,
+            &mut out,
+            &mut skipped,
+            |entries| {
+                charged += entries;
+                Ok(())
+            },
+        )
+        .expect("ok");
+        assert!(out.is_empty());
+        assert_eq!(charged, 0);
+        assert!(skipped.over_limit);
     }
-    Ok(Some(body_id))
 }

@@ -91,41 +91,72 @@ fn distant_root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
         && allocation_width(record).is_some()
         && payload(bytes, record)
             .and_then(|body| domain_slots(body, false))
-            .is_some_and(|slots| matches!(slots.as_slice(), &[slot] if slot > 0))
+            .is_some_and(|slots| !slots.is_empty())
 }
 
-/// The class-`61` sheet that `target` names, directly or as the one shell of a
-/// class-`65` lump, and the control nibble that its roster then has.
-fn unwrap_lump_shell(
+fn is_sheet_frame(frame: &ConsolidatedRecord) -> bool {
+    matches!(frame.family(), Family::A | Family::B)
+        && frame.class() == 0x61
+        && frame.flag() == Flag::Flag03
+}
+
+/// A compressed class-`65` lump: a counted vector of shell allocation
+/// references followed by `[4 * count + 1, 0x0d]`.
+fn compressed_lump(bytes: &[u8]) -> Option<Vec<AllocationReference>> {
+    let (refs, at) = counted_allocation_references(bytes)?;
+    let count = u8::try_from(refs.len()).ok()?;
+    let marker = count.checked_mul(4)?.checked_add(1)?;
+    (bytes.get(at..)? == [marker, 0x0d]).then_some(refs)
+}
+
+fn is_compressed_lump(frame: &ConsolidatedRecord, bytes: &[u8]) -> bool {
+    frame.family() == Family::B
+        && frame.class() == 0x65
+        && frame.flag() == Flag::Flag03
+        && payload(bytes, frame).and_then(compressed_lump).is_some()
+}
+
+/// Resolve the `(shell_index, controls)` sheets referenced by `target`.
+/// A compressed class-`65` lump names class-`60` shells, each naming class-`61`
+/// sheets (`Family::A` or `Family::B`) with control nibble `1` or `8`. Any
+/// other target is a direct class-`61` sheet with control nibble `3`.
+fn resolve_lump_sheets(
     records: &[ConsolidatedRecord],
     bytes: &[u8],
     target: usize,
-) -> Option<(usize, u8)> {
+    resolve_end: impl Fn(usize, AllocationReference) -> Option<usize>,
+) -> Option<Vec<(usize, &'static [u8])>> {
     let frame = records.get(target)?;
-    let stores = |frame: &ConsolidatedRecord, class, body: &[u8]| {
-        frame.family() == Family::B
-            && frame.flag() == Flag::Flag03
-            && frame.class() == class
-            && payload(bytes, frame) == Some(body)
-    };
-    let (shell, control) = if is_group_separator(bytes, frame) && frame.flag() == Flag::Flag03 {
-        let end = target.checked_add(2)?;
-        let run = records.get(target..=end)?;
-        if !crate::wire::records::records_are_contiguous(run)
-            || !stores(&run[1], 0x60, &[0x81, 0x03])
-        {
-            return None;
+    if frame.family() == Family::B && frame.class() == 0x65 && frame.flag() == Flag::Flag03 {
+        let lump_refs = compressed_lump(payload(bytes, frame)?)?;
+        let mut sheets = Vec::new();
+        for lump_ref in lump_refs {
+            let shell_idx = resolve_end(target, lump_ref)?;
+            let shell_frame = records.get(shell_idx)?;
+            if shell_frame.family() != Family::B
+                || shell_frame.class() != 0x60
+                || shell_frame.flag() != Flag::Flag03
+            {
+                return None;
+            }
+            let sheet_refs = shell_container(payload(bytes, shell_frame)?)?;
+            for sheet_ref in sheet_refs {
+                let sheet_idx = resolve_end(shell_idx, sheet_ref)?;
+                if !is_sheet_frame(records.get(sheet_idx)?) {
+                    return None;
+                }
+                sheets.push((sheet_idx, &[1_u8, 8_u8][..]));
+            }
         }
-        (end, 1)
-    } else {
-        (target, 3)
-    };
-    let frame = &records[shell];
-    (frame.class() == 0x61 && frame.flag() == Flag::Flag03).then_some((shell, control))
+        return (!sheets.is_empty()).then_some(sheets);
+    }
+    is_sheet_frame(frame).then(|| vec![(target, &[3_u8][..])])
 }
 
 fn is_sheet_face(frame: &ConsolidatedRecord) -> bool {
-    frame.family() == Family::B && frame.class() == 0x5f && frame.flag() == Flag::Flag03
+    matches!(frame.family(), Family::A | Family::B)
+        && frame.class() == 0x5f
+        && frame.flag() == Flag::Flag03
 }
 
 pub(super) fn has_distant_sheet_root(bytes: &[u8], records: &[ConsolidatedRecord]) -> bool {
@@ -189,56 +220,45 @@ pub(super) fn has_distant_sheet_root(bytes: &[u8], records: &[ConsolidatedRecord
     };
     let is_axis_group =
         |group_index: usize| shown_wires::axis_system_carrier_start(records, group_index).is_some();
-    let resolve_face = |shell_index: usize, reference: AllocationReference| -> bool {
-        let Ok(value) = usize::try_from(reference.value) else {
-            return false;
-        };
+    let resolve_end_target = |origin: usize, reference: AllocationReference| -> Option<usize> {
+        let value = usize::try_from(reference.value).ok()?;
         match reference.encoding {
             AllocationReferenceEncoding::BackwardDistance
             | AllocationReferenceEncoding::WidthCoded
                 if value != 0 =>
             {
-                let Some(prev_shell) = shell_index.checked_sub(1) else {
-                    return false;
-                };
-                if widths[shell_index].is_none()
-                    || !crate::wire::records::records_are_contiguous(
-                        &records[prev_shell..=shell_index],
-                    )
+                let prev = origin.checked_sub(1)?;
+                if widths[origin].is_none()
+                    || !crate::wire::records::records_are_contiguous(&records[prev..=origin])
                 {
-                    return false;
+                    return None;
                 }
-                let seg = seg_id[shell_index];
-                let total = prefix_after[shell_index];
+                let seg = seg_id[origin];
+                let total = prefix_after[origin];
                 let start = seg_start[seg];
                 if value == total {
-                    let Some(prev_start) = start.checked_sub(1) else {
-                        return false;
-                    };
+                    let prev_start = start.checked_sub(1)?;
                     return crate::wire::records::records_are_contiguous(
                         &records[prev_start..=start],
-                    ) && is_sheet_face(&records[prev_start]);
+                    )
+                    .then_some(prev_start);
                 }
-                let Some(want) = total.checked_sub(value) else {
-                    return false;
-                };
-                prefix_after[start..shell_index]
+                let want = total.checked_sub(value)?;
+                prefix_after[start..origin]
                     .binary_search(&want)
                     .ok()
-                    .is_some_and(|offset| {
-                        start
-                            .checked_add(offset)
-                            .and_then(|idx| records.get(idx))
-                            .is_some_and(is_sheet_face)
-                    })
+                    .and_then(|offset| start.checked_add(offset))
             }
             AllocationReferenceEncoding::OwnedChild
             | AllocationReferenceEncoding::TaggedU8
             | AllocationReferenceEncoding::TaggedU16
-            | AllocationReferenceEncoding::TaggedU24 => forward_target(shell_index, value)
-                .is_some_and(|index| is_sheet_face(&records[index])),
-            _ => false,
+            | AllocationReferenceEncoding::TaggedU24 => forward_target(origin, value),
+            _ => None,
         }
+    };
+    let resolve_face = |shell_index: usize, reference: AllocationReference| -> bool {
+        resolve_end_target(shell_index, reference)
+            .is_some_and(|index| is_sheet_face(&records[index]))
     };
     for (group_index, record) in records.iter().enumerate() {
         if !distant_root(record, bytes) || is_axis_group(group_index) {
@@ -247,25 +267,51 @@ pub(super) fn has_distant_sheet_root(bytes: &[u8], records: &[ConsolidatedRecord
         let Some(slots) = payload(bytes, record).and_then(|body| domain_slots(body, false)) else {
             continue;
         };
-        let &[slot] = slots.as_slice() else {
-            continue;
-        };
-        let Some(target_index) = forward_target(group_index, slot) else {
-            continue;
-        };
-        let Some((shell_index, control)) = unwrap_lump_shell(records, bytes, target_index) else {
-            continue;
-        };
-        let shell_frame = &records[shell_index];
-        let refs = payload(bytes, shell_frame).and_then(|body| sheet_references(body, control));
-        if let Some((references, _)) = refs {
-            if !references.is_empty()
-                && references
-                    .into_iter()
-                    .all(|reference| resolve_face(shell_index, reference))
-            {
-                return true;
+        let require_compressed_lump = slots.len() != 1 || slots[0] == 0;
+        let mut all_valid = true;
+        let mut any_sheet = false;
+        for slot in slots {
+            let Some(target_index) = forward_target(group_index, slot) else {
+                all_valid = false;
+                break;
+            };
+            if require_compressed_lump && !is_compressed_lump(&records[target_index], bytes) {
+                all_valid = false;
+                break;
             }
+            let Some(sheets) =
+                resolve_lump_sheets(records, bytes, target_index, resolve_end_target)
+            else {
+                all_valid = false;
+                break;
+            };
+            for (shell_index, controls) in sheets {
+                let shell_frame = &records[shell_index];
+                let refs = payload(bytes, shell_frame).and_then(|body| {
+                    controls
+                        .iter()
+                        .find_map(|&control| sheet_references(body, control))
+                });
+                let Some((references, _)) = refs else {
+                    all_valid = false;
+                    break;
+                };
+                if references.is_empty()
+                    || !references
+                        .into_iter()
+                        .all(|reference| resolve_face(shell_index, reference))
+                {
+                    all_valid = false;
+                    break;
+                }
+                any_sheet = true;
+            }
+            if !all_valid {
+                break;
+            }
+        }
+        if all_valid && any_sheet {
+            return true;
         }
     }
     false
@@ -799,9 +845,13 @@ impl Allocations {
     }
 
     fn single_sheet_faces(&self, bytes: &[u8], target: usize) -> Option<Vec<(usize, usize, bool)>> {
-        let (shell, control) = unwrap_lump_shell(&self.records, bytes, target)?;
+        let sheets = resolve_lump_sheets(&self.records, bytes, target, |origin, reference| {
+            self.resolve(origin, reference, true)
+        })?;
         let mut output = Vec::new();
-        self.end_anchored_faces(bytes, shell, &[control], &mut output)?;
+        for (shell, controls) in sheets {
+            self.end_anchored_faces(bytes, shell, controls, &mut output)?;
+        }
         Some(output)
     }
 
@@ -834,17 +884,22 @@ impl Allocations {
     ) -> Option<Vec<(usize, usize, bool)>> {
         let group_index = self.index_of(group)?;
         let slots = domain_slots(payload(bytes, &self.records[group_index])?, false)?;
-        let &[slot] = slots.as_slice() else {
-            return None;
-        };
-        if slot == 0 {
+        if slots.is_empty() {
             return None;
         }
-        let end = self.after(group_index).checked_add(slot)?.checked_add(1)?;
-        let target = self.ending_before(end)?;
-        let output = self.single_sheet_faces(bytes, target)?;
+        let require_compressed_lump = slots.len() != 1 || slots[0] == 0;
+        let mut output = Vec::new();
+        for slot in slots {
+            let end = self.after(group_index).checked_add(slot)?.checked_add(1)?;
+            let target = self.ending_before(end)?;
+            if require_compressed_lump && !is_compressed_lump(&self.records[target], bytes) {
+                return None;
+            }
+            output.extend(self.single_sheet_faces(bytes, target)?);
+        }
         let faces = output.iter().map(|&(_, face, _)| face).collect::<Vec<_>>();
-        (!shown_wires::is_axis_system(self, bytes, group_index, &faces)).then_some(output)
+        (!output.is_empty() && !shown_wires::is_axis_system(self, bytes, group_index, &faces))
+            .then_some(output)
     }
 
     /// Append the faces of a class-`61` sheet whose references name the ends of
@@ -912,6 +967,7 @@ pub(super) struct Sheets {
     pub(super) containers: BTreeMap<(usize, usize), (usize, usize)>,
     pub(super) tags: BTreeMap<(usize, usize), u32>,
     pub(super) selected_face_count: usize,
+    pub(super) listed_faces: Vec<usize>,
     pub(super) unresolved_selected_groups: usize,
     pub(super) selected_wire_count: usize,
     pub(super) shown_wires: Option<shown_wires::ShownWires>,
@@ -1367,24 +1423,37 @@ impl RunTensors {
         for frame in &alloc.records {
             let position = physical(frame.byte_offset()).filter(|&position| missing(position));
             let Some(position) = position else { continue };
-            if frame.family() != Family::A || frame.class() != 0x34 {
+            if !matches!(frame.family(), Family::A | Family::B) || frame.class() != 0x34 {
                 continue;
             }
             let mut local = crate::nurbs::LaneRefusals::new();
-            for surface in crate::families::a5a8::records::a5_surfaces_from_records(
-                ctx,
-                bytes,
-                std::slice::from_ref(frame),
-                crate::families::a5a8::records::A5SurfaceScope::Owned,
-                &mut local,
-            )? {
-                decoded.insert(surface.pos, surface.geometry);
+            if frame.family() == Family::B {
+                if let Some(surface) =
+                    crate::families::a5a8::records::b2_packed_surface_from_record(
+                        ctx, bytes, frame, &mut local,
+                    )?
+                {
+                    decoded.insert(surface.pos, surface.geometry);
+                }
+            } else {
+                for surface in crate::families::a5a8::records::a5_surfaces_from_records(
+                    ctx,
+                    bytes,
+                    std::slice::from_ref(frame),
+                    crate::families::a5a8::records::A5SurfaceScope::Owned,
+                    &mut local,
+                )? {
+                    decoded.insert(surface.pos, surface.geometry);
+                }
             }
-            if let Entry::Vacant(slot) = decoded.entry(frame.byte_offset()) {
-                if let Some(payload) = payload(bytes, frame) {
-                    let surface = u32_nurbs_surface(ctx, payload, frame.byte_offset(), &mut local)?;
-                    if let Some(surface) = surface {
-                        slot.insert(surface);
+            if frame.family() == Family::A {
+                if let Entry::Vacant(slot) = decoded.entry(frame.byte_offset()) {
+                    if let Some(payload) = payload(bytes, frame) {
+                        let surface =
+                            u32_nurbs_surface(ctx, payload, frame.byte_offset(), &mut local)?;
+                        if let Some(surface) = surface {
+                            slot.insert(surface);
+                        }
                     }
                 }
             }
@@ -1634,6 +1703,7 @@ pub(super) fn patches(
             let Some((position, member)) = sheets.list(place, &members, listed, physical) else {
                 continue;
             };
+            sheets.listed_faces.push(position);
             let (_, face, _) = listed;
             let rectangle = boundary(bytes, &alloc.records, face, resolve, physical, true)
                 .and_then(|boundary| {

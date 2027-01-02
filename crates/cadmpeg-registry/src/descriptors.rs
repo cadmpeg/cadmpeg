@@ -269,6 +269,35 @@ writable!(
     &[("usdz", USD_USDZ), ("usdc", USD_USDC)],
     &[USD_USDZ, USD_USDC]
 );
+/// Decodes a `CATPart` document that a `3DXML` package stores, within the
+/// decode session of the package.
+#[cfg(all(feature = "3dxml", feature = "catia"))]
+fn decode_catia_part(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    part: cadmpeg_core::decode::View<'_>,
+) -> Result<cadmpeg_ir::codec::Decoded, cadmpeg_core::CodecError> {
+    use cadmpeg_ir::codec::{Codec, CodecBackend};
+    let codec = cadmpeg_codec_catia::CatiaCodec;
+    codec.decode_impl(ctx, codec.native_token(), part)
+}
+
+#[cfg(feature = "3dxml")]
+reader!(
+    THREE_DXML,
+    cadmpeg_ir::format_id!("3dxml"),
+    &["3dxml"],
+    || {
+        #[cfg(feature = "catia")]
+        {
+            Box::new(cadmpeg_codec_3dxml::ThreeDxmlPartsCodec(decode_catia_part))
+        }
+        #[cfg(not(feature = "catia"))]
+        {
+            Box::new(cadmpeg_codec_3dxml::ThreeDxmlCodec)
+        }
+    }
+);
+
 #[cfg(all(feature = "solidcraft", feature = "step"))]
 fn export_solidcraft_step(
     ir: &cadmpeg_ir::document::CadIr,

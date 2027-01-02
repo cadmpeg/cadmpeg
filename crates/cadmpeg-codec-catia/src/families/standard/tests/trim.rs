@@ -7,7 +7,7 @@ use crate::families::standard::fbb::standard_face_count;
 use crate::families::standard::fbb::standard_fbb_groups;
 use crate::families::standard::fbb::EDGE_DELIMITER;
 use crate::families::standard::tests::{triangle_packet, trim_record_at, Spine};
-use crate::trim_packet::trim_sequence;
+use cadmpeg_cgr::trim::trim_sequence;
 
 #[test]
 fn trim_chain_requires_exact_packet_count_and_boundary_landing() {

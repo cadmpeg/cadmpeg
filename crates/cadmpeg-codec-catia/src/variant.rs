@@ -24,6 +24,9 @@ pub(crate) enum Variant {
     /// A nested `V5_CFV2` whose directory catalogues no BREP body. The freeform
     /// route decodes the contiguous inner body before the directory.
     InnerNoDirectory,
+    /// No nested `V5_CFV2`; the outer container that the document declares as
+    /// its geometry holds the face records. The freeform route decodes them.
+    OuterGeometry,
     NoGeometryStore,
     Unknown,
 }
@@ -50,6 +53,10 @@ impl Variant {
             Variant::InnerNoDirectory => {
                 "nested V5_CFV2 with no BREP-body directory (contiguous inner body): freeform \
                  carrier decode supported"
+            }
+            Variant::OuterGeometry => {
+                "geometry container in the outer stream (no nested V5_CFV2): freeform carrier \
+                 decode supported"
             }
             Variant::NoGeometryStore => {
                 "declared containers without a geometry store: design metadata decode supported"

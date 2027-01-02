@@ -189,7 +189,7 @@ where
         let record = self.records.get(support)?;
         let bytes = payload(self.bytes, record)?;
         match (record.family(), record.class()) {
-            (Family::A, 0x34) => self.tensor(ir, record, carriers),
+            (Family::A | Family::B, 0x34) => self.tensor(ir, record, carriers),
             (Family::B, 0x2e | 0x37 | 0x38 | 0x3b) => {
                 let resolve = |reference| self.records.get((self.resolve)(support, reference)?);
                 let prev_contiguous = |reference| {
@@ -423,7 +423,7 @@ where
                         distance,
                     )?));
                 }
-                if base.family() != Family::A || base.class() != 0x34 {
+                if !matches!(base.family(), Family::A | Family::B) || base.class() != 0x34 {
                     return None;
                 }
                 let surface = self.tensor_geometry(ir, base, carriers)?;
@@ -1908,7 +1908,7 @@ impl DecodedFace<'_> {
 }
 
 fn clamp_chart(carrier: &Carrier<'_>, [u, v]: [f64; 2]) -> Option<[f64; 2]> {
-    let [[lo, hi], [v_lo, v_hi]] = carrier.bounds()?;
+    let [[lo, hi], [v_lo, v_hi]] = carrier.domain_bounds()?;
     let [v_lo, v_hi] = if matches!(carrier, Carrier::Cylinder(_)) {
         [f64::NEG_INFINITY, f64::INFINITY]
     } else {
@@ -2071,7 +2071,14 @@ impl LineTrim {
         let bounds = match carrier {
             _ if fields.iter().all(Option::is_some) => None,
             Carrier::Cylinder(_) => carrier.bounds(),
-            Carrier::Plane(plane) if matches!(fields, [_, None, None]) => plane.bounds,
+            // Limits that give the line no length when each omitted one reads
+            // as zero are the limits of the plane.
+            Carrier::Plane(plane)
+                if matches!(fields, [_, None, None])
+                    || fields[1].unwrap_or(0.0) == fields[2].unwrap_or(0.0) =>
+            {
+                plane.bounds
+            }
             _ => None,
         };
         let elided = bounds.map_or([0.0; 3], |bounds| {
@@ -2100,7 +2107,9 @@ impl LineTrim {
                 && zero_is_inside)
                 .then(|| ends(0.0)),
             axial: false,
-            limits_from_carrier: bounds.is_some() && matches!(fields, [Some(_), None, None]),
+            limits_from_carrier: bounds.is_some()
+                && (matches!(fields, [Some(_), None, None])
+                    || fields[1].is_some() != fields[2].is_some()),
             sign_assumed: false,
         })
     }

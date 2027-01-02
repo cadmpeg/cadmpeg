@@ -3,8 +3,8 @@
 use crate::families::standard::fbb::{
     parse_edge_tables, parse_trim_chain, rows_cover_trims, selected_standard_run, EdgeTables,
 };
-use crate::trim_packet::TrimRecord;
-use crate::trim_packet::{chain_budget, trim_record};
+use cadmpeg_cgr::trim::TrimRecord;
+use cadmpeg_cgr::trim::{chain_budget, trim_record};
 
 fn trim_record_at(bytes: &[u8], width: usize) -> Option<(TrimRecord, usize)> {
     trim_record(bytes, 0, width, false, &chain_budget(bytes.len()))

@@ -534,6 +534,7 @@ pub(super) fn append(
         }
     }
     let selected_face_count = sheets.selected_face_count;
+    let listed_faces = sheets.listed_faces;
     let selected_wire_count = sheets.selected_wire_count;
     let wires = sheets.wires;
     let mut patches = sheets.patches;
@@ -547,7 +548,10 @@ pub(super) fn append(
     let fit_budget = WorkBudget::new(fit_limit);
     for (index, frame) in records.iter().enumerate() {
         let key = (frame.source_index(), frame.source_range().start);
-        if frame.class() != 0x5f || frame.family() != Family::B || frame.flag() != Flag::Flag03 {
+        if frame.class() != 0x5f
+            || !matches!(frame.family(), Family::A | Family::B)
+            || frame.flag() != Flag::Flag03
+        {
             continue;
         }
         let Some(&legacy) = members.get(&key) else {
@@ -606,6 +610,7 @@ pub(super) fn append(
             containers: &sheets.containers,
             tags: &sheets.tags,
             selected_face_count,
+            listed_faces: &listed_faces,
             selected_wire_count,
             unresolved_selected_groups: sheets.unresolved_selected_groups,
             hidden_source,

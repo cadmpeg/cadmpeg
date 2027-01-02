@@ -621,7 +621,41 @@ impl NativeRecord {
         Self::from_canonical_identity(ctx, id, json, depth)
     }
 
-    fn fields_tail(&self) -> &str {
+    pub(crate) fn replace_id_same_fields(
+        mut self,
+        id: crate::ids::Identity,
+    ) -> Result<Self, NativeConvertError> {
+        let depth = self.depth & Self::DEPTH_MASK;
+        if depth == 0 || depth > const { MAX_NATIVE_NESTING_DEPTH + 1 } {
+            return Err(NativeConvertError::NonObject);
+        }
+        if !self.text.starts_with(ID_MEMBER) && !needs_escape(id.as_str()) {
+            self.id = id;
+            return Ok(self);
+        }
+        let fields_tail = self.fields_tail();
+        let cap = ID_MEMBER
+            .len()
+            .checked_add(id.as_str().len())
+            .and_then(|n| n.checked_add(fields_tail.len()))
+            .and_then(|n| n.checked_add(16))
+            .unwrap_or(fields_tail.len());
+        let mut json = String::with_capacity(cap);
+        json.push_str(ID_MEMBER);
+        push_json_str(&mut json, id.as_str());
+        if fields_tail != "}" {
+            json.push(',');
+        }
+        json.push_str(fields_tail);
+        Ok(Self::stored(
+            id,
+            json.into_boxed_str(),
+            depth,
+            self.nesting(),
+        ))
+    }
+
+    pub(crate) fn fields_tail(&self) -> &str {
         if let Some(fields) = self.text.strip_prefix('{') {
             if !self.text.starts_with(ID_MEMBER) {
                 return fields;

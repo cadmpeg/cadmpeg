@@ -278,6 +278,18 @@ impl Carrier<'_> {
         }
     }
 
+    /// Parameter bounds including the full-turn circumferential domain of
+    /// tail-`03` cylinders.
+    pub(super) fn domain_bounds(&self) -> Option<[[f64; 2]; 2]> {
+        match self {
+            Self::Cylinder(cylinder) => Some([
+                cylinder.u_domain.unwrap_or(cylinder.bounds[0]).endpoints(),
+                cylinder.bounds[1].endpoints(),
+            ]),
+            _ => self.bounds(),
+        }
+    }
+
     fn rolling_definition(&self) -> Option<(&ProceduralSurfaceDefinition, f64)> {
         match self {
             Self::RollingBall(definition, end) => Some((definition, *end)),

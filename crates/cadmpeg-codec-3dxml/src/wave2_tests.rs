@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Clean-room synthetic tests for Wave 2 (`DX-04` embedded textures, XML
-//! `TECHREP` material parameters, `<DefaultView>` viewpoints, and `DX-02`
-//! UV channel / per-corner indexing / `<LineAttributes>` width support).
+//! Synthetic tests for materials with pictures, `<DefaultView>` viewpoints,
+//! texture coordinates and line widths.
 
 use std::io::Cursor;
 
@@ -68,7 +67,7 @@ fn build_archive(model_xml: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
-fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
+fn decodes_textured_materials_views_and_line_width_cleanly() {
     let model = br#"<?xml version="1.0" encoding="utf-8" ?>
 <Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 	<Header>
@@ -101,34 +100,35 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
 		</Instance3D>
 	</ProductStructure>
 	<DefaultView>
-		<Viewpoint id="vp_main" name="Hero" xsi:type="PerspectiveViewpointType" angle="50">
-			<Position>100 -120 80</Position>
-			<Target>10 5 0</Target>
+		<Viewpoint xsi:type="PerspectiveViewpointType" fieldOfView="25" targetDistance="150">
+			<Position>10 -150 0</Position>
+			<Sight>0 1 0</Sight>
 			<Up>0 0 1</Up>
 		</Viewpoint>
-		<Viewpoint id="vp_top" name="TopOrtho" xsi:type="ParallelViewpointType" height="60">
+		<Viewpoint xsi:type="ParallelViewpointType" targetDistance="200" visualizedHeight="30">
 			<Position>10 5 200</Position>
 			<Sight>0 0 -1</Sight>
 			<Up>0 1 0</Up>
-			<TargetDistance>200</TargetDistance>
 		</Viewpoint>
 		<DefaultViewProperty>
 			<OccurenceId><id>urn:3DXML:Model.3dxml#10</id></OccurenceId>
 			<GraphicProperties xsi:type="GraphicPropertiesType">
-				<Show>true</Show>
+				<SurfaceAttributes>
+					<MaterialApplication>
+						<MaterialId id="urn:3DXML:CATMaterialRef.3dxml#20"/>
+					</MaterialApplication>
+				</SurfaceAttributes>
 			</GraphicProperties>
-			<MaterialApplication>
-				<MaterialId><id>urn:3DXML:CATMaterialRef.3dxml#20</id></MaterialId>
-			</MaterialApplication>
 		</DefaultViewProperty>
 		<DefaultViewProperty>
 			<OccurenceId><id>urn:3DXML:Model.3dxml#11</id></OccurenceId>
 			<GraphicProperties xsi:type="GraphicPropertiesType">
-				<Show>true</Show>
+				<SurfaceAttributes>
+					<MaterialApplication>
+						<MaterialId id="urn:3DXML:CATMaterialRef.3dxml#30"/>
+					</MaterialApplication>
+				</SurfaceAttributes>
 			</GraphicProperties>
-			<MaterialApplication>
-				<MaterialId><id>urn:3DXML:CATMaterialRef.3dxml#30</id></MaterialId>
-			</MaterialApplication>
 		</DefaultViewProperty>
 	</DefaultView>
 </Model_3dxml>
@@ -140,13 +140,13 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
 		<Rep xsi:type="PolygonalRepType" name="PanelMesh">
 			<VertexBuffer>
 				<Positions>0 0 0  10 0 0  0 10 0  10 10 0</Positions>
-				<TextureCoordinates dimension="2">0 0  1 0  0 1  1 1</TextureCoordinates>
+				<TextureCoordinates dimension="2D">0 0, 1 0, 0 1, 1 1</TextureCoordinates>
 			</VertexBuffer>
 			<Faces>
 				<Face strips="0 1 2 3"/>
 			</Faces>
 			<Edges>
-				<LineAttributes width="2.5">
+				<LineAttributes lineType="SOLID" thickness="2.5">
 					<Color xsi:type="RGBAColorType" red="0.1" green="0.2" blue="0.9" alpha="1.0"/>
 				</LineAttributes>
 				<Polyline name="Outline" vertices="0 0 0, 10 0 0, 10 10 0, 0 10 0, 0 0 0"/>
@@ -162,7 +162,7 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
 		<Rep xsi:type="PolygonalRepType" name="TrimMesh">
 			<VertexBuffer>
 				<Positions>0 0 0  5 0 0  5 5 0  0 5 0</Positions>
-				<TextureCoordinates dimension="2">0 0  1 0  1 1  0 0  1 1  0 1</TextureCoordinates>
+				<TextureCoordinates dimension="2D">0 0  1 0  1 1  0 1</TextureCoordinates>
 			</VertexBuffer>
 			<Faces>
 				<Face triangles="0 1 2  0 2 3"/>
@@ -179,7 +179,9 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
 		<CATMatReference id="20" name="PaintedPanel"/>
 		<MaterialDomain id="21" format="TECHREP" name="PanelDomain" associatedFile="urn:3DXML:PanelMat.3DRep">
 			<PLMRelation>
-				<Reference associatedFile="urn:3DXML:CATRepImage.3dxml#100" slot="generic_diffuse" uScale="2.0" vScale="3.0" repeatU="true" repeatV="false"/>
+				<C_Semantics>Reference</C_Semantics>
+				<C_Role>CATMaterialReferenceToTextureLink</C_Role>
+				<Ids><id>urn:3DXML:CATRepImage.3dxml#100</id></Ids>
 			</PLMRelation>
 		</MaterialDomain>
 		<MaterialDomainInstance id="22">
@@ -213,32 +215,30 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
 "#;
 
     let panel_techrep = br#"<?xml version="1.0" encoding="utf-8" ?>
-<MaterialDomain name="PanelDomain">
-	<RenderingDomain>
-		<Parameter name="diffuse" value="0.8 0.4 0.2 1.0"/>
-		<Parameter name="ambient" value="0.1 0.1 0.1"/>
-		<Parameter name="specular" value="0.9 0.9 0.9"/>
-		<Parameter name="emissive" value="0.0 0.0 0.0"/>
-		<Parameter name="transparency" value="0.25"/>
-		<Parameter name="shininess" value="32.0"/>
-		<Parameter name="roughness" value="0.35"/>
-	</RenderingDomain>
-</MaterialDomain>
+<Osm xmlns="http://www.3ds.com/xsd/osm.xsd">
+	<Feature Alias="RenderingRootFeature" Id="1"/>
+	<Feature Alias="RenderingFeature" Id="2">
+		<Attr Name="DiffuseColor" Type="double" Value="[0.8,0.4,0.2]"/>
+		<Attr Name="DiffuseCoef" Type="double" Value="0.5"/>
+		<Attr Name="Transparency" Type="double" Value="0.25"/>
+		<Attr Name="SpecularExponent" Type="double" Value="0.35"/>
+		<Attr Name="MappingType" Type="int" Value="1"/>
+		<Attr Name="ScaleU" Type="double" Value="2"/>
+		<Attr Name="ScaleV" Type="double" Value="3"/>
+		<Attr Name="TranslationU" Type="double" Value="0.5"/>
+		<Attr Name="FlipU" Type="boolean" Value="false"/>
+	</Feature>
+</Osm>
 "#;
 
     let trim_techrep = br#"<?xml version="1.0" encoding="utf-8" ?>
-<RenderingDomain name="TrimDomain">
-	<Parameter name="base_color" red="0.7" green="0.72" blue="0.75" alpha="1.0"/>
-	<Parameter name="roughness" value="0.2"/>
-	<Parameter name="metallic" value="0.9"/>
-	<Parameter name="u_scale" value="4.0"/>
-	<Parameter name="v_scale" value="4.0"/>
-	<Parameter name="repeat_u" value="true"/>
-	<Parameter name="repeat_v" value="true"/>
-	<PLMRelation>
-		<Reference associatedFile="urn:3DXML:CATRepImage.3dxml#101" slot="generic_diffuse"/>
-	</PLMRelation>
-</RenderingDomain>
+<Osm xmlns="http://www.3ds.com/xsd/osm.xsd">
+	<Feature Alias="RenderingFeature" Id="2">
+		<Attr Name="DiffuseColor" Type="double" Value="[0.7,0.72,0.75]"/>
+		<Attr Name="ScaleU" Type="double" Value="4"/>
+		<Attr Name="TextureImage" Type="external" Value="urn:3DXML:CATRepImage.3dxml#101"/>
+	</Feature>
+</Osm>
 "#;
 
     let bytes = build_archive(
@@ -312,7 +312,7 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
         AssetContent::Embedded { data } if data.as_bytes() == VALID_JPEG
     ));
 
-    // Meshes: Panel strip mesh uses Vertex UVs; Trim mesh uses Corner UVs.
+    // Both meshes carry one coordinate for each vertex.
     assert_eq!(ir.model.tessellations.len(), 2);
     let panel_tess = &ir.model.tessellations[0];
     assert_eq!(panel_tess.triangle_count(), 2);
@@ -331,9 +331,9 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
     assert_eq!(trim_tess.texture_coordinates()[0].name.as_str(), "UV0");
     assert_eq!(
         trim_tess.texture_coordinates()[0].addressing,
-        TextureCoordinateAddressing::Corner
+        TextureCoordinateAddressing::Vertex
     );
-    assert_eq!(trim_tess.texture_coordinates()[0].values.len(), 6);
+    assert_eq!(trim_tess.texture_coordinates()[0].values.len(), 4);
 
     // Wire body carries LineAttributes color + width appearance property.
     assert_eq!(ir.geometry.bodies.len(), 1);
@@ -381,13 +381,14 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
     assert_eq!(app1.name.as_deref(), Some("PaintedPanel"));
     let c1 = app1.base_color.expect("diffuse color");
     assert!((c1.r() - 0.8).abs() < 1e-9);
-    assert_eq!(app1.properties.get("opacity").map(|v| v.get()), Some(0.75));
+    // The stored diffuse colour stands unmultiplied; its factor is a property.
+    assert!((c1.a() - 0.75).abs() < 1e-9);
     assert_eq!(
-        app1.properties.get("shininess").map(|v| v.get()),
-        Some(32.0)
+        app1.properties.get("diffuse_coef").map(|v| v.get()),
+        Some(0.5)
     );
     assert_eq!(
-        app1.properties.get("roughness").map(|v| v.get()),
+        app1.properties.get("specular_exponent").map(|v| v.get()),
         Some(0.35)
     );
     assert_eq!(app1.textures.len(), 1);
@@ -418,8 +419,14 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
             .map(cadmpeg_ir::scalar::FiniteReal::get),
         Some(3.0)
     );
-    assert_eq!(app1.textures[0].mapping.repeat_u, Some(true));
-    assert_eq!(app1.textures[0].mapping.repeat_v, Some(false));
+    assert_eq!(
+        app1.textures[0]
+            .mapping
+            .u_offset
+            .map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(0.5)
+    );
+    assert_eq!(app1.textures[0].mapping.uvw_source, Some(1));
 
     let occ2 = ir
         .model
@@ -441,7 +448,6 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
         .find(|a| a.id == bind2.appearance)
         .expect("Trim appearance");
     assert_eq!(app2.name.as_deref(), Some("BrushedTrim"));
-    assert_eq!(app2.properties.get("metallic").map(|v| v.get()), Some(0.9));
     assert_eq!(app2.textures.len(), 1);
     assert!(matches!(
         &app2.textures[0].asset_guid,
@@ -455,15 +461,11 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
         Some(4.0)
     );
 
-    // SavedView cameras: Hero (home perspective) and TopOrtho (orthographic).
+    // SavedView cameras: perspective (home) and parallel (orthographic).
     assert_eq!(ir.model.saved_views.len(), 2);
     let hero = &ir.model.saved_views[0];
     assert!(hero.home);
-    assert_eq!(hero.name.as_deref(), Some("Hero"));
-    assert_eq!(
-        hero.definition.as_ref(),
-        Some(&ir.model.product_definitions[0].id)
-    );
+    assert!(hero.definition.is_none());
     let hero_cam = hero.camera.as_ref().expect("hero camera");
     assert!(matches!(
         hero_cam.projection,
@@ -473,7 +475,7 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
 
     let top = &ir.model.saved_views[1];
     assert!(!top.home);
-    assert_eq!(top.name.as_deref(), Some("TopOrtho"));
+    assert!(top.definition.is_none());
     let top_cam = top.camera.as_ref().expect("top camera");
     assert!(matches!(
         top_cam.projection,
@@ -483,7 +485,7 @@ fn decodes_textured_archive_xml_techrep_views_and_line_width_cleanly() {
 }
 
 #[test]
-fn emits_honest_material_loss_for_binary_techrep_corrupt_missing_and_unsupported_images() {
+fn reports_unreadable_feature_files_and_missing_or_unknown_pictures() {
     let base_model = br#"<?xml version="1.0" encoding="utf-8" ?>
 <Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 	<Header><SchemaVersion>4.3</SchemaVersion><Title>Fallback Cases</Title></Header>
@@ -498,9 +500,13 @@ fn emits_honest_material_loss_for_binary_techrep_corrupt_missing_and_unsupported
 	<DefaultView>
 		<DefaultViewProperty>
 			<OccurenceId><id>urn:3DXML:Model.3dxml#10</id></OccurenceId>
-			<MaterialApplication>
-				<MaterialId><id>urn:3DXML:CATMaterialRef.3dxml#20</id></MaterialId>
-			</MaterialApplication>
+			<GraphicProperties>
+				<SurfaceAttributes>
+					<MaterialApplication>
+						<MaterialId id="urn:3DXML:CATMaterialRef.3dxml#20"/>
+					</MaterialApplication>
+				</SurfaceAttributes>
+			</GraphicProperties>
 		</DefaultViewProperty>
 	</DefaultView>
 </Model_3dxml>
@@ -513,7 +519,8 @@ fn emits_honest_material_loss_for_binary_techrep_corrupt_missing_and_unsupported
 		<CATMatReference id="20" name="Mat"/>
 		<MaterialDomain id="21" format="TECHREP" associatedFile="urn:3DXML:Mat.3DRep">
 			<PLMRelation>
-				<Reference associatedFile="urn:3DXML:CATRepImage.3dxml#100"/>
+				<C_Role>CATMaterialReferenceToTextureLink</C_Role>
+				<Ids><id>urn:3DXML:CATRepImage.3dxml#100</id></Ids>
 			</PLMRelation>
 		</MaterialDomain>
 		<MaterialDomainInstance id="22">
@@ -558,8 +565,8 @@ fn emits_honest_material_loss_for_binary_techrep_corrupt_missing_and_unsupported
         .iter()
         .any(|l| ThreeDxmlLossCode::MaterialDecodePending.matches(l)));
 
-    // 2. Corrupt PNG magic bytes.
-    let ok_techrep = br#"<?xml version="1.0" encoding="utf-8"?><MaterialDomain><Parameter name="roughness" value="0.5"/></MaterialDomain>"#;
+    // 2. A picture of no recognised form keeps its bytes, without a media type.
+    let ok_techrep = br#"<?xml version="1.0" encoding="utf-8"?><Osm><Feature Alias="RenderingFeature"><Attr Name="DiffuseCoef" Type="double" Value="1"/></Feature></Osm>"#;
     let res_corrupt = decode_design(&build_archive(
         base_model,
         &[
@@ -569,14 +576,15 @@ fn emits_honest_material_loss_for_binary_techrep_corrupt_missing_and_unsupported
             ("tex.png", b"NOT_A_PNG_FILE"),
         ],
     ));
-    assert!(res_corrupt.ir().model.assets.is_empty());
+    assert_eq!(res_corrupt.ir().model.assets.len(), 1);
+    assert!(res_corrupt.ir().model.assets[0].media_type.is_none());
     assert!(res_corrupt
         .report()
         .losses
         .iter()
         .any(|l| ThreeDxmlLossCode::MaterialDecodePending.matches(l)));
 
-    // 3. Unsupported image format (BMP).
+    // 3. A bitmap picture is carried like any other.
     let res_bmp = decode_design(&build_archive(
         base_model,
         &[
@@ -586,12 +594,18 @@ fn emits_honest_material_loss_for_binary_techrep_corrupt_missing_and_unsupported
             ("tex.bmp", b"BM\x00\x00\x00\x00"),
         ],
     ));
-    assert!(res_bmp.ir().model.assets.is_empty());
+    assert_eq!(
+        res_bmp.ir().model.assets[0]
+            .media_type
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("image/bmp")
+    );
     assert!(res_bmp
         .report()
         .losses
         .iter()
-        .any(|l| ThreeDxmlLossCode::MaterialDecodePending.matches(l)));
+        .all(|l| !ThreeDxmlLossCode::MaterialDecodePending.matches(l)));
 
     // 4. Missing archive image member.
     let res_missing = decode_design(&build_archive(
@@ -619,11 +633,14 @@ fn skips_degenerate_viewpoints_safely() {
 		<Reference3D id="1" name="Part"/>
 	</ProductStructure>
 	<DefaultView>
-		<Viewpoint id="coincident" position="10 10 10" target="10 10 10" up="0 0 1"/>
-		<Viewpoint id="collinear" position="0 0 10" target="0 0 0" up="0 0 1"/>
-		<Viewpoint id="valid" projection="parallel" zoom="2.0">
-			<Position>50 50 50</Position>
-			<Target>0 0 0</Target>
+		<Viewpoint xsi:type="ParallelViewpointType" targetDistance="0" visualizedHeight="10">
+			<Position>10 10 10</Position><Sight>0 1 0</Sight><Up>0 0 1</Up>
+		</Viewpoint>
+		<Viewpoint xsi:type="ParallelViewpointType" targetDistance="10" visualizedHeight="10">
+			<Position>0 0 10</Position><Sight>0 0 -1</Sight><Up>0 0 1</Up>
+		</Viewpoint>
+		<Viewpoint xsi:type="ParallelViewpointType" targetDistance="50" visualizedHeight="25">
+			<Position>50 50 50</Position><Sight>-1 -1 -1</Sight><Up>0 0 1</Up>
 		</Viewpoint>
 	</DefaultView>
 </Model_3dxml>

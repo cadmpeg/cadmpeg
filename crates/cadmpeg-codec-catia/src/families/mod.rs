@@ -86,7 +86,10 @@ pub(crate) const ROUTES: &[Route] = &[
         applicable: |v| {
             matches!(
                 v,
-                Variant::FloatPackedInnerNoFbb | Variant::FbbOnly | Variant::InnerNoDirectory
+                Variant::FloatPackedInnerNoFbb
+                    | Variant::FbbOnly
+                    | Variant::InnerNoDirectory
+                    | Variant::OuterGeometry
             )
         },
         decode: |ctx, scan, _, refusal| freeform::try_decode_freeform_surfaces(ctx, scan, refusal),

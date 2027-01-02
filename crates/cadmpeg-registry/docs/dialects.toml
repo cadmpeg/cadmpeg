@@ -894,6 +894,15 @@ seam = "the body occupies the contiguous region before the directory instead of 
 witness = "corpus:crates/cadmpeg-codec-catia/tests/golden/fixtures/inner_no_directory_b2_cylinder.catpart"
 
 [[dialect]]
+# `Variant::OuterGeometry`: an `Unknown` layout without a nested container whose
+# declared geometry container holds face records.
+id = "catia:outer-geometry"
+title = "CATIA V5 geometry container in the outer stream"
+discriminants = { inner_v5_cfv2 = "absent", coherent_e5 = "false", a9_03_records = "0", declared_cgmgeom_face_records = "present" }
+seam = "the consolidated record journal of the declared CGMGeom container carries the faces"
+witness = "spec:docs/formats/catia.md section 1"
+
+[[dialect]]
 # `Variant::NoGeometryStore`: an `Unknown` layout whose outer stream declares
 # its containers and whose streams hold no geometry form.
 id = "catia:no-geometry-store"
@@ -2017,20 +2026,14 @@ discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-vwx/src/container.rs"
 
 # --------------------------------------------------------------------------
-# Dassault Systemes 3DXML / 3DEXPERIENCE (.3dxml, .3dxc)
+# Dassault Systemes 3DXML (.3dxml)
 # --------------------------------------------------------------------------
-# A 3DXML or 3DEXPERIENCE exchange file is one of:
-# - a standard visualization 3DXML ZIP archive (`3dxml:archive`) carrying
-#   `Manifest.xml` and `<Model_3dxml>` visualization data;
-# - an authored v4.x/v5.x 3DXML package or document (`3dxml:authored`) carrying
-#   `WithAuthoringData=true`, `<Authoring>` sections, V6/3DEXPERIENCE PLM
-#   authored structure (`VPMReference`, `CAT3DRepReference`, `CATPart`,
-#   `CATShape`), or embedded CATIA authoring streams;
-# - a CATIA V6 / 3DEXPERIENCE `.3dxc` ZIP exchange package (`3dxml:3dxc`)
-#   carrying `.3dxc` manifest/descriptor metadata, VPM/CAT3DRep product
-#   structure, and embedded representation payloads;
-# - or a standalone UTF-8 `<Model_3dxml>` visualization XML document
-#   (`3dxml:xml`).
+# A 3DXML file is one of:
+# - a ZIP archive (`3dxml:archive`) with `Manifest.xml` and `<Model_3dxml>`
+#   documents;
+# - a package or document with authored CATIA data (`3dxml:authored`):
+#   `WithAuthoringData=true` or CATIA document members;
+# - or a standalone `<Model_3dxml>` XML document (`3dxml:xml`).
 [format.3dxml]
 complete = false
 
@@ -2042,14 +2045,8 @@ witness = "spec:docs/formats/3dxml.md"
 
 [[dialect]]
 id = "3dxml:authored"
-title = "Dassault Systemes 3DXML v4.x/v5.x authored package or document"
-discriminants = { container = "ZIP or flat-xml", markers = "WithAuthoringData=true, <Authoring>, VPMReference/CAT3DRepReference, or .CATPart/.CATShape streams" }
-witness = "spec:docs/formats/3dxml.md"
-
-[[dialect]]
-id = "3dxml:3dxc"
-title = "Dassault Systemes CATIA V6 / 3DEXPERIENCE .3dxc exchange ZIP package"
-discriminants = { container = "ZIP", markers = "3DXC Manifest.xml / 3dxc.xml / 3DXCManifest.xml package metadata and VPM/CAT3DRep members" }
+title = "Dassault Systemes 3DXML package or document with authored data"
+discriminants = { container = "ZIP or flat-xml", markers = "WithAuthoringData=true or .CATPart/.CATShape/.CATProduct/.CATDrawing/.CATMaterial members" }
 witness = "spec:docs/formats/3dxml.md"
 
 [[dialect]]
@@ -2061,10 +2058,10 @@ witness = "spec:docs/formats/3dxml.md"
 [[dialect]]
 # Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
 # decode or inspect returns `CodecError::WrongFormat` for every input outside
-# `3dxml:archive`, `3dxml:authored`, `3dxml:3dxc`, and `3dxml:xml`.
+# `3dxml:archive`, `3dxml:authored`, and `3dxml:xml`.
 id = "3dxml:unknown"
 unknown_kind = "detect-unreachable"
-title = "Input outside the 3DXML and 3DEXPERIENCE .3dxc identities"
+title = "Input outside the 3DXML identities"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-3dxml/src/container.rs"
 

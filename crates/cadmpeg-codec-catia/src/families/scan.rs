@@ -26,7 +26,10 @@ use crate::families::consolidated::records::EdgeBlockCache;
 use crate::families::e5::early_form::{self, EarlyRecords};
 use crate::families::standard::point_run::PointRunSolid;
 use crate::variant::Variant;
-use crate::wire::records::{stream_bytes, LogicalExtents};
+use crate::wire::records::{
+    consolidated_records_in_image, stream_bytes, ConsolidatedFamily, ConsolidatedFrameFlag,
+    LogicalExtents,
+};
 
 pub(crate) struct FamilyScan<'a> {
     container: ContainerScan<'a>,
@@ -77,6 +80,13 @@ impl<'a> FamilyScan<'a> {
             e5_records.is_some(),
             &point_run,
         )?;
+        let variant = if matches!(variant, Variant::Unknown | Variant::ZeroEntity)
+            && outer_geometry_container_holds_faces(ctx, &container)?
+        {
+            Variant::OuterGeometry
+        } else {
+            variant
+        };
         let mut scan = FamilyScan {
             container,
             variant,
@@ -318,6 +328,26 @@ pub(crate) fn stores_no_boundary_representation(scan: &FamilyScan<'_>) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a document without a nested store keeps face records in the outer
+/// container that it declares as its geometry.
+fn outer_geometry_container_holds_faces(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+) -> Result<bool, CodecError> {
+    if scan.inner.is_some() {
+        return Ok(false);
+    }
+    let Some(bytes) = crate::container::body_selection::declared_bytes(ctx, scan, "CGMGeom")?
+    else {
+        return Ok(false);
+    };
+    Ok(consolidated_records_in_image(&bytes)?.iter().any(|record| {
+        record.family() == ConsolidatedFamily::B
+            && record.class() == 0x5f
+            && record.flag() == ConsolidatedFrameFlag::Flag03
+    }))
 }
 
 fn unknown_stores_no_boundary_representation(scan: &FamilyScan<'_>) -> bool {

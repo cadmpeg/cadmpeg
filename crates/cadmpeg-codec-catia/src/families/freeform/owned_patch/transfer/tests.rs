@@ -619,6 +619,7 @@ fn contained(
             &mut AnnotationBuilder::new(),
             TransferInput {
                 selected_face_count: patches.len(),
+                listed_faces: &[],
                 patches,
                 wires: Vec::new(),
                 body_roots: roots,

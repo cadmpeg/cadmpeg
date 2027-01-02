@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Written by `scripts/format_manifests.py` from each codec's `format.toml`.
 
-#[cfg(feature = "3dxml")]
-reader!(
-    THREE_DXML,
-    cadmpeg_ir::format_id!("3dxml"),
-    &["3dxml", "3dxc"],
-    || Box::new(cadmpeg_codec_3dxml::ThreeDxmlCodec)
-);
 #[cfg(feature = "alibre")]
 reader!(
     ALIBRE,
@@ -343,7 +336,7 @@ reader!(
 /// The compiled formats by id, then CADIR.
 pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     #[cfg(feature = "3dxml")]
-    &THREE_DXML,
+    &super::THREE_DXML,
     #[cfg(feature = "alibre")]
     &ALIBRE,
     #[cfg(feature = "brep")]

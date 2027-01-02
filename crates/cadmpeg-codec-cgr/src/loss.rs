@@ -20,6 +20,10 @@ pub(crate) enum CgrLossCode {
     SceneGraphPending,
     MeshPending,
     MaterialPending,
+    NormalsPending,
+    EdgesPending,
+    PointValuesPending,
+    ExactGeometryPending,
 }
 }
 
@@ -54,6 +58,18 @@ impl CgrLossCode {
                 "material.decode-pending",
                 LossTaxonomy::MaterialNotTransferred,
             ),
+            Self::NormalsPending => (
+                "normals.decode-pending",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::EdgesPending => ("edges.decode-pending", LossTaxonomy::GeometryNotTransferred),
+            Self::PointValuesPending => (
+                "point-values.decode-pending",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::ExactGeometryPending => {
+                ("brep.decode-pending", LossTaxonomy::GeometryNotTransferred)
+            }
         }
     }
 
@@ -96,6 +112,13 @@ mod tests {
             (CgrLossCode::SceneGraphPending, "scene-graph.decode-pending"),
             (CgrLossCode::MeshPending, "mesh.decode-pending"),
             (CgrLossCode::MaterialPending, "material.decode-pending"),
+            (CgrLossCode::NormalsPending, "normals.decode-pending"),
+            (CgrLossCode::EdgesPending, "edges.decode-pending"),
+            (
+                CgrLossCode::PointValuesPending,
+                "point-values.decode-pending",
+            ),
+            (CgrLossCode::ExactGeometryPending, "brep.decode-pending"),
         ];
         assert_eq!(CgrLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

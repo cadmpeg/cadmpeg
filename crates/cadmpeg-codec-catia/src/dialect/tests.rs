@@ -8,9 +8,10 @@ use super::{
     classify, dialect_loss, DECLARED_BUILD_DATE, DECLARED_HOT_FIX, DECLARED_RELEASE,
     DECLARED_SERVICE_PACK, DECLARED_VERSION,
 };
+use crate::test_support::test_b2::b2_frame;
 use crate::test_support::test_container::{
-    outer_body_catpart, outer_container_catpart, outer_package_catpart, summary_preview_segment,
-    summary_property_sets,
+    declared_container_catpart, outer_body_catpart, outer_container_catpart, outer_package_catpart,
+    summary_preview_segment, summary_property_sets,
 };
 use crate::variant::Variant;
 use cadmpeg_core::dialect::Admission;
@@ -61,6 +62,11 @@ const WITNESSES: &[Witness] = &[
         admitted: true,
     },
     Witness {
+        fixture: DECLARED_GEOMETRY,
+        id: "catia:outer-geometry",
+        admitted: true,
+    },
+    Witness {
         fixture: DECLARED_CONTAINERS,
         id: "catia:no-geometry-store",
         admitted: true,
@@ -73,10 +79,15 @@ const WITNESSES: &[Witness] = &[
 ];
 
 const DECLARED_CONTAINERS: &str = "declared containers";
+const DECLARED_GEOMETRY: &str = "declared geometry container";
 
 fn fixture_bytes(name: &str) -> Vec<u8> {
     if name == DECLARED_CONTAINERS {
         return outer_container_catpart(b"design records").0;
+    }
+    if name == DECLARED_GEOMETRY {
+        let face = b2_frame(0x5f, 0x05, &[0x82, 0x03, 0x03, 0x05]);
+        return declared_container_catpart("CGMGeom", &face).0;
     }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden/fixtures")

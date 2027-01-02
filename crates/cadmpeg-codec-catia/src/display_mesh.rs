@@ -31,12 +31,12 @@ use crate::grouped_mesh::{grouped_mesh, GroupedMesh, MeshPacket};
 use crate::layout::fbb_face_row;
 use crate::loss::CatiaLossCode;
 use crate::math::circle_point;
-use crate::trim_packet::handle_width;
-use crate::trim_packet::TrimRecord;
 use crate::visualization_table::{
     coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
 };
 use crate::wire::records::vertex_table;
+use cadmpeg_cgr::trim::handle_width;
+use cadmpeg_cgr::trim::TrimRecord;
 
 struct FaceRun {
     face_start: usize,

@@ -3,4 +3,5 @@ id = "3dxml"
 name = "3DXML"
 scopes = ["3dxml"]
 codec = "ThreeDxmlCodec"
-extensions = ["3dxml", "3dxc"]
+extensions = ["3dxml"]
+built_by_hand = true

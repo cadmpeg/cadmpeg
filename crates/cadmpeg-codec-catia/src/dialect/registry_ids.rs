@@ -26,6 +26,9 @@ pub(crate) const CATIA_FLOAT_PACKED_INNER_NO_FBB: DialectId =
 /// Registry-owned dialect id `catia:inner-no-directory`.
 pub(crate) const CATIA_INNER_NO_DIRECTORY: DialectId =
     cadmpeg_core::dialect_id!("catia:inner-no-directory");
+/// Registry-owned dialect id `catia:outer-geometry`.
+pub(crate) const CATIA_OUTER_GEOMETRY: DialectId =
+    cadmpeg_core::dialect_id!("catia:outer-geometry");
 /// Registry-owned dialect id `catia:no-geometry-store`.
 pub(crate) const CATIA_NO_GEOMETRY_STORE: DialectId =
     cadmpeg_core::dialect_id!("catia:no-geometry-store");

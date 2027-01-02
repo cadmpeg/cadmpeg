@@ -127,6 +127,7 @@ pub(super) struct TransferInput<'a> {
     pub(super) containers: &'a BTreeMap<(usize, usize), (usize, usize)>,
     pub(super) tags: &'a BTreeMap<(usize, usize), u32>,
     pub(super) selected_face_count: usize,
+    pub(super) listed_faces: &'a [usize],
     pub(super) selected_wire_count: usize,
     pub(super) unresolved_selected_groups: usize,
     pub(super) hidden_source: Option<usize>,
@@ -154,6 +155,7 @@ pub(super) fn append(
             containers: &empty_containers,
             tags: &no_tags,
             selected_face_count,
+            listed_faces: &[],
             selected_wire_count: 0,
             unresolved_selected_groups,
             hidden_source: None,
@@ -177,6 +179,7 @@ pub(super) fn append_with_wires(
         containers,
         tags,
         selected_face_count,
+        listed_faces,
         selected_wire_count,
         unresolved_selected_groups,
         hidden_source,
@@ -194,6 +197,7 @@ pub(super) fn append_with_wires(
             })
     });
     let mut components = Vec::new();
+    let mut emitted_faces = BTreeSet::new();
     let mut count = 0_usize;
     let mut closed_solids = 0_usize;
     let mut inferred_senses = 0_usize;
@@ -295,6 +299,7 @@ pub(super) fn append_with_wires(
                 admission,
             )?;
             placed.insert((index, root), PlacedShell { region, cavity });
+            emitted_faces.extend(patches.iter().map(|patch| patch.face));
             count = count
                 .checked_add(patches.len())
                 .ok_or_else(|| CodecError::malformed("CATIA transferred patch count overflow"))?;
@@ -453,9 +458,40 @@ pub(super) fn append_with_wires(
         && reconciled == [0; 4]
         && boundary_recovery.iter().all(|&(faces, _)| faces == 0);
     let loss = (!complete_exact && count != 0).then(|| {
-        CatiaLossCode::TopologyOwnedPatchSubset.note(format!(
-            "Transferred {count} bounded faces as sheet subsets of their native body rosters. The complete native body is retained."
-        ))
+        let message = if let Some(omitted) = selected_face_count.checked_sub(count).filter(|&n| n > 0) {
+            let mut missing = listed_faces
+                .iter()
+                .copied()
+                .filter(|id| !emitted_faces.contains(id))
+                .collect::<BTreeSet<_>>();
+            if missing.is_empty() {
+                format!(
+                    "Transferred {count} of {selected_face_count} bounded faces from their native body rosters ({omitted} omitted). The complete native body is retained."
+                )
+            } else {
+                const LISTED_OMITTED_LIMIT: usize = 16;
+                let total_missing = missing.len();
+                let sample = missing
+                    .iter()
+                    .take(LISTED_OMITTED_LIMIT)
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                missing.clear();
+                let tail = match total_missing.checked_sub(LISTED_OMITTED_LIMIT) {
+                    Some(more) if more > 0 => format!(", +{more} more"),
+                    _ => String::new(),
+                };
+                format!(
+                    "Transferred {count} of {selected_face_count} bounded faces from their native body rosters ({omitted} omitted: {sample}{tail}). The complete native body is retained."
+                )
+            }
+        } else {
+            format!(
+                "Transferred {count} of {selected_face_count} bounded faces as sheet subsets of their native body rosters. The complete native body is retained."
+            )
+        };
+        CatiaLossCode::TopologyOwnedPatchSubset.note(message)
     });
     Ok(TransferOutcome {
         loss,

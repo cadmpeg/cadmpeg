@@ -175,7 +175,7 @@ fuzz_reason = "the codec target calls VwxCodec directly"
 
 [[crate]]
 id = "3dxml"
-names = ["ThreeDxmlCodec"]
+names = ["PartDecoder", "ThreeDxmlCodec", "ThreeDxmlPartsCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls ThreeDxmlCodec directly"
 

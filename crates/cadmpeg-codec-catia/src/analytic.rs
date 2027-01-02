@@ -79,7 +79,7 @@ pub(crate) fn azimuth_sense(frame: &OrthonormalFrame3, direction_y: Vector3) -> 
 }
 
 pub(crate) fn periodic_angular_range_is_valid(range: [f64; 2], domain: [f64; 2]) -> bool {
-    const TOLERANCE: f64 = 1.0e-12;
+    const TOLERANCE: f64 = 1.0e-11;
     let range_midpoint = (range[0] + range[1]) * 0.5;
     let domain_midpoint = (domain[0] + domain[1]) * 0.5;
     range[0] < range[1]
@@ -122,11 +122,13 @@ pub(crate) fn torus_tube_range_is_valid(
         return periodic_angular_range_is_valid(range, domain);
     }
     let limit = (-major_radius / minor_radius).acos();
+    let outer = (domain[0] + limit).abs() <= TOLERANCE && (domain[1] - limit).abs() <= TOLERANCE;
+    let inner = (domain[0] - limit).abs() <= TOLERANCE
+        && (domain[1] - (std::f64::consts::TAU - limit)).abs() <= TOLERANCE;
     range[0] < range[1]
         && range[0] >= domain[0] - TOLERANCE
         && range[1] <= domain[1] + TOLERANCE
-        && (domain[0] + limit).abs() <= TOLERANCE
-        && (domain[1] - limit).abs() <= TOLERANCE
+        && (outer || inner)
 }
 
 /// The chart origin that a sphere record repeats: the lower end of the
@@ -360,4 +362,48 @@ pub(crate) fn torus_ozrr(
     let major_radius = PositiveLength::new(c.f64()?.get())?;
     let minor_radius = PositiveLength::new(c.f64()?.get())?;
     torus_surface(center, ref_direction, axis, major_radius, minor_radius)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        angular_range_is_in_turn, periodic_angular_range_is_valid, torus_tube_range_is_valid,
+    };
+
+    #[test]
+    fn periodic_angular_range_accepts_full_turn_within_tolerance() {
+        let tau = std::f64::consts::TAU;
+        let eps = tau * 1.0e-12;
+        assert!(periodic_angular_range_is_valid(
+            [0.0, tau + eps],
+            [eps * 0.5, tau + eps * 0.5],
+        ));
+        assert!(angular_range_is_in_turn(
+            [0.0, tau + eps],
+            [eps * 0.5, tau + eps * 0.5],
+        ));
+        assert!(!periodic_angular_range_is_valid(
+            [0.0, tau + 1.0e-9],
+            [0.0, tau + 1.0e-9],
+        ));
+    }
+
+    #[test]
+    fn torus_tube_range_accepts_outer_and_inner_spindle_arcs() {
+        let major: f64 = 0.05;
+        let minor: f64 = 0.90;
+        let limit = (-major / minor).acos();
+        let inner = [limit, std::f64::consts::TAU - limit];
+        assert!(torus_tube_range_is_valid(
+            [major, minor],
+            [-limit, limit],
+            [-limit, limit],
+        ));
+        assert!(torus_tube_range_is_valid([major, minor], inner, inner));
+        assert!(!torus_tube_range_is_valid(
+            [major, minor],
+            [0.0, std::f64::consts::TAU],
+            [0.0, std::f64::consts::TAU],
+        ));
+    }
 }

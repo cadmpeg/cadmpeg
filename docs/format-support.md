@@ -450,6 +450,7 @@ See [`formats/siemens_nx.md`](formats/siemens_nx.md), [`formats/siemens_nx-cover
 | `catia:zero-entity`               | L1                     | none  |
 | `catia:float-packed-inner-no-fbb` | L1                     | none  |
 | `catia:inner-no-directory`        | L1                     | none  |
+| `catia:outer-geometry`            | detected               | none  |
 | `catia:no-geometry-store`         | detected               | none  |
 | `catia:unknown`                   | unclassified-recovered | none  |
 
@@ -981,15 +982,14 @@ See [`formats/vwx.md`](formats/vwx.md) and [`formats/vwx-open-items.md`](formats
 | ---------------- | -------- | ----- |
 | `3dxml:archive`  | detected | none  |
 | `3dxml:authored` | detected | none  |
-| `3dxml:3dxc`     | detected | none  |
 | `3dxml:xml`      | detected | none  |
 | `3dxml:unknown`  | refused  | none  |
 
 <!-- /generated: dialects 3dxml -->
 
-- **Container:** Detects and inspects visualization 3DXML ZIP archives (`3dxml:archive`), authored v4.x/v5.x 3DXML packages and documents (`3dxml:authored`), CATIA V6 / 3DEXPERIENCE `.3dxc` ZIP exchange packages (`3dxml:3dxc`), and standalone UTF-8 `<Model_3dxml>` visualization XML documents (`3dxml:xml`), classifying manifest, root document, `.3DRep`/`.cgr`/`.CATPart`/`.CATShape`/binary authoring model data, auxiliary `.3dxml`/`.3dxc`, preview image, image, signature, and metadata entries while disambiguating against `DWF`/`DWFx`, `PVZ`, `SCDOC`, `F3D`, `FCStd`, and generic ZIPs.
-- **Metadata and product structure:** Parses `Manifest.xml` / `3dxc.xml` / `3DXCManifest.xml` metadata and root `<Model_3dxml>` / `.3dxc` headers, extracts V6/3DEXPERIENCE (`VPMReference`, `VPMInstance`, `VPMRepReference`, `VPMRepInstance`, `CAT3DRepReference`, `Product3D`) and visualization (`Reference3D`, `Instance3D`, `ReferenceRep`, `InstanceRep`) product structure with `<RelativeMatrix>` placements into `CADIR` `ProductDefinition` and `Occurrence` records, and classifies embedded representation payloads into `SourceMeta` attributes.
-- **Geometry, assembly, and materials:** Emits explicit typed loss codes (`3dxml:authored.brep-opaque`, `3dxml:authored.tessellation-opaque`, `3dxml:body.decode-pending`, `3dxml:assembly.decode-pending`, `3dxml:assembly.structure-incomplete`, `3dxml:material.decode-pending`) for opaque authored B-rep/feature/tessellation streams, incomplete product graphs, and undecoded representations or materials.
+- **Container:** Detects and inspects 3DXML ZIP archives (`3dxml:archive`), packages and documents with authored CATIA data (`3dxml:authored`), and standalone `<Model_3dxml>` XML documents (`3dxml:xml`), and classifies manifest, document, representation, CATIA document, preview image, image, signature, and metadata members while disambiguating against `DWF`/`DWFx`, `PVZ`, `SCDOC`, `F3D`, `FCStd`, and generic ZIPs. The `.3dxc` package form is not supported.
+- **Metadata and product structure:** Reads `Manifest.xml` and the document header, follows references between the documents of an archive, and transfers `Reference3D`, `Instance3D`, `ReferenceRep`, `InstanceRep` and `RepFormat` records with `<RelativeMatrix>` placements into `CADIR` `ProductDefinition` and `Occurrence` records.
+- **Geometry, materials, and views:** Reads XML tessellated representations (triangle lists, strips, fans, normals, texture coordinates, levels of detail, polylines, and line styles), binary `UVR`/`CGR` visualization representations through the shared visualization reader, `<CATMaterialRef>`/`<CATRepImage>`/`<CATMaterial>` materials with rendering features and embedded images, `<DefaultView>` viewpoints and display properties, preview images, and `.PLMBriefcase` `CATPart` streams when a CATIA reader is supplied. Emits typed loss codes for unread or invalid content: `3dxml:container.noncanonical`, `3dxml:manifest.unreadable`, `3dxml:document.root-missing`, `3dxml:document.root-unreadable`, `3dxml:document.reference-unresolved`, `3dxml:document.member-unreadable`, `3dxml:document.section-not-transferred`, `3dxml:assembly.structure-incomplete`, `3dxml:assembly.element-unread`, `3dxml:attributes.not-transferred`, `3dxml:body.decode-pending`, `3dxml:tessellation.invalid`, `3dxml:tessellation.lod-omitted`, `3dxml:representation.content-unread`, `3dxml:material.decode-pending`, `3dxml:appearance.alpha-refused`, `3dxml:authored.brep-opaque`, `3dxml:authored.tessellation-opaque`, `3dxml:briefcase.stream-not-read`, `3dxml:exact.mesh-disagrees`, `3dxml:view.not-transferred`, `3dxml:view.frame-assumed`, `3dxml:view.property-not-transferred`, and `3dxml:preview.not-transferred`.
 - **Write:** None.
 
 See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](formats/3dxml-open-items.md).
@@ -1237,7 +1237,7 @@ Content detection, chunked container framing, JSON manifest metadata, scene hier
 See [`formats/plasticity.md`](formats/plasticity.md) and [`formats/plasticity-open-items.md`](formats/plasticity-open-items.md).
 ## CATIA Graphical Representation (`.cgr`)
 
-**Container and kernel:** Standalone CATIA V5 Graphical Representation cache stored in a `V5_CFV2` compound container whose outer `CATIA_V5 CB0001` stream directory catalogues `SceneGraph` without `Data` or `MainDataStream`.
+**Container and kernel:** Standalone CATIA V5 Graphical Representation cache stored in a `V5_CFV2` compound container whose outer `CATIA_V5 CB0001` stream directory catalogues `SceneGraph` without `Data`, and with no `MainDataStream` other than a scene tree.
 
 <!-- generated: dialects cgr -->
 
@@ -1252,12 +1252,12 @@ See [`formats/plasticity.md`](formats/plasticity.md) and [`formats/plasticity-op
 
 <!-- /generated: dialects cgr -->
 
-Content detection for standalone `V5_CFV2` `.cgr` containers, outer stream directory reconstruction, `CATPropertySets` and `CATPreview` metadata extraction, `FINJPL` storage-property scanning, nested `V5_CFV2` store inventory, bounded `A3 FF` `BagRep`/`3DRep` scene-tree walking, and explicit pending losses establish L0. Packed/compressed `SceneGraph` primitive decoding, standalone `Header` bounding boxes, embedded `.3dxml` `format="CGR"` framing, and graphic-attribute decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+Content detection for standalone `V5_CFV2` `.cgr` containers, outer stream directory reconstruction, `CATPropertySets` and `CATPreview` metadata extraction, `FINJPL` storage-property scanning, nested `V5_CFV2` store traversal, bounded `A3 FF` / `62 00` scene-tree walking, tessellation decoding (surface kinds `FF FF 02 00 01` and `FF FF 00 00 01`, wire kind `FF FF 02 00 00`, shading normals, face colours, and edge polylines), and explicit losses establish L0. Unread auxiliary scene-tree spans, `SurfacicReps` / exact-surface streams, standalone `Header` bounding boxes, embedded `.3dxml` `format="CGR"` framing, and line-style/material attributes, together with the lack of a recorded evaluation in [`docs/evaluations.toml`](evaluations.toml), keep the format at L0.
 
 ### Read profile
 
-- **Container and streams:** Detects `V5_CFV2\0` containers whose outer `CATIA_V5 CB0001\0` directory lies within the detection window and catalogues `SceneGraph` without `Data` or `MainDataStream`. Validates extent tiling and descriptor names (standard length-framed and legacy `ds+0x10`), records `extent_words`, and reports noncanonical fill bytes, missing `CB__END`, trailing bytes, or unrecognized extent words as `cgr/container.noncanonical`.
-- **Metadata and scene graph:** Extracts `CATPropertySets` summary fields (`LastSaveVersion`, `FirstStreamed`, `MinimalVersionToRead`, `CATBuildLevel`, `Author`, `OMBDocument_0001`, `CATUserProperties`), `CATPreview` JPEG dimensions, and `FINJPL` `CATStorageProperty` save-time document names and external reference counts. Inventories nested `V5_CFV2` stores (`cgr:v5-cfv2-nested`), walks `A3 FF` `BagRep`/`3DRep` scene trees (`cgr:v5-cfv2-bagrep`) under fixed depth and child caps (`cgr/body.scan-capped`), records opaque `SceneGraph` header hex and zlib-header hint (`cgr:v5-cfv2`), and emits `cgr/scene-graph.decode-pending`, `cgr/mesh.decode-pending`, and `cgr/material.decode-pending`.
+- **Container and streams:** Detects `V5_CFV2\0` containers whose outer `CATIA_V5 CB0001\0` directory lies within the detection window and catalogues `SceneGraph` without `Data` or a non-tree `MainDataStream`. Validates extent tiling (rejecting extents that overlap the directory) and descriptor names (standard length-framed and legacy `ds+0x10`), records `extent_words`, and reports noncanonical fill bytes, missing `CB__END`, trailing bytes, or unrecognized extent words as `cgr/container.noncanonical`.
+- **Metadata and scene graph:** Extracts `CATPropertySets` summary fields (`LastSaveVersion`, `FirstStreamed`, `MinimalVersionToRead`, `CATBuildLevel`, `Author`, `OMBDocument_0001`, `CATUserProperties`), `CATPreview` JPEG dimensions, and `FINJPL` `CATStorageProperty` save-time document names and external reference counts. Traverses nested `V5_CFV2` stores (`cgr:v5-cfv2-nested`), walks `A3 FF` / `62 00` scene trees (`cgr:v5-cfv2-bagrep`, and `MainDataStream` scene trees) under fixed depth, child, and work caps (`cgr/body.scan-capped`), decodes surface kinds `FF FF 02 00 01` and `FF FF 00 00 01` and wire kind `FF FF 02 00 00` into neutral tessellations with face colours, shading normals, chordal deflection, and edge polylines, records opaque `SceneGraph` header hex and zlib-header hint (`cgr:v5-cfv2`), and emits typed loss codes for unread or invalid content: `cgr/container.noncanonical`, `cgr/directory.unreadable`, `cgr/metadata.unreadable`, `cgr/metadata.header-controls-omitted`, `cgr/metadata.preview-unreadable`, `cgr/body.scan-capped`, `cgr/scene-graph.decode-pending`, `cgr/mesh.decode-pending`, `cgr/material.decode-pending`, `cgr/normals.decode-pending`, `cgr/edges.decode-pending`, `cgr/point-values.decode-pending`, and `cgr/brep.decode-pending`.
 - **Write:** None.
 
 See [`formats/cgr.md`](formats/cgr.md) and [`formats/cgr-open-items.md`](formats/cgr-open-items.md).

@@ -20,6 +20,7 @@ keywords = ["cad", "catia", "catpart", "brep", "geometry"]
 categories = ["encoding", "parser-implementations", "graphics"]
 
 [dependencies]
+cadmpeg-cgr.workspace = true
 cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
@@ -30,6 +31,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+cadmpeg-cgr = { workspace = true, features = ["test-support"] }
 cadmpeg-test-features.workspace = true
 # Test-only golden harness and round-trip helpers.
 cadmpeg-test-support = { workspace = true }

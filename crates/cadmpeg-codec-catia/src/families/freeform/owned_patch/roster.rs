@@ -124,7 +124,7 @@ pub(super) fn roster_tail(tail: &[u8], count: usize) -> Option<&[u8]> {
         _ => return None,
     };
     let tail_bits = u32::try_from(used.checked_rem(8)?).ok()?;
-    (matches!(bits.first()? & 0x0f, 1 | 3)
+    (matches!(bits.first()? & 0x0f, 1 | 3 | 8)
         && (tail_bits == 0 || (*bits.last()?).checked_shr(tail_bits)? == 0))
         .then_some(bits)
 }
@@ -211,11 +211,20 @@ pub(super) fn members(
                 .checked_add(1)
                 .and_then(|next| roots.get(next))
                 .map_or(bytes.len(), |(next, _)| next.source_range().start);
-            let faces = payload(data, roster)
-                .and_then(|bytes| wide_roster(bytes, 1))
-                .and_then(|(refs, bits)| {
-                    walk(&bytes, roster.source_range().end, limit, &refs, bits)
-                });
+            let Some(raw) = payload(data, roster) else {
+                refusal.push_face_roster_unresolved(body.byte_offset());
+                continue;
+            };
+            // An A-family class-`61` frame whose payload exceeds the B-family
+            // length byte carries a sheet-reference roster (including `0x18`
+            // counts above 255) instead of a `0x18` wide roster; the
+            // sheet-group reader owns it.
+            if wide_roster(raw, 1).is_none() && sheet_references(raw, 1).is_some() {
+                continue;
+            }
+            let faces = wide_roster(raw, 1).and_then(|(refs, bits)| {
+                walk(&bytes, roster.source_range().end, limit, &refs, bits)
+            });
             let Some(faces) = faces else {
                 refusal.push_face_roster_unresolved(body.byte_offset());
                 continue;
@@ -292,6 +301,52 @@ mod tests {
                 codes.collect::<Vec<_>>(),
                 [crate::loss::CatiaLossCode::TopologyFaceRosterUnresolved.kind()]
             );
+        });
+    }
+
+    #[test]
+    fn an_a_family_sheet_reference_roster_is_not_reported_unresolved() {
+        let bytes = [
+            0xb2, 0x03, 0x65, 4, 5, 0x81, 0x03, 0x05, 0x0d, 0xb2, 0x03, 0x60, 2, 5, 0x81, 0x03,
+            0xa5, 0x03, 0x61, 5, 0, 0, 0, 5, 0x81, 0x09, 0x00, 0x01, 0x03,
+        ];
+        let sources = [vec![SourceExtent::whole(&bytes)]];
+        let records = crate::wire::records::consolidated_records(&bytes);
+        crate::test_support::with_service_context(|ctx| {
+            let mut refusal = LaneRefusals::new();
+            let found =
+                members(ctx, &bytes, &sources, &records, &mut refusal).expect("a readable stream");
+            assert!(found.is_empty());
+            assert!(refusal.take_notes().is_empty());
+        });
+    }
+
+    #[test]
+    fn an_a_family_0x18_sheet_reference_roster_is_not_reported_unresolved() {
+        let count = 260_u16;
+        let mut payload = vec![0x18];
+        payload.extend_from_slice(&count.to_le_bytes());
+        payload.extend(std::iter::repeat_n(0x03_u8, usize::from(count)));
+        payload.push(0x00);
+        // 260 + 4 = 264 bits = 33 full bytes; control nibble 1.
+        payload.push(0x01);
+        payload.extend(std::iter::repeat_n(0x00_u8, 32));
+        payload.push(0x03);
+        let mut bytes = vec![
+            0xb2, 0x03, 0x65, 4, 5, 0x81, 0x03, 0x05, 0x0d, 0xb2, 0x03, 0x60, 2, 5, 0x81, 0x03,
+            0xa5, 0x03, 0x61,
+        ];
+        bytes.extend_from_slice(&u32::try_from(payload.len()).expect("len").to_le_bytes());
+        bytes.push(5);
+        bytes.extend_from_slice(&payload);
+        let sources = [vec![SourceExtent::whole(&bytes)]];
+        let records = crate::wire::records::consolidated_records(&bytes);
+        crate::test_support::with_service_context(|ctx| {
+            let mut refusal = LaneRefusals::new();
+            let found =
+                members(ctx, &bytes, &sources, &records, &mut refusal).expect("a readable stream");
+            assert!(found.is_empty());
+            assert!(refusal.take_notes().is_empty());
         });
     }
 

@@ -1411,7 +1411,7 @@ impl StatedCarriers<'_> {
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart)>, CodecError> {
         match (carrier.family(), carrier.class()) {
-            (ConsolidatedFamily::A, 0x34) => {
+            (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x34) => {
                 if let Some(surface) = self.a5_by_pos.get(&carrier.byte_offset()) {
                     return Ok(Some((
                         SolvedSurfaceGeometry::Nurbs((*surface).clone()),
@@ -1702,9 +1702,8 @@ impl<'a> CarrierResolver<'a> {
                     ConsolidatedCarrierChart::Identity,
                 )
             })),
-            (ConsolidatedFamily::A, 0x34) | (ConsolidatedFamily::B, 0x27..=0x2b | 0x39) => {
-                self.stated.resolve(carrier, refusal)
-            }
+            (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x34)
+            | (ConsolidatedFamily::B, 0x27..=0x2b | 0x39) => self.stated.resolve(carrier, refusal),
             (ConsolidatedFamily::B, 0x2c) => {
                 let Some(ResolvedJournalSurface::Extrusion { solved, .. }) =
                     self.decode_extrusion(carrier_index, carrier, chart, refusal, next_depth)?

@@ -168,10 +168,22 @@ macro_rules! declare_rescope_records {
 
 crate::document::every_arena_registry!(declare_rescope_records);
 
-fn rescoped_native(record: &NativeRecord, identity: Moved<'_>) -> Result<NativeRecord, CodecError> {
+fn rescoped_native(record: NativeRecord, identity: Moved<'_>) -> Result<NativeRecord, CodecError> {
+    let next_id = identity(record.id());
+    let tail = record.fields_tail().as_bytes();
+    // Every valid identity contains both `:` and `#`; without escapes, fields
+    // lacking either delimiter cannot contain a nested identity or key.
+    if !tail.contains(&b'\\') && (!tail.contains(&b':') || !tail.contains(&b'#')) {
+        return match next_id {
+            Some(id) => record
+                .replace_id_same_fields(Identity::new(id).map_err(CodecError::malformed)?)
+                .map_err(CodecError::from),
+            None => Ok(record),
+        };
+    }
     let mut fields = record.fields().map_err(CodecError::from)?;
     rescope_members(&mut fields, identity);
-    let id = identity(record.id()).unwrap_or_else(|| record.id().to_owned());
+    let id = next_id.unwrap_or_else(|| record.id().to_owned());
     NativeRecord::new(Identity::new(id).map_err(CodecError::malformed)?, fields)
         .map_err(CodecError::from)
 }
@@ -206,8 +218,13 @@ impl Decoded {
             .collect::<Result<std::collections::BTreeMap<_, _>, CodecError>>()?
             .into();
         for namespace in ir.native.0.values_mut() {
-            for record in namespace.arenas_mut().values_mut().flatten() {
-                *record = rescoped_native(record, identity)?;
+            for records in namespace.arenas_mut().values_mut() {
+                let moved = std::mem::take(records);
+                let mut rebuilt = Vec::with_capacity(moved.len());
+                for record in moved {
+                    rebuilt.push(rescoped_native(record, identity)?);
+                }
+                *records = rebuilt;
             }
         }
         self.source_fidelity.rescope(identity, stream)?;

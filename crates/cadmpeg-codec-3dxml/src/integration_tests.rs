@@ -18,9 +18,8 @@ use cadmpeg_test_support::zip_fixture::{archive, stored_archive, RawEntry};
 use crate::loss::ThreeDxmlLossCode;
 use crate::test_support::{
     authored_3dxml_archive, corrupt_central_directory_archive, standard_archive,
-    threedxc_descriptor_archive, threedxc_package_archive, AUTHORED_MODEL_XML,
-    CYCLIC_AND_MALFORMED_XML, MINIMAL_IMAGE_XML, MINIMAL_MANIFEST, MINIMAL_MATERIAL_XML,
-    MINIMAL_MODEL_XML, MINIMAL_REP_XML, THREEDXC_INLINE_DESCRIPTOR, THREEDXC_MANIFEST,
+    AUTHORED_MODEL_XML, CYCLIC_AND_MALFORMED_XML, MINIMAL_IMAGE_XML, MINIMAL_MANIFEST,
+    MINIMAL_MATERIAL_XML, MINIMAL_MODEL_XML, MINIMAL_REP_XML,
 };
 use crate::ThreeDxmlCodec;
 
@@ -114,25 +113,10 @@ fn detects_archive_confidence_tiers() {
 }
 
 #[test]
-fn detects_3dxc_and_authored_archives() {
-    let pkg = threedxc_package_archive();
-    assert_eq!(confidence(&ThreeDxmlCodec, &pkg), Confidence::High);
-    assert_eq!(detect_whole(&pkg), Confidence::High);
-
-    let desc_pkg = threedxc_descriptor_archive();
-    assert_eq!(confidence(&ThreeDxmlCodec, &desc_pkg), Confidence::High);
-    assert_eq!(detect_whole(&desc_pkg), Confidence::High);
-
+fn detects_authored_archives() {
     let authored = authored_3dxml_archive();
     assert_eq!(confidence(&ThreeDxmlCodec, &authored), Confidence::High);
     assert_eq!(detect_whole(&authored), Confidence::High);
-
-    // Standalone 3DXC XML document.
-    assert_eq!(
-        confidence(&ThreeDxmlCodec, THREEDXC_INLINE_DESCRIPTOR),
-        Confidence::High
-    );
-    assert_eq!(detect_whole(THREEDXC_INLINE_DESCRIPTOR), Confidence::High);
 }
 
 #[test]
@@ -163,12 +147,9 @@ fn detects_standalone_xml_confidence_tiers() {
 }
 
 #[test]
-fn package_member_hooks_recognize_3dxml_3dxc_and_avoid_rival_zips() {
+fn package_member_hooks_recognize_3dxml_and_avoid_rival_zips() {
     assert!(ThreeDxmlCodec.is_package(&["Manifest.xml", "Part.3dxml"]));
     assert!(ThreeDxmlCodec.is_package(&["manifest.xml"]));
-    assert!(ThreeDxmlCodec.is_package(&["Manifest.xml", "Product.3dxc"]));
-    assert!(ThreeDxmlCodec.is_package(&["3dxc.xml", "Bracket.CATPart"]));
-    assert!(ThreeDxmlCodec.is_package(&["3DXCManifest.xml", "Assembly.3dxml"]));
     assert!(!ThreeDxmlCodec.is_package(&["nested/Manifest.xml"]));
 
     // Disambiguation against DWF, DWFx, PVZ, SCDOC, F3D, FCStd, and generic ZIPs.
@@ -188,13 +169,11 @@ fn package_member_hooks_recognize_3dxml_3dxc_and_avoid_rival_zips() {
     assert!(!ThreeDxmlCodec.is_package(&["readme.txt"]));
 
     assert!(ThreeDxmlCodec.is_package_member("Manifest.xml", Some(MINIMAL_MANIFEST)));
-    assert!(ThreeDxmlCodec.is_package_member("Manifest.xml", Some(THREEDXC_MANIFEST)));
-    assert!(ThreeDxmlCodec.is_package_member("3dxc.xml", Some(THREEDXC_INLINE_DESCRIPTOR)));
     assert!(ThreeDxmlCodec.is_package_member("Part.3dxml", Some(MINIMAL_MODEL_XML)));
     assert!(!ThreeDxmlCodec.is_package_member("Manifest.xml", Some(b"<Other/>")));
     assert!(!ThreeDxmlCodec.is_package_member("Part.3dxml", Some(MINIMAL_MANIFEST)));
 
-    // Autodesk DWF manifest must NOT match 3DXML/3DXC.
+    // Autodesk DWF manifest must NOT match 3DXML.
     let dwf_manifest = br#"<?xml version="1.0"?><dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"><dwf:Sections/></dwf:Manifest>"#;
     assert!(!ThreeDxmlCodec.is_package_member("manifest.xml", Some(dwf_manifest)));
     let dwf_archive = stored_archive(&[
@@ -257,49 +236,13 @@ fn inspects_archive_roles_and_manifest_declarations() {
 }
 
 #[test]
-fn inspects_3dxc_and_authored_archives() {
-    let pkg = threedxc_package_archive();
-    let summary = ThreeDxmlCodec
-        .inspect(&mut Cursor::new(&pkg), &InspectOptions::default())
-        .expect("inspect 3dxc package");
-    assert_eq!(summary.container_kind, ContainerKind::Zip);
-    let primary = summary.dialects().expect("dialects").primary();
-    assert_eq!(primary.dialect().as_str(), "3dxml:3dxc");
-    assert_eq!(
-        primary.declared().get("package_format").map(String::as_str),
-        Some("3DXC")
-    );
-    assert_eq!(
-        primary.declared().get("platform").map(String::as_str),
-        Some("3DEXPERIENCE")
-    );
-
-    let role_of = |name: &str| {
-        summary
-            .entries
-            .iter()
-            .find(|entry| entry.name == name)
-            .map(|entry| entry.role)
-    };
-    assert_eq!(role_of("Manifest.xml"), Some(ContainerRole::Manifest));
-    assert_eq!(role_of("Product.3dxml"), Some(ContainerRole::Document));
-    assert_eq!(role_of("Housing.CATPart"), Some(ContainerRole::ModelData));
-    assert_eq!(role_of("Housing.CATShape"), Some(ContainerRole::ModelData));
-    assert_eq!(role_of("Housing.cgr"), Some(ContainerRole::ModelData));
-    assert_eq!(role_of("Shaft.3DRep"), Some(ContainerRole::ModelData));
-    assert_eq!(
-        role_of("Authoring/Housing_Brep.stream"),
-        Some(ContainerRole::ModelData)
-    );
-    assert_eq!(role_of("Thumbnail.png"), Some(ContainerRole::PreviewImage));
-    assert_eq!(role_of("metadata.plmxml"), Some(ContainerRole::Metadata));
-
+fn inspects_authored_archives() {
     let authored = authored_3dxml_archive();
-    let authored_summary = ThreeDxmlCodec
+    let summary = ThreeDxmlCodec
         .inspect(&mut Cursor::new(&authored), &InspectOptions::default())
         .expect("inspect authored archive");
     assert_eq!(
-        authored_summary
+        summary
             .dialects()
             .expect("dialects")
             .primary()
@@ -307,6 +250,10 @@ fn inspects_3dxc_and_authored_archives() {
             .as_str(),
         "3dxml:authored"
     );
+    assert!(summary
+        .entries
+        .iter()
+        .any(|entry| entry.name == "BasePlate.CATPart" && entry.role == ContainerRole::ModelData));
 }
 
 #[test]
@@ -479,9 +426,9 @@ fn design_decode_extracts_inventory_product_structure_and_pending_losses() {
     assert!(!losses
         .iter()
         .any(|loss| ThreeDxmlLossCode::BodyDecodePending.matches(loss)));
-    assert!(losses
+    assert!(!losses
         .iter()
-        .any(|loss| ThreeDxmlLossCode::AssemblyDecodePending.matches(loss)));
+        .any(|loss| ThreeDxmlLossCode::ProductStructureIncomplete.matches(loss)));
     assert!(losses
         .iter()
         .any(|loss| ThreeDxmlLossCode::MaterialDecodePending.matches(loss)));
@@ -491,216 +438,11 @@ fn design_decode_extracts_inventory_product_structure_and_pending_losses() {
 }
 
 #[test]
-fn decodes_3dxc_package_product_structure_payloads_and_opaque_losses() {
-    let bytes = threedxc_package_archive();
-    let result = decode_with_depth(&bytes, DecodeDepth::Design);
-
-    let source = result.ir().source.as_ref().expect("source meta");
-    let primary = source.dialects().expect("dialects").primary();
-    assert_eq!(primary.dialect().as_str(), "3dxml:3dxc");
+fn decodes_authored_archive_structure_attributes_and_opaque_brep() {
+    let result = decode_with_depth(&authored_3dxml_archive(), DecodeDepth::Design);
+    let source = result.ir().source.as_ref().expect("source");
     assert_eq!(
         source
-            .attributes
-            .get("3dxml.package_format")
-            .map(String::as_str),
-        Some("3DXC")
-    );
-    assert_eq!(
-        source.attributes.get("3dxml.platform").map(String::as_str),
-        Some("3DEXPERIENCE")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("3dxml.vpm_reference_count")
-            .map(String::as_str),
-        Some("2")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("3dxml.product_3d_count")
-            .map(String::as_str),
-        Some("1")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("3dxml.vpm_instance_count")
-            .map(String::as_str),
-        Some("2")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("3dxml.cat_3d_rep_count")
-            .map(String::as_str),
-        Some("1")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("3dxml.vpm_rep_reference_count")
-            .map(String::as_str),
-        Some("3")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("3dxml.catpart_member_count")
-            .map(String::as_str),
-        Some("1")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("3dxml.catshape_member_count")
-            .map(String::as_str),
-        Some("1")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("3dxml.cgr_member_count")
-            .map(String::as_str),
-        Some("1")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("3dxml.binary_3drep_count")
-            .map(String::as_str),
-        Some("1")
-    );
-    assert_eq!(
-        source
-            .attributes
-            .get("3dxml.authoring_stream_member_count")
-            .map(String::as_str),
-        Some("1")
-    );
-
-    assert_valid_product_graph(result.ir());
-    assert_eq!(result.ir().model.product_definitions.len(), 3);
-    assert_eq!(result.ir().model.occurrences.len(), 2);
-
-    let root_def = result
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .find(|def| def.is_root())
-        .expect("root def");
-    assert_eq!(root_def.kind, Some(ProductDefinitionKind::Assembly));
-    assert_eq!(root_def.source_name.as_deref(), Some("Gearbox_Asm"));
-    assert_eq!(root_def.label.as_deref(), Some("Gearbox Assembly"));
-    assert_eq!(root_def.part_number.as_deref(), Some("GBX-001"));
-    assert_eq!(
-        root_def.description.as_deref(),
-        Some("Synthetic V6 gearbox")
-    );
-    assert_eq!(root_def.title.as_deref(), Some("V6 Gearbox"));
-    assert_eq!(
-        root_def.bom_properties.get("V_version").map(String::as_str),
-        Some("A.1")
-    );
-    assert_eq!(
-        root_def
-            .bom_properties
-            .get("V_maturity")
-            .map(String::as_str),
-        Some("IN_WORK")
-    );
-
-    let housing_def = result
-        .ir()
-        .model
-        .product_definitions
-        .iter()
-        .find(|def| def.part_number.as_deref() == Some("HSG-002"))
-        .expect("housing def");
-    assert_eq!(housing_def.storage, Storage::Embedded);
-    assert_eq!(housing_def.kind, Some(ProductDefinitionKind::Part));
-    assert_eq!(
-        housing_def
-            .bom_properties
-            .get("3dxml.representations")
-            .map(String::as_str),
-        Some("Housing.CATShape(CATShape),Housing.CATPart(CATPart)")
-    );
-
-    let housing_occ = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occ| occ.name.as_deref() == Some("Housing.1"))
-        .expect("housing occurrence");
-    let rows = housing_occ.transform.expect("transform").affine_rows();
-    // Column vectors [0,1,0], [-1,0,0], [0,0,1] + translation [15,25,35].
-    assert_eq!(rows[0], [0.0, -1.0, 0.0, 15.0]);
-    assert_eq!(rows[1], [1.0, 0.0, 0.0, 25.0]);
-    assert_eq!(rows[2], [0.0, 0.0, 1.0, 35.0]);
-
-    let losses = &result.report().losses;
-    assert!(losses
-        .iter()
-        .any(|loss| ThreeDxmlLossCode::AuthoredBrepOpaque.matches(loss)));
-    assert!(losses
-        .iter()
-        .any(|loss| ThreeDxmlLossCode::AuthoredTessellationOpaque.matches(loss)));
-    assert!(losses
-        .iter()
-        .any(|loss| ThreeDxmlLossCode::BodyDecodePending.matches(loss)));
-    assert!(losses
-        .iter()
-        .any(|loss| ThreeDxmlLossCode::AssemblyDecodePending.matches(loss)));
-    assert!(losses
-        .iter()
-        .any(|loss| ThreeDxmlLossCode::MaterialDecodePending.matches(loss)));
-}
-
-#[test]
-fn decodes_inline_3dxc_descriptor_and_authored_3dxml() {
-    let desc_bytes = threedxc_descriptor_archive();
-    let desc_res = decode_with_depth(&desc_bytes, DecodeDepth::Design);
-    let desc_source = desc_res.ir().source.as_ref().expect("source");
-    assert_eq!(
-        desc_source
-            .dialects()
-            .expect("dialects")
-            .primary()
-            .dialect()
-            .as_str(),
-        "3dxml:3dxc"
-    );
-    assert_eq!(
-        desc_source
-            .attributes
-            .get("3dxml.manifest_member")
-            .map(String::as_str),
-        Some("3dxc.xml")
-    );
-    assert_eq!(
-        desc_source
-            .attributes
-            .get("3dxml.cat_part_rep_count")
-            .map(String::as_str),
-        Some("1")
-    );
-    assert_valid_product_graph(desc_res.ir());
-    assert_eq!(desc_res.ir().model.product_definitions.len(), 1);
-    assert!(desc_res
-        .report()
-        .losses
-        .iter()
-        .any(|loss| ThreeDxmlLossCode::AuthoredBrepOpaque.matches(loss)));
-
-    let authored_bytes = authored_3dxml_archive();
-    let authored_res = decode_with_depth(&authored_bytes, DecodeDepth::Design);
-    let authored_source = authored_res.ir().source.as_ref().expect("source");
-    assert_eq!(
-        authored_source
             .dialects()
             .expect("dialects")
             .primary()
@@ -708,35 +450,200 @@ fn decodes_inline_3dxc_descriptor_and_authored_3dxml() {
             .as_str(),
         "3dxml:authored"
     );
+    let attribute = |name: &str| source.attributes.get(name).map(String::as_str);
+    assert_eq!(attribute("3dxml.with_authoring_data"), Some("true"));
+    assert_eq!(attribute("3dxml.catpart_member_count"), Some("1"));
+    assert_valid_product_graph(result.ir());
+
+    let definitions = &result.ir().model.product_definitions;
+    let root = definitions.iter().find(|def| def.is_root()).expect("root");
+    assert_eq!(root.kind, Some(ProductDefinitionKind::Assembly));
+    assert_eq!(root.source_name.as_deref(), Some("PlateAsm"));
+    assert_eq!(root.label.as_deref(), Some("Plate Assembly"));
+    assert_eq!(root.part_number.as_deref(), Some("PLT-001"));
+    assert_eq!(root.description.as_deref(), Some("Synthetic plate"));
+    assert_eq!(root.title.as_deref(), Some("Authored Plate Assembly"));
     assert_eq!(
-        authored_source
-            .attributes
-            .get("3dxml.with_authoring_data")
-            .map(String::as_str),
-        Some("true")
+        root.bom_properties.get("V_version").map(String::as_str),
+        Some("A.1")
     );
-    assert_eq!(
-        authored_source
-            .attributes
-            .get("3dxml.xml_3drep_count")
-            .map(String::as_str),
-        Some("1")
-    );
-    assert_eq!(
-        authored_source
-            .attributes
-            .get("3dxml.catpart_member_count")
-            .map(String::as_str),
-        Some("1")
-    );
-    assert_valid_product_graph(authored_res.ir());
-    assert_eq!(authored_res.ir().model.product_definitions.len(), 2);
-    assert_eq!(authored_res.ir().model.occurrences.len(), 1);
-    assert!(authored_res
-        .report()
-        .losses
+    let part = definitions
         .iter()
-        .any(|loss| ThreeDxmlLossCode::AuthoredBrepOpaque.matches(loss)));
+        .find(|def| !def.is_root())
+        .expect("part definition");
+    assert_eq!(part.storage, Storage::Embedded);
+    assert_eq!(part.kind, Some(ProductDefinitionKind::Part));
+    assert_eq!(
+        part.bom_properties
+            .get("3dxml.representations")
+            .map(String::as_str),
+        Some("BasePlate.CATPart")
+    );
+
+    // The matrix holds the images of the axes, then the translation.
+    let rows = result.ir().model.occurrences[0]
+        .transform
+        .expect("transform")
+        .affine_rows();
+    assert_eq!(rows[0], [0.0, -1.0, 0.0, 15.0]);
+    assert_eq!(rows[1], [1.0, 0.0, 0.0, 25.0]);
+    assert_eq!(rows[2], [0.0, 0.0, 1.0, 35.0]);
+
+    assert!(has_loss(&result, ThreeDxmlLossCode::AuthoredBrepOpaque));
+}
+
+fn has_loss(result: &cadmpeg_ir::codec::DecodeResult, code: ThreeDxmlLossCode) -> bool {
+    result.report().losses.iter().any(|loss| code.matches(loss))
+}
+
+fn model(body: &str) -> Vec<u8> {
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8" ?>
+<Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<Header><SchemaVersion>3.0</SchemaVersion></Header>{body}</Model_3dxml>"#
+    )
+    .into_bytes()
+}
+
+#[test]
+fn follows_references_into_other_documents_of_the_archive() {
+    let root = model(
+        r#"<ProductStructure root="1">
+        <Reference3D id="1" name="Asm"/>
+        <Instance3D id="2" name="Part.1">
+          <IsAggregatedBy>urn:3DXML:Reference:loc:1</IsAggregatedBy>
+          <IsInstanceOf>urn:3DXML:Reference:ext:Part$%20a.3dxml#1</IsInstanceOf>
+          <RelativeMatrix>1 0 0 0 1 0 0 0 1 0 0 5</RelativeMatrix>
+        </Instance3D>
+        <Instance3D id="3" name="Part.2">
+          <IsAggregatedBy>1</IsAggregatedBy>
+          <IsInstanceOf>urn:3DXML:part$ a.3dxml#1</IsInstanceOf>
+        </Instance3D>
+        <Instance3D id="4" name="Lost.1">
+          <IsAggregatedBy>1</IsAggregatedBy>
+          <IsInstanceOf>urn:3DXML:Reference:ext:Absent.3dxml#1</IsInstanceOf>
+        </Instance3D>
+      </ProductStructure>"#,
+    );
+    // The other document uses the same ids as the root document.
+    let part = model(
+        r#"<ProductStructure root="1">
+        <Reference3D id="1" name="Part"/>
+        <Reference3D id="2" name="Screw"/>
+        <Instance3D id="3" name="Screw.1">
+          <IsAggregatedBy>1</IsAggregatedBy>
+          <IsInstanceOf>2</IsInstanceOf>
+        </Instance3D>
+      </ProductStructure>"#,
+    );
+    let bytes = archive(&[
+        RawEntry::stored("Manifest.xml", MINIMAL_MANIFEST),
+        RawEntry::stored("Assembly.3dxml", &root),
+        RawEntry::stored("Part$ a.3dxml", &part),
+    ]);
+    let result = decode_with_depth(&bytes, DecodeDepth::Design);
+    assert_valid_product_graph(result.ir());
+    let model = &result.ir().model;
+    assert_eq!(model.product_definitions.len(), 3);
+    let names: Vec<_> = model
+        .occurrences
+        .iter()
+        .filter_map(|occ| occ.name.as_deref())
+        .collect();
+    assert_eq!(names, ["Part.1", "Part.2", "Screw.1"]);
+    assert!(has_loss(
+        &result,
+        ThreeDxmlLossCode::DocumentReferenceUnresolved
+    ));
+    assert!(has_loss(
+        &result,
+        ThreeDxmlLossCode::ProductStructureIncomplete
+    ));
+    assert!(!has_loss(
+        &result,
+        ThreeDxmlLossCode::DocumentMemberUnreadable
+    ));
+}
+
+#[test]
+fn names_a_referenced_document_that_cannot_be_read() {
+    let root = model(
+        r#"<ProductStructure root="1">
+        <Reference3D id="1" name="Asm"/>
+        <Instance3D id="2">
+          <IsAggregatedBy>1</IsAggregatedBy>
+          <IsInstanceOf>urn:3DXML:Reference:ext:Broken.3dxml#1</IsInstanceOf>
+        </Instance3D>
+      </ProductStructure>"#,
+    );
+    let bytes = archive(&[
+        RawEntry::stored("Manifest.xml", MINIMAL_MANIFEST),
+        RawEntry::stored("Assembly.3dxml", &root),
+        RawEntry::stored("Broken.3dxml", b"<Model_3dxml><Header>"),
+    ]);
+    let result = decode_with_depth(&bytes, DecodeDepth::Design);
+    assert_valid_product_graph(result.ir());
+    assert!(has_loss(
+        &result,
+        ThreeDxmlLossCode::DocumentMemberUnreadable
+    ));
+}
+
+#[test]
+fn rep_format_record_gives_a_reference_rep_its_representation() {
+    let bytes = model(
+        r#"<ProductStructure root="1">
+        <Reference3D id="1" name="Part"/>
+        <ReferenceRep id="2"/>
+        <InstanceRep id="3">
+          <IsAggregatedBy>urn:3DXML:Reference:loc:1</IsAggregatedBy>
+          <IsInstanceOf>urn:3DXML:Reference:loc:2</IsInstanceOf>
+        </InstanceRep>
+        <RepFormat xsi:type="RepFormatType" format="TESSELLATED" owner="2" associatedFile="urn:3DXML:Representation:loc:7"/>
+      </ProductStructure>
+      <GeometricRepresentationSet>
+        <Representation id="7">
+          <AssociatedXML xsi:type="BagRepType">
+            <Rep xsi:type="PolygonalRepType">
+              <VertexBuffer><Positions>0 0 0  10 0 0  0 10 0</Positions></VertexBuffer>
+              <Faces><Face triangles="0 1 2"/></Faces>
+            </Rep>
+          </AssociatedXML>
+        </Representation>
+      </GeometricRepresentationSet>"#,
+    );
+    let result = decode_with_depth(&bytes, DecodeDepth::Design);
+    assert_eq!(result.ir().model.tessellations.len(), 1);
+    assert!(!has_loss(
+        &result,
+        ThreeDxmlLossCode::ProductStructureIncomplete
+    ));
+}
+
+#[test]
+fn names_attributes_and_elements_that_are_not_transferred() {
+    let bytes = model(
+        r#"<ProductStructure root="1">
+        <Reference3D id="1" name="Asm"/>
+        <Reference3D id="2" name="Part"/>
+        <Instance3D id="3">
+          <IsAggregatedBy>1</IsAggregatedBy>
+          <IsInstanceOf>2</IsInstanceOf>
+          <V_Name>Renamed</V_Name>
+        </Instance3D>
+        <Connection id="4"/>
+      </ProductStructure>"#,
+    );
+    let result = decode_with_depth(&bytes, DecodeDepth::Design);
+    assert_eq!(
+        result.ir().model.occurrences[0].name.as_deref(),
+        Some("Renamed")
+    );
+    assert!(has_loss(
+        &result,
+        ThreeDxmlLossCode::AttributesNotTransferred
+    ));
+    assert!(has_loss(&result, ThreeDxmlLossCode::StructureElementUnread));
 }
 
 #[test]
@@ -885,6 +792,56 @@ fn refuses_wrong_format_inputs() {
             DecodeFailure::Codec(CodecError::WrongFormat(_))
         ));
     }
+}
+
+#[test]
+fn placed_binary_representation_becomes_the_definitions_mesh() {
+    use cadmpeg_cgr::test_support::{packed_container, packed_span, tree, unknown_span};
+    use cadmpeg_ir::tessellation::Meshed;
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    use crate::test_support::{MINIMAL_MANIFEST, MINIMAL_MODEL_XML};
+
+    let model = std::str::from_utf8(MINIMAL_MODEL_XML)
+        .expect("utf-8")
+        .replace(
+            r#"format="TESSELLATED" version="1.2""#,
+            r#"format="UVR" version="1.0""#,
+        );
+    let representation = packed_container(&tree(true, &[packed_span(), unknown_span()]));
+    let bytes = archive(&[
+        RawEntry::stored("Manifest.xml", MINIMAL_MANIFEST),
+        RawEntry::stored("Assembly.3dxml", model.as_bytes()),
+        RawEntry::stored("Block.3DRep", &representation),
+    ]);
+    let decoded = decode_with_depth(&bytes, DecodeDepth::Design);
+    let ir = decoded.ir();
+
+    let [mesh] = ir.model.tessellations.as_slice() else {
+        panic!("one tessellation: {:?}", decoded.report().losses);
+    };
+    assert_eq!(mesh.triangles(), vec![[0, 1, 2], [2, 1, 3]]);
+    assert_eq!(mesh.vertex_count(), 4);
+    let Meshed::Definition { definition, .. } = &mesh.of else {
+        panic!("owned by a definition");
+    };
+    assert!(ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|def| def.id == *definition && !def.is_root()));
+    assert_eq!(ir.model.appearances.len(), 1);
+    assert_eq!(ir.model.appearance_bindings.len(), 1);
+
+    let codes: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code())
+        .collect();
+    // The unknown representation kind is still reported.
+    assert!(codes.contains(&"authored.tessellation-opaque"), "{codes:?}");
+    assert!(!codes.contains(&"body.decode-pending"), "{codes:?}");
 }
 
 #[test]

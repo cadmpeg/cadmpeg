@@ -12,10 +12,10 @@ use crate::families::standard::topology::EdgeRow;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::standard_edge_table_delimiter as edge_delimiter;
 use crate::mesh_boundary::boundary_cycles;
-use crate::trim_packet::TrimRecord;
-use crate::trim_packet::{chain_budget, read_handle, trim_record, trim_record_layout, TRIM_KINDS};
 use crate::wire::bytes::parse_count;
 use crate::wire::records::{vertex_table, VERTEX_TABLE};
+use cadmpeg_cgr::trim::TrimRecord;
+use cadmpeg_cgr::trim::{chain_budget, read_handle, trim_record, trim_record_layout, TRIM_KINDS};
 use std::collections::{HashMap, HashSet};
 
 pub(super) const EDGE_DELIMITER: [u8; 8] = [0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];

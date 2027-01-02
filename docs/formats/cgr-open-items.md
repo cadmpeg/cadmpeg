@@ -2,13 +2,13 @@
 
 # CATIA Graphical Representation (`.cgr`) open items
 
-### CG-5401. Packed and compressed `SceneGraph` payload and tessellation primitive layout
+### CG-5401. Other graphical payloads
 
-**Question.** What framing, compression header, and record layout encode `3DFaceGP` / triangle-strip vertices, normals, indices, and texture coordinates inside a standalone `.cgr` `SceneGraph` stream when it does not open with `V5_CFV2\0` or `A3 FF`?
+**Question.** What do the logical streams of a standalone `.cgr` store when they begin with neither a nested `V5_CFV2` store nor a scene tree?
 
-**Known.** A standalone CATIA V5 `.cgr` file wraps `SceneGraph` in an outer `V5_CFV2` stream directory without `Data` or `MainDataStream`. `SceneGraph` payloads can store compressed or binary graphic primitive streams (including `BagRep` / `3DRep` containers) carrying tessellated geometry without exact B-rep surfaces.
+**Known.** [`cgr.md` §2](cgr.md#2-logical-streams-and-scene-graph) gives the scene-tree forms and the surface and wire representations. Other payloads are reported.
 
-**Need.** Export a unit cube, a cylinder, and a sphere from CATIA V5 as standalone `.cgr` files (uncompressed and with cache compression enabled), then compare the `SceneGraph` stream bytes and primitive headers to establish vertex, normal, index, and compression framing.
+**Need.** `.cgr` files of one part saved with and without cache compression.
 
 ### CG-5401A. Standalone `Header` stream layout and bounding-box fields
 
@@ -26,10 +26,10 @@
 
 **Need.** Export a single box part as `.3dxml` with `CGR` representation mode and inspect the embedded member header against a standalone `.cgr` export of the same part.
 
-### CG-5401C. Material, color, transparency, and graphic-attribute encoding
+### CG-5401C. Material and line-style attributes
 
-**Question.** How are per-part and per-face RGB colors, transparency, line styles, and material references stored inside a standalone `.cgr` `SceneGraph` tree?
+**Question.** How are line styles and material references stored in a representation?
 
-**Known.** Visualization representations carry graphic attributes (color, transparency, visibility) alongside tessellated geometry. `vis_byte` in `BagRep` headers (`catia.md` §3.6) encodes node Show/NoShow state.
+**Known.** [`cgr.md` §2.4](cgr.md#24-3drep-spans) gives the RGBA record of each face and the node visibility byte. The flag byte of the colour record has no established meaning.
 
-**Need.** Export two identical unit cube `.cgr` files differing only in assigned RGBA color and transparency, then compare the `SceneGraph` stream bytes around the differing attributes.
+**Need.** Representations of one box that differ only in edge line style, and only in applied material.

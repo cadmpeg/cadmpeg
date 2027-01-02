@@ -199,10 +199,12 @@ pub(crate) fn parse_count(bytes: &[u8], position: &mut usize) -> Option<usize> {
     usize::try_from(value).ok()
 }
 
-/// A nonzero reference or element count: `08 <u8>`, `18 <u16le>`, or `80 + n`.
+/// A nonzero reference or element count: `08 <u8>`, `10 <u8>` (shifted left
+/// by 8 bits), `18 <u16le>`, or `80 + n`.
 pub(crate) fn leading_count(data: &[u8]) -> Option<(usize, usize)> {
     let (count, at) = match *data.first()? {
         0x08 => (usize::from(*data.get(1)?), 2),
+        0x10 => (usize::from(*data.get(1)?).checked_shl(8)?, 2),
         0x18 => (usize::from(View::u16_le_at(data, 1)?), 3),
         lead => (usize::from(lead.checked_sub(0x80)?), 1),
     };
@@ -280,5 +282,17 @@ mod tests {
             );
             assert_eq!(at, token.len());
         }
+    }
+
+    #[test]
+    fn leading_count_decodes_inline_u8_shifted_u8_and_u16() {
+        use super::leading_count;
+        assert_eq!(leading_count(&[0x83]), Some((3, 1)));
+        assert_eq!(leading_count(&[0x08, 0x80]), Some((128, 2)));
+        assert_eq!(leading_count(&[0x10, 0x01]), Some((256, 2)));
+        assert_eq!(leading_count(&[0x10, 0x02]), Some((512, 2)));
+        assert_eq!(leading_count(&[0x10, 0x00]), None);
+        assert_eq!(leading_count(&[0x10]), None);
+        assert_eq!(leading_count(&[0x18, 0x05, 0x01]), Some((261, 3)));
     }
 }

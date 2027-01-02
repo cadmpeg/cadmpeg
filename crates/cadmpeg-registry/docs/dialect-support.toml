@@ -825,6 +825,14 @@ read = "L1"
 write = "none"
 
 [[support]]
+dialect = "catia:outer-geometry"
+read = "detected"
+write = "none"
+reason = """
+faces of the declared geometry container decode; no golden fixture holds this
+storage form"""
+
+[[support]]
 dialect = "catia:no-geometry-store"
 read = "detected"
 write = "none"
@@ -1652,31 +1660,25 @@ Detection returns Confidence::No and the forced codec path returns WrongFormat""
 
 [format.3dxml]
 level = 0
-scored = ["3dxml:archive", "3dxml:authored", "3dxml:3dxc", "3dxml:xml"]
+scored = ["3dxml:archive", "3dxml:authored", "3dxml:xml"]
 
 [[support]]
 dialect = "3dxml:archive"
 read = "detected"
 write = "none"
-reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header/product-structure extraction into CADIR, representation payload classification, and explicit pending/opaque losses."
+reason = "Content detection, ZIP inspection, product structure across linked documents, XML and binary UVR/CGR tessellation decoding, materials with rendering features and embedded images, default views and display properties, preview images, and typed losses for unread content. Remains L0 pending a recorded evaluation in docs/evaluations.toml and resolution of open format items."
 
 [[support]]
 dialect = "3dxml:authored"
 read = "detected"
 write = "none"
-reason = "Content detection, ZIP/flat inspection, authored v4.x/v5.x `Manifest.xml` and V6/3DEXPERIENCE product-structure extraction (`VPMReference`, `VPMInstance`, `VPMRepReference`, `VPMRepInstance`, `CAT3DRepReference`, `Product3D`, relative transforms), embedded `.3drep`/`.cgr`/`.CATPart`/`.CATShape`/binary authoring payload classification, and explicit typed losses for opaque authored B-rep, feature, and tessellation streams."
-
-[[support]]
-dialect = "3dxml:3dxc"
-read = "detected"
-write = "none"
-reason = "Content detection, `.3dxc` ZIP exchange package inspection, manifest/descriptor metadata and V6/3DEXPERIENCE product-structure extraction into CADIR, embedded representation payload classification (`.3drep`, `.cgr`, `.CATPart`, `.CATShape`, `.3dxml`, binary authoring streams), and explicit typed losses for opaque authored B-rep, feature, and tessellation streams."
+reason = "Content detection, ZIP or flat inspection, product structure, XML and binary UVR/CGR tessellations, materials, default views, and PLMBriefcase CATPart B-rep decoding when a CATIA reader is supplied, with typed losses for standalone CATIA payloads and non-part briefcase streams. Remains L0 pending a recorded evaluation in docs/evaluations.toml and resolution of open format items."
 
 [[support]]
 dialect = "3dxml:xml"
 read = "detected"
 write = "none"
-reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure extraction into CADIR, and explicit pending losses for representations, assembly bindings, and materials."
+reason = "Content detection, flat container inspection, header, product structure, inline XML representations, default views, and explicit losses for content that is not read. Remains L0 pending a recorded evaluation in docs/evaluations.toml and resolution of open format items."
 
 [[support]]
 dialect = "3dxml:unknown"
@@ -1684,9 +1686,8 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`), 3DEXPERIENCE `.3dxc`
-exchange package, authored 3DXML package/document, or standalone `<Model_3dxml>`
-XML identity matched. Detection returns Confidence::No and the forced codec path
+`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`) or standalone
+`<Model_3dxml>` XML identity matched. Detection returns Confidence::No and the forced codec path
 returns WrongFormat"""
 
 # --------------------------------------------------------------------------
@@ -2397,19 +2398,19 @@ scored = [
 dialect = "cgr:v5-cfv2"
 read = "detected"
 write = "none"
-reason = "Content detection, outer V5_CFV2 stream directory inspection, CATPropertySets and CATPreview metadata extraction, FINJPL storage properties, opaque SceneGraph signature/zlib inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, outer V5_CFV2 stream directory inspection, CATPropertySets and CATPreview metadata extraction, FINJPL storage properties, MainDataStream scene-tree tessellation decoding when present, opaque SceneGraph signature/zlib inventory, and explicit losses. Remains L0 pending a recorded evaluation in docs/evaluations.toml and unread auxiliary streams."
 
 [[support]]
 dialect = "cgr:v5-cfv2-nested"
 read = "detected"
 write = "none"
-reason = "Content detection, outer V5_CFV2 stream directory inspection, nested V5_CFV2 SceneGraph store inventory, metadata extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, outer V5_CFV2 stream directory inspection, nested V5_CFV2 store traversal and scene-tree tessellation decoding (surface kinds FF FF 02 00 01 and FF FF 00 00 01, wire kind FF FF 02 00 00), metadata extraction, and explicit losses. Remains L0 pending a recorded evaluation in docs/evaluations.toml and unread auxiliary streams."
 
 [[support]]
 dialect = "cgr:v5-cfv2-bagrep"
 read = "detected"
 write = "none"
-reason = "Content detection, outer V5_CFV2 stream directory inspection, bounded A3 FF BagRep/3DRep scene-tree walk, metadata extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, outer V5_CFV2 stream directory inspection, bounded A3 FF BagRep/3DRep scene-tree walk and tessellation decoding (surface kinds FF FF 02 00 01 and FF FF 00 00 01, wire kind FF FF 02 00 00), metadata extraction, and explicit losses. Remains L0 pending a recorded evaluation in docs/evaluations.toml and unread auxiliary streams."
 
 [[support]]
 dialect = "cgr:unknown"

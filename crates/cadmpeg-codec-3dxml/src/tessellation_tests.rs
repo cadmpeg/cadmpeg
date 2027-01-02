@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Clean-room synthetic tests for `3DXML` XML `<XMLRepresentation>`
-//! tessellation lowering (`DX-02`) and `<SurfaceAttributes>` /
-//! `<DefaultView>` / `CATMaterialRef.3dxml` appearance bindings (`DX-04`).
+//! tessellation lowering and `<SurfaceAttributes>` /
+//! `<DefaultView>` / `CATMaterialRef.3dxml` appearance bindings.
 
 use std::io::Cursor;
 
@@ -216,7 +216,7 @@ fn decodes_triangles_fans_normals_uvs_nested_bags_face_colors_and_polylines() {
 					<Normals>
 						0 0 2  0 0 2  0 0 2  0 0 2  0 0 5
 					</Normals>
-					<TextureCoordinates dimension="2">
+					<TextureCoordinates dimension="2D">
 						0 0  1 0  1 1  0 1  0.5 0.5
 					</TextureCoordinates>
 				</VertexBuffer>
@@ -249,9 +249,9 @@ fn decodes_triangles_fans_normals_uvs_nested_bags_face_colors_and_polylines() {
     // 1 direct triangle + 4 fan triangles = 5 triangles.
     assert_eq!(tess.triangle_count(), 5);
     assert_eq!(tess.vertex_normals().len(), 5);
-    for n in tess.vertex_normals() {
-        assert!((n.get().z - 1.0).abs() < 1e-9);
-    }
+    // Stored normals keep their length.
+    assert_eq!(tess.vertex_normals()[0].get().z, 2.0);
+    assert_eq!(tess.vertex_normals()[4].get().z, 5.0);
 
     assert_eq!(tess.texture_coordinates().len(), 1);
     let uv = &tess.texture_coordinates()[0];
@@ -264,22 +264,26 @@ fn decodes_triangles_fans_normals_uvs_nested_bags_face_colors_and_polylines() {
     assert_eq!(tess.triangle_groups()[0].triangles, vec![0]);
     assert_eq!(tess.triangle_groups()[1].triangles, vec![1, 2, 3, 4]);
 
-    // Rep color bound to Tessellation, face color bound to TriangleGroup face_0.
-    assert!(ir.model.appearance_bindings.iter().any(|b| {
-        matches!(&b.target.entity, AppearanceTarget::Tessellation(id) if id == &tess.id)
-    }));
-    assert!(ir.model.appearance_bindings.iter().any(|b| {
-        matches!(
-            &b.target.entity,
-            AppearanceTarget::TriangleGroup { tessellation, group }
-                if tessellation == &tess.id && group == "face_0"
-        )
-    }));
+    // The face with its own colour and the face with the inherited one differ,
+    // so each group carries its binding.
+    let bound: Vec<&str> = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .filter_map(|b| match &b.target.entity {
+            AppearanceTarget::TriangleGroup {
+                tessellation,
+                group,
+            } if tessellation == &tess.id => Some(group.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bound, ["r0f0", "r0f1"]);
 
     // Closed wireframe polyline lowered to a Wire Body attached to the Part definition.
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Wire);
-    assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("Border"));
+    assert_eq!(ir.geometry.bodies[0].name.as_deref(), Some("QuadAndFan"));
     assert_eq!(ir.model.product_definitions[0].bodies.len(), 1);
     assert!(result
         .report()
@@ -367,7 +371,7 @@ fn selects_finest_polygonal_lod_and_reports_omitted_coarser_levels() {
         .losses
         .iter()
         .any(|l| ThreeDxmlLossCode::TessellationLodOmitted.matches(l)
-            && l.message.contains("preferred primary")));
+            && l.message.contains("1 coarser")));
 }
 
 #[test]
@@ -401,17 +405,19 @@ fn applies_default_view_occurrence_color_visibility_and_material_ref() {
 				<SurfaceAttributes>
 					<Color xsi:type="RGBAColorType" red="1" green="0.5" blue="0" alpha="0.8"/>
 				</SurfaceAttributes>
-				<Show>true</Show>
+				<GeneralAttributes visible="true"/>
 			</GraphicProperties>
 		</DefaultViewProperty>
 		<DefaultViewProperty>
 			<OccurenceId><id>urn:3DXML:Model.3dxml#11</id></OccurenceId>
 			<GraphicProperties xsi:type="GraphicPropertiesType">
-				<Show>false</Show>
+				<GeneralAttributes visible="false"/>
+				<SurfaceAttributes>
+					<MaterialApplication>
+						<MaterialId id="urn:3DXML:CATMaterialRef.3dxml#20"/>
+					</MaterialApplication>
+				</SurfaceAttributes>
 			</GraphicProperties>
-			<MaterialApplication>
-				<MaterialId><id>urn:3DXML:CATMaterialRef.3dxml#20</id></MaterialId>
-			</MaterialApplication>
 		</DefaultViewProperty>
 	</DefaultView>
 </Model_3dxml>
@@ -432,9 +438,6 @@ fn applies_default_view_occurrence_color_visibility_and_material_ref() {
 	<CATMaterialRef>
 		<CATMatReference id="20" name="AnodizedSteel"/>
 		<MaterialDomain id="21" format="TECHREP" name="SteelDomain" associatedFile="urn:3DXML:Steel.3DRep">
-			<SurfaceAttributes>
-				<Color xsi:type="RGBAColorType" red="0.4" green="0.45" blue="0.5" alpha="1"/>
-			</SurfaceAttributes>
 		</MaterialDomain>
 		<MaterialDomainInstance id="22">
 			<IsAggregatedBy>20</IsAggregatedBy>
@@ -443,9 +446,20 @@ fn applies_default_view_occurrence_color_visibility_and_material_ref() {
 	</CATMaterialRef>
 </Model_3dxml>
 "#;
+    let feature = br#"<?xml version="1.0" encoding="utf-8" ?>
+<Osm xmlns="http://www.3ds.com/xsd/osm.xsd">
+	<Feature Alias="RenderingFeature" Id="2">
+		<Attr Name="DiffuseColor" Type="double" Value="[0.4,0.45,0.5]"/>
+	</Feature>
+</Osm>
+"#;
     let bytes = build_archive(
         model,
-        &[("Block.3DRep", rep), ("CATMaterialRef.3dxml", mat_xml)],
+        &[
+            ("Block.3DRep", rep),
+            ("CATMaterialRef.3dxml", mat_xml),
+            ("Steel.3DRep", feature),
+        ],
     );
     let res = decode_design(&bytes);
     let ir = res.ir();
@@ -500,12 +514,11 @@ fn applies_default_view_occurrence_color_visibility_and_material_ref() {
     assert_eq!(app2.name.as_deref(), Some("AnodizedSteel"));
     assert!((app2.base_color.expect("c").b() - 0.5).abs() < 1e-9);
 
-    // TECHREP domain still keeps MaterialDecodePending honest.
     assert!(res
         .report()
         .losses
         .iter()
-        .any(|l| ThreeDxmlLossCode::MaterialDecodePending.matches(l)));
+        .all(|l| !ThreeDxmlLossCode::MaterialDecodePending.matches(l)));
     // XML tessellation decoded cleanly, no BodyDecodePending.
     assert!(res
         .report()
@@ -672,7 +685,7 @@ fn a_line_width_that_is_no_number_is_reported_and_keeps_the_color() {
 <XMLRepresentation version="1.2" xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 	<Root xsi:type="BagRepType">
 		<Edges>
-			<LineAttributes width="abc">
+			<LineAttributes thickness="abc">
 				<Color xsi:type="RGBAColorType" red="0" green="1" blue="0" alpha="1"/>
 			</LineAttributes>
 			<Polyline name="Border" vertices="0 0 0, 10 0 0"/>

@@ -1979,6 +1979,7 @@ pub(in crate::families) fn b2_cylinder_point(
         surface,
         bounds,
         chart,
+        ..
     } = &cylinder.carrier;
     if !(0..2).all(|axis| parameter_in_closed_range(uv[axis], bounds[axis].endpoints())) {
         return None;
@@ -2008,7 +2009,7 @@ pub(crate) struct B2Circle {
     pub(crate) pos: usize,
     pub(crate) layout: crate::families::b2::records::CatiaCircleLayout,
     pub(crate) record_id: u32,
-    pub(crate) frame_token: u8,
+    pub(crate) frame_token: u32,
     pub(crate) center_pair: FiniteVector<2>,
     pub(crate) radius: PositiveLength,
     pub(crate) range: IncreasingParameterInterval,
@@ -2503,7 +2504,7 @@ pub(in crate::families) fn b2_circles_with_refusals(
             return None;
         }
         let parse = || -> Option<B2Circle> {
-            let frame_token = u8::try_from(frame.header_token).ok()?;
+            let frame_token = frame.header_token;
             let values = read_f64_array::<5>(payload, at)?;
             let chart_shift = f64_le(payload, values_end.checked_add(1)?)?;
             let center_pair = FiniteVector::from([values[0], values[1]]);

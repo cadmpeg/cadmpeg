@@ -215,6 +215,7 @@ thiserror.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
+cadmpeg-cgr = { workspace = true, features = ["test-support"] }
 cadmpeg-measure = { workspace = true, features = ["test-support"] }
 cadmpeg-asm = { workspace = true, features = ["test-support"] }
 cadmpeg-test-features.workspace = true

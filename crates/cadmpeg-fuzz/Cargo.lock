@@ -81,6 +81,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-cgr"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-check"
 version = "0.7.19"
 dependencies = [
@@ -96,6 +104,7 @@ dependencies = [
 name = "cadmpeg-codec-3dxml"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-cgr",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -145,6 +154,7 @@ dependencies = [
 name = "cadmpeg-codec-catia"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-cgr",
  "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -167,6 +177,7 @@ dependencies = [
 name = "cadmpeg-codec-cgr"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-cgr",
  "cadmpeg-core",
  "cadmpeg-ir",
 ]

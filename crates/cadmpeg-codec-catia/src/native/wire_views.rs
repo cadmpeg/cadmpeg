@@ -115,7 +115,7 @@ struct CatiaConsolidatedCircleWireRef<'a> {
     byte_offset: u64,
     layout: CatiaCircleLayout,
     record_id: u32,
-    frame_token: u8,
+    frame_token: u32,
     center_pair: &'a FiniteVector<2>,
     radius: &'a cadmpeg_ir::scalar::PositiveLength,
     range: &'a cadmpeg_ir::scalar::IncreasingParameterInterval,

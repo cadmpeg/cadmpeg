@@ -304,7 +304,7 @@ fn fill_plane_normals(
     faces: &mut [FaceCarrier],
     incident: &[[usize; 2]],
     rows: &[Vec<[f64; 3]>],
-    trims: Option<&[crate::trim_packet::TrimRecord]>,
+    trims: Option<&[cadmpeg_cgr::trim::TrimRecord]>,
 ) -> Option<()> {
     let frames = trims.filter(|records| {
         records.len() == faces.len()

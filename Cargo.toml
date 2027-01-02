@@ -5,6 +5,7 @@ members = [
   "crates/cadmpeg",
   "crates/cadmpeg-asm",
   "crates/cadmpeg-brep",
+  "crates/cadmpeg-cgr",
   "crates/cadmpeg-check",
   "crates/cadmpeg-core",
   "crates/cadmpeg-layout-tables",
@@ -109,6 +110,7 @@ rust-version = "1.89"
 [workspace.dependencies]
 cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.19" }
 cadmpeg-brep = { path = "crates/cadmpeg-brep", version = "=0.7.19" }
+cadmpeg-cgr = { path = "crates/cadmpeg-cgr", version = "=0.7.19" }
 cadmpeg-check = { path = "crates/cadmpeg-check", version = "=0.7.19" }
 cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.19" }
 cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.19" }

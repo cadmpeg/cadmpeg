@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Groups that the visible-body lists of a part show.
 
+use std::borrow::Cow;
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -63,6 +65,25 @@ fn declared<'scan>(scan: &'scan ContainerScan<'_>, class: &str) -> Option<&'scan
         .filter(|descriptor| descriptor.name == declaration.stream_name);
     let descriptor = descriptors.next()?;
     descriptors.next().is_none().then_some(descriptor)
+}
+
+/// The stored bytes of the one outer container declared with `class`.
+pub(crate) fn declared_bytes<'scan>(
+    ctx: &DecodeContext<'_>,
+    scan: &'scan ContainerScan<'_>,
+    class: &str,
+) -> Result<Option<Cow<'scan, [u8]>>, CodecError> {
+    let (Some(directory), Some(descriptor)) = (scan.outer.as_ref(), declared(scan, class)) else {
+        return Ok(None);
+    };
+    let Some(extents) = descriptor.logical_extents(directory.inner, scan.data.len()) else {
+        return Ok(None);
+    };
+    Ok(Some(extents.read(
+        ctx,
+        &scan.data,
+        "CATIA declared container",
+    )?))
 }
 
 pub(crate) fn shown(

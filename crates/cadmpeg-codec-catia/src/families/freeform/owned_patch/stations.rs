@@ -54,7 +54,6 @@ pub(super) struct StationLookup<'a, F> {
 
 /// The knots of a class-`20` curve and the arc numbering of its stations.
 struct SplineArcs {
-    range: [f64; 2],
     knots: Vec<f64>,
     extrapolation_sites: usize,
 }
@@ -146,7 +145,6 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
         let knots = spline.sites.iter().map(|site| site.knot.get());
         let knots = knots.collect::<Vec<_>>();
         Some(SplineArcs {
-            range: spline.range.endpoints(),
             extrapolation_sites: leading_extrapolation_sites(&knots, spline.extrapolation_sites),
             knots,
         })
@@ -221,7 +219,7 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
             arcs = self.spline_arcs(record)?;
             let first_arc = spline_first_arc(payload(self.bytes, record)?, &arcs.knots)?;
             Domain {
-                range: arcs.range,
+                range: limits,
                 knots: Some((&arcs.knots, first_arc, arcs.extrapolation_sites)),
                 line: false,
             }

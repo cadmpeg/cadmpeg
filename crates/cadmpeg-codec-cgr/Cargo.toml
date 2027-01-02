@@ -11,10 +11,12 @@ rust-version.workspace = true
 readme = "README.md"
 
 [dependencies]
+cadmpeg-cgr.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
 
 [dev-dependencies]
+cadmpeg-cgr = { workspace = true, features = ["test-support"] }
 cadmpeg-test-features.workspace = true
 cadmpeg-test-support.workspace = true
 

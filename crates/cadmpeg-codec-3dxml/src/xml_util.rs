@@ -3,13 +3,14 @@
 //! `cadmpeg-codec-3dxml`.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
-#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::transform::Transform;
 use roxmltree::Node;
 
 pub(crate) const URN_3DXML_PREFIX: &str = "urn:3DXML:";
-pub(crate) const URN_3DXC_PREFIX: &str = "urn:3DXC:";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct RgbaColor {
@@ -32,10 +33,23 @@ pub(crate) enum ColorParse {
     Invalid,
 }
 
+/// Converts a parsed RGBA colour to a neutral colour, returning whether an
+/// alpha outside `[0, 1]` was dropped.
+pub(crate) fn rgba_to_ir_color(color: RgbaColor) -> Option<(Color, bool)> {
+    Color::with_alpha_or_opaque(color.r, color.g, color.b, color.a)
+}
+
+/// `RelativeMatrix` and `RelativePosition` hold the images of the x, y and z
+/// axes, then the translation in millimetres.
+pub(crate) fn matrix_to_transform(m: [f64; 12]) -> Option<Transform> {
+    let [ux, uy, uz, vx, vy, vz, wx, wy, wz, tx, ty, tz] = m;
+    Transform::affine([[ux, vx, wx, tx], [uy, vy, wy, ty], [uz, vz, wz, tz]])
+}
+
 pub(crate) fn parse_surface_color(surface_attrs: Node<'_, '_>) -> ColorParse {
     let mut saw_color = false;
     for child in surface_attrs.children().filter(Node::is_element) {
-        if matches!(child.tag_name().name(), "Color" | "RGBAColorType") {
+        if child.tag_name().name() == "Color" {
             saw_color = true;
             match parse_rgba_color_node(child) {
                 ColorParse::Color(color) => return ColorParse::Color(color),
@@ -49,42 +63,6 @@ pub(crate) fn parse_surface_color(surface_attrs: Node<'_, '_>) -> ColorParse {
     } else {
         ColorParse::Absent
     }
-}
-
-pub(crate) fn parse_line_color(line_attrs: Node<'_, '_>) -> ColorParse {
-    parse_surface_color(line_attrs)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum WidthParse {
-    Absent,
-    Width(f64),
-    /// A width is stated and none of them is a positive number.
-    Invalid,
-}
-
-pub(crate) fn parse_line_width(line_attrs: Node<'_, '_>) -> WidthParse {
-    let attribute = attr_non_empty(line_attrs, "width")
-        .or_else(|| attr_non_empty(line_attrs, "thickness"))
-        .or_else(|| attr_non_empty(line_attrs, "lineWidth"));
-    let children = line_attrs
-        .children()
-        .filter(|child| {
-            child.is_element()
-                && matches!(
-                    child.tag_name().name(),
-                    "LineWidth" | "Thickness" | "Width" | "LineThickness"
-                )
-        })
-        .filter_map(|child| attr_non_empty(child, "value").or_else(|| trimmed_text(child)));
-    let mut stated = attribute.into_iter().chain(children).peekable();
-    if stated.peek().is_none() {
-        return WidthParse::Absent;
-    }
-    stated
-        .filter_map(|text| text.parse::<f64>().ok())
-        .find(|width| width.is_finite() && *width > 0.0)
-        .map_or(WidthParse::Invalid, WidthParse::Width)
 }
 
 pub(crate) fn parse_rgba_color_node(node: Node<'_, '_>) -> ColorParse {
@@ -122,28 +100,76 @@ pub(crate) fn parse_rgba_color_node(node: Node<'_, '_>) -> ColorParse {
     ColorParse::Color(RgbaColor { r, g, b, a })
 }
 
-pub(crate) fn parse_urn_reference(raw: &str) -> MaterialTargetRef {
-    let trimmed = raw.trim();
-    let without_urn = trimmed
-        .strip_prefix(URN_3DXML_PREFIX)
-        .or_else(|| trimmed.strip_prefix(URN_3DXC_PREFIX))
-        .unwrap_or(trimmed);
-    if let Some((doc, frag)) = without_urn.split_once('#') {
-        let doc = doc.trim();
-        let frag = frag.trim();
-        MaterialTargetRef {
-            document: if doc.is_empty() {
-                None
-            } else {
-                Some(doc.to_owned())
-            },
-            fragment: frag.to_owned(),
-        }
-    } else {
-        MaterialTargetRef {
+/// A parsed `urn:3DXML:` reference.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct UrnTarget<'a> {
+    pub(crate) document: Option<&'a str>,
+    pub(crate) id: &'a str,
+    pub(crate) is_representation: bool,
+}
+
+/// Reads `N`, `urn:3DXML:Reference:loc:N`, `urn:3DXML:Representation:loc:N`,
+/// `urn:3DXML:Reference:ext:<document>#N`, and `urn:3DXML:<document>#N`.
+pub(crate) fn parse_urn_target(raw: &str) -> UrnTarget<'_> {
+    let raw = raw.trim();
+    let Some(rest) = raw.strip_prefix(URN_3DXML_PREFIX) else {
+        return UrnTarget {
             document: None,
-            fragment: without_urn.trim().to_owned(),
+            id: raw,
+            is_representation: false,
+        };
+    };
+    let (rest, is_representation) = if let Some(after) = rest.strip_prefix("Reference:") {
+        (after, false)
+    } else if let Some(after) = rest.strip_prefix("Representation:") {
+        (after, true)
+    } else {
+        (rest, false)
+    };
+    if let Some(id) = rest.strip_prefix("loc:") {
+        return UrnTarget {
+            document: None,
+            id: id.trim(),
+            is_representation,
+        };
+    }
+    match rest.strip_prefix("ext:").unwrap_or(rest).rsplit_once('#') {
+        Some((document, id)) => {
+            let document = document.trim();
+            UrnTarget {
+                document: (!document.is_empty()).then_some(document),
+                id: id.trim(),
+                is_representation,
+            }
         }
+        None => UrnTarget {
+            document: None,
+            id: raw,
+            is_representation,
+        },
+    }
+}
+
+pub(crate) fn parse_urn_reference(raw: &str) -> MaterialTargetRef {
+    let target = parse_urn_target(raw);
+    if target.document.is_some()
+        || raw
+            .trim()
+            .strip_prefix(URN_3DXML_PREFIX)
+            .is_some_and(|rest| {
+                rest.starts_with("Reference:loc:") || rest.starts_with("Representation:loc:")
+            })
+    {
+        return MaterialTargetRef {
+            document: target.document.map(str::to_owned),
+            fragment: target.id.to_owned(),
+        };
+    }
+    let trimmed = raw.trim();
+    let without_urn = trimmed.strip_prefix(URN_3DXML_PREFIX).unwrap_or(trimmed);
+    MaterialTargetRef {
+        document: None,
+        fragment: without_urn.trim().to_owned(),
     }
 }
 
@@ -159,12 +185,14 @@ pub(crate) fn parse_bool_flag(raw: &str) -> Option<bool> {
 }
 
 pub(crate) fn normalize_associated_target(raw: &str) -> String {
+    let target = parse_urn_target(raw);
+    if let Some(document) = target.document {
+        return document.to_owned();
+    }
     let trimmed = raw.trim();
-    let without_urn = trimmed
+    trimmed
         .strip_prefix(URN_3DXML_PREFIX)
-        .or_else(|| trimmed.strip_prefix(URN_3DXC_PREFIX))
-        .unwrap_or(trimmed);
-    without_urn
+        .unwrap_or(trimmed)
         .split('#')
         .next()
         .unwrap_or("")
@@ -190,6 +218,45 @@ pub(crate) fn increment_u64(counter: &mut u64) {
     *counter = counter.checked_add(1).unwrap_or(*counter);
 }
 
+pub(crate) fn increment_usize(counter: &mut usize) {
+    *counter = counter.checked_add(1).unwrap_or(*counter);
+}
+
+pub(crate) fn contains_ascii_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// Assigns unique keys derived from a stem without unbounded key growth.
+#[derive(Default)]
+pub(crate) struct UniqueKeys {
+    used: BTreeSet<String>,
+    next: BTreeMap<String, usize>,
+}
+
+impl UniqueKeys {
+    pub(crate) fn take(&mut self, stem: &str, sep: char) -> String {
+        if self.used.insert(stem.to_owned()) {
+            return stem.to_owned();
+        }
+        let counter = self.next.entry(stem.to_owned()).or_insert(1);
+        loop {
+            let current = *counter;
+            let candidate = format!("{stem}{sep}{current}");
+            if let Some(next) = current.checked_add(1) {
+                *counter = next;
+            }
+            if self.used.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
+    }
+}
+
 pub(crate) fn trimmed_text(node: Node<'_, '_>) -> Option<String> {
     let text = node.text()?.trim();
     if text.is_empty() {
@@ -199,9 +266,20 @@ pub(crate) fn trimmed_text(node: Node<'_, '_>) -> Option<String> {
     }
 }
 
+/// Whether a member name is that of a CATIA geometry or drawing document.
+pub(crate) fn is_authored_catia_member(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|extension| {
+            ["catpart", "catshape", "catproduct", "catdrawing"]
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
 #[cfg(test)]
 mod alpha_tests {
-    use super::{parse_rgba_color_node, ColorParse};
+    use super::{parse_rgba_color_node, rgba_to_ir_color, ColorParse};
 
     #[test]
     fn a_wrong_alpha_keeps_red_green_and_blue() {
@@ -212,12 +290,22 @@ mod alpha_tests {
             panic!("a colour");
         };
         assert_eq!(
-            crate::tessellation::rgba_to_ir_color(color).map(|(color, refused)| (
-                color.b(),
-                color.a(),
-                refused
-            )),
+            rgba_to_ir_color(color).map(|(color, refused)| (color.b(), color.a(), refused)),
             Some((0.3, 1.0, true))
         );
+    }
+
+    #[test]
+    fn unique_keys_stay_bounded_under_repeated_collisions() {
+        let mut keys = super::UniqueKeys::default();
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..100 {
+            let key = keys.take("same", '_');
+            assert!(
+                key.len() <= "same_100".len(),
+                "key grew unexpectedly: {key}"
+            );
+            assert!(seen.insert(key));
+        }
     }
 }

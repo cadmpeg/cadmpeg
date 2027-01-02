@@ -18,6 +18,9 @@ exempt = "not yet migrated to clippy::disallowed_methods"
 [cadmpeg-brep]
 exempt = "not yet migrated to clippy::disallowed_methods"
 
+[cadmpeg-cgr]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
 [cadmpeg-check]
 exempt = "not yet migrated to clippy::disallowed_methods"
 

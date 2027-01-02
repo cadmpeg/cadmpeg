@@ -640,7 +640,7 @@ mod tests {
         use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
         let catalog = InputCatalog::with_builtins();
-        registered_descriptor(&catalog, "3dxml", &["3dxml", "3dxc"]);
+        registered_descriptor(&catalog, "3dxml", &["3dxml"]);
         assert!(crate::Format::from_name("3dxml")
             .expect("registry loads")
             .is_none());
@@ -664,26 +664,91 @@ mod tests {
             ),
             RawEntry::stored(
                 "Asm.3dxml",
-                b"<Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"><ProductStructure root=\"1\"><VPMReference id=\"1\" name=\"Asm\"/></ProductStructure></Model_3dxml>",
+                b"<Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"><ProductStructure root=\"1\"><Reference3D id=\"1\" name=\"Asm\"/></ProductStructure></Model_3dxml>",
             ),
             RawEntry::stored("Part.CATPart", b"V5_CFV2\x00part"),
         ]);
         assert_detected_as(&catalog, &authored_package, "3dxml");
-
-        let threedxc_package = archive(&[
-            RawEntry::stored(
-                "3dxc.xml",
-                b"<?xml version=\"1.0\"?><Package_3dxc xmlns=\"http://www.3ds.com/xsd/3DXC\"><ProductStructure root=\"1\"><VPMReference id=\"1\" name=\"Bracket\"/></ProductStructure></Package_3dxc>",
-            ),
-            RawEntry::stored("Bracket.CATPart", b"V5_CFV2\x00bracket"),
-        ]);
-        assert_detected_as(&catalog, &threedxc_package, "3dxml");
 
         assert_detected_as(
             &catalog,
             b"<?xml version=\"1.0\"?><Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
             "3dxml",
         );
+
+        #[cfg(feature = "catia")]
+        {
+            use cadmpeg_ir::codec::DecodeOptions;
+            use std::io::Cursor;
+
+            let word = |value: usize| u32::try_from(value).expect("fixture").to_be_bytes();
+            let mut briefcase = b"V5_CFV4\0".to_vec();
+            briefcase.resize(16, 0);
+            let mut directory = b"CATIA_V5 CB0001\0".to_vec();
+            let streams: [(&str, &[u8]); 3] = [
+                ("File_1", b"not-a-catpart"),
+                (
+                    "Section1",
+                    br#"<TOSIDENTRIES><TOSIDENTRY PLMComponentId="0" FileName="File_1"><STREAMDESCRIPTOR TypeLate="CATPart"/></TOSIDENTRY></TOSIDENTRIES>"#,
+                ),
+                (
+                    "Section1",
+                    br#"<PLMCOMPONENTS><PLMCOMPONENT PLMID="0"><ATTRIBUTE Name="PLM_ExternalID" Value="3sh-one"/></PLMCOMPONENT></PLMCOMPONENTS>"#,
+                ),
+            ];
+            for (name, stored) in streams {
+                let offset = briefcase.len();
+                briefcase.extend_from_slice(stored);
+                let units: Vec<u8> = name
+                    .encode_utf16()
+                    .chain([0])
+                    .flat_map(u16::to_be_bytes)
+                    .collect();
+                directory
+                    .extend_from_slice(&u16::try_from(units.len()).expect("fixture").to_be_bytes());
+                directory.extend_from_slice(&units);
+                let mut record = [0_u8; 110];
+                record[..4].copy_from_slice(&word(0x6a));
+                record[8..10].copy_from_slice(&2_u16.to_be_bytes());
+                record[14..18].copy_from_slice(&word(stored.len()));
+                record[82..86].copy_from_slice(&word(1));
+                record[86..90].copy_from_slice(&word(offset));
+                record[90..94].copy_from_slice(&word(stored.len()));
+                directory.extend_from_slice(&record);
+            }
+            let offset = briefcase.len();
+            briefcase[8..12].copy_from_slice(&word(offset));
+            briefcase[12..16].copy_from_slice(&word(directory.len()));
+            briefcase.extend_from_slice(&directory);
+
+            let pkg = archive(&[
+                RawEntry::stored(
+                    "Manifest.xml",
+                    b"<Manifest><Root>P.3dxml</Root><WithAuthoringData>true</WithAuthoringData></Manifest>",
+                ),
+                RawEntry::stored(
+                    "P.3dxml",
+                    br#"<?xml version="1.0"?><Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML"><ProductStructure root="1"><Reference3D id="1" name="Root"/><ReferenceRep id="2" format="TESSELLATED" associatedFile="urn:3DXML:One.3DRep"><PLM_ExternalID>3sh-one</PLM_ExternalID></ReferenceRep><InstanceRep id="3"><IsAggregatedBy>1</IsAggregatedBy><IsInstanceOf>2</IsInstanceOf></InstanceRep></ProductStructure></Model_3dxml>"#,
+                ),
+                RawEntry::stored("Data.PLMBriefcase", &briefcase),
+            ]);
+            let codec = registered_descriptor(&catalog, "3dxml", &["3dxml"])
+                .codec()
+                .expect("3dxml codec");
+            let result = codec
+                .decode(&mut Cursor::new(pkg), &DecodeOptions::default())
+                .expect("decode");
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .all(|note| !note.message.contains("has no CATIA reader")));
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .any(|note| note.message.contains("was not decoded:")));
+        }
 
         #[cfg(feature = "pvz")]
         {

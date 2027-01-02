@@ -312,7 +312,7 @@ fn analytic_len(kind: AnalyticSurfaceKind) -> usize {
 }
 
 fn planes_from_frames(
-    trims: &[crate::trim_packet::TrimRecord],
+    trims: &[cadmpeg_cgr::trim::TrimRecord],
     surfaces: &[u8],
     chain: &[usize],
 ) -> Option<Vec<Plane>> {
@@ -332,7 +332,7 @@ fn planes_from_frames(
 }
 
 fn planes_from_handles(
-    trims: &[crate::trim_packet::TrimRecord],
+    trims: &[cadmpeg_cgr::trim::TrimRecord],
     vertices: &[[f64; 3]],
 ) -> Option<Vec<Plane>> {
     let mut planes = Vec::with_capacity(trims.len());

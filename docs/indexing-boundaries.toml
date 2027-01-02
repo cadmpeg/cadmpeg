@@ -18,6 +18,9 @@ exempt = "not yet migrated to clippy::indexing_slicing"
 [cadmpeg-brep]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
+[cadmpeg-cgr]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
 [cadmpeg-check]
 exempt = "not yet migrated to clippy::indexing_slicing"
 

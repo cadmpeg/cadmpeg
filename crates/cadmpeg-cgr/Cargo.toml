@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cadmpeg-cgr"
+description = "Shared bounded reader for the CATIA graphical representation: stream directory, scene tree and tessellation."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+
+[features]
+test-support = []
+
+[dependencies]
+cadmpeg-core.workspace = true
+cadmpeg-ir.workspace = true
+
+[dev-dependencies]
+cadmpeg-core = { workspace = true, features = ["test-support"] }
+cadmpeg-ir = { workspace = true, features = ["test-support"] }
+cadmpeg-test-features.workspace = true
+
+[lints]
+workspace = true

@@ -17,6 +17,8 @@ use cadmpeg_ir::topology::Face;
 
 use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::FaceCarrier;
+use cadmpeg_cgr::points::{compressed_rows, row_control, REPEATED_ROW};
+
 use crate::grouped_mesh::{grouped_mesh, has_three_corners, oriented, GroupedMesh, MeshPacket};
 use crate::layout::{
     compact_face_count_first_header as count_first, compact_face_count_u8_header as count_u8,
@@ -26,9 +28,7 @@ use crate::loss::CatiaLossCode;
 use crate::mesh_index::{mesh_points, MeshIndex};
 use crate::surface_distance::{box_holds, point_box, vertex_rounding};
 use crate::surfacic_mesh::vertex_boxes;
-use crate::visualization_table::{
-    compressed_rows, coordinate, raw_rows, row_control, REPEATED_ROW,
-};
+use crate::visualization_table::{coordinate, raw_rows};
 use crate::wire::bytes::parse_count;
 
 const NODE: [u8; 4] = [0x04, 0x04, 0xfd, 0xff];

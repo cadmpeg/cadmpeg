@@ -542,6 +542,9 @@ impl TorusChart {
 pub(crate) struct CylinderChart {
     pub(crate) surface: CylinderSurface,
     pub(crate) bounds: [IncreasingParameterInterval; 2],
+    /// Full-turn circumferential domain `[range_origin, range_origin + TAU * radius]`
+    /// stated by tail-`03` cylinders; sheet-owned trims may run outside `bounds[0]`.
+    pub(crate) u_domain: Option<IncreasingParameterInterval>,
     pub(crate) chart: ChartMap,
 }
 
@@ -607,6 +610,7 @@ impl CylinderChart {
                 || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
             let bounds = [interval()?, interval()?];
             let u = bounds[0].endpoints();
+            let mut u_domain = None;
             let factor = match view.u8()? {
                 3 => {
                     // Accept any finite range origin whose full-turn domain contains [u0, u1].
@@ -618,7 +622,12 @@ impl CylinderChart {
                     (range_origin.is_finite()
                         && u[0] * 0.5 >= range_origin * 0.5 - rounding * 0.5
                         && u[1] * 0.5 <= range_origin * 0.5 + half_turn + rounding * 0.5)
-                        .then_some(1.0)?
+                        .then_some(1.0)?;
+                    u_domain = Some(IncreasingParameterInterval::new([
+                        range_origin,
+                        range_origin + TAU * radius.get(),
+                    ])?);
+                    1.0
                 }
                 6 => PositiveReal::new(view.f64_le()?)?.get(),
                 7 => 1.0,
@@ -630,6 +639,7 @@ impl CylinderChart {
             (view.is_empty() && half_range <= half_limit).then(|| Self {
                 surface: CylinderSurface::new(origin, frame, radius),
                 bounds,
+                u_domain,
                 chart: ChartMap::arc_lengths(factor, [radius.get(), 1.0]),
             })
         };

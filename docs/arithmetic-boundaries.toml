@@ -90,6 +90,17 @@ modules = [
     "src/triangulation.rs",
 ]
 
+[cadmpeg-cgr]
+modules = [
+    "src/directory.rs",
+    "src/lower.rs",
+    "src/mesh.rs",
+    "src/points.rs",
+    "src/scene.rs",
+    "src/tree.rs",
+    "src/trim.rs",
+]
+
 [cadmpeg-check]
 modules = [
     "src/draft.rs",
@@ -126,6 +137,7 @@ modules = [
 
 [cadmpeg-codec-3dxml]
 modules = [
+    "src/binary.rs",
     "src/container.rs",
     "src/decode.rs",
     "src/xml.rs",

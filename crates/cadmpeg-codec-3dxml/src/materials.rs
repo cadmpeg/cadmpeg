@@ -1,31 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Embedded PNG/JPEG texture extraction and `CADIR` material catalog builder
-//! for `3DXML` `CATMaterialRef.3dxml`, `CATRepImage.3dxml`, and `TECHREP`
-//! `.3DRep` material payloads (`DX-04`).
+//! The materials of a package: references, their rendering domains with the
+//! feature files, and the pictures of their textures.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
-#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, ZipCompression};
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{TextureAssetId, TextureMap2d, TextureRef};
-use cadmpeg_ir::assets::{image_media_type_from_bytes, Asset, AssetId, JPEG_MAGIC, PNG_MAGIC};
+use cadmpeg_ir::assets::{image_media_type_from_bytes, Asset, AssetId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal};
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::CadIr;
 
-use crate::container;
+use crate::container::{self, MemberIndex};
 use crate::loss::ThreeDxmlLossCode;
 use crate::material_xml::{
-    self, merge_transform, push_texture_link, MaterialDomainRecord, MaterialParams,
-    MaterialRefRecord, RepImageRecord, TextureLinkRecord, TextureTransform, DEFAULT_TEXTURE_SLOT,
+    MaterialDomainInstanceRecord, MaterialDomainRecord, MaterialRefRecord, RepImageRecord,
 };
-use crate::xml::ModelInventory;
+use crate::osm::{self, AttrValue, Rendering};
 use crate::xml_util::{MaterialTargetRef, RgbaColor};
 
 // resource-cap: MAX_IMAGE_ASSET_BYTES = 2
@@ -44,11 +39,14 @@ const MAX_TECHREP_XML_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_TECHREP_DOCS: usize = 256;
 
 const DEFAULT_TEXTURE_SCHEMA: &str = "UnifiedBitmapSchema";
+const DIFFUSE_SLOT: &str = "generic_diffuse";
 
 #[derive(Debug, Default)]
 pub(crate) struct MaterialStats {
     pub(crate) has_opaque_material_payload: bool,
     pub(crate) resolved_image_members: BTreeSet<String>,
+    /// Stated rendering values that no appearance field holds.
+    pub(crate) unread: BTreeSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -63,10 +61,10 @@ pub(crate) struct MaterialCatalog {
     pub(crate) images_by_id: BTreeMap<String, RepImageRecord>,
     pub(crate) images_by_file: BTreeMap<String, RepImageRecord>,
     pub(crate) asset_by_member: BTreeMap<String, (AssetId, String)>,
+    pub(crate) extracted_images: usize,
     pub(crate) failed_images: BTreeSet<String>,
     pub(crate) total_image_bytes: u64,
     pub(crate) techrep_docs_loaded: usize,
-    pub(crate) resolved_domain_ids: BTreeSet<(String, String)>,
     pub(crate) opaque_domain_ids: BTreeSet<(String, String)>,
 }
 
@@ -77,23 +75,34 @@ pub(crate) struct ResolvedMaterialSpec {
     pub(crate) textures: Vec<TextureRef>,
 }
 
-pub(crate) struct MaterialSink<'a> {
-    pub(crate) stats: &'a mut MaterialStats,
-    pub(crate) losses: &'a mut Vec<LossNote>,
-    pub(crate) given_up: &'a mut Vec<GivenUpPart>,
+/// Archive handle and pre-built member index passed to catalog ingestion.
+#[derive(Clone, Copy)]
+pub(crate) struct CatalogArchive<'a> {
+    pub(crate) snapshot: &'a ArchiveSnapshot<'a>,
+    pub(crate) member_index: Option<&'a MemberIndex>,
+}
+
+/// Material and image records parsed from one model document.
+#[derive(Clone, Copy)]
+pub(crate) struct MaterialSections<'a> {
+    pub(crate) material_refs: &'a [MaterialRefRecord],
+    pub(crate) material_domains: &'a [MaterialDomainRecord],
+    pub(crate) material_domain_instances: &'a [MaterialDomainInstanceRecord],
+    pub(crate) rep_images: &'a [RepImageRecord],
+    pub(crate) rep_image_count: u64,
 }
 
 impl MaterialCatalog {
-    pub(crate) fn ingest_inventory(
+    pub(crate) fn ingest_sections(
         &mut self,
         ctx: &DecodeContext<'_>,
-        root: View<'_>,
-        snapshot: Option<&ArchiveSnapshot<'_>>,
+        archive: Option<CatalogArchive<'_>>,
         doc_key: &str,
-        inventory: &ModelInventory,
-        sink: &mut MaterialSink<'_>,
+        sections: MaterialSections<'_>,
+        mat_stats: &mut MaterialStats,
+        losses: &mut Vec<LossNote>,
     ) -> Result<(), CodecError> {
-        for mat in &inventory.material_refs {
+        for mat in sections.material_refs {
             if !doc_key.is_empty() {
                 self.refs_by_doc_and_id
                     .insert((doc_key.to_owned(), mat.id.clone()), mat.clone());
@@ -103,11 +112,9 @@ impl MaterialCatalog {
                 .or_insert_with(|| mat.clone());
         }
 
-        for img in &inventory.rep_images {
-            if !doc_key.is_empty() {
-                self.images_by_doc_and_id
-                    .insert((doc_key.to_owned(), img.id.clone()), img.clone());
-            }
+        for img in sections.rep_images {
+            self.images_by_doc_and_id
+                .insert((doc_key.to_owned(), img.id.clone()), img.clone());
             self.images_by_id
                 .entry(img.id.clone())
                 .or_insert_with(|| img.clone());
@@ -122,46 +129,18 @@ impl MaterialCatalog {
             }
         }
 
-        for dom in &inventory.material_domains {
+        for dom in sections.material_domains {
             let mut domain = dom.clone();
-            let is_techrep = domain
-                .format
-                .as_deref()
-                .is_some_and(|fmt| fmt.eq_ignore_ascii_case("TECHREP"));
             let dom_key = (doc_key.to_owned(), domain.id.clone());
-
-            let mut techrep_ok = !is_techrep;
-            if is_techrep {
-                if let (Some(snap), Some(target)) = (snapshot, domain.associated_file.as_deref()) {
-                    match load_techrep_member(ctx, root, snap, target, self, sink.given_up) {
-                        Ok(Some(parsed)) => {
-                            merge_material_params(&mut domain, parsed);
-                            techrep_ok = true;
-                        }
-                        Ok(None) => {
-                            techrep_ok = false;
-                        }
-                        Err(err) => return Err(err),
-                    }
-                } else if domain.associated_file.is_none()
-                    && (domain.color.is_some() || domain.params.decoded_any)
-                {
-                    // Inline-only TECHREP declaration with no external binary stream.
-                    techrep_ok = true;
-                }
+            if let (Some(archive), Some(target)) = (archive, domain.associated_file.as_deref()) {
+                domain.rendering = self.load_rendering(ctx, archive, target)?;
             }
-
-            if !techrep_ok {
+            // A domain without a feature file can still name its picture.
+            let unreadable = domain.rendering.is_none()
+                && (domain.associated_file.is_some() || domain.texture_links.is_empty());
+            if unreadable {
                 self.opaque_domain_ids.insert(dom_key);
-                sink.stats.has_opaque_material_payload = true;
-            } else if domain.color.is_some()
-                || domain.params.decoded_any
-                || !domain.texture_links.is_empty()
-            {
-                self.resolved_domain_ids.insert(dom_key);
-            } else {
-                self.opaque_domain_ids.insert(dom_key);
-                sink.stats.has_opaque_material_payload = true;
+                mat_stats.has_opaque_material_payload = true;
             }
 
             if !doc_key.is_empty() {
@@ -173,7 +152,7 @@ impl MaterialCatalog {
                 .or_insert(domain);
         }
 
-        for link in &inventory.material_domain_instances {
+        for link in sections.material_domain_instances {
             if let (Some(owner), Some(target)) =
                 (link.aggregated_by.as_deref(), link.instance_of.as_deref())
             {
@@ -190,9 +169,9 @@ impl MaterialCatalog {
             }
         }
 
-        if inventory.rep_image_count > 0 && snapshot.is_none() {
-            sink.stats.has_opaque_material_payload = true;
-            sink.losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(
+        if sections.rep_image_count > 0 && archive.is_none() {
+            mat_stats.has_opaque_material_payload = true;
+            losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(
                 "standalone document declares `<CATRepImage>` without an archive to extract image bytes from",
             ));
         }
@@ -200,24 +179,62 @@ impl MaterialCatalog {
         Ok(())
     }
 
+    /// Reads the feature file of a rendering domain; `None` when it is missing,
+    /// over the limits or of another form.
+    fn load_rendering(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        archive: CatalogArchive<'_>,
+        target: &str,
+    ) -> Result<Option<Rendering>, CodecError> {
+        if self.techrep_docs_loaded >= MAX_TECHREP_DOCS {
+            return Ok(None);
+        }
+        let Some(entry) =
+            container::resolve_member_name_indexed(archive.snapshot, archive.member_index, target)
+        else {
+            return Ok(None);
+        };
+        if entry.encrypted
+            || entry.uncompressed_size > MAX_TECHREP_XML_BYTES
+            || !matches!(
+                entry.compression,
+                ZipCompression::Stored | ZipCompression::Deflate | ZipCompression::Zstd
+            )
+        {
+            return Ok(None);
+        }
+        let entry_name = entry.name.clone();
+        let Ok(view) = ctx.run_part(|| archive.snapshot.open(ctx, &entry_name))? else {
+            return Ok(None);
+        };
+        if u64_from_index(view.window().len()) > MAX_TECHREP_XML_BYTES {
+            return Ok(None);
+        }
+        if let Some(next) = self.techrep_docs_loaded.checked_add(1) {
+            self.techrep_docs_loaded = next;
+        }
+        osm::parse(ctx, view.window())
+    }
+
     pub(crate) fn extract_all_rep_images(
         &mut self,
         ctx: &DecodeContext<'_>,
-        root: View<'_>,
-        snapshot: Option<&ArchiveSnapshot<'_>>,
+        archive: Option<CatalogArchive<'_>>,
         ir: &mut CadIr,
-        sink: &mut MaterialSink<'_>,
+        mat_stats: &mut MaterialStats,
+        losses: &mut Vec<LossNote>,
     ) -> Result<(), CodecError> {
-        let Some(snap) = snapshot else {
+        let Some(archive) = archive else {
             return Ok(());
         };
-        let records: Vec<RepImageRecord> = self.images_by_id.values().cloned().collect();
+        let records: Vec<RepImageRecord> = self.images_by_doc_and_id.values().cloned().collect();
         for img in records {
             if self
-                .extract_single_image(ctx, root, snap, &img, ir, sink)?
+                .extract_single_image(ctx, archive, &img, ir, mat_stats, losses)?
                 .is_none()
             {
-                sink.stats.has_opaque_material_payload = true;
+                mat_stats.has_opaque_material_payload = true;
             }
         }
         Ok(())
@@ -226,19 +243,21 @@ impl MaterialCatalog {
     fn extract_single_image(
         &mut self,
         ctx: &DecodeContext<'_>,
-        root: View<'_>,
-        snapshot: &ArchiveSnapshot<'_>,
+        archive: CatalogArchive<'_>,
         img: &RepImageRecord,
         ir: &mut CadIr,
-        sink: &mut MaterialSink<'_>,
+        mat_stats: &mut MaterialStats,
+        losses: &mut Vec<LossNote>,
     ) -> Result<Option<(AssetId, String)>, CodecError> {
+        let snapshot = archive.snapshot;
+        let member_index = archive.member_index;
         let target = img
             .associated_file
             .as_deref()
             .or(img.primary_file_name.as_deref());
         let Some(target) = target else {
             if self.failed_images.insert(img.id.clone()) {
-                sink.losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
                     "`<CATRepresentationImage id=\"{}\">` omits `associatedFile` and `<V_PrimaryFileName>`",
                     img.id
                 )));
@@ -251,12 +270,12 @@ impl MaterialCatalog {
             return Ok(Some(existing.clone()));
         }
 
-        let Some(entry) = container::resolve_member_name(snapshot, target) else {
+        let Some(entry) = container::resolve_member_name_indexed(snapshot, member_index, target)
+        else {
             if self.failed_images.insert(target_key) {
-                sink.losses
-                    .push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
-                        "referenced `<CATRepImage>` archive member `{target}` is missing"
-                    )));
+                losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                    "referenced `<CATRepImage>` archive member `{target}` is missing"
+                )));
             }
             return Ok(None);
         };
@@ -268,37 +287,7 @@ impl MaterialCatalog {
             return Ok(Some(existing));
         }
 
-        if let Some(declared_fmt) = img.format.as_deref() {
-            if !is_supported_image_format(declared_fmt) {
-                if self.failed_images.insert(member_key) {
-                    sink.losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
-                        "`<CATRepImage>` member `{member_name}` declares unsupported image format `{declared_fmt}`"
-                    )));
-                }
-                return Ok(None);
-            }
-        }
-        if let Some(declared_mime) = img.mime_type.as_deref() {
-            if !is_supported_image_mime(declared_mime) {
-                if self.failed_images.insert(member_key) {
-                    sink.losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
-                        "`<CATRepImage>` member `{member_name}` declares unsupported MIME type `{declared_mime}`"
-                    )));
-                }
-                return Ok(None);
-            }
-        }
-        if !is_supported_image_extension(&member_name) {
-            if self.failed_images.insert(member_key) {
-                sink.losses
-                    .push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
-                    "`<CATRepImage>` member `{member_name}` uses an unsupported image extension"
-                )));
-            }
-            return Ok(None);
-        }
-
-        if self.asset_by_member.len() >= MAX_IMAGE_ASSETS
+        if self.extracted_images >= MAX_IMAGE_ASSETS
             || entry.encrypted
             || entry.uncompressed_size > MAX_IMAGE_ASSET_BYTES
             || !matches!(
@@ -307,21 +296,8 @@ impl MaterialCatalog {
             )
         {
             if self.failed_images.insert(member_key) {
-                sink.losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
                     "`<CATRepImage>` member `{member_name}` exceeds admission bounds or uses an unsupported method"
-                )));
-            }
-            return Ok(None);
-        }
-
-        let Some(next_total) = self.total_image_bytes.checked_add(entry.uncompressed_size) else {
-            return Ok(None);
-        };
-        if next_total > MAX_TOTAL_IMAGE_BYTES {
-            if self.failed_images.insert(member_key) {
-                sink.losses
-                    .push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
-                    "`<CATRepImage>` member `{member_name}` exceeds total embedded image byte cap"
                 )));
             }
             return Ok(None);
@@ -331,28 +307,45 @@ impl MaterialCatalog {
             Ok(view) => view,
             Err(error) => {
                 if self.failed_images.insert(member_key) {
-                    sink.losses
-                        .push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
-                            "`<CATRepImage>` member `{member_name}` could not be expanded: {error}"
-                        )));
+                    losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                        "`<CATRepImage>` member `{member_name}` could not be expanded: {error}"
+                    )));
                 }
-                let part = container::entry_part(root, snapshot, &member_name);
-                sink.given_up
-                    .push(ctx.give_up_part(part, Cause::Unreadable, error)?);
                 return Ok(None);
             }
         };
 
         let bytes = view.window();
-        let Some(detected_mime) = validate_png_or_jpeg(bytes, img.format.as_deref()) else {
+        let actual_len = u64_from_index(bytes.len());
+        if actual_len > MAX_IMAGE_ASSET_BYTES {
             if self.failed_images.insert(member_key) {
-                sink.losses
-                    .push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
-                    "`<CATRepImage>` member `{member_name}` failed PNG/JPEG magic header validation"
+                losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                    "`<CATRepImage>` member `{member_name}` exceeds admission bounds"
                 )));
             }
             return Ok(None);
+        }
+        let Some(next_total) = self.total_image_bytes.checked_add(actual_len) else {
+            return Ok(None);
         };
+        if next_total > MAX_TOTAL_IMAGE_BYTES {
+            if self.failed_images.insert(member_key) {
+                losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                    "`<CATRepImage>` member `{member_name}` exceeds total embedded image byte cap"
+                )));
+            }
+            return Ok(None);
+        }
+
+        let media_type = image_media_type_from_bytes(bytes).or_else(|| {
+            // The targa form has no leading signature.
+            container::has_extension(&member_name, "tga").then_some("image/x-tga")
+        });
+        if media_type.is_none() {
+            losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                "`<CATRepImage>` member `{member_name}` is not a recognised picture; its bytes are kept without a media type"
+            )));
+        }
 
         let asset_ord = ir.model.assets.len();
         let asset_id = AssetId::mint(format!("3dxml:model:asset#img{asset_ord}"))
@@ -363,12 +356,12 @@ impl MaterialCatalog {
             "retain 3DXML texture image",
             asset_id.clone(),
             Some(display_name),
-            Some(detected_mime),
+            media_type,
             bytes,
         )?
         else {
             if self.failed_images.insert(member_key) {
-                sink.losses.push(
+                losses.push(
                     ThreeDxmlLossCode::MaterialDecodePending
                         .note(format!("`<CATRepImage>` member `{member_name}` is empty")),
                 );
@@ -379,7 +372,10 @@ impl MaterialCatalog {
         ctx.charge_entities(1, "3DXML texture image asset")?;
         ir.model.assets.push(asset);
         self.total_image_bytes = next_total;
-        sink.stats.resolved_image_members.insert(member_key.clone());
+        if let Some(next) = self.extracted_images.checked_add(1) {
+            self.extracted_images = next;
+        }
+        mat_stats.resolved_image_members.insert(member_key.clone());
         let pair = (asset_id, member_name);
         self.asset_by_member.insert(member_key, pair.clone());
         self.asset_by_member.insert(target_key, pair.clone());
@@ -423,43 +419,90 @@ impl MaterialCatalog {
                         .get(&(doc_key.to_owned(), dom_id.clone()))
                 }
                 .or_else(|| self.domains_by_id.get(dom_id));
-                let Some(d) = dom else {
+                let Some(domain) = dom else {
                     mat_stats.has_opaque_material_payload = true;
                     continue;
                 };
-                if spec.color.is_none() {
-                    spec.color = d.color.or(d.params.diffuse);
-                }
-                apply_params_to_properties(&d.params, &mut spec.properties);
-                for link in &d.texture_links {
-                    if let Some(tex_ref) =
-                        self.resolve_texture_link(link, &d.params.uv_transform, mat_stats)
-                    {
-                        let dup = spec.textures.iter().any(|existing| {
-                            existing.asset_guid == tex_ref.asset_guid
-                                && existing.slot == tex_ref.slot
-                        });
-                        if !dup {
-                            spec.textures.push(tex_ref);
-                        }
-                    } else {
-                        mat_stats.has_opaque_material_payload = true;
-                    }
-                }
+                self.apply_domain(domain, &mut spec, mat_stats);
             }
         }
 
         (mref.name.clone(), spec)
     }
 
-    fn resolve_texture_link(
+    /// Adds what one rendering domain states to `spec`. Earlier domains win.
+    fn apply_domain(
         &self,
-        link: &TextureLinkRecord,
-        fallback_tf: &TextureTransform,
+        domain: &MaterialDomainRecord,
+        spec: &mut ResolvedMaterialSpec,
+        mat_stats: &mut MaterialStats,
+    ) {
+        let default = Rendering::default();
+        let rendering = domain.rendering.as_ref().unwrap_or(&default);
+        if spec.color.is_none() {
+            if let Some(AttrValue::Vector([r, g, b])) = rendering.get("DiffuseColor") {
+                let transparency = rendering.number("Transparency").unwrap_or(0.0);
+                spec.color = Some(RgbaColor {
+                    r: *r,
+                    g: *g,
+                    b: *b,
+                    a: 1.0 - transparency,
+                });
+            }
+        }
+        for name in &rendering.unread {
+            mat_stats
+                .unread
+                .insert(format!("the rendering attribute `{name}`"));
+        }
+        let mut target = None;
+        for (name, value) in &rendering.attrs {
+            let key = property_name(name);
+            match value {
+                AttrValue::Number(number) => insert_real(&mut spec.properties, &key, *number),
+                AttrValue::Flag(flag) => {
+                    insert_real(&mut spec.properties, &key, f64::from(u8::from(*flag)));
+                }
+                AttrValue::Vector(vector) => {
+                    for (channel, number) in ["r", "g", "b"].into_iter().zip(vector) {
+                        insert_real(&mut spec.properties, &format!("{key}_{channel}"), *number);
+                    }
+                }
+                AttrValue::Target(link) if name == "TextureImage" => target = Some(link),
+                AttrValue::Target(_) => {
+                    mat_stats
+                        .unread
+                        .insert(format!("the rendering reference `{name}`"));
+                }
+            }
+        }
+        // The feature file names the picture of the domain; the relation of the
+        // domain repeats it.
+        let targets: Vec<&MaterialTargetRef> = match target {
+            Some(target) => vec![target],
+            None => domain.texture_links.iter().collect(),
+        };
+        for target in targets {
+            match self.texture(target, rendering, mat_stats) {
+                Some(texture) => {
+                    if spec.textures.iter().all(|other| {
+                        other.asset_guid != texture.asset_guid || other.slot != texture.slot
+                    }) {
+                        spec.textures.push(texture);
+                    }
+                }
+                None => mat_stats.has_opaque_material_payload = true,
+            }
+        }
+    }
+
+    fn texture(
+        &self,
+        target: &MaterialTargetRef,
+        rendering: &Rendering,
         mat_stats: &mut MaterialStats,
     ) -> Option<TextureRef> {
-        let img = self.find_rep_image(&link.target);
-        let asset_pair = match img {
+        let asset_pair = match self.find_rep_image(target) {
             Some(record) => {
                 let key = record
                     .associated_file
@@ -470,40 +513,41 @@ impl MaterialCatalog {
             }
             None => self
                 .asset_by_member
-                .get(&link.target.fragment.to_ascii_lowercase())
-                .or_else(|| {
-                    link.target
-                        .document
-                        .as_deref()
-                        .and_then(|d| self.asset_by_member.get(&d.to_ascii_lowercase()))
-                }),
+                .get(&target.fragment.to_ascii_lowercase()),
         };
+        let (asset_id, member_name) = asset_pair?;
 
-        let Some((asset_id, member_name)) = asset_pair else {
-            mat_stats.has_opaque_material_payload = true;
-            return None;
-        };
-
-        let mut tf = link.transform.clone();
-        merge_transform(&mut tf, fallback_tf);
+        for flip in ["FlipU", "FlipV"] {
+            if rendering.get(flip) == Some(&AttrValue::Flag(true)) {
+                mat_stats
+                    .unread
+                    .insert(format!("a texture with `{flip}` set"));
+            }
+        }
+        // Zero is the only value whose meaning is evident for these.
+        for name in ["Rotation", "WrappingModeU", "WrappingModeV"] {
+            if rendering.number(name).is_some_and(|value| value != 0.0) {
+                mat_stats
+                    .unread
+                    .insert(format!("a texture with a nonzero `{name}`"));
+            }
+        }
+        let real = |name: &str| rendering.number(name).and_then(FiniteReal::new);
         let mapping = TextureMap2d {
-            coordinates: Some(cadmpeg_core::nonblank_const!("UV0")),
-            u_scale: tf.u_scale.and_then(FiniteReal::new),
-            v_scale: tf.v_scale.and_then(FiniteReal::new),
-            u_offset: tf.u_offset.and_then(FiniteReal::new),
-            v_offset: tf.v_offset.and_then(FiniteReal::new),
-            rotation: tf.rotation_rad.and_then(Angle::new),
-            repeat_u: tf.repeat_u,
-            repeat_v: tf.repeat_v,
+            uvw_source: rendering
+                .number("MappingType")
+                .and_then(|value| format!("{value}").parse().ok()),
+            u_scale: real("ScaleU"),
+            v_scale: real("ScaleV"),
+            u_offset: real("TranslationU"),
+            v_offset: real("TranslationV"),
             ..TextureMap2d::new()
         };
-
-        let slot = normalize_texture_slot(link.slot.as_deref());
         Some(TextureRef {
             paths: vec![member_name.clone()],
             ..TextureRef::new(
                 TextureAssetId::Asset(asset_id.clone()),
-                slot.to_owned(),
+                DIFFUSE_SLOT.to_owned(),
                 DEFAULT_TEXTURE_SCHEMA.to_owned(),
                 mapping,
             )
@@ -530,177 +574,27 @@ impl MaterialCatalog {
     }
 }
 
-fn load_techrep_member(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
-    snapshot: &ArchiveSnapshot<'_>,
-    target: &str,
-    catalog: &mut MaterialCatalog,
-    given_up: &mut Vec<GivenUpPart>,
-) -> Result<Option<MaterialParams>, CodecError> {
-    if catalog.techrep_docs_loaded >= MAX_TECHREP_DOCS {
-        return Ok(None);
-    }
-    let Some(entry) = container::resolve_member_name(snapshot, target) else {
-        return Ok(None);
-    };
-    if entry.encrypted
-        || entry.uncompressed_size > MAX_TECHREP_XML_BYTES
-        || !matches!(
-            entry.compression,
-            ZipCompression::Stored | ZipCompression::Deflate | ZipCompression::Zstd
-        )
-    {
-        return Ok(None);
-    }
-    let entry_name = entry.name.clone();
-    let outcome = ctx.run_part(|| {
-        let view = snapshot.open(ctx, &entry_name)?;
-        material_xml::parse_techrep_xml(ctx, view.window())
-    })?;
-    match outcome {
-        Ok(parsed) => {
-            if let Some(next) = catalog.techrep_docs_loaded.checked_add(1) {
-                catalog.techrep_docs_loaded = next;
-            }
-            Ok(parsed)
+/// `DiffuseColor` as `diffuse_color`, `WrappingModeU` as `wrapping_mode_u`.
+fn property_name(attr: &str) -> String {
+    let mut name = String::with_capacity(attr.len().checked_add(4).unwrap_or(attr.len()));
+    for character in attr.chars() {
+        if character.is_ascii_uppercase() && !name.is_empty() {
+            name.push('_');
         }
-        Err(error) => {
-            let part = container::entry_part(root, snapshot, &entry_name);
-            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
-            Ok(None)
-        }
+        name.push(character.to_ascii_lowercase());
     }
-}
-
-fn merge_material_params(domain: &mut MaterialDomainRecord, parsed: MaterialParams) {
-    if domain.color.is_none() {
-        domain.color = parsed.diffuse;
-    }
-    if domain.params.diffuse.is_none() {
-        domain.params.diffuse = parsed.diffuse;
-    }
-    if domain.params.ambient.is_none() {
-        domain.params.ambient = parsed.ambient;
-    }
-    if domain.params.specular.is_none() {
-        domain.params.specular = parsed.specular;
-    }
-    if domain.params.emissive.is_none() {
-        domain.params.emissive = parsed.emissive;
-    }
-    if domain.params.opacity.is_none() {
-        domain.params.opacity = parsed.opacity;
-    }
-    if domain.params.roughness.is_none() {
-        domain.params.roughness = parsed.roughness;
-    }
-    if domain.params.shininess.is_none() {
-        domain.params.shininess = parsed.shininess;
-    }
-    if domain.params.metallic.is_none() {
-        domain.params.metallic = parsed.metallic;
-    }
-    merge_transform(&mut domain.params.uv_transform, &parsed.uv_transform);
-    for link in parsed.texture_links {
-        push_texture_link(&mut domain.texture_links, link);
-    }
-    domain.params.decoded_any |= parsed.decoded_any;
-}
-
-fn apply_params_to_properties(
-    params: &MaterialParams,
-    out: &mut BTreeMap<cadmpeg_core::text::NonBlankString, FiniteReal>,
-) {
-    if let Some(c) = params.ambient {
-        insert_real(out, cadmpeg_core::nonblank_const!("ambient_r"), c.r);
-        insert_real(out, cadmpeg_core::nonblank_const!("ambient_g"), c.g);
-        insert_real(out, cadmpeg_core::nonblank_const!("ambient_b"), c.b);
-    }
-    if let Some(c) = params.specular {
-        insert_real(out, cadmpeg_core::nonblank_const!("specular_r"), c.r);
-        insert_real(out, cadmpeg_core::nonblank_const!("specular_g"), c.g);
-        insert_real(out, cadmpeg_core::nonblank_const!("specular_b"), c.b);
-    }
-    if let Some(c) = params.emissive {
-        insert_real(out, cadmpeg_core::nonblank_const!("emissive_r"), c.r);
-        insert_real(out, cadmpeg_core::nonblank_const!("emissive_g"), c.g);
-        insert_real(out, cadmpeg_core::nonblank_const!("emissive_b"), c.b);
-    }
-    if let Some(v) = params.opacity {
-        insert_real(out, cadmpeg_core::nonblank_const!("opacity"), v);
-    }
-    if let Some(v) = params.roughness {
-        insert_real(out, cadmpeg_core::nonblank_const!("roughness"), v);
-    }
-    if let Some(v) = params.shininess {
-        insert_real(out, cadmpeg_core::nonblank_const!("shininess"), v);
-    }
-    if let Some(v) = params.metallic {
-        insert_real(out, cadmpeg_core::nonblank_const!("metallic"), v);
-    }
+    name
 }
 
 fn insert_real(
     out: &mut BTreeMap<cadmpeg_core::text::NonBlankString, FiniteReal>,
-    key: cadmpeg_core::text::NonBlankString,
+    key: &str,
     value: f64,
 ) {
-    if let Some(real) = FiniteReal::new(value) {
+    if let (Some(key), Some(real)) = (
+        cadmpeg_core::text::NonBlankString::new(key.to_owned()),
+        FiniteReal::new(value),
+    ) {
         out.entry(key).or_insert(real);
     }
-}
-
-fn normalize_texture_slot(raw: Option<&str>) -> &'static str {
-    let Some(raw) = raw else {
-        return DEFAULT_TEXTURE_SLOT;
-    };
-    let lower = raw.trim().to_ascii_lowercase();
-    if lower.contains("bump") || lower.contains("normal") {
-        "generic_bump"
-    } else if lower.contains("rough") {
-        "generic_roughness"
-    } else if lower.contains("spec") || lower.contains("gloss") {
-        "generic_reflectivity_at_0deg"
-    } else {
-        DEFAULT_TEXTURE_SLOT
-    }
-}
-
-fn is_supported_image_format(fmt: &str) -> bool {
-    let lower = fmt.trim().to_ascii_lowercase();
-    matches!(lower.as_str(), "png" | "jpg" | "jpeg")
-}
-
-fn is_supported_image_mime(mime: &str) -> bool {
-    let lower = mime.trim().to_ascii_lowercase();
-    matches!(lower.as_str(), "image/png" | "image/jpeg" | "image/jpg")
-}
-
-fn is_supported_image_extension(name: &str) -> bool {
-    container::has_extension(name, "png")
-        || container::has_extension(name, "jpg")
-        || container::has_extension(name, "jpeg")
-}
-
-fn validate_png_or_jpeg(bytes: &[u8], declared_format: Option<&str>) -> Option<&'static str> {
-    let mime = image_media_type_from_bytes(bytes)?;
-    let valid_magic = match mime {
-        "image/png" => bytes.starts_with(&PNG_MAGIC),
-        "image/jpeg" => bytes.starts_with(&JPEG_MAGIC),
-        _ => false,
-    };
-    if !valid_magic {
-        return None;
-    }
-    if let Some(fmt) = declared_format {
-        let lower = fmt.trim().to_ascii_lowercase();
-        if lower == "png" && mime != "image/png" {
-            return None;
-        }
-        if matches!(lower.as_str(), "jpg" | "jpeg") && mime != "image/jpeg" {
-            return None;
-        }
-    }
-    Some(mime)
 }

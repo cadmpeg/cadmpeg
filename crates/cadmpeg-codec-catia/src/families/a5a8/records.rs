@@ -2004,7 +2004,8 @@ pub(in crate::families) fn a5_surfaces_from_records(
     let owned = matches!(scope, A5SurfaceScope::Owned);
     let mut surfaces = Vec::new();
     for frame in family_frames_from_records(records, ConsolidatedFamily::A, 0x34) {
-        if let Some(surface) = a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, owned)?
+        if let Some(surface) =
+            a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, owned, false)?
         {
             surfaces.push(surface);
         }
@@ -2019,9 +2020,11 @@ pub(in crate::families) fn a5_surface_from_record_in_sources(
     record: &ConsolidatedRecord,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FreeformSurface>, CodecError> {
-    if record.family() != ConsolidatedFamily::A || record.class() != 0x34 {
-        return Ok(None);
-    }
+    let packed_only = match (record.family(), record.class()) {
+        (ConsolidatedFamily::A, 0x34) => false,
+        (ConsolidatedFamily::B, 0x34) => true,
+        _ => return Ok(None),
+    };
     let Some(payload) =
         record.payload_bytes_charged(ctx, data, sources, "catia_a5_surface_payload")?
     else {
@@ -2034,11 +2037,29 @@ pub(in crate::families) fn a5_surface_from_record_in_sources(
         end: payload.len(),
         header_token: record.header_token(),
     };
-    if let Some(surface) = a5_surface_with_offset(ctx, &payload, frame, source_pos, refusal, false)?
-    {
-        return Ok(Some(surface));
+    if !packed_only {
+        if let Some(surface) =
+            a5_surface_with_offset(ctx, &payload, frame, source_pos, refusal, false, false)?
+        {
+            return Ok(Some(surface));
+        }
     }
-    a5_surface_with_offset(ctx, &payload, frame, source_pos, refusal, true)
+    a5_surface_with_offset(ctx, &payload, frame, source_pos, refusal, true, packed_only)
+}
+
+pub(in crate::families) fn b2_packed_surface_from_record(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    record: &ConsolidatedRecord,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<FreeformSurface>, CodecError> {
+    let Some(frame) =
+        family_frames_from_records(std::slice::from_ref(record), ConsolidatedFamily::B, 0x34)
+            .next()
+    else {
+        return Ok(None);
+    };
+    a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, true, true)
 }
 
 #[cfg(test)]
@@ -2049,7 +2070,7 @@ fn a5_surface(
     refusal: &mut crate::nurbs::LaneRefusals,
     owned: bool,
 ) -> Result<Option<FreeformSurface>, CodecError> {
-    a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, owned)
+    a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, owned, false)
 }
 
 fn a5_surface_with_offset(
@@ -2059,6 +2080,7 @@ fn a5_surface_with_offset(
     source_offset: usize,
     refusal: &mut crate::nurbs::LaneRefusals,
     owned: bool,
+    packed_only: bool,
 ) -> Result<Option<FreeformSurface>, CodecError> {
     let ConsolidatedFrame {
         pos, payload, end, ..
@@ -2104,10 +2126,6 @@ fn a5_surface_with_offset(
     let Some(&mode) = data.get(at) else {
         return Ok(None);
     };
-    let Some(next) = at.checked_add(1_usize) else {
-        return Ok(None);
-    };
-    at = next;
     if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&u_distinct)
         || !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&v_distinct)
     {
@@ -2129,6 +2147,30 @@ fn a5_surface_with_offset(
         return Ok(None);
     };
     let (u_count, v_count) = (u_axis.pole_count, v_axis.pole_count);
+    if packed_only && matches!(mode, 0x01 | 0x05) {
+        return Ok(None);
+    }
+    if !matches!(mode, 0x01 | 0x05) {
+        return a5_packed_surface(
+            ctx,
+            data,
+            PackedA5Header {
+                pos,
+                at,
+                end,
+                source_offset,
+                u_degree,
+                v_degree,
+                u_axis,
+                v_axis,
+            },
+            refusal,
+        );
+    }
+    let Some(next) = at.checked_add(1_usize) else {
+        return Ok(None);
+    };
+    at = next;
     let Some(poles) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
     };
@@ -2252,6 +2294,394 @@ fn a5_surface_with_offset(
     }
     if geometry.is_some() && (unmarked_weights || tail.alternate_terminal) {
         refusal.push_surface_weight_grid_inferred(source_offset);
+    }
+    Ok(geometry.map(|geometry| FreeformSurface {
+        pos: source_offset,
+        identity: None,
+        geometry,
+    }))
+}
+
+struct PackedA5Header {
+    pos: usize,
+    at: usize,
+    end: usize,
+    source_offset: usize,
+    u_degree: u32,
+    v_degree: u32,
+    u_axis: SplineAxis,
+    v_axis: SplineAxis,
+}
+
+struct MsbWordBitReader<'a> {
+    view: View<'a>,
+    word: u64,
+    bits_left: u8,
+}
+
+impl<'a> MsbWordBitReader<'a> {
+    fn new(view: View<'a>) -> Self {
+        Self {
+            view,
+            word: 0,
+            bits_left: 0,
+        }
+    }
+
+    fn read_bits(&mut self, count: u8) -> Option<u64> {
+        if count == 0 || count > 64 {
+            return None;
+        }
+        let mut remaining = count;
+        let mut out = 0_u64;
+        while remaining > 0 {
+            if self.bits_left == 0 {
+                self.word = self.view.u64_le()?;
+                self.bits_left = 64;
+            }
+            let take = remaining.min(self.bits_left);
+            let shift = self.bits_left.checked_sub(take)?;
+            let mask = if take == 64 {
+                u64::MAX
+            } else {
+                1_u64.checked_shl(u32::from(take))?.checked_sub(1)?
+            };
+            let chunk = (self.word >> shift) & mask;
+            out = if take == 64 {
+                chunk
+            } else {
+                out.checked_shl(u32::from(take))? | chunk
+            };
+            let rem_mask = if shift == 0 {
+                0
+            } else {
+                1_u64.checked_shl(u32::from(shift))?.checked_sub(1)?
+            };
+            self.word &= rem_mask;
+            self.bits_left = shift;
+            remaining = remaining.checked_sub(take)?;
+        }
+        Some(out)
+    }
+
+    fn finish(self) -> bool {
+        self.view.remaining() == 0 && self.word == 0
+    }
+}
+
+fn parse_packed_a5_tail(
+    tail: &[u8],
+    u_distinct_len: usize,
+    v_distinct_len: usize,
+    poles: usize,
+) -> Option<(bool, usize)> {
+    if tail.first() != Some(&0x36) {
+        return None;
+    }
+    let flags = *tail.get(1)?;
+    if (flags & !0x63) != 0 || (flags & 0x02) == 0 {
+        return None;
+    }
+    let non_rational = (flags & 0x01) != 0;
+    let has_u = (flags & 0x20) != 0;
+    let has_v = (flags & 0x40) != 0;
+    if has_u != (u_distinct_len > 2) || has_v != (v_distinct_len > 2) {
+        return None;
+    }
+    let mut at = 2_usize;
+    if has_u {
+        let count = usize::try_from(compact_int(tail, &mut at)?).ok()?;
+        if count != u_distinct_len.checked_sub(1)? {
+            return None;
+        }
+    }
+    if has_v {
+        let count = usize::try_from(compact_int(tail, &mut at)?).ok()?;
+        if count != v_distinct_len.checked_sub(1)? {
+            return None;
+        }
+    }
+    let _t1 = f64_le(tail, at)?;
+    at = at.checked_add(8)?;
+    let _t2 = f64_le(tail, at)?;
+    at = at.checked_add(8)?;
+    let remaining = tail.len().checked_sub(at)?;
+    if non_rational {
+        if remaining != 0 {
+            return None;
+        }
+        Some((false, at))
+    } else {
+        if remaining != poles.checked_mul(8)? {
+            return None;
+        }
+        Some((true, at))
+    }
+}
+
+fn a5_packed_surface(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    header: PackedA5Header,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<Option<FreeformSurface>, CodecError> {
+    let PackedA5Header {
+        pos,
+        at,
+        end,
+        source_offset,
+        u_degree,
+        v_degree,
+        u_axis,
+        v_axis,
+    } = header;
+    let (u_count, v_count) = (u_axis.pole_count, v_axis.pole_count);
+    let Some(poles) = crate::nurbs_surface_control_count(u_count, v_count) else {
+        return Ok(None);
+    };
+    let (Some(len_end), Some(u_minus_1), Some(v_minus_1)) = (
+        at.checked_add(4),
+        u_count.checked_sub(1),
+        v_count.checked_sub(1),
+    ) else {
+        return Ok(None);
+    };
+    let Some(block_len_u32) = View::u32_le_at(data, at) else {
+        return Ok(None);
+    };
+    let Ok(block_len) = usize::try_from(block_len_u32) else {
+        return Ok(None);
+    };
+    let Some(block_end) = len_end.checked_add(block_len) else {
+        return Ok(None);
+    };
+    if block_end > end {
+        return Ok(None);
+    }
+    let Some(init_count) = u_count.checked_add(v_count).and_then(|n| n.checked_sub(1)) else {
+        return Ok(None);
+    };
+    let Some(init_bytes) = init_count.checked_mul(24) else {
+        return Ok(None);
+    };
+    let Some(rest_bytes) = block_len.checked_sub(init_bytes) else {
+        return Ok(None);
+    };
+    if !rest_bytes.is_multiple_of(8) {
+        return Ok(None);
+    }
+    let Some(min_bits) = u_minus_1
+        .checked_mul(v_minus_1)
+        .and_then(|n| n.checked_mul(3))
+        .and_then(|n| n.checked_mul(6))
+    else {
+        return Ok(None);
+    };
+    let Some(rest_bits) = rest_bytes.checked_mul(8) else {
+        return Ok(None);
+    };
+    if min_bits > rest_bits {
+        return Ok(None);
+    }
+    let Some(tail) = data.get(block_end..end) else {
+        return Ok(None);
+    };
+    let Some((rational, weights_offset)) = parse_packed_a5_tail(
+        tail,
+        u_axis.lane.knots.len(),
+        v_axis.lane.knots.len(),
+        poles,
+    ) else {
+        return Ok(None);
+    };
+    let Some(init_end) = len_end.checked_add(init_bytes) else {
+        return Ok(None);
+    };
+    let retained = View::over_retained(data);
+    let (Some(mut init_view), Some(rest_view)) = (
+        retained.child(len_end, init_end),
+        retained.child(init_end, block_end),
+    ) else {
+        return Ok(None);
+    };
+    let mut grid = ctx.alloc_filled(
+        poles,
+        Point3::new(0.0, 0.0, 0.0),
+        "catia_a5_packed_nurbs_poles",
+    )?;
+    let read_pt = |view: &mut View<'_>| -> Option<Point3> {
+        let (x, y, z) = (view.f64_le()?, view.f64_le()?, view.f64_le()?);
+        (x.is_finite() && y.is_finite() && z.is_finite()).then(|| Point3::new(x, y, z))
+    };
+    let Some(corner) = read_pt(&mut init_view) else {
+        return Ok(None);
+    };
+    let Some(slot0) = grid.get_mut(0) else {
+        return Ok(None);
+    };
+    *slot0 = corner;
+    for v in 1..v_count {
+        let Some(pt) = read_pt(&mut init_view) else {
+            return Ok(None);
+        };
+        let Some(slot) = grid.get_mut(v) else {
+            return Ok(None);
+        };
+        *slot = pt;
+    }
+    for u in 1..u_count {
+        let Some(pt) = read_pt(&mut init_view) else {
+            return Ok(None);
+        };
+        let Some(idx) = u.checked_mul(v_count) else {
+            return Ok(None);
+        };
+        let Some(slot) = grid.get_mut(idx) else {
+            return Ok(None);
+        };
+        *slot = pt;
+    }
+    let mut reader = MsbWordBitReader::new(rest_view);
+    for u in 1..u_count {
+        let (Some(row), Some(prev_row)) = (
+            u.checked_mul(v_count),
+            u.checked_sub(1).and_then(|pu| pu.checked_mul(v_count)),
+        ) else {
+            return Ok(None);
+        };
+        for v in 1..v_count {
+            let Some(pv) = v.checked_sub(1) else {
+                return Ok(None);
+            };
+            let (Some(idx_a), Some(idx_b), Some(idx_c), Some(idx_dst)) = (
+                prev_row.checked_add(v),
+                row.checked_add(pv),
+                prev_row.checked_add(pv),
+                row.checked_add(v),
+            ) else {
+                return Ok(None);
+            };
+            let (Some(pt_a), Some(pt_b), Some(pt_c)) =
+                (grid.get(idx_a), grid.get(idx_b), grid.get(idx_c))
+            else {
+                return Ok(None);
+            };
+            let a_vals = [pt_a.x, pt_a.y, pt_a.z];
+            let b_vals = [pt_b.x, pt_b.y, pt_b.z];
+            let c_vals = [pt_c.x, pt_c.y, pt_c.z];
+            let mut out = [0.0_f64; 3];
+            for ((slot, &av), (&bv, &cv)) in
+                out.iter_mut().zip(&a_vals).zip(b_vals.iter().zip(&c_vals))
+            {
+                let pred = bv + (av - cv);
+                if !pred.is_finite() {
+                    return Ok(None);
+                }
+                let val = if pred.abs() < 1.0 {
+                    let Some(raw) = reader.read_bits(64) else {
+                        return Ok(None);
+                    };
+                    f64::from_bits(raw)
+                } else {
+                    let Some(k_bits) = reader.read_bits(6) else {
+                        return Ok(None);
+                    };
+                    let Ok(k) = u8::try_from(k_bits) else {
+                        return Ok(None);
+                    };
+                    if k == 0 {
+                        pred
+                    } else {
+                        let Some(field) = reader.read_bits(k) else {
+                            return Ok(None);
+                        };
+                        let Some(km1) = k.checked_sub(1) else {
+                            return Ok(None);
+                        };
+                        let Some(sign_mask) = 1_u64.checked_shl(u32::from(km1)) else {
+                            return Ok(None);
+                        };
+                        let Some(low_mask) = sign_mask.checked_sub(1) else {
+                            return Ok(None);
+                        };
+                        let mag = sign_mask | (field & low_mask);
+                        let pb = pred.to_bits();
+                        let vb = if (field & sign_mask) != 0 {
+                            pb.checked_sub(mag)
+                        } else {
+                            pb.checked_add(mag)
+                        };
+                        let Some(vb) = vb else {
+                            return Ok(None);
+                        };
+                        f64::from_bits(vb)
+                    }
+                };
+                if !val.is_finite() {
+                    return Ok(None);
+                }
+                *slot = val;
+            }
+            let Some(dst) = grid.get_mut(idx_dst) else {
+                return Ok(None);
+            };
+            *dst = Point3::new(out[0], out[1], out[2]);
+        }
+    }
+    if !reader.finish() {
+        return Ok(None);
+    }
+    let weights = if rational {
+        let Some(one) = NonZeroReal::new(1.0) else {
+            return Ok(None);
+        };
+        let mut values = ctx.alloc_filled(poles, one, "catia_a5_packed_nurbs_weights")?;
+        let Some(w_start) = block_end.checked_add(weights_offset) else {
+            return Ok(None);
+        };
+        let Some(mut w_view) = retained.child(w_start, end) else {
+            return Ok(None);
+        };
+        for slot in &mut values {
+            let Some(weight) = w_view.f64_le() else {
+                return Ok(None);
+            };
+            if !weight.is_finite() || weight <= 0.0 {
+                return Ok(None);
+            }
+            let Some(checked) = NonZeroReal::new(weight) else {
+                return Ok(None);
+            };
+            *slot = checked;
+        }
+        Some(values)
+    } else {
+        None
+    };
+    let Some(frame_bytes) = data.get(pos..end) else {
+        return Ok(None);
+    };
+    let geometry = crate::nurbs::assemble_nurbs_surface(
+        [
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_axis.knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_axis.knots, false),
+        ],
+        v_count,
+        (grid, weights.map(crate::nurbs::SurfaceWeights::Checked)),
+        "a5 packed surface",
+        refusal,
+        &format_args!("a5 packed NURBS surface record at byte {source_offset}"),
+        Some(crate::nurbs::SourceFrame {
+            kind: A5_NURBS_SURFACE_PART,
+            offset: source_offset,
+            bytes: frame_bytes,
+        }),
+    )?;
+    if geometry.is_some() {
+        refusal.push_nurbs_interiors_inferred(
+            source_offset,
+            [u_axis.inferred_degree, v_axis.inferred_degree],
+        );
     }
     Ok(geometry.map(|geometry| FreeformSurface {
         pos: source_offset,

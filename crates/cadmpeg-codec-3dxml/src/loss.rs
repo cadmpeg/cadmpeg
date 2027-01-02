@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Stable `3DXML` / `3DEXPERIENCE` `.3dxc` transfer-loss vocabulary.
+//! Stable `3DXML` transfer-loss vocabulary.
 
 use cadmpeg_ir::report::loss::{
     LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
@@ -16,14 +16,25 @@ pub(crate) enum ThreeDxmlLossCode {
     RootDocumentMissing,
     RootDocumentUnreadable,
     BodyDecodePending,
-    AssemblyDecodePending,
+    AttributesNotTransferred,
+    DocumentReferenceUnresolved,
+    DocumentMemberUnreadable,
+    StructureElementUnread,
+    DocumentSectionNotTransferred,
     MaterialDecodePending,
     AuthoredBrepOpaque,
     AuthoredTessellationOpaque,
+    BriefcaseStreamNotRead,
+    ExactMeshDisagrees,
     ProductStructureIncomplete,
     TessellationInvalid,
+    RepresentationContentUnread,
     TessellationLodOmitted,
     AppearanceAlphaRefused,
+    ViewNotTransferred,
+    ViewFrameAssumed,
+    PreviewNotTransferred,
+    ViewPropertyNotTransferred,
 }
 }
 
@@ -51,9 +62,25 @@ impl ThreeDxmlLossCode {
             Self::BodyDecodePending => {
                 ("body.decode-pending", LossTaxonomy::GeometryNotTransferred)
             }
-            Self::AssemblyDecodePending => (
-                "assembly.decode-pending",
-                LossTaxonomy::AssemblyPlacementsNotTransferred,
+            Self::AttributesNotTransferred => (
+                "attributes.not-transferred",
+                LossTaxonomy::AttributesNotTransferred,
+            ),
+            Self::DocumentReferenceUnresolved => (
+                "document.reference-unresolved",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::DocumentMemberUnreadable => (
+                "document.member-unreadable",
+                LossTaxonomy::MissingGeometryStream,
+            ),
+            Self::StructureElementUnread => (
+                "assembly.element-unread",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DocumentSectionNotTransferred => (
+                "document.section-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
             ),
             Self::MaterialDecodePending => (
                 "material.decode-pending",
@@ -66,6 +93,13 @@ impl ThreeDxmlLossCode {
                 "authored.tessellation-opaque",
                 LossTaxonomy::GeometryNotTransferred,
             ),
+            Self::BriefcaseStreamNotRead => (
+                "briefcase.stream-not-read",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::ExactMeshDisagrees => {
+                ("exact.mesh-disagrees", LossTaxonomy::GeometryNotTransferred)
+            }
             Self::ProductStructureIncomplete => (
                 "assembly.structure-incomplete",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
@@ -73,9 +107,24 @@ impl ThreeDxmlLossCode {
             Self::TessellationInvalid => {
                 ("tessellation.invalid", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::RepresentationContentUnread => (
+                "representation.content-unread",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::TessellationLodOmitted => (
                 "tessellation.lod-omitted",
                 LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::ViewNotTransferred => {
+                ("view.not-transferred", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::ViewFrameAssumed => ("view.frame-assumed", LossTaxonomy::DecodeDiagnostic),
+            Self::PreviewNotTransferred => {
+                ("preview.not-transferred", LossTaxonomy::AssetNotTransferred)
+            }
+            Self::ViewPropertyNotTransferred => (
+                "view.property-not-transferred",
+                LossTaxonomy::AppearanceReduced,
             ),
         }
     }
@@ -119,8 +168,24 @@ mod tests {
             ),
             (ThreeDxmlLossCode::BodyDecodePending, "body.decode-pending"),
             (
-                ThreeDxmlLossCode::AssemblyDecodePending,
-                "assembly.decode-pending",
+                ThreeDxmlLossCode::AttributesNotTransferred,
+                "attributes.not-transferred",
+            ),
+            (
+                ThreeDxmlLossCode::DocumentReferenceUnresolved,
+                "document.reference-unresolved",
+            ),
+            (
+                ThreeDxmlLossCode::DocumentMemberUnreadable,
+                "document.member-unreadable",
+            ),
+            (
+                ThreeDxmlLossCode::StructureElementUnread,
+                "assembly.element-unread",
+            ),
+            (
+                ThreeDxmlLossCode::DocumentSectionNotTransferred,
+                "document.section-not-transferred",
             ),
             (
                 ThreeDxmlLossCode::MaterialDecodePending,
@@ -135,6 +200,14 @@ mod tests {
                 "authored.tessellation-opaque",
             ),
             (
+                ThreeDxmlLossCode::BriefcaseStreamNotRead,
+                "briefcase.stream-not-read",
+            ),
+            (
+                ThreeDxmlLossCode::ExactMeshDisagrees,
+                "exact.mesh-disagrees",
+            ),
+            (
                 ThreeDxmlLossCode::ProductStructureIncomplete,
                 "assembly.structure-incomplete",
             ),
@@ -143,12 +216,29 @@ mod tests {
                 "tessellation.invalid",
             ),
             (
+                ThreeDxmlLossCode::RepresentationContentUnread,
+                "representation.content-unread",
+            ),
+            (
                 ThreeDxmlLossCode::TessellationLodOmitted,
                 "tessellation.lod-omitted",
             ),
             (
                 ThreeDxmlLossCode::AppearanceAlphaRefused,
                 "appearance.alpha-refused",
+            ),
+            (
+                ThreeDxmlLossCode::ViewNotTransferred,
+                "view.not-transferred",
+            ),
+            (ThreeDxmlLossCode::ViewFrameAssumed, "view.frame-assumed"),
+            (
+                ThreeDxmlLossCode::PreviewNotTransferred,
+                "preview.not-transferred",
+            ),
+            (
+                ThreeDxmlLossCode::ViewPropertyNotTransferred,
+                "view.property-not-transferred",
             ),
         ];
         assert_eq!(ThreeDxmlLossCode::ALL.len(), expected.len());

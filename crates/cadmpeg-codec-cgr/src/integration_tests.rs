@@ -26,6 +26,12 @@ fn detect_bytes(bytes: &[u8]) -> Confidence {
     confidence
 }
 
+fn decode_bytes(bytes: &[u8]) -> DecodeResult {
+    CgrCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode")
+}
+
 fn attr<'a>(decoded: &'a DecodeResult, key: &str) -> Option<&'a str> {
     decoded
         .ir()
@@ -140,16 +146,6 @@ fn inspects_and_decodes_opaque_zlib_cgr_deterministically() {
         .losses
         .iter()
         .any(|l| CgrLossCode::SceneGraphPending.matches(l)));
-    assert!(decoded_a
-        .report()
-        .losses
-        .iter()
-        .any(|l| CgrLossCode::MeshPending.matches(l)));
-    assert!(decoded_a
-        .report()
-        .losses
-        .iter()
-        .any(|l| CgrLossCode::MaterialPending.matches(l)));
 }
 
 #[test]
@@ -404,6 +400,81 @@ fn a_damaged_preview_is_reported_and_an_empty_one_is_not() {
     assert_eq!(preview_losses(&whole[..whole.len() - 1]), 1);
     assert_eq!(preview_losses(&[0, 0, 0, 0]), 0);
     assert_eq!(preview_losses(&whole), 0);
+}
+
+#[test]
+fn main_data_scene_tree_decodes_into_meshes_owned_by_a_definition() {
+    use cadmpeg_cgr::test_support::{square_span, tree, SQUARE_TRIANGLES};
+    use cadmpeg_ir::tessellation::Meshed;
+
+    let mut main = vec![0x62, 0x00];
+    main.extend_from_slice(&tree(true, &[square_span([255, 0, 0, 255])])[6..]);
+    let bytes = build_v5_container(
+        &[
+            StreamSpec::single("SceneGraph", b"property-block"),
+            StreamSpec::single("MainDataStream", &main),
+        ],
+        &[],
+        0xff,
+        true,
+        &[],
+    );
+    assert_eq!(detect_bytes(&bytes), Confidence::High);
+    let decoded = decode_bytes(&bytes);
+    let ir = decoded.ir();
+
+    let surfaces: Vec<_> = ir
+        .model
+        .tessellations
+        .iter()
+        .filter(|mesh| mesh.triangle_count() > 0)
+        .collect();
+    let [surface] = surfaces.as_slice() else {
+        panic!("one surface: {:?}", decoded.report().losses);
+    };
+    assert_eq!(surface.triangle_count(), SQUARE_TRIANGLES);
+    assert_eq!(surface.vertex_normals().len(), 4);
+    assert_eq!(
+        surface
+            .chordal_deflection()
+            .map(cadmpeg_ir::scalar::NonNegativeReal::get),
+        Some(0.25)
+    );
+    assert!(matches!(
+        &surface.of,
+        Meshed::Definition { visible: None, .. }
+    ));
+    // The edge of the surface's own points is a second, triangle-free mesh.
+    assert_eq!(ir.model.tessellations.len(), 2);
+    assert_eq!(ir.model.product_definitions.len(), 1);
+    assert!(ir.model.product_definitions[0].is_root());
+    assert_eq!(ir.model.appearances.len(), 1);
+}
+
+#[test]
+fn empty_scene_emits_no_product_definition_and_overlapping_cfv2_extent_is_rejected() {
+    let empty = simple_cgr(b"opaque-scene-graph");
+    let decoded = decode_bytes(&empty);
+    assert!(decoded.ir().model.tessellations.is_empty());
+    assert!(decoded.ir().model.product_definitions.is_empty());
+
+    let mut bad = build_v5_container(
+        &[StreamSpec::single("SceneGraph", b"opaque-scene-graph")],
+        &[],
+        0xff,
+        true,
+        &[],
+    );
+    let dir_off = u32::from_be_bytes(bad[8..12].try_into().expect("dir_off"));
+    let dir_slice = &mut bad[usize::try_from(dir_off).expect("usize")..];
+    // Locate the sole extent record (phys_off == 64) and point it into the directory.
+    let marker = 64_u32.to_be_bytes();
+    let pos = dir_slice
+        .windows(4)
+        .position(|w| w == marker)
+        .expect("phys_off 64");
+    dir_slice[pos..pos + 4].copy_from_slice(&dir_off.to_be_bytes());
+    assert_eq!(detect_bytes(&bad), Confidence::No);
 }
 
 #[test]

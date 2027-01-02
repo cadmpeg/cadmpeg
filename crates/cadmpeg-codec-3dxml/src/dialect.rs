@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `3DXML` and `3DEXPERIENCE` `.3dxc` source identity.
+//! `3DXML` source identity.
 
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::text::NonBlankString;
 
 pub(crate) mod registry_ids;
 
-use self::registry_ids::{ID_3DXML_3DXC, ID_3DXML_ARCHIVE, ID_3DXML_AUTHORED, ID_3DXML_XML};
+use self::registry_ids::{ID_3DXML_ARCHIVE, ID_3DXML_AUTHORED, ID_3DXML_XML};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ThreeDxmlDialect {
     Archive,
     Authored,
-    ThreeDxc,
     Xml,
 }
 
@@ -24,7 +23,6 @@ impl ThreeDxmlDialect {
         let id = match self {
             Self::Archive => ID_3DXML_ARCHIVE,
             Self::Authored => ID_3DXML_AUTHORED,
-            Self::ThreeDxc => ID_3DXML_3DXC,
             Self::Xml => ID_3DXML_XML,
         };
         let mut matched = DialectMatch::admitted(id);

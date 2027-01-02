@@ -32,8 +32,8 @@ use crate::families::standard::records::{
 use crate::layout::fbb_face_row as fbb_row;
 use crate::mesh_boundary::boundary_cycles;
 use crate::surface_distance::within;
-use crate::trim_packet::handle_width;
 use crate::visualization_table::{VisualizationTable, VisualizationTables};
+use cadmpeg_cgr::trim::handle_width;
 use cadmpeg_ir::math::array::{cross, dot, sub};
 
 const ZERO_COORDINATE: f64 = 1.0e-9;
