@@ -227,6 +227,21 @@ pub(crate) fn inspect(
                 return Err(inspect_cadir(inputs, path).into());
             }
             Err(InspectError::Unrecognized) => {
+                if file
+                    .metadata()
+                    .is_ok_and(|metadata| metadata.len() > limits.max_input_bytes)
+                {
+                    let limit = cadmpeg_core::decode::ResourceLimit::budget_exceeded(
+                        cadmpeg_core::decode::ResourceDimension::InputBytes,
+                        limits.max_input_bytes,
+                        limits.max_input_bytes,
+                        1,
+                        "complete input",
+                    );
+                    return Err(ApplicationError::from(
+                        cadmpeg_core::CodecError::ResourceLimit(limit),
+                    ));
+                }
                 return Err(inspect_unrecognized(inputs, path).into());
             }
             Err(InspectError::Codec {

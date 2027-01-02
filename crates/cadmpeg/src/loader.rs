@@ -93,11 +93,13 @@ pub(crate) fn load_resolved_artifact(
     mut resolved: ResolvedFile<'_>,
 ) -> Result<LoadedDocument, ApplicationError> {
     use std::io::Seek as _;
-    resolved
-        .file
-        .seek(std::io::SeekFrom::Start(0))
-        .with_context(|| format!("rewinding {}", path.display()))?;
-    resolved.prefix.clear();
+    if !matches!(resolved.source, ResolvedSource::Unrecognized) {
+        resolved
+            .file
+            .seek(std::io::SeekFrom::Start(0))
+            .with_context(|| format!("rewinding {}", path.display()))?;
+        resolved.prefix.clear();
+    }
     let companions = companions::Directory::beside(path);
     let arena = DecodeArena::new();
     let ctx =
@@ -243,6 +245,11 @@ fn load_with_resolved(
         }
         ResolvedSource::Cadir => {}
         ResolvedSource::Unrecognized => {
+            let max_bytes = options.policy.limits.max_input_bytes;
+            if cadmpeg_core::decode::u64_from_index(prefix.len()) == max_bytes {
+                ctx.complete_input(&mut file, &mut prefix)
+                    .map_err(|error| artifact_store::read_error(path, error))?;
+            }
             return Err(unrecognized_input(catalog, path).into());
         }
     }
@@ -262,15 +269,20 @@ fn load_with_resolved(
         ReadFailure::ResourceLimit(limit) => {
             ApplicationError::from(cadmpeg_core::CodecError::ResourceLimit(limit))
         }
-        _ if names_decode_sidecar(path) => anyhow!(
-            "{} is a decode sidecar; pass the CADIR document beside it",
-            path.display()
-        )
+        ReadFailure::Io(error) => ApplicationError::from(error),
+        _ if names_decode_sidecar(path) => ConversionRefusal::UnrecognizedInput {
+            message: format!(
+                "{} is a decode sidecar; pass the CADIR document beside it",
+                path.display()
+            ),
+        }
         .into(),
-        error => anyhow!(
-            "{} is neither a recognized CAD file nor a valid .cadir.json document: {error}",
-            path.display()
-        )
+        error => ConversionRefusal::UnrecognizedInput {
+            message: format!(
+                "{} is neither a recognized CAD file nor a valid .cadir.json document: {error}",
+                path.display()
+            ),
+        }
         .into(),
     })?;
     let input_bytes = cadmpeg_core::decode::u64_from_index(prefix.len());
