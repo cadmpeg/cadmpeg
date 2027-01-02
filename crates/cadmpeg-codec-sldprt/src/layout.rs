@@ -106,6 +106,22 @@ pub(crate) mod hole_wizard_catalog_tail_short {
     pub(crate) const SENTINEL_VALUE: u32 = 0xffff_ffff;
 }
 
+/// Byte offsets for the `hole_wizard_record_end_sentinel` record.
+///
+/// Spec §Extrusion feature objects. Record length 20 B.
+///
+/// ```text
+/// The end of a Hole Wizard record after its f64, in place of u32 `1` and eight zero bytes. Zero bytes up to the next object or the end of the stream follow it.
+/// ```
+pub(crate) mod hole_wizard_record_end_sentinel {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `sentinel` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SENTINEL: usize = 16;
+    /// Stated value of `sentinel` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const SENTINEL_VALUE: u32 = 0xffff_ffff;
+}
+
 /// Byte offsets for the `feature_input_shifted_scalar_trailer` record.
 ///
 /// Spec §2. Record length 35 B.
@@ -4254,7 +4270,7 @@ pub(crate) mod loft_section_reference_tail {
 
 /// Byte offsets for the `component_profile_source_placements` record.
 ///
-/// Spec §2. Record length 85 B.
+/// Spec §2. Record length 89 B.
 pub(crate) mod component_profile_source_placements {
     /// Offset of `class_token` (`u16`, little-endian). Spec §2.
     pub(crate) const CLASS_TOKEN: usize = 0;
@@ -4270,6 +4286,8 @@ pub(crate) mod component_profile_source_placements {
     pub(crate) const EXTENDED_SOURCE: usize = 69;
     /// Offset of `late_extended_source` (`u32`, little-endian). Spec §2.
     pub(crate) const LATE_EXTENDED_SOURCE: usize = 81;
+    /// Offset of `versioned_source` (`u32`, little-endian). Spec §2.
+    pub(crate) const VERSIONED_SOURCE: usize = 85;
 }
 
 /// Byte offsets for the `sweep_reference_blob_prefix` record.

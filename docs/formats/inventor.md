@@ -2581,11 +2581,12 @@ A name that another source of the document states, or that a reference stream al
 - The run starts with the extension, a path can hold the unit before it, and no number of an occurrence label is directly after it, as in `Gehäuseä.ipt`.
 - A search character is directly after the extension, it does not start the number of an occurrence label, and the extension is not at the start of the run. This is a value or a count that reads as such a character, as in `part.ipt` before the u32 value 50, or more text, as in `part.ipt.bak`. If the run also ends in an extension, the whole run is a name, and the loss is charged for the extension inside it. A `:` and a digit directly after the extension start the number of an occurrence label. A label gives no name and no loss.
 
-The bytes do not show each error. Three kinds stay without a loss:
+The bytes do not show each error. Four kinds stay without a loss:
 
 - Search characters directly before a name without a count become part of the name. They can be text, as in `Part1part.ipt`, or a binary value: the value 65 before `part.ipt` gives `Apart.ipt`.
 - A name with a `:` and a digit directly after it gives no name, because it reads as an occurrence label. The value 58 is `:`, and can be the count of a next text that starts with a digit.
 - A cut name that equals a stated name is not assumed. `Gehäuse.ipt` gives `use.ipt`. If the document also states `use.ipt`, the document has one external model for the two names.
+- In 8-bit text of a double-byte code page, the second byte of a letter can be 7C, which reads as `|`. The name then starts after that byte, or there is no name. In code page 932, `ポ` is the bytes 83 7C: `ポart.ipt` gives `art.ipt`, and `ポ.ipt` gives no name. No known layout stores a name as 8-bit text.
 
 ## 16. Given-up parts and strict floors
 

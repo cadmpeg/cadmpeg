@@ -45,24 +45,11 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(self.run_gate("1,000", "1,200"), 0)
         self.assertEqual(self.run_gate("1,000", "1,300"), 1)
 
-    def test_only_a_line_that_the_change_adds_accepts_a_cost(self) -> None:
-        old = "step/dump 3.0 an earlier change\n"
-        self.assertEqual(perf_gate.accepted(old, old), {})
-        added = perf_gate.accepted(old, old + "step/check 1.5 the check reads each face\n")
-        self.assertEqual(added, {"step/check": 1.5})
-        self.assertIsNone(perf_gate.ratio_failure("step/check", 100, 150, 1.25, added))
-        self.assertIsNotNone(perf_gate.ratio_failure("step/check", 100, 151, 1.25, added))
-
-    def test_an_accepted_cost_states_a_reason(self) -> None:
-        with self.assertRaises(ValueError):
-            perf_gate.accepted("", "step/dump 2.0\n")
-
     def test_growth_fails_only_when_the_change_makes_it_superlinear(self) -> None:
-        self.assertIsNone(perf_gate.growth_failure("bodies", 2.0, 2.2, 2.3, {}))
-        self.assertIsNone(perf_gate.growth_failure("bodies", 3.4, 3.5, 2.3, {}))
-        self.assertIsNotNone(perf_gate.growth_failure("bodies", 2.0, 3.5, 2.3, {}))
-        self.assertIsNotNone(perf_gate.growth_failure("bodies", None, 3.5, 2.3, {}))
-        self.assertIsNone(perf_gate.growth_failure("bodies", 2.0, 3.5, 2.3, {"growth:bodies": 3.6}))
+        self.assertIsNone(perf_gate.growth_failure("bodies", 2.0, 2.2, 2.3))
+        self.assertIsNone(perf_gate.growth_failure("bodies", 3.4, 3.5, 2.3))
+        self.assertIsNotNone(perf_gate.growth_failure("bodies", 2.0, 3.5, 2.3))
+        self.assertIsNotNone(perf_gate.growth_failure("bodies", None, 3.5, 2.3))
 
 
 class InputTests(unittest.TestCase):

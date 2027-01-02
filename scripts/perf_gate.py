@@ -10,12 +10,8 @@ writes. There is no stored baseline.
 
 The gate fails when a command of the head build executes more than `--limit`
 times the instructions of the base build, or when doubling a generated input
-multiplies the cost of a command by more than `--growth-limit`. A pull request
-accepts a cost by adding a line to `scripts/perf-accept.txt`:
-
-    <job> <largest ratio> <reason>
-
-Only a line that the pull request adds counts, so an old line accepts nothing.
+multiplies the cost of a command by more than `--growth-limit` and by more than
+it does on the base build. `.github/workflows/perf.yml` runs it on `main`.
 
 Instructions are counted with `perf stat` where the machine has a hardware
 counter, and with `valgrind --tool=cachegrind` where it does not, which is the
@@ -44,7 +40,6 @@ LIMIT = 1.25
 # A linear command about doubles its cost when its input doubles. The margin
 # covers sorting and hashing.
 GROWTH_LIMIT = 2.3
-ACCEPT_FILE = "scripts/perf-accept.txt"
 
 
 @dataclass(frozen=True)
@@ -206,36 +201,19 @@ def decoded_bodies(binary: Path, source: Path) -> int | None:
     return json.loads(run.stdout)["payload"].get("geometry.bodies")
 
 
-def accepted(base_text: str, head_text: str) -> dict[str, float]:
-    """The largest ratio that each line new in `head_text` accepts."""
-    old = set(base_text.splitlines())
-    allowed: dict[str, float] = {}
-    for line in head_text.splitlines():
-        if line in old or not line.strip() or line.startswith("#"):
-            continue
-        words = line.split(maxsplit=2)
-        if len(words) < 3:
-            raise ValueError(f"{ACCEPT_FILE}: `{line}` needs a job, a ratio, and a reason")
-        allowed[words[0]] = float(words[1])
-    return allowed
-
-
-def ratio_failure(name: str, base: float, head: float, limit: float, allowed: dict[str, float]) -> str | None:
+def ratio_failure(name: str, base: float, head: float, limit: float) -> str | None:
     ratio = head / base
-    if ratio <= max(limit, allowed.get(name, 0.0)):
+    if ratio <= limit:
         return None
     return f"{name}: {ratio:.2f} times the base instructions (limit {limit})"
 
 
-def growth_failure(
-    name: str, base: float | None, head: float, limit: float, allowed: dict[str, float],
-) -> str | None:
+def growth_failure(name: str, base: float | None, head: float, limit: float) -> str | None:
     """Fail superlinear growth that the base build does not already have."""
-    key = f"growth:{name}"
-    if head <= max(limit, allowed.get(key, 0.0)) or (base is not None and head <= base * 1.1):
+    if head <= limit or (base is not None and head <= base * 1.1):
         return None
     before = "" if base is None else f", base {base:.2f}"
-    return f"{key}: twice the input costs {head:.2f} times the instructions (limit {limit}{before})"
+    return f"growth:{name}: twice the input costs {head:.2f} times the instructions (limit {limit}{before})"
 
 
 def growth_factor(small: Sample, large: Sample, startup: Sample) -> float:
@@ -248,7 +226,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", required=True, type=Path)
     parser.add_argument("--head", required=True, type=Path)
-    parser.add_argument("--base-accept", type=Path, help="the base revision of " + ACCEPT_FILE)
     parser.add_argument("--limit", type=float, default=LIMIT)
     parser.add_argument("--growth-limit", type=float, default=GROWTH_LIMIT)
     parser.add_argument("--counter", choices=("auto", "perf", "cachegrind"), default="auto")
@@ -265,10 +242,6 @@ def main() -> int:
     growth = [g for g in GROWTH if not args.only or re.search(args.only, g.name)]
     jobs = [j for j in JOBS if not args.only or re.search(args.only, j.name)]
     jobs += [g.at(factor) for g in growth for factor in (1, 2)]
-
-    base_accept = args.base_accept.read_text() if args.base_accept and args.base_accept.exists() else ""
-    accept_file = ROOT / ACCEPT_FILE
-    allowed = accepted(base_accept, accept_file.read_text() if accept_file.exists() else "")
 
     with tempfile.TemporaryDirectory(prefix="perf-gate-") as scratch:
         directory = Path(scratch)
@@ -308,7 +281,7 @@ def main() -> int:
             rows.append(f"| {job.name} | {base.instructions / 1e6:.1f} M | {head.instructions / 1e6:.1f} M "
                         f"| {head.instructions / base.instructions:.3f} |")
             name = job.name.split("@")[0] if "@" in job.name else job.name
-            if failure := ratio_failure(name, base.instructions, head.instructions, args.limit, allowed):
+            if failure := ratio_failure(name, base.instructions, head.instructions, args.limit):
                 failures.append(failure)
 
         rows += ["", "| growth | base | head |", "|---|---:|---:|"]
@@ -328,7 +301,7 @@ def main() -> int:
             before = f"{factors['base']:.2f}" if "base" in factors else "-"
             rows.append(f"| {entry.name} ({entry.size} to {2 * entry.size}) | {before} | {factors['head']:.2f} |")
             if failure := growth_failure(
-                    entry.name, factors.get("base"), factors["head"], args.growth_limit, allowed):
+                    entry.name, factors.get("base"), factors["head"], args.growth_limit):
                 failures.append(failure)
 
     failures = sorted(set(failures))

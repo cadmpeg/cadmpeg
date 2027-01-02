@@ -1,36 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Instruction count
 
-# Builds the pull request and the `main` commit under it the same way, then
-# compares the instructions that their commands execute
-# (`scripts/perf_gate.py`). The branch rule does not require this check. To
-# require it, add "instructions against main" to the required checks and remove
-# `paths` below: GitHub never reports a required check that a path filter skips.
+# Builds two commits the same way and compares the instructions that their
+# commands execute (`scripts/perf_gate.py`). A scheduled run compares `main` with
+# the commit that the previous scheduled run read, so each regression fails one
+# run. The builds are too slow to run on each pull request.
 
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'crates/**'
-      - 'corpus/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'rust-toolchain.toml'
-      - '.cargo/**'
-      - 'scripts/perf_gate.py'
-      - 'scripts/perf_inputs.py'
-      - 'scripts/perf-accept.txt'
-      - '.github/workflows/perf.yml'
-      - '!**/*.md'
+  schedule:
+    - cron: "23 */6 * * *"
   workflow_dispatch:
+    inputs:
+      base:
+        description: Commit, branch or tag to compare against. Default is the parent of `head`, or the previous scheduled run.
+      head:
+        description: Commit, branch or tag to measure. Default is the branch of the run.
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -43,12 +33,52 @@ env:
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 256
 
 jobs:
+  range:
+    name: select the commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      base: ${{ steps.range.outputs.base }}
+      head: ${{ steps.range.outputs.head }}
+    steps:
+      - name: Select the commits
+        id: range
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BASE_REF: ${{ inputs.base }}
+          HEAD_REF: ${{ inputs.head }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          commit() { gh api "repos/$REPOSITORY/commits/$1" --jq "${2:-.sha}"; }
+          head="$(commit "${HEAD_REF:-$SHA}")"
+          if [ -n "$BASE_REF" ]; then
+            base="$(commit "$BASE_REF")"
+          elif [ -n "$HEAD_REF" ]; then
+            base="$(commit "$head" '.parents[0].sha')"
+          else
+            # The last scheduled run that ended, whether it passed or failed.
+            base="$(gh api "repos/$REPOSITORY/actions/workflows/perf.yml/runs?event=schedule&status=completed&per_page=20" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][0].head_sha // empty')"
+            if [ -z "$base" ]; then
+              day_ago="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+              base="$(gh api "repos/$REPOSITORY/commits?sha=$head&until=$day_ago&per_page=1" --jq '.[0].sha')"
+            fi
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+
   build:
-    name: instruction count build (${{ matrix.side }})
-    if: github.event.pull_request.draft != true
+    name: build (${{ matrix.side }})
+    needs: range
+    if: needs.range.outputs.base != needs.range.outputs.head
     # Builds this workspace faster than the x64 runner does.
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix:
@@ -57,12 +87,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
-          # The first parent of a pull request's merge commit is `main`.
-          fetch-depth: 2
-
-      - name: Select the base
-        if: matrix.side == 'base'
-        run: git switch --quiet --detach HEAD^1
+          ref: ${{ needs.range.outputs[matrix.side] }}
 
       - name: Install pinned toolchain
         uses: ./.github/actions/pinned-rust
@@ -83,15 +108,14 @@ jobs:
           retention-days: 1
 
   instructions:
-    name: instructions against main
-    needs: build
+    name: compare instruction counts
+    needs: [range, build]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
+      # The script, the fixtures and the generators of the run's own commit.
       - name: Checkout
         uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 2
 
       - uses: actions/download-artifact@v8
         with:
@@ -104,10 +128,12 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -qq -y valgrind
 
       - name: Compare instruction counts
+        env:
+          BASE: ${{ needs.range.outputs.base }}
+          HEAD: ${{ needs.range.outputs.head }}
         run: |
           set -euo pipefail
           chmod +x "$RUNNER_TEMP"/builds/cadmpeg-*
-          git show HEAD^1:scripts/perf-accept.txt > "$RUNNER_TEMP/accept-base" 2>/dev/null || true
+          echo "Commits: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" >> "$GITHUB_STEP_SUMMARY"
           python3 scripts/perf_gate.py \
-            --base "$RUNNER_TEMP/builds/cadmpeg-base" --head "$RUNNER_TEMP/builds/cadmpeg-head" \
-            --base-accept "$RUNNER_TEMP/accept-base"
+            --base "$RUNNER_TEMP/builds/cadmpeg-base" --head "$RUNNER_TEMP/builds/cadmpeg-head"

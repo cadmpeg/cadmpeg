@@ -1,2 +1,0 @@
-# Costs that a pull request accepts. See scripts/perf_gate.py.
-# <job> <largest head / base ratio> <reason>

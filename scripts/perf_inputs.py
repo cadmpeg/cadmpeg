@@ -9,9 +9,7 @@ linear.
 
 from __future__ import annotations
 
-import io
 import struct
-import zipfile
 
 CATIA_MAGIC = b"V5_CFV2\x00"
 CATIA_DIRECTORY = b"CATIA_V5 CB0001\x00"

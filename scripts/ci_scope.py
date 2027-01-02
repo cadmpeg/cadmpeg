@@ -59,7 +59,6 @@ STATIC_ONLY = {
     'docs/arithmetic-boundaries.toml', 'docs/codec-facade.toml', 'docs/evaluations.toml', 'docs/module-layers.toml',
     'corpus/README.md', 'corpus/manifest.example.toml',
     '.github/PULL_REQUEST_TEMPLATE.md', '.github/dependabot.yml',
-    'scripts/perf-accept.txt',
 }
 
 # Single-codec CLI builds in the feature-gate job, by output name.

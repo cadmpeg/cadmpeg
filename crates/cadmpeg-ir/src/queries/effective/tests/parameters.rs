@@ -8,7 +8,8 @@ use super::{
     path, replace_in, scope, with_replacement,
 };
 use crate::design::configuration::{
-    ArrangementRef, OccurrenceOverride, Overrides, ParameterOverride,
+    Arrangement, ArrangementRef, NestedArrangement, OccurrenceOverride, Overrides,
+    ParameterOverride,
 };
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::ids::ParameterId;
@@ -16,16 +17,18 @@ use crate::design::parameter::{DesignParameter, ParameterDefinition, ParameterVa
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::OccurrenceDesign;
 use crate::design::units::{Quantity, ValueKind};
+use crate::queries::EditError;
 use crate::scalar::FiniteReal;
 use crate::test_support::changes::neutral;
+use crate::topology::Unstated;
 use crate::CadIr;
 
-fn width_through(
+fn stated_width(
     document: &CadIr,
     scope: u32,
     configured_widths: &[(u32, f64)],
     keys: &[u32],
-) -> Option<f64> {
+) -> Result<Option<f64>, EditError> {
     let number = |value: f64| Some(ParameterValue::Number(FiniteReal::new(value).unwrap()));
     let mut document = document.clone();
     document.design.parameters.push(DesignParameter {
@@ -43,10 +46,19 @@ fn width_through(
             },
         );
     }
-    match document.through_cache(&width, &path(keys)).unwrap() {
+    Ok(match document.through_cache(&width, &path(keys))? {
         Some(ParameterValue::Number(value)) => Some(value.get()),
         _ => None,
-    }
+    })
+}
+
+fn width_through(
+    document: &CadIr,
+    scope: u32,
+    configured_widths: &[(u32, f64)],
+    keys: &[u32],
+) -> Option<f64> {
+    stated_width(document, scope, configured_widths, keys).unwrap()
 }
 
 fn with_third_scope() -> CadIr {
@@ -136,6 +148,45 @@ fn a_parameter_reads_the_arrangement_that_the_occurrence_names() {
             document.design.arrangements[0].id.clone(),
         ));
     assert_eq!(width_through(&document, 2, &[(21, 1.0)], &[1]), Some(3.0));
+}
+
+/// A marked arrangement can state the parameter, unless the occurrence uses
+/// another one of its kind (§5.11).
+#[test]
+fn a_parameter_through_a_marked_arrangement_is_unknown() {
+    let uses = |document: &mut CadIr, used: &Arrangement| {
+        let design = document.design.scopes[0].occurrences.entry(occurrence(1));
+        design.or_default().arrangements = vec![ArrangementRef::Local(used.id.clone())];
+    };
+    let marked = Arrangement {
+        unstated: Some(Unstated::Members),
+        ..arrangement(1, 2, Overrides::default())
+    };
+    let plain = arrangement(2, 2, Overrides::default());
+    let above = Arrangement {
+        nested: vec![NestedArrangement {
+            path: path(&[1]),
+            arrangement: ArrangementRef::Local(marked.id.clone()),
+        }],
+        ..arrangement(3, 1, Overrides::default())
+    };
+    let mut document = assembly();
+    document.design.arrangements = vec![marked.clone(), plain.clone(), above.clone()];
+    let width = |document: &CadIr| stated_width(document, 2, &[(21, 1.0)], &[1]);
+    assert_eq!(width(&document), Ok(Some(1.0)));
+
+    let unknown = Err(EditError::Unstated(marked.id.as_str().to_owned()));
+    let mut used = document.clone();
+    uses(&mut used, &marked);
+    assert_eq!(width(&used), unknown);
+    let mut nested = document.clone();
+    nested.design.scopes[0].active_arrangements = [above.id].into();
+    assert_eq!(width(&nested), unknown);
+    let mut active = document;
+    active.design.scopes[1].active_arrangements = [marked.id].into();
+    assert_eq!(width(&active), unknown);
+    uses(&mut active, &plain);
+    assert_eq!(width(&active), Ok(Some(1.0)));
 }
 
 /// A length parameter of the scope `scope` with the given expression.
