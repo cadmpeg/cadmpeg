@@ -100,9 +100,7 @@ impl Trim {
             let runs = joined.knots.iter().zip(&joined.multiplicities);
             let mut knots = Vec::new();
             for (knot, count) in runs {
-                for _ in 0..*count {
-                    knots.push(*knot);
-                }
+                knots.extend((0..*count).map(|_| *knot));
             }
             let scaled = |&(row, factor): &(usize, f64)| given[row].map(|lane| lane * factor);
             let poles: Vec<_> = joined.poles.iter().map(scaled).collect();
