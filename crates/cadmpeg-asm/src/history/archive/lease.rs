@@ -2,7 +2,14 @@
 //! Validated pairing of a [`RawSabArchive`] with its stream bytes, batch
 //! binding, and budgeted single-record materialization.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::fmt;
 use std::sync::Arc;
@@ -261,7 +268,10 @@ impl<'a> ArchiveLease<'a> {
                 })
                 .collect()
         };
-        let mut metas = Vec::with_capacity(keys.len());
+        let mut metas = Vec::new();
+        if metas.try_reserve_exact(keys.len()).is_err() {
+            return one_at_a_time();
+        }
         let mut total_bytes = 0_u64;
         let mut total_tokens = 0_u32;
         for &key in keys {
@@ -293,7 +303,10 @@ impl<'a> ArchiveLease<'a> {
         let Ok(capacity) = usize::try_from(total_tokens) else {
             return one_at_a_time();
         };
-        let mut slab = Vec::with_capacity(capacity);
+        let mut slab = Vec::new();
+        if slab.try_reserve_exact(capacity).is_err() {
+            return one_at_a_time();
+        }
         let spans: Vec<_> = keys
             .iter()
             .zip(metas)
@@ -336,7 +349,10 @@ impl<'a> ArchiveLease<'a> {
     fn own_record(&self, meta: &RevisionMeta) -> Result<Record, MaterializeError> {
         let capacity = usize::try_from(meta.token_count())
             .map_err(|_| malformed("record token count exceeds the address space"))?;
-        let mut tokens = Vec::with_capacity(capacity);
+        let mut tokens = Vec::new();
+        tokens
+            .try_reserve_exact(capacity)
+            .map_err(|_| malformed("record token buffer allocation failed"))?;
         let (mut record, flags) = self.read_record(meta, &mut tokens)?;
         record.tokens = match u32::try_from(tokens.len()) {
             Ok(0) => TokenSlice::empty(),
@@ -584,8 +600,12 @@ impl<'a> BoundRevisions<'a> {
                 .map(|meta| self.lease.own_record(meta?))
                 .collect::<Result<Vec<_>, _>>()?
         } else {
-            let mut slab = Vec::with_capacity(total_tokens);
-            let mut read = Vec::with_capacity(count);
+            let mut slab = Vec::new();
+            slab.try_reserve_exact(total_tokens)
+                .map_err(|_| malformed("batch token slab allocation failed"))?;
+            let mut read = Vec::new();
+            read.try_reserve_exact(count)
+                .map_err(|_| malformed("batch record table allocation failed"))?;
             for meta in metas {
                 let first = slab.len();
                 let (record, flags) = self.lease.read_record(meta?, &mut slab)?;

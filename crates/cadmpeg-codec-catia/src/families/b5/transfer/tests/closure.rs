@@ -20,23 +20,26 @@ use std::collections::BTreeMap;
 
 fn walk_along_one_pcurve() -> B5Graph {
     let mut graph = B5Graph {
-        complete: true,
-        faces: vec![B5Face {
-            object_id: 1,
-            surface: 10,
-            loops: vec![2],
-            terminal_control: None,
-        }],
-        face_records: BTreeMap::new(),
-        loops: BTreeMap::from([(
-            2,
-            B5Loop {
-                object_id: 2,
-                members: test_loop_members(&[20, 20, 20], &[30, 31, 32]),
-                metadata: test_loop_metadata(),
+        topology: crate::families::b5::graph::B5Topology {
+            complete: true,
+            faces: vec![B5Face {
+                object_id: 1,
                 surface: 10,
-            },
-        )]),
+                loops: vec![2],
+                terminal_control: None,
+            }],
+            loops: BTreeMap::from([(
+                2,
+                B5Loop {
+                    object_id: 2,
+                    members: test_loop_members(&[20, 20, 20], &[30, 31, 32]),
+                    metadata: test_loop_metadata(),
+                    surface: 10,
+                },
+            )]),
+            chart_senses: BTreeMap::new(),
+        },
+        face_records: BTreeMap::new(),
         pcurves: BTreeMap::from([(
             20,
             B5Pcurve {
@@ -71,7 +74,6 @@ fn walk_along_one_pcurve() -> B5Graph {
         )]),
         surface_aliases: BTreeMap::new(),
         surface_copies: BTreeMap::new(),
-        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
         revolution_profiles: BTreeMap::new(),
@@ -141,7 +143,13 @@ fn walk_along_one_pcurve() -> B5Graph {
         vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
-    graph.loops.get_mut(&2).expect("required loop").members[2].controls[2] = -1;
+    graph
+        .topology
+        .loops
+        .get_mut(&2)
+        .expect("required loop")
+        .members[2]
+        .controls[2] = -1;
     graph
 }
 
@@ -174,7 +182,13 @@ fn a_pcurve_without_a_span_loses_only_its_own_use() {
         1.0 + 2.0e-12,
     ]));
     graph.pcurves.insert(21, unspanned);
-    graph.loops.get_mut(&2).expect("required loop").members[1].pcurve = 21;
+    graph
+        .topology
+        .loops
+        .get_mut(&2)
+        .expect("required loop")
+        .members[1]
+        .pcurve = 21;
 
     let (ir, notes) = transferred(&graph);
     assert_eq!(
@@ -294,23 +308,26 @@ fn great_circle_walk_on_a_sphere() -> B5Graph {
         crate::test_support::test_b5::point([radius * angle.cos(), radius * angle.sin(), 0.0])
     };
     B5Graph {
-        complete: true,
-        faces: vec![B5Face {
-            object_id: 1,
-            surface: 2,
-            loops: vec![3],
-            terminal_control: None,
-        }],
-        face_records: BTreeMap::new(),
-        loops: BTreeMap::from([(
-            3,
-            B5Loop {
-                object_id: 3,
-                members,
-                metadata: test_loop_metadata(),
+        topology: crate::families::b5::graph::B5Topology {
+            complete: true,
+            faces: vec![B5Face {
+                object_id: 1,
                 surface: 2,
-            },
-        )]),
+                loops: vec![3],
+                terminal_control: None,
+            }],
+            loops: BTreeMap::from([(
+                3,
+                B5Loop {
+                    object_id: 3,
+                    members,
+                    metadata: test_loop_metadata(),
+                    surface: 2,
+                },
+            )]),
+            chart_senses: BTreeMap::new(),
+        },
+        face_records: BTreeMap::new(),
         pcurves: BTreeMap::new(),
         opaque_pcurves: BTreeMap::from([
             (4, make_pcurve(4, [8.0, 16.0], 24.0, -1.0)),
@@ -321,7 +338,6 @@ fn great_circle_walk_on_a_sphere() -> B5Graph {
         surfaces: BTreeMap::from([(2, sphere)]),
         surface_aliases: BTreeMap::new(),
         surface_copies: BTreeMap::new(),
-        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
         revolution_profiles: BTreeMap::new(),
@@ -384,6 +400,7 @@ fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
 fn a_face_on_a_sphere_without_an_outer_loop_is_withheld() {
     let mut graph = great_circle_walk_on_a_sphere();
     graph
+        .topology
         .loops
         .get_mut(&3)
         .expect("required loop")
@@ -625,42 +642,45 @@ fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
     let p0 = [1.0, 0.0, 0.0];
     let p1 = [1.0, 0.0, 1.0];
     let graph = B5Graph {
-        complete: true,
-        faces: vec![
-            B5Face {
-                object_id: 1,
-                surface: 10,
-                loops: vec![2],
-                terminal_control: None,
-            },
-            B5Face {
-                object_id: 3,
-                surface: 11,
-                loops: vec![4],
-                terminal_control: None,
-            },
-        ],
-        face_records: BTreeMap::new(),
-        loops: BTreeMap::from([
-            (
-                2,
-                B5Loop {
-                    object_id: 2,
-                    members: test_loop_members(&[20, 22], &[30, 31]),
-                    metadata: test_loop_metadata(),
+        topology: crate::families::b5::graph::B5Topology {
+            complete: true,
+            faces: vec![
+                B5Face {
+                    object_id: 1,
                     surface: 10,
+                    loops: vec![2],
+                    terminal_control: None,
                 },
-            ),
-            (
-                4,
-                B5Loop {
-                    object_id: 4,
-                    members: test_loop_members(&[21, 23], &[30, 31]),
-                    metadata: test_loop_metadata(),
+                B5Face {
+                    object_id: 3,
                     surface: 11,
+                    loops: vec![4],
+                    terminal_control: None,
                 },
-            ),
-        ]),
+            ],
+            loops: BTreeMap::from([
+                (
+                    2,
+                    B5Loop {
+                        object_id: 2,
+                        members: test_loop_members(&[20, 22], &[30, 31]),
+                        metadata: test_loop_metadata(),
+                        surface: 10,
+                    },
+                ),
+                (
+                    4,
+                    B5Loop {
+                        object_id: 4,
+                        members: test_loop_members(&[21, 23], &[30, 31]),
+                        metadata: test_loop_metadata(),
+                        surface: 11,
+                    },
+                ),
+            ]),
+            chart_senses: BTreeMap::new(),
+        },
+        face_records: BTreeMap::new(),
         pcurves: BTreeMap::from([
             (20, slanted(20, 10, 0.0, theta)),
             (
@@ -683,7 +703,6 @@ fn conflicting_helix_edge_keeps_body_and_drops_edge_curve() {
         ]),
         surface_aliases: BTreeMap::new(),
         surface_copies: BTreeMap::new(),
-        chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
         revolution_profiles: BTreeMap::new(),
