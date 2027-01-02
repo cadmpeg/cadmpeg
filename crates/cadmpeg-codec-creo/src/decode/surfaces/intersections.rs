@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The intersection of two carriers, each component once.
 
+use crate::vecmath::EPS_RADIUS_AGREEMENT;
 use crate::vecmath::{normalize, unit_direction};
 use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::section::{plane_sphere, CylinderSection};
@@ -22,7 +23,6 @@ use super::intersection_candidates::{
 
 const EPS_AXIS_ORTHO: f64 = 1.0e-10;
 const EPS_TRANSVERSE_RESIDUAL: f64 = 1.0e-9;
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_TANGENT_HALF_WIDTH: f64 = 4.472_135_954_999_579e-5;
 
 fn reference_in_plane(normal: UnitVector3, reference: [f64; 3]) -> [f64; 3] {

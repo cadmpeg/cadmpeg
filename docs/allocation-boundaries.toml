@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: Apache-2.0
+# Untrusted allocation boundary modules, read by the `allocation_boundaries`
+# rule of scripts/check-source-policy.py (docs/source-policy.md).
+#
+# Each crate table sets either:
+# - `modules = ["src/...", ...]`: sorted, unique crate-relative `.rs` paths that
+#   enable `clippy::disallowed_methods` for production code; or
+# - `exempt = "<reason>"`: non-empty reason the crate has no enforced boundary.
+
+require_all_crates = true
+
+[cadmpeg]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-asm]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-brep]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-check]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-3dxml]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-alibre]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-brep]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-brlcad]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-c3d]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-catia]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-catiav4]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-cgr]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-ckd]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-cocreate]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-creo]
+modules = [
+    "src/loop_array.rs",
+    "src/psb.rs",
+    "src/topology.rs",
+]
+
+[cadmpeg-codec-dgn]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-dwf]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-dwg]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-dxf]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-edrawings]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-f3d]
+modules = [
+    "src/container.rs",
+]
+
+[cadmpeg-codec-fbx]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-freecad]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-idf]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-idx]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-ifc]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-iges]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-inventor]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-ironcad]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-jt]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-kompas]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-mjcf]
+exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
+
+[cadmpeg-codec-nwd]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-nx]
+modules = [
+    "src/parasolid.rs",
+]
+
+[cadmpeg-codec-onshape]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-openscad]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-plasticity]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-pln]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-prc]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-pvz]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-qif]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-rhino]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-rvt]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-sat]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-scdoc]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-shapr3d]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-skp]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-sldprt]
+modules = [
+    "src/annotations.rs",
+    "src/classification.rs",
+    "src/native.rs",
+    "src/records.rs",
+]
+
+[cadmpeg-codec-slvs]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-solidcraft]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-solidedge]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-step]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-svg]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-topsolid]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-u3d]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-urdf]
+exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
+
+[cadmpeg-codec-usd]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-vda]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-vwx]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-wire]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-xt]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-zw3d]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-container]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-core]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-derive]
+exempt = "compile-time proc-macro crate; processes Rust TokenStream input only, no runtime file decoding"
+
+[cadmpeg-f3d-native]
+modules = [
+    "src/history_records.rs",
+    "src/native.rs",
+    "src/records.rs",
+]
+
+[cadmpeg-ir]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-jt]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-layout-tables]
+exempt = "test-only layout-table verifier with no src/ library or binary"
+
+[cadmpeg-lower]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-measure]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-mechanism]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-parasolid]
+modules = [
+    "src/xt/carrier.rs",
+    "src/xt/carrier/nurbs.rs",
+    "src/xt/framing.rs",
+    "src/xt/topology/mod.rs",
+    "src/xt/vec3_at.rs",
+]
+
+[cadmpeg-pdf]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-protein]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-registry]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-tessellate]
+exempt = "not yet migrated to clippy::disallowed_methods"

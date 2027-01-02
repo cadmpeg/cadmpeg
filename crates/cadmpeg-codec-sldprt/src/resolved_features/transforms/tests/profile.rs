@@ -358,6 +358,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         content: "Label A".to_owned(),
         format: None,
         anchor: Some(cadmpeg_ir::math::Point2::new(1.0, 2.0)),
+        path: None,
         outline: None,
     }];
     let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
@@ -370,6 +371,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
             position: [0.001, 0.002, 0.003],
             format: None,
             on_path: false,
+            path: None,
         }];
     let mut losses = Vec::new();
     crate::resolved_features::profiles::project_marker_backed_sketches_with_cache(

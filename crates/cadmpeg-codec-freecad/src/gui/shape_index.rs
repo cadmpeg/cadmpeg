@@ -300,7 +300,8 @@ pub(super) fn displayed_shape_groups<'s>(
 mod tests {
     use super::{displayed_shape_groups, IdIndex, ShapeIndex};
     use crate::brep::ShapePayloadMeta;
-    use crate::native::{PropertyFamily, PropertyRecord};
+    use crate::native::PropertyRecord;
+    use crate::property_type::PropertyFamily;
 
     fn shape_property(id: &str) -> PropertyRecord {
         PropertyRecord {

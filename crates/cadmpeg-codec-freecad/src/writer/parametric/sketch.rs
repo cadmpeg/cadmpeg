@@ -3,6 +3,7 @@
 mod boundary;
 mod constraints;
 
+use crate::property_type::{LinkForm, CONSTRAINT_LIST_TAG, GEOMETRY_LIST_TAG};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -376,7 +377,7 @@ impl SketchPlan {
                 "AttachmentSupport",
                 "App::PropertyLinkSubList",
                 vec![value(
-                    "LinkSubList",
+                    LinkForm::LinkSubList.root(),
                     &[("count", "1".into())],
                     vec![value(
                         "Link",
@@ -385,11 +386,12 @@ impl SketchPlan {
                     )],
                 )],
             )?
-            .add_property(
+            .add_scalar_property(
                 name,
                 "MapMode",
                 "App::PropertyEnumeration",
-                vec![FcstdPropertyValue::attribute("Integer", "value", "5")],
+                "value",
+                crate::attachment::FLAT_FACE.0.to_string(),
             )?;
         placement(builder, name, "AttachmentOffset", self.offset)?;
         placement(builder, name, "Placement", self.placement)?;
@@ -512,7 +514,7 @@ impl SketchPlan {
             "Geometry",
             "Part::PropertyGeometryList",
             vec![value(
-                "GeometryList",
+                GEOMETRY_LIST_TAG,
                 &[("count", geometry.len().to_string())],
                 geometry,
             )],
@@ -527,7 +529,7 @@ impl SketchPlan {
             "Constraints",
             "Sketcher::PropertyConstraintList",
             vec![value(
-                "ConstraintList",
+                CONSTRAINT_LIST_TAG,
                 &[("count", constraints.len().to_string())],
                 constraints,
             )],
