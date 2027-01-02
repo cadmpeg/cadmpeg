@@ -2,6 +2,8 @@
 //! Bounded ASCII and binary `AutoCAD` `.dxf` detection and group-pair reader.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::codec::Confidence;
@@ -133,8 +135,8 @@ fn detect_binary_encoding(bytes: &[u8]) -> Option<DxfEncoding> {
     }
     let encoding = if rest.starts_with(&[0x00, 0x00]) || View::i16_le_at(rest, 0) == Some(999) {
         DxfEncoding::Binary2Byte
-    } else if (rest[0] == 0x00 && rest[1].is_ascii_uppercase())
-        || (rest.len() >= 4 && rest[0] == 0xFF && View::i16_le_at(rest, 1) == Some(999))
+    } else if (rest.first() == Some(&0x00) && rest.get(1).is_some_and(u8::is_ascii_uppercase))
+        || (rest.len() >= 4 && rest.first() == Some(&0xFF) && View::i16_le_at(rest, 1) == Some(999))
     {
         DxfEncoding::Binary1Byte
     } else {
@@ -206,7 +208,7 @@ fn read_cstr_slice<'a>(bytes: &'a [u8], pos: &mut usize, max_len: usize) -> Opti
     let slice = bytes.get(start..end_limit)?;
     let nul = slice.iter().position(|&b| b == 0)?;
     *pos = start.checked_add(nul)?.checked_add(1)?;
-    Some(&slice[..nul])
+    slice.get(..nul)
 }
 
 fn detect_ascii_encoding(bytes: &[u8]) -> bool {
@@ -216,7 +218,10 @@ fn detect_ascii_encoding(bytes: &[u8]) -> bool {
         0
     };
     // Skip leading ASCII whitespace lines/indentation.
-    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t' | b'\r' | b'\n') {
+    while bytes
+        .get(pos)
+        .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    {
         let Some(next) = pos.checked_add(1) else {
             return false;
         };
@@ -227,9 +232,9 @@ fn detect_ascii_encoding(bytes: &[u8]) -> bool {
     }
     // Reject obvious binary control bytes in the opening window.
     let probe_end = bytes.len().min(pos.checked_add(64).unwrap_or(bytes.len()));
-    if bytes[pos..probe_end]
-        .iter()
-        .any(|&b| b < 0x09 || (0x0E..=0x1F).contains(&b))
+    if bytes
+        .get(pos..probe_end)
+        .is_some_and(|s| s.iter().any(|&b| b < 0x09 || (0x0E..=0x1F).contains(&b)))
     {
         return false;
     }
@@ -291,7 +296,7 @@ fn read_ascii_line_slice<'a>(bytes: &'a [u8], pos: &mut usize, max_len: usize) -
     let limit = bytes
         .len()
         .min(start.checked_add(max_len).unwrap_or(bytes.len()));
-    let window = &bytes[start..limit];
+    let window = bytes.get(start..limit)?;
     for (idx, &b) in window.iter().enumerate() {
         if b == b'\n' {
             *pos = start.checked_add(idx)?.checked_add(1)?;
@@ -341,7 +346,10 @@ impl<'a> PairReader<'a> {
                 } else {
                     0
                 };
-                while p < bytes.len() && matches!(bytes[p], b' ' | b'\t' | b'\r' | b'\n') {
+                while bytes
+                    .get(p)
+                    .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+                {
                     let Some(next) = p.checked_add(1) else {
                         break;
                     };

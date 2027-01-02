@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{unique_entries, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
@@ -630,10 +630,7 @@ pub(super) fn unresolved(id: u64) -> PmiTarget {
 }
 
 fn native_name(id: u64) -> NativeName {
-    NativeName {
-        codec: cadmpeg_ir::codec_id!("step"),
-        value: NativeNameValue::Text(step_source_id(id)),
-    }
+    NativeName::text(cadmpeg_ir::codec_id!("step"), step_source_id(id))
 }
 
 fn item_usage(

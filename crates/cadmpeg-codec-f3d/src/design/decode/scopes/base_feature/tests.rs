@@ -654,3 +654,31 @@ fn a_body_to_component_scope_based_on_faces_states_the_body_of_its_node() {
         assert_eq!(based_on_faces(owner_type, creator, nodes), None);
     }
 }
+
+#[test]
+fn a_browser_node_that_the_stream_holds_twice_places_no_body() {
+    const NODE: u32 = 75;
+    let mut node = Vec::new();
+    indexed_header(&mut node, *b"302", NODE);
+    node.extend_from_slice(&[0; 10]);
+    lp_utf16(&mut node, REMOVAL_KEY);
+    node.extend_from_slice(&[0, 1]);
+    push_reference_u64(&mut node, 61);
+    push_reference_u64(&mut node, u64::from(SCOPE));
+    let types = [crate::design::test_support::segment_type(
+        "f3d:Design1/MetaStream.dat:design-type#0".into(),
+        0,
+        BROWSER_NODE_TYPE_GUID,
+        1,
+        vec![u64::from(NODE)],
+    )];
+    for (copies, placed) in [(1, 1), (2, 0)] {
+        let bytes = node.repeat(copies);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+        assert_eq!(
+            placed_bodies(&bytes, &records, types.iter()).len(),
+            placed,
+            "{copies} copies"
+        );
+    }
+}

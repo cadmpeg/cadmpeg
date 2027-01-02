@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+//! Creo Elements/Direct (`CoCreate`) container detection, opening, and inspection.
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 //! Detection, transport unpacking (plain, GZIP, Unix `compress` LZW, ZIP),
 //! member classification, and container summary for PTC Creo Elements/Direct
 //! (`CoCreate` / `OneSpace Designer`) `.pkg`, `.bdl`, `.sdpc`, and `.sdac` files.
@@ -563,9 +567,14 @@ pub(crate) fn probe_member_head(
         ZipCompression::Stored => {
             let slice = stored.window();
             let len = slice.len().min(MAX_PROBE_BYTES);
-            Ok(Some(slice[..len].to_vec()))
+            Ok(slice.get(..len).map(ToOwned::to_owned))
         }
-        ZipCompression::Deflate => ctx.inflate_probe(stored, MAX_PROBE_BYTES, false),
+        ZipCompression::Deflate => {
+            match ctx.run_part(|| ctx.inflate_probe(stored, MAX_PROBE_BYTES, false))? {
+                Ok(head) => Ok(head),
+                Err(_) => Ok(None),
+            }
+        }
         ZipCompression::Zstd | ZipCompression::Unsupported(_) => Ok(None),
     }
 }
@@ -574,10 +583,15 @@ pub(crate) fn probe_member_head(
 /// `compress` LZW unwrapping) and parses it as a `CoCreate` stream.
 pub(crate) fn read_zip_stream_member(
     ctx: &DecodeContext<'_>,
+    root: View<'_>,
     snapshot: &ArchiveSnapshot<'_>,
     entry: &EntryRecord,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 ) -> Result<Option<(TransportKind, ParsedStream)>, CodecError> {
+    use cadmpeg_core::decode::ArenaClass;
+    use cadmpeg_ir::unknown::part::{Cause, DecodeParts, Part};
+
     if entry.encrypted
         || entry.uncompressed_size > MAX_MEMBER_EXPAND_BYTES
         || !matches!(
@@ -591,53 +605,24 @@ pub(crate) fn read_zip_stream_member(
         )));
         return Ok(None);
     }
-    let view = match snapshot.open(ctx, &entry.name) {
-        Ok(view) => view,
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
-        Err(error) => {
-            losses.push(CoCreateLossCode::MemberUnreadable.note(format!(
-                "archive member `{}` could not be expanded: {error}",
-                entry.name
-            )));
-            return Ok(None);
-        }
-    };
-
-    let (transport, stream_view) = if compression::is_gzip(view.window()) {
-        match compression::inflate_gzip(ctx, view) {
-            Ok(inflated) => (TransportKind::Gzip, inflated),
-            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
-            Err(error) => {
-                losses.push(CoCreateLossCode::MemberUnreadable.note(format!(
-                    "GZIP member `{}` could not be inflated: {error}",
-                    entry.name
-                )));
-                return Ok(None);
-            }
-        }
-    } else if lzw::is_compress_lzw(view.window()) {
-        match lzw::inflate_lzw(ctx, view) {
-            Ok(inflated) => (TransportKind::CompressLzw, inflated),
-            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
-            Err(error) => {
-                losses.push(CoCreateLossCode::MemberUnreadable.note(format!(
-                    "Unix compress member `{}` could not be inflated: {error}",
-                    entry.name
-                )));
-                return Ok(None);
-            }
-        }
-    } else {
-        (TransportKind::Plain, view)
-    };
-
-    let work = WorkBudget::new(MAX_STREAM_WORK_UNITS);
-    match stream::parse_stream(stream_view.window(), &work) {
-        Ok(parsed) => {
+    let outcome = ctx.run_part(|| {
+        let view = snapshot.open(ctx, &entry.name)?;
+        let (transport, stream_view) = if compression::is_gzip(view.window()) {
+            (TransportKind::Gzip, compression::inflate_gzip(ctx, view)?)
+        } else if lzw::is_compress_lzw(view.window()) {
+            (TransportKind::CompressLzw, lzw::inflate_lzw(ctx, view)?)
+        } else {
+            (TransportKind::Plain, view)
+        };
+        let work = WorkBudget::new(MAX_STREAM_WORK_UNITS);
+        let parsed = stream::parse_stream(stream_view.window(), &work)?;
+        Ok((transport, parsed))
+    })?;
+    match outcome {
+        Ok((transport, parsed)) => {
             stream::push_noncanonical_losses(&parsed.noncanonical_notes, losses);
             Ok(Some((transport, parsed)))
         }
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
         Err(error) => {
             let code = if is_contents_manifest_name(&entry.name) {
                 CoCreateLossCode::HeaderUnreadable
@@ -645,9 +630,16 @@ pub(crate) fn read_zip_stream_member(
                 CoCreateLossCode::MemberUnreadable
             };
             losses.push(code.note(format!(
-                "member `{}` does not parse as a CoCreate header stream: {error}",
+                "member `{}` could not be decoded: {error}",
                 entry.name
             )));
+            let part = match entry.evidence(root) {
+                Some(stored) => Part::new("cocreate", "archive-entry", stored, [ArenaClass::Model])
+                    .named(entry.name.clone()),
+                None => Part::at("cocreate", "archive-entry", 0, &[], [ArenaClass::Model])
+                    .named(entry.name.clone()),
+            };
+            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
             Ok(None)
         }
     }

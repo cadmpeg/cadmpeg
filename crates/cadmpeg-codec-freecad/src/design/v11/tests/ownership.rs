@@ -10,9 +10,9 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::{CadIr, ExternalDocument};
 
 use crate::native::{
-    LinkTarget, LinkTargetWire, ObjectRecord, PropertyBody, PropertyFamily, PropertyRecord,
-    RetainedXml,
+    LinkTarget, LinkTargetWire, ObjectRecord, PropertyBody, PropertyRecord, RetainedXml,
 };
+use crate::property_type::PropertyFamily;
 
 #[test]
 fn a_definition_outside_the_root_span_assigns_no_component() {

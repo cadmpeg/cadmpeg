@@ -3,6 +3,8 @@
 //! surface entities across `AutoCAD` R13 through R2018+ (`AC1012`..`AC1032`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::bits::BitError;
 use crate::model::ObjectPayload;
@@ -444,7 +446,8 @@ fn read_sat_v1(rec: &mut RecordStreams<'_>) -> Result<AcisPayload, BitError> {
             return Err(BitError::InvalidLength);
         }
         let chunk = rec.data.read_bytes(block_len)?;
-        out.reserve(chunk.len());
+        out.try_reserve(chunk.len())
+            .map_err(|_| BitError::InvalidLength)?;
         for b in chunk {
             // Legacy DWG scrambles printable ASCII SAT bytes (33..=126) with `159 - b`.
             let plain = if (33..=126).contains(&b) {
@@ -484,7 +487,8 @@ pub(crate) fn read_sab_v2(rec: &mut RecordStreams<'_>) -> Result<AcisPayload, Bi
         let mut out = Vec::new();
         out.try_reserve_exact(end_len)
             .map_err(|_| BitError::InvalidLength)?;
-        out.extend_from_slice(&slice[..end_len]);
+        let src = slice.get(..end_len).ok_or(BitError::Eof)?;
+        out.extend_from_slice(src);
         (end_len, out)
     } else {
         let mut rest = rec.data.read_bytes(max_bytes)?;

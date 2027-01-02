@@ -25,7 +25,6 @@ use super::layered_map::LayeredMap;
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
 use crate::declaration::{declaration_at, declaration_head};
-use crate::layout::mfc_new_class_header as header;
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
 use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
@@ -1703,9 +1702,13 @@ pub(crate) struct Reader<'b> {
     fr_ids: LayeredMap<usize, (u32, u32)>,
     active_face_refs: Vec<(usize, usize, Vec<Arc<WalkedFaceHop>>)>,
     strings: LayeredMap<usize, String>,
+    /// The strings that the objects of the earlier stream hold, by map index.
+    earlier_strings: Arc<std::collections::BTreeMap<u32, String>>,
     component_paths: LayeredMap<usize, Arc<ComponentPath>>,
     external_features: LayeredMap<usize, [Option<String>; 2]>,
     pub(crate) contexts: Vec<WalkedContext>,
+    /// Each `moContextUnitComponent_c`, by its place, with the configuration that it names.
+    unit_contexts: Vec<(usize, Option<String>)>,
     /// Where the seven values of each temporary axis start.
     axes: Vec<usize>,
     /// Where the place of each silhouette on its face starts.
@@ -1892,7 +1895,7 @@ macro_rules! snapshot_fields {
 }
 
 snapshot_fields! {
-    fixed: [b, ctx, depth_stopped, passed_indices, stop_site, stop_open, stop_chamfer],
+    fixed: [b, ctx, earlier_strings, depth_stopped, passed_indices, stop_site, stop_open, stop_chamfer],
     copy: [
         p: usize,
         counter: u32,
@@ -2001,6 +2004,7 @@ snapshot_fields! {
         starts,
         start_types,
         contexts,
+        unit_contexts,
         axes,
         silhouettes,
         block_entities,
@@ -2127,10 +2131,12 @@ impl<'b> Reader<'b> {
             scoped_face_refs: LayeredMap::default(),
             id_reps: LayeredMap::default(),
             strings: LayeredMap::default(),
+            earlier_strings: Arc::default(),
             component_paths: LayeredMap::default(),
             external_features: LayeredMap::default(),
             start_types: Vec::new(),
             contexts: Vec::new(),
+            unit_contexts: Vec::new(),
             axes: Vec::new(),
             silhouettes: Vec::new(),
             block_entities: Vec::new(),
@@ -2254,6 +2260,7 @@ impl<'b> Reader<'b> {
         let mut reader = Self::new(self.ctx, self.b, self.p, HashMap::new(), 0, self.ver);
         reader.restore(self.snapshot());
         reader.positions.clone_from(&self.positions);
+        reader.earlier_strings = Arc::clone(&self.earlier_strings);
         reader
     }
 
@@ -2886,19 +2893,15 @@ impl<'b> Reader<'b> {
         text_range(self.b, self.p).ok_or(Stop::End(self.p))
     }
 
-    /// The class that the declaration at `at` names, leaving the reader at the object's body. The
-    /// name is taken as written: a name of no known class stops the walk where it opens.
+    /// The class that the declaration at `at` names, leaving the reader at the object's body. Bytes
+    /// that are no class name stop the walk at the declaration, and the stop states where they stand
+    /// instead of repeating them.
     pub(crate) fn declared_class(&mut self, at: usize) -> Res<Arc<str>> {
-        let (_, name) = declaration_head(self.b, at).ok_or(Stop::End(at))?;
-        self.p = at
-            .checked_add(header::LEN)
-            .and_then(|start| start.checked_add(name.len()))
-            .ok_or(Stop::End(at))?;
-        Ok(name
-            .iter()
-            .map(|&byte| char::from(byte))
-            .collect::<String>()
-            .into())
+        declaration_head(self.b, at).ok_or(Stop::End(at))?;
+        let declaration =
+            declaration_at(self.b, at).ok_or_else(|| bad(format!("no class name at {at}")))?;
+        self.p = declaration.body().ok_or(Stop::End(at))?;
+        Ok(declaration.name.into())
     }
 
     pub(crate) fn ptr(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
@@ -3790,7 +3793,18 @@ impl<'b> Reader<'b> {
                 .find(|context| span.contains(&context.at) && context.own == own)
                 .map(|context| context.path.clone())
         };
-        let target = Some(place(false)?);
+        let own = place(true);
+        let target = place(false).or_else(|| {
+            // A component that names a configuration alone is the assembly itself.
+            let mut units = self.unit_contexts.iter();
+            let (_, configuration) = units.find(|(at, _)| span.contains(at))?;
+            Some(Arc::new(ComponentPath {
+                assembly: own.as_deref()?.assembly.clone(),
+                instances: Vec::new(),
+                configuration: configuration.clone(),
+            }))
+        });
+        let target = Some(target?);
         let component = self.trace.iter().rev();
         let component = component
             .take_while(|object| object.at >= reference.at)
@@ -3808,10 +3822,7 @@ impl<'b> Reader<'b> {
         Some(ForeignVertex {
             class: component.class.to_string(),
             lists,
-            place: ForeignEntity {
-                target,
-                own: place(true),
-            },
+            place: ForeignEntity { target, own },
         })
     }
 
@@ -4229,9 +4240,25 @@ impl<'b> Reader<'b> {
                 value: V::Str(text),
                 ..
             } => Some(text.clone()),
-            Ptr::Ref { index, .. } => self.strings.get(self.positions.get(index)?).cloned(),
+            Ptr::Ref { index, .. } => match self.positions.get(index) {
+                Some(at) => self.strings.get(at).cloned(),
+                None => self.earlier_strings.get(index).cloned(),
+            },
             _ => None,
         }
+    }
+
+    /// Take `strings` as what the objects of the earlier stream hold.
+    pub(crate) fn carry_strings(&mut self, strings: &std::collections::BTreeMap<u32, String>) {
+        self.earlier_strings = Arc::new(strings.clone());
+    }
+
+    /// The strings that the objects of the stream hold, by map index.
+    pub(crate) fn strings_by_index(&self) -> std::collections::BTreeMap<u32, String> {
+        let positions = self.positions.iter();
+        positions
+            .filter_map(|(index, at)| Some((*index, self.strings.get(at)?.clone())))
+            .collect()
     }
 
     pub(crate) fn note_component_path(&mut self, path: Arc<ComponentPath>) {
@@ -4267,6 +4294,15 @@ impl<'b> Reader<'b> {
     pub(crate) fn note_context(&mut self, own: bool, path: Arc<ComponentPath>) {
         if let Some(&(_, at)) = self.open.last() {
             self.contexts.push(WalkedContext { at, own, path });
+        }
+    }
+
+    /// Keep that the object being read names `configuration` of its document and no component.
+    pub(crate) fn note_unit_context(&mut self, configuration: &str) {
+        if let Some(&(_, at)) = self.open.last() {
+            let named = !configuration.trim().is_empty();
+            let configuration = named.then(|| configuration.to_owned());
+            self.unit_contexts.push((at, configuration));
         }
     }
 

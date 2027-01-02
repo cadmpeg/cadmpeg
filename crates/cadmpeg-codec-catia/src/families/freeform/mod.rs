@@ -536,27 +536,32 @@ pub(crate) fn try_decode_freeform_surfaces(
             Err(error) => return Some(Err(error)),
         };
         let face_terminal_controls = match b5_graph.as_ref() {
-            Some(graph) => match graph
-                .faces
-                .iter()
-                .try_fold([0_usize; 3], |mut counts, face| {
-                    let slot = match face.terminal_control {
-                        Some(B5FramingControl::Control03) => 0,
-                        Some(B5FramingControl::Control05) => 1,
-                        None => 2,
-                    };
-                    counts[slot] = counts[slot].checked_add(1).ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("face terminal control count overflow")
-                    })?;
-                    Ok(counts)
-                }) {
-                Ok(counts) => Some(counts),
-                Err(error) => return Some(Err(error)),
-            },
+            Some(graph) => {
+                match graph
+                    .topology
+                    .faces
+                    .iter()
+                    .try_fold([0_usize; 3], |mut counts, face| {
+                        let slot = match face.terminal_control {
+                            Some(B5FramingControl::Control03) => 0,
+                            Some(B5FramingControl::Control05) => 1,
+                            None => 2,
+                        };
+                        counts[slot] = counts[slot].checked_add(1).ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed(
+                                "face terminal control count overflow",
+                            )
+                        })?;
+                        Ok(counts)
+                    }) {
+                    Ok(counts) => Some(counts),
+                    Err(error) => return Some(Err(error)),
+                }
+            }
             None => None,
         };
         let typed_face_counts = if let Some(graph) = &b5_graph {
-            match typed_face_counts(&graph.face_records, &graph.faces) {
+            match typed_face_counts(&graph.face_records, &graph.topology.faces) {
                 Ok(counts) => Some(counts),
                 Err(error) => return Some(Err(error)),
             }
@@ -626,7 +631,7 @@ pub(crate) fn try_decode_freeform_surfaces(
             }
         };
         let resolved_loop_metadata_counts = match b5_graph.as_ref() {
-            Some(graph) => match loop_metadata_counts(graph.loops.values()) {
+            Some(graph) => match loop_metadata_counts(graph.topology.loops.values()) {
                 Ok(counts) => Some(counts),
                 Err(error) => return Some(Err(error)),
             },
@@ -647,7 +652,7 @@ pub(crate) fn try_decode_freeform_surfaces(
                     .filter(|id| {
                         b5_graph
                             .as_ref()
-                            .is_none_or(|graph| !graph.loops.contains_key(id))
+                            .is_none_or(|graph| !graph.topology.loops.contains_key(id))
                     })
                     .count(),
             ))
@@ -814,6 +819,7 @@ pub(crate) fn try_decode_freeform_surfaces(
         let b5_faces = match b5_graph.take() {
             Some(graph) if body_groups.is_empty() => {
                 let faces = graph
+                    .topology
                     .faces
                     .iter()
                     .map(|face| face.object_id)
@@ -840,9 +846,7 @@ pub(crate) fn try_decode_freeform_surfaces(
             Some(mut graph) => {
                 let mut groups = body_groups.iter().collect::<Vec<_>>();
                 let mut inadmissible = Vec::new();
-                let base_faces = graph.faces.clone();
-                let base_loops = graph.loops.clone();
-                let base_chart_senses = graph.chart_senses.clone();
+                let whole_topology = graph.topology.clone();
                 loop {
                     let mut attempt_refusal = crate::nurbs::LaneRefusals::new();
                     let attempt = ctx.scratch(object_source.len(), |scratch| {
@@ -909,9 +913,7 @@ pub(crate) fn try_decode_freeform_surfaces(
                                 }
                             }
                             groups = next_kept;
-                            graph.faces.clone_from(&base_faces);
-                            graph.loops.clone_from(&base_loops);
-                            graph.chart_senses.clone_from(&base_chart_senses);
+                            graph.topology.clone_from(&whole_topology);
                             continue;
                         }
                         transfer.refused.append(&mut transfer.transferred);

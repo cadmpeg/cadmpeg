@@ -273,7 +273,9 @@ pub fn decode_jt9_tri_strip_mesh(
         return Ok(None);
     }
 
-    let arrays = &representation[arrays_offset..];
+    let Some(arrays) = representation.get(arrays_offset..) else {
+        return Ok(None);
+    };
     let Some(coord_header) = View::over_retained(arrays).array::<32>() else {
         return Ok(None);
     };

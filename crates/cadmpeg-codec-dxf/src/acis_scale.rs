@@ -341,7 +341,7 @@ fn collect_surface_parameter_scales(
     let surface_by_id: HashMap<&SurfaceId, &SurfaceGeometry> =
         brep.surfaces.iter().map(|s| (&s.id, &s.geometry)).collect();
 
-    let mut resolved = HashMap::with_capacity(brep.surfaces.len());
+    let mut resolved = HashMap::new();
     for surface in &brep.surfaces {
         if let Some(scales) = resolve_surface_scales(
             ctx,
@@ -458,7 +458,7 @@ fn collect_pcurve_scales(
         }
     }
 
-    let mut resolved = HashMap::with_capacity(out.len());
+    let mut resolved = HashMap::new();
     for (id, maybe_scales) in out {
         if let Some(scales) = maybe_scales {
             resolved.insert(id, scales);

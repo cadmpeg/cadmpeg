@@ -9,7 +9,7 @@ use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{PositiveLength, UnitVector2};
 use cadmpeg_test_support::design::line;
 
-use super::{chosen_curves, chosen_regions, NamedRegion, RegionCurve};
+use super::{chosen_curves, chosen_regions, open, NamedRegion, RegionCurve};
 use crate::carchive::reader::ContourBox;
 
 fn id(key: &str) -> SketchEntityId {
@@ -156,6 +156,8 @@ fn a_box_names_a_region_whose_curves_the_sketch_lost() {
     assert_eq!(chosen(&[right], &[]), Some((vec![right_part()], false)));
     let moved = by_box([0.015, 0.01, 0.036], [0.03, 0.03]);
     assert_eq!(chosen(&[moved], &[]), None);
+    let raised = by_box([0.015, 0.03, 0.035], [0.03, 0.03]);
+    assert_eq!(chosen(&[raised], &[]), Some((vec![right_part()], false)));
     let larger = by_box([0.015, 0.01, 0.035], [0.03, 0.031]);
     assert_eq!(chosen(&[larger], &[]), None);
 }
@@ -193,6 +195,26 @@ fn chains_take_the_regions_that_they_close_alternately() {
         (vec![(vec![("hole".to_owned(), None)], 0)], false)
     );
     assert_eq!(chosen(&[], &[vec![id("low"), id("cut")]]), None);
+}
+
+#[test]
+fn chains_that_close_no_region_are_open() {
+    let sketch = SketchId::mint("synthetic:test:sketch#s".to_owned()).unwrap();
+    let curves = divided();
+    let curves = curves.iter().map(|(id, curve)| (id, curve)).collect();
+    for (chains, expected) in [
+        (vec![vec!["low", "cut"]], true),
+        (vec![vec!["low"], vec!["cut"]], true),
+        (vec![vec!["hole"]], false),
+        (vec![vec!["low", "cut"], vec!["hole"]], false),
+        (vec![], false),
+    ] {
+        let named = chains
+            .iter()
+            .map(|chain| chain.iter().map(|key| id(key)).collect());
+        let named = named.collect::<Vec<_>>();
+        assert_eq!(open(&sketch, &named, &curves), expected, "{chains:?}");
+    }
 }
 
 /// A rectangle of 50 x 30, an ellipse about (80, 15) that a line halves, and a spline of the poles

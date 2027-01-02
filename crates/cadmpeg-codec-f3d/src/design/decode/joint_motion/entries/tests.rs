@@ -91,17 +91,9 @@ fn record(version: u32, slots: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
 }
 
 fn read(bytes: &[u8], version: u32) -> Option<RegisteredMotion> {
-    registered_motion(
-        bytes,
-        0,
-        bytes.len(),
-        version,
-        |target| match u32::try_from(target).ok()? {
-            JOINT => Some(JOINT_TYPE_GUID),
-            OCCURRENCE => Some(OCCURRENCE_TYPE_GUID),
-            _ => None,
-        },
-    )
+    registered_motion(bytes, 0, bytes.len(), version, |target| {
+        u32::try_from(target) == Ok(JOINT)
+    })
 }
 
 fn limited_and_driven(out: &mut Vec<u8>) {
