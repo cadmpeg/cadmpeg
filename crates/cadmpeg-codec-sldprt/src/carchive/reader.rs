@@ -3269,6 +3269,18 @@ impl<'b> Reader<'b> {
         });
     }
 
+    /// Where the body of the object read at `at` starts.
+    pub(crate) fn body_of(&self, at: usize) -> Option<usize> {
+        let mut read = self.trace.iter().rev().take_while(|object| object.at >= at);
+        read.find(|object| object.at == at)
+            .map(|object| object.body)
+    }
+
+    /// Where the object with the map index `index` stands.
+    pub(crate) fn object_at(&self, index: u32) -> Option<usize> {
+        self.positions.get(&index).copied()
+    }
+
     /// What the component of the reference object at `at` names.
     pub(crate) fn referred(&self, at: usize) -> Option<WalkedEntity> {
         let mut read = self.trace.iter().rev();

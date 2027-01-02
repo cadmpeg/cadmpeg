@@ -395,8 +395,10 @@ fn an_entry_with_the_flag_pair_00_00_gives_its_pose_and_charges_the_pair() {
         "{flags}"
     );
 
-    // The states take no pose of a table that is not used.
-    let unused = posed_with(evaluated(&items), Some(entries), 9.0, None, &["part"]);
+    // The states take no pose of a table that is not used: no table states the
+    // poses of the occurrence that contains the inner one.
+    let inner = Some((entries, 4.0));
+    let unused = posed_with(evaluated(&items), None, 9.0, inner, &["part"]);
     assert_eq!(unused.flags, None);
     let settled = posed_with(evaluated(&items), Some(entries), 4.0, None, &[]);
     assert_eq!(settled.flags, None);
@@ -589,21 +591,25 @@ fn a_cut_and_paste_that_is_the_first_item_of_its_occurrence_keeps_the_loss() {
     posed.assert_unread("cut");
 }
 
-/// Checks that the one loss `unproven` names the states after the last item
-/// that moves the occurrence, without the current state, for `reason`.
-fn assert_unproven(unproven: &[String], reason: &str) {
-    let [message] = unproven else {
-        panic!("one loss: {unproven:#?}");
+/// Checks that the one loss of `posed` beside that of the earlier states names
+/// the states after the items `named` and none of the others, for `reason`.
+fn assert_unproven(posed: &Posed, named: &[&str], reason: &str) {
+    let [message] = posed.unproven.as_slice() else {
+        panic!("one loss: {:#?}", posed.unproven);
     };
-    let names = |name: &str| message.contains(feature_id(name).as_str());
-    assert!(names("joint") && names("b"), "{message}");
-    assert!(!names("a") && !names("c"), "{message}");
+    for name in ["a", "joint", "b", "c"] {
+        assert_eq!(
+            message.contains(feature_id(name).as_str()),
+            named.contains(&name),
+            "{name}: {message}"
+        );
+    }
     assert!(message.contains(reason), "{message}");
 }
 
 #[test]
-fn a_position_that_no_item_captures_keeps_the_current_pose_and_the_loss() {
-    const DIFFERS: &str = "states another pose at the saved timeline position";
+fn a_move_that_no_item_holds_changes_the_current_state_alone() {
+    const MOVED: &str = "in a move that no item holds";
     let items = [
         ("part", place("NewComponent")),
         ("inner", place_of(inner_occurrence(), "NewComponent")),
@@ -614,30 +620,52 @@ fn a_position_that_no_item_captures_keeps_the_current_pose_and_the_loss() {
     ];
     let outer: &[_] = &[("part", 50.0), ("joint", 4.0)];
     let inner: &[_] = &[("inner", 55.0), ("joint", 9.0)];
-    let unproven = |entries, current, inner| {
-        let posed = posed_at(evaluated(&items), entries, current, inner);
-        let loss = posed.loss.expect("the loss of the earlier states");
-        assert!(loss.contains(feature_id("joint").as_str()), "{loss}");
-        posed.unproven
+    let outer_path = vec![PathStep::new(StepRef::Occurrence(occurrence()))];
+    let mut inner_path = outer_path.clone();
+    inner_path.push(PathStep::new(StepRef::Occurrence(inner_occurrence())));
+    let paths = [outer_path, inner_path].map(OccurrencePath);
+    let assert_held = |posed: &Posed, name: &str, expected: [Option<f64>; 2]| {
+        let found = posed.poses(posed.evaluation(name));
+        for (path, expected) in paths.iter().zip(expected) {
+            match (found.get(path), expected) {
+                (None, None) => {}
+                (Some(pose), Some(x)) => {
+                    assert!(agree(*pose, millimetres(x)), "after {name}: {pose:?}");
+                }
+                (pose, expected) => panic!("after {name}: {pose:?}, expected {expected:?}"),
+            }
+        }
     };
 
-    // The last entry of the placed occurrence states 4 mm.
+    // The last entry of the placed occurrence states 4 mm, and it stands at 9.
     let pending = posed_at(evaluated(&items), Some(outer), 9.0, None);
-    pending.assert_poses(&[("a", None), ("joint", None), ("b", None)]);
+    pending.assert_poses(&[("a", Some(50.0)), ("joint", Some(4.0)), ("b", Some(4.0))]);
     // The item of the current state has no evaluation.
     assert!(pending
         .evaluations
         .iter()
         .all(|found| found.of != after("c")));
-    assert_unproven(&pending.unproven, DIFFERS);
+    let held = &["a", "joint", "b"];
+    assert_unproven(&pending, held, MOVED);
     // The occurrence inside it moves with it, or alone.
-    assert_unproven(&unproven(Some(outer), 9.0, Some((inner, 5.0))), DIFFERS);
-    assert_unproven(&unproven(Some(outer), 4.0, Some((inner, 7.0))), DIFFERS);
+    let carried = posed_at(evaluated(&items), Some(outer), 9.0, Some((inner, 5.0)));
+    assert_held(&carried, "a", [Some(50.0), None]);
+    assert_held(&carried, "b", [Some(4.0), None]);
+    assert_eq!(carried.loss, None);
+    assert_unproven(&carried, held, MOVED);
+    let alone = posed_at(evaluated(&items), Some(outer), 4.0, Some((inner, 7.0)));
+    assert_held(&alone, "a", [Some(50.0), Some(5.0)]);
+    assert_held(&alone, "b", [None, Some(5.0)]);
+    assert_unproven(&alone, held, MOVED);
     // Without a table of the placed occurrence, the inner one is not compared.
-    assert_unproven(
-        &unproven(None, 4.0, Some((inner, 5.0))),
-        "is not compared with that pose",
-    );
+    let unread = posed_at(evaluated(&items), None, 4.0, Some((inner, 5.0)));
+    assert_held(&unread, "b", [None, None]);
+    let loss = unread
+        .loss
+        .as_ref()
+        .expect("the loss of the earlier states");
+    assert!(loss.contains(feature_id("joint").as_str()), "{loss}");
+    assert_unproven(&unread, &["joint", "b"], "is not compared with that pose");
 
     let captured = posed_at(evaluated(&items), Some(outer), 4.0, Some((inner, 5.0)));
     assert!(captured.unproven.is_empty(), "{:#?}", captured.unproven);
