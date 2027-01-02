@@ -59,8 +59,9 @@ use cadmpeg_ir::units::Tolerances;
 use crate::native::expression_parameter_id;
 use crate::native::operation::{
     Block, ChamferRecord, Cylinder, DatumKind, Definition, DraftRecord, Extrude as ExtrudeRecord,
-    FaceOperand, Operation, PatternRecord, PickedEdge, PrimitiveMode, Revolve as RevolveRecord,
-    Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide, WaveSource,
+    FaceOperand, Operation, PatternRecord, PickedEdge, PickedFace, PrimitiveMode,
+    Revolve as RevolveRecord, Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide,
+    WaveSource,
 };
 use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimit, ResolvedExtrudeLimits,
@@ -483,25 +484,27 @@ fn picked_edges<O: MemberOrder>(edges: Option<&[PickedEdge]>) -> Selection<O> {
     };
     let picks = edges
         .iter()
-        .map(|edge| {
-            Picked::new(PickTarget::Entity(TopoName::Bounded {
-                faces: edge
-                    .faces
-                    .iter()
-                    .map(|face| TopoName::Generated {
-                        kind: NameKind::Face,
-                        feature: face.feature.clone(),
-                        role: face.curve.as_ref().map(|_| GenerationRole::Side),
-                        generator: face.curve.clone().map(Generator::SketchEntity),
-                        index: Some(face.label),
-                    })
-                    .collect(),
-                ends: BTreeSet::new(),
-                index: Some(edge.number),
-            }))
-        })
+        .map(|edge| Picked::new(PickTarget::Entity(picked_edge(edge))))
         .collect();
     Selection::named(Anchor::Input, picks).unwrap_or_else(|_| unread())
+}
+
+fn picked_edge(edge: &PickedEdge) -> TopoName {
+    TopoName::Bounded {
+        faces: edge.faces.iter().map(picked_face).collect(),
+        ends: BTreeSet::new(),
+        index: Some(edge.number),
+    }
+}
+
+fn picked_face(face: &PickedFace) -> TopoName {
+    TopoName::Generated {
+        kind: NameKind::Face,
+        feature: face.feature.clone(),
+        role: face.curve.as_ref().map(|_| GenerationRole::Side),
+        generator: face.curve.clone().map(Generator::SketchEntity),
+        index: Some(face.label),
+    }
 }
 
 fn input(role: Option<InputRole>, reference: InputReference) -> ConstructionInput {
