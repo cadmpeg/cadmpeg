@@ -3,6 +3,8 @@
 //! compact inline lists for incremental history planning.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use std::collections::hash_map::Entry;
@@ -115,7 +117,10 @@ impl SlotInterner {
     pub(super) fn slot(&self, id: SlotId) -> i64 {
         let index = id.idx();
         if let Some(offset) = index.checked_sub(self.direct_cap) {
-            self.overflow_slots[offset]
+            self.overflow_slots
+                .get(offset)
+                .copied()
+                .unwrap_or_else(|| i64::from(id.0))
         } else {
             i64::from(id.0)
         }
@@ -140,7 +145,10 @@ impl<Id: DenseId> Default for MarkSet<Id> {
 
 impl<Id: DenseId> MarkSet<Id> {
     pub(super) fn with_capacity(cap: usize) -> Self {
-        let marks = std::iter::repeat_n(0, cap).collect();
+        let mut marks = Vec::new();
+        if marks.try_reserve_exact(cap).is_ok() {
+            marks.extend((0..cap).map(|_| 0_u32));
+        }
         Self {
             marks,
             gen: 1,
@@ -161,8 +169,10 @@ impl<Id: DenseId> MarkSet<Id> {
 
     #[inline]
     pub(super) fn ensure_cap(&mut self, cap: usize) {
-        if self.marks.len() < cap {
-            self.marks.resize(cap, 0);
+        if let Some(additional) = cap.checked_sub(self.marks.len()) {
+            if additional > 0 && self.marks.try_reserve_exact(additional).is_ok() {
+                self.marks.extend((0..additional).map(|_| 0_u32));
+            }
         }
     }
 
@@ -173,12 +183,21 @@ impl<Id: DenseId> MarkSet<Id> {
             let Some(needed) = idx.checked_add(1) else {
                 return false;
             };
-            self.marks.resize(needed, 0);
+            let Some(additional) = needed.checked_sub(self.marks.len()) else {
+                return false;
+            };
+            if self.marks.try_reserve_exact(additional).is_err() {
+                return false;
+            }
+            self.marks.extend((0..additional).map(|_| 0_u32));
         }
-        if self.marks[idx] == self.gen {
+        let Some(mark) = self.marks.get_mut(idx) else {
+            return false;
+        };
+        if *mark == self.gen {
             false
         } else {
-            self.marks[idx] = self.gen;
+            *mark = self.gen;
             self.items.push(id);
             true
         }

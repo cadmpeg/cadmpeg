@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `RSe` storage navigation and stable governing types.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{btree_map, BTreeMap, HashMap};

@@ -7,6 +7,7 @@ pub(crate) mod frame;
 pub(crate) mod joint;
 pub(crate) mod object_identity;
 
+use crate::property_type::PropertyFamily;
 use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
@@ -138,11 +139,11 @@ pub(crate) fn property<'a>(
         .find(|property| property.name == name)
 }
 
-pub(crate) fn sole_named_property<'a>(
+pub(crate) fn sole_named_property<P: std::ops::Deref<Target = PropertyRecord>>(
     owner: &str,
-    properties: impl IntoIterator<Item = &'a PropertyRecord>,
+    properties: impl IntoIterator<Item = P>,
     name: &str,
-) -> Result<Option<&'a PropertyRecord>, CodecError> {
+) -> Result<Option<P>, CodecError> {
     let mut matching = properties
         .into_iter()
         .filter(|property| property.name == name);
@@ -153,6 +154,16 @@ pub(crate) fn sole_named_property<'a>(
         )));
     }
     Ok(first)
+}
+
+/// The number of the element of `kind` that a subelement path ends in:
+/// `Pad.Face3` ends in face 3.
+pub(crate) fn element_index(path: &str, kind: &str) -> Option<usize> {
+    let digits = path.rsplit('.').next()?.strip_prefix(kind)?;
+    digits
+        .bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then(|| digits.parse().ok())?
 }
 
 pub(crate) const SUPPORT_NAMES: [&str; 2] = ["AttachmentSupport", "Support"];
@@ -179,6 +190,11 @@ pub(crate) fn has_link(property: &PropertyRecord) -> bool {
         .links()
         .iter()
         .any(|link| link.as_ref().is_some_and(|link| link.object().is_some()))
+}
+
+/// Whether the support names an object, or cannot be read and so may name one.
+pub(crate) fn names_support(chosen: &ChosenSupport<'_>) -> bool {
+    has_link(chosen.property) || matches!(chosen.property.body, PropertyBody::Unreadable(_))
 }
 
 /// The attachment support restored from `AttachmentSupport` and legacy
@@ -1001,6 +1017,11 @@ impl LinkArray {
     }
 }
 
+/// The index of the selected enumeration entry that the value text `raw` stores.
+pub(crate) fn stored_index(raw: &str) -> Option<i64> {
+    raw.parse().ok()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CopyOnChangePolicy {
     raw: String,
@@ -1009,9 +1030,8 @@ pub(crate) struct CopyOnChangePolicy {
 
 impl CopyOnChangePolicy {
     pub(crate) fn from_raw(raw: String) -> Result<Self, String> {
-        let index = raw
-            .parse::<i64>()
-            .map_err(|_| "copy-on-change policy must be a signed integer".to_owned())?;
+        let index = stored_index(&raw)
+            .ok_or_else(|| "copy-on-change policy must be a signed integer".to_owned())?;
         Ok(Self { raw, index })
     }
 
@@ -1779,8 +1799,8 @@ impl ObjectRecord {
     pub(crate) fn is_touched(&self) -> bool {
         self.attributes
             .get("Touched")
-            .and_then(|value| value.parse::<i64>().ok())
-            .is_some_and(|value| value != 0)
+            .and_then(|value| parse_int_flag(value))
+            == Some(true)
     }
 }
 
@@ -2258,9 +2278,10 @@ impl PropertyRecord {
         if self.name != "Label" || self.type_name != "App::PropertyString" {
             return None;
         }
+        // `persistence` reports the strings after the first.
         self.values()
             .iter()
-            .find(|value| value.tag == "String")?
+            .find(|value| value.tag == crate::property_type::STRING_TAG)?
             .attributes
             .get("value")
             .map(String::as_str)
@@ -2271,6 +2292,13 @@ impl PropertyRecord {
             PropertyBody::Persisted { values, .. } => values,
             PropertyBody::Transient | PropertyBody::Unreadable(_) => &[],
         }
+    }
+
+    /// The value element `tag`, where no second element has that tag.
+    pub(crate) fn unrepeated(&self, tag: &str) -> Option<&ValueRecord> {
+        let mut matches = self.values().iter().filter(|value| value.tag == tag);
+        let value = matches.next()?;
+        matches.next().is_none().then_some(value)
     }
 
     pub(crate) fn sole_value(&self, tag: &str) -> Option<&ValueRecord> {
@@ -2304,7 +2332,11 @@ impl PropertyRecord {
     }
 
     pub(crate) fn sole_flag(&self) -> Option<bool> {
-        property_bool_word(self.sole_value("Bool")?.attributes.get("value")?)
+        property_bool_word(
+            self.sole_value(crate::property_type::BOOL_TAG)?
+                .attributes
+                .get("value")?,
+        )
     }
 
     pub(crate) fn links(&self) -> &[Option<LinkTarget>] {
@@ -2450,42 +2482,6 @@ impl TryFrom<PropertyRecordWire> for PropertyRecord {
             xml: RetainedXml::try_new(wire.raw_xml, wire.byte_start, wire.byte_end)?,
         })
     }
-}
-
-/// Format-level property value families.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PropertyFamily {
-    /// Boolean, integer, or floating scalar.
-    Scalar,
-    /// Unit-bearing quantity.
-    Quantity,
-    /// Enumeration value and option table.
-    Enumeration,
-    /// Two-, three-, or four-component vector.
-    Vector,
-    /// Matrix value.
-    Matrix,
-    /// Placement or transform value.
-    Placement,
-    /// Text, path, UUID, or byte-string value.
-    String,
-    /// Key/value map.
-    Map,
-    /// Ordered list.
-    List,
-    /// Object, subobject, or external link.
-    Link,
-    /// Expression bindings.
-    Expression,
-    /// Embedded or external file reference.
-    File,
-    /// Exact geometry, mesh, or point carrier.
-    Geometry,
-    /// Inert serialized Python value.
-    PythonObject,
-    /// Type without a settled family mapping.
-    Unknown,
 }
 
 /// One logical archive entry and its graph ownership.

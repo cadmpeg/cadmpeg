@@ -6,14 +6,19 @@
 //! metadata extraction under [`WorkBudget`] and [`DecodeContext`] bounds.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeSet;
 
 use cadmpeg_container::compression::{inflate_zlib_member_probe, ZlibMemberProbe};
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{index_from_u32, DecodeContext, ExpandSpec, View, WorkBudget};
+use cadmpeg_core::decode::{
+    index_from_u32, ArenaClass, DecodeContext, ExpandSpec, View, WorkBudget,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::header::{Endianness, StreamEncoding};
 use crate::loss::C3dLossCode;
@@ -154,6 +159,7 @@ pub(crate) struct BodyScanResult {
     pub(crate) scan_capped: bool,
     pub(crate) unreadable_sections: usize,
     pub(crate) corrupt_zlib_candidates: usize,
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 const MODEL_MARKERS: &[(&[u8], &str)] = &[(b"MbModel", "MbModel"), (b"MbItem", "MbItem")];
@@ -248,7 +254,9 @@ pub(crate) fn scan_body(
     };
 
     if encoding == StreamEncoding::Ascii {
-        scan_ascii_body(&full[body_start..scan_end], body_start, &work, &mut result);
+        if let Some(ascii_body) = full.get(body_start..scan_end) {
+            scan_ascii_body(ascii_body, body_start, &work, &mut result);
+        }
     } else {
         scan_binary_body(
             ctx,
@@ -407,10 +415,14 @@ fn scan_binary_body(
             break;
         }
 
-        let remaining = &full[cursor..scan_end];
+        let Some(remaining) = full.get(cursor..scan_end) else {
+            break;
+        };
 
         // 1. Check for a structured `C3DS` framed binary section record.
-        if remaining.len() >= SECTION_HEADER_LEN && &remaining[0..4] == SECTION_MAGIC {
+        if remaining.len() >= SECTION_HEADER_LEN
+            && remaining.get(0..4) == Some(SECTION_MAGIC.as_slice())
+        {
             if result.sections.len() >= MAX_SECTIONS {
                 result.scan_capped = true;
                 break;
@@ -446,11 +458,13 @@ fn scan_binary_body(
 
                 if is_zlib {
                     if let Some(sec_view) = payload_view.child(payload_start, section_end) {
-                        match inflate_zlib_member_probe(ctx, sec_view, ExpandSpec::Unknown)? {
-                            ZlibMemberProbe::Ok { inflated, .. } => {
+                        match ctx.run_part(|| {
+                            inflate_zlib_member_probe(ctx, sec_view, ExpandSpec::Unknown)
+                        })? {
+                            Ok(ZlibMemberProbe::Ok { inflated, .. }) => {
                                 expanded_len = Some(inflated.len());
                                 let inspect =
-                                    &inflated[..inflated.len().min(MAX_ZLIB_INSPECT_BYTES)];
+                                    inflated.get(..MAX_ZLIB_INSPECT_BYTES).unwrap_or(&inflated);
                                 scan_object_markers(
                                     inspect,
                                     &mut sec_flags_obj,
@@ -459,7 +473,21 @@ fn scan_binary_body(
                                 extract_ascii_metadata(inspect, &mut result.metadata);
                                 extract_utf16le_metadata(inspect, &mut result.metadata);
                             }
-                            ZlibMemberProbe::Invalid { .. } => {
+                            Ok(ZlibMemberProbe::Invalid { .. }) => {
+                                if let Some(next_count) =
+                                    result.corrupt_zlib_candidates.checked_add(1)
+                                {
+                                    result.corrupt_zlib_candidates = next_count;
+                                }
+                            }
+                            Err(err) => {
+                                let part =
+                                    Part::new("c3d", "section", sec_view, [ArenaClass::Model]);
+                                result.given_up.push(ctx.give_up_part(
+                                    part,
+                                    Cause::Unreadable,
+                                    err,
+                                )?);
                                 if let Some(next_count) =
                                     result.corrupt_zlib_candidates.checked_add(1)
                                 {
@@ -468,8 +496,7 @@ fn scan_binary_body(
                             }
                         }
                     }
-                } else {
-                    let sec_bytes = &full[payload_start..section_end];
+                } else if let Some(sec_bytes) = full.get(payload_start..section_end) {
                     scan_object_markers(
                         sec_bytes,
                         &mut sec_flags_obj,
@@ -514,82 +541,105 @@ fn scan_binary_body(
         }
 
         // 2. Probe embedded RFC 1950 zlib streams linearly.
-        if remaining.len() >= 6 && is_candidate_zlib_header(remaining[0], remaining[1]) {
-            if result.zlib_streams.len() >= MAX_ZLIB_STREAMS {
-                result.scan_capped = true;
-                break;
-            }
-            if let Some(slice_view) = payload_view.child(cursor, scan_end) {
-                match inflate_zlib_member_probe(ctx, slice_view, ExpandSpec::Unknown)? {
-                    ZlibMemberProbe::Ok { inflated, consumed } if consumed >= 6 => {
-                        if cursor > raw_start {
-                            record_raw_segment(full, raw_start, cursor, result);
-                        }
-                        let inspect = &inflated[..inflated.len().min(MAX_ZLIB_INSPECT_BYTES)];
-                        let mut stream_flags = ObjectFamilyFlags::default();
-                        scan_object_markers(
-                            inspect,
-                            &mut stream_flags,
-                            &mut result.discovered_classes,
-                        );
-                        result.families.merge(stream_flags);
-                        extract_ascii_metadata(inspect, &mut result.metadata);
-                        extract_utf16le_metadata(inspect, &mut result.metadata);
+        if let (Some(&cmf), Some(&flg)) = (remaining.first(), remaining.get(1)) {
+            if remaining.len() >= 6 && is_candidate_zlib_header(cmf, flg) {
+                if result.zlib_streams.len() >= MAX_ZLIB_STREAMS {
+                    result.scan_capped = true;
+                    break;
+                }
+                if let Some(slice_view) = payload_view.child(cursor, scan_end) {
+                    match ctx.run_part(|| {
+                        inflate_zlib_member_probe(ctx, slice_view, ExpandSpec::Unknown)
+                    })? {
+                        Ok(ZlibMemberProbe::Ok { inflated, consumed }) if consumed >= 6 => {
+                            if cursor > raw_start {
+                                record_raw_segment(full, raw_start, cursor, result);
+                            }
+                            let inspect =
+                                inflated.get(..MAX_ZLIB_INSPECT_BYTES).unwrap_or(&inflated);
+                            let mut stream_flags = ObjectFamilyFlags::default();
+                            scan_object_markers(
+                                inspect,
+                                &mut stream_flags,
+                                &mut result.discovered_classes,
+                            );
+                            result.families.merge(stream_flags);
+                            extract_ascii_metadata(inspect, &mut result.metadata);
+                            extract_utf16le_metadata(inspect, &mut result.metadata);
 
-                        let (role, label) = classify_family_role(stream_flags, true);
-                        let header_hex = format!("{:02x}{:02x}", remaining[0], remaining[1]);
-                        result.zlib_streams.push(ZlibStreamRecord {
-                            offset: cursor,
-                            compressed_len: consumed,
-                            uncompressed_len: inflated.len(),
-                            header_hex,
-                            role,
-                            label,
-                        });
+                            let (role, label) = classify_family_role(stream_flags, true);
+                            let header_hex = format!("{cmf:02x}{flg:02x}");
+                            result.zlib_streams.push(ZlibStreamRecord {
+                                offset: cursor,
+                                compressed_len: consumed,
+                                uncompressed_len: inflated.len(),
+                                header_hex,
+                                role,
+                                label,
+                            });
 
-                        if !work.charge_by(consumed.min(4096)) {
-                            result.scan_capped = true;
-                            break;
+                            if !work.charge_by(consumed.min(4096)) {
+                                result.scan_capped = true;
+                                break;
+                            }
+                            let Some(next) = cursor.checked_add(consumed) else {
+                                result.scan_capped = true;
+                                break;
+                            };
+                            cursor = next;
+                            raw_start = cursor;
+                            continue;
                         }
-                        let Some(next) = cursor.checked_add(consumed) else {
-                            result.scan_capped = true;
-                            break;
-                        };
-                        cursor = next;
-                        raw_start = cursor;
-                        continue;
-                    }
-                    ZlibMemberProbe::Ok { consumed, .. } => {
-                        let step = consumed.max(1);
-                        if !work.charge_by(step) {
-                            result.scan_capped = true;
-                            break;
+                        Ok(ZlibMemberProbe::Ok { consumed, .. }) => {
+                            let step = consumed.max(1);
+                            if !work.charge_by(step) {
+                                result.scan_capped = true;
+                                break;
+                            }
+                            let Some(next) = cursor.checked_add(step) else {
+                                result.scan_capped = true;
+                                break;
+                            };
+                            cursor = next;
+                            continue;
                         }
-                        let Some(next) = cursor.checked_add(step) else {
-                            result.scan_capped = true;
-                            break;
-                        };
-                        cursor = next;
-                        continue;
-                    }
-                    ZlibMemberProbe::Invalid { consumed } => {
-                        if consumed >= 16 {
+                        Ok(ZlibMemberProbe::Invalid { consumed }) => {
+                            if consumed >= 16 {
+                                if let Some(next_count) =
+                                    result.corrupt_zlib_candidates.checked_add(1)
+                                {
+                                    result.corrupt_zlib_candidates = next_count;
+                                }
+                            }
+                            let cost = consumed.clamp(1, 4096);
+                            if !work.charge_by(cost) {
+                                result.scan_capped = true;
+                                break;
+                            }
+                            let Some(next) = cursor.checked_add(1) else {
+                                result.scan_capped = true;
+                                break;
+                            };
+                            cursor = next;
+                            continue;
+                        }
+                        Err(err) => {
+                            let part =
+                                Part::new("c3d", "zlib-stream", slice_view, [ArenaClass::Model]);
+                            result
+                                .given_up
+                                .push(ctx.give_up_part(part, Cause::Unreadable, err)?);
                             if let Some(next_count) = result.corrupt_zlib_candidates.checked_add(1)
                             {
                                 result.corrupt_zlib_candidates = next_count;
                             }
+                            let Some(next) = cursor.checked_add(1) else {
+                                result.scan_capped = true;
+                                break;
+                            };
+                            cursor = next;
+                            continue;
                         }
-                        let cost = consumed.clamp(1, 4096);
-                        if !work.charge_by(cost) {
-                            result.scan_capped = true;
-                            break;
-                        }
-                        let Some(next) = cursor.checked_add(1) else {
-                            result.scan_capped = true;
-                            break;
-                        };
-                        cursor = next;
-                        continue;
                     }
                 }
             }
@@ -750,10 +800,12 @@ fn scan_marker_table(
 }
 
 fn contains_token(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() || haystack.len() < needle.len() {
+    let Some(&first) = needle.first() else {
+        return false;
+    };
+    if haystack.len() < needle.len() {
         return false;
     }
-    let first = needle[0];
     let mut pos = 0usize;
     while pos
         .checked_add(needle.len())

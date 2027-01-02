@@ -3,6 +3,7 @@
 //! and annotations into canonical `cadmpeg-ir` (`CadIr`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::TAU;
@@ -207,7 +208,7 @@ pub(crate) fn lower_document(
     }
 
     // Create ProductDefinition for each non-empty, unique block name.
-    let mut block_names: Vec<String> = Vec::with_capacity(doc.blocks.len());
+    let mut block_names: Vec<String> = Vec::new();
     for (idx, block) in doc.blocks.iter().enumerate() {
         let key = block.name.to_ascii_lowercase();
         if key.is_empty() || lowerer.block_defs.contains_key(&key) {
@@ -1512,7 +1513,7 @@ impl Lowerer<'_> {
                     let Ok(deg) = u32::try_from(*degree) else {
                         return Ok(None);
                     };
-                    let mut poles = Vec::with_capacity(control_points.len());
+                    let mut poles = Vec::new();
                     for cp in control_points {
                         let Some(p) = space::ocs_to_wcs_mm(
                             [cp[0], cp[1], elevation],
@@ -1540,7 +1541,7 @@ impl Lowerer<'_> {
                     };
                     n
                 } else if fit_points.len() >= 2 {
-                    let mut pts = Vec::with_capacity(fit_points.len());
+                    let mut pts = Vec::new();
                     for fp in fit_points {
                         let Some(p) = space::ocs_to_wcs_mm(
                             [fp[0], fp[1], elevation],
@@ -1808,7 +1809,7 @@ impl Lowerer<'_> {
             self.bump_degenerate();
             return Ok(());
         }
-        let mut pts_mm = Vec::with_capacity(vertices.len());
+        let mut pts_mm = Vec::new();
         for &v in vertices {
             let Some(p) = space::wcs_to_mm(v, self.mm_per_unit) else {
                 self.bump_degenerate();
@@ -2145,7 +2146,7 @@ impl Lowerer<'_> {
             };
             count
         };
-        let mut edges = Vec::with_capacity(seg_count);
+        let mut edges = Vec::new();
         for i in 0..seg_count {
             let Some(next_i) = i.checked_add(1).and_then(|v| v.checked_rem(n)) else {
                 break;
@@ -2223,7 +2224,7 @@ impl Lowerer<'_> {
                 };
                 count
             };
-            let mut edges = Vec::with_capacity(seg_count);
+            let mut edges = Vec::new();
             for i in 0..seg_count {
                 let Some(next_i) = i.checked_add(1).and_then(|v| v.checked_rem(n)) else {
                     break;
@@ -2278,7 +2279,7 @@ impl Lowerer<'_> {
                     pts.push(p);
                 }
             } else if is_face_rec {
-                let mut indices: Vec<(u32, bool)> = Vec::with_capacity(4);
+                let mut indices: Vec<(u32, bool)> = Vec::new();
                 for raw_idx in v.face_indices {
                     if raw_idx == 0 {
                         continue;
@@ -2350,7 +2351,7 @@ impl Lowerer<'_> {
             self.bump_degenerate();
             return Ok(());
         }
-        let mut pts = Vec::with_capacity(expected);
+        let mut pts = Vec::new();
         for v in vertices.iter().take(expected) {
             let Some(p) = space::wcs_to_mm(v.pos, self.mm_per_unit) else {
                 self.bump_degenerate();
@@ -2430,7 +2431,7 @@ impl Lowerer<'_> {
                 self.bump_degenerate();
                 return Ok(());
             };
-            let mut poles = Vec::with_capacity(control_points.len());
+            let mut poles = Vec::new();
             for &cp in control_points {
                 let Some(p) = space::wcs_to_mm(cp, self.mm_per_unit) else {
                     self.bump_degenerate();
@@ -2456,7 +2457,7 @@ impl Lowerer<'_> {
                 }
             }
         } else if fit_points.len() >= 2 {
-            let mut scaled = Vec::with_capacity(fit_points.len());
+            let mut scaled = Vec::new();
             for &fp in fit_points {
                 let Some(p) = space::wcs_to_mm(fp, self.mm_per_unit) else {
                     self.bump_degenerate();
@@ -2525,7 +2526,7 @@ impl Lowerer<'_> {
         corners: [[f64; 3]; 4],
         invis_flags: i64,
     ) -> Result<(), CodecError> {
-        let mut pts = Vec::with_capacity(4);
+        let mut pts = Vec::new();
         for c in corners {
             let Some(p) = space::wcs_to_mm(c, self.mm_per_unit) else {
                 self.bump_degenerate();
@@ -2565,7 +2566,7 @@ impl Lowerer<'_> {
         extrusion: [f64; 3],
         is_trace: bool,
     ) -> Result<(), CodecError> {
-        let mut pts = Vec::with_capacity(4);
+        let mut pts = Vec::new();
         for c in corners {
             let Some(p) =
                 space::ocs_to_wcs_mm([c[0], c[1], elevation], extrusion, self.mm_per_unit)

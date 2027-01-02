@@ -263,10 +263,7 @@ impl<'a, 'p> Faces<'a, 'p> {
             .of(body)
             .into_iter()
             .map(|(face, surface)| {
-                let sign = match face.sense {
-                    Sense::Forward => 1.0,
-                    Sense::Reversed => -1.0,
-                };
+                let sign = face.sense.sign();
                 let shape = match surface {
                     Some(SolvedSurfaceGeometry::Plane(plane)) => Shape::Plane {
                         origin: point(plane.origin().get()),

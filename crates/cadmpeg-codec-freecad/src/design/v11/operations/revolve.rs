@@ -9,7 +9,7 @@ use crate::design::revolve::{ReadAngular, ReadFuseOrder, ReadRevolve};
 use cadmpeg_ir::design::construction::Relation;
 
 use super::{
-    along_line, extent_span, face_maker_loops, geometry_limit, kinds, stated_boolean, unread,
+    along_line, extent_span, face_maker_loops, kinds, stated_boolean, termination_limit, unread,
     Angle, AxisValue, BodyForm, Construction, ConstructionInput, Dimension, FeatureOperation,
     InputReference, Limit, LoopNesting, LossNote, NativeOption, Revolve, SolidOutput, Stating,
 };
@@ -104,15 +104,11 @@ pub(super) fn state(
 }
 
 fn limit(angular: &ReadAngular, stating: &Stating<'_>, name: &str) -> Limit<Angle> {
-    match angular {
-        ReadAngular::Angle(angle) => {
-            Limit::Amount(stating.dimension(name, Angle::from(*angle), angle.get()))
-        }
-        ReadAngular::ThroughAll => Limit::ThroughAll,
-        ReadAngular::ToFirst => Limit::Next,
-        ReadAngular::ToLast => Limit::Last,
-        ReadAngular::ToFace(selection) => {
-            geometry_limit(selection, None, "", stating, |plane, _, _| plane)
-        }
-    }
+    termination_limit(
+        angular,
+        "",
+        stating,
+        |angle| Limit::Amount(stating.dimension(name, Angle::from(*angle), angle.get())),
+        |plane, _, _| plane,
+    )
 }

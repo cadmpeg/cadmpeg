@@ -1437,6 +1437,85 @@ fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
     assert!(unshown.unread("the wall of a thin feature"));
 }
 
+#[test]
+fn a_hollow_wall_takes_its_dimension_and_leaves_its_cap_ends_unread() {
+    use super::state_zero::set_read_profiles;
+    use crate::design_read::nodes::Role;
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+
+    const CAPS: &str = "the cap ends of a hollow wall";
+    let dimensions = [("D1", "10"), ("D5", "6mm")];
+    let keywords = boss_keywords(&dimensions);
+    let (_, native, _) = fixture_of("moBossThin_c", keywords.as_bytes());
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Boss");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let walled = |wall: u32, caps: bool, closed: Option<bool>| {
+        let change = |objects: &mut Objects<'_>, record: &str, stated: &mut DesignRead| {
+            match closed {
+                Some(true) => {
+                    let outline = ["l0", "l1", "l2", "l3"].map(|key| (key, false));
+                    set_read_profiles(stated, &[&outline]);
+                }
+                Some(false) => {}
+                None => {
+                    let mut nodes = stated.nodes.iter_mut();
+                    let node = nodes.find(|node| node.name.as_deref() == Some("Sketch1"));
+                    node.unwrap().role = Role::Sketch(None);
+                    stated.sketches.clear();
+                    stated.sketch_entities.clear();
+                    stated.sketch_constraints.clear();
+                }
+            }
+            let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+            let walk = walk_of(&mut exact, &lane.id);
+            walk.thin_walls = vec![(at, wall)];
+            walk.wall_caps = if caps { vec![at] } else { Vec::new() };
+            objects.witnessed.exact_profiles = Box::leak(Box::new(exact));
+            let blind = Termination::Blind { depth_m: None };
+            let spec = end_spec(Some(blind), Some(false), None);
+            objects.end_specs.insert(record.to_owned(), spec);
+        };
+        boss_of("moBossThin_c", &dimensions, None, change, |_| Vec::new())
+    };
+    for wall in 0..3 {
+        for (caps, closed) in [
+            (true, Some(true)),
+            (false, Some(true)),
+            (true, Some(false)),
+            (true, None),
+            (false, None),
+        ] {
+            let boss = walled(wall, caps, closed);
+            let Some(BodyForm::Thin(thin)) = &boss.extrude.output.body else {
+                panic!("a wall of type {wall}")
+            };
+            match (&thin.thickness, wall) {
+                (Thickness::Symmetric(value), 2) => assert!(boss.is(value, "D5")),
+                (
+                    Thickness::OneSide {
+                        value: Some(value),
+                        side: Some(side),
+                    },
+                    0 | 1,
+                ) => {
+                    assert!(boss.is(value, "D5"));
+                    let expected = if wall == 0 {
+                        WallSide::Outside
+                    } else {
+                        WallSide::Inside
+                    };
+                    assert_eq!(*side == expected, closed == Some(true));
+                }
+                (thickness, _) => panic!("{wall}: {thickness:?}"),
+            }
+            assert!(thin.ends.is_none());
+            let unread = caps && closed != Some(false);
+            assert_eq!(boss.unread(CAPS), unread, "{wall} {caps} {closed:?}");
+        }
+    }
+}
+
 /// The point of the origin feature is the origin of the part, not a point of a sketch.
 #[test]
 fn an_extrude_up_to_the_point_of_the_origin_feature_ends_at_the_origin() {

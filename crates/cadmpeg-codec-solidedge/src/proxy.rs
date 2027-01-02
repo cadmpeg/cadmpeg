@@ -5,6 +5,8 @@
 //!
 //! Stored lengths are metres; the design states millimetres.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -453,11 +455,10 @@ fn spline_edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
     let poles = coordinates
         .chunks_exact(3)
         .map(|pole| {
-            point(Vector3::new(
-                pole[0] * MM_PER_M,
-                pole[1] * MM_PER_M,
-                pole[2] * MM_PER_M,
-            ))
+            let [x, y, z] = pole else {
+                return None;
+            };
+            point(Vector3::new(x * MM_PER_M, y * MM_PER_M, z * MM_PER_M))
         })
         .collect::<Option<Vec<_>>>()?;
     let (start, end) = (*poles.first()?, *poles.last()?);
@@ -604,7 +605,7 @@ pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Sel
         let raw_seeds =
             framed_monikers(proxy.bytes, &records, monikers::MonikerQuery::SmoothEdgeSeq);
         if let Some(raw_seeds) = raw_seeds {
-            let mut seed_picks = Vec::with_capacity(raw_seeds.len());
+            let mut seed_picks = Vec::new();
             for raw in raw_seeds {
                 let pick = native_pick(
                     Some(NativeName {

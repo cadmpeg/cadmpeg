@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Mirrored, scaled, and offset shapes as their properties store them.
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -22,16 +21,17 @@ pub(crate) struct ReadMirror {
 }
 
 pub(super) fn read_mirror(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadMirror>, CodecError> {
-    let source = required!(crate::native::property(properties, "Source"));
-    if source.links().len() != 1 {
-        return Ok(None);
-    }
-    let origin = required!(super::vector_property(ctx, properties, "Base")?);
-    let normal = required!(super::vector_property(ctx, properties, "Normal")?
+    let source = required!(super::combine::read_selection(
+        properties,
+        links,
+        "Source",
+        1..=1
+    ));
+    let origin = required!(super::vector_property(properties, "Base"));
+    let normal = required!(super::vector_property(properties, "Normal")
         .and_then(|normal| UnitVector3::normalized(normal.get())));
     let plane = crate::native::property(properties, "MirrorPlane")
         .filter(|property| {
@@ -42,7 +42,7 @@ pub(super) fn read_mirror(
         })
         .map(|property| links.selection(property));
     Ok(Some(ReadMirror {
-        source: links.selection(source),
+        source,
         resolved: Vec::new(),
         origin: origin.as_point(),
         normal,
@@ -63,7 +63,6 @@ pub(crate) struct ReadScale {
 }
 
 pub(super) fn read_scale(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadScale>, CodecError> {
@@ -71,7 +70,7 @@ pub(super) fn read_scale(
     let factor = |name: &str| -> Result<_, CodecError> {
         Ok(super::scalar_named(properties, name).and_then(NonZeroReal::from_finite))
     };
-    let uniform = required!(super::bool_selector(ctx, properties, "Uniform", true)?);
+    let uniform = required!(super::bool_selector(properties, "Uniform", true));
     let factors = if uniform {
         ReadFactors::Uniform(required!(factor("UniformScale")?))
     } else {
@@ -106,7 +105,6 @@ pub(crate) struct ReadOffset {
 }
 
 pub(super) fn read_offset(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
@@ -120,15 +118,15 @@ pub(super) fn read_offset(
         None => None,
     };
     let join = required!(super::dressup::offset_join(kind, properties));
-    let flag = |name: &str| super::bool_property(ctx, properties, name);
+    let flag = |name: &str| super::bool_property(properties, name);
     Ok(Some(ReadOffset {
         source: links.selection(source),
         distance,
         mode,
         join,
-        intersection: flag("Intersection")?,
-        self_intersection: flag("SelfIntersection")?,
-        fill: flag("Fill")?,
+        intersection: flag("Intersection"),
+        self_intersection: flag("SelfIntersection"),
+        fill: flag("Fill"),
         extent: if kind == "Part::Offset2D" {
             ReadOffsetExtent::Planar
         } else {

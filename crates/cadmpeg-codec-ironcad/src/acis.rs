@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ACIS kernel records of `Brep Data`.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::ids::IdFormat;

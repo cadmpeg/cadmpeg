@@ -96,3 +96,30 @@ fn a_value_that_the_document_units_do_not_hold_is_charged() {
     let properties = &decoded.ir().model.mass_properties[0];
     assert!(properties.center_of_mass.is_none() && properties.inertia.is_none());
 }
+
+#[test]
+fn truncations_and_session_limits_never_panic() {
+    use cadmpeg_core::decode::LimitScope;
+
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        MODEL.len() / 2,
+        MODEL.len().saturating_sub(1),
+    ] {
+        let slice = MODEL.get(..cut).unwrap_or(MODEL);
+        drop(decode(slice));
+    }
+
+    let mut strict = DecodeOptions::default();
+    strict.policy.limits.max_input_bytes = 0;
+    let err = UrdfCodec
+        .decode(&mut Cursor::new(MODEL), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+}

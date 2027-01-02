@@ -7250,6 +7250,26 @@
         }
       ]
     },
+    "CircleSide": {
+      "description": "The place of a circle or an arc that a distance is measured at, on the line\nof the distance through its center. Each other operand has `Center`.",
+      "oneOf": [
+        {
+          "description": "The center, or the operand itself.",
+          "type": "string",
+          "const": "center"
+        },
+        {
+          "description": "The side toward the other operand.",
+          "type": "string",
+          "const": "near"
+        },
+        {
+          "description": "The side away from the other operand.",
+          "type": "string",
+          "const": "far"
+        }
+      ]
+    },
     "CircularLayout": {
       "description": "An angular run about `axis` and an optional radial run outward from it.",
       "type": "object",
@@ -44183,6 +44203,15 @@
                   "description": "The value is twice the distance, measured across a centerline.",
                   "type": "boolean"
                 },
+                "sides": {
+                  "description": "Where each operand that is a circle or an arc is measured, where\nthe source states it. Without it, the distance is the shortest one.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/CircleSide"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
                 "value": {
                   "description": "The value.",
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
@@ -62065,6 +62094,15 @@
                 "doubled": {
                   "description": "The value is twice the distance, measured across a centerline.",
                   "type": "boolean"
+                },
+                "sides": {
+                  "description": "Where each operand that is a circle or an arc is measured, where\nthe source states it. Without it, the distance is the shortest one.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/CircleSide"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
                 },
                 "value": {
                   "description": "The value.",

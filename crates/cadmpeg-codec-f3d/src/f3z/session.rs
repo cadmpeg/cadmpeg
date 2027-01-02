@@ -676,13 +676,23 @@ impl<'a> F3zSession<'a> {
                         }
                     }
                     if id == self.model_root {
-                        crate::scene::collect(
-                            local,
-                            self.token,
-                            scan,
-                            &mut decoded.ir,
-                            &mut decoded.body.losses,
-                        )?;
+                        if let Err(error) = local.run_part(|| {
+                            crate::scene::collect(
+                                local,
+                                self.token,
+                                scan,
+                                &mut decoded.ir,
+                                &mut decoded.body.losses,
+                            )
+                        })? {
+                            decoded.body.losses.push(
+                                cadmpeg_ir::unknown::part::Cause::Unreadable
+                                    .of(&error)
+                                    .note(format!(
+                                        "f3z root scene metadata could not be collected: {error}"
+                                    )),
+                            );
+                        }
                     }
                     if identity_changed || id == self.model_root {
                         decoded.ir.finalize();

@@ -424,7 +424,16 @@ pub(crate) fn parse_mtext_body(rec: &mut RecordStreams<'_>) -> Result<MtextData,
                     if count > MAX_COLUMN_HEIGHTS {
                         return Err(BitError::InvalidLength);
                     }
-                    heights.reserve(count);
+                    // Each BD takes at least 2 bits (code 10 = 0.0 / 01 = 1.0).
+                    if count
+                        .checked_mul(2)
+                        .is_none_or(|bits| bits > rec.data.remaining())
+                    {
+                        return Err(BitError::Eof);
+                    }
+                    heights
+                        .try_reserve_exact(count)
+                        .map_err(|_| BitError::InvalidLength)?;
                     for _ in 0..count {
                         heights.push(rec.data.read_bd()?);
                     }

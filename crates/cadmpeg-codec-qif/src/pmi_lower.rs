@@ -3,6 +3,8 @@
 //! `DatumReferenceFrames`, `Features`, `Characteristics`) with `OtherUnits`
 //! scoped overrides into neutral [`cadmpeg_ir::pmi::PmiAnnotation`] records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -367,7 +369,7 @@ pub(crate) fn lower_pmi(
             ));
             continue;
         }
-        let mut refs = Vec::with_capacity(drf.datums.len());
+        let mut refs = Vec::new();
         let mut complete = true;
         for dref in &drf.datums {
             let Some(datum_pmi_id) = datum_map.get(&dref.datum_id) else {

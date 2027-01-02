@@ -4,6 +4,8 @@
 //! structures.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -19,7 +21,7 @@ use crate::views::{self, ViewpointRecord};
 pub(crate) use crate::xml_util::{
     attr_non_empty, attr_xsi_type, increment_u64, normalize_associated_target, parse_bool_flag,
     parse_line_color, parse_line_width, parse_surface_color, parse_urn_reference, trimmed_text,
-    ColorParse, MaterialTargetRef, RgbaColor,
+    ColorParse, MaterialTargetRef, RgbaColor, WidthParse,
 };
 
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
@@ -1502,7 +1504,10 @@ fn starts_with_any_3dxc_root_tag(bytes: &[u8]) -> bool {
         let Some(capacity) = tag.len().checked_add(1) else {
             return false;
         };
-        let mut needle = Vec::with_capacity(capacity);
+        let mut needle = Vec::new();
+        if needle.try_reserve_exact(capacity).is_err() {
+            return false;
+        }
         needle.push(b'<');
         needle.extend_from_slice(tag.as_bytes());
         starts_with_tag_ignore_ascii_case(bytes, &needle)

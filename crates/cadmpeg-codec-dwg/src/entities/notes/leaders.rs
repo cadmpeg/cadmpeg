@@ -5,7 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::control_frame::{frame_lines, read_frame};
@@ -827,10 +827,10 @@ pub(crate) fn emit_tolerance(
         let tol_kind = row.characteristic.unwrap_or_else(|| {
             let fallback_name = cadmpeg_core::text::NonBlankString::new(row.symbol.as_str())
                 .unwrap_or_else(|| cadmpeg_core::nonblank_const!("fcf"));
-            GeometricToleranceKind::Native(NativeName {
-                codec: cadmpeg_core::codec_id!("dwg"),
-                value: NativeNameValue::Text(fallback_name),
-            })
+            GeometricToleranceKind::Native(NativeName::text(
+                cadmpeg_core::codec_id!("dwg"),
+                fallback_name,
+            ))
         });
         let magnitude = row
             .magnitude

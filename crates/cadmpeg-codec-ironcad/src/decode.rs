@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `IronCAD` scene decode.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::HashMap;
 
@@ -287,8 +288,8 @@ pub(crate) fn decode(
     let result_bodies: Vec<Vec<BodyId>> =
         bodies.results.iter().map(|(_, ids)| ids.clone()).collect();
     let legacy_visuals = scene.legacy_placements.as_ref().map(|placements| {
-        let mut paints = Vec::with_capacity(bodies.results.len());
-        let mut facets = Vec::with_capacity(bodies.results.len());
+        let mut paints = Vec::new();
+        let mut facets = Vec::new();
         for (ordinal, _) in &bodies.results {
             let placement = placements.get(*ordinal);
             paints.push(placement.and_then(|p| p.smartpaint.clone()));
@@ -1188,7 +1189,7 @@ fn place_legacy(
         u64_from_index(2 * placements.len()),
         "IronCAD legacy part definitions and occurrences",
     )?;
-    let mut placed = Vec::with_capacity(placements.len());
+    let mut placed = Vec::new();
     for (ordinal, placement) in placements.iter().enumerate() {
         let bodies = results
             .get(ordinal)
@@ -1404,7 +1405,7 @@ pub(crate) fn identity_binding(
         .zip(bound.repeats)
         .map(|(place, repeat)| place.filter(|_| !repeat))
         .collect();
-    let mut bound_assemblies = vec![false; tree_assemblies.len()];
+    let mut bound_assemblies: Vec<bool> = tree_assemblies.iter().map(|_| false).collect();
     for place in &places {
         if let Some(Place::Assembly(tree)) = place {
             if let Some(slot) = bound_assemblies.get_mut(*tree) {
@@ -1448,8 +1449,8 @@ fn place(
     for (at, body) in ir.geometry.bodies.iter().enumerate() {
         body_positions.entry(body.id.clone()).or_insert(at);
     }
-    let mut part_owners: Vec<Option<usize>> = vec![None; results.len()];
-    let mut assembly_owners: Vec<Option<usize>> = vec![None; tree_assemblies.len()];
+    let mut part_owners: Vec<Option<usize>> = results.iter().map(|_| None).collect();
+    let mut assembly_owners: Vec<Option<usize>> = tree_assemblies.iter().map(|_| None).collect();
     for (position, (record, place)) in scene.iter().zip(places).enumerate() {
         let slot = match place {
             Some(Place::Part(result)) => part_owners.get_mut(*result),
@@ -1462,7 +1463,8 @@ fn place(
             }
         }
     }
-    let mut assemblies: Vec<Option<ProductDefinition>> = vec![None; tree_assemblies.len()];
+    let mut assemblies: Vec<Option<ProductDefinition>> =
+        tree_assemblies.iter().map(|_| None).collect();
     for (tree, owner) in assembly_owners.iter().enumerate() {
         let Some(record) = owner.map(|position| &scene[position]) else {
             continue;
@@ -1492,7 +1494,7 @@ fn place(
         }
         None
     };
-    let mut definitions: Vec<Option<ProductDefinitionId>> = vec![None; results.len()];
+    let mut definitions: Vec<Option<ProductDefinitionId>> = results.iter().map(|_| None).collect();
     let mut placed = Vec::new();
     for (ordinal, (record, place)) in scene.iter().zip(places).enumerate() {
         let Some(place) = place else {

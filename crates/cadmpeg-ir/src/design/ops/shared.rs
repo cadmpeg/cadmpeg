@@ -465,6 +465,19 @@ pub struct LinearLayout {
     pub seed_only: Option<Dimension<bool>>,
 }
 
+impl LinearLayout {
+    /// One run, or two of which the second repeats the instances of the first.
+    #[must_use]
+    pub fn repeating(first: LinearRun, second: Option<LinearRun>) -> Self {
+        let seed_only = second.as_ref().map(|_| Dimension::Literal(false));
+        Self {
+            second,
+            seed_only,
+            ..Self::new(first)
+        }
+    }
+}
+
 /// An angular run about `axis` and an optional radial run outward from it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

@@ -2,6 +2,7 @@
 //! Ordered member sequences and their distinct-membership checks.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -211,10 +212,13 @@ impl<T: Eq + Hash> Extend<T> for DistinctMembers<T> {
             let order = seen.len();
             seen.entry(member).or_insert(order);
         }
-        let mut ordered = Vec::with_capacity(seen.len());
-        ordered.resize_with(seen.len(), || None);
+        let mut ordered = Vec::new();
+        drop(ordered.try_reserve_exact(seen.len()));
+        ordered.extend(std::iter::repeat_with(|| None).take(seen.len()));
         for (member, order) in seen {
-            ordered[order] = Some(member);
+            if let Some(slot) = ordered.get_mut(order) {
+                *slot = Some(member);
+            }
         }
         self.0.extend(ordered.into_iter().flatten());
     }

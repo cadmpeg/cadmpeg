@@ -7,6 +7,7 @@
 //! linked Part 21 members opened from the same package archive.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::num::NonZeroU32;
@@ -2307,7 +2308,7 @@ fn unresolved_target(
 }
 
 fn dedup_targets(targets: Vec<InstanceTarget<PmiTarget>>) -> Vec<InstanceTarget<PmiTarget>> {
-    let mut out: Vec<InstanceTarget<PmiTarget>> = Vec::with_capacity(targets.len());
+    let mut out: Vec<InstanceTarget<PmiTarget>> = Vec::new();
     for target in targets {
         if !out.contains(&target) {
             out.push(target);
