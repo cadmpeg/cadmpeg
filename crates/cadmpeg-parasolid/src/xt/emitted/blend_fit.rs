@@ -842,6 +842,8 @@ const SPINE_CACHE_TOLERANCE_MM: f64 = 1.0e-7;
 const SPINE_CACHE_LIMIT_MM: f64 = 1.0e-5;
 // resource-cap: MAX_SPINE_CACHE_DEPTH = 4
 const MAX_SPINE_CACHE_DEPTH: usize = 10;
+// resource-cap: MAX_SPINE_CACHE_GAPS = 4
+const MAX_SPINE_CACHE_GAPS: usize = 32;
 const TRACK_DIFFERENCE_STEP: f64 = 1.0e-7;
 // resource-cap: MAX_NEAREST_STEPS = 4
 const MAX_NEAREST_STEPS: usize = 16;
@@ -2289,7 +2291,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             let start = run.last().copied();
             let extended = start.is_some_and(|start| {
                 if self
-                    .extend_spine(&mut run, end, members, hoisted_refs, &node)
+                    .extend_spine(&mut run, end, members, hoisted_refs, &node, None)
                     .is_some()
                 {
                     return true;
@@ -2316,7 +2318,14 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                             if let Some(closed) = closing(start, inner) {
                                 let mut opened = vec![closed, inner];
                                 if self
-                                    .extend_spine(&mut opened, end, members, hoisted_refs, &node)
+                                    .extend_spine(
+                                        &mut opened,
+                                        end,
+                                        members,
+                                        hoisted_refs,
+                                        &node,
+                                        None,
+                                    )
                                     .is_some()
                                 {
                                     run = opened;
@@ -2327,7 +2336,10 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                         span *= 2.0;
                     }
                 }
-                false
+                // No piece closes the segment: cover it apart from the
+                // places where the track jumps or turns.
+                self.extend_spine(&mut run, end, members, hoisted_refs, &node, Some(&mut runs))
+                    .is_some()
             });
             if !extended {
                 if run.len() > 1 {
@@ -2342,6 +2354,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         (!runs.is_empty()).then(|| ExactSpine::from_runs(runs))
     }
 
+    /// Extends `run` to `end` by pieces that follow the exact centers. A piece
+    /// that cannot follow them ends the extension, unless `gaps` takes the run
+    /// before it, and the next run starts after it.
     fn extend_spine(
         &self,
         run: &mut Vec<SpineNode>,
@@ -2349,27 +2364,51 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         members: [&Side<'a, 'ctx>; 2],
         hoisted_feet: [Option<&super::evaluate::HoistedFoot>; 2],
         node: &impl Fn(f64) -> Option<SpineNode>,
+        mut gaps: Option<&mut Vec<Vec<SpineNode>>>,
     ) -> Option<()> {
         let mut stack = vec![(end, 0_usize)];
+        let mut skipped = 0;
         while let Some((end, depth)) = stack.pop() {
             let start = *run.last()?;
-            let middle = start.0.midpoint(end.0);
-            let mut err = 0.0_f64;
-            for fraction in CHECK_FRACTIONS {
-                let parameter = start.0 + (end.0 - start.0) * fraction;
-                let exact = self.solve_center_with_feet(parameter, members, hoisted_feet)?;
-                err = err.max(hermite_spine_point(&[start, end], parameter)?.distance(exact));
+            let departure = || {
+                let mut err = 0.0_f64;
+                for fraction in CHECK_FRACTIONS {
+                    let parameter = start.0 + (end.0 - start.0) * fraction;
+                    let exact = self.solve_center_with_feet(parameter, members, hoisted_feet)?;
+                    err = err.max(hermite_spine_point(&[start, end], parameter)?.distance(exact));
+                    if err > SPINE_CACHE_LIMIT_MM {
+                        break;
+                    }
+                }
+                Some(err)
+            };
+            match departure() {
+                Some(err)
+                    if err <= SPINE_CACHE_TOLERANCE_MM
+                        || (depth >= MAX_SPINE_CACHE_DEPTH && err <= SPINE_CACHE_LIMIT_MM) =>
+                {
+                    run.push(end);
+                    continue;
+                }
+                Some(_) if depth < MAX_SPINE_CACHE_DEPTH => {
+                    if let Some(middle) = node(start.0.midpoint(end.0)) {
+                        stack.push((end, depth + 1));
+                        stack.push((middle, depth + 1));
+                        continue;
+                    }
+                }
+                _ => {}
             }
-            if err <= SPINE_CACHE_TOLERANCE_MM
-                || (depth >= MAX_SPINE_CACHE_DEPTH && err <= SPINE_CACHE_LIMIT_MM)
-            {
-                run.push(end);
-            } else if depth >= MAX_SPINE_CACHE_DEPTH {
+            let gaps = gaps.as_deref_mut()?;
+            skipped += 1;
+            if skipped > MAX_SPINE_CACHE_GAPS {
                 return None;
-            } else {
-                stack.push((end, depth + 1));
-                stack.push((node(middle)?, depth + 1));
             }
+            if run.len() > 1 {
+                gaps.push(std::mem::take(run));
+            }
+            run.clear();
+            run.push(end);
         }
         Some(())
     }
