@@ -435,7 +435,7 @@ fn decode_arc_z_rail(
     ))
 }
 
-fn consume_entity_id(body: &[u8], start: usize) -> Option<usize> {
+pub(super) fn consume_entity_id(body: &[u8], start: usize) -> Option<usize> {
     match *body.get(start)? {
         0xf6 => Some(start.checked_add(1)?),
         psb::token::ENTITY_REF => psb::skip_entity_ref(body, start),
