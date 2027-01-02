@@ -291,7 +291,11 @@ pub(crate) fn decode_part<'a>(
         token,
         classification,
         (kernel.as_ref(), brep),
-        (sab.as_ref().map(View::window), &sab_stream, &mut given_up),
+        (
+            sab.as_ref().map(|view| view.window()),
+            &sab_stream,
+            &mut given_up,
+        ),
         losses,
         digest,
         (
