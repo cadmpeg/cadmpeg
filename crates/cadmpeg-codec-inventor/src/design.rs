@@ -951,7 +951,7 @@ fn resolve_unit<'a>(
         return None;
     };
     if let ([num0, num1], [den0, den1]) = (numerators.references(), denominators.references()) {
-        if derived.index() != 0 {
+        if derived.index() == 0 {
             return None;
         }
         let n0 = base_at(token, num0.index(), units)?;
