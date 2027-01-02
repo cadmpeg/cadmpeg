@@ -5,13 +5,13 @@
 type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
-use super::super::carrier::cache_fit_tolerances;
 use super::super::evaluate::finite;
 use crate::xt::carrier::blend::rail_inputs::{face_coedges, walk_corner_points, walk_corners};
 use cadmpeg_core::collections::insert_consistent_option;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode;
+use cadmpeg_ir::geometry::legacy_cache::cache_fit_tolerances;
 
 use super::section_order::{DirectedUses, UseSources};
 use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};

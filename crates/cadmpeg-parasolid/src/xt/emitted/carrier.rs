@@ -4,6 +4,7 @@
 //! These records carry parsed geometry and record extents only. The host keeps
 //! carrier collection, identity, and refinement policy.
 
+use cadmpeg_ir::geometry::legacy_cache::cache_fit_tolerances;
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::BTreeMap;
 
@@ -216,21 +217,6 @@ pub(crate) fn polyline_chart(nodes: &[(f64, Point3)]) -> Option<NurbsCurve> {
         .collect();
     let poles = nodes.iter().map(|node| node.1).collect();
     NurbsCurve::from_lanes(1, knots, poles, None, false).ok()
-}
-
-/// The cache fit tolerance of each procedural record that states one.
-pub(super) fn cache_fit_tolerances<'a, K: 'a, M: FromIterator<(&'a K, f64)>>(
-    records: impl IntoIterator<
-        Item = (
-            &'a K,
-            Option<cadmpeg_ir::geometry::legacy_cache::FitTolerance>,
-        ),
-    >,
-) -> M {
-    records
-        .into_iter()
-        .filter_map(|(id, tolerance)| Some((id, tolerance?.get())))
-        .collect()
 }
 
 /// Runs each chart that `model` still holds as stored through the vertices of

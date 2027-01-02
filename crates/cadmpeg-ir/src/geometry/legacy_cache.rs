@@ -200,6 +200,21 @@ impl FitTolerance {
     }
 }
 
+/// The cache fit tolerance of each procedural record that states one.
+pub fn cache_fit_tolerances<'a, K, V, M>(
+    records: impl IntoIterator<Item = (&'a K, Option<FitTolerance>)>,
+) -> M
+where
+    K: ?Sized + 'a,
+    V: From<FitTolerance>,
+    M: FromIterator<(&'a K, V)>,
+{
+    records
+        .into_iter()
+        .filter_map(|(id, tolerance)| Some((id, V::from(tolerance?))))
+        .collect()
+}
+
 impl TryFrom<f64> for FitTolerance {
     type Error = CacheContractError;
 

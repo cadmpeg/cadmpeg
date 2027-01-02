@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
-use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::legacy_cache::{cache_fit_tolerances, FitTolerance};
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::{
     sampled::GeometryLayoutError, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -59,15 +59,16 @@ impl Moves {
                 point.set_position(placed);
             }
         }
-        let fits = (geometry.procedural_surfaces.iter())
-            .map(|surface| (surface.id.as_str(), surface.cache_fit_tolerance()))
-            .chain(
-                (geometry.procedural_curves.iter())
-                    .map(|curve| (curve.id.as_str(), curve.cache_fit_tolerance())),
-            )
-            .collect::<HashMap<_, _>>();
+        let fits: HashMap<&str, FitTolerance> = cache_fit_tolerances(
+            (geometry.procedural_surfaces.iter())
+                .map(|surface| (surface.id.as_str(), surface.cache_fit_tolerance()))
+                .chain(
+                    (geometry.procedural_curves.iter())
+                        .map(|curve| (curve.id.as_str(), curve.cache_fit_tolerance())),
+                ),
+        );
         let mut release = |carrier: &str, construction: String| {
-            if let Some(fit) = fits.get(construction.as_str()).copied().flatten() {
+            if let Some(&fit) = fits.get(construction.as_str()) {
                 restated.fit_tolerances.insert(carrier.to_owned(), fit);
             }
             released.insert(construction);
