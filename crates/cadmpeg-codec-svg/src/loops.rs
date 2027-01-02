@@ -77,7 +77,7 @@ const ARC_FLATTEN_SEGMENTS: u32 = 16;
 const CROSSING_CHORD_RELATIVE_ERROR: f64 = 1e-4;
 
 /// Most chords of one outline that is tested for a crossing.
-// resource-cap: MAX_CROSSING_CHORDS = 2
+// resource-cap: MAX_CROSSING_CHORDS = 4
 const MAX_CROSSING_CHORDS: usize = 4_096;
 
 /// Tolerance for degenerate loop area or point-on-edge tests.

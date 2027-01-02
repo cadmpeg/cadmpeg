@@ -46,6 +46,7 @@ const LOOP_SAMPLE_STEPS: usize = 16;
 /// The chords by which a loop is tested for a crossing leave their curve by at
 /// most this part of the parameter span of the surface.
 const CHORD_ERROR: f64 = 1.0e-4;
+// resource-cap: MAX_SEGMENT_CHORDS = 4
 const MAX_SEGMENT_CHORDS: usize = 4096;
 const EDGE_VOLUME_STEPS: usize = 4;
 const EPS_PARAM_MATCH: f64 = 1.0e-5;

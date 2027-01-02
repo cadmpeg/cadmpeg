@@ -68,6 +68,7 @@ const CURVE_SAMPLE_STEPS: usize = 8;
 /// The chords by which a loop is tested for a crossing leave their curve by at
 /// most this part of the parameter square.
 const CHORD_ERROR: f64 = 1.0e-4;
+// resource-cap: MAX_SEGMENT_CHORDS = 4
 const MAX_SEGMENT_CHORDS: usize = 4096;
 /// The part of the patch size by which an affine patch can differ from its
 /// parallelogram.

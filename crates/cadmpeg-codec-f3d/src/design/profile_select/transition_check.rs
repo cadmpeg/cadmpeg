@@ -15,7 +15,7 @@ use super::{
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
     boundary_use_carrier, boundary_use_samples, detached_curves, entities_share_carrier,
-    profile_nesting, sketch_geometry_parameter_range,
+    profile_nesting, run_together, sketch_geometry_parameter_range,
 };
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -1522,6 +1522,8 @@ fn outline_curves<'a>(
     )
 }
 
+/// Whether `curve` is one of `others`, lies on the line or circle of one, or runs
+/// along a spline or an elliptical curve of them.
 pub(super) fn lies_on<'a>(
     curve: &SketchEntityId,
     others: impl Iterator<Item = &'a SketchEntityId> + Clone,
@@ -1534,9 +1536,10 @@ pub(super) fn lies_on<'a>(
     let Some(curve) = find(curve) else {
         return false;
     };
-    others
-        .filter_map(find)
-        .any(|other| entities_share_carrier(&[curve, other], resolution.linear_tolerance))
+    let tolerance = resolution.linear_tolerance;
+    others.filter_map(find).any(|other| {
+        entities_share_carrier(&[curve, other], tolerance) || run_together(curve, other, tolerance)
+    })
 }
 
 pub(super) fn covers(
