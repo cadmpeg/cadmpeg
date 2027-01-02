@@ -81,11 +81,9 @@ fn a_face_pick_of_any_operation_takes_the_face_with_every_name() {
 
 #[test]
 fn a_surface_deletion_takes_the_face_with_every_name_where_it_deletes_it() {
-    // The one deleted face is the face of the one member.
-    let counted = F3dLossCode::FeatureDeleteFaceTransitionFacesAssumed.kind();
     for (deleted, expected) in [
         (100, (vec![100], vec![every_name()])),
-        (102, (vec![102], vec![counted])),
+        (102, (vec![], vec![])),
     ] {
         let (operand, topology) = named_twice(|face| vec![face]);
         let states = (topology.clone(), without_face(&topology, deleted));

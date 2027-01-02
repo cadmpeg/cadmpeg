@@ -188,28 +188,3 @@ fn a_member_takes_one_of_its_deleted_candidates() {
         (vec![vec![102], vec![101], vec![100]], assumed())
     );
 }
-
-#[test]
-fn a_surface_deletion_selects_the_faces_that_it_deletes() {
-    let bind = |members: &[u32], after: &[(i64, i64)]| {
-        let operands = members
-            .iter()
-            .enumerate()
-            .map(|(ordinal, record)| operand(*record, ordinal, &[]))
-            .collect();
-        bind(
-            DesignFeatureKind::SurfaceDeleteFace,
-            &group(ROLE_0X10, members),
-            operands,
-            &[BEFORE, after],
-        )
-    };
-    assert_eq!(
-        bind(&[21, 22], &BEFORE[2..]),
-        (vec![vec![100], vec![101]], assumed())
-    );
-    assert_eq!(
-        bind(&[21, 22], &BEFORE[3..]),
-        (vec![vec![], vec![]], vec![])
-    );
-}

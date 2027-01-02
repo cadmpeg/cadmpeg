@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Faces that a `DeleteFace` or `SurfaceDeleteFace` group selects, from the
-//! faces that its operation deletes.
+//! Faces that a `DeleteFace` group selects, from the faces that its operation
+//! deletes.
 
 use super::face_boundaries::{face_turnover_across_state_chain, FaceTurnover};
 use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
@@ -35,12 +35,10 @@ pub(super) fn bind_delete_face_groups(
     withdrawals: &mut Withdrawals,
 ) {
     let scope_groups = ScopeGroups::of(operand_groups);
-    for scope in scopes.iter().filter(|scope| {
-        matches!(
-            scope.kind(),
-            DesignFeatureKind::DeleteFace | DesignFeatureKind::SurfaceDeleteFace
-        )
-    }) {
+    for scope in scopes
+        .iter()
+        .filter(|scope| scope.kind() == DesignFeatureKind::DeleteFace)
+    {
         let Some(group) = face_group(scope, &scope_groups) else {
             continue;
         };
