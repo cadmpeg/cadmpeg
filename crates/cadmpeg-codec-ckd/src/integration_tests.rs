@@ -339,3 +339,21 @@ fn container_only_depth_skips_body_scanning_and_pending_losses() {
     assert_eq!(attr(&decoded, "ckd.acis_segment_count"), None);
     assert!(decoded.report().losses.is_empty());
 }
+
+#[test]
+fn a_stream_with_a_damaged_chain_is_given_up_once() {
+    let mut bytes = crate::test_support::synthetic_keycreator_cfb();
+    cadmpeg_test_support::compound::break_stream_chain(&mut bytes, "PartData");
+    let decoded = CkdCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("the other streams decode");
+    let losses = &decoded.report().losses;
+    let given_up = losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .count();
+    assert_eq!(given_up, 1, "{losses:?}");
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code.local_code() != "container.noncanonical"));
+}

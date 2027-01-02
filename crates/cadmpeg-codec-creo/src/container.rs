@@ -25,6 +25,7 @@ use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::ids::Identity;
 
 use crate::assembly;
 use crate::compress::{expand_lzw_section, SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
@@ -341,7 +342,7 @@ impl UnitHeapConflict {
             self.name,
             self.name_mm,
             self.scale_metres,
-            self.scale_metres * 1000.0
+            self.scale_metres * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get()
         )
     }
 }
@@ -537,6 +538,7 @@ pub(crate) struct FeatureScan {
     pub(crate) legacy_rounds: Vec<crate::legacy_feature::LegacyRoundFeature>,
     pub(crate) dimensions: Vec<ModelDimension>,
     pub(crate) hole_places: Vec<crate::feature::hole_places::HolePlace>,
+    pub(crate) copies: Vec<crate::feature::definitions::copies::FeatureCopy>,
 }
 
 /// Whether a byte prefix is a Creo PSB `.prt`: `#UGC:1` and `#UGC:2` are
@@ -1640,6 +1642,12 @@ pub(crate) fn charge_packed_row_readings(
                     reading.replaced
                 ))
             }
+            surface::KeptRowReading::RowStarts => {
+                crate::loss::CreoLossCode::SurfaceRowStartReading.note(format!(
+                    "{place} has more row headers than its count; it keeps those at row starts, which its edges name, and reads {} as bytes of row bodies",
+                    reading.replaced
+                ))
+            }
             surface::KeptRowReading::Overfull { declared } => {
                 crate::loss::CreoLossCode::SurfaceArrayOverfull.note(format!(
                     "{place} holds {} candidate rows, more than its declared count {declared}; all rows of the frame are withheld",
@@ -1760,6 +1768,35 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
         .as_mut_slice()
         .sort_by_key(|contour| contour.offset);
     Ok((per_section, all_records))
+}
+
+/// Charges each ruled rail whose end bound is assumed. `holder` gives the record that holds rail 1
+/// or 2 of a row, which depends on the table of `records`.
+fn charge_assumed_arc_bounds(
+    records: &[SurfaceParameterRecord],
+    holder: impl Fn(u32, usize) -> Result<Identity, CodecError>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    for record in records {
+        let Some(frame) = record.ruled_arc_z_frame() else {
+            continue;
+        };
+        for (rail, index) in [frame.first, frame.second].iter().zip([1, 2]) {
+            if rail.arc_z().is_some_and(|arc| arc.end_bound_assumed) {
+                let id = holder(record.surface_id, index)?;
+                losses.push(
+                    crate::loss::CreoLossCode::RuledArcEndBoundAssumed
+                        .note(format!(
+                            "Rail {index} of surface {} assumes t1 = t0 + pi from opposite \
+                             endpoints and token 11: {id}",
+                            record.surface_id
+                        ))
+                        .with_entity(id.as_str()),
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn loop_array_scan(sections: &[ScannedSection<'_>]) -> LoopArrayScan {
@@ -2192,30 +2229,33 @@ fn feature_row_has_model_identity(
                             !registered_feature_schema_class(schema_class)
                         })))
         })
-        || reference_names.iter().any(|reference| {
-            let Some(name) = std::str::from_utf8(&reference.name_bytes).ok() else {
-                return false;
-            };
-            let numbered_family = |family: &str| {
-                [" id ", " ID "].into_iter().any(|separator| {
-                    name.strip_prefix(family)
-                        .and_then(|suffix| suffix.strip_prefix(separator))
-                        .and_then(|ordinal| ordinal.parse::<u32>().ok())
-                        == Some(reference.feature_id)
-                })
-            };
-            let named_datum = matches!(name, "Datum Plane" | "Bezugsebene")
-                || numbered_family("Datum Plane")
-                || numbered_family("Bezugsebene")
-                || name.strip_prefix("DTM").is_some_and(|ordinal| {
-                    !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-                });
-            reference.feature_id == row.feature_id
-                && (row.root_schema_class == Some(SchemaClass::Section)
-                    || (row.root_schema_class == Some(SchemaClass::DatumPlane) && named_datum)
-                    || (row.root_schema_class == Some(SchemaClass::CoordinateSystem)
-                        && name == "PRT_CSYS_DEF"))
-        })
+        || reference_names
+            .iter()
+            .filter(|reference| reference.selects_operation())
+            .any(|reference| {
+                let Some(name) = std::str::from_utf8(&reference.name_bytes).ok() else {
+                    return false;
+                };
+                let numbered_family = |family: &str| {
+                    [" id ", " ID "].into_iter().any(|separator| {
+                        name.strip_prefix(family)
+                            .and_then(|suffix| suffix.strip_prefix(separator))
+                            .and_then(|ordinal| ordinal.parse::<u32>().ok())
+                            == Some(reference.feature_id)
+                    })
+                };
+                let named_datum = matches!(name, "Datum Plane" | "Bezugsebene")
+                    || numbered_family("Datum Plane")
+                    || numbered_family("Bezugsebene")
+                    || name.strip_prefix("DTM").is_some_and(|ordinal| {
+                        !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
+                    });
+                reference.feature_id == row.feature_id
+                    && (row.root_schema_class == Some(SchemaClass::Section)
+                        || (row.root_schema_class == Some(SchemaClass::DatumPlane) && named_datum)
+                        || (row.root_schema_class == Some(SchemaClass::CoordinateSystem)
+                            && name == "PRT_CSYS_DEF"))
+            })
 }
 
 /// The features that a datum definition row or an active-entity group names,
@@ -2532,7 +2572,10 @@ fn section_owner_ranges<'a>(
     Ok(ranges)
 }
 
-fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureReferenceName> {
+fn feature_reference_names(
+    sections: &[ScannedSection<'_>],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Vec<FeatureReferenceName> {
     let mut records = Vec::new();
     for section in sections
         .iter()
@@ -2540,6 +2583,13 @@ fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureRefere
     {
         let section_bytes = section.region;
         let decoded = feature::operations::reference_names(section_bytes);
+        let incomplete = feature::operations::lists::incomplete(section_bytes);
+        if incomplete != 0 {
+            losses.push(crate::loss::CreoLossCode::ReferenceListIncomplete.note(format!(
+                "MdlRefInfo section at offset {} has {incomplete} feature reference list(s) that break off before their stored count; the later entries are unread",
+                section.section.offset()
+            )));
+        }
         records.extend(decoded.into_iter().map(|mut record| {
             add_offset(&mut record.offset, section.section.offset());
             record
@@ -2973,7 +3023,7 @@ pub(crate) fn scan_bytes<'a>(
         .and_then(crate::double_xar::DoubleXarSlot::value)
         .filter(|metres| metres.is_finite() && *metres > 0.0);
     let unit_heap_scale_mm = unit_heap_scale_metres
-        .map(|metres| metres * 1000.0)
+        .map(|metres| metres * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get())
         .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0);
     let mut heap_conflict = None;
     let unit_heap_scale = match (unit_heap_name_mm, unit_heap_scale_mm) {
@@ -2983,7 +3033,9 @@ pub(crate) fn scan_bytes<'a>(
                 heap_conflict = Some(UnitHeapConflict {
                     name: unit_heap_name.unwrap_or_default(),
                     name_mm,
-                    scale_metres: unit_heap_scale_metres.unwrap_or(scale_mm / 1000.0),
+                    scale_metres: unit_heap_scale_metres.unwrap_or(
+                        scale_mm / cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get(),
+                    ),
                 });
             }
             Some(scale_mm)
@@ -3256,6 +3308,13 @@ pub(crate) fn scan_bytes<'a>(
             &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    charge_assumed_arc_bounds(
+        &nonvisible_surface_parameters,
+        |surface_id, _| {
+            crate::identity::compose_checked(&crate::identity::NOVISGEOM_SURFACE, surface_id)
+        },
+        &mut local_work_cap_losses,
+    )?;
     let mut surface_contours = Vec::new();
     let (model_params_per_section, surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3267,6 +3326,11 @@ pub(crate) fn scan_bytes<'a>(
             &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    charge_assumed_arc_bounds(
+        &surface_parameters,
+        |surface_id, rail| Ok(crate::identity::ruled_rail(surface_id, rail)?.into()),
+        &mut local_work_cap_losses,
+    )?;
     let mut cross_section_surface_contours = Vec::new();
     let (cross_params_per_section, cross_section_surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3278,6 +3342,16 @@ pub(crate) fn scan_bytes<'a>(
             &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    charge_assumed_arc_bounds(
+        &cross_section_surface_parameters,
+        |surface_id, _| {
+            crate::identity::compose_checked(
+                &cadmpeg_ir::identity_namespace!("creo", "cross_section_geometry", "surface_row"),
+                surface_id,
+            )
+        },
+        &mut local_work_cap_losses,
+    )?;
     unresolved_contour_chains.finish(&mut local_work_cap_losses);
     let tabulated_cylinder_curve_replays = collect_section_records(
         model_geometry_sections.iter(),
@@ -3527,7 +3601,7 @@ pub(crate) fn scan_bytes<'a>(
         .collect::<Vec<_>>();
     model_dimensions.sort_by_key(|row| row.offset);
     let feature_operations = feature::operations::project_states(&feature_operation_states);
-    let feature_reference_names = feature_reference_names(sections);
+    let feature_reference_names = feature_reference_names(sections, &mut local_work_cap_losses);
     let structural_feature_ids =
         structural_feature_ids(sections, &surface_rows, &curve_topology_rows)?;
     let datum_feature_owners = datum_feature_owners(sections, &mut local_work_cap_losses);
@@ -3539,6 +3613,7 @@ pub(crate) fn scan_bytes<'a>(
             .chain(
                 feature_reference_names
                     .iter()
+                    .filter(|reference| reference.selects_operation())
                     .map(|reference| reference.feature_id),
             )
             .chain(
@@ -3783,6 +3858,13 @@ pub(crate) fn scan_bytes<'a>(
     )
     .map(|section| crate::feature::hole_places::hole_places(section.region))
     .unwrap_or_default();
+    let copies = sections
+        .iter()
+        .filter(|section| section.section.name() == "FeatDefs")
+        .flat_map(|section| {
+            crate::feature::definitions::copies::copies(section.region, section.scalars())
+        })
+        .collect();
 
     let mut retained_sections = Vec::new();
     for section in all_sections {
@@ -3919,6 +4001,7 @@ pub(crate) fn scan_bytes<'a>(
             legacy_rounds: legacy_rounds.rounds,
             dimensions: model_dimensions,
             hole_places,
+            copies,
         },
         plane_candidates: crate::plane::PlaneCandidateMemo::default(),
         surface_arrays: crate::surface::SurfaceArrayMemo::default(),

@@ -1818,6 +1818,17 @@ impl<'a> ActiveParasolidSite<'a> {
     }
 }
 
+/// Whether `name` names the partition of the bodies of one component after the
+/// features of the assembly cut them (spec §11.12).
+pub(crate) fn is_cut_component_section(name: &str) -> bool {
+    name.replace('\\', "/")
+        .to_ascii_lowercase()
+        .rsplit('/')
+        .next()
+        .and_then(|leaf| leaf.split_once(COMPONENT_BODY_INFIX))
+        .is_some_and(|(configuration, _)| configuration.starts_with("config-"))
+}
+
 pub(crate) fn is_stock_bodies_section(name: &str) -> bool {
     is_configuration_stream(name, "-stockbodies")
 }
@@ -1912,6 +1923,7 @@ pub(crate) fn is_admissible_body_section_for(name: &str, allow_deltas: bool) -> 
         && (allow_deltas || !contains_ascii_case_insensitive(name, "deltas"))
         && !contains_ascii_case_insensitive(name, "resolvedfeatures")
         && !is_stock_bodies_section(name)
+        && !is_cut_component_section(name)
         && virtual_component_key(name).is_none()
 }
 
@@ -2119,6 +2131,47 @@ pub(crate) fn virtual_component_key(name: &str) -> Option<String> {
     }
     let key = name.get(VIRTUAL_PREFIX.len()..)?.to_ascii_lowercase();
     (key.len() > VIRTUAL_SUFFIX.len() && key.ends_with(VIRTUAL_SUFFIX)).then_some(key)
+}
+
+const COMPONENT_BODY_PREFIX: &str = "attachments/";
+const COMPONENT_BODY_INFIX: &str = "_cabodypartition_";
+const COMPONENT_BODY_STAMP_DIGITS: usize = 16;
+
+/// What the name of a changed component body section states (`sldprt.md`
+/// §11.12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ComponentBodyKey {
+    pub(crate) configuration: usize,
+    stamp: u64,
+}
+
+/// The key that `name`, a section name without its folder, states.
+pub(crate) fn component_body_key(name: &str) -> Option<ComponentBodyKey> {
+    let name = name.to_ascii_lowercase();
+    let (configuration, stamp) = name
+        .strip_prefix("config-")?
+        .split_once(COMPONENT_BODY_INFIX)?;
+    let hexadecimal = stamp.len() == COMPONENT_BODY_STAMP_DIGITS
+        && stamp.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let decimal =
+        !configuration.is_empty() && configuration.bytes().all(|byte| byte.is_ascii_digit());
+    Some(ComponentBodyKey {
+        configuration: decimal.then(|| configuration.parse().ok()).flatten()?,
+        stamp: hexadecimal
+            .then(|| u64::from_str_radix(stamp, 16).ok())
+            .flatten()?,
+    })
+}
+
+/// The key of a section that holds a component body that the assembly
+/// changed, or `None` for another section (`sldprt.md` §11.12).
+pub(crate) fn component_body_section(name: &str) -> Option<ComponentBodyKey> {
+    let name = unwrapped_name(name).replace('\\', "/");
+    let (folder, name) = name.split_at_checked(COMPONENT_BODY_PREFIX.len())?;
+    folder
+        .eq_ignore_ascii_case(COMPONENT_BODY_PREFIX)
+        .then(|| component_body_key(name))
+        .flatten()
 }
 
 const XML_LEAD_MARKERS: [u8; 2] = [0x85, 0x86];

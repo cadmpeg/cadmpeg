@@ -156,49 +156,48 @@ where
     B: AsRef<[FeaturePayloadBlock]> + TryFrom<Vec<FeaturePayloadBlock>>,
 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = PayloadContentWire::deserialize(deserializer)?;
-        let count = wire.data_blocks.len();
-        if wire.block_payload_offsets.len() != count
-            || wire.block_byte_lengths.len() != count
-            || wire.block_source_offsets.len() != count
-        {
-            return Err(serde::de::Error::custom("data_blocks, block_payload_offsets, block_byte_lengths and block_source_offsets must have equal lengths"));
-        }
-        let mut byte_len = 0u64;
-        for (offset, length) in wire
-            .block_payload_offsets
-            .iter()
-            .zip(&wire.block_byte_lengths)
-        {
-            if *offset != byte_len {
-                return Err(serde::de::Error::custom(
-                    "block_payload_offsets must equal cumulative block_byte_lengths",
-                ));
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: PayloadContentWire| {
+            let count = wire.data_blocks.len();
+            if wire.block_payload_offsets.len() != count
+                || wire.block_byte_lengths.len() != count
+                || wire.block_source_offsets.len() != count
+            {
+                return Err("data_blocks, block_payload_offsets, block_byte_lengths and block_source_offsets must have equal lengths".to_string());
             }
-            byte_len = byte_len
-                .checked_add(*length)
-                .ok_or_else(|| serde::de::Error::custom("block_byte_lengths overflow byte_len"))?;
-        }
-        if byte_len != wire.byte_len {
-            return Err(serde::de::Error::custom(
-                "byte_len must equal the sum of block_byte_lengths",
-            ));
-        }
-        let rows = wire
-            .data_blocks
-            .into_iter()
-            .zip(wire.block_byte_lengths)
-            .zip(wire.block_source_offsets)
-            .map(|((id, byte_len), source_offset)| FeaturePayloadBlock {
-                id,
-                byte_len,
-                source_offset,
-            })
-            .collect();
-        let blocks = B::try_from(rows).map_err(|_| {
-            serde::de::Error::custom("data_blocks count does not match the payload lane")
-        })?;
-        Self::new(blocks, wire.sha256).map_err(serde::de::Error::custom)
+            let mut byte_len = 0u64;
+            for (offset, length) in wire
+                .block_payload_offsets
+                .iter()
+                .zip(&wire.block_byte_lengths)
+            {
+                if *offset != byte_len {
+                    return Err(
+                        "block_payload_offsets must equal cumulative block_byte_lengths"
+                            .to_string(),
+                    );
+                }
+                byte_len = byte_len
+                    .checked_add(*length)
+                    .ok_or("block_byte_lengths overflow byte_len")?;
+            }
+            if byte_len != wire.byte_len {
+                return Err("byte_len must equal the sum of block_byte_lengths".to_string());
+            }
+            let rows = wire
+                .data_blocks
+                .into_iter()
+                .zip(wire.block_byte_lengths)
+                .zip(wire.block_source_offsets)
+                .map(|((id, byte_len), source_offset)| FeaturePayloadBlock {
+                    id,
+                    byte_len,
+                    source_offset,
+                })
+                .collect();
+            let blocks = B::try_from(rows)
+                .map_err(|_| "data_blocks count does not match the payload lane")?;
+            Self::new(blocks, wire.sha256)
+        })
     }
 }
 

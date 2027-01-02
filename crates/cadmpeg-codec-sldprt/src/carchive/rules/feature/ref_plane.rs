@@ -9,9 +9,9 @@ use super::component_transform::{
 };
 use super::{
     bodyhead, end_point_handle_len, f64s, feature, geo_end_found, geo_frame, isblob, isclass,
-    isver, list, next_named_object, next_object_tag, next_object_within, objat, oldgeo,
-    two_handle_at, ver, ver_or, BLOB_ZLIB_HEADER_AT, LINE_REFERENCE_VALUES, M12345, TWO_HANDLE_RUN,
-    ZLIB_HEADER,
+    isver, list, next_named_object, next_object_tag, next_object_within, objat, oldgeo, refgeo,
+    two_handle_at, ver, ver_or, BLOB_MARK, BLOB_ZLIB_HEADER_AT, LINE_REFERENCE_VALUES, M12345,
+    TWO_HANDLE_RUN, ZLIB_HEADER,
 };
 use crate::carchive::reader::{
     bad, PlaneRelation, Ptr, Reader, Res, WalkedPlane, WalkedPlaneReference, V,
@@ -310,6 +310,16 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             r.skip(len);
             return Ok(done);
         }
+        if let Some(body_end) = byref_curve_body_end(r, r.p) {
+            // The compressed body of the curve that the last reference names.
+            r.skip(1);
+            sketch::blob(r)?;
+            if r.p != body_end {
+                return Err(bad(format!("plane by references: curve body at {}", r.p)));
+            }
+            r.skip(BYREF_CURVE_BODY_TAIL.len());
+            return Ok(done);
+        }
         if r.eq(r.p, &BYREF_CURVE_TAIL)
             && r.p
                 .checked_add(BYREF_CURVE_TAIL.len())
@@ -580,6 +590,29 @@ fn byref_tail_at(r: &Reader<'_>, at: usize) -> Option<usize> {
     })
 }
 
+/// The bytes after the compressed body of a plane's curve reference: eight `ff` bytes, six zero
+/// bytes, u32 `1` and ten zero bytes.
+const BYREF_CURVE_BODY_TAIL: [u8; 28] = [
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0,
+];
+
+/// Where the compressed body ends that a plane by references holds at `at` after the parameter
+/// range of its curve: a byte `1` and the body, then [`BYREF_CURVE_BODY_TAIL`] and the next object.
+fn byref_curve_body_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    const LENGTH_AT: usize = 6;
+    const MARK_AT: usize = LENGTH_AT + 4;
+    let body = at.checked_add(1)?;
+    let mark = body.checked_add(MARK_AT)?;
+    if !(r.eq(at, &[1]) && isblob(r, body).unwrap_or(false) && r.eq(mark, &BLOB_MARK)) {
+        return None;
+    }
+    let length = usize::try_from(r.pu32(body.checked_add(LENGTH_AT)?).ok()?).ok()?;
+    let end = mark.checked_add(length)?;
+    let next = end.checked_add(BYREF_CURVE_BODY_TAIL.len())?;
+    (r.eq(end, &BYREF_CURVE_BODY_TAIL) && objat(r, next)).then_some(end)
+}
+
 const PLANE_REF_GEOMETRY_REACH: usize = 2048;
 
 fn named_object_after_values(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
@@ -743,8 +776,14 @@ fn byref_refs(r: &mut Reader<'_>) -> Res<usize> {
         if !objat(r, r.p) {
             break;
         }
-        r.ptr(None)?;
+        let reference = r.ptr(None)?;
         refs = refs.checked_add(1).ok_or_else(|| bad("reference count"))?;
+        if reference.obj_class() == Some("moCompRefPlane_c")
+            && super::next_named_object(r, r.p, 1)?.is_some()
+        {
+            // The plane component read its zero bytes and u32 `1` up to the next feature.
+            break;
+        }
     }
     Ok(refs)
 }
@@ -1249,9 +1288,12 @@ const PLANE_DATA_TAIL_REACH: usize = 16;
 
 const POINT_SURFACE_PLANE_REACH: usize = 64;
 
+const CYLINDER_REFERENCE: &str = "moCylinderRef_w";
+
 /// `moPntSurfRefPlnData_c` after the box: a little-endian u32 type, zero
-/// bytes, the `moSingleFaceRef_w` and its selection tail, and the point
-/// reference.
+/// bytes, the face reference, and the point reference. The handle block and the
+/// geometry follow a `moCylinderRef_w`, and a selection tail follows another
+/// face reference.
 fn point_surface_plane(r: &mut Reader<'_>, pt: Vec<V>, m: V, bx: Vec<V>) -> Res<V> {
     let kind = r.u32()?;
     let Some(z) = (0..POINT_SURFACE_PLANE_REACH)
@@ -1261,7 +1303,21 @@ fn point_surface_plane(r: &mut Reader<'_>, pt: Vec<V>, m: V, bx: Vec<V>) -> Res<
     };
     r.skip(z);
     let face = r.ptr(None)?;
-    let selection = contact::face_selection_tail(r)?;
+    let cylinder = face.obj_class() == Some(CYLINDER_REFERENCE)
+        && r.attempt(|r| {
+            refgeo(r, CYLINDER_REFERENCE)?;
+            if objat(r, r.p) {
+                Ok(())
+            } else {
+                Err(bad("point-and-surface plane point"))
+            }
+        })?
+        .is_ok();
+    let selection = if cylinder {
+        V::None
+    } else {
+        contact::face_selection_tail(r)?
+    };
     let point = r.ptr(None)?;
     Ok(V::map([
         ("pt", V::List(pt)),
@@ -1388,9 +1444,119 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
 
 #[cfg(test)]
 mod tests {
-    use super::refplndata;
-    use crate::carchive::reader::{Stop, Trace};
-    use crate::test_support::carchive::reader_over;
+    use super::{byref_refs, point_surface_plane, refplndata, BLOB_MARK};
+    use crate::carchive::reader::{Stop, Trace, V};
+    use crate::test_support::carchive::{read_with_classes, reader_over};
+    use cadmpeg_test_support::bytes::push_fields;
+    use std::collections::HashMap;
+    use std::io::Write;
+
+    /// A plane by references with one null reference, then `tail` and the next object. Returns the
+    /// bytes left at the end of the plane, or the stop.
+    fn plane_with_tail(tail: &[u8]) -> Result<usize, Stop> {
+        let mut bytes = vec![0; 6 * 8 + 1 + 4 * 8 + 1 + 4 * 8 + 6 + 4 + 4 + 1];
+        push_fields(&mut bytes, "u32:1 00*12 00 00");
+        bytes.extend(tail);
+        push_fields(&mut bytes, "01 80 11*8");
+        let classes = HashMap::from([(1, "moLineRef_w".into())]);
+        read_with_classes(&bytes, classes, 9, Some(17_000), |reader| {
+            reader.trace.push(Trace {
+                class: "moPerLinePtRefPlnData_c".into(),
+                body: 0,
+                at: 0,
+            });
+            refplndata(reader).map(|_| bytes.len() - reader.p)
+        })
+    }
+
+    #[test]
+    fn a_plane_by_references_reads_the_body_of_its_curve() {
+        let body = |tail: &str| {
+            let mut encoder =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(b"x").unwrap();
+            let compressed = encoder.finish().unwrap();
+            let length = u32::try_from(compressed.len()).unwrap();
+            let mut bytes = vec![1, 0];
+            bytes.extend((length + 29).to_le_bytes());
+            bytes.push(0);
+            bytes.extend((length + 24).to_le_bytes());
+            bytes.extend(BLOB_MARK);
+            push_fields(&mut bytes, "00*12 u32:1");
+            bytes.extend(length.to_le_bytes());
+            bytes.extend(compressed);
+            push_fields(&mut bytes, tail);
+            bytes
+        };
+        assert_eq!(plane_with_tail(&body("ff*8 00*6 u32:1 00*10")), Ok(10));
+        // The tail with no body.
+        let mut plain = Vec::new();
+        push_fields(&mut plain, "00*4 u32:1 00*6");
+        assert_eq!(plane_with_tail(&plain), Ok(10));
+        // Another word after the body.
+        assert!(matches!(
+            plane_with_tail(&body("ff*8 00*6 u32:2 00*10")),
+            Err(Stop::Bad(_))
+        ));
+    }
+
+    #[test]
+    fn a_plane_of_a_point_and_a_cylinder_reads_the_geometry_of_the_cylinder() {
+        let block =
+            "00*2 01 00*7 u32:9 00*12 i32:-12345 i32:-12345 i32:-12345 00*4 u32:14000 00*12";
+        let cylinder =
+            "f64:-0.04 f64:0.05 f64:1 f64:-1 f64:0 f64:0 f64:0.05 f64:0 f64:0 f64:-1 f64:0.06 00*2";
+        let selection = "f64:-0.04 f64:0.05 f64:1 f64:-1 00*4 u32:0 u32:0";
+        for (class, geometry) in [
+            ("moCylinderRef_w", cylinder),
+            ("moCylinderRef_w", selection),
+            ("moSingleFaceRef_w", selection),
+        ] {
+            let mut bytes = Vec::new();
+            for text in ["u32:4 00*6 01 80 00*2", block, geometry] {
+                push_fields(&mut bytes, text);
+            }
+            let point = bytes.len();
+            push_fields(&mut bytes, "02 80 00*2 11*8");
+            let classes = HashMap::from([(1, class.into()), (2, "moPointRef_w".into())]);
+            read_with_classes(&bytes, classes, 9, Some(14_000), |reader| {
+                let plane = point_surface_plane(reader, Vec::new(), V::None, Vec::new());
+                assert!(plane.is_ok(), "{class} {geometry}");
+                assert_eq!(
+                    reader.positions.iter().map(|(_, at)| *at).max(),
+                    Some(point),
+                    "{class}"
+                );
+            });
+        }
+    }
+
+    /// A plane component stands without a reference class, and reads the bytes up to the next
+    /// feature itself.
+    #[test]
+    fn a_feature_after_a_plane_component_is_not_a_reference() {
+        let plane = "03 80 01 80 02 00 00 00 00*39 ff*4 u32:7 05 00";
+        let feature = "02 80 04 80 ff fe ff 01 61 00";
+        for planes in [1_usize, 2] {
+            let mut bytes = vec![0, 0];
+            for _ in 0..planes {
+                push_fields(&mut bytes, plane);
+            }
+            let end = bytes.len();
+            push_fields(&mut bytes, feature);
+            let classes = HashMap::from([
+                (1, "moUnitComponent_c".into()),
+                (2, "moRefPlane_c".into()),
+                (3, "moCompRefPlane_c".into()),
+                (4, "moNodeName_c".into()),
+            ]);
+            read_with_classes(&bytes, classes, 9, Some(9000), |reader| {
+                reader.objs.insert(5, "moRefPlane_c".into());
+                assert_eq!(byref_refs(reader), Ok(planes + 1));
+                assert_eq!(reader.p, end);
+            });
+        }
+    }
 
     #[test]
     fn refplndata_clears_byref_state_when_handle_only_errors() {

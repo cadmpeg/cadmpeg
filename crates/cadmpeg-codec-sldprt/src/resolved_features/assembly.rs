@@ -4,7 +4,9 @@
 
 use super::markers::{admit_sketch_input_entities, reference_cells, relation_bindings};
 use super::names::{class_declarations, configuration, object_names};
-use super::parameter_classes::{stated_parameters, ConfigurationMap, StatedParameter, Statement};
+use super::parameter_classes::{
+    count_cell, stated_parameters, ConfigurationMap, StatedParameter, Statement,
+};
 use super::scalars::named_scalars;
 use super::walked_patterns::WalkedPatterns;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
@@ -15,7 +17,7 @@ use crate::container::{
 };
 use crate::dialect::walk_version;
 use crate::loss::SldprtLossCode;
-use crate::records::{ArchiveParameterClass, FeatureInputLane};
+use crate::records::{ArchiveParameterClass, FeatureInputLane, FeatureInputScalar};
 use crate::sole::sole;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -559,10 +561,12 @@ fn type_scalars_from_archive(
     let mut marks = std::mem::take(&mut walk.marks);
     let stopped_in = walk.stopped_in;
     let patterns = std::mem::take(&mut walk.pattern_seeds);
-    losses.extend(parameters_without_scalars(&walk, lane, section));
+    let value_offsets = scalar_value_offsets(&walk, lane);
+    losses.extend(parameters_without_scalars(&walk, &value_offsets, section));
+    losses.extend(same_circle_sizes(&walk, section));
     let object_ids = scalar_archive_object_ids(&walk);
-    for scalar in &mut lane.scalars {
-        scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
+    for (scalar, at) in lane.scalars.iter_mut().zip(&value_offsets) {
+        scalar.archive_object_id = object_ids.get(at).copied();
     }
     let settled = if let Some(stopped) = walk.stop_description() {
         if let Some(site) = walk.stop_site.as_ref() {
@@ -575,8 +579,8 @@ fn type_scalars_from_archive(
         false
     } else {
         let classes = scalar_archive_classes(&walk);
-        for scalar in &mut lane.scalars {
-            scalar.archive_class = classes.get(&scalar.offset).copied();
+        for (scalar, at) in lane.scalars.iter_mut().zip(&value_offsets) {
+            scalar.archive_class = classes.get(at).copied();
         }
         !walk.jumped
     };
@@ -732,22 +736,40 @@ fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stop
     }
 }
 
+/// Where the value of each scalar of `lane` begins, in the order of the scalars. The scalar of a
+/// count behind the 18-byte header has the offset at which the 14-byte header ends, four bytes
+/// before the count (`docs/formats/sldprt.md` §2). Its value begins at the count where the walk
+/// reads an integer parameter there and no parameter at the offset.
+fn scalar_value_offsets(walk: &crate::carchive::Walk, lane: &FeatureInputLane) -> Vec<u64> {
+    let walked = scalar_archive_classes(walk);
+    let payload = lane.native_payload.as_slice();
+    let count_offset = |scalar: &FeatureInputScalar| {
+        if scalar.value.is_some() || walked.contains_key(&scalar.offset) {
+            return None;
+        }
+        let cell = count_cell(payload, usize::try_from(scalar.offset).ok()?)?;
+        Some(u64_from_index(cell))
+            .filter(|at| walked.get(at) == Some(&ArchiveParameterClass::Integer))
+    };
+    lane.scalars
+        .iter()
+        .map(|scalar| count_offset(scalar).unwrap_or(scalar.offset))
+        .collect()
+}
+
 fn parameters_without_scalars(
     walk: &crate::carchive::Walk,
-    lane: &FeatureInputLane,
+    value_offsets: &[u64],
     section: &str,
 ) -> Option<LossNote> {
-    let scanned = lane
-        .scalars
-        .iter()
-        .map(|scalar| scalar.offset)
-        .collect::<HashSet<_>>();
+    let scanned = value_offsets.iter().copied().collect::<HashSet<_>>();
     let missed = walk
         .parameters
         .iter()
         .filter(|parameter| {
             ArchiveParameterClass::from_class_name(&parameter.class).is_some()
                 && !scanned.contains(&u64_from_index(parameter.value_at))
+                && !parameter.is_same_circle_size()
         })
         .map(|parameter| match &parameter.name {
             crate::carchive::reader::V::Str(name) => format!("{name:?} at {}", parameter.at),
@@ -759,6 +781,25 @@ fn parameters_without_scalars(
             "the archive walk of {section} reads {} parameters that the scan of its named \
              scalars does not take, and no feature gets their values: {missed}",
             missed.count()
+        ))
+    })
+}
+
+/// The note for the parameters that belong to no feature: the unnamed second sizes of circles
+/// that other dimensions of their sketches size.
+fn same_circle_sizes(walk: &crate::carchive::Walk, section: &str) -> Option<LossNote> {
+    let sizes = walk
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.is_same_circle_size())
+        .map(|parameter| format!("the one at {}", parameter.at));
+    let sizes = NamedCount::of(sizes);
+    (!sizes.is_empty()).then(|| {
+        SldprtLossCode::FeatureInputParameterUnowned.note(format!(
+            "the archive walk of {section} reads {} parameters that belong to no feature, \
+             because each is a second size of a circle in a sketch (sgSameCircleDim), with no \
+             name and no object identifier: {sizes}",
+            sizes.count()
         ))
     })
 }

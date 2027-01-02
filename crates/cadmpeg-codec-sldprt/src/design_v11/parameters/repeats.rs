@@ -11,6 +11,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_core::collections::insert_agreeing;
+
 use super::Decoded;
 use crate::history::bind::sketch_alias_base_name;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
@@ -173,8 +175,9 @@ fn numbered(histories: &[FeatureHistory]) -> BTreeMap<u32, &Feature> {
     let mut numbered = BTreeMap::new();
     for record in records {
         if let Some(number) = record.source_value() {
-            let one = numbered.entry(number).or_insert(Some(record));
-            *one = one.filter(|one| one.id == record.id);
+            insert_agreeing(&mut numbered, number, record, |one, other| {
+                one.id == other.id
+            });
         }
     }
     let numbered = numbered.into_iter();

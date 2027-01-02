@@ -8,6 +8,7 @@ use crate::feature::operations::lists::{self, Entry, SketchLoops};
 use crate::loss::CreoLossCode;
 use crate::surface::unique_surface_row;
 use cadmpeg_core::decode::exactly_one;
+use cadmpeg_core::decode::insert_unique;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
@@ -181,7 +182,7 @@ fn face_part(scan: &ContainerScan, feature: u32) -> Option<(u32, u32)> {
     (source.feature_id != feature).then_some((source.id, entry.entity_id))
 }
 
-fn references(scan: &ContainerScan, feature: u32) -> Vec<Entry> {
+pub(super) fn references<'a>(scan: &'a ContainerScan<'_>, feature: u32) -> Vec<Entry<'a>> {
     scan.framing
         .sections
         .iter()
@@ -246,7 +247,7 @@ fn makes_no_geometry(scan: &ContainerScan, feature: u32) -> bool {
 fn dividing_sketch(
     scan: &ContainerScan,
     carriers: &SourceUnitCarriers,
-    references: &[Entry],
+    references: &[Entry<'_>],
 ) -> Option<SketchId> {
     let chain = exactly_one(
         references
@@ -265,10 +266,7 @@ fn dividing_sketch(
 fn owned_bodies(scan: &ContainerScan, ir: &CadIr, feature: u32) -> Vec<BodyId> {
     let mut owners = BTreeMap::<u32, Option<u32>>::new();
     for row in &scan.surfaces.rows {
-        owners
-            .entry(row.id)
-            .and_modify(|owner| *owner = None)
-            .or_insert(Some(row.feature_id));
+        insert_unique(&mut owners, row.id, row.feature_id);
     }
     let body_owners =
         cadmpeg_ir::topology::owners::BodyOwners::new(&ir.geometry.regions, &ir.geometry.shells);

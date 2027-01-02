@@ -1655,7 +1655,7 @@ pub(super) fn validate_construction_recipe_edits(
             }
             if let (Some(before), Some(after)) = (&before.design, &after.design) {
                 let (before, after) = (&before.id, &after.id);
-                if after.value.len() != before.value.len()
+                if before.value.len() != after.value.len()
                     || !after.value.bytes().all(|byte| byte.is_ascii_alphanumeric())
                 {
                     return Err(CodecError::NotImplemented(format!(

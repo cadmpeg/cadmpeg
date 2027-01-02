@@ -113,7 +113,7 @@ pub(super) struct OmAuditTrailRow {
     record: crate::om::audit::AuditRecord,
     /// Directory entry containing the audit-trail section.
     source_entry: String,
-    /// Absolute file offset of the row's opening `04` marker.
+    /// Absolute file offset of the first byte of the row.
     source_offset: u64,
     /// Absolute file offset immediately past the row.
     end_offset: u64,
@@ -334,19 +334,22 @@ impl<F: StateFrameWire> Serialize for OmOperationStateRecord<F> {
 
 impl<'de, F: StateFrameWire> Deserialize<'de> for OmOperationStateRecord<F> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = OmStateRecordWire::<F::Wire>::deserialize(deserializer)?;
-        let frame =
-            F::from_wire(wire.source_offset, wire.fields).map_err(serde::de::Error::custom)?;
-        if wire.end_offset != frame.end_offset() {
-            return Err(serde::de::Error::custom(F::END_OFFSET_ERR));
-        }
-        Ok(Self {
-            id: wire.id,
-            section_link: wire.section_link,
-            ordinal: wire.ordinal,
-            frame,
-            source_entry: wire.source_entry,
-        })
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: OmStateRecordWire<F::Wire>| {
+                let frame = F::from_wire(wire.source_offset, wire.fields)?;
+                if wire.end_offset != frame.end_offset() {
+                    return Err(F::END_OFFSET_ERR.to_string());
+                }
+                Ok(Self {
+                    id: wire.id,
+                    section_link: wire.section_link,
+                    ordinal: wire.ordinal,
+                    frame,
+                    source_entry: wire.source_entry,
+                })
+            },
+        )
     }
 }
 
@@ -447,7 +450,7 @@ pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> 
         };
         for row in rows {
             let record = row.record();
-            let ordinal = record.ordinal.value();
+            let ordinal = u32::from(record.save.number());
             let Some(source_offset) = crate::om::checked_relocate(entry_offset, row.offset())
             else {
                 continue;

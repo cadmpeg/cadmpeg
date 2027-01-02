@@ -1372,11 +1372,10 @@ fn apply_mirror_plane(
     scope: &mut cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     plane: &HistoricalMirrorPlane,
 ) {
-    let norm = (plane.normal.x * plane.normal.x
-        + plane.normal.y * plane.normal.y
-        + plane.normal.z * plane.normal.z)
-        .sqrt();
-    if !norm.is_finite() || (norm - 1.0).abs() > EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9 {
+    if !plane
+        .normal
+        .is_unit_within(EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9)
+    {
         return;
     }
     let (Some(origin), Some(normal)) = (
@@ -1966,11 +1965,10 @@ pub(super) fn historical_loop_plane(
         if axes.next().is_some() {
             return None;
         }
-        let norm = (axis.direction.x * axis.direction.x
-            + axis.direction.y * axis.direction.y
-            + axis.direction.z * axis.direction.z)
-            .sqrt();
-        if !norm.is_finite() || (norm - 1.0).abs() > EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9 {
+        if !axis
+            .direction
+            .is_unit_within(EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9)
+        {
             return None;
         }
 
@@ -2811,7 +2809,7 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
                 crate::loss::F3dLossCode::HistoricalEdgeContinuityAssumedSharp.note(format!(
                     "Chamfer face member {} keeps {undetermined} loop edge(s) of its face with the assumption that the edge is sharp, because the preceding topology does not give the continuity of the two faces at the edge.",
                     operand.id
-                )),
+                )).about(&face.id),
             );
         }
         if let (Some(named), Some(boundary)) = (changed_face, boundaries.first()) {
@@ -2820,7 +2818,7 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
                     crate::loss::F3dLossCode::HistoricalEdgeFaceMemberChangedFaceAssumed.note(format!(
                         "Face member {} selects the loop edges of preceding face {}, with the assumption that the member names the one face that the transition changes among the {named} faces that its first recipe reference names.",
                         operand.id, boundary.face_slot
-                    )),
+                    )).about(&face.id),
                 );
             }
         }

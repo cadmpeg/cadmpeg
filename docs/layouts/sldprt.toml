@@ -14788,6 +14788,97 @@ value = 12
 
 
 [[record]]
+name = "visual_states_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs"
+kind = "byte"
+section = "8"
+anchor = "The 8 bytes before the first object of a `VisualStates` stream"
+size = 8
+endianness = "little"
+note = "The archive map of the stream counts from 1, and its first object follows."
+
+[[record.field]]
+name = "version"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the `swVersion` of the last save as u32 LE at `+0`"
+
+[[record.field]]
+name = "word"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "an opaque u32 LE at `+4`"
+
+[[record]]
+name = "visual_component_face_end"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs"
+kind = "byte"
+section = "8"
+anchor = "The end of a `VisualStates` face component is two zero bytes"
+size = 2
+endianness = "little"
+note = "Stands before the table of entries of a moCompFace_c, and can be absent. The first entry shows where the table starts. Without an entry, the object of the next component or the u32 0 that ends the components follows the count 0."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "two zero bytes at `+0`"
+value = [0, 0]
+
+[[record]]
+name = "visual_component_body_end"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs"
+kind = "byte"
+section = "8"
+anchor = "The end of a `VisualStates` body component is 12 bytes"
+size = 12
+endianness = "little"
+note = "Follows the counted identifiers of a moCompSolidBody_c or moCompSurfaceBody_c."
+
+[[record.field]]
+name = "words"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "three opaque u32 LE at `+0`"
+
+[[record]]
+name = "visual_component_entries_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs"
+kind = "byte"
+section = "8"
+anchor = "The entries of a `VisualStates` component open with 12 bytes"
+size = 12
+endianness = "little"
+note = "The first entry continues with its two archive pointers."
+
+[[record.field]]
+name = "count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the u32 LE count of entries at `+0`"
+
+[[record.field]]
+name = "state_key"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 LE key of a display state at `+4`"
+
+[[record.field]]
+name = "attributes"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "u32 LE `2` at `+8`"
+value = 2
+
+[[record]]
 name = "visual_component_body_prefix"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/appearance/visual_states.rs"
 kind = "byte"
@@ -14825,6 +14916,52 @@ offset = 13
 type = "u32"
 source = "spec"
 anchor = "at `+9` and `+13`"
+
+[[record]]
+name = "visual_component_named_bodies"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/appearance/component_colours.rs"
+kind = "byte"
+section = "8"
+anchor = "The bodies that a `VisualStates` body component names are stated in 17 bytes"
+size = 17
+endianness = "little"
+note = "Relative to the body of the component object."
+
+[[record.field]]
+name = "class_token"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "the u16 LE class token at `+0`"
+
+[[record.field]]
+name = "zero_padding"
+offset = 2
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes at `+2`"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "kind"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "a u32 LE kind at `+5`"
+
+[[record.field]]
+name = "body"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "the body u32 LE at `+9`"
+
+[[record.field]]
+name = "earlier_body"
+offset = 13
+type = "u32"
+source = "spec"
+anchor = "an earlier body u32 LE at `+13`"
 
 [[record]]
 name = "named_padding_header"
@@ -21820,31 +21957,22 @@ name = "sheet_metal_convert_parameters_head"
 kind = "byte"
 section = "Extrusion feature objects"
 anchor = "A Convert to Sheet Metal (`moSolidToSheetMetal_c`) writes its bend features"
-size = 121
+size = 103
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/conversions.rs"
-note = "The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to the class of its fixed face."
+note = "The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to its list of object references."
 
 [[record.field]]
-name = "thickness"
-offset = 111
-type = "f64"
+name = "bend_reference_count"
+offset = 101
+type = "u16"
 source = "spec"
-anchor = "at +111, an f64: the thickness in metres"
-note = "Metres."
-
-[[record.field]]
-name = "fixed_face_class"
-offset = 119
-type = "bytes[2]"
-source = "spec"
-anchor = "at +119, the class of the fixed face (`moSingleFaceRef_w`)"
-note = "The first two bytes of the class: a class token, or the start of the `moSingleFaceRef_w` declaration where the stream first writes it."
+anchor = "at +101, a u16 count of object references"
 
 [[record.gap]]
 offset = 0
-size = 111
-note = "The specification states no field of the parameters before the thickness."
+size = 101
+note = "The component of the feature (93 bytes) and eight bytes whose role the specification does not state."
 
 [[record]]
 name = "context_form_a_tail"
@@ -24283,6 +24411,92 @@ offset = 24
 type = "f64[3]"
 source = "spec"
 anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"
+
+[[record]]
+name = "modeled_thread_method_block"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "The 74 bytes hold the thread method as a little-endian u32 at +28"
+size = 74
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/thread.rs"
+
+[[record.field]]
+name = "zero_lead"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "lead_first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_12"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "lead_second"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_20"
+offset = 20
+type = "bytes[8]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "method"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "Method `0` cuts the profile out of the body, and method `1` adds the profile to the body"
+
+[[record.field]]
+name = "end_reference"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "The flag at +32 is `1` where the thread ends at a face or an edge"
+
+[[record.field]]
+name = "zero_36"
+offset = 36
+type = "bytes[4]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "tail_first"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "tail_second"
+offset = 44
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_tail"
+offset = 48
+type = "bytes[26]"
+source = "spec"
+anchor = "and are zero elsewhere"
 
 [[record]]
 name = "loft_group_member_tail"

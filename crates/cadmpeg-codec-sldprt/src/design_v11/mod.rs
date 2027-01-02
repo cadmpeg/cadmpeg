@@ -416,7 +416,7 @@ pub(crate) fn project(
     let mut votes = StreamVotes::new(active);
     let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes, &votes);
     let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
-    let hems = crate::resolved_features::hems::read(histories, lanes);
+    let hems = crate::resolved_features::hems::read(histories, lanes, witnessed.exact_profiles);
     let corner_reliefs = crate::resolved_features::corner_reliefs::read(histories, lanes);
     let conversions = crate::resolved_features::conversions::read(histories, lanes, &votes);
     if !listed
@@ -623,6 +623,7 @@ pub(crate) fn project(
         sheet: sheet_metal::Inputs {
             base_flanges: &base_flanges,
             edge_flanges: &edge_flanges,
+            hems: &hems,
             rules: &sheet_metal_rules,
             conversions: &conversions,
             overridden: &overridden,
@@ -776,10 +777,17 @@ pub(crate) fn project(
         &brep,
         &hem::Inputs {
             hems: &hems,
+            edges: &typed.hem_edges,
+            names: &names,
             histories,
             parameters: &parameters,
             entries: &entries,
             identities: persistent.faces,
+            sketches: hem::Sketches {
+                base_flanges: &base_flanges,
+                entities: &sketches.entities,
+                stated: read,
+            },
         },
     ));
     losses.extend(corner_relief::project(
@@ -1264,6 +1272,14 @@ pub(crate) fn project(
     }
     design.sheet_metal_rules.extend(sheet_metal_rules);
     design.parameters.extend(parameters);
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut design.sheet_metal_rules,
+            &design.parameters,
+        )
+        .into_iter()
+        .map(|refused| SldprtLossCode::DesignSheetAllowanceUnread.note(refused)),
+    );
     design.configurations.extend(configurations.records);
     design.evaluations.extend(states.evaluations);
     design.evaluations.extend(between.evaluations);

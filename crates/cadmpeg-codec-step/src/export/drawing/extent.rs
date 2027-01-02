@@ -325,12 +325,20 @@ fn carrier_bounds<'a>(
         SolvedCurveGeometry::Circle(circle) => {
             let (center, radius) = (circle.center().get(), circle.radius().get());
             bounds.hull.hold_ball(center, radius);
-            range.or(Some([0.0, std::f64::consts::TAU]))
+            range.or_else(|| {
+                curve
+                    .closed_traversal_range()
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
+            })
         }
         SolvedCurveGeometry::Ellipse(ellipse) => {
             let radius = ellipse.major_radius().get();
             bounds.hull.hold_ball(ellipse.center().get(), radius);
-            range.or(Some([0.0, std::f64::consts::TAU]))
+            range.or_else(|| {
+                curve
+                    .closed_traversal_range()
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
+            })
         }
         SolvedCurveGeometry::Nurbs(nurbs) => {
             for pole in nurbs.control_points() {

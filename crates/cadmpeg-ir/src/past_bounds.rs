@@ -13,7 +13,7 @@ use crate::document::CadIr;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-use crate::bounds::{Bound, MAX_DOCUMENT_DEPTH};
+use crate::bounds::{Bound, Scan, MAX_DOCUMENT_DEPTH};
 
 pub(crate) mod probe;
 
@@ -23,38 +23,6 @@ const SHALLOW_DELIM: [bool; 256] = build_delim_table(true, true);
 
 fn leading_spaces(bytes: &[u8]) -> usize {
     bytes.iter().position(|&b| b != b' ').unwrap_or(bytes.len())
-}
-
-#[derive(Debug, Default)]
-struct Scan {
-    depth: usize,
-    string: bool,
-    escaped: bool,
-}
-
-impl Scan {
-    fn byte(&mut self, byte: u8) {
-        if self.string {
-            if self.escaped {
-                self.escaped = false;
-            } else if byte == b'\\' {
-                self.escaped = true;
-            } else if byte == b'"' {
-                self.string = false;
-            }
-            return;
-        }
-        match byte {
-            b'"' => self.string = true,
-            b'{' | b'[' => self.depth += 1,
-            b'}' | b']' => {
-                if let Some(depth) = self.depth.checked_sub(1) {
-                    self.depth = depth;
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -431,18 +399,18 @@ impl<S: Sink> Measure<S> {
                             break;
                         }
                         b'"' => {
-                            self.scan.string = true;
+                            self.scan.byte(byte);
                             bytes = &bytes[pos..];
                             break;
                         }
                         b'{' | b'[' => {
-                            self.scan.depth += 1;
+                            self.scan.byte(byte);
                             if self.scan.depth > MAX_DOCUMENT_DEPTH {
                                 self.places.mark(Bound::Document);
                             }
                         }
                         b'}' | b']' => {
-                            self.scan.depth -= 1;
+                            self.scan.byte(byte);
                             if self.scan.depth <= FOLLOWED {
                                 bytes = &bytes[pos..];
                                 break;

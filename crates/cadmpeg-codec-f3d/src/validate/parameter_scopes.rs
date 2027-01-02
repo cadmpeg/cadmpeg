@@ -1300,33 +1300,10 @@ pub(super) fn validate_parameter_scopes(
                                     .is_some_and(|header| header.byte_offset < scope.byte_offset())
                         })
                     })
-                    && match (
-                        scope.canonical_name_frame_length(),
-                        placement.matrix.as_ref(),
-                    ) {
-                        (Some(256 | 257 | 261 | 267 | 271 | 272 | 275 | 276), None) => true,
-                        (Some(385), Some(matrix)) => {
-                            scope.byte_offset().checked_add(u64_from_index(
-                                crate::layout::component_insert_scope_283_262_385::TRANSFORM,
-                            )) == Some(matrix.offset)
-                        }
-                        (Some(389 | 399), Some(matrix)) => scope
-                            .byte_offset()
-                            .checked_add(u64_from_index(
-                            crate::layout::component_insert_matrix_scope_414_264_prefix::TRANSFORM,
-                        )) == Some(matrix.offset),
-                        (Some(frame @ (400 | 404)), Some(matrix)) => frame
-                            .checked_sub(400)
-                            .and_then(|delta| {
-                                u64_from_index(
-                                    crate::layout::component_insert_matrix_scope_400_prefix::TRANSFORM,
-                                )
-                                .checked_add(delta)
-                            })
-                            .and_then(|offset| scope.byte_offset().checked_add(offset))
-                            == Some(matrix.offset),
-                        _ => false,
-                    }
+                    && cadmpeg_f3d_native::records::feature::assembly_features::component_insert_prologue_places(
+                        scope,
+                        placement.matrix.as_ref().map(|matrix| matrix.offset),
+                    )
             }),
             Some(construction) => {
                 let relation =
@@ -1634,9 +1611,6 @@ pub(super) fn validate_parameter_scopes(
         let thread_link = match scope.thread_construction() {
             None => true,
             Some(construction) => {
-                let expected_groups = construction
-                    .form
-                    .scoped_face_groups(scope, &native.design_parameter_owners);
                 construction
                     .form
                     .owners_hold(
@@ -1647,7 +1621,11 @@ pub(super) fn validate_parameter_scopes(
                     && construction
                         .form
                         .reference_count_holds(scope.reference_members().len())
-                    && construction.face_group_record_indices == expected_groups
+                    && construction.form.face_groups_hold(
+                        &construction.face_group_record_indices,
+                        scope,
+                        &native.design_parameter_owners,
+                    )
                     && construction.form.designation_offset_holds(
                         construction.designation_offset,
                         scope.byte_offset(),
@@ -1677,7 +1655,13 @@ pub(super) fn validate_parameter_scopes(
                         .iter()
                         .enumerate()
                         .all(|(group_ordinal, record_index)| {
-                            let compact_member = if matches!(
+                            let several_counted = construction.face_group_record_indices.len() > 1
+                                && matches!(
+                                    construction.form,
+                                    records::feature::thread::DesignThreadForm::StandardLegacy
+                                        | records::feature::thread::DesignThreadForm::StandardCompact
+                                );
+                            let paired_member = if several_counted || matches!(
                                 construction.form,
                                 records::feature::thread::DesignThreadForm::Compact(_)
                                     | records::feature::thread::DesignThreadForm::CompactExtended(
@@ -1719,7 +1703,7 @@ pub(super) fn validate_parameter_scopes(
                                         && group.scope_record_index == scope.record_index
                                         && group.record_index == *record_index
                                         && group.role() == DesignOperandRole::ROLE_0X10
-                                        && compact_member.is_none_or(
+                                        && paired_member.is_none_or(
                                             |(scope_reference_ordinal, member_record_index)| {
                                                 group.scope_reference_ordinal
                                                     == scope_reference_ordinal
@@ -1989,9 +1973,9 @@ pub(super) fn validate_parameter_scopes(
         check(
             "extrude_target_words",
             scope.extrude_target_words().is_none_or(|words| {
-                scope
-                    .extrude_prologue()
-                    .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
+                scope.extrude_prologue().is_some_and(|prologue| {
+                    extrude_target_words_admitted(words, prologue, scope.has_typed_references())
+                })
             }),
         );
         check(

@@ -39,7 +39,7 @@ fn names(
     let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
     let mut features = features::read(
         scopes,
-        &features::ordinals(scopes, &timelines),
+        &features::ordinals(scopes, crate::design::test_support::order_of(&timelines)),
         placements,
         &mut Vec::new(),
     );

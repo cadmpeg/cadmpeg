@@ -16,6 +16,7 @@ use crate::entities::surfaces::surface_boundary_is_closed;
 use crate::entities::{affine_parameter_map, directrix_file_interval};
 use crate::ids::DirectoryId;
 use crate::loss::IgesLossCode;
+use cadmpeg_core::bytes::{splice, Splice};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -64,6 +65,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes};
+use cadmpeg_lower::solved_carriers::solved_where;
 use cadmpeg_lower::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -189,6 +191,7 @@ mod source_global;
 mod subset_carriers;
 pub(crate) mod target;
 mod turn_cut;
+mod uneven_pcurves;
 mod unjoined;
 mod unwritable_uses;
 mod vertex_loops;
@@ -689,17 +692,29 @@ fn synthesize(
     Ok(synthesis)
 }
 
-/// `ir` without its cage bodies and its partial topology, with each edge that is
-/// one point as a use of its vertex, and with each solid that does not close as
-/// a sheet, with the losses of these steps. IGES holds no cage, so a cage body is not written
+/// `ir` with a spline for each carrier that only a construction states, without
+/// its cage bodies and its partial topology, with each edge that is one point as
+/// a use of its vertex, and with each solid that does not close as a sheet, with
+/// the losses of these steps. IGES holds no cage, so a cage body is not written
 /// either (§5.6); the `subds` coverage charges the cage.
 fn complete_topology<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     version: crate::IgesVersion,
 ) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), CodecError> {
+    let is_placed = (ir.geometry.bodies.iter()).any(|body| body.transform.is_some());
+    let solved = solved_where(ctx, ir, |surface| {
+        is_placed
+            || !ir.geometry.procedural_surfaces.iter().any(|procedural| {
+                is_native_surface_construction(
+                    &surface.geometry,
+                    &procedural.id,
+                    procedural.definition(),
+                )
+            })
+    });
     let cageless =
-        cadmpeg_ir::codec::write::without_cage_bodies(ir).map_or(Cow::Borrowed(ir), Cow::Owned);
+        cadmpeg_ir::codec::write::without_cage_bodies(solved.as_ref()).map_or(solved, Cow::Owned);
     let form = if version.defines_open_shells() {
         "it is written as shells in no manifold solid"
     } else {
@@ -865,7 +880,9 @@ fn written_part(
         return Err(unwritten);
     }
     let subset_bounded = subset_carriers::bound_subset_carriers(lowering.ir.as_ref());
-    let resolved = placement::resolve_placed_surfaces(subset_bounded.as_ref());
+    let even = uneven_pcurves::without_uneven_pcurves(ctx, subset_bounded.as_ref())
+        .map_err(CodecError::from)?;
+    let resolved = placement::resolve_placed_surfaces(even.as_ref());
     let (poles, pole_losses) =
         pole_edges::pole_edges_as_vertex_uses(ctx, resolved.as_ref()).map_err(CodecError::from)?;
     let brep = has_brep_topology(poles.as_ref());
@@ -5009,7 +5026,7 @@ fn with_references(
     parameter_body: &[u8],
     mut written: impl FnMut(usize) -> Result<String, CodecError>,
 ) -> Result<Vec<u8>, CodecError> {
-    let mut replaced = Vec::new();
+    let mut references = Vec::new();
     let mut index = 0;
     while index < parameter_body.len() {
         if index == 0 || parameter_body[index - 1] == b',' {
@@ -5031,7 +5048,6 @@ fn with_references(
                     .ok_or_else(|| {
                         CodecError::Malformed("IGES Hollerith payload is incomplete".into())
                     })?;
-                replaced.extend_from_slice(&parameter_body[index..payload_end]);
                 index = payload_end;
                 continue;
             }
@@ -5054,14 +5070,17 @@ fn with_references(
                         "IGES entity contains an invalid pointer reference".into(),
                     )
                 })?;
-            replaced.extend_from_slice(written(target)?.as_bytes());
+            references.push(Splice {
+                range: index..end + 1,
+                with: written(target)?.into_bytes().into(),
+            });
             index = end + 1;
         } else {
-            replaced.push(parameter_body[index]);
             index += 1;
         }
     }
-    Ok(replaced)
+    splice(parameter_body, &mut references)
+        .map_err(|_| CodecError::Malformed("IGES pointer references overlap".into()))
 }
 
 fn resolve_entity_references(entities: &mut [Entity]) -> Result<(), CodecError> {
@@ -7755,9 +7774,12 @@ fn default_range(geometry: &SolvedCurveGeometry) -> Result<FiniteVector<2>, Code
             .ok_or_else(|| CodecError::Malformed("IGES curve parameter range is invalid".into()))
     };
     match geometry {
-        SolvedCurveGeometry::Circle(_) => checked([0.0, TAU]),
-        SolvedCurveGeometry::Ellipse(_) => checked([0.0, TAU]),
-        SolvedCurveGeometry::Nurbs(nurbs) => nurbs_domain(nurbs).map(FiniteVector::from),
+        SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_)
+        | SolvedCurveGeometry::Nurbs(_) => geometry
+            .closed_traversal_range()
+            .ok_or_else(|| CodecError::Malformed("IGES curve parameter range is invalid".into()))
+            .and_then(|domain| checked(domain.endpoints())),
         SolvedCurveGeometry::Polyline(polyline) => {
             let last = polyline.point_count() - 1;
             let ends = [0, last].map(|index| polyline.parameter_at(index));

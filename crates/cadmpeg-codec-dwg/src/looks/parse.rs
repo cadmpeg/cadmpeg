@@ -197,10 +197,24 @@ pub(crate) fn parse_ltype_full(
     let mut dash_texts = vec![None; dashes.len()];
     if !rec.version.is_at_least_r2007() {
         let raw = rec.data.read_bytes(256)?;
-        decode_ltype_strings(&raw, false, rec.codepage, &dashes, &mut dash_texts);
+        decode_ltype_strings(
+            &mut rec.data,
+            &raw,
+            false,
+            rec.codepage,
+            &dashes,
+            &mut dash_texts,
+        );
     } else if has_strings {
         let raw = rec.data.read_bytes(512)?;
-        decode_ltype_strings(&raw, true, rec.codepage, &dashes, &mut dash_texts);
+        decode_ltype_strings(
+            &mut rec.data,
+            &raw,
+            true,
+            rec.codepage,
+            &dashes,
+            &mut dash_texts,
+        );
     }
     for (dash, txt) in dashes.iter_mut().zip(dash_texts.iter()) {
         dash.text.clone_from(txt);
@@ -224,6 +238,7 @@ pub(crate) fn parse_ltype_full(
 }
 
 fn decode_ltype_strings(
+    data: &mut BitReader<'_>,
     area: &[u8],
     utf16: bool,
     codepage: u16,
@@ -256,7 +271,7 @@ fn decode_ltype_strings(
             }
             if end > 0 {
                 if let Some(bytes) = tail.get(..end) {
-                    if let Ok(text) = cadmpeg_core::decode::utf16le_lossy_text(bytes, units, true) {
+                    if let Ok(text) = data.utf16_text(bytes, units) {
                         if let Some(slot) = out.get_mut(idx) {
                             *slot = Some(text);
                         }
@@ -2037,13 +2052,14 @@ mod tests {
 
         // Single-byte: empty string, then unterminated "AB", third stays None.
         let mut out_sb = vec![None; 3];
-        decode_ltype_strings(b"\0AB", false, 30, &dashes, &mut out_sb);
+        let mut reader = BitReader::new(&[], DwgVersion::Ac1021, 30).unwrap();
+        decode_ltype_strings(&mut reader, b"\0AB", false, 30, &dashes, &mut out_sb);
         assert_eq!(out_sb, vec![None, Some("AB".to_owned()), None]);
 
         // UTF-16LE: empty NUL, then unterminated "X" with trailing odd byte.
         let mut out_u16 = vec![None; 3];
         let area = [0x00, 0x00, b'X', 0x00, 0xFF];
-        decode_ltype_strings(&area, true, 30, &dashes, &mut out_u16);
+        decode_ltype_strings(&mut reader, &area, true, 30, &dashes, &mut out_u16);
         assert_eq!(out_u16, vec![None, Some("X".to_owned()), None]);
     }
 }

@@ -176,7 +176,10 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
         parameters: &parameters,
         owners: &owners,
         scopes: &scopes,
-        ordinals: crate::design::features::ordinals(&scopes, &timelines),
+        ordinals: crate::design::features::ordinals(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+        ),
         ..Inputs::default()
     };
     assert_eq!(
@@ -185,7 +188,10 @@ fn a_listed_datum_envelope_owns_parameters_of_its_joint_origin_feature() {
     );
 
     let unlisted = Inputs {
-        ordinals: crate::design::features::ordinals(&scopes, &[]),
+        ordinals: crate::design::features::ordinals(
+            &scopes,
+            crate::design::test_support::order_of(&[]),
+        ),
         ..inputs
     };
     assert_eq!(
@@ -267,7 +273,10 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
             parameters: &parameters,
             owners: &owners,
             scopes,
-            ordinals: crate::design::features::ordinals(scopes, &timelines),
+            ordinals: crate::design::features::ordinals(
+                scopes,
+                crate::design::test_support::order_of(&timelines),
+            ),
             ..Inputs::default()
         };
         let stated = read(&inputs, &mut vec![]);
@@ -357,7 +366,10 @@ fn an_axis_parameter_with_an_ambiguous_owner_is_a_loss_and_keeps_its_definition(
             parameters: &parameters,
             owners: &owners,
             scopes: &scopes,
-            ordinals: crate::design::features::ordinals(&scopes, &timelines),
+            ordinals: crate::design::features::ordinals(
+                &scopes,
+                crate::design::test_support::order_of(&timelines),
+            ),
             ..Inputs::default()
         };
         let mut losses = Vec::new();
@@ -519,7 +531,10 @@ mod joint_origins {
                 owners: &owners,
                 companions: &companions,
                 scopes: &scopes,
-                ordinals: crate::design::features::ordinals(&scopes, &timelines),
+                ordinals: crate::design::features::ordinals(
+                    &scopes,
+                    crate::design::test_support::order_of(&timelines),
+                ),
                 ..Inputs::default()
             },
             &mut Vec::new(),
@@ -601,7 +616,10 @@ mod joint_origins {
                 parameters,
                 owners,
                 scopes,
-                ordinals: crate::design::features::ordinals(scopes, &timelines),
+                ordinals: crate::design::features::ordinals(
+                    scopes,
+                    crate::design::test_support::order_of(&timelines),
+                ),
                 ..Inputs::default()
             },
             &mut Vec::new(),

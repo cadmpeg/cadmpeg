@@ -3,17 +3,19 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::topology::{BodyKind, Color};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -127,7 +129,7 @@ fn scalar(view: &mut View<'_>, name: &str) -> Option<Slot> {
     let known = matches!(head, 0x19..=0xdf | 0xea | 0xec..=0xee)
         || matches!(
             (head, name),
-            (0x0f, "rgb" | "highlight" | "diffuse") | (0x18, "transmission")
+            (0x0f, "rgb" | "highlight" | "diffuse") | (0x18, "rgb" | "transmission")
         );
     Some(Slot(value.filter(|_| known)))
 }
@@ -373,6 +375,20 @@ fn target(
     .map(|face| AppearanceTarget::Face(face.id.clone()))
 }
 
+/// The faces of the bodies that `geometry` states as solids.
+fn solid_faces(geometry: &Topology) -> BTreeSet<&FaceId> {
+    let solids: BTreeSet<&BodyId> = geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Solid)
+        .map(|body| &body.id)
+        .collect();
+    geometry
+        .faces_of_bodies(|body| solids.contains(body))
+        .map(|face| &face.id)
+        .collect()
+}
+
 fn element_rows(
     neutral: View<'_>,
     losses: &mut Vec<LossNote>,
@@ -402,12 +418,9 @@ fn element_rows(
             )));
             break;
         };
-        owners
-            .entry(row.owner)
-            .and_modify(|value: &mut Option<Element>| {
-                *value = value.filter(|previous| previous.indices == row.indices);
-            })
-            .or_insert(Some(row));
+        insert_agreeing(&mut owners, row.owner, row, |previous, next| {
+            previous.indices == next.indices
+        });
     }
     owners
 }
@@ -474,35 +487,36 @@ pub(super) fn transfer(
     let named = color_name(scan, &colors, losses);
     let owners = element_rows(neutral, losses);
     let assembly = super::assembly::declares_assembly(&scan.framing.version_line);
+    let solid_faces = solid_faces(&ir.geometry);
     let mut appearances = BTreeMap::<usize, AppearanceId>::new();
     let mut uncolored = Vec::new();
     let mut unmatched = Vec::new();
     for (owner, row) in owners {
+        if row.is_some_and(|row| row.indices == [None, None]) {
+            continue;
+        }
+        let target = target(ir, definition, owner).filter(|_| owner.is_some() || !assembly);
+        let first_slot_selects = match &target {
+            Some(AppearanceTarget::Definition(_)) => true,
+            Some(AppearanceTarget::Face(face)) => solid_faces.contains(face),
+            _ => false,
+        };
         let selected = row
             .and_then(|row| match row.indices {
                 [Some(first), Some(second)] if first == second => Some((row, first)),
-                [Some(first), None] if owner.is_none() && !assembly => Some((row, first)),
+                [Some(first), None] if first_slot_selects => Some((row, first)),
                 _ => None,
             })
             .and_then(|(row, index)| Some((row, usize::try_from(index).ok()?)))
             .and_then(|(row, index)| Some((row, index, colors.get(index).copied().flatten()?)));
-        if row.is_some_and(|row| row.indices == [None, None]) {
-            continue;
-        }
         let Some((row, index, (offset, shade))) = selected else {
             uncolored.push(owner);
             continue;
         };
-        let Some(target) = target(ir, definition, owner).filter(|_| owner.is_some() || !assembly)
-        else {
+        let Some(target) = target else {
             unmatched.push(owner);
             continue;
         };
-        if owner.is_none() {
-            losses.push(CreoLossCode::AppearancePartOwnerAssumed.note(
-                "The undefined element identifier is assumed to select the part definition.",
-            ));
-        }
         let appearance = if let Some(id) = appearances.get(&index) {
             id.clone()
         } else {
@@ -525,11 +539,11 @@ pub(super) fn transfer(
                 })
                 .collect();
             if !shade.complete() || appearance.base_color.is_none() {
-                losses.push(CreoLossCode::AppearanceComponentUnresolved.note(format!("Color row {index} has unresolved components or transmission; known properties retained.")));
+                losses.push(CreoLossCode::AppearanceComponentUnresolved.note(format!("Color row {index} has unresolved components or transmission; known properties retained.")).with_entity(id.as_str()));
             }
             if let Some((_, name)) = named.as_ref().filter(|(row, _)| *row == index) {
                 appearance.name = Some(name.clone());
-                losses.push(CreoLossCode::AppearanceNameInferred.note(format!("Color row {index} takes display label `{name}` by equal complete values, by assumption.")));
+                losses.push(CreoLossCode::AppearanceNameInferred.note(format!("Color row {index} takes display label `{name}` by equal complete values, by assumption.")).with_entity(id.as_str()));
             }
             ctx.charge_entities(1, "Creo appearance")?;
             super::native::annotate(
@@ -552,6 +566,16 @@ pub(super) fn transfer(
             &cadmpeg_ir::identity_namespace!("creo", "appearance", "element"),
             owner.map_or_else(|| "part".to_owned(), |value| value.to_string()),
         )?;
+        if owner.is_none() {
+            losses.push(
+                CreoLossCode::AppearancePartOwnerAssumed
+                    .note(format!(
+                        "The undefined element identifier is assumed to select the part \
+                         definition: {id}"
+                    ))
+                    .with_entity(id.as_str()),
+            );
+        }
         ctx.charge_entities(1, "Creo appearance binding")?;
         super::native::annotate(
             annotations,

@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::word::{class_tag_at, LONG_TAG_WORD};
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -532,7 +533,7 @@ fn sole(values: &BTreeSet<bool>) -> Option<bool> {
 }
 
 /// The placed instances of each definition by name.
-struct Instances<'a> {
+pub(super) struct Instances<'a> {
     root: Option<&'a str>,
     /// The index of the occurrence, or `None` where two have the name.
     named: BTreeMap<(&'a str, &'a str), Option<usize>>,
@@ -541,7 +542,7 @@ struct Instances<'a> {
 }
 
 impl<'a> Instances<'a> {
-    fn of(projection: &'a AssemblyProjection) -> Self {
+    pub(super) fn of(projection: &'a AssemblyProjection) -> Self {
         let owners: HashMap<_, _> =
             cadmpeg_ir::products::first_listing(&projection.definitions, |definition| {
                 &definition.occurrences
@@ -549,10 +550,7 @@ impl<'a> Instances<'a> {
         let mut named = BTreeMap::new();
         for (index, occurrence) in projection.occurrences.iter().enumerate() {
             if let (Some(owner), Some(name)) = (owners.get(&occurrence.id), &occurrence.name) {
-                named
-                    .entry((owner.id.as_str(), name.as_str()))
-                    .and_modify(|index| *index = None)
-                    .or_insert(Some(index));
+                insert_unique(&mut named, (owner.id.as_str(), name.as_str()), index);
             }
         }
         Self {
@@ -572,7 +570,7 @@ impl<'a> Instances<'a> {
 
     /// The occurrences that `path` leads to from the root definition, by
     /// index, or `None` where a name is missing or not unique.
-    fn resolve(&self, path: &'a [String]) -> Option<Vec<usize>> {
+    pub(super) fn resolve(&self, path: &'a [String]) -> Option<Vec<usize>> {
         let mut definition = self.root?;
         let mut steps = Vec::new();
         for name in path {

@@ -402,11 +402,37 @@ const VERTEX_HOP_SEPARATOR: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 const VERTEX_TRAILER_WORD_MAX: u32 = 3;
 
+/// The word of a vertex reference's trailer that stands only before a version and one point.
+const VERTEX_TRAILER_POINT_WORD: u32 = 4;
+
 /// Whether a vertex reference's 8-byte trailer starts at `at`: eight zero
-/// bytes, or u32 `1` to `3` and u32 `0`.
+/// bytes, or u32 `1` to `3` and u32 `0`; or u32 `4` and u32 `0` before the version, u32 `0` and the
+/// point count `1`.
 fn vertex_trailer_at(r: &Reader<'_>, at: usize) -> bool {
-    r.pu32(at).is_ok_and(|word| word <= VERTEX_TRAILER_WORD_MAX)
-        && at.checked_add(4).is_some_and(|p| r.zeros(p, 4))
+    let zero_word = |delta: usize| at.checked_add(delta).is_some_and(|p| r.zeros(p, 4));
+    let one_point = || {
+        at.checked_add(8)
+            .is_some_and(|p| super::feature::isver(r, p))
+            && zero_word(12)
+            && at.checked_add(16).is_some_and(|p| r.eq(p, &[1, 0, 0, 0]))
+    };
+    r.pu32(at).is_ok_and(|word| {
+        word <= VERTEX_TRAILER_WORD_MAX || (word == VERTEX_TRAILER_POINT_WORD && one_point())
+    }) && zero_word(4)
+}
+
+/// The hop count of the edge reference whose header stands before the vertex reference that is
+/// being read.
+fn edge_hops_around_vertex(r: &Reader<'_>) -> Option<u32> {
+    const COUNT_AT: usize = 8;
+    let [.., (outer, _), (_, vertex)] = r.open.as_slice() else {
+        return None;
+    };
+    if &**outer != "moEdgeRef_c" {
+        return None;
+    }
+    let header = vertex.checked_sub(VERTEX_HEADER)?;
+    r.pu32(header.checked_add(COUNT_AT)?).ok()
 }
 
 pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
@@ -423,6 +449,7 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
         r.ptr(None)?;
     }
     let mut own_hops = None;
+    let mut further_hops = 0_u32;
     loop {
         let skip = if r.eq(r.p, &VERTEX_HOP_SEPARATOR)
             && r.p
@@ -445,6 +472,9 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
         own_hops.get_or_insert_with(|| r.snapshot());
         while hop_at(r, r.p) {
             r.ptr(None)?;
+            further_hops = further_hops
+                .checked_add(1)
+                .ok_or_else(|| bad("vertex ref hop count"))?;
         }
     }
     if r.eq(r.p, &LAST_HOP_SEPARATOR)
@@ -455,6 +485,16 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
         r.skip(LAST_HOP_SEPARATOR.len());
     }
     if !vertex_trailer_at(r, r.p) {
+        if before_named_string(r)
+            && r.zeros(r.p, REF_TRAILER_BEFORE_10000)
+            && edge_hops_around_vertex(r) == Some(further_hops)
+        {
+            if let Some(end) = own_hops {
+                // The further hops and the four zero bytes after them are the edge's.
+                r.restore(end);
+                return Ok(V::from(cnt));
+            }
+        }
         return Err(bad(format!("vertex ref trailer at +{}", r.p)));
     }
     if let Some(end) = own_hops.filter(|_| {
@@ -491,6 +531,32 @@ fn words_before_version(r: &Reader<'_>) -> bool {
         && r.p
             .checked_add(REF_BLOCK_RUN)
             .is_some_and(|at| super::feature::isver(r, at))
+}
+
+/// Whether a face's handle block starts at `at` with ten zero bytes: a u32 identifier, u32 `0`,
+/// i32 `-1`, u32 `0` and a run of two i32 `-12345`.
+fn zero_led_face_block_at(r: &Reader<'_>, at: usize) -> bool {
+    const ZEROS: usize = 10;
+    const FRAME: [u8; 12] = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
+    const RUN: usize = ZEROS + 4 + FRAME.len();
+    r.zeros(at, ZEROS)
+        && at
+            .checked_add(ZEROS)
+            .is_some_and(|p| r.pu32(p).is_ok_and(|id| id != 0))
+        && at.checked_add(ZEROS + 4).is_some_and(|p| r.eq(p, &FRAME))
+        && at.checked_add(RUN).is_some_and(|p| two_handle_at(r, p))
+}
+
+/// Puts the reader at the start of a face's handle block whose first four zero bytes the face
+/// reference took as its padding.
+pub(crate) fn face_handle_start(r: &mut Reader<'_>) {
+    const PADDING: usize = 4;
+    if let Some(start) =
+        r.p.checked_sub(PADDING)
+            .filter(|&start| zero_led_face_block_at(r, start))
+    {
+        r.p = start;
+    }
 }
 
 pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
@@ -580,6 +646,8 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
 pub(crate) const HANDLE_ONLY_LEAD: [u8; 10] = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
 /// The zero bytes between that back-reference and the handle run.
 const HANDLE_ONLY_ZEROS: usize = 14;
+/// Those bytes when u32 `0`, u32 `1` and u32 `0` follow their first two, as in [`refblock`].
+const HANDLE_ONLY_WORDS: [u8; HANDLE_ONLY_ZEROS] = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
 /// The bytes from the start of a handle-only reference to its handle run.
 const HANDLE_ONLY_RUN: usize = 26;
 
@@ -591,12 +659,16 @@ pub(crate) fn handle_only_at(r: &Reader<'_>) -> bool {
 }
 
 /// The handle block of a reference that writes no reference object: u16 `0`,
-/// u32 `1`, u32 `0`, a back-reference, fourteen zero bytes, three i32
+/// u32 `1`, u32 `0`, a back-reference, fourteen zero bytes or [`HANDLE_ONLY_WORDS`], three i32
 /// `-12345`, u32 `0` and the version with its tail.
 pub(crate) fn handle_only(r: &mut Reader<'_>) -> Res<()> {
     r.skip(HANDLE_ONLY_LEAD.len());
     r.ptr(None)?;
-    r.expect_zeros(HANDLE_ONLY_ZEROS, "handle-only reference zero bytes")?;
+    if r.eq(r.p, &HANDLE_ONLY_WORDS) {
+        r.skip(HANDLE_ONLY_ZEROS);
+    } else {
+        r.expect_zeros(HANDLE_ONLY_ZEROS, "handle-only reference zero bytes")?;
+    }
     handle_run(r)
 }
 

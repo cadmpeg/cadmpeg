@@ -24,6 +24,18 @@ It also reads section locations whose axes are not parallel to a model axis.
 Synthetic bytes and records cover a reflected copy, a start offset, a placement
 that disagrees, and absent, unreadable, and repeated copy rows.
 
+The reader states a copied feature as a mirror step when its transform relative
+to the source that its record names is a pure reflection. The step names the
+source and the datum plane. Synthetic bytes and records cover the source and
+plane references, a mirrored pattern member, a tilted datum plane, rotations,
+translations, and shifted reflections, a source that is listed later, and a
+datum plane or faces that disagree. `feature.mirror-copy-assumed` marks each
+mirror step, because no read field states that a copy depends on its source, and
+`feature.mirror-copy-unread` marks a mirrored copy that keeps its own operation.
+`feature.mirror-plane-reference-unread` marks a mirror step whose named plane is
+not a datum plane that the step list holds before it.
+SP-4500 holds the copies that this rule does not read.
+
 Sweep start-cap frames, owner-less internal sections, and additional
 datum-plane productions remain outside this addition. SP-08, SP-09, SP-10, and
 SP-23 retain their unresolved owner and placement rules.
@@ -75,6 +87,7 @@ fixtures, scores above L1 remain blocked.
 
 The reader projects referenced `NeuPrtSld` color rows as appearances and
 bindings to the part definition by assumption, or to a unique face.
+A face of a solid also takes a color that is stored for its outside only.
 The part-owner assumption has its own loss note. Readable colors with no
 readable owner stay native with a loss note.
 Unknown component values remain native and charge a loss. `DispDataColor`
@@ -83,8 +96,8 @@ Synthetic tests cover named and positional rows, scalar-lane restrictions,
 replay bounds, split faces, conflicting references, incomplete tables, and
 unmatched or ambiguous labels.
 The layer tables and saved layer states remain native. Appearance precedence,
-surface-side order, nonempty properties, textures, and ASCII display-color
-projection are not read.
+surface-side order outside solids, nonempty properties, textures, and ASCII
+display-color projection are not read.
 
 ### Release checks
 
@@ -623,8 +636,11 @@ that gate.
   constant sizes in millimetres. Quarter and half literals, half low-byte
   replacements, and packed dimension owners are read. Conflicting stored sizes
   stay unread with `creo/feature.blend-size-unresolved`. Equal chamfer setbacks
-  retain the dimension-scheme assumption. Unequal sets and distance-angle
-  schemes remain unresolved.
+  retain the dimension-scheme assumption. Two distances, and a distance with an
+  angle, transfer as literal two-value sizes. The placed planes beside each
+  input edge select the reference face with
+  `creo/feature.chamfer-reference-inferred`; otherwise the face stays unread
+  with `creo/feature.chamfer-reference-unread` (DE-40).
 - A generated round-table entry with no surface row of its own and no
   transferred carrier emits `creo/geometry.round-carrier-owner-unresolved`.
 - A round with a complete placed set of generated cylinder carriers transfers
@@ -854,7 +870,7 @@ that gate.
 - Feature-local pre-rollback, post-rollback, and post-regeneration outlines
   retain each of their six exact scalar bodies independently of numeric decode.
 - Bare `Body`, `Körper`, and `Surface` operation states without a recipe,
-  schema row, or feature reference name transfer as solid-body and surface-body
+  schema row, or operation-selecting reference name transfer as solid-body and surface-body
   model-tree nodes. Recipe-, schema-, and reference-backed records retain their
   modeling-operation precedence.
 - Every decoded section-dimension row transfers as a definition-scoped design
@@ -902,6 +918,16 @@ that gate.
   line.
 - `line3d` and `arc_z` rows use their next validated row or list-block end as
   the complete body bound; no fixed byte window truncates candidate geometry.
+- `MdlRefInfo` reference lists name the step of every feature that they list. A
+  step keeps the name of its operation state when it has one, and stays unnamed
+  when the reference names of its feature disagree, with
+  `creo/feature.reference-names-differ`. A list that breaks off before its stored
+  count emits `creo/reference.list-incomplete`. A section step without a feature
+  identifier stays unnamed.
+- A class-`916` or class-`917` feature of form `4` transfers as a sweep of its
+  section along the sketch curves that its reference list names. The role of the
+  curves, the constant section, and the solid result are assumptions with their
+  own loss codes. The orientation of the section along the path is unread.
 - Positional `MdlRefInfo` conics require exactly one complete twelve-slot
   local-system prefix immediately before the trailing compound record;
   incomplete or competing frame boundaries remain unresolved.
@@ -934,7 +960,14 @@ that gate.
   or an independent active unary or line-incidence proof supplies the held
   coordinate; selected unique ordinary endpoint rows are also admitted.
   Duplicate or unresolved-orientation rows remain unresolved.
-- Signed type-zero linear dimensions select their measured coordinate from a
+- Type-zero relations supply section coordinates along the axis that their `b`
+  vector states, with their stored sign. A relation of an inactive incidence
+  completes only an open coordinate and charges
+  `section.inactive-relation-assumed`.
+- Reference rows of positional placements supply the held coordinate of the
+  line that they join, and a zero direction component supplies the held axis.
+  Contradicted line evidence charges `section.line-evidence-contradiction`.
+- Type-zero dimension constraints select their measured coordinate from a
   unique spanning line, or from one equal endpoint coordinate on uniquely
   incident section entities when no segment spans the pair. Standalone type-1
   point rows supply whole-point loci for this proof. Type-12 bounded curves,

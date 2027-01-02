@@ -401,7 +401,7 @@ pub(super) fn compact_bounded_curve_tangent(payload: &[u8], offset: usize) -> Op
     }
     let u = View::f64_le_at(payload, detail.checked_add(64)?)?;
     let v = View::f64_le_at(payload, detail.checked_add(72)?)?;
-    (u.is_finite() && v.is_finite() && (u.hypot(v) - 1.0).abs() <= EPS_CURVE_GEOMETRY)
+    (u.is_finite() && v.is_finite() && Vector3::new(u, v, 0.0).is_unit_within(EPS_CURVE_GEOMETRY))
         .then_some([u, v])
 }
 

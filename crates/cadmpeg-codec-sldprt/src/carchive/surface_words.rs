@@ -6,6 +6,7 @@
 
 use super::boundary::{self, BoundarySection};
 use super::face_moves::{self, FaceMove, FACE_MOVE_CLASS};
+use super::lofts::{self, LoftPart};
 use super::reader::{Reader, Trace, WalkedFaceHop};
 use super::surface_cuts::{self, SurfaceCut, SURFACE_CUT_CLASS};
 
@@ -73,6 +74,8 @@ pub(crate) struct WalkedSurfaces {
     pub(crate) cuts: Vec<SurfaceCut>,
     /// The sections of boundary features, in stream order.
     pub(crate) sections: Vec<BoundarySection>,
+    /// The objects that can be parts of lofts, in stream order.
+    pub(crate) loft_parts: Vec<LoftPart>,
 }
 
 /// What the walk of `reader` read of the surface features.
@@ -83,6 +86,7 @@ pub(super) fn surfaces(reader: &Reader<'_>) -> WalkedSurfaces {
         moves: face_moves::moves(reader),
         cuts: surface_cuts::cuts(reader),
         sections: boundary::sections(reader),
+        loft_parts: lofts::parts(reader),
     }
 }
 
@@ -285,6 +289,12 @@ fn rib(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWords
     Some(SurfaceWords::Rib { flags })
 }
 
+/// The objects that hold one piece of a list; the second form can write the piece to a file.
+const CHOOSER_CLASSES: [&str; 2] = [
+    "moPerBodyChooserData_c",
+    "moPerBodyChooserDataWithFileName_c",
+];
+
 /// The boxes of pieces that the walk of `reader` read, in stream order: u32
 /// `1`, the center, a size and the number of a body of the result. The u16
 /// before the chooser of the first piece of a list counts the pieces, and u16
@@ -297,7 +307,7 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
         .trace
         .iter()
         .filter_map(|object| {
-            if &*object.class == "moPerBodyChooserData_c" {
+            if CHOOSER_CLASSES.contains(&&*object.class) {
                 let lead = object.at.checked_sub(2).and_then(|at| reader.pu16(at).ok());
                 count = lead.filter(|count| *count > 0);
                 chooser = object.at;
@@ -329,7 +339,7 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
 mod tests {
     use super::{
         deletion, knit, offset, rib, ruled, shell, surfaces, thicken, PieceBox, SurfaceWords,
-        ARRAY_CLASS, DIRECTION_CLASS, HANDLE_CLASS,
+        ARRAY_CLASS, CHOOSER_CLASSES, DIRECTION_CLASS, HANDLE_CLASS,
     };
     use crate::carchive::reader::{Trace, WalkedFaceHop};
     use crate::test_support::carchive::read_with;
@@ -512,23 +522,25 @@ mod tests {
                 .flat_map(|value| value.to_le_bytes()),
         );
         bytes.extend(words(&[2]));
-        let read = read_with(&bytes, None, |reader| {
-            for (class, at) in [("moPerBodyChooserData_c", 2), ("moBBoxCenterData_c", 4)] {
-                reader.trace.push(Trace {
-                    class: class.into(),
-                    body: 2,
-                    at,
-                });
-            }
-            // Hops before the chooser, in it, and in the object after the box.
-            for (at, entity) in [(2, 8), (4, 9), (5, 7)] {
-                reader.p = at;
-                let own = u32::to_le_bytes(entity).to_vec();
-                reader.note_id_rep("moFromSktEntSurfIdRep_c", 12, 34, own);
-                reader.note_id_rep("moTopEdgeIdRep_c", 12, 34, Vec::new());
-                reader.note_id_rep("moPLineSurfIdRep_c", entity, 34, vec![1]);
-            }
-            surfaces(reader)
+        let read = CHOOSER_CLASSES.map(|chooser| {
+            read_with(&bytes, None, |reader| {
+                for (class, at) in [(chooser, 2), ("moBBoxCenterData_c", 4)] {
+                    reader.trace.push(Trace {
+                        class: class.into(),
+                        body: 2,
+                        at,
+                    });
+                }
+                // Hops before the chooser, in it, and in the object after the box.
+                for (at, entity) in [(2, 8), (4, 9), (5, 7)] {
+                    reader.p = at;
+                    let own = u32::to_le_bytes(entity).to_vec();
+                    reader.note_id_rep("moFromSktEntSurfIdRep_c", 12, 34, own);
+                    reader.note_id_rep("moTopEdgeIdRep_c", 12, 34, Vec::new());
+                    reader.note_id_rep("moPLineSurfIdRep_c", entity, 34, vec![1]);
+                }
+                surfaces(reader)
+            })
         });
         let piece = PieceBox {
             at: 4,
@@ -545,6 +557,8 @@ mod tests {
             number: 2,
             count: Some(3),
         };
-        assert_eq!((read.boxes, read.words), (vec![piece], Vec::new()));
+        for read in read {
+            assert_eq!((read.boxes, read.words), (vec![piece.clone()], Vec::new()));
+        }
     }
 }

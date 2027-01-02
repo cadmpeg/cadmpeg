@@ -91,18 +91,17 @@ impl<'de> Deserialize<'de> for StateMessage<String> {
             #[serde(default, deserialize_with = "deserialize_severity")]
             severity: Option<StateMessageSeverity>,
         }
-        let wire = Wire::deserialize(deserializer)?;
-        let body = Self {
-            text: wire.text,
-            value: wire.value,
-            count_or_severity: wire.count_or_severity,
-        };
-        if wire.severity != body.severity() {
-            return Err(serde::de::Error::custom(
-                "operation-state message severity disagrees with count_or_severity",
-            ));
-        }
-        Ok(body)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+            let body = Self {
+                text: wire.text,
+                value: wire.value,
+                count_or_severity: wire.count_or_severity,
+            };
+            if wire.severity != body.severity() {
+                return Err("operation-state message severity disagrees with count_or_severity");
+            }
+            Ok(body)
+        })
     }
 }
 

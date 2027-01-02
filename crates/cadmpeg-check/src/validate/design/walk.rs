@@ -17,9 +17,9 @@ use cadmpeg_ir::design::selection::{
     SelectionRule, SetSelection,
 };
 use cadmpeg_ir::design::walk::{ExpressionPlace, Reference, Visit};
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::{Angle, Fraction};
 
-use super::dimensions::{value_type, ValueType};
+use super::dimensions::{path_fraction_type, value_type, ValueType};
 
 #[derive(Default)]
 pub(super) struct Collect<'a> {
@@ -33,16 +33,14 @@ pub(super) struct Collect<'a> {
 }
 
 impl<'a> Collect<'a> {
-    fn bound<T: Bound>(&mut self, dimension: &'a Dimension<T>, rotation: bool) {
-        let (parameter, negated) = match dimension {
-            Dimension::Literal(_) => return,
-            Dimension::Parameter(parameter) => (parameter, false),
-            Dimension::Negated(parameter) => (parameter, true),
+    fn bound<T: Bound>(&mut self, dimension: &'a Dimension<T>, value: ValueType, rotation: bool) {
+        let Some((parameter, negated)) = dimension.binding() else {
+            return;
         };
         self.dimensions.push(BoundDimension {
             parameter,
             negated,
-            value: value_type::<T>(),
+            value,
             rotation,
         });
     }
@@ -68,12 +66,17 @@ impl<'a> Visit<'a> for Collect<'a> {
     }
 
     fn dimension<T: Bound>(&mut self, dimension: &'a Dimension<T>) -> Result<(), CodecError> {
-        self.bound(dimension, false);
+        self.bound(dimension, value_type::<T>(), false);
         Ok(())
     }
 
     fn rotation(&mut self, angle: &'a Dimension<Angle>) -> Result<(), CodecError> {
-        self.bound(angle, true);
+        self.bound(angle, value_type::<Angle>(), true);
+        Ok(())
+    }
+
+    fn path_fraction(&mut self, fraction: &'a Dimension<Fraction>) -> Result<(), CodecError> {
+        self.bound(fraction, path_fraction_type(), false);
         Ok(())
     }
 

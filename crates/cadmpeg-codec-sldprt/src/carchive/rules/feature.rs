@@ -46,6 +46,7 @@ pub(crate) mod hole_data;
 mod knit;
 mod mark_word_guid;
 mod mirror_faces;
+pub(crate) mod mirror_solid;
 pub(crate) mod mirror_stock;
 mod offset_block;
 mod own_bytes;
@@ -58,7 +59,7 @@ pub(crate) mod split_line;
 pub(crate) mod surface_extension;
 pub(crate) mod sweep_options;
 pub(crate) mod table_pattern;
-mod thread;
+pub(crate) mod thread;
 
 /// Version preference for the named-object header (DR-1245).
 const NAMED_STRING_VERSION: u32 = 10000;
@@ -1432,14 +1433,14 @@ mod tests;
 
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
-    ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    TurnReference, WalkedFill, WalkedSweepSection, V,
 };
 use super::endspec::{
-    up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
+    face_section, up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
 };
 use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
-use super::refs::{handle_run, handle_run_end, pmark_close_refs_at, refblock};
+use super::refs::{face_handle_start, handle_run_end, pmark_close_refs_at, refblock};
 use super::{contact, ctx, sketch};
 use crate::declaration::{declaration_at, schema_one_declarations, Declaration, LONGEST_NAME};
 use crate::layout::bend_block_trailer as bend_trailer;
@@ -1471,7 +1472,9 @@ use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
 use crate::stored::{fixed_tail, mate_operand_counts};
-use crate::word::{tag_at, tagword, LONG_TAG_LEN, TAG_LEN};
+use crate::word::{
+    short_class_index, tag_at, tagword, CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
+};
 use axis::axistail;
 use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use dimension::{
@@ -1752,7 +1755,14 @@ fn block_kid(reader: &mut Reader<'_>, owner: Option<&String>) -> Res<Ptr> {
 
 pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Vec<Ptr>)> {
     reader.expect_zeros(4, &format!("{class} head zeros"))?;
-    let _w4 = reader.u16()?;
+    if reader.u16()? == LONG_TAG_WORD {
+        // The long form of a back-reference to an earlier object.
+        let at = reader.p;
+        let index = reader.u32()?;
+        if !(1..reader.counter).contains(&index) {
+            return Err(bad(format!("{class} head reference at +{at}")));
+        }
+    }
     let count = reader.u16()?;
     let mut kids: Vec<Ptr> = Vec::new();
     let owner = block_owner(class);
@@ -3902,8 +3912,10 @@ fn record(
     object_id: Option<u32>,
 ) {
     if let Some(t) = entry {
+        let holder = r.open.iter().rev().nth(1).map(|(class, _)| class.clone());
         r.parameters.push(ParameterRecord {
             class: t.class.clone(),
+            holder,
             name: name.clone(),
             value: val.as_f64().unwrap_or(f64::NAN),
             at: t.at,
@@ -4102,127 +4114,6 @@ fn selector_after_zeros(r: &mut Reader<'_>) -> Res<()> {
 const SCOPE_BODIES_LEAD: usize = 14;
 
 pub(crate) const BODY_SELECTOR_IDS: u32 = 4096;
-
-const THREAD_EDGE_REACH: usize = 200;
-
-pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
-    let n = feature(r, "moSweepThread_c")?;
-    let hd = bodyhead(r, "moSweepThread_c")?;
-    units_after_head(r, &hd)?;
-    r.ptr(Some(&["moPMarkRecord_c"]))?;
-    r.cstring()?;
-    r.u32()?;
-    r.cstring()?;
-    r.u32()?;
-    r.cstring()?;
-    r.cstring()?;
-    r.expect_zeros(36, "thread 36 zero")?;
-    r.u32()?;
-    let pitch = r.f64()?;
-    let size = r.cstring()?;
-    let lib = r.cstring()?;
-    let start = r.p;
-    r.ptr(None)?;
-    let start = r.lists_from(start);
-    r.expect_zeros(62, "thread 62 zero")?;
-    r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "thread 1 0")?;
-    r.u32()?;
-    r.expect_zeros(12, "thread 12 zero")?;
-    handle_run(r)?;
-    r.f64()?;
-    r.f64()?;
-    let mut ffb = vec![0];
-    ffb.extend_from_slice(&[0xff; 8]);
-    ffb.extend_from_slice(&[0; 6]);
-    r.expect_bytes(&ffb, "thread ff block")?;
-    let mut axis = [0.0; 6];
-    for value in &mut axis {
-        *value = r.f64()?;
-    }
-    r.f64()?;
-    r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "thread 1 0 b")?;
-    let end = r.p;
-    let face = r.ptr(None)?;
-    let end = match face.obj_class() {
-        Some("moSingleFaceRef_w") => {
-            let lists = r.lists_from(end);
-            WalkedThreadEnd::Face(lists.and_then(|lists| lists.into_iter().next()))
-        }
-        Some(_) => WalkedThreadEnd::Edge(r.lists_from(end)),
-        None => WalkedThreadEnd::Stated,
-    };
-    if face.obj_class() == Some("moSingleFaceRef_w") {
-        r.expect_zeros(10, "thread face 10 zero")?;
-        r.u32()?;
-        r.expect_bytes(
-            &[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0],
-            "thread face 0 -1 0",
-        )?;
-        handle_run(r)?;
-        for _ in 0..4 {
-            r.f64()?;
-        }
-        r.expect_zeros(4, "thread face u32 0")?;
-        r.u32()?;
-        r.u32()?;
-    } else if face.obj_class() == Some("moCircleRef_w") {
-        // An edge target: the edge's handle block, the `ff` block, seven f64,
-        // u32 `1` and u16 `0`.
-        let Some(reach_end) = r.p.checked_add(THREAD_EDGE_REACH) else {
-            return Err(bad(format!("thread edge ff block at +{}", r.p)));
-        };
-        let Some(at) = r.find(&ffb, r.p, reach_end) else {
-            return Err(bad(format!("thread edge ff block at +{}", r.p)));
-        };
-        r.p = add_or(at, ffb.len(), "thread edge ff block offset overflow")?;
-        f64s(r, 7)?;
-        r.expect_bytes(&[1, 0, 0, 0, 0, 0], "thread edge 1 0")?;
-    } else if !face.is_null() {
-        return Err(bad("thread face form"));
-    }
-    let mut one_one = vec![1, 0, 0, 0, 1, 0, 0, 0];
-    one_one.extend_from_slice(&[0; 26]);
-    if !at_eq(r, r.p, 40, &one_one) && at_obj(r, r.p, 74) {
-        r.skip(74);
-    } else {
-        r.skip(40);
-        r.expect_bytes(&one_one, "thread 1 1 26 zero")?;
-    }
-    let mut cylinder = None;
-    while objat(r, r.p) {
-        let at = r.p;
-        let x = r.ptr(None)?;
-        let Some(class) = x.obj_class().map(str::to_owned) else {
-            return Err(bad("thread object is not an object"));
-        };
-        if class == "moCylinderRef_w" && cylinder.is_none() {
-            cylinder = r.lists_from(at).and_then(|lists| lists.into_iter().next());
-        }
-        if class.ends_with("Ref_w") {
-            refgeo(r, &class)?;
-        }
-    }
-    if let V::Str(name) = n.get("name") {
-        r.threads.push(WalkedThread {
-            name: name.clone(),
-            size: size.clone(),
-            profile: lib.clone(),
-            pitch: (pitch.is_finite() && pitch > 0.0).then_some(pitch),
-            axis,
-            start,
-            end,
-            face: cylinder,
-        });
-    }
-    let end_point = thread::end_point(r)?;
-    Ok(V::map([
-        ("n", n),
-        ("size", V::from(size)),
-        ("pitch", V::from(pitch)),
-        ("lib", V::from(lib)),
-        ("end_point", end_point),
-    ]))
-}
 
 /// The zero bytes before the little-endian u16 that can end a revolve.
 const REVOLVE_WORD_AT: usize = 7;
@@ -4631,17 +4522,30 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     }
     if (cls == "moSweepCut_c" || cls == "moSweep_c")
         && reader.eq(reader.p, &[1, 0])
-        && at_class(reader, reader.p, 2, &["moGeneralCurveRef_w"])?
+        && at_class(
+            reader,
+            reader.p,
+            2,
+            &["moGeneralCurveRef_w", "moSingleFaceRef_w"],
+        )?
     {
         reader.skip(2);
-        let section = reader.ptr(None)?;
+        let section_at = reader.p;
+        let (section, source) = if isclass(reader, section_at, &["moSingleFaceRef_w"])? {
+            let face = face_section(reader)?;
+            let named = reader.entity_in(section_at..reader.p);
+            (face, WalkedSweepSection::Face(named))
+        } else {
+            let curve = reader.ptr(None)?;
+            let source = sweep_options::source_section(&curve);
+            (curve, source)
+        };
         reader.expect_bytes(&[1, 0], "sweep u16 1")?;
         reader.ptr(Some(&["moWireContact_c"]))?;
         let path_at = reader.p;
         let path = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        let sweep =
-            sweep_options::note_sweep(reader, &count, Some(&section), (&path, path_at), options);
+        let sweep = sweep_options::note_sweep(reader, &count, source, (&path, path_at), options);
         let mark = reader
             .p
             .checked_add(SWEEP_GUIDE_REACH)
@@ -4793,7 +4697,13 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         let path_at = reader.p;
         let profile = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        let sweep = sweep_options::note_sweep(reader, &count, None, (&profile, path_at), options);
+        let sweep = sweep_options::note_sweep(
+            reader,
+            &count,
+            WalkedSweepSection::Unread,
+            (&profile, path_at),
+            options,
+        );
         let reach_end = reader.p.checked_add(SWEEP_GUIDE_REACH);
         let end = if let Some(mark) =
             reach_end.and_then(|limit| reader.find(&SWEEP_GUIDE_MARK, reader.p, limit))
@@ -4982,8 +4892,8 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             || vertex_block_at(reader)
         {
             // The reader stands inside the block's first bytes.
-        } else if offset_block::offset_block_at(reader) {
-            reader.skip(offset_block::LEN);
+        } else if let Some(len) = offset_block::offset_block_len(reader) {
+            reader.skip(len);
         } else {
             return Err(bad(format!("extrusion 76-byte block at +{}", reader.p)));
         }
@@ -6498,7 +6408,8 @@ const FILLET_DIM_OBJECTS: usize = 4;
 /// `moEdgeDim_c`, `moVertDim_c`: a variable fillet's dimension at an edge or
 /// a vertex: objects up to its component (a display dimension before a
 /// vertex's), then zero bytes, u32 `1` and, before another dimension, a zero
-/// byte.
+/// byte. After an edge, the zero bytes and the positions of its two vertices
+/// (`fillet_tail::edge_ends`, and `fillet_tail::lost_edge_ends` where the edge is lost).
 pub(crate) fn fillet_dim(r: &mut Reader<'_>) -> Res<V> {
     let mut parts = Vec::new();
     loop {
@@ -6518,6 +6429,18 @@ pub(crate) fn fillet_dim(r: &mut Reader<'_>) -> Res<V> {
         if parts.len() >= FILLET_DIM_OBJECTS {
             return Err(bad(format!("fillet dimension: no component at +{}", r.p)));
         }
+    }
+    let on_edge = parts.last().and_then(Ptr::obj_class) == Some("moCompEdge_c");
+    if let Some((len, ends)) = on_edge.then(|| fillet_tail::edge_ends(r)).flatten() {
+        r.skip(len);
+        return Ok(V::map([
+            ("parts", V::from(parts)),
+            ("ends", V::List(ends.into_iter().map(V::from).collect())),
+        ]));
+    }
+    if let Some(len) = on_edge.then(|| fillet_tail::lost_edge_ends(r)).flatten() {
+        r.skip(len);
+        return Ok(V::map([("parts", V::from(parts))]));
     }
     let Some(z) = (0..=FILLET_DIM_ZEROS).find(|&z| {
         r.zeros(r.p, z)
@@ -7471,8 +7394,8 @@ pub(crate) fn threaddata(r: &mut Reader<'_>) -> Res<V> {
     let Some(next) = next_object_tag(r, from)? else {
         return Err(bad("thread data: no next object"));
     };
-    if let Some(per_mm) = thread::per_mm(r, from) {
-        r.thread_values.push(ThreadValues { at: r.p, per_mm });
+    if let Some(values) = thread::values(r, from) {
+        r.thread_values.push(values);
     }
     r.jump(next)?;
     Ok(V::None)
@@ -7657,7 +7580,9 @@ pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
     let sweep = sweep_options::note_sweep(
         r,
         &n,
-        section.copied(),
+        section
+            .copied()
+            .map_or(WalkedSweepSection::Unread, sweep_options::source_section),
         (path, contact_at.unwrap_or(end)),
         options,
     );
@@ -8062,184 +7987,6 @@ pub(crate) fn surfaxis(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(list(v))
 }
-
-const MIRROR_SCOPE_LEAD: usize = 24;
-const MIRROR_SCOPE_TAIL: usize = 34;
-/// The bytes of a mirror body's scope block: the lead, three u32 and the
-/// tail.
-const MIRROR_SCOPE_BLOCK: usize = MIRROR_SCOPE_LEAD + 12 + MIRROR_SCOPE_TAIL;
-
-const MIRROR_FACE_TAIL_REACH: usize = 32;
-const MIRROR_BODY_BLOCK: usize = 60;
-
-pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
-    let mut n = feature(r, "moMirrorSolid_c")?;
-    bodyhead(r, "moMirrorSolid_c")?;
-    r.ptr(Some(PMARK))?;
-    let lead = MIRROR_SCOPE_LEAD;
-    if r.zeros(r.p, lead)
-        && at_zeros(r, r.p, const { MIRROR_SCOPE_LEAD + 12 }, MIRROR_SCOPE_TAIL)
-        && at_eq(r, r.p, MIRROR_SCOPE_BLOCK, &[0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
-    {
-        r.skip(lead);
-        n.set("scope", list(u32s(r, 3)?));
-        r.skip(MIRROR_SCOPE_TAIL);
-    }
-    if let Some(faces) = mirror_faces::face_list(r, &[0, 0, 1, 0, 0, 0, 1, 0, 0, 0])? {
-        n.set("faces", V::List(faces.into_iter().map(V::from).collect()));
-    }
-    let counted = r.p.checked_add(MIRROR_BODY_BLOCK).is_some_and(|p| {
-        r.pu16(p)
-            .is_ok_and(|n| (1..=BODY_SELECTOR_IDS).contains(&u32::from(n)))
-    }) && at_obj(r, r.p, const { MIRROR_BODY_BLOCK + 2 });
-    if !r.eq(r.p, &[0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
-        || !(at_eq(r, r.p, 34, &1.0_f64.to_le_bytes()) || counted)
-    {
-        return Err(bad("mirror body block"));
-    }
-    r.skip(MIRROR_BODY_BLOCK);
-    let nb = r.u16()?;
-    if u32::from(nb) > BODY_SELECTOR_IDS {
-        return Err(bad("mirror body count"));
-    }
-    for _ in 0..nb {
-        r.ptr(None)?;
-        mirror_body_ids(r)?;
-    }
-    if r.u32()? > 1 {
-        return Err(bad("mirror body flag"));
-    }
-    let plane_at = r.p;
-    let plane = super::with_flag(
-        r,
-        |st| st.sk.mirror(),
-        |st, v| st.sk.set_mirror(v),
-        true,
-        |r| r.ptr(None),
-    )?;
-    let mirror_index = if let (V::Str(name), Some(plane)) = (n.get("name"), r.entity_from(plane_at))
-    {
-        let idx = r.mirrors.len();
-        r.mirrors.push(WalkedMirror {
-            name: name.clone(),
-            plane,
-            stored_plane: None,
-        });
-        Some(idx)
-    } else {
-        None
-    };
-    if plane.obj_class() == Some("moSingleFaceRef_w")
-        && !isclass(r, r.p, &["moMatrixIndexHelper_c"])?
-    {
-        if let Some(at) = r.p.checked_add(MIRROR_FACE_TAIL_REACH).and_then(|limit| {
-            (r.p..limit).find(|&t| {
-                r.zeros(t, 10)
-                    && t.checked_add(10)
-                        .is_some_and(|p| r.pu32(p).is_ok_and(|id| id != 0))
-                    && t.checked_add(14).is_some_and(|p| r.zeros(p, 4))
-                    && t.checked_add(26).is_some_and(|p| r.eq(p, &M12345[..8]))
-            })
-        }) {
-            r.jump(at)?;
-            n.set("plane tail", contact::face_selection_tail(r)?);
-        }
-    }
-    if !isclass(r, r.p, &["moMatrixIndexHelper_c"])? {
-        r.expect_zeros(4, "mirror body plane u32 0")?;
-    }
-    r.ptr(Some(&["moMatrixIndexHelper_c"]))?;
-    // The first word is i32 `-1` or u32 `0`.
-    selector_with_zero_words(r, "mirror body tail")?;
-    let slots = r.u32()?;
-    let mut tail = vec![0; 6];
-    tail.extend_from_slice(&[1, 1]);
-    tail.extend_from_slice(&[0; 9]);
-    let bare =
-        (MIRROR_TAIL_BARE..=MIRROR_TAIL_BARE_REACH).find(|&z| r.zeros(r.p, z) && at_obj(r, r.p, z));
-    let short = if bare.is_some() {
-        bare
-    } else {
-        // A tail that ends six zero bytes after its bytes `01 01`, or right after them, with no
-        // plane flag.
-        [MIRROR_TAIL_SHORT, MIRROR_TAIL_FLAGS]
-            .into_iter()
-            .find(|&len| {
-                // The first byte can be a flag byte `1`.
-                (r.eq(r.p, &tail[..len]) || (r.eq(r.p, &[1]) && at_eq(r, r.p, 1, &tail[1..len])))
-                    && at_obj(r, r.p, len)
-            })
-            .or_else(|| {
-                // The stream ends with zero bytes after the bytes `01 01`.
-                let after_flags = r.p.checked_add(MIRROR_TAIL_FLAGS)?;
-                let rest = r.len().checked_sub(after_flags)?;
-                (r.eq(r.p, &tail[..MIRROR_TAIL_FLAGS]) && r.zeros(after_flags, rest))
-                    .then(|| MIRROR_TAIL_FLAGS.checked_add(rest))
-                    .flatten()
-            })
-    };
-    if let Some(len) = short {
-        r.skip(len);
-        return Ok(V::map([
-            ("n", n),
-            ("bodies", V::from(nb)),
-            ("slots", V::from(slots)),
-        ]));
-    }
-    if r.byte(r.p)? == 1 && at_eq(r, r.p, 1, &tail[1..]) {
-        // A flag byte `1` in place of the first zero byte.
-        r.skip(tail.len());
-    } else {
-        r.expect_bytes(&tail, "mirror body tail end")?;
-    }
-    if r.len()
-        .checked_sub(r.p)
-        .is_some_and(|rest| rest < 4 && r.zeros(r.p, rest))
-    {
-        r.p = r.len();
-        return Ok(V::map([
-            ("n", n),
-            ("bodies", V::from(nb)),
-            ("slots", V::from(slots)),
-        ]));
-    }
-    let mut stored_plane = None;
-    match r.u32()? {
-        0 => {}
-        1 => {
-            let point = [r.f64()?, r.f64()?, r.f64()?];
-            let normal = [r.f64()?, r.f64()?, r.f64()?];
-            stored_plane = Some((point, normal));
-        }
-        _ => return Err(bad("mirror body plane flag")),
-    }
-    if let Some((point, normal)) = stored_plane {
-        if let Some(index) = mirror_index {
-            r.mirrors[index].stored_plane = Some((point, normal));
-        }
-        n.set(
-            "plane_point",
-            list(point.into_iter().map(V::from).collect()),
-        );
-        n.set(
-            "plane_normal",
-            list(normal.into_iter().map(V::from).collect()),
-        );
-    }
-    Ok(V::map([
-        ("n", n),
-        ("bodies", V::from(nb)),
-        ("slots", V::from(slots)),
-    ]))
-}
-
-/// The bytes of a mirror body tail that ends at the next object: six zero
-/// bytes, two bytes `1` and six zero bytes.
-const MIRROR_TAIL_SHORT: usize = 14;
-/// The length of a mirror body tail that ends after its bytes `01 01`.
-const MIRROR_TAIL_FLAGS: usize = 8;
-const MIRROR_TAIL_BARE: usize = 8;
-const MIRROR_TAIL_BARE_REACH: usize = 32;
 
 const MOVE_COPY_POINT_GAP: usize = 24;
 const MOVE_COPY_AXIS_LEAD: usize = 128;
@@ -9335,6 +9082,7 @@ pub(crate) fn onepointref(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn facecenterpt(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
+    face_handle_start(r);
     refblock(r)?;
     let bx = f64s(r, 4)?;
     let k = find_in(r.p, 40, |p| objat(r, p));

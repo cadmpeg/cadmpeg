@@ -7,6 +7,7 @@
 //! in centimetres, between constants.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::slot_mut;
 use cadmpeg_core::decode::View;
 
 use crate::frame::Vec3;
@@ -50,8 +51,7 @@ fn expected(history: &History) -> Option<[f64; VALUES]> {
     let diameter = history.parameters[diameter].value / CM_TO_MM;
     let mut values = [0.0; VALUES];
     let mut put = |at: usize, vector: Vec3| -> Option<()> {
-        let end = at.checked_add(3)?;
-        values.get_mut(at..end)?.copy_from_slice(&vector);
+        slot_mut(&mut values, at, 3).ok()?.copy_from_slice(&vector);
         Some(())
     };
     put(0, [1.0, 0.0, 0.0])?;

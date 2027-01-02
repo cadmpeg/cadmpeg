@@ -37,18 +37,16 @@ use super::input::{
 };
 use super::math::index_sum;
 use super::math::{
-    apply_affine2, apply_affine3_point, apply_affine3_vector, cone_origin_shift, dist3,
-    implicit_uv_map, is_domain_sentinel, is_identity_affine3, normalize3,
-    scale_affine3_translation, scale_point3, to_ir_transform,
+    apply_affine2, apply_affine3_point, apply_affine3_vector, carrier_reverses_normal,
+    cone_origin_shift, dist3, implicit_uv_map, is_domain_sentinel, is_identity_affine3, normalize3,
+    scale_affine3_translation, scale_point3, to_ir_transform, TURN_TOLERANCE,
 };
 
 // resource-cap: MAX_SURFACE_DEPTH = 1
-const MAX_SURFACE_DEPTH: usize = 32;
+pub(super) const MAX_SURFACE_DEPTH: usize = 32;
 
 /// Largest entry difference at which a placement is the identity.
 const IDENTITY_TOLERANCE: f64 = 1.0e-12;
-/// Excess over a full turn that rounding leaves in a swept angle.
-const TURN_TOLERANCE: f64 = 1.0e-9;
 
 /// The distance from the spine to the origin curve of a `SURF_Blend01`, where
 /// it is the same at every knot of the spine. The two splines share their knots;
@@ -632,7 +630,17 @@ impl SurfaceLowerer<'_> {
                 if let Some(base_id) =
                     self.lower_surface(ctx, *base, curves, index_sum(depth, 1)?)?
                 {
-                    match ParallelOffsetSurfaceConstruction::try_new(base_id, *distance * s, None) {
+                    match ParallelOffsetSurfaceConstruction::try_new(
+                        base_id,
+                        if carrier_reverses_normal(self.surfaces_in, curves.curves_in, *base)
+                            == Some(true)
+                        {
+                            -*distance * s
+                        } else {
+                            *distance * s
+                        },
+                        None,
+                    ) {
                         Ok(off) => self.push_placed_procedural(
                             idx,
                             ProceduralSurfaceDefinition::ParallelOffset(off),
@@ -723,7 +731,23 @@ impl SurfaceLowerer<'_> {
                 radius,
                 supports,
             } => {
+                // A support states its side against its PRC normal and CADIR
+                // against the normal of its carrier. The radius takes the sign
+                // of the first support.
+                let turned = supports.map(|support| {
+                    support.and_then(|support| {
+                        carrier_reverses_normal(self.surfaces_in, curves.curves_in, support.surface)
+                    })
+                });
+                for (side, (support, turned)) in supports.iter().zip(turned).enumerate() {
+                    if support.is_some() && turned.is_none() {
+                        self.losses.push(BodyLoss::OrientationUnstated(format!(
+                            "blend surface #{idx}: support {side} is ruled between curves that run opposite ways; the side of its normal is not known"
+                        )));
+                    }
+                }
                 let radius = match radius {
+                    BallRadius::Stated(radius) if turned[0] == Some(true) => Some(-*radius),
                     BallRadius::Stated(radius) => Some(*radius),
                     BallRadius::Through(origin) => {
                         ball_radius(ctx, curves.curves_in, *spine, *origin)?
@@ -732,13 +756,13 @@ impl SurfaceLowerer<'_> {
                 .and_then(|radius| BlendRadiusLaw::constant(radius * s).ok());
                 let spine_id = curves.lower_curve(ctx, *spine, 0)?;
                 let mut lowered = [None, None];
-                for (slot, support) in lowered.iter_mut().zip(supports) {
+                for ((slot, support), turned) in lowered.iter_mut().zip(supports).zip(turned) {
                     if let Some(support) = support {
                         *slot = self
                             .lower_surface(ctx, support.surface, curves, index_sum(depth, 1)?)?
                             .map(|surface| BlendSupport {
                                 surface,
-                                reversed: support.reversed,
+                                reversed: support.reversed != (turned == Some(true)),
                             });
                     }
                 }

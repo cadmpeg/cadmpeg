@@ -4,6 +4,7 @@
 use super::geometry_work::GeometryWorkBudget;
 use super::nurbs_fit::fit_nurbs_surface_parameter;
 use super::pcurves::surface_parameters_for_fit_with_index_and_budget_and_grid_cache;
+use crate::precision::MM_PER_METRE;
 use crate::records::fields::is_null_real;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
@@ -1220,6 +1221,36 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
         .flatten())
 }
 
+/// The parameters of the offset surface `surface` at `point` within
+/// `tolerance`: refined from `seed`, or searched without one.
+pub(super) fn offset_surface_parameters_for_fit(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    point: Point3,
+    seed: Option<Point2>,
+    tolerance: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    match seed {
+        Some(seed) => refine_offset_surface_parameters_with_index_and_budget(
+            index,
+            surface,
+            point,
+            seed,
+            tolerance,
+            geometry_budget,
+        ),
+        None => offset_surface_parameters_with_tolerance_with_index_and_budget(
+            index,
+            surface,
+            point,
+            None,
+            Some(tolerance),
+            geometry_budget,
+        ),
+    }
+}
+
 /// Refine one caller-provided seed on an offset surface without starting a
 /// global closest-point search.
 ///
@@ -2252,8 +2283,10 @@ pub fn solved_surface_parameters(
 fn solved_parameter_map(mut surface: &SolvedSurfaceGeometry) -> SupportParameterMap {
     loop {
         let scales = match surface {
-            SolvedSurfaceGeometry::Plane(_) => [1000.0, 1000.0],
-            SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => [1.0, 1000.0],
+            SolvedSurfaceGeometry::Plane(_) => [MM_PER_METRE, MM_PER_METRE],
+            SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
+                [1.0, MM_PER_METRE]
+            }
             SolvedSurfaceGeometry::Sphere(_)
             | SolvedSurfaceGeometry::Torus(_)
             | SolvedSurfaceGeometry::Nurbs(_)
@@ -2618,14 +2651,14 @@ fn terminal_parameter_map(
 const fn linear_sweep_map(line: bool) -> SupportParameterMap {
     SupportParameterMap {
         transposed: false,
-        scales: [if line { 1000.0 } else { 1.0 }, 1000.0],
+        scales: [if line { MM_PER_METRE } else { 1.0 }, MM_PER_METRE],
     }
 }
 
 const fn axis_revolution_map(line: bool) -> SupportParameterMap {
     SupportParameterMap {
         transposed: true,
-        scales: [1.0, if line { 1000.0 } else { 1.0 }],
+        scales: [1.0, if line { MM_PER_METRE } else { 1.0 }],
     }
 }
 

@@ -52,9 +52,9 @@ mod transform_columns {
     pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<Located<SketchPlacementMatrix>>, D::Error> {
-        let wire = Wire::deserialize(deserializer)?;
-        Located::from_wire(wire.transform, wire.transform_offset, "transform")
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+            Located::from_wire(wire.transform, wire.transform_offset, "transform")
+        })
     }
 }
 

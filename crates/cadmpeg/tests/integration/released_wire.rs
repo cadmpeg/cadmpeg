@@ -47,17 +47,32 @@ fn a_released_document_is_read_without_a_loss_and_written_unchanged() {
     );
 }
 
+/// The release kept no archive framing, so its document is patched as a
+/// document of this build without that record is.
 #[test]
 fn a_released_document_is_unedited_for_a_native_write() {
     let dir = tempdir().unwrap();
     let from_release = dir.path().join("released.FCStd");
-    run("convert", &released(dir.path()), &from_release);
-    let from_source = dir.path().join("source.FCStd");
+    let report = run("convert", &released(dir.path()), &from_release);
+    assert_eq!(report["export"]["write_path"]["kind"], "patched");
+    assert_eq!(report["export"]["losses"].as_array(), Some(&Vec::new()));
+
+    let document = dir.path().join("current.cadir.json");
     run(
-        "convert",
+        "dump",
         &corpus("freecad_fcstd/fixtures/PartRev.FCStd"),
-        &from_source,
+        &document,
     );
+    let sidecar = cadmpeg_ir::decode_sidecar_path(&document).unwrap();
+    let mut decode = read_json(sidecar.clone());
+    decode["fidelity"]["retained_records"]
+        .as_object_mut()
+        .unwrap()
+        .remove("fcstd:file:archive-framing#0")
+        .expect("a decode keeps the archive framing");
+    fs::write(&sidecar, serde_json::to_vec(&decode).unwrap()).unwrap();
+    let from_source = dir.path().join("source.FCStd");
+    run("convert", &document, &from_source);
     assert_eq!(
         fs::read(from_release).unwrap(),
         fs::read(from_source).unwrap()

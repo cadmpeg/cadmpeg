@@ -5,6 +5,7 @@
 pub(crate) mod journal_group;
 pub(crate) mod scan;
 pub(crate) mod state_journal;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::text::is_decimal_digits;
 use journal_group::JournalGroup;
 pub(crate) mod state_counter;
@@ -39,8 +40,11 @@ pub(crate) mod direct_reference;
 pub(crate) mod edge_picks;
 mod extrude_labels;
 pub(crate) mod feature_constructions;
+mod field_forms;
+use field_forms::{read_string, LISTED_STRING, NO_OBJECT};
 pub(crate) mod linked_face;
 pub(crate) mod model_objects;
+pub(crate) mod model_views;
 pub(crate) mod move_face;
 pub(crate) mod operation_chain;
 pub(crate) mod operation_core;
@@ -112,7 +116,7 @@ use roll_forward::{
     operation_state_group_at, operation_state_group_end_at, OperationStateGroupTable,
 };
 pub(crate) mod state_group;
-use state_index::OperationStateIndex;
+use state_index::{NumberToken, ShortToken};
 mod state_message_text;
 use cadmpeg_core::nonempty::NonEmpty;
 pub(crate) mod state_message;
@@ -129,6 +133,7 @@ use pattern::{
     LocatedPatternInstance, PatternAtom, PatternInstance, PatternRow, PatternRows, PatternTerminal,
     PatternValue, PatternWide, PatternWideValues,
 };
+pub(crate) mod number_token;
 pub(crate) mod scalar;
 pub(crate) mod swp104_state;
 use scalar::{
@@ -360,10 +365,9 @@ fn color_table_at<'a>(
     let class = bytes.get(at..at.checked_add(class_width)?)?;
     let mut entry = |ordinal: usize| {
         let offset = at;
-        if !bytes.get(at..)?.starts_with(class) {
+        if take_at(bytes, &mut at, class.len())? != class {
             return None;
         }
-        at = at.checked_add(class.len())?;
         let components = color_components(bytes, &mut at)?;
         let name = match bytes.get(at)? {
             // The name is in the entry.
@@ -1702,18 +1706,14 @@ pub(crate) fn pattern_payload_transform_lane(
     };
     let decode = |start: usize| {
         let (row_schema_index, rows) = pattern_rows(record, start, [0x00, 0x00, 0x01], |at| {
-            (payload.get(*at..at.checked_add(prefix_tail.len())?) == Some(prefix_tail))
-                .then_some(())?;
-            *at = at.checked_add(prefix_tail.len())?;
+            (take_at(payload, at, prefix_tail.len())? == prefix_tail).then_some(())?;
             let scalar = PatternAtom::read(payload.get(*at..)?)?;
             let value = PatternValue {
                 scalar,
                 offset: record.payload_offset().checked_add(*at)?,
             };
             *at = at.checked_add(scalar.raw().len())?;
-            (payload.get(*at..at.checked_add(scalar_suffix.len())?) == Some(scalar_suffix))
-                .then_some(())?;
-            *at = at.checked_add(scalar_suffix.len())?;
+            (take_at(payload, at, scalar_suffix.len())? == scalar_suffix).then_some(())?;
             Some(value)
         })?;
         Some(PatternPayloadTransformLane {
@@ -1726,17 +1726,11 @@ pub(crate) fn pattern_payload_transform_lane(
         (record.name() == "Pattern Feature").then_some(())?;
         let (row_schema_index, rows) = pattern_rows(record, start, [0x00, 0x00, 0x02], |at| {
             let mut decode_value = |value_ordinal| {
-                let end = at.checked_add(8)?;
-                let scalar = PatternWide::read(payload.get(*at..end)?)?;
-                let value = PatternValue {
-                    scalar,
-                    offset: record.payload_offset().checked_add(*at)?,
-                };
-                *at = end;
+                let offset = record.payload_offset().checked_add(*at)?;
+                let scalar = PatternWide::read(take_at(payload, at, 8)?)?;
+                let value = PatternValue { scalar, offset };
                 if value_ordinal == 1 {
-                    let zero_end = at.checked_add(2)?;
-                    (payload.get(*at..zero_end) == Some(&[0x00, 0x00])).then_some(())?;
-                    *at = zero_end;
+                    (take_at(payload, at, 2)? == [0x00, 0x00]).then_some(())?;
                 }
                 Some(value)
             };
@@ -1826,9 +1820,7 @@ pub(crate) fn multi_instance_output_payload_lane(
         let mut at = count_at.checked_add(1)?;
         let mut rows = Vec::new();
         for expected_row_index in 2..=declared_count {
-            let prefix_end = at.checked_add(ROW_PREFIX.len())?;
-            (record.payload().get(at..prefix_end) == Some(&ROW_PREFIX)).then_some(())?;
-            at = prefix_end;
+            (take_at(record.payload(), &mut at, ROW_PREFIX.len())? == ROW_PREFIX).then_some(())?;
             let selector_offset = at;
             let atom = CompactIndexAtom::read(record.payload().get(at..)?)?;
             let width = atom.raw().len();
@@ -1844,9 +1836,8 @@ pub(crate) fn multi_instance_output_payload_lane(
             rows.push((selector, ordinal));
             at = at.checked_add(3)?;
         }
-        let reference_end = at.checked_add(REFERENCE_PREFIX.len())?;
-        (record.payload().get(at..reference_end) == Some(&REFERENCE_PREFIX)).then_some(())?;
-        at = reference_end;
+        (take_at(record.payload(), &mut at, REFERENCE_PREFIX.len())? == REFERENCE_PREFIX)
+            .then_some(())?;
         let trailing_instances = 1..instance_count;
         let mut trailing_references = Vec::new();
         for _ in trailing_instances {
@@ -1902,13 +1893,16 @@ pub(crate) fn identical_instance_output_payload_lane(
         let mut at = start.checked_add(4)?;
         scratch.clear();
         for ordinal in 2..=declared_count {
-            (record.payload().get(at) == Some(&first_schema_index)).then_some(())?;
-            (record.payload().get(at.checked_add(1)?) == Some(&second_schema_index))
+            let &[first, second, middle_first, middle_second, third] =
+                take_at(record.payload(), &mut at, 5)?
+            else {
+                return None;
+            };
+            (first == first_schema_index
+                && second == second_schema_index
+                && [middle_first, middle_second] == ROW_MIDDLE
+                && third == third_schema_index)
                 .then_some(())?;
-            (record.payload().get(at.checked_add(2)?..at.checked_add(4)?) == Some(&ROW_MIDDLE))
-                .then_some(())?;
-            (record.payload().get(at.checked_add(4)?) == Some(&third_schema_index)).then_some(())?;
-            at = at.checked_add(5)?;
             let atom = CompactIndexAtom::read(record.payload().get(at..)?)?;
             let width = atom.raw().len();
             scratch.push(LocatedCompactIndex {
@@ -1969,9 +1963,8 @@ pub(crate) fn point_feature_payload_header(
     let reference_offset = at;
     let (object_index, width) = payload_object_index(record.payload().get(at..)?)?;
     at = at.checked_add(width)?;
-    let ref_suffix_end = at.checked_add(REFERENCE_SUFFIX.len())?;
-    (record.payload().get(at..ref_suffix_end) == Some(&REFERENCE_SUFFIX)).then_some(())?;
-    at = ref_suffix_end;
+    (take_at(record.payload(), &mut at, REFERENCE_SUFFIX.len())? == REFERENCE_SUFFIX)
+        .then_some(())?;
     let mode = discriminators::PointHeaderMode::try_from(*record.payload().get(at)?).ok()?;
     at = at.checked_add(1)?;
     (record.payload().get(at..at.checked_add(MODE_SUFFIX.len())?) == Some(&MODE_SUFFIX))
@@ -2205,19 +2198,15 @@ pub(crate) fn operation_body_11_continuations(
                 token.atom?;
                 Some(token.raw().len())
             })?;
-            let after_header = at.checked_add(2)?;
-            if record.bytes().get(at..after_header) != Some(&[0x01, 0x02]) {
+            if take_at(record.bytes(), &mut at, 2)? != [0x01, 0x02] {
                 return None;
             }
-            at = after_header;
             let mut continuation = LocatedCompactIndex::read(record.bytes(), at)?;
             at = at.checked_add(continuation.atom.raw().len())?;
             continuation.offset = continuation.offset.checked_add(record.offset())?;
-            let after_mid = at.checked_add(3)?;
-            if record.bytes().get(at..after_mid) != Some(&[0x00, 0x00, 0x01]) {
+            if take_at(record.bytes(), &mut at, 3)? != [0x00, 0x00, 0x01] {
                 return None;
             }
-            at = after_mid;
             let terminal_at = at;
             let terminal_token = ReferenceIndexToken::read_feature(record.bytes().get(at..)?)?;
             let next = at.checked_add(terminal_token.raw().len())?;
@@ -2710,10 +2699,9 @@ pub(crate) fn unindexed_expression_caches(bytes: &[u8]) -> Vec<UnindexedExpressi
             }
             matches!(bytes.get(header), Some(0x0a | 0x0b)).then_some(())?;
             header = header.checked_add(1)?;
-            let zeroes_end = header.checked_add(10)?;
-            let zeroes = bytes.get(header..zeroes_end)?;
+            let zeroes = take_at(bytes, &mut header, 10)?;
             zeroes.iter().all(|byte| *byte == 0).then_some(())?;
-            let mut at = zeroes_end;
+            let mut at = header;
             match bytes.get(at..)? {
                 [0x11, ..] => {
                     at = at.checked_add(1)?;
@@ -2950,53 +2938,84 @@ fn operation_state_group_table_before_counter_map(
     Ok(OperationStateGroupTable::new(groups, trailing))
 }
 
+/// Reads one row: the user where the row is the first one of a chain, then
+/// `e0 timestamp:u32 BE, value, last object id, save, closing number`. The row
+/// keeps the user where it is a place of one byte in the shared list.
 fn audit_trail_row_at(
     bytes: &[u8],
-    at: usize,
+    mut at: usize,
     end: usize,
     base_offset: usize,
 ) -> Option<AuditTrailRow> {
     let bytes = bytes.get(..end)?;
-    if bytes.get(at) != Some(&0x04) {
-        return None;
+    let mut cursor = at;
+    let mut frame_selector = None;
+    if let Some(end) = held_text_end(bytes, at, ENTRY_CLASS) {
+        if bytes.get(end) != Some(&NO_OBJECT) {
+            return None;
+        }
+        cursor = end.checked_add(1)?;
+        match bytes.get(at..cursor)? {
+            [_, LISTED_STRING, selector, _] => frame_selector = Some(*selector),
+            _ => at = cursor,
+        }
     }
-    let ordinal = OperationStateIndex::read_at(bytes, at.checked_add(1)?, base_offset)?.token()?;
-    let mut cursor = at.checked_add(1)?.checked_add(ordinal.raw().len())?;
-    if bytes.get(cursor) != Some(&0x13) {
-        return None;
-    }
-    cursor = cursor.checked_add(1)?;
-
-    let frame_selector = if cursor
-        .checked_add(4)
-        .and_then(|end| bytes.get(cursor..end))
-        .is_some_and(|frame| frame[0] == 0x04 && frame[1] == 0x05 && frame[3] == 0x00)
-    {
-        let selector = *bytes.get(cursor.checked_add(2)?)?;
-        cursor = cursor.checked_add(4)?;
-        Some(selector)
-    } else {
-        None
-    };
-
     if bytes.get(cursor) != Some(&0xe0) {
         return None;
     }
     let timestamp = View::u32_be_at(bytes, cursor.checked_add(1)?)?;
     cursor = cursor.checked_add(5)?;
     let value = StateTaggedValue::read_at(bytes, cursor)?;
+    cursor = cursor.checked_add(value.raw().len())?;
+    let last_object_id = NumberToken::read_at(bytes, cursor)?;
+    cursor = cursor.checked_add(last_object_id.raw().len())?;
+    let save = ShortToken::read_at(bytes, cursor)?;
+    cursor = cursor.checked_add(save.raw().len())?;
+    let closing_number = ShortToken::read_at(bytes, cursor)?;
     AuditTrailRow::new(
         base_offset,
         at,
         AuditRecord {
-            ordinal,
             frame_selector,
             timestamp,
             value,
+            last_object_id,
+            save,
+            closing_number,
         },
     )
 }
 
+/// The class ordinals of a save audit trail and of one of its entries, which
+/// hold the next object of their class (`siemens_nx.md` §3.4).
+const TRAIL_CLASS: u8 = 3;
+const ENTRY_CLASS: u8 = 4;
+
+/// The place after the class ordinal and the string of a held object: the
+/// message of a trail, or the user of an entry.
+fn held_text_end(bytes: &[u8], at: usize, class: u8) -> Option<usize> {
+    if bytes.get(at) != Some(&class) {
+        return None;
+    }
+    let mut end = at.checked_add(1)?;
+    read_string(bytes, &mut end)?;
+    Some(end)
+}
+
+/// The place of the last user of the chain of entries that starts at `at`,
+/// before which only the users of the other entries stand.
+fn last_user(bytes: &[u8], mut at: usize) -> usize {
+    while let Some(next) =
+        held_text_end(bytes, at, ENTRY_CLASS).filter(|next| bytes.get(*next) == Some(&ENTRY_CLASS))
+    {
+        at = next;
+    }
+    at
+}
+
+/// Reads the rows from the first one on. Only the users of the next chain
+/// stand between two rows. An entry with the time 0 has no `e0` and ends the
+/// rows.
 fn audit_trail_rows(
     bytes: &[u8],
     start: usize,
@@ -3006,21 +3025,29 @@ fn audit_trail_rows(
     if start >= end || end > bytes.len() {
         return None;
     }
-    let mut rows = Vec::new();
+    let mut rows: Vec<AuditTrailRow> = Vec::new();
     let mut at = start;
-    let mut previous_ordinal = None;
     while at < end {
-        let Some(row) = audit_trail_row_at(bytes, at, end, base_offset) else {
-            at = at.checked_add(1)?;
-            continue;
-        };
-        let ordinal = row.record().ordinal.value();
-        if previous_ordinal.is_some_and(|previous| ordinal <= previous) {
-            return None;
+        if let Some(row) = audit_trail_row_at(bytes, at, end, base_offset) {
+            if rows
+                .last()
+                .is_some_and(|last| row.record().save.number() <= last.record().save.number())
+            {
+                return None;
+            }
+            at = row.local_end();
+            rows.push(row);
+        } else if rows.is_empty() {
+            at = held_text_end(bytes, at, TRAIL_CLASS)
+                .or_else(|| held_text_end(bytes, at, ENTRY_CLASS))
+                .or_else(|| at.checked_add(1))?;
+        } else {
+            let next = last_user(bytes, at);
+            if next == at {
+                break;
+            }
+            at = next;
         }
-        previous_ordinal = Some(ordinal);
-        at = row.local_end();
-        rows.push(row);
     }
     Some(rows)
 }
@@ -3031,33 +3058,18 @@ fn operation_state_journal_start(bytes: &[u8], product_end: usize) -> Option<usi
         .windows(2)
         .position(|window| window == [0x41, 0x00])?
         .checked_add(product_end)?;
-    let mut at = marker.checked_add(2)?;
-    let mut count_tokens: usize = 0;
-    let mut saw_repeated_token = false;
-    loop {
-        if at
-            .checked_add(3)
-            .and_then(|end| bytes.get(at..end))
-            .is_some_and(|token| token[0] == 0x03 && token[1] == 0x05)
-        {
-            count_tokens = count_tokens.checked_add(1)?;
-            at = at.checked_add(3)?;
-        } else if at.checked_add(4).and_then(|end| bytes.get(at..end))
-            == Some(&[0x03, 0x03, 0x02, 0x00])
-        {
-            saw_repeated_token = true;
-            at = at.checked_add(4)?;
-        } else {
-            break;
-        }
+    let trails = marker.checked_add(2)?;
+    let mut at = trails;
+    while let Some(next) = held_text_end(bytes, at, TRAIL_CLASS) {
+        at = next;
     }
-    if bytes.get(at) == Some(&0x00) {
+    if at == trails {
+        return None;
+    }
+    if bytes.get(at) == Some(&NO_OBJECT) {
         at = at.checked_add(1)?;
     }
-    while at.checked_add(2).and_then(|end| bytes.get(at..end)) == Some(&[0x04, 0x00]) {
-        at = at.checked_add(2)?;
-    }
-    (count_tokens > 0 && (saw_repeated_token || count_tokens >= 2)).then_some(at)
+    Some(last_user(bytes, at))
 }
 
 fn operation_state_journal_groups_before_boundary(
@@ -3074,14 +3086,7 @@ fn operation_state_journal_groups_before_boundary(
     let mut previous_ordinal = None;
     loop {
         let Some(group) = JournalGroup::read(bytes, at, end, base_offset) else {
-            let mut next = at;
-            while next
-                .checked_add(2)
-                .and_then(|pair_end| bytes.get(next..pair_end))
-                == Some(&[0x04, 0x00])
-            {
-                next = next.checked_add(2)?;
-            }
+            let next = last_user(bytes, at);
             if next == at || JournalGroup::read(bytes, next, end, base_offset).is_none() {
                 break;
             }
@@ -3089,7 +3094,7 @@ fn operation_state_journal_groups_before_boundary(
             continue;
         };
         for row in group.rows().iter() {
-            let ordinal = row.ordinal().value();
+            let ordinal = row.save();
             if previous_ordinal.is_some_and(|previous| ordinal <= previous) {
                 return None;
             }

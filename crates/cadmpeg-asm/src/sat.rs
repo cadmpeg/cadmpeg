@@ -22,6 +22,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::borrow::Cow;
 
 use crate::kernel_header::{KernelFamily, KernelHeader, FIRST_TERMINATOR_SAVE_FORMAT};
@@ -420,17 +421,11 @@ fn counted_string<'a>(
         offset: at,
         reason: format!("header {what} offset overflow"),
     })?;
-    let end = pos
-        .checked_add(len)
-        .filter(|end| *end <= line.len())
-        .ok_or_else(|| StreamError {
-            format: StreamFormat::Text,
-            offset: at,
-            reason: format!("truncated {what} string"),
-        })?;
-    let value = &line[*pos..end];
-    *pos = end;
-    Ok(value)
+    take_at(line, pos, len).ok_or_else(|| StreamError {
+        format: StreamFormat::Text,
+        offset: at,
+        reason: format!("truncated {what} string"),
+    })
 }
 
 fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, StreamError> {

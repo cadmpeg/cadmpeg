@@ -510,7 +510,9 @@ fn resolves_projected_2d_line_and_circle_proxies_and_rejects_malformed() {
     .is_none());
 
     // Line distance helper.
-    let line = super::resolve_projected_line(&cluster, &types, &frame, 200).expect("line");
+    let operand = Operand::Frame(cadmpeg_ir::design::selection::PrincipalEntity::YAxis);
+    let line = super::RefPlaneLine::between((10.0, -20.0), (10.0, 20.0), operand.clone()).unwrap();
+    assert!(super::RefPlaneLine::between((10.0, 10.0), (10.0, 10.0), operand).is_none());
     assert!((line.signed_distance((20.0, 5.0)).abs() - 10.0).abs() < 1e-9);
     assert!(line.line_parallel((0.0, 0.0), (0.0, 10.0)));
     assert!(!line.line_parallel((0.0, 0.0), (10.0, 0.0)));
@@ -528,7 +530,6 @@ fn resolves_projected_2d_line_and_circle_proxies_and_rejects_malformed() {
         super::super::SEL_MIDPOINT
     )
     .is_none());
-    assert!(super::resolve_projected_line(&cluster, &types, &frame, 201).is_none());
 
     // Degenerate line, zero radius circle, wrong header, duplicate marker rejected.
     for bad in [202, 203, 204, 205] {
@@ -540,7 +541,6 @@ fn resolves_projected_2d_line_and_circle_proxies_and_rejects_malformed() {
             super::super::SEL_MIDPOINT
         )
         .is_none());
-        assert!(super::resolve_projected_line(&cluster, &types, &frame, bad).is_none());
     }
 
     // Pierce-point proxy (selector 0x40).
@@ -557,7 +557,6 @@ fn resolves_projected_2d_line_and_circle_proxies_and_rejects_malformed() {
         super::super::SEL_MIDPOINT
     )
     .is_none());
-    assert!(super::resolve_projected_line(&cluster, &types, &frame, 206).is_none());
 }
 
 #[test]
@@ -764,7 +763,6 @@ fn resolves_projected_2d_arc_and_offset_headers_and_rejects_invalid() {
     for id in [301, 305] {
         let line = super::resolve_projected_curve(&cluster, &types, &frame, id).expect("line");
         assert!(matches!(line.curve, PlanarCurve::Line { .. }));
-        assert!(super::resolve_projected_line(&cluster, &types, &frame, id).is_none());
     }
 
     // Negative controls.
@@ -781,7 +779,7 @@ fn header_bytes([kind, tag, layout]: super::ProxyHeader, variant: u8) -> [u8; 5]
 }
 
 #[test]
-fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
+fn an_older_variant_gives_only_the_embedded_curve_of_a_known_tag() {
     let headers = [
         super::EDGE_PROXY_HEADER,
         super::EDGE_PROXY_ALT_HEADER,
@@ -799,6 +797,9 @@ fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
         [0x04, 0x48, 0x02],
         [0x04, 0x48, 0x03],
         [0x0B, 0x07, 0x00],
+        [0x0B, 0x03, 0x00],
+        [0x0B, 0x05, 0x00],
+        [0x0B, 0x09, 0x00],
     ]);
     let variants = [(0x80, true), (0x8F, true), (0x93, true), (0x02, false)];
     let cases: Vec<_> = headers
@@ -830,7 +831,7 @@ fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
     for ((header, variant, resolves), id) in cases {
         assert_eq!(
             super::resolve_projected_curve(&cluster, &types, &frame, id).is_some(),
-            resolves,
+            resolves || header != [0x02, 0x42, 0x00],
             "header {header:?}, variant {variant:#04x}"
         );
         if header == super::PROFILE_SET_PROXY_HEADER {
@@ -845,11 +846,6 @@ fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
                 .is_some(),
                 resolves,
                 "projected point header {header:?}, variant {variant:#04x}"
-            );
-            assert_eq!(
-                super::resolve_projected_line(&cluster, &types, &frame, id).is_some(),
-                resolves,
-                "projected line header {header:?}, variant {variant:#04x}"
             );
         }
     }

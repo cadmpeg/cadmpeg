@@ -148,15 +148,18 @@ fn a_position_without_references_keeps_the_order_of_a_stream_without_a_timeline(
         scope(2, DesignFeatureKind::Sketch, 1, vec![7]),
     ];
     let order = |scopes: &[DesignParameterScope]| {
-        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(scopes, &[])
-            .map(|order| {
-                let mut order = order
-                    .into_iter()
-                    .map(|((_, record), ordinal)| (record, ordinal))
-                    .collect::<Vec<_>>();
-                order.sort_unstable();
-                order
-            })
+        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
+            scopes,
+            crate::design::test_support::order_of(&[]),
+        )
+        .map(|order| {
+            let mut order = order
+                .into_iter()
+                .map(|((_, record), ordinal)| (record, ordinal))
+                .collect::<Vec<_>>();
+            order.sort_unstable();
+            order
+        })
     };
     let [first, second] = &sketches;
     assert_eq!(

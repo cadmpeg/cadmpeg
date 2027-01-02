@@ -21,6 +21,7 @@ use crate::design_read::nodes::Node;
 use crate::records::classify;
 use crate::records::FeatureInputLane;
 use crate::sole::{sole, unanimous};
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::ends::same_ends;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -1615,15 +1616,9 @@ pub(super) fn sketch_feature_frames_with_cache(
         feature: &str,
         frame: SupportFrame,
     ) {
-        if let Some(candidate) = candidates.get_mut(feature) {
-            if candidate.as_ref().is_some_and(|current| {
-                reference_plane_frame_key(&current.frame) != reference_plane_frame_key(&frame.frame)
-            }) {
-                *candidate = None;
-            }
-        } else {
-            candidates.insert(feature.to_owned(), Some(frame));
-        }
+        insert_agreeing(candidates, feature.to_owned(), frame, |current, next| {
+            reference_plane_frame_key(&current.frame) == reference_plane_frame_key(&next.frame)
+        });
     }
     fn unique(candidates: HashMap<String, Option<SupportFrame>>) -> HashMap<String, SupportFrame> {
         candidates

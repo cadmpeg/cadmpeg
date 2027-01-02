@@ -41,7 +41,12 @@ pub(crate) fn opposed_normal_admitted(
         && normal_offset(prologue) == Some(opposed.normal_offset)
         && (squared - 1.0).abs() <= PROFILE_NORMAL_UNIT_EPS
         && (opposed.caps.is_none()
-            || prologue.extent() == Some(DesignExtrudeExtent::OneSidedDistance))
+            || matches!(
+                prologue.extent(),
+                Some(
+                    DesignExtrudeExtent::OneSidedDistance | DesignExtrudeExtent::OneSidedThroughAll
+                )
+            ))
 }
 
 #[cfg(test)]

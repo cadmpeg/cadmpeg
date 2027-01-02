@@ -7,13 +7,14 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
-use super::{aligned_to_x, point_selector, RelationCtx, SEL_CENTER};
+use super::geometric::{COLINEAR_CLASS, CONCENTRIC_CLASS};
+use super::projected;
+use super::{aligned_to_x, point_selector, RelationCtx, SEL_CENTER, SEL_POINT};
 use crate::layout::{
     align_2d, keypoint_2d, numbered_align_2d, numbered_point_on_2d, numbered_point_on_2d_padded,
     numbered_points_2d, numbered_points_2d_padded, orientation_2d, pair_relation_2d,
     plain_orientation_2d, plain_orientation_2d_marked, plain_pair_2d, point_on_2d,
 };
-use crate::sketches::HOLE_2D_CLASS;
 
 const UNEXPECTED_LENGTH: &str = "unexpected record length";
 const UNEXPECTED_LAYOUT: &str = "unexpected record layout";
@@ -21,7 +22,7 @@ const UNEXPECTED_LAYOUT: &str = "unexpected record layout";
 /// The nonzero value of the last word of an 18-byte orientation record (§5.5).
 const ORIENTATION_MARK: u32 = 4;
 
-type Operands<T> = Result<T, &'static str>;
+pub(super) type Operands<T> = Result<T, &'static str>;
 
 /// The record form that gives the operands.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,24 +69,28 @@ fn zeros_from(bytes: &[u8], at: usize) -> Operands<()> {
         .ok_or(UNEXPECTED_LAYOUT)
 }
 
-fn stated_curves(rctx: &RelationCtx<'_, '_>, ids: &[u32]) -> Operands<()> {
-    ids.iter()
-        .all(|id| rctx.sketch.curves.contains_key(id))
+/// Tests the operands of a shorter record: at least one is a curve of the
+/// sketch, and each other one is a topology proxy whose curve reads.
+fn stated_operands(rctx: &RelationCtx<'_, '_>, ids: &[u32]) -> Operands<()> {
+    let in_sketch = |id: &u32| rctx.sketch.curves.contains_key(id);
+    let reads = |id: &u32| in_sketch(id) || projected::embedded_curve(rctx, *id).is_some();
+    (ids.iter().any(in_sketch) && ids.iter().all(reads))
         .then_some(())
         .ok_or_else(|| rctx.missing_operand_reason(ids))
 }
 
-/// The selector of the point that `number` names on the sketch curve `member`.
+/// The selector of the point that `number` names on the curve of the sketch or
+/// of the topology proxy `member`.
 fn numbered_selector(rctx: &RelationCtx<'_, '_>, member: u32, number: u32) -> Operands<u32> {
     let selector = match rctx.sketch.curves.get(&member) {
-        Some((_, PlanarCurve::Point(_))) => (number == 0
-            && rctx
-                .cluster
-                .object_of_class(rctx.types, member, HOLE_2D_CLASS)
-                .is_some())
-        .then_some(SEL_CENTER),
+        Some((_, PlanarCurve::Point(_))) => {
+            let sketch_point = rctx.sketch.points.contains(&member);
+            (number == 0).then_some(if sketch_point { SEL_POINT } else { SEL_CENTER })
+        }
         Some((_, curve)) => point_selector(curve, number),
-        None => None,
+        None => {
+            projected::embedded_curve(rctx, member).and_then(|curve| point_selector(&curve, number))
+        }
     };
     selector.ok_or("point number not known for the curve")
 }
@@ -107,7 +112,7 @@ fn numbered_points(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Operands<PointPa
     let first_number = word(bytes, numbered_points_2d::FIRST_NUMBER)?;
     let second_number = word(bytes, numbered_points_2d::SECOND_NUMBER)?;
     zeros_from(bytes, numbered_points_2d::TAIL)?;
-    stated_curves(rctx, &[first, second])?;
+    stated_operands(rctx, &[first, second])?;
     distinct([
         (first, numbered_selector(rctx, first, first_number)?),
         (second, numbered_selector(rctx, second, second_number)?),
@@ -117,7 +122,7 @@ fn numbered_points(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Operands<PointPa
 fn numbered_align(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Operands<PointPair> {
     let first = word(bytes, numbered_align_2d::FIRST)?;
     let second = word(bytes, numbered_align_2d::SECOND)?;
-    stated_curves(rctx, &[first, second])?;
+    stated_operands(rctx, &[first, second])?;
     let point = |member, [number_at, repeat_at]: [usize; 2], selector| -> Operands<(u32, u32)> {
         let number = word(bytes, number_at)?;
         let repeat = word(bytes, repeat_at)?;
@@ -201,7 +206,7 @@ pub(super) fn point_on(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Operands<Poi
             let curve = word(bytes, numbered_point_on_2d::CURVE)?;
             let number = word(bytes, numbered_point_on_2d::POINT_NUMBER)?;
             zeros_from(bytes, numbered_point_on_2d::TAIL)?;
-            stated_curves(rctx, &[owner, curve])?;
+            stated_operands(rctx, &[owner, curve])?;
             if owner == curve {
                 return Err("self-referencing keypoint");
             }
@@ -242,19 +247,19 @@ pub(super) fn orientation(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Operands<
         }
         _ => return Err(UNEXPECTED_LENGTH),
     };
-    stated_curves(rctx, &[line])?;
+    stated_operands(rctx, &[line])?;
     Ok(Orientation {
         line,
         form: Form::Short,
     })
 }
 
-/// The operands of a pair relation. `has_short` tells whether the class has the
-/// 18-byte record.
+/// The operands of a pair relation of `class`. The 18-byte record is not known
+/// for the concentric and the collinear relation (§5.5).
 pub(super) fn curve_pair(
     rctx: &RelationCtx<'_, '_>,
+    class: &str,
     bytes: &[u8],
-    has_short: bool,
 ) -> Operands<CurvePair> {
     match bytes.len() {
         pair_relation_2d::LEN => Ok(CurvePair {
@@ -262,11 +267,11 @@ pub(super) fn curve_pair(
             second: word(bytes, pair_relation_2d::SECOND)?,
             form: Form::Full,
         }),
-        plain_pair_2d::LEN if has_short => {
+        plain_pair_2d::LEN if !matches!(class, CONCENTRIC_CLASS | COLINEAR_CLASS) => {
             let first = word(bytes, plain_pair_2d::FIRST)?;
             let second = word(bytes, plain_pair_2d::SECOND)?;
             zeros_from(bytes, plain_pair_2d::TAIL)?;
-            stated_curves(rctx, &[first, second])?;
+            stated_operands(rctx, &[first, second])?;
             Ok(CurvePair {
                 first,
                 second,

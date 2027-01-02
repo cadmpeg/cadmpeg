@@ -57,7 +57,7 @@
     "font_family": "Arial",
     "font_weight": 400,
     "height_cm": 1.0,
-    "neutral_state": false
+    "neutral_state": true
   },
   {
     "label": "synthetic-text-5",
@@ -69,6 +69,6 @@
     "font_family": "Arial",
     "font_weight": 400,
     "height_cm": 1.0,
-    "neutral_state": false
+    "neutral_state": true
   }
 ]

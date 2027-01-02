@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::report::loss::LossNote;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{
@@ -401,6 +402,13 @@ fn block() -> Shape {
 /// The history of the part of [`BOX`] with `shapes` in place of its own, and
 /// what it holds of the record of the block.
 fn history(shapes: Vec<FeatureObject>) -> (CadIr, Option<Held>) {
+    history_with_losses(shapes, &mut Vec::new())
+}
+
+fn history_with_losses(
+    shapes: Vec<FeatureObject>,
+    losses: &mut Vec<LossNote>,
+) -> (CadIr, Option<Held>) {
     let decoded = decode(corpus(BOX), DecodeDepth::Geometry);
     let record = decoded
         .source_fidelity()
@@ -426,7 +434,7 @@ fn history(shapes: Vec<FeatureObject>) -> (CadIr, Option<Held>) {
             FeatureKernel::Parasolid
         },
     };
-    let held = project(&ctx, &mut ir, &[part], &[record], &mut Vec::new()).unwrap();
+    let held = project(&ctx, &mut ir, &[part], &[record], losses).unwrap();
     (ir, held.get(&0).copied())
 }
 
@@ -1118,4 +1126,28 @@ fn linked_copy_of_loft_without_known_sense_stays_native() {
     assert!(settled.is_empty());
     assert!(ir.design.evaluations.is_empty());
     assert!(matches!(operation(&ir, 1), FeatureOperation::Native { .. }));
+}
+
+#[test]
+fn a_construction_circle_of_no_radius_costs_only_that_curve() {
+    let mut shape = block();
+    let Shape::Sweep {
+        swept: Some(swept), ..
+    } = &mut shape
+    else {
+        panic!("a sweep");
+    };
+    swept.profile.curves.push(Curve::Circle {
+        center: [1.0, 1.0],
+        radius: 0.0,
+        construction: true,
+    });
+    let mut losses = Vec::new();
+    let (ir, held) = history_with_losses(vec![boxed(1, shape, -25.0)], &mut losses);
+    assert!(held.is_some());
+    assert!(matches!(operation(&ir, 0), FeatureOperation::Extrude(_)));
+    assert_eq!(ir.design.sketch_entities.len(), 4);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "sketch.curve-degenerate"));
 }

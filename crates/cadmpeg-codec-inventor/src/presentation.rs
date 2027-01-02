@@ -206,6 +206,8 @@ pub(crate) struct PresentationProjection {
     pub(crate) unresolved_default: Option<DefaultUnresolvedCause>,
     pub(crate) face_color_appearances: usize,
     pub(crate) additional_style_bindings: usize,
+    /// Styles whose color states an alpha outside 0 to 1 and is read as opaque.
+    pub(crate) refused_alphas: usize,
     pub(crate) unresolved_face_overrides: BTreeMap<UnresolvedCause, NonZeroUsize>,
 }
 
@@ -247,6 +249,7 @@ fn project_default_bindings(
             bindings: Vec::new(),
             face_color_appearances: 0,
             additional_style_bindings: 0,
+            refused_alphas: 0,
             unresolved_default: (!inventory.default_styles.is_empty())
                 .then_some(DefaultUnresolvedCause::MultipleDefaultStyles),
             unresolved_face_overrides: BTreeMap::new(),
@@ -274,6 +277,7 @@ fn project_default_bindings(
             bindings: Vec::new(),
             face_color_appearances: 0,
             additional_style_bindings: 0,
+            refused_alphas: 0,
             unresolved_default: Some(DefaultUnresolvedCause::RenderingStyleMissing),
             unresolved_face_overrides: BTreeMap::new(),
         });
@@ -307,6 +311,7 @@ fn project_default_bindings(
         bindings: Vec::new(),
         face_color_appearances: 0,
         additional_style_bindings: 0,
+        refused_alphas: 0,
         unresolved_default: None,
         unresolved_face_overrides: BTreeMap::new(),
     };
@@ -318,11 +323,13 @@ fn project_default_bindings(
                 return Ok(projection);
             };
             let [r, g, b, a] = colors[1].map(cadmpeg_ir::scalar::FiniteBinary32::get);
-            let Some(color) = Color::new(f64::from(r), f64::from(g), f64::from(b), f64::from(a))
+            let Some((color, alpha_refused)) =
+                Color::with_alpha_or_opaque(f64::from(r), f64::from(g), f64::from(b), f64::from(a))
             else {
                 projection.unresolved_default = Some(DefaultUnresolvedCause::ColorInvalid);
                 return Ok(projection);
             };
+            projection.refused_alphas = usize::from(alpha_refused);
             ctx.charge_entities(1, "project Inventor default appearance")?;
             let id = AppearanceId::compose(
                 &cadmpeg_ir::identity_namespace!("inventor", "presentation", "default-color"),
@@ -499,7 +506,9 @@ fn project_face_bindings(
         }
         let style = color_styles[0];
         let [r, g, b, a] = style.colors[1].map(cadmpeg_ir::scalar::FiniteBinary32::get);
-        let Some(color) = Color::new(f64::from(r), f64::from(g), f64::from(b), f64::from(a)) else {
+        let Some((color, alpha_refused)) =
+            Color::with_alpha_or_opaque(f64::from(r), f64::from(g), f64::from(b), f64::from(a))
+        else {
             count_unresolved(
                 &mut projection.unresolved_face_overrides,
                 UnresolvedCause::Color,
@@ -518,6 +527,10 @@ fn project_face_bindings(
                 &cadmpeg_ir::identity_namespace!("inventor", "presentation", "face-color"),
                 style.identity.key()?,
             );
+            projection.refused_alphas = projection
+                .refused_alphas
+                .checked_add(usize::from(alpha_refused))
+                .ok_or_else(|| CodecError::malformed("Inventor refused alpha count overflows"))?;
             projection.face_color_appearances = projection
                 .face_color_appearances
                 .checked_add(1)
@@ -1542,6 +1555,36 @@ mod tests {
         };
         assert_eq!(binding.appearance, appearance.id);
         assert_eq!(binding.target, AppearanceTarget::Body(body).into());
+    }
+
+    #[test]
+    fn a_default_style_with_a_bad_alpha_keeps_its_colour() {
+        let arena = DecodeArena::new();
+        let default_bytes = default_style_fixture();
+        let style_bytes = rendering_style_fixture_with("", &color_suffix([0.2, 0.4, 0.6, 1.2]));
+        let inventory = parse_default_and_style(&arena, &default_bytes, &style_bytes);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let body = mint::<BodyId>("inventor:test:body#1");
+
+        let projection = project_default_bindings(&ctx, &inventory, &[], &[body])
+            .expect("default binding projection");
+
+        assert_eq!(projection.unresolved_default, None);
+        assert_eq!(projection.refused_alphas, 1);
+        let [appearance] = projection.appearances.as_slice() else {
+            panic!("one fallback appearance must be projected");
+        };
+        assert_eq!(
+            appearance.base_color,
+            Color::new(
+                f64::from(0.2_f32),
+                f64::from(0.4_f32),
+                f64::from(0.6_f32),
+                1.0
+            )
+        );
     }
 
     #[test]
