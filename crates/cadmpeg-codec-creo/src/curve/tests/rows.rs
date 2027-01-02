@@ -4,13 +4,17 @@ use crate::curve::expression_records;
 use crate::curve::fc05_cylinder_cap_pairs;
 use crate::curve::parameter_records_with_face_ids;
 use crate::curve::pcurve_endpoints;
+use crate::curve::topology_prefix_fields;
 use crate::curve::topology_rows_with_face_ids;
 use crate::curve::CurveExpressionHelix;
 use crate::curve::CurveParameterRecord;
 use crate::curve::CurveParameterScalar;
+use crate::curve::CurveSection;
 use crate::curve::CurveTopologyRow;
+use crate::curve::FaceDoubt;
 use crate::curve::Fc05Circle;
 use crate::test_support::surface_row;
+use cadmpeg_core::text::NamedCount;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
@@ -295,6 +299,380 @@ fn reciprocal_face_cycles_disambiguate_a_bounded_row_suffix() {
 
     let incomplete = topology_rows_with_face_ids(&fixture(false), Some(&face_ids));
     assert!(incomplete.iter().all(|row| row.id != 10));
+}
+
+/// A curve row with the bytes of its identifier, its faces and its next edges.
+/// `counted` rows state their point count, so that only one suffix fits.
+#[derive(Clone, Copy)]
+struct FaceRow {
+    id: [u8; 2],
+    counted: bool,
+    faces: &'static [u8],
+    next_edges: [u8; 4],
+}
+
+const fn face_row(id: [u8; 2], faces: &'static [u8], next_edges: [u8; 4]) -> FaceRow {
+    FaceRow {
+        id,
+        counted: false,
+        faces,
+        next_edges,
+    }
+}
+
+/// `row` with a point count and `faces`.
+fn counted(row: FaceRow, faces: &'static [u8]) -> FaceRow {
+    FaceRow {
+        faces,
+        counted: true,
+        ..row
+    }
+}
+
+/// A curve array with `rows`.
+fn face_rows_payload(rows: &[&FaceRow]) -> Vec<u8> {
+    let mut payload = b"crv_array\0topol_ref_data\0\xe3\xe1\xe3".to_vec();
+    for row in rows {
+        payload.extend_from_slice(&row.id);
+        payload.extend_from_slice(&[0x08, 0x89, 0x14, 0x01, 0xf6]);
+        if row.counted {
+            payload.extend_from_slice(&[0xfc, 0x02]);
+        }
+        payload.extend_from_slice(&[0x39, 0x20, 0x00, 0x2f, 0x14, 0x00, 0x18, 0x18]);
+        payload.extend_from_slice(&[0x2f, 0x6f, 0x80, 0x2f, 0x14, 0x00, 0x18, 0x18]);
+        payload.extend_from_slice(row.faces);
+        payload.extend_from_slice(&row.next_edges);
+        payload.extend_from_slice(&[0, 0, 0xe3, 0x82, 0x07, 0xe1, 0xf5, 0x05, 0xf6, 0xe3]);
+    }
+    payload
+}
+
+/// The identifiers and faces of `rows` as they read, in ascending order. The
+/// known faces are 61, 1370, 2103, 2107 and 2338. The face 2109 is not known,
+/// and the last byte of `88 3d` is the identifier 61.
+fn read_faces(rows: &[&FaceRow]) -> Vec<(u32, [Option<u32>; 2])> {
+    let payload = face_rows_payload(rows);
+    let known = BTreeSet::from([61, 1370, 2103, 2107, 2338]);
+    let mut faces: Vec<_> = topology_rows_with_face_ids(&payload, Some(&known))
+        .iter()
+        .map(|row| (row.id, row.faces.map(|face| face.map(NonZeroU32::get))))
+        .collect();
+    faces.sort_unstable();
+    faces
+}
+
+/// The rows in both orders read alike.
+fn read_faces_in_both_orders(rows: &[&FaceRow]) -> Vec<(u32, [Option<u32>; 2])> {
+    let faces = read_faces(rows);
+    let reversed: Vec<_> = rows.iter().rev().copied().collect();
+    assert_eq!(read_faces(&reversed), faces);
+    faces
+}
+
+/// Curve 2423 on 2109 and 2103, with the next edges 2115 and 2405.
+const ON_2109_AND_2103: FaceRow = face_row(
+    [0x89, 0x77],
+    &[0x88, 0x3d, 0x88, 0x37],
+    [0x88, 0x43, 0x89, 0x65],
+);
+/// Curve 2422 on 2109 and 2107, with the next edges 2423 and 2421.
+const BEFORE_IT: FaceRow = face_row(
+    [0x89, 0x76],
+    &[0x88, 0x3d, 0x88, 0x3b],
+    [0x89, 0x77, 0x89, 0x75],
+);
+/// Curve 2115 on 1370 and 2109.
+const ON_2109: FaceRow = face_row(
+    [0x88, 0x43],
+    &[0x85, 0x5a, 0x88, 0x3d],
+    [0x98, 0x84, 0x89, 0x76],
+);
+/// Curve 2405 on 2103 and 2338.
+const ON_2103: FaceRow = face_row(
+    [0x89, 0x65],
+    &[0x88, 0x37, 0x89, 0x22],
+    [0x89, 0x66, 0x89, 0x67],
+);
+/// Curve 2421 on 2107 and 1370.
+const ON_2107: FaceRow = face_row(
+    [0x89, 0x75],
+    &[0x88, 0x3b, 0x85, 0x5a],
+    [0x89, 0x66, 0x89, 0x67],
+);
+/// Curve 2423 with `c0 88 3d`, which ends with 61, 2109 and 34877.
+const THREE_BYTES: FaceRow = face_row(
+    ON_2109_AND_2103.id,
+    &[0xc0, 0x88, 0x3d, 0x88, 0x37],
+    ON_2109_AND_2103.next_edges,
+);
+/// Curve 2115 on 2109 and 34877, so it confirms both longer readings.
+const ON_2109_AND_34877: FaceRow = FaceRow {
+    counted: true,
+    ..face_row(
+        ON_2109.id,
+        &[0x88, 0x3d, 0xc0, 0x88, 0x3d],
+        ON_2109.next_edges,
+    )
+};
+
+#[test]
+fn next_edges_correct_a_face_that_is_the_end_of_a_longer_identifier() {
+    assert_eq!(
+        read_faces_in_both_orders(&[&ON_2109_AND_2103, &ON_2109, &ON_2103]),
+        [
+            (2115, [Some(1370), Some(2109)]),
+            (2405, [Some(2103), Some(2338)]),
+            (2423, [Some(2109), Some(2103)]),
+        ]
+    );
+    // The correction of curve 2423 also settles curve 2422, whose next edge it is.
+    assert_eq!(
+        read_faces_in_both_orders(&[&BEFORE_IT, &ON_2109_AND_2103, &ON_2109, &ON_2103, &ON_2107])
+            [2..],
+        [
+            (2421, [Some(2107), Some(1370)]),
+            (2422, [Some(2109), Some(2107)]),
+            (2423, [Some(2109), Some(2103)]),
+        ]
+    );
+}
+
+#[test]
+fn a_face_stays_when_the_next_edges_confirm_no_longer_identifier() {
+    let stored = (2423, [Some(61), Some(2103)]);
+    // A next edge has no row, or two rows.
+    for rows in [
+        &[&ON_2109_AND_2103, &ON_2103][..],
+        &[&ON_2109_AND_2103, &ON_2109],
+        &[&ON_2109_AND_2103, &ON_2109, &ON_2109, &ON_2103],
+    ] {
+        assert!(read_faces_in_both_orders(rows).contains(&stored));
+    }
+    // A next edge names neither face.
+    let on_others = face_row(ON_2109.id, &[0x85, 0x5a, 0x89, 0x22], ON_2109.next_edges);
+    assert!(
+        read_faces_in_both_orders(&[&ON_2109_AND_2103, &on_others, &ON_2103]).contains(&stored)
+    );
+}
+
+#[test]
+fn a_face_stays_when_the_next_edges_confirm_more_than_one_reading() {
+    // Curve 2115 is on 61 and 2109, so it confirms the stored reading too.
+    let on_both = FaceRow {
+        counted: true,
+        ..face_row(ON_2109.id, &[0x3d, 0x88, 0x3d], ON_2109.next_edges)
+    };
+    let faces = read_faces_in_both_orders(&[&ON_2109_AND_2103, &on_both, &ON_2103]);
+    assert_eq!(faces[0], (2115, [Some(61), Some(2109)]));
+    assert_eq!(faces[2], (2423, [Some(61), Some(2103)]));
+
+    let faces = read_faces_in_both_orders(&[&THREE_BYTES, &ON_2109_AND_34877, &ON_2103]);
+    assert_eq!(faces[0], (2115, [Some(2109), Some(34877)]));
+    assert_eq!(faces[2], (2423, [Some(61), Some(2103)]));
+}
+
+#[test]
+fn a_side_without_a_face_needs_no_confirmation() {
+    let one_face = face_row(
+        ON_2109_AND_2103.id,
+        &[0x88, 0x3d, 0x00],
+        ON_2109_AND_2103.next_edges,
+    );
+    let faces = read_faces_in_both_orders(&[&one_face, &ON_2109, &ON_2103]);
+    assert_eq!(faces[2], (2423, [Some(2109), None]));
+}
+
+#[test]
+fn a_complete_body_keeps_its_face_against_the_next_edges() {
+    // The last scalar of the body ends with `88`, and `3d` is the face.
+    for count in [&[0xfc, 0x02][..], &[]] {
+        let mut payload = face_rows_payload(&[&ON_2109, &ON_2103]);
+        payload.extend_from_slice(&[0x89, 0x77, 0x08, 0x89, 0x14, 0x01, 0xf6]);
+        payload.extend_from_slice(count);
+        payload.extend_from_slice(&[0x39, 0x20, 0x00, 0x2f, 0x14, 0x00, 0x18, 0x18]);
+        payload.extend_from_slice(&[0x2f, 0x6f, 0x80, 0x18, 0x18, 0x2f, 0x14, 0x88]);
+        payload.extend_from_slice(&[0x3d, 0x88, 0x37, 0x88, 0x43, 0x89, 0x65]);
+        payload.extend_from_slice(&[0, 0, 0xe3, 0x82, 0x07, 0xe1, 0xf5, 0x05, 0xf6, 0xe3]);
+        let known = BTreeSet::from([61, 1370, 2103, 2107, 2338]);
+        let rows = topology_rows_with_face_ids(&payload, Some(&known));
+        let row = rows.iter().find(|row| row.id == 2423).expect("curve 2423");
+        assert_eq!(row.faces, [61, 2103].map(NonZeroU32::new));
+    }
+}
+
+#[test]
+fn next_edges_correct_a_side_that_lost_its_face() {
+    // The last byte of `88 00`, face 2048, alone states no face.
+    let row = face_row(
+        ON_2109_AND_2103.id,
+        &[0x88, 0x00, 0x88, 0x37],
+        ON_2109_AND_2103.next_edges,
+    );
+    let on_2048 = face_row(ON_2109.id, &[0x85, 0x5a, 0x88, 0x00], ON_2109.next_edges);
+    let on_2048 = FaceRow {
+        counted: true,
+        ..on_2048
+    };
+    let faces = read_faces_in_both_orders(&[&row, &on_2048, &ON_2103]);
+    assert_eq!(faces[2], (2423, [Some(2048), Some(2103)]));
+}
+
+#[test]
+fn a_contradicted_face_leaves_a_doubt() {
+    // What the next edges of curve 2423 leave in doubt.
+    let doubt = |rows: &[&FaceRow]| {
+        let payload = face_rows_payload(rows);
+        let known = BTreeSet::from([61, 1370, 2103, 2107, 2338]);
+        let scalars = crate::scalar::ScalarCache::default();
+        let section = CurveSection::new(&payload, &scalars, Some(&known));
+        let mut framed = section.framed.iter().filter(|row| {
+            let id =
+                topology_prefix_fields(&payload[row.start..row.end], 0).map(|prefix| prefix.id);
+            id == Some(2423)
+        });
+        framed.next().expect("curve 2423").face_doubt
+    };
+    let kept = |contradicted| FaceDoubt {
+        replaced: None,
+        contradicted,
+    };
+    let on_others = counted(ON_2109, &[0x85, 0x5a, 0x89, 0x22]);
+    let not_on_2103 = counted(ON_2103, &[0x85, 0x5a, 0x89, 0x22]);
+    let row = ON_2109_AND_2103;
+    assert_eq!(
+        doubt(&[&row, &ON_2109, &ON_2103]),
+        FaceDoubt {
+            replaced: Some([61, 2103].map(NonZeroU32::new)),
+            contradicted: [false; 2],
+        }
+    );
+    assert_eq!(doubt(&[&row, &on_others]), kept([true, false]));
+    // Two rows of a next edge contradict nothing.
+    assert_eq!(doubt(&[&row, &on_others, &on_others]), kept([false; 2]));
+    // Only one next edge confirms 2109: the other has no row, or is on others.
+    assert_eq!(doubt(&[&row, &ON_2109]), kept([true, false]));
+    assert_eq!(
+        doubt(&[&row, &ON_2109, &not_on_2103]).contradicted.first(),
+        Some(&true)
+    );
+    // The next edges confirm two longer readings.
+    assert_eq!(
+        doubt(&[&THREE_BYTES, &ON_2109_AND_34877, &ON_2103]),
+        kept([true, false])
+    );
+    // Of `c0 89 22` the next edges confirm 35106 and 34, and the row reads 2338.
+    let three_bytes = face_row(
+        row.id,
+        &[0x2f, 0x14, 0xc0, 0x89, 0x22, 0x88, 0x37],
+        row.next_edges,
+    );
+    let on_longest = counted(ON_2109, &[0x85, 0x5a, 0xc0, 0x89, 0x22]);
+    let on_both_ends = counted(ON_2109, &[0x22, 0xc0, 0x89, 0x22]);
+    assert_eq!(
+        doubt(&[&three_bytes, &on_longest, &ON_2103]).replaced,
+        Some([2338, 2103].map(NonZeroU32::new))
+    );
+    assert_eq!(
+        doubt(&[&three_bytes, &on_both_ends, &ON_2103]),
+        kept([true, false])
+    );
+    // The scalar `2f 14` lacks its last byte if `89 22` is the face 2338. The
+    // next edge is on 34, the last byte of `89 22`.
+    let longer = face_row(
+        row.id,
+        &[0x2f, 0x14, 0x89, 0x22, 0x88, 0x37],
+        row.next_edges,
+    );
+    let on_34 = counted(ON_2109, &[0x85, 0x5a, 0x22]);
+    assert_eq!(doubt(&[&longer, &on_34, &ON_2103]), kept([true, false]));
+    assert_eq!(doubt(&[&longer, &ON_2109, &ON_2103]), kept([false; 2]));
+    // The point count fixes the face, so nothing is assumed.
+    let certain = counted(ON_2109_AND_2103, ON_2109_AND_2103.faces);
+    assert_eq!(doubt(&[&certain, &on_others]), kept([false; 2]));
+}
+
+#[test]
+fn a_row_with_two_replaced_faces_counts_once() {
+    // `c0 41 88 37` is 65 and 2103 or 16776 and 55.
+    let row = face_row(
+        ON_2109_AND_2103.id,
+        &[0xc0, 0x41, 0x88, 0x37],
+        ON_2109_AND_2103.next_edges,
+    );
+    let on_16776 = counted(ON_2109, &[0x85, 0x5a, 0xc0, 0x41, 0x88]);
+    let on_55 = counted(ON_2103, &[0x37, 0x89, 0x22]);
+    let payload = face_rows_payload(&[&row, &on_16776, &on_55]);
+    let known = BTreeSet::from([65, 1370, 2103, 2338]);
+    let scalars = crate::scalar::ScalarCache::default();
+    let section = CurveSection::new(&payload, &scalars, Some(&known));
+    let faces = topology_rows_with_face_ids(&payload, Some(&known))
+        .iter()
+        .find(|row| row.id == 2423)
+        .map(|row| row.faces);
+    assert_eq!(faces, Some([16776, 55].map(NonZeroU32::new)));
+    let (mut replaced, mut kept) = (NamedCount::default(), NamedCount::default());
+    section.name_face_doubts(&mut replaced, &mut kept);
+    assert_eq!((replaced.count(), kept.count()), (1, 0));
+}
+
+#[test]
+fn a_face_in_doubt_charges_one_loss_for_each_namespace() {
+    // The surface rows 61, 1370, 2103, 2107 and 2338.
+    let mut surfaces = b"\xe0\x00srf_array\0\xf8\x05".to_vec();
+    for id in [
+        &[0x3d][..],
+        &[0x85, 0x5a],
+        &[0x88, 0x37],
+        &[0x88, 0x3b],
+        &[0x89, 0x22],
+    ] {
+        surfaces.push(0xe3);
+        surfaces.extend_from_slice(id);
+        surfaces.extend_from_slice(&[0x22, 0x04, 0x01, 0x00, 0x00, 0xe3, 0x02, 0xe1]);
+    }
+    let charged = |section: &str, rows: &[&FaceRow]| {
+        let mut payload = surfaces.clone();
+        payload.extend_from_slice(&face_rows_payload(rows));
+        let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+            "test",
+            &[(section, payload)],
+        ));
+        let code = crate::loss::CreoLossCode::TopologyCurveFaceContradicted.kind();
+        scan.framing
+            .local_work_cap_losses
+            .iter()
+            .filter(|loss| loss.code == code)
+            .count()
+    };
+    let row = ON_2109_AND_2103;
+    let on_others = counted(ON_2109, &[0x85, 0x5a, 0x89, 0x22]);
+    let certain = counted(ON_2109_AND_2103, ON_2109_AND_2103.faces);
+    for section in ["VisibGeom", "NovisGeom"] {
+        // The face is replaced, or it is kept.
+        assert_eq!(charged(section, &[&row, &ON_2109, &ON_2103]), 1);
+        assert_eq!(charged(section, &[&row, &on_others]), 1);
+        // Both curve 2423 and the curve before it get a longer face.
+        let two = [&BEFORE_IT, &row, &ON_2109, &ON_2103, &ON_2107];
+        assert_eq!(charged(section, &two), 1);
+        assert_eq!(charged(section, &[&certain, &on_others]), 0);
+    }
+}
+
+#[test]
+fn a_next_edge_with_a_short_face_does_not_shorten_another_row() {
+    // The point count of curve 2422 fixes its face 2109. Its next edge 2423
+    // stays on 61, because curve 2115 has no row.
+    let before = FaceRow {
+        counted: true,
+        ..BEFORE_IT
+    };
+    assert_eq!(
+        read_faces_in_both_orders(&[&before, &ON_2109_AND_2103, &ON_2103, &ON_2107])[2..],
+        [
+            (2422, [Some(2109), Some(2107)]),
+            (2423, [Some(61), Some(2103)]),
+        ]
+    );
 }
 
 fn fc05_cap_circle(curve_id: u32, ordinate: f64, offset: usize) -> Fc05Circle {

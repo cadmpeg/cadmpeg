@@ -3759,6 +3759,13 @@ pub(crate) fn scan_bytes<'a>(
         crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
         &mut local_work_cap_losses,
     );
+    for (sections, namespace) in [
+        (&model_curve_sections, "visible"),
+        (&nonvisible_curve_sections, "non-visible"),
+    ] {
+        let sections = sections.iter().map(|(_, section)| section);
+        local_work_cap_losses.extend(curve::face_contradiction_loss(sections, namespace));
+    }
     let nonvisible_curve_parameters = run_section_part(
         ctx,
         "section-curve-parameters",

@@ -3701,15 +3701,46 @@ candidates whose `F0` and `F1` are zero or identify rows in the enclosing
 as an `F0` or `F1` role in a uniquely delimited topology row in the same
 namespace. The enclosing `srf_array` qualification has precedence: when it
 selects exactly one candidate, namespace evidence cannot replace or invalidate
-that candidate. Namespace evidence is a fallback only when no candidate passes
-the enclosing `srf_array` qualification. Exactly one candidate after the
-applicable qualification is valid. Zero or multiple candidates withhold the
-complete row from typed parameter records. The same rule frames the topology
-row. Its scalar walk retains each decoded token with body-relative offset,
+that candidate, except a next edge as stated below. Namespace evidence is a
+fallback only when no candidate passes the enclosing `srf_array` qualification.
+Exactly one candidate after the applicable qualification is valid. Zero or
+multiple candidates withhold the complete row from typed parameter records. The
+same rule frames the topology row. Its scalar walk retains each decoded token with body-relative offset,
 length, and exact bytes.
 Canonical `f7` entity references retain the same span data. Maximal bytes
 claimed by neither class form opaque spans, so the three span sets partition
 the complete body.
+
+The next edge on each side goes around the same face, so its row can confirm the
+face of that side. Here, the row of a next edge is the unique positional row with
+its identifier in the same namespace. It contradicts a candidate if it does not
+name the face on its side, or if the side has no face and the row has two. A
+contradiction does not prove a wrong candidate: rows of a nonvisible namespace
+have next edges on other faces. Another candidate replaces the valid one only if
+all of these conditions are true:
+
+- The row of a next edge contradicts the valid candidate.
+- No complete parameter body ends at the start of the valid candidate.
+- The other candidate has the same `E0` and `E1` and starts at an earlier byte.
+- On each side where the faces of the two candidates are different, the row of the
+  next edge names the face of the other candidate and not that of the valid one.
+- On each side where they are the same, the row of the next edge names the face,
+  or the side has no face.
+- No other candidate with the same `E0` and `E1`, with an earlier or a later
+  start, meets the two conditions for the sides.
+
+Otherwise the valid candidate stays. After a replacement, these conditions apply
+again to the rows whose next edge is the corrected row. Rows that all have the
+same wrong reading of a face do not contradict one another and stay.
+
+Each replacement is the most likely reading and not a proof, because only the
+next edge on that side states the new face. `topology.curve-face-contradicted`
+covers each row with a replacement. It also covers a contradicted row that keeps
+its faces when another face is possible: its parameter body is not empty and not
+complete, and on a contradicted side another candidate with the same `E0` and
+`E1` has another face. If that candidate starts later, the row of the next edge
+must also name its face. All visible rows give one loss and all nonvisible rows
+give one. Each names the first eight rows and counts the others.
 
 ### 4.1 Pcurve endpoints
 
@@ -4366,6 +4397,20 @@ grouping must agree before neutral body/region ownership is assigned. A
 component is solid when every curve used by its admitted face loops has both
 native half-edge faces in the same component; a side outside every closed loop
 still names its face in the source row.
+
+An edge needs a certain vertex with a known position at each of its two ends. The
+ends are the start vertices of the two sides. They are certain only when the next
+edge of at least one side also states where that side ends, and each stated end
+is the start of the other side. A visible curve row without two such vertices
+keeps its curve and its source row and gives no edge.
+`topology.edge-ends-unresolved` names each such row of the transferred components
+once. It does not name a row whose edge is absent for another reason:
+
+- The topology of the part is not transferred.
+- The component of the row remains native.
+- Each face of the row is admitted and has a quilt owner or a null owner.
+- The row bounds only a shell of non-visible or active-datum carrier faces.
+- The layout is legacy ASCII, and no face of the row is admitted.
 
 In an ND layout, faces whose surface rows have a null owner are outside material
 body boundaries. The remaining surface-row owners give the body grouping when
