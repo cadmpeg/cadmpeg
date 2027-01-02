@@ -4,12 +4,17 @@
 //! streams element records lazily into domain accumulators via
 //! [`DispatchTable`] and channel-103 geometry into `ir`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::CadIr;
 
 use crate::basic_file_info::BasicFileInfo;
@@ -98,6 +103,7 @@ impl RevitDocument {
         basic_info: Option<&BasicFileInfo>,
         release_year: Option<u32>,
         losses: &mut Vec<LossNote>,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<Option<Self>, CodecError> {
         let Some(schema_entry) = snapshot.stream(FORMATS_LATEST) else {
             return Ok(None);
@@ -111,30 +117,55 @@ impl RevitDocument {
                     return Ok(None);
                 }
             };
-        let schema_bytes = match inflate_stream_view(ctx, FORMATS_LATEST, schema_view, 0)? {
-            Ok((_, member, _)) => {
-                if !member.trailer_ok() {
-                    losses.push(RvtLossCode::MemberChecksumMismatch.note(format!(
-                        "`{FORMATS_LATEST}` gzip trailer mismatch (crc_ok={}, isize_ok={})",
-                        member.crc_ok, member.isize_ok
-                    )));
+        let schema_bytes =
+            match ctx.run_part(|| inflate_stream_view(ctx, FORMATS_LATEST, schema_view, 0))? {
+                Ok(Ok((_, member, _))) => {
+                    if !member.trailer_ok() {
+                        losses.push(RvtLossCode::MemberChecksumMismatch.note(format!(
+                            "`{FORMATS_LATEST}` gzip trailer mismatch (crc_ok={}, isize_ok={})",
+                            member.crc_ok, member.isize_ok
+                        )));
+                    }
+                    member.data
                 }
-                member.data
-            }
-            Err(err) => {
-                losses.push(
-                    RvtLossCode::SchemaUnreadable
-                        .note(format!("`{FORMATS_LATEST}` inflate failed: {err:?}")),
-                );
-                return Ok(None);
-            }
-        };
-        let schema = match schema::parse(Some(ctx), &schema_bytes)? {
-            Ok(s) => s,
-            Err(err) => {
+                Ok(Err(err)) => {
+                    losses.push(
+                        RvtLossCode::SchemaUnreadable
+                            .note(format!("`{FORMATS_LATEST}` inflate failed: {err:?}")),
+                    );
+                    return Ok(None);
+                }
+                Err(error) => {
+                    let reason = error.to_string();
+                    let part = Part::new("rvt", "stream", schema_view, [ArenaClass::Model])
+                        .named(FORMATS_LATEST)
+                        .digest_only();
+                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                    losses.push(
+                        RvtLossCode::SchemaUnreadable
+                            .note(format!("`{FORMATS_LATEST}` inflate failed: {reason}")),
+                    );
+                    return Ok(None);
+                }
+            };
+        let schema = match ctx.run_part(|| schema::parse(Some(ctx), &schema_bytes))? {
+            Ok(Ok(s)) => s,
+            Ok(Err(err)) => {
                 losses.push(
                     RvtLossCode::SchemaUnreadable
                         .note(format!("`{FORMATS_LATEST}` schema parse failed: {err}")),
+                );
+                return Ok(None);
+            }
+            Err(error) => {
+                let reason = error.to_string();
+                let part = Part::new("rvt", "stream", schema_view, [ArenaClass::Model])
+                    .named(FORMATS_LATEST)
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(
+                    RvtLossCode::SchemaUnreadable
+                        .note(format!("`{FORMATS_LATEST}` schema parse failed: {reason}")),
                 );
                 return Ok(None);
             }
@@ -145,6 +176,7 @@ impl RevitDocument {
             snapshot,
             GLOBAL_HISTORY,
             losses,
+            given_up,
             RvtLossCode::HistoryUnreadable,
         )?;
         let history_meta =
@@ -165,10 +197,21 @@ impl RevitDocument {
                     }
                 });
         let episodes = if let Some(bytes) = history_bytes {
-            match parse_history(Some(ctx), &bytes, &schema, false)? {
-                Ok(eps) => eps,
-                Err(err) => {
+            match ctx.run_part(|| parse_history(Some(ctx), &bytes, &schema, false))? {
+                Ok(Ok(eps)) => eps,
+                Ok(Err(err)) => {
                     losses.push(RvtLossCode::HistoryUnreadable.note(err));
+                    Vec::new()
+                }
+                Err(error) => {
+                    give_up_stream(
+                        ctx,
+                        GLOBAL_HISTORY,
+                        error,
+                        losses,
+                        given_up,
+                        RvtLossCode::HistoryUnreadable,
+                    )?;
                     Vec::new()
                 }
             }
@@ -181,10 +224,11 @@ impl RevitDocument {
             snapshot,
             GLOBAL_ELEM_TABLE,
             losses,
+            given_up,
             RvtLossCode::ElemTableUnreadable,
         )? {
-            match parse_elem_table(Some(ctx), &bytes, &schema, &episodes)? {
-                Ok(tbl) => {
+            match ctx.run_part(|| parse_elem_table(Some(ctx), &bytes, &schema, &episodes))? {
+                Ok(Ok(tbl)) => {
                     let diag = validate_elem_table(&tbl, &bytes);
                     if !diag.strictly_ascending {
                         losses.push(
@@ -200,8 +244,19 @@ impl RevitDocument {
                     }
                     tbl
                 }
-                Err(err) => {
+                Ok(Err(err)) => {
                     losses.push(RvtLossCode::ElemTableUnreadable.note(err));
+                    ElemTable::default()
+                }
+                Err(error) => {
+                    give_up_stream(
+                        ctx,
+                        GLOBAL_ELEM_TABLE,
+                        error,
+                        losses,
+                        given_up,
+                        RvtLossCode::ElemTableUnreadable,
+                    )?;
                     ElemTable::default()
                 }
             }
@@ -214,6 +269,7 @@ impl RevitDocument {
             snapshot,
             GLOBAL_PARTITION_TABLE,
             losses,
+            given_up,
             RvtLossCode::PartitionTableUnreadable,
         )?
         .and_then(|bytes| match parse_partition_table(&bytes) {
@@ -236,12 +292,24 @@ impl RevitDocument {
             snapshot,
             GLOBAL_INCREMENT_TABLE,
             losses,
+            given_up,
             RvtLossCode::IncrementTableUnreadable,
         )? {
-            match parse_increment_table(Some(ctx), &bytes, &schema)? {
-                Ok(inc) => inc,
-                Err(err) => {
+            match ctx.run_part(|| parse_increment_table(Some(ctx), &bytes, &schema))? {
+                Ok(Ok(inc)) => inc,
+                Ok(Err(err)) => {
                     losses.push(RvtLossCode::IncrementTableUnreadable.note(err));
+                    Vec::new()
+                }
+                Err(error) => {
+                    give_up_stream(
+                        ctx,
+                        GLOBAL_INCREMENT_TABLE,
+                        error,
+                        losses,
+                        given_up,
+                        RvtLossCode::IncrementTableUnreadable,
+                    )?;
                     Vec::new()
                 }
             }
@@ -254,12 +322,24 @@ impl RevitDocument {
             snapshot,
             GLOBAL_LATEST,
             losses,
+            given_up,
             RvtLossCode::EsCatalogUnreadable,
         )? {
-            match decode_catalog(Some(ctx), &bytes, &schema)? {
-                Ok(cat) => cat,
-                Err(err) => {
+            match ctx.run_part(|| decode_catalog(Some(ctx), &bytes, &schema))? {
+                Ok(Ok(cat)) => cat,
+                Ok(Err(err)) => {
                     losses.push(RvtLossCode::EsCatalogUnreadable.note(err));
+                    EsCatalog::default()
+                }
+                Err(error) => {
+                    give_up_stream(
+                        ctx,
+                        GLOBAL_LATEST,
+                        error,
+                        losses,
+                        given_up,
+                        RvtLossCode::EsCatalogUnreadable,
+                    )?;
                     EsCatalog::default()
                 }
             }
@@ -272,6 +352,7 @@ impl RevitDocument {
             snapshot,
             GLOBAL_CONTENT_DOCS,
             losses,
+            given_up,
             RvtLossCode::EmbeddedFamilyUnreadable,
         )?
         .unwrap_or_default();
@@ -344,6 +425,7 @@ impl RevitDocument {
         is_family_doc: bool,
         ir: &mut CadIr,
         losses: &mut Vec<LossNote>,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<DocumentOutputs, CodecError> {
         let mut model = RvtModel {
             schema_class_count: self.schema.classes.len(),
@@ -406,143 +488,230 @@ impl RevitDocument {
                 self.release_profile = refreshed;
                 effective_release = self.effective_release();
             }
-            let prepared = strip_pages_ctx(Some(ctx), stored)?;
-            let walk_res = walk_partition_prepared(
-                Some(ctx),
-                prepared.as_ref(),
-                &self.schema,
-                |content_key, channel| {
-                    if let Some(key) = content_key {
-                        self.embedded_keys.insert(key);
-                        let live = *live_key_cache.entry(key).or_insert_with(|| {
-                            key_in_content_documents(&self.content_documents, &key)
-                        });
-                        return live && (channel == ELEMENT_CHANNEL || channel == GEOMETRY_CHANNEL);
-                    }
-                    channel == ELEMENT_CHANNEL || channel == GEOMETRY_CHANNEL
-                },
-                |group, bytes| {
-                    let records = match group_records(group, &bytes, effective_release) {
-                        Ok(r) => r,
-                        Err(err) => {
-                            losses.push(RvtLossCode::PartitionUnreadable.note(format!(
-                                "`{path}` group at {} failed: {err}",
-                                group.first_marker_offset
-                            )));
-                            return Ok(());
+            let prepared = match ctx.run_part(|| strip_pages_ctx(Some(ctx), stored))? {
+                Ok(p) => p,
+                Err(error) => {
+                    let reason = error.to_string();
+                    let part = Part::new("rvt", "partition", view, [ArenaClass::Model])
+                        .named(path.clone())
+                        .digest_only();
+                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                    losses.push(
+                        RvtLossCode::PartitionUnreadable
+                            .note(format!("`{path}` page stripping failed: {reason}")),
+                    );
+                    continue;
+                }
+            };
+            let walk_res = match ctx.run_part(|| {
+                walk_partition_prepared(
+                    Some(ctx),
+                    prepared.as_ref(),
+                    &self.schema,
+                    |content_key, channel| {
+                        if let Some(key) = content_key {
+                            self.embedded_keys.insert(key);
+                            let live = *live_key_cache.entry(key).or_insert_with(|| {
+                                key_in_content_documents(&self.content_documents, &key)
+                            });
+                            return live
+                                && (channel == ELEMENT_CHANNEL || channel == GEOMETRY_CHANNEL);
                         }
-                    };
-                    if let Some(key) = group.content_key {
-                        // The filter closure above only retains live keys.
-                        let live = true;
-                        let info =
-                            family_keys_found
-                                .entry(key)
-                                .or_insert_with(|| EmbeddedFamilyInfo {
+                        channel == ELEMENT_CHANNEL || channel == GEOMETRY_CHANNEL
+                    },
+                    |group, bytes| {
+                        let records = match group_records(group, &bytes, effective_release) {
+                            Ok(r) => r,
+                            Err(err) => {
+                                losses.push(RvtLossCode::PartitionUnreadable.note(format!(
+                                    "`{path}` group at {} failed: {err}",
+                                    group.first_marker_offset
+                                )));
+                                return Ok(());
+                            }
+                        };
+                        if let Some(key) = group.content_key {
+                            // The filter closure above only retains live keys.
+                            let live = true;
+                            let info = family_keys_found.entry(key).or_insert_with(|| {
+                                EmbeddedFamilyInfo {
                                     in_content_documents: live,
                                     ..EmbeddedFamilyInfo::default()
-                                });
-                        info.partitions.insert(part_idx);
-                        info.channels.insert(group.channel);
-                        if group.channel == ELEMENT_CHANNEL {
-                            for rec in records {
-                                let body = &bytes[rec.body_start..rec.body_end];
-                                let cname = View::u16_le_at(body, 0)
-                                    .and_then(|t| self.schema.class(t))
-                                    .map_or("<unknown>", |c| c.name.as_ref());
-                                info.ch102_record_count += 1;
-                                *info.class_counts.entry(cname.to_owned()).or_insert(0) += 1;
-                                if live && dispatch.is_family_class(cname) {
-                                    let limits = GraphLimits::for_body_len(body.len());
-                                    match decode_graph(
-                                        Some(ctx),
-                                        body,
-                                        &self.schema,
-                                        Some(&self.es_catalog),
-                                        &limits,
-                                    )? {
-                                        Ok(graph) => {
-                                            families.ingest_class(
-                                                DocKey::Family(key),
-                                                rec.id,
-                                                cname,
-                                                &graph,
-                                            );
+                                }
+                            });
+                            info.partitions.insert(part_idx);
+                            info.channels.insert(group.channel);
+                            if group.channel == ELEMENT_CHANNEL {
+                                for rec in records {
+                                    let Some(body) = bytes.get(rec.body_start..rec.body_end) else {
+                                        continue;
+                                    };
+                                    let cname = View::u16_le_at(body, 0)
+                                        .and_then(|t| self.schema.class(t))
+                                        .map_or("<unknown>", |c| c.name.as_ref());
+                                    info.ch102_record_count =
+                                        info.ch102_record_count.checked_add(1).unwrap_or(info.ch102_record_count);
+                                    let cls_slot =
+                                        info.class_counts.entry(cname.to_owned()).or_insert(0);
+                                    *cls_slot = cls_slot.checked_add(1).unwrap_or(*cls_slot);
+                                    if live && dispatch.is_family_class(cname) {
+                                        let limits = GraphLimits::for_body_len(body.len());
+                                        match ctx.run_part(|| {
+                                            decode_graph(
+                                                Some(ctx),
+                                                body,
+                                                &self.schema,
+                                                Some(&self.es_catalog),
+                                                &limits,
+                                            )
+                                        })? {
+                                            Ok(Ok(graph)) => {
+                                                families.ingest_class(
+                                                    DocKey::Family(key),
+                                                    rec.id,
+                                                    cname,
+                                                    &graph,
+                                                );
+                                            }
+                                            Ok(Err(err)) => {
+                                                let code = match err {
+                                                    ReadError::BudgetExceeded(_) => {
+                                                        RvtLossCode::RecordBudgetExceeded
+                                                    }
+                                                    _ => RvtLossCode::FormUnreadable,
+                                                };
+                                                losses.push(code.note(format!(
+                                                    "embedded family `{cname}` record {} failed graph decode: {err}",
+                                                    rec.id
+                                                )));
+                                            }
+                                            Err(error) => {
+                                                let reason = error.to_string();
+                                                let part = Part::at(
+                                                    "rvt",
+                                                    "element-record",
+                                                    rec.id,
+                                                    body,
+                                                    [ArenaClass::Model],
+                                                )
+                                                .named(cname)
+                                                .digest_only();
+                                                given_up.push(ctx.give_up_part(
+                                                    part,
+                                                    Cause::Unreadable,
+                                                    error,
+                                                )?);
+                                                losses.push(RvtLossCode::FormUnreadable.note(
+                                                    format!(
+                                                        "embedded family `{cname}` record {} failed graph decode: {reason}",
+                                                        rec.id
+                                                    ),
+                                                ));
+                                            }
                                         }
-                                        Err(err) => {
-                                            let code = match err {
-                                                ReadError::BudgetExceeded(_) => {
-                                                    RvtLossCode::RecordBudgetExceeded
-                                                }
-                                                _ => RvtLossCode::FormUnreadable,
-                                            };
-                                            losses.push(code.note(format!(
-                                                "embedded family `{cname}` record {} failed graph decode: {err}",
-                                                rec.id
-                                            )));
+                                    }
+                                }
+                            } else if live && group.channel == GEOMETRY_CHANNEL {
+                                for rec in records {
+                                    let Some(body) = bytes.get(rec.body_start..rec.body_end) else {
+                                        continue;
+                                    };
+                                    let cname = View::u16_le_at(body, 0)
+                                        .and_then(|t| self.schema.class(t))
+                                        .map_or("", |c| c.name.as_ref());
+                                    if cname == "GElement" {
+                                        let limits = GraphLimits::for_body_len(body.len());
+                                        match ctx.run_part(|| {
+                                            decode_graph(
+                                                Some(ctx),
+                                                body,
+                                                &self.schema,
+                                                Some(&self.es_catalog),
+                                                &limits,
+                                            )
+                                        })? {
+                                            Ok(Ok(graph)) => {
+                                                families.ingest_ch103_bbox(
+                                                    DocKey::Family(key),
+                                                    rec.id,
+                                                    &graph,
+                                                );
+                                            }
+                                            Ok(Err(err)) => {
+                                                let code = match err {
+                                                    ReadError::BudgetExceeded(_) => {
+                                                        RvtLossCode::RecordBudgetExceeded
+                                                    }
+                                                    _ => RvtLossCode::SolidMalformed,
+                                                };
+                                                losses.push(code.note(format!(
+                                                    "embedded family GElement {} decode failed: {err}",
+                                                    rec.id
+                                                )));
+                                            }
+                                            Err(error) => {
+                                                let reason = error.to_string();
+                                                let part = Part::at(
+                                                    "rvt",
+                                                    "geometry-record",
+                                                    rec.id,
+                                                    body,
+                                                    [ArenaClass::Model],
+                                                )
+                                                .named("GElement")
+                                                .digest_only();
+                                                given_up.push(ctx.give_up_part(
+                                                    part,
+                                                    Cause::Unreadable,
+                                                    error,
+                                                )?);
+                                                losses.push(RvtLossCode::SolidMalformed.note(
+                                                    format!(
+                                                        "embedded family GElement {} decode failed: {reason}",
+                                                        rec.id
+                                                    ),
+                                                ));
+                                            }
                                         }
                                     }
                                 }
                             }
-                        } else if live && group.channel == GEOMETRY_CHANNEL {
-                            for rec in records {
-                                let body = &bytes[rec.body_start..rec.body_end];
-                                let cname = View::u16_le_at(body, 0)
-                                    .and_then(|t| self.schema.class(t))
-                                    .map_or("", |c| c.name.as_ref());
-                                if cname == "GElement" {
-                                    let limits = GraphLimits::for_body_len(body.len());
-                                    match decode_graph(
-                                        Some(ctx),
-                                        body,
-                                        &self.schema,
-                                        Some(&self.es_catalog),
-                                        &limits,
-                                    )? {
-                                        Ok(graph) => {
-                                            families.ingest_ch103_bbox(
-                                                DocKey::Family(key),
-                                                rec.id,
-                                                &graph,
-                                            );
-                                        }
-                                        Err(err) => {
-                                            let code = match err {
-                                                ReadError::BudgetExceeded(_) => {
-                                                    RvtLossCode::RecordBudgetExceeded
-                                                }
-                                                _ => RvtLossCode::SolidMalformed,
-                                            };
-                                            losses.push(code.note(format!(
-                                                "embedded family GElement {} decode failed: {err}",
-                                                rec.id
-                                            )));
-                                        }
-                                    }
-                                }
-                            }
+                            return Ok(());
                         }
-                        return Ok(());
-                    }
 
-                    if need_copy_pass {
-                        for &rec in &records {
-                            self.copies.note_holder(group.channel, rec.id, part_idx);
+                        if need_copy_pass {
+                            for &rec in &records {
+                                self.copies.note_holder(group.channel, rec.id, part_idx);
+                            }
                         }
-                    }
-                    let stashed = StashedGroup {
-                        part_idx,
-                        data: bytes,
-                        records,
-                    };
-                    if group.channel == ELEMENT_CHANNEL {
-                        main102_groups.push(stashed);
-                    } else if group.channel == GEOMETRY_CHANNEL {
-                        main103_groups.push(stashed);
-                    }
-                    Ok(())
-                },
-            )?;
+                        let stashed = StashedGroup {
+                            part_idx,
+                            data: bytes,
+                            records,
+                        };
+                        if group.channel == ELEMENT_CHANNEL {
+                            main102_groups.push(stashed);
+                        } else if group.channel == GEOMETRY_CHANNEL {
+                            main103_groups.push(stashed);
+                        }
+                        Ok(())
+                    },
+                )
+            })? {
+                Ok(res) => res,
+                Err(error) => {
+                    let reason = error.to_string();
+                    let part = Part::new("rvt", "partition", view, [ArenaClass::Model])
+                        .named(path.clone())
+                        .digest_only();
+                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                    losses.push(
+                        RvtLossCode::PartitionUnreadable
+                            .note(format!("`{path}` walk failed: {reason}")),
+                    );
+                    continue;
+                }
+            };
             match walk_res {
                 Ok(stats) => {
                     if stats.crc_mismatch > 0 {
@@ -554,20 +723,36 @@ impl RevitDocument {
                 }
                 Err(err) => {
                     let mut report = crate::recovery::RecoveryReport::default();
-                    let resync = crate::recovery::resync_gzip_members_prepared(
-                        Some(ctx),
-                        &path,
-                        prepared.as_ref(),
-                        stored.len(),
-                        8,
-                        &mut report,
-                        |_off, _data, _crc_ok| Ok(()),
-                    )?;
-                    losses.push(RvtLossCode::PartitionUnreadable.note(format!(
-                        "`{path}` walk stopped ({err}); resync saw {} surviving member(s), {} failed",
-                        resync.recovered_members, resync.failed_members
-                    )));
-                    report.into_loss_notes(losses);
+                    let resync_res = ctx.run_part(|| {
+                        crate::recovery::resync_gzip_members_prepared(
+                            Some(ctx),
+                            &path,
+                            prepared.as_ref(),
+                            stored.len(),
+                            8,
+                            &mut report,
+                            |_off, _data, _crc_ok| Ok(()),
+                        )
+                    })?;
+                    match resync_res {
+                        Ok(resync) => {
+                            losses.push(RvtLossCode::PartitionUnreadable.note(format!(
+                                "`{path}` walk stopped ({err}); resync saw {} surviving member(s), {} failed",
+                                resync.recovered_members, resync.failed_members
+                            )));
+                            report.into_loss_notes(losses);
+                        }
+                        Err(error) => {
+                            let reason = error.to_string();
+                            let part = Part::new("rvt", "partition", view, [ArenaClass::Model])
+                                .named(path.clone())
+                                .digest_only();
+                            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                            losses.push(RvtLossCode::PartitionUnreadable.note(format!(
+                                "`{path}` walk stopped ({err}); resync stopped ({reason})"
+                            )));
+                        }
+                    }
                 }
             }
         }
@@ -592,11 +777,17 @@ impl RevitDocument {
                         model.stats.current_outside_route += 1;
                     }
                 }
-                let body = &group.data[rec.body_start..rec.body_end];
+                let Some(body) = group.data.get(rec.body_start..rec.body_end) else {
+                    continue;
+                };
                 if body.is_empty() {
                     continue;
                 }
-                model.stats.total_records += 1;
+                model.stats.total_records = model
+                    .stats
+                    .total_records
+                    .checked_add(1)
+                    .unwrap_or(model.stats.total_records);
                 let tag = View::u16_le_at(body, 0).unwrap_or(0);
                 let class_name = self
                     .schema
@@ -604,23 +795,34 @@ impl RevitDocument {
                     .map_or_else(|| format!("<tag:{tag}>"), |c| c.name.to_string());
 
                 let limits = GraphLimits::for_body_len(body.len());
-                match decode_graph(
-                    Some(ctx),
-                    body,
-                    &self.schema,
-                    Some(&self.es_catalog),
-                    &limits,
-                )? {
-                    Ok(graph) => {
+                match ctx.run_part(|| {
+                    decode_graph(
+                        Some(ctx),
+                        body,
+                        &self.schema,
+                        Some(&self.es_catalog),
+                        &limits,
+                    )
+                })? {
+                    Ok(Ok(graph)) => {
                         if graph.is_complete() {
-                            model.stats.complete_records += 1;
+                            model.stats.complete_records = model
+                                .stats
+                                .complete_records
+                                .checked_add(1)
+                                .unwrap_or(model.stats.complete_records);
                         } else {
-                            model.stats.short_records += 1;
-                            *model
+                            model.stats.short_records = model
+                                .stats
+                                .short_records
+                                .checked_add(1)
+                                .unwrap_or(model.stats.short_records);
+                            let slot = model
                                 .stats
                                 .short_by_class
                                 .entry(class_name.clone())
-                                .or_insert(0) += 1;
+                                .or_insert(0);
+                            *slot = slot.checked_add(1).unwrap_or(*slot);
                         }
                         let mut summary =
                             self.extract_summary(rec.id, DocKey::Main, &class_name, &graph);
@@ -662,13 +864,15 @@ impl RevitDocument {
                         }
                         if !handled_dispatch {
                             if views::is_settings_only_class(&class_name) {
-                                *settings_omitted.entry(class_name.clone()).or_insert(0) += 1;
+                                let slot = settings_omitted.entry(class_name.clone()).or_insert(0);
+                                *slot = slot.checked_add(1).unwrap_or(*slot);
                             } else {
-                                *model
+                                let slot = model
                                     .stats
                                     .unread_classes
                                     .entry(class_name.clone())
-                                    .or_insert(0) += 1;
+                                    .or_insert(0);
+                                *slot = slot.checked_add(1).unwrap_or(*slot);
                             }
                         }
                         if class_name == "CurveElem"
@@ -678,13 +882,17 @@ impl RevitDocument {
                         }
                         model.elements.insert(rec.id, summary);
                     }
-                    Err(err) => {
-                        model.stats.error_records += 1;
+                    Ok(Err(err)) => {
+                        model.stats.error_records = model
+                            .stats
+                            .error_records
+                            .checked_add(1)
+                            .unwrap_or(model.stats.error_records);
                         if matches!(err, ReadError::BudgetExceeded(_)) {
                             let entry = budget_err_by_class
                                 .entry(class_name.clone())
                                 .or_insert_with(|| (0, rec.id, err.to_string()));
-                            entry.0 += 1;
+                            entry.0 = entry.0.checked_add(1).unwrap_or(entry.0);
                         } else {
                             let count = model
                                 .stats
@@ -697,8 +905,20 @@ impl RevitDocument {
                                         .note(format!("element {} ({class_name}): {err}", rec.id)),
                                 );
                             }
-                            *count += 1;
+                            *count = count.checked_add(1).unwrap_or(*count);
                         }
+                    }
+                    Err(error) => {
+                        model.stats.error_records = model
+                            .stats
+                            .error_records
+                            .checked_add(1)
+                            .unwrap_or(model.stats.error_records);
+                        let part =
+                            Part::at("rvt", "element-record", rec.id, body, [ArenaClass::Model])
+                                .named(class_name.clone())
+                                .digest_only();
+                        given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
                     }
                 }
             }
@@ -735,6 +955,7 @@ impl RevitDocument {
             families: &mut families,
             ir,
             losses,
+            given_up,
         };
         let mut elem_geoms: BTreeMap<u64, ElementGeometry> = BTreeMap::new();
         let mut geom_stats = GeometryStats::default();
@@ -748,9 +969,14 @@ impl RevitDocument {
                         continue;
                     }
                 }
-                let body = &group.data[rec.body_start..rec.body_end];
+                let Some(body) = group.data.get(rec.body_start..rec.body_end) else {
+                    continue;
+                };
                 if body.is_empty() {
-                    geom_stats.records_empty += 1;
+                    geom_stats.records_empty = geom_stats
+                        .records_empty
+                        .checked_add(1)
+                        .unwrap_or(geom_stats.records_empty);
                     continue;
                 }
                 self.decode_ch103_record(
@@ -820,15 +1046,20 @@ impl RevitDocument {
             ids::inplace_definition_id(DocKey::Main, rec_id)
         };
         let limits = GraphLimits::for_body_len(body.len());
-        match decode_graph(
-            Some(rc.ctx),
-            body,
-            &self.schema,
-            Some(&self.es_catalog),
-            &limits,
-        )? {
-            Ok(graph) => {
-                stats.records_decoded += 1;
+        match rc.ctx.run_part(|| {
+            decode_graph(
+                Some(rc.ctx),
+                body,
+                &self.schema,
+                Some(&self.es_catalog),
+                &limits,
+            )
+        })? {
+            Ok(Ok(graph)) => {
+                stats.records_decoded = stats
+                    .records_decoded
+                    .checked_add(1)
+                    .unwrap_or(stats.records_decoded);
                 rc.families.ingest_ch103_bbox(DocKey::Main, rec_id, &graph);
                 let eg = geometry::decode_element_geometry(
                     &geometry::ElementGeomCtx {
@@ -853,14 +1084,32 @@ impl RevitDocument {
                     elem_geoms.insert(rec_id, eg);
                 }
             }
-            Err(err) => {
-                stats.records_malformed += 1;
+            Ok(Err(err)) => {
+                stats.records_malformed = stats
+                    .records_malformed
+                    .checked_add(1)
+                    .unwrap_or(stats.records_malformed);
                 let code = match err {
                     ReadError::BudgetExceeded(_) => RvtLossCode::RecordBudgetExceeded,
                     _ => RvtLossCode::SolidMalformed,
                 };
                 rc.losses.push(code.note(format!(
                     "element {rec_id} ({owner_class}): channel-103 decode failed: {err}"
+                )));
+            }
+            Err(error) => {
+                stats.records_malformed = stats
+                    .records_malformed
+                    .checked_add(1)
+                    .unwrap_or(stats.records_malformed);
+                let reason = error.to_string();
+                let part = Part::at("rvt", "geometry-record", rec_id, body, [ArenaClass::Model])
+                    .named(owner_class)
+                    .digest_only();
+                rc.given_up
+                    .push(rc.ctx.give_up_part(part, Cause::Unreadable, error)?);
+                rc.losses.push(RvtLossCode::SolidMalformed.note(format!(
+                    "element {rec_id} ({owner_class}): channel-103 decode failed: {reason}"
                 )));
             }
         }
@@ -933,6 +1182,24 @@ struct ReadGeometryCtx<'a, 'b> {
     families: &'a mut FamilyCollector,
     ir: &'a mut CadIr,
     losses: &'a mut Vec<LossNote>,
+    given_up: &'a mut Vec<GivenUpPart>,
+}
+
+fn give_up_stream(
+    ctx: &DecodeContext<'_>,
+    path: &str,
+    error: CodecError,
+    losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
+    code: RvtLossCode,
+) -> Result<(), CodecError> {
+    let reason = error.to_string();
+    let part = Part::at("rvt", "stream", 0, &[], [ArenaClass::Model])
+        .named(path)
+        .digest_only();
+    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+    losses.push(code.note(format!("`{path}` failed: {reason}")));
+    Ok(())
 }
 
 fn read_optional_global(
@@ -940,6 +1207,7 @@ fn read_optional_global(
     snapshot: &CompoundSnapshot<'_>,
     path: &str,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
     code: RvtLossCode,
 ) -> Result<Option<Vec<u8>>, CodecError> {
     let Some(entry) = snapshot.stream(path) else {
@@ -952,8 +1220,8 @@ fn read_optional_global(
             return Ok(None);
         }
     };
-    match inflate_stream_view(ctx, path, view, 8)? {
-        Ok((_, member, _)) => {
+    match ctx.run_part(|| inflate_stream_view(ctx, path, view, 8))? {
+        Ok(Ok((_, member, _))) => {
             if !member.trailer_ok() {
                 losses.push(RvtLossCode::MemberChecksumMismatch.note(format!(
                     "`{path}` gzip trailer mismatch (crc_ok={}, isize_ok={})",
@@ -962,8 +1230,17 @@ fn read_optional_global(
             }
             Ok(Some(member.data))
         }
-        Err(err) => {
+        Ok(Err(err)) => {
             losses.push(code.note(format!("`{path}` inflate failed: {err:?}")));
+            Ok(None)
+        }
+        Err(error) => {
+            let reason = error.to_string();
+            let part = Part::new("rvt", "stream", view, [ArenaClass::Model])
+                .named(path)
+                .digest_only();
+            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+            losses.push(code.note(format!("`{path}` inflate failed: {reason}")));
             Ok(None)
         }
     }

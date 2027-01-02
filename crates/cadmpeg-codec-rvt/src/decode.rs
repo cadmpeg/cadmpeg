@@ -3,6 +3,8 @@
 //! one neutral [`CadIr`] with zero duplicate geometry, placements, or owners.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -18,7 +20,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 
 use crate::basic_file_info::BasicFileInfo;
@@ -104,21 +106,71 @@ pub(crate) fn decode(
     let mut ir = CadIr::empty();
     let mut annotations = AnnotationBuilder::new();
     let mut source_fidelity = SourceFidelity::for_root(root);
+    let mut given_up: Vec<GivenUpPart> = Vec::new();
 
     if !ctx.container_only() {
-        read_part_atom_or_project_info(ctx, &snapshot, kind, &mut attributes, &mut losses)?;
-        let transmission = read_transmission_data(ctx, &snapshot, &mut attributes, &mut losses)?;
-        read_contents_metadata(ctx, &snapshot, &mut attributes, &mut losses)?;
+        if let Err(error) = ctx.run_part(|| {
+            read_part_atom_or_project_info(ctx, &snapshot, kind, &mut attributes, &mut losses)
+        })? {
+            let stream_name = match kind {
+                DocumentKind::Project => PROJECT_INFORMATION,
+                DocumentKind::Family => PART_ATOM,
+            };
+            let part = Part::at("rvt", "stream", 0, &[], [ArenaClass::Model])
+                .named(stream_name)
+                .digest_only();
+            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+            losses.push(
+                RvtLossCode::PartAtomUnreadable
+                    .note(format!("`{stream_name}` failed and was skipped")),
+            );
+        }
+        let transmission = match ctx
+            .run_part(|| read_transmission_data(ctx, &snapshot, &mut attributes, &mut losses))?
+        {
+            Ok(tx) => tx,
+            Err(error) => {
+                let part = Part::at("rvt", "stream", 0, &[], [ArenaClass::Model])
+                    .named(TRANSMISSION_DATA)
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(
+                    RvtLossCode::TransmissionDataUnreadable
+                        .note("`TransmissionData` failed and was skipped"),
+                );
+                None
+            }
+        };
+        if let Err(error) =
+            ctx.run_part(|| read_contents_metadata(ctx, &snapshot, &mut attributes, &mut losses))?
+        {
+            let part = Part::at("rvt", "stream", 0, &[], [ArenaClass::Model])
+                .named(CONTENTS)
+                .digest_only();
+            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+            losses.push(RvtLossCode::ContentsUnreadable.note("`Contents` failed and was skipped"));
+        }
 
         let mut decoded_model = false;
         if ctx.depth().scope().holds(ArenaClass::Model) {
-            read_preview(ctx, &snapshot, &mut attributes, &mut ir, &mut losses)?;
+            if let Err(error) = ctx
+                .run_part(|| read_preview(ctx, &snapshot, &mut attributes, &mut ir, &mut losses))?
+            {
+                let part = Part::at("rvt", "stream", 0, &[], [ArenaClass::Model])
+                    .named(REVIT_PREVIEW)
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(
+                    RvtLossCode::PreviewUnreadable.note("`RevitPreview4.0` failed and was skipped"),
+                );
+            }
             if let Some(mut doc) = RevitDocument::open(
                 ctx,
                 &snapshot,
                 basic_info.as_ref(),
                 release_year,
                 &mut losses,
+                &mut given_up,
             )? {
                 let root_id = ids::root_definition_id();
                 if let Some(root_def) =
@@ -147,6 +199,7 @@ pub(crate) fn decode(
                     kind == DocumentKind::Family,
                     &mut ir,
                     &mut losses,
+                    &mut given_up,
                 )?;
                 record_release_metadata(&doc, &mut attributes);
                 record_geometry_summary(&geom_stats, &mut attributes);
@@ -266,8 +319,9 @@ pub(crate) fn decode(
         ir.has_transferred_geometry(),
     ));
     body.losses = losses;
+    given_up.extend(ledger.give_ups(ctx, false)?);
     GivenUpPart::commit_all(
-        ledger.give_ups(ctx, false)?,
+        given_up,
         ctx,
         &mut ir,
         &mut source_fidelity,
