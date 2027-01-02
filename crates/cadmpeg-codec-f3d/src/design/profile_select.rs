@@ -64,6 +64,7 @@ use cadmpeg_f3d_native::records::{
 };
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cap_regions::material::lone_regions::LoneRegions;
 use cap_regions::material::ChangedRegions;
 use picked_loops::{
     loops_of_curves, loops_using, member_run, only_loop, picked_curve, sole_loop, ProfileLoop,
@@ -674,6 +675,55 @@ fn changed_material_profile(
         }));
     }
     Ok(None)
+}
+
+/// The regions that the stored step of a Cut or a Join changes, for stored rings
+/// that name curves that `sketch` does not hold. `None` when the step does not
+/// explain its whole change by these regions, or when the rings pick a part that
+/// it leaves.
+fn lone_changed_regions(
+    scope: &DesignParameterScope,
+    sketch: &crate::design::sketches::Sketch,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<LoneRegions>, CodecError> {
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
+    let Some(states) = states_of_scope(scope, histories) else {
+        return Ok(None);
+    };
+    let scoped = resolution.scoped(histories);
+    let Some(shown) =
+        cap_regions::material::lone_regions::changed_regions_alone(sketch, scoped, states, travel)?
+    else {
+        return Ok(None);
+    };
+    let left = (shown.left_points.as_slice(), &shown.left_curves);
+    let picks_left = transition_check::picks_left_part(scope, sketch, selection, left, scoped)?;
+    Ok((picks_left == Some(false)).then_some(shown))
+}
+
+/// The loss of a profile of [`lone_changed_regions`].
+fn lone_regions_loss(
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    idle: usize,
+    absent: &crate::design::extrusions::AbsentProfileCurves,
+) -> cadmpeg_ir::report::loss::LossNote {
+    let others = if idle == 0 {
+        "over every other region of its Sketch the step leaves material or air in its reach"
+            .to_owned()
+    } else {
+        format!("{idle} further region(s) of its Sketch, over which the step changes nothing, are assumed to be no part of it, although any of them can have been picked without an effect on the body")
+    };
+    crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed
+        .note(format!(
+            "Feature {feature_id} takes as its whole profile the regions over which its stored step changes material; its stored rings cannot be compared with them, because they name the curve identities {:?}, which its Sketch does not hold; {others} (DR-4294).",
+            absent.identities
+        ))
+        .with_entity(feature_id.as_str())
 }
 
 /// What the loss of a profile that the changed material shows says about its
@@ -2617,6 +2667,28 @@ fn bind_one_extrude_profile_selection_indexed(
                 losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
                     format!("Feature {feature_id} takes the regions under its stored caps, because the loops of its region selection no longer bound a region of its Sketch.")
                 ));
+            }
+        }
+
+        let lost_curves = absent_curves.filter(|absent| {
+            stays_native(profile) && profile_places.is_none() && !absent.identities.is_empty()
+        });
+        if let Some(absent) = lost_curves {
+            let sketch = planar_source
+                .or_else(|| absent_curves::stored_sketch(scope, curve_resolution, curves()));
+            let (shown, assumptions) = resolution.profile_work.reading(|| match sketch {
+                Some(sketch) => {
+                    lone_changed_regions(scope, sketch, travel, curve_resolution, &resolution)
+                }
+                None => Ok(None),
+            });
+            let shown =
+                shown?.filter(|shown| !unstated(&ProfileRef::Planar(shown.profile.clone())));
+            if let Some(shown) = shown {
+                resolution.profile_work.assume(assumptions);
+                losses.push(lone_regions_loss(feature_id, shown.idle, absent));
+                *profile = ProfileRef::Planar(shown.profile);
+                *inferred = true;
             }
         }
 

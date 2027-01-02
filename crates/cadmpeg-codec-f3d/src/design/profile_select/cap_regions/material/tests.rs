@@ -29,6 +29,7 @@ mod cylinders;
 mod divided_regions;
 mod idle_regions;
 mod islands;
+mod lone_regions;
 mod ring_sides;
 
 const TOLERANCE: f64 = 1.0e-6;
