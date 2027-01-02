@@ -630,3 +630,179 @@ fn a_canal_face_takes_its_normal_sign_from_its_boundary_without_extent_search() 
     assert_measured(&volume, expected_volume, expected_volume);
     ctx.finish_session().expect("session");
 }
+
+#[test]
+fn a_single_closed_edge_on_a_canal_face_falls_back_to_interior_midpoint() {
+    use crate::boundary::FaceFrame;
+    use crate::budget::PassAllowance;
+    use crate::cached_values::Placement;
+    use crate::canonical::Carrier;
+    use crate::context::{Eval, Work};
+    use crate::edges::measure_edge;
+    use crate::owners::Owners;
+    use crate::test_support::builders::service_context;
+    use crate::tolerance::allowance;
+    use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds};
+
+    let mut builder = Builder::new();
+    let segments = 64_u32;
+    let point_at = |i: u32| {
+        let phi = 2.0 * PI * f64::from(i) / f64::from(segments);
+        let t = 0.5 - 0.15 * phi.cos();
+        let s = 0.5 + 0.2 * phi.sin();
+        let theta = s * FRAC_PI_2;
+        Point3::new(
+            BALL * (1.0 - theta.sin()),
+            LENGTH * t,
+            BALL * (1.0 - theta.cos()),
+        )
+    };
+    let start = point_at(0);
+    let v0 = builder.vertex([start.x, start.y, start.z]);
+    let v_tmp = builder.vertex([start.x + 1.0, start.y, start.z]);
+    let mut knots = Vec::with_capacity(usize::try_from(segments).unwrap() + 3);
+    knots.push(0.0);
+    for i in 0..=segments {
+        knots.push(f64::from(i) / f64::from(segments));
+    }
+    knots.push(1.0);
+    let poles: Vec<Point3> = (0..segments)
+        .map(point_at)
+        .chain(std::iter::once(start))
+        .collect();
+    let edge = builder.line(&v0, &v_tmp);
+    let floor = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let wall = builder.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let fillet = builder.plane([0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]);
+    let fillet_face = builder.face(
+        &fillet,
+        Sense::Reversed,
+        &[vec![(edge.clone(), Sense::Forward)]],
+        true,
+    );
+    let mut ir = builder.finish(BodyKind::Sheet);
+    let loop_curve = add_curve(
+        &mut ir,
+        "closed_loop",
+        SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(
+                1,
+                knots,
+                NurbsPoles3::from_lanes(poles, None).unwrap(),
+                false,
+            )
+            .unwrap(),
+        ),
+    );
+    let edge_rec = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|e| e.id == edge)
+        .expect("closed edge");
+    let old_curve = match &edge_rec.carrier {
+        EdgeCarrier::Curve(id) | EdgeCarrier::Bounded(id, _) => Some(id.clone()),
+        _ => None,
+    };
+    edge_rec.carrier = EdgeCarrier::new(Some(loop_curve), Some([0.0, 1.0])).unwrap();
+    edge_rec.ends = Some(EdgeEnds {
+        start: v0.clone(),
+        end: v0,
+    });
+    edge_rec.tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.01);
+    if let Some(old_curve) = old_curve {
+        ir.geometry.curves.retain(|c| c.id != old_curve);
+    }
+    ir.geometry.vertices.retain(|v| v.id != v_tmp);
+    let spine = add_curve(
+        &mut ir,
+        "spine",
+        SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                NurbsPoles3::from_lanes(
+                    vec![
+                        Point3::new(BALL, 0.0, BALL),
+                        Point3::new(BALL, LENGTH, BALL),
+                    ],
+                    None,
+                )
+                .unwrap(),
+                false,
+            )
+            .unwrap(),
+        ),
+    );
+    make_blend(&mut ir, &fillet, [(&floor, false), (&wall, false)], &spine);
+    ir.finalize();
+
+    let ctx = service_context();
+    let owners = Owners::new(&ir);
+    let face = owners.face(fillet_face.as_str()).expect("fillet face");
+    let surface = owners.surface(face.surface.as_str()).expect("surface");
+    let placement = Placement::identity();
+    let carrier = Carrier::resolve_in(&owners, surface, placement).expect("carrier");
+    let raw_chart = carrier.chart().expect("chart").clone();
+    let pass = PassAllowance::new(1 << 24);
+    let slice = pass.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    let mut edges = crate::fast_map();
+    for edge in &ir.geometry.edges {
+        let edge_slice = pass.edge_slice();
+        let edge_eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &edge_slice,
+        };
+        let geom = measure_edge(&edge_eval, &owners, edge, &Ok(placement), Work::Row).unwrap();
+        edges.insert(edge.id.as_str(), geom);
+    }
+    let frame = FaceFrame {
+        owners: &owners,
+        edges: &edges,
+        face,
+        chart: &raw_chart,
+        body: placement,
+        alpha: allowance(ir.tolerances.linear.get(), [0.01]),
+    };
+    let resolved = frame.resolve(&eval).expect("resolved boundary");
+    let resolution = match &raw_chart {
+        crate::canonical::surface::Chart::Canal(canal) => canal.parameter_resolution()[0],
+        _ => panic!("expected canal chart"),
+    };
+    let pieces = &resolved.loops[0].outcome.as_ref().unwrap().pieces;
+    assert!(
+        pieces.iter().any(|piece| !piece.synthesized()),
+        "expected the closed curve piece"
+    );
+    let mut bounds: Option<[f64; 2]> = None;
+    for piece in pieces {
+        for uv in [
+            piece.start_uv(&eval, &raw_chart).expect("start_uv"),
+            piece.end_uv(&eval, &raw_chart).expect("end_uv"),
+        ] {
+            bounds = Some(match bounds {
+                Some([lo, hi]) => [lo.min(uv[0]), hi.max(uv[0])],
+                None => [uv[0], uv[0]],
+            });
+        }
+    }
+    let [min_u, max_u] = bounds.expect("non-empty boundary");
+    assert!(
+        max_u - min_u <= resolution,
+        "closed edge endpoints should stay within parameter resolution: {min_u}..{max_u} (res {resolution})"
+    );
+    let mid = crate::face::boundary_u_midpoint(&eval, &raw_chart, &resolved)
+        .expect("midpoint")
+        .expect("non-empty boundary");
+    assert!(
+        mid > 0.45 && mid < 0.55,
+        "expected interior midpoint near 0.5 rather than edge vertex {min_u}, got {mid}"
+    );
+    ctx.finish_session().expect("session");
+}

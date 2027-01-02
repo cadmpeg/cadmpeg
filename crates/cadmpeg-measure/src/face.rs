@@ -24,7 +24,8 @@ use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::canonical::{Carrier, Sources};
 use crate::context::{Eval, Work};
 use crate::extent::{
-    angular_sweep, axial_range, parameter_ranges, sphere_extent, torus_sweep, ExtentTarget,
+    angular_sweep, axial_range, boundary_parameter_ranges, parameter_ranges, sphere_extent,
+    torus_sweep, ExtentTarget,
 };
 use crate::failure::{settle, Measure, Missing, Outcome};
 use crate::flux::{
@@ -1889,16 +1890,28 @@ pub(crate) fn boundary_u_midpoint(
     chart: &Chart<'_>,
     resolved: &ResolvedFace<'_>,
 ) -> Measure<Option<f64>> {
-    let mut min_u = f64::INFINITY;
-    let mut max_u = f64::NEG_INFINITY;
+    let mut bounds: Option<[f64; 2]> = None;
     for resolution in &resolved.loops {
         let resolved_loop = resolution.outcome.as_ref().map_err(Clone::clone)?;
         for piece in &resolved_loop.pieces {
             for [u, _] in [piece.start_uv(eval, chart)?, piece.end_uv(eval, chart)?] {
-                min_u = min_u.min(u);
-                max_u = max_u.max(u);
+                bounds = Some(match bounds {
+                    Some([min_u, max_u]) => [min_u.min(u), max_u.max(u)],
+                    None => [u, u],
+                });
             }
         }
     }
-    Ok((min_u <= max_u).then_some(0.5 * (min_u + max_u)))
+    let Some([min_u, max_u]) = bounds else {
+        return Ok(None);
+    };
+    let resolution = match chart {
+        Chart::Canal(canal) => canal.parameter_resolution()[0],
+        _ => 0.0,
+    };
+    if max_u - min_u > resolution {
+        return Ok(Some(0.5 * (min_u + max_u)));
+    }
+    let [u, _] = boundary_parameter_ranges(eval, chart, resolved)?;
+    Ok((u.min <= u.max).then_some(0.5 * (u.min + u.max)))
 }
