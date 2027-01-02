@@ -144,6 +144,18 @@ fn a_zero_block_can_stand_before_the_count_of_typed_face_groups() {
             "{zeros}"
         );
     }
+    let trailing = [first, first_member, second, second_member, OFFSET, LENGTH];
+    assert_eq!(
+        read_bytes(&block, &trailing),
+        Ok((DesignThreadForm::StandardOwnersTrailing, groups.to_vec()))
+    );
+    let mut marked = block.clone();
+    let block_end = marked.len() - groups.len() * TYPED_LOCAL_REFERENCE_LEN - 4;
+    marked[block_end - 1] = 1;
+    assert_eq!(
+        read_bytes(&marked, &references),
+        Err(ThreadRefusal::Payload)
+    );
 
     // The owner-marked prologue.
     block.splice(20..21, [1, 0, 0, 0, 0]);
