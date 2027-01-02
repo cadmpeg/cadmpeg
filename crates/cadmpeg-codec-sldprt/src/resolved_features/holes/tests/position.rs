@@ -13,7 +13,6 @@ use crate::resolved_features::holes::{
 use crate::resolved_features::parameters::enrich_history_parameters;
 use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::resolved_features::stream_votes::StreamVotes;
-use crate::resolved_features::stream_votes::StreamVotes;
 use std::collections::BTreeMap;
 
 fn position_source(hole: &Feature, lane: &FeatureInputLane) -> Option<u32> {

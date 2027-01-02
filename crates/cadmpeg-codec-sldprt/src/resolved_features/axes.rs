@@ -902,11 +902,11 @@ impl RevolutionInputs<'_> {
                     Some((*lane, (*line, sense)))
                 });
                 // The line of the stream of the active configuration decides.
-                let mut read = lines_of_lanes.collect::<Vec<_>>();
-                if read.iter().any(|(lane, _)| votes.is_active(lane)) {
-                    read.retain(|(lane, _)| votes.is_active(lane));
+                let mut stated = lines_of_lanes.collect::<Vec<_>>();
+                if stated.iter().any(|(lane, _)| votes.is_active(lane)) {
+                    stated.retain(|(lane, _)| votes.is_active(lane));
                 }
-                if let Some(input) = walked_input(read.into_iter().map(|(_, line)| line)) {
+                if let Some(input) = walked_input(stated.into_iter().map(|(_, line)| line)) {
                     let input = RevolutionInput {
                         profile: read.and_then(|input| input.profile),
                         first_of_several: several,

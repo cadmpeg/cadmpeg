@@ -222,8 +222,6 @@ impl<'a> Objects<'a> {
             face_moves: move_face_directions(histories, lanes, part_version, votes),
             hole_positions,
             hole_profiles,
-            // One part has one active slot.
-            active_slot: _,
             plane_frames,
             helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes, votes)?,
             patterns: pattern_operands(nodes, histories, lanes, part_version, votes)?,
