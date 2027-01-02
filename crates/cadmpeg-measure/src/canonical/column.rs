@@ -1275,7 +1275,7 @@ impl<'a> Isoline<'a> {
                 duv,
                 dvv,
             };
-            let offset = match cadmpeg_ir::eval::offset_surface_partials(support, distance) {
+            let offset = match cadmpeg_ir::eval::offset_surface_partials_plain(support, distance) {
                 Ok(offset) => offset,
                 Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
                     return Err(limit.into())
