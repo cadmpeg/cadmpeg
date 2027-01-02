@@ -4832,7 +4832,7 @@ fn pcurve_locus_witness(
     Ok(true)
 }
 
-fn curve_parameter_near_point(
+pub(crate) fn curve_parameter_near_point(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
     curve_id: &CurveId,
@@ -5023,7 +5023,7 @@ fn pcurve_selection_uv(
     }
 }
 
-fn pcurve_surface_closest(
+pub(crate) fn pcurve_surface_closest(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
@@ -5183,7 +5183,7 @@ fn cached_pcurve_selection_seeds(
     Ok(seeds)
 }
 
-fn pcurve_selection_seeds(
+pub(crate) fn pcurve_selection_seeds(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
     geometry: &PcurveGeometry,

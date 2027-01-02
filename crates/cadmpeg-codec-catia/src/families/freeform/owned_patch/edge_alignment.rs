@@ -54,13 +54,13 @@ fn fit_on_surface(
     lift: impl Fn(Point2) -> Option<Point3>,
 ) -> Option<(PcurveGeometry, f64)> {
     let range = curve.full_knot_endpoints();
-    let fit = tolerances
-        .iter()
-        .find_map(|tolerance| fit_edge_with_error(range, &uv_at, *tolerance))?;
-    let nurbs = PcurveNurbs::project(&fit, |pole| Point2::new(pole.x, pole.y)).ok()?;
-    let pcurve = PcurveGeometry::Nurbs { nurbs };
-    let error = lift_error(curve, &pcurve, max_lift, lift)?;
-    Some((pcurve, error))
+    tolerances.iter().find_map(|tolerance| {
+        let fit = fit_edge_with_error(range, &uv_at, *tolerance)?;
+        let nurbs = PcurveNurbs::project(&fit, |pole| Point2::new(pole.x, pole.y)).ok()?;
+        let pcurve = PcurveGeometry::Nurbs { nurbs };
+        let error = lift_error(curve, &pcurve, max_lift, &lift)?;
+        Some((pcurve, error))
+    })
 }
 
 fn lift_error(
@@ -265,7 +265,7 @@ fn reproject_with_order(
         )
     };
     let (pcurve, lift_error_mm) = match surface {
-        SolvedSurfaceGeometry::Nurbs(spline) => project_spline(edge, spline, seed_fn)?,
+        SolvedSurfaceGeometry::Nurbs(spline) => project_bounded(edge, spline, seed_fn, max_lift)?,
         analytic => {
             let range = edge.curve.full_knot_endpoints();
             let project = |parameter| {
@@ -309,6 +309,15 @@ pub(super) fn project_spline(
     spline: &NurbsSurface,
     seed: impl Fn(f64) -> Option<Point2>,
 ) -> Option<(PcurveGeometry, f64)> {
+    project_bounded(edge, spline, seed, GAP_MM)
+}
+
+fn project_bounded(
+    edge: &Use,
+    spline: &NurbsSurface,
+    seed: impl Fn(f64) -> Option<Point2>,
+    tolerance: f64,
+) -> Option<(PcurveGeometry, f64)> {
     let range = edge.curve.full_knot_endpoints();
     let lift = |uv: Point2| {
         eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, spline, uv.u, uv.v)
@@ -319,6 +328,7 @@ pub(super) fn project_spline(
         let fraction = cadmpeg_ir::scalar::parameter_fraction(parameter, range[0], range[1])?.get();
         let seed = seed(fraction)?;
         let point = curve_point(&edge.curve, parameter)?;
+
         let uv = eval::nurbs_surface_parameter_and_point_near_point(
             EvaluationAdmission::Standard,
             spline,
@@ -329,22 +339,37 @@ pub(super) fn project_spline(
         .ok()??
         .get();
         let lifted = lift(uv)?;
-        (point.distance(lifted) <= GAP_MM).then_some([uv.u, uv.v, 0.0])
+        (point.distance(lifted) <= tolerance).then_some([uv.u, uv.v, 0.0])
     };
     let project = memoize(project);
-    fit_on_surface(&edge.curve, project, &UV_FITS, GAP_MM, lift)
+    fit_on_surface(&edge.curve, project, &UV_FITS, tolerance, lift).or_else(|| {
+        let direct = |t| {
+            let fraction = cadmpeg_ir::scalar::parameter_fraction(t, range[0], range[1])?.get();
+            let point = seed(fraction)?;
+            (lift(point)?.distance(curve_point(&edge.curve, t)?) <= tolerance)
+                .then_some([point.u, point.v, 0.0])
+        };
+        fit_on_surface(&edge.curve, direct, &UV_FITS, tolerance, lift)
+    })
 }
 
 /// Only clamped curves interpolate their first and last poles.
 pub(super) fn at_vertices(edge: &Use, ends: [Point3; 2]) -> Option<(NurbsCurve, f64)> {
-    let curve = &edge.curve;
+    if edge.vertices[0].0 == edge.vertices[1].0 {
+        return None;
+    }
+    let (fitted, gap) = pin_ends(&edge.curve, ends)?;
+    (gap > ENDPOINT_ROUNDOFF_MM && gap <= cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
+        .then_some((fitted, gap))
+}
+
+pub(super) fn pin_ends(curve: &NurbsCurve, ends: [Point3; 2]) -> Option<(NurbsCurve, f64)> {
     let range = curve.full_knot_endpoints();
     if cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
         curve.degree(),
         curve.knots(),
         curve.pole_count(),
     )? != range
-        || edge.vertices[0].0 == edge.vertices[1].0
     {
         return None;
     }
@@ -360,8 +385,68 @@ pub(super) fn at_vertices(edge: &Use, ends: [Point3; 2]) -> Option<(NurbsCurve, 
         gap = gap.max(point.distance(target));
         target
     })?;
-    (gap > ENDPOINT_ROUNDOFF_MM && gap <= cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
-        .then_some((fitted, gap))
+    Some((fitted, gap))
+}
+
+/// Near a collapsed end, an independently fitted edge can project onto
+/// the opposite rail. Keep the exact isocurve in the shared edge domain.
+pub(super) fn tip_rail(
+    edge: &Use,
+    surface: &SolvedSurfaceGeometry,
+    range: [f64; 2],
+    same: bool,
+) -> Option<NurbsCurve> {
+    let SolvedSurfaceGeometry::Nurbs(spline) = surface else {
+        return None;
+    };
+    let [a, b] = edge.curve.full_knot_endpoints();
+    let uv = |t| evaluate_uv(&edge.pcurve, t).map(|p| [p.u, p.v]);
+    let mut ends = [uv(a)?, uv(b)?];
+    // Only the boundary itself is a rail. Nearby interior trims must
+    // retain their own fitted curve and endpoint offsets.
+    let v = ends[0][1];
+    let knots = spline.v_knots();
+    if v != ends[1][1] || (v != *knots.first()? && v != *knots.last()?) {
+        return None;
+    }
+    let collapsed = |i| {
+        let Some(p) = spline.pole(i, 0) else {
+            return false;
+        };
+        (1..spline.v_count()).all(|j| {
+            spline
+                .pole(i, j)
+                .is_some_and(|q| p.get().distance(q.get()) <= GAP_MM)
+        })
+    };
+    if !collapsed(0) && !collapsed(spline.u_count().checked_sub(1)?) {
+        return None;
+    }
+    if !same {
+        ends.reverse();
+    }
+    crate::nurbs::exact_isocurve(spline, ends, range)
+}
+
+pub(super) fn rail_matches(
+    curve: &NurbsCurve,
+    edge: &Use,
+    surface: &SolvedSurfaceGeometry,
+    same: bool,
+) -> bool {
+    let range = curve.full_knot_endpoints();
+    let local = edge.curve.full_knot_endpoints();
+    (0..=LOCUS_STEPS).all(|step| {
+        let f = f64::from(step) / f64::from(LOCUS_STEPS);
+        let t = interval_parameter(local, if same { f } else { 1. - f });
+        let Some(point) = curve_point(curve, interval_parameter(range, f)) else {
+            return false;
+        };
+        curve_point(&edge.curve, t).is_some_and(|p| p.distance(point) <= GAP_MM)
+            && evaluate_uv(&edge.pcurve, t)
+                .and_then(|uv| solved_lift(surface, uv))
+                .is_some_and(|p| p.distance(point) <= GAP_MM)
+    })
 }
 
 pub(super) fn fits_surface(edge: &Use, surface: &SolvedSurfaceGeometry) -> bool {
@@ -389,6 +474,81 @@ pub(super) fn on_recovered_curve(
         }
     }
     reproject_with_order(edge, occurrence, surface, GAP_MM, same)
+}
+
+pub(super) fn lifted_endpoint(
+    side: &Use,
+    surface: &SolvedSurfaceGeometry,
+    t: f64,
+) -> Option<Point3> {
+    solved_lift(surface, evaluate_uv(&side.pcurve, t)?)
+}
+
+/// Restrict a space curve only at a station supplied by the incident chart.
+/// The fitted 2D image may depart from that curve by the recorded map
+/// accuracy. Neither the vertex nor the station search uses this allowance.
+pub(super) fn recover_mapped(
+    edge: &Use,
+    occ: &Use,
+    surface: &SolvedSurfaceGeometry,
+    other: &SolvedSurfaceGeometry,
+) -> Option<(Use, Option<Use>)> {
+    let accuracy = occ.inferred_accuracy?;
+    let limit = accuracy.bound_mm + GAP_MM;
+    if let Some(result) = reproject_with_tolerance(edge, occ, surface, limit) {
+        return Some((result, None));
+    }
+    let same = edge_relation(edge, occ)?;
+    let mut cut = edge.curve.full_knot_endpoints();
+    let bounds = cut;
+    for (i, pt) in accuracy.stations.into_iter().enumerate() {
+        let Some(pt) = pt else {
+            continue;
+        };
+        let k = if same { i } else { 1usize.checked_sub(i)? };
+        let endpoint = curve_point(&edge.curve, cut[k])?;
+        if endpoint.distance(pt) <= GAP_MM || endpoint.distance(pt) > limit {
+            continue;
+        }
+        let seed = Minimum {
+            parameter: cut[k],
+            value: endpoint.distance(pt),
+        };
+        let gap = |t| {
+            curve_point(&edge.curve, t)
+                .map(|p| p.distance(pt))
+                .ok_or(())
+        };
+        let best = narrowed(bounds, seed, PROJECTION_STEPS, f64::NEG_INFINITY, gap).ok()?;
+        if best.value <= GAP_MM {
+            cut[k] = best.parameter;
+        }
+    }
+    if cut == bounds || cut[0] >= cut[1] {
+        return None;
+    }
+    let mut restricted = edge.clone();
+    restricted.curve = edge.curve.restricted(cut, 0.).ok()?;
+    // A previously trimmed spline still declares the old interval on its
+    // wrapper. Restrict the basis itself so that both curves end together.
+    let basis = match &edge.pcurve {
+        PcurveGeometry::Trimmed(trim)
+            if trim.same_sense() && trim.parameter_range().endpoints() == bounds =>
+        {
+            trim.basis()
+        }
+        geometry => geometry,
+    };
+    if let PcurveGeometry::Nurbs { nurbs } = basis {
+        restricted.pcurve = PcurveGeometry::Nurbs {
+            nurbs: nurbs.restricted(cut, 0.).ok()?,
+        };
+    }
+    if !fits_surface(&restricted, other) {
+        return None;
+    }
+    let result = reproject_with_tolerance(&restricted, occ, surface, limit)?;
+    Some((result, Some(restricted)))
 }
 
 #[cfg(test)]
@@ -429,6 +589,124 @@ mod tests {
             inferred_accuracy: None,
             lift_error_mm: 0.0,
         }
+    }
+
+    #[test]
+    fn collapsed_rail_preserves_shared_edge_order_and_range() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
+        let patch = |width| {
+            let axis = || NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false);
+            let rows = vec![
+                vec![Point3::new(0., 0., 0.), Point3::new(0., 1., 0.)],
+                vec![Point3::new(1., 0., 0.), Point3::new(1., width, 0.)],
+            ];
+            let grid = NurbsPoleGrid::from_lanes(rows, None).expect("grid");
+            SolvedSurfaceGeometry::Nurbs(
+                NurbsSurface::new(axis(), axis(), grid, false).expect("patch"),
+            )
+        };
+        let side = edge(vec![Point2::new(0.25, 1.), Point2::new(1., 1.)], true);
+        let range = [2., 5.];
+        let rail = tip_rail(&side, &patch(0.), range, false).expect("reversed rail");
+        assert_eq!(rail.full_knot_endpoints(), range);
+        assert_eq!(curve_point(&rail, 2.), Some(Point3::new(1., 0., 0.)));
+        assert_eq!(curve_point(&rail, 5.), Some(Point3::new(0.25, 0.75, 0.)));
+        let mut occurrence = side.clone();
+        occurrence.curve = tip_rail(&side, &patch(0.), [0., 1.], true).expect("local rail");
+        assert!(rail_matches(&rail, &occurrence, &patch(0.), false));
+        assert!(!rail_matches(&rail, &occurrence, &patch(0.), true));
+        assert!(!rail_matches(&rail, &occurrence, &patch(0.01), false));
+        assert!(tip_rail(&side, &patch(1.), range, true).is_none());
+        let inset = 1.0_f64.next_down();
+        let interior = edge(vec![Point2::new(0., inset), Point2::new(1., inset)], true);
+        assert!(tip_rail(&interior, &patch(0.), range, true).is_none());
+        let diagonal = edge(vec![Point2::new(0., 0.), Point2::new(1., 1.)], true);
+        assert!(tip_rail(&diagonal, &patch(0.), range, true).is_none());
+    }
+
+    #[test]
+    fn mapped_projection_requires_a_native_bound_and_a_compatible_traversal() {
+        let plane = |z| {
+            SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0., 0., z),
+                    Vector3::new(0., 0., 1.),
+                    Vector3::new(1., 0., 0.),
+                )
+                .expect("plane"),
+            )
+        };
+        let first = edge(vec![Point2::new(0., 0.), Point2::new(1., 0.)], true);
+        let mut second = first.clone();
+        second.forward = false;
+        let project = |side: &Use| recover_mapped(&first, side, &plane(0.004), &plane(0.0));
+        assert!(project(&second).is_none());
+        let accuracy = |bound_mm| {
+            Some(super::super::InferredEdgeAccuracy {
+                source: 1,
+                bound_mm,
+                stations: [None; 2],
+            })
+        };
+        second.inferred_accuracy = accuracy(0.002);
+        assert!(project(&second).is_none());
+        second.inferred_accuracy = accuracy(0.004);
+        let (mapped, peer) = project(&second).expect("corroborated bound");
+        assert!(peer.is_none());
+        assert_eq!(mapped.vertices, first.vertices);
+        assert!((mapped.lift_error_mm - 0.004).abs() < 1e-10);
+        second.forward = true;
+        assert!(project(&second).is_none());
+    }
+
+    #[test]
+    fn shortening_a_mapped_edge_requires_a_station_on_the_curve() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
+        let axis = || NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false);
+        let rows = [0.02, 1.].map(|x| [0., 1.].map(|y| Point3::new(x, y, 0.)).to_vec());
+        let grid = NurbsPoleGrid::from_lanes(rows.to_vec(), None).expect("grid");
+        let patch = SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::new(axis(), axis(), grid, false).expect("patch"),
+        );
+        let peer = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0., 0., 0.),
+                Vector3::new(0., 0., 1.),
+                Vector3::new(1., 0., 0.),
+            )
+            .expect("plane"),
+        );
+        let first = edge(vec![Point2::new(0., 0.), Point2::new(1., 0.)], true);
+        let recover = |prior: &Use, y| {
+            let mut second = first.clone();
+            second.forward = false;
+            second.inferred_accuracy = Some(super::super::InferredEdgeAccuracy {
+                source: 1,
+                bound_mm: 0.011,
+                stations: [Some(Point3::new(0.01, y, 0.)), None],
+            });
+            recover_mapped(prior, &second, &patch, &peer)
+        };
+        assert!(recover(&first, 0.002).is_none());
+        let (mapped, restricted) = recover(&first, 0.).expect("station on edge");
+        let restricted = restricted.expect("trimmed peer");
+        let range = restricted.curve.full_knot_endpoints();
+        assert!((range[0] - 0.01).abs() <= GAP_MM);
+        assert_eq!(mapped.curve.full_knot_endpoints(), range);
+        assert_eq!(restricted.vertices, first.vertices);
+        assert!(fits_surface(&restricted, &peer));
+
+        let mut wrapped = first.clone();
+        wrapped.pcurve = PcurveGeometry::Trimmed(
+            cadmpeg_ir::geometry::pcurve::TrimmedPcurve::try_new(
+                [0., 1.],
+                true,
+                Box::new(first.pcurve.clone()),
+            )
+            .expect("previously trimmed spline"),
+        );
+        let (_, other) = recover(&wrapped, 0.).expect("same station on trimmed basis");
+        assert_eq!(other.expect("trimmed peer").pcurve, restricted.pcurve);
     }
 
     #[test]

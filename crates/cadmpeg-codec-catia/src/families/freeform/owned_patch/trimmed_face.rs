@@ -98,6 +98,7 @@ struct Trim {
     alternate_line: Option<LinePcurve>,
     bound_origin_alternative: bool,
     symmetric_line: bool,
+    map_encoding: Option<crate::wire::bytes::AllocationReferenceEncoding>,
     inferred_accuracy: Option<InferredEdgeAccuracy>,
 }
 
@@ -1152,6 +1153,7 @@ where
             let map = resolve_map()?;
             let bound_mm = lookup.mapped_fit_tolerance(map, p)?;
             Some(InferredEdgeAccuracy {
+                stations: [None; 2],
                 source: (self.physical)(self.records[map].byte_offset())?,
                 bound_mm,
             })
@@ -1330,6 +1332,7 @@ where
             alternate_line,
             bound_origin_alternative,
             symmetric_line,
+            map_encoding: curve_map_ref.map(|reference| reference.encoding),
             inferred_accuracy,
         })
     }
@@ -1816,6 +1819,20 @@ impl DecodedFace<'_> {
         Some(patch)
     }
 
+    /// Fit the complete native chart for projecting independently established shell edges.
+    pub(super) fn full_rolling_surface(&self) -> Option<SolvedSurfaceGeometry> {
+        if !matches!(
+            self.carrier,
+            Carrier::RollingBall(..) | Carrier::OwnedRollingBall { .. }
+        ) {
+            return None;
+        }
+        let bounds = self.carrier.bounds()?;
+        let a = self.carrier.point([bounds[0][0], bounds[1][0]]);
+        let b = self.carrier.point([bounds[0][1], bounds[1][1]]);
+        self.carrier.solved([[a[0], b[0]], [a[1], b[1]]])
+    }
+
     /// Leave projection room at a displaced trim without extrapolating
     /// the native rolling rail or shrinking a previously extended span.
     pub(super) fn extended_corner_surface(&self, patch: &Patch) -> Option<SolvedSurfaceGeometry> {
@@ -1980,6 +1997,15 @@ fn clamp_chart(carrier: &Carrier<'_>, [u, v]: [f64; 2]) -> Option<[f64; 2]> {
     } else {
         CHART_SLACK
     };
+    if let Carrier::Cylinder(cylinder) = carrier {
+        let [theta, z] = carrier.point([u, v]);
+        let [bounded, _] = carrier.point([u.clamp(lo, hi), v]);
+        if (u < lo - CHART_SLACK || u > hi + CHART_SLACK)
+            && (theta - bounded).abs() * cylinder.surface.radius().get() <= GAP_MM
+        {
+            return Some([theta, z]);
+        }
+    }
     if u < lo - CHART_SLACK || u > hi + CHART_SLACK || v < v_lo - v_slack || v > v_hi + v_slack {
         return None;
     }
@@ -2789,6 +2815,18 @@ fn fit_ring(
             return Some([u, v]);
         }
         let uv = [u, v];
+        // A pcurve can turn back across the last rail between two in-domain stations.
+        // Clip only during recovery. The resulting pcurve must pass the lift check below.
+        if recover
+            && matches!(
+                carrier,
+                Carrier::OwnedRollingBall { .. } | Carrier::RollingBall(..)
+            )
+            && (u < lo - CHART_SLACK || u > hi + CHART_SLACK)
+            && (u - u.clamp(lo, hi)).abs() <= cadmpeg_ir::units::COINCIDENCE_TOLERANCE
+        {
+            return clamp_chart(carrier, [u.clamp(lo, hi), v]);
+        }
         clamp_chart(carrier, uv).or_else(|| {
             (context.transverse_recovery == TransverseRecovery::Clamp)
                 .then(|| recover_rolling_chart(carrier, uv))?
@@ -2837,6 +2875,7 @@ fn fit_ring(
     };
     let mut spline_endpoint_shift_mm = 0.0_f64;
     let mut paired_vertices = BTreeSet::new();
+    let mut endpoint_vertex_shift = 0.0_f64;
     let mut tensor_station_vertices = BTreeSet::new();
     let mut extended_join_used = false;
     let joints = if trims.len() == 2 {
@@ -2854,6 +2893,24 @@ fn fit_ring(
                     trims[i].stations[usize::from(topological[i])],
                     trims[j].stations[usize::from(!topological[j])],
                 ];
+                if matches!(carrier, Carrier::Cylinder(_))
+                    && !trims[i].pcurve.is_line()
+                    && !trims[j].pcurve.is_line()
+                    && trims[i].primary_stations[usize::from(topological[i])].is_some()
+                    && trims[j].primary_stations[usize::from(!topological[j])].is_some()
+                {
+                    if let Some(pair) =
+                        joint_recovery::paired_station_join([&trims[i], &trims[j]], stations, site)
+                    {
+                        let gap =
+                            site(trims[i].uv(pair[0])?)?.distance(site(trims[j].uv(pair[1])?)?);
+                        if gap > GAP_MM {
+                            paired_vertices.insert(trims[i].vertices[usize::from(topological[i])]);
+                            endpoint_vertex_shift = endpoint_vertex_shift.max(gap * 0.5);
+                            return Some(pair);
+                        }
+                    }
+                }
                 let candidate = witnessed(i, j)
                     .or_else(|| {
                         let pair = joint_recovery::primary_spline_join(
@@ -2960,6 +3017,54 @@ fn fit_ring(
                         )
                     });
                 candidate
+                    .or_else(|| {
+                        // When both sides split the same pcurve, a unique station inside
+                        // its native map also locates the join on the second occurrence.
+                        if trims[i].source == trims[j].source && !trims[i].pcurve.is_line() {
+                            let valid = |t: &Trim, s: Option<f64>| {
+                                s.filter(|u| {
+                                    t.mapped_range.is_some_and(|r| (r[0]..=r[1]).contains(u))
+                                })
+                            };
+                            let ([Some(t), None] | [None, Some(t)]) =
+                                [valid(&trims[i], stations[0]), valid(&trims[j], stations[1])]
+                            else {
+                                return None;
+                            };
+                            if [i, j]
+                                .iter()
+                                .all(|&k| (trims[k].range[0]..=trims[k].range[1]).contains(&t))
+                            {
+                                return Some([t, t]);
+                            }
+                        }
+                        None
+                    })
+                    .or_else(|| {
+                        if !recover {
+                            return None;
+                        }
+                        let sides = [&trims[i], &trims[j]];
+                        let pair = match carrier {
+                            Carrier::Cylinder(_)
+                            | Carrier::OwnedRollingBall { .. }
+                            | Carrier::RollingBall(..)
+                            | Carrier::Tensor(..)
+                            | Carrier::CachedTensor(..)
+                            | Carrier::OffsetTensor(..) => {
+                                joint_recovery::paired_station_join(sides, stations, site)?
+                            }
+                            Carrier::Plane(_) => {
+                                joint_recovery::planar_split(sides, stations, site)?
+                            }
+                            _ => return None,
+                        };
+                        let a = site(trims[i].uv(pair[0])?)?;
+                        let b = site(trims[j].uv(pair[1])?)?;
+                        endpoint_vertex_shift = endpoint_vertex_shift.max(a.distance(b) * 0.5);
+                        paired_vertices.insert(trims[i].vertices[usize::from(topological[i])]);
+                        Some(pair)
+                    })
             })
             .collect::<Option<Vec<_>>>()?
     };
@@ -3278,7 +3383,12 @@ fn fit_ring(
         inner_starts: Vec::new(),
         recovery: super::SheetBoundaryRecovery {
             untransferred_plane_bounds,
+            wide_edge: trims.iter().any(|trim| {
+                trim.map_encoding
+                    == Some(crate::wire::bytes::AllocationReferenceEncoding::TaggedU24)
+            }),
             rolling_extension_mm,
+            endpoint_vertex_shift,
             spherical_station_shift_mm,
             spline_endpoint_shift_mm,
             paired_station_vertex,

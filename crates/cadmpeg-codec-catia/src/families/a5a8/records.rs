@@ -29,6 +29,7 @@ const EPS_GUIDE_DIRECTION_UNIT: f64 = 1.0e-9;
 const EPS_ROLLING_BALL: f64 = 1.0e-9;
 pub(in crate::families) const EPS_OWNED_ROLLING_BALL: f64 = 1.0e-5;
 const COLLAPSED_RAIL_TOLERANCE_MM: f64 = 0.00005;
+const ANCHORED_RAIL_LIMIT_MM: f64 = 0.001;
 const CONSTRUCTION_RAIL_PROJECTION_MM: f64 = 0.000_002;
 const COLLAPSED_STATION_CHORD_MM: f64 = 0.01;
 
@@ -1245,6 +1246,14 @@ fn parse_a5_curve_payload(
         }
         match data.get(at..at.checked_add(2_usize)?) {
             Some([0x0c, _]) => at = at.checked_add(1_usize)?,
+            Some([0x08, 4 | 6]) if owned => {
+                // A wide leading-site marker occupies two bytes after 08.
+                if *data.get(at.checked_add(2)?)? < 0x40 {
+                    return None;
+                }
+                at = at.checked_add(3)?;
+            }
+
             Some([0x08, marker])
                 if a5_int(*marker).is_some() || *marker == 0x0f || owned && *marker % 4 == 3 =>
             {
@@ -1721,10 +1730,11 @@ fn project_rolling_ball_rails(
         );
         FinitePoint3::new(center.get().translated(direction, radius))?
     };
-    let shift = first
-        .distance(limit1.get())
-        .max(second.distance(limit2.get()));
-    (shift <= CONSTRUCTION_RAIL_PROJECTION_MM).then_some((
+    let a = first.distance(limit1.get());
+    let b = second.distance(limit2.get());
+    let shift = a.max(b);
+    // At least one rail must independently confirm the construction radius.
+    (a.min(b) <= CONSTRUCTION_RAIL_PROJECTION_MM && shift <= ANCHORED_RAIL_LIMIT_MM).then_some((
         RollingBallSite {
             limit1,
             limit2,

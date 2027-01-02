@@ -658,6 +658,7 @@ fn incidence_parameter(
         (2, 1, [0x80, ..]) if tail.len() == 9 => scalar(1, false)?,
         (2, 1, [0x80, ..]) if tail.len() == 10 && tail[9] % 4 == 1 => scalar(1, true)?,
         (2, 1, [0x80, ..]) if tail.len() == 11 && tail[9] == 0x04 => scalar(1, true)?,
+        (2, _, [0, ..]) if tail.len() == 19 && tail[9] == 0x04 => scalar([1, 11][lane], lane == 0)?,
         (2, _, [0, ..]) if tail.len() == 19 && tail[9] % 4 == 1 && tail[18] % 4 == 1 => {
             scalar(lane.checked_mul(9)?.checked_add(1)?, true)?
         }
@@ -733,4 +734,33 @@ mod tests {
     use super::*;
 
     mod map_identity;
+
+    #[test]
+    fn tagged_arc_and_absolute_station_share_a_two_lane_incidence() {
+        let mut bytes = vec![0x82, 5, 9, 0];
+        bytes.extend_from_slice(&0.25_f64.to_le_bytes());
+        bytes.extend_from_slice(&[4, 0x45]);
+        bytes.extend_from_slice(&2.25_f64.to_le_bytes());
+        let read = |bytes: &[u8], curve| {
+            incidence_parameter(
+                bytes,
+                0,
+                curve,
+                Domain {
+                    range: [0., 4.],
+                    knots: Some((&[0., 2., 4.], 1, 0)),
+                    line: false,
+                },
+                &|_, r| usize::try_from(r.value).ok(),
+                &mut LaneRefusals::new(),
+            )
+            .map(|r| r.0)
+        };
+        assert_eq!(read(&bytes, 1), Some(2.25));
+        assert_eq!(read(&bytes, 2), Some(2.25));
+        bytes[13] = 0x46;
+        assert_eq!(read(&bytes, 1), None);
+        bytes.pop();
+        assert_eq!(read(&bytes, 2), None);
+    }
 }

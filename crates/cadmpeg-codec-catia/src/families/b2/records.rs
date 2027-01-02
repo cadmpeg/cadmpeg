@@ -609,6 +609,30 @@ pub(in crate::families) fn owned_edge_nodes<'a>(
     edge_nodes(data, records, true)
 }
 
+fn wide_edge_references(data: &[u8], at: &mut usize) -> Option<[AllocationReference; 5]> {
+    let wide = |at: &mut usize| {
+        if *data.get(*at)? != 0x0e {
+            return None;
+        }
+        let value = View::u24_le_at(data, at.checked_add(1)?)?;
+        *at = at.checked_add(4)?;
+        Some(AllocationReference {
+            value,
+            encoding: AllocationReferenceEncoding::TaggedU24,
+        })
+    };
+    let map = wide(at)?;
+    if u16::try_from(map.value).is_ok() {
+        return None;
+    }
+    let start = allocation_reference(data, at)?;
+    let end = allocation_reference(data, at)?;
+    let a = wide(at)?;
+    let b = wide(at)?;
+    (a.value == map.value.checked_add(1)? && b.value == a.value.checked_add(1)?)
+        .then_some([map, start, end, a, b])
+}
+
 fn edge_nodes<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
@@ -631,13 +655,25 @@ fn edge_nodes<'a>(
             return None;
         }
         let mut at = frame.payload;
-        let references = [
-            allocation_reference(data, &mut at)?,
-            allocation_reference(data, &mut at)?,
-            allocation_reference(data, &mut at)?,
-            allocation_reference(data, &mut at)?,
-            allocation_reference(data, &mut at)?,
-        ];
+        let references = if let Some((refs, next)) = owned
+            .then(|| {
+                let mut next = at;
+                let refs = wide_edge_references(data.get(..frame.end)?, &mut next)?;
+                (next.checked_add(1)? == frame.end).then_some((refs, next))
+            })
+            .flatten()
+        {
+            at = next;
+            refs
+        } else {
+            [
+                allocation_reference(data, &mut at)?,
+                allocation_reference(data, &mut at)?,
+                allocation_reference(data, &mut at)?,
+                allocation_reference(data, &mut at)?,
+                allocation_reference(data, &mut at)?,
+            ]
+        };
         let [curve_ref, start_vertex_ref, end_vertex_ref, start_parameter_ref, end_parameter_ref] =
             references.map(|reference| reference.value);
         let reference_encodings = references.map(|reference| reference.encoding);
@@ -656,6 +692,7 @@ fn edge_nodes<'a>(
                 && matches!(
                     (terminal.encoding, terminal.value),
                     (AllocationReferenceEncoding::Selector2, 4 | 6)
+                        | (AllocationReferenceEncoding::BackwardDistance, 6)
                 ));
         terminal_allowed.then_some(B2EdgeNode {
             pos: frame.pos,

@@ -116,6 +116,9 @@ where
         self.refit_on_disputed_vertices(refusal)?;
         self.recover_rolling_boundaries();
         self.retry_on_witnesses();
+        if !self.pending.is_empty() {
+            self.retry_pending(&self.endpoints.native_sites());
+        }
         let endpoints = std::mem::take(&mut self.endpoints);
         endpoints.resolve(&mut self.patches);
         self.refit_rolling_on_neighbors(refusal);
@@ -255,9 +258,10 @@ where
     /// Fits each patch that misses a disputed vertex again on it, or puts the
     /// patch behind the others where that fails.
     fn refit_on_disputed_vertices(&mut self, refusal: &mut LaneRefusals) -> Result<(), CodecError> {
-        let disputed = self.disputed_vertices();
-        let plane_sites = self.endpoints.plane_refit_sites(&self.patches);
-        if disputed.is_empty() && plane_sites.is_empty() {
+        let mut disputed = self.disputed_vertices();
+        self.endpoints.split_sites(&mut disputed);
+        let boundary_sites = self.endpoints.boundary_refit_sites(&self.patches);
+        if disputed.is_empty() && boundary_sites.is_empty() {
             return Ok(());
         }
         let patches = std::mem::take(&mut self.patches);
@@ -265,11 +269,11 @@ where
         let mut replacements = Vec::new();
         for (index, patch) in patches.iter().enumerate() {
             let combined;
-            let sites = match (disputed.get(&patch.body), plane_sites.get(&patch.face)) {
-                (Some(common), Some(plane)) => {
+            let sites = match (disputed.get(&patch.body), boundary_sites.get(&patch.face)) {
+                (Some(common), Some(boundary)) => {
                     combined = common
                         .iter()
-                        .chain(plane)
+                        .chain(boundary)
                         .map(|(&vertex, &point)| (vertex, point))
                         .collect();
                     &combined
@@ -339,8 +343,68 @@ where
                 Some(refit)
             })
             .collect::<Vec<_>>();
+        let mut alternates = Vec::new();
+        for patch in &patches {
+            if !matches!(patch.surface_fit, Some(SheetSurfaceFit::RollingBall { .. }))
+                || !patch.inner_starts.is_empty()
+            {
+                continue;
+            }
+            let peers = &uses[&patch.body];
+            if patch.recovery.endpoint_vertex_shift == 0.0
+                && !patch.sides.iter().any(|s| {
+                    peers[&s.edge].iter().any(|(f, other)| {
+                        *f != patch.face
+                            && s.vertices.iter().any(|(v, p)| {
+                                other
+                                    .vertices
+                                    .iter()
+                                    .any(|(id, q)| id == v && p.distance(*q) > GAP_MM)
+                            })
+                    })
+                })
+            {
+                continue;
+            }
+            let Some(face) = self.face((patch.body, patch.face), refusal) else {
+                continue;
+            };
+            let Some(surface) = face.full_rolling_surface() else {
+                continue;
+            };
+            let mut next = patch.clone();
+            next.surface = surface;
+            for side in &mut next.sides {
+                let Some(accuracy) = &mut side.inferred_accuracy else {
+                    continue;
+                };
+                if accuracy.bound_mm <= GAP_MM {
+                    continue;
+                }
+                let mut stations = BTreeMap::new();
+                for (other, _) in &peers[&side.edge] {
+                    if *other == patch.face {
+                        continue;
+                    }
+                    let Some(peer) = self.face((patch.body, *other), refusal) else {
+                        continue;
+                    };
+                    for (v, e, pt, _, _) in peer.endpoint_sites() {
+                        if e == side.edge {
+                            keep_agreeing_point(&mut stations, v, pt);
+                        }
+                    }
+                }
+                accuracy.stations = side
+                    .vertices
+                    .map(|(id, _)| stations.get(&id).copied().flatten());
+            }
+            next.recovery.full_rolling_retry = true;
+            alternates.push(next);
+        }
         self.patches = patches;
         self.patches.extend(refits);
+        self.patches.extend(alternates);
     }
 }
 

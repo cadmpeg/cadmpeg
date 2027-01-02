@@ -1054,7 +1054,7 @@ fn extended_rolling_bridge(bytes: &[u8], lookup: &WrapperLookup<'_>) -> Option<S
     let carrier = (lookup.resolve)(target)?;
     extended_a32(lookup, carrier, false)?;
     for classes in [
-        &[0x2e, 0x38][..],
+        &[0x2e, 0x37, 0x38][..],
         &[0x27, 0x30],
         &[0x18, 0x20],
         &[0x18, 0x20],

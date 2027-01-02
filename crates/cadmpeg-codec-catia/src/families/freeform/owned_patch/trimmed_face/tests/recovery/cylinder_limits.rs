@@ -181,3 +181,38 @@ fn cylinder_ring_with_a_short_side_keeps_the_ring_for_joint_validation() {
         assert_eq!(ir.geometry.faces.len(), 1);
     });
 }
+
+#[test]
+fn cylinder_chart_checks_trim_overrun_in_model_units() {
+    decode_strip(&strip(0.0, 0.0), |face| {
+        let face = face.expect("cylinder");
+        let near = -GAP_MM * 0.5;
+        let uv = clamp_chart(&face.carrier, [near, 1.0]).expect("within arc tolerance");
+        assert!((uv[0] - near / 3.0).abs() < f64::EPSILON);
+        assert!(clamp_chart(&face.carrier, [-2.0 * GAP_MM, 1.0]).is_none());
+    });
+}
+
+#[test]
+fn cylinder_stations_must_share_a_vertex_within_the_edge_tolerance() {
+    decode_strip(&strip(0.0, 0.0), |face| {
+        let face = face.expect("cylinder");
+        let line = |u| Trim {
+            pcurve: PcurveGeometry::Line(line_geometry([[u, 0.], [u, 1.]]).expect("line")).into(),
+            ..face.outer.trims[0].clone()
+        };
+        let join = |u, stations| {
+            joint_recovery::paired_station_join([&line(0.), &line(u)], stations, |uv| {
+                face.carrier.evaluate(clamp_chart(&face.carrier, uv)?)
+            })
+        };
+        let stations = [Some(0.5); 2];
+        assert_eq!(join(1.5 * GAP_MM, stations), Some([0.5; 2]));
+        assert!(join(2.1 * GAP_MM, stations).is_none());
+        assert!(join(GAP_MM, [None; 2]).is_none());
+        assert!(join(GAP_MM, [Some(1.1); 2]).is_none());
+        let [a, b] = join(GAP_MM, [Some(0.5), None]).expect("projected station");
+        assert_eq!(a, 0.5);
+        assert!((b - a).abs() < 1.0e-8);
+    });
+}

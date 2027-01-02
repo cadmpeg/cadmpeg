@@ -225,6 +225,7 @@ fn pcurve_layout(
         return None;
     }
     let mut wide_extrapolation = None;
+    let mut paired_header = false;
     let extrapolation_sites = match *data.get(at)? {
         0x0c => {
             at = at.checked_add(1)?;
@@ -258,12 +259,22 @@ fn pcurve_layout(
     let knot_at = at;
     at = at.checked_add(knot_bytes)?;
     if owned && wide_extrapolation.is_none() && data.get(at) == Some(&wide_channel::MARKER_VALUE) {
-        if usize::from(View::u16_le_at(
+        let repeated = usize::from(View::u16_le_at(
             data.get(at..end)?,
             wide_channel::SITE_COUNT,
-        )?) != count
-        {
-            return None;
+        )?);
+        if repeated != count {
+            if !(256..512).contains(&count)
+                || repeated % 256 != count % 256
+                || repeated / 256
+                    != usize::try_from(extrapolation_sites)
+                        .ok()?
+                        .checked_mul(4)?
+                        .checked_add(1)?
+            {
+                return None;
+            }
+            paired_header = true;
         }
         at = at.checked_add(wide_channel::LEN)?;
     } else {
@@ -308,6 +319,21 @@ fn pcurve_layout(
     ])?;
     at = at.checked_add(16)?;
     let lanes = [knot_at, u_at, v_at, du_at, dv_at, ddu_at, ddv_at];
+    if paired_header {
+        let [7, 1, 4, trailing, 0] = data.get(at..end)? else {
+            return None;
+        };
+        let first = usize::try_from(extrapolation_sites).ok()?;
+        let last = count.checked_sub(usize::from(*trailing))?.checked_sub(1)?;
+        let knot = |i: usize| {
+            f64_le(data, knot_at.checked_add(i.checked_mul(8)?)?)
+                .map(cadmpeg_ir::scalar::FiniteReal::get)
+        };
+        if first >= last || knot(first)? != range.lower() || knot(last)? != range.upper() {
+            return None;
+        }
+        return Some((support_id, count, extrapolation_sites, lanes, range, at));
+    }
     match data.get(at..end)? {
         [0x07] | [0x07, 0x00] => {}
         [0x07, 0x01, terminal, 0x00] if owned && terminal % 2 == 1 => {}
@@ -1970,6 +1996,32 @@ mod tests {
             let records = consolidated_records(&bytes);
             let parsed = super::owned_pcurve_from_record(&bytes, &records[0]);
             assert_eq!(parsed.map(|curve| curve.sites.len()), accepted.then_some(2));
+        }
+    }
+
+    #[test]
+    fn wide_owned_channels_require_matching_extrapolation_counts() {
+        let mut data = vec![5, 21, 8, 2, 1, 8, 13];
+        for i in 0..258 {
+            data.extend_from_slice(&f64::from(i).to_le_bytes());
+        }
+        let header = data.len();
+        data.extend_from_slice(&[0x14, 2, 13]);
+        data.extend_from_slice(&[0; 4 * 258 * 8]);
+        data.push(5);
+        data.extend_from_slice(&[0; 2 * 258 * 8]);
+        data.extend_from_slice(&3.0_f64.to_le_bytes());
+        data.extend_from_slice(&192.0_f64.to_le_bytes());
+        data.extend_from_slice(&[7, 1, 4, 65, 0]);
+        let parse = |b: &[u8], owned| super::parse_consolidated_pcurve(b, 0, 0, b.len(), owned);
+        let curve = parse(&data, true).expect("paired channel marker");
+        assert_eq!(curve.sites.len(), 258);
+        assert_eq!(curve.tail, [7, 1, 4, 65, 0]);
+        assert!(parse(&data, false).is_none());
+        for i in [header + 1, header + 2, data.len() - 2] {
+            let mut bad = data.clone();
+            bad[i] ^= 1;
+            assert!(parse(&bad, true).is_none());
         }
     }
 
