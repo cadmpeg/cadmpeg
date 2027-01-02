@@ -35,17 +35,24 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # Both sides use this profile. Link-time optimization would double the build
-  # time, and the comparison needs only that the two sides are alike.
+  # Both sides use this profile. Link-time optimization and `opt-level = 3`
+  # add many minutes to a cold build, and the comparison needs only that the two
+  # sides are alike. Overflow checks stay on, as in a release build.
   CARGO_PROFILE_RELEASE_LTO: 'off'
-  FEATURES: catia,creo,f3d,fcstd,iges,inventor,nx,rhino,sat,sldprt,solidedge,step,usd
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 256
 
 jobs:
-  instructions:
-    name: instructions against main
+  build:
+    name: instruction count build (${{ matrix.side }})
     if: github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
+    # Builds this workspace faster than the x64 runner does.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        side: [base, head]
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -53,35 +60,54 @@ jobs:
           # The first parent of a pull request's merge commit is `main`.
           fetch-depth: 2
 
+      - name: Select the base
+        if: matrix.side == 'base'
+        run: git switch --quiet --detach HEAD^1
+
       - name: Install pinned toolchain
         uses: ./.github/actions/pinned-rust
-
-      - name: Cache cargo registry and target
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: instruction-count
 
       - name: Match cargo's job count to the runner
         uses: ./.github/actions/cargo-job-count
 
-      - name: Install valgrind
-        run: sudo apt-get update -qq && sudo apt-get install -qq -y valgrind
-
-      - name: Build the base and the head
-        # One target directory, so the second build compiles only what the pull
-        # request changes and what depends on that.
+      - name: Build
         run: |
-          set -euo pipefail
-          head="$(git rev-parse HEAD)"
-          for side in base head; do
-            if [ "$side" = base ]; then git switch --quiet --detach HEAD^1; else git switch --quiet --detach "$head"; fi
-            cargo build --release -p cadmpeg --no-default-features --features "$FEATURES"
-            cp target/release/cadmpeg "$RUNNER_TEMP/cadmpeg-$side"
-          done
-          git show HEAD^1:scripts/perf-accept.txt > "$RUNNER_TEMP/accept-base" 2>/dev/null || true
+          cargo build --release -p cadmpeg --no-default-features \
+            --features catia,creo,f3d,fcstd,iges,inventor,nx,rhino,sat,sldprt,solidedge,step,usd
+          cp target/release/cadmpeg "cadmpeg-${{ matrix.side }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: instruction-count-${{ matrix.side }}
+          path: cadmpeg-${{ matrix.side }}
+          retention-days: 1
+
+  instructions:
+    name: instructions against main
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: instruction-count-*
+          path: ${{ runner.temp }}/builds
+          merge-multiple: true
+
+      - name: Install valgrind
+        # Hosted runners have no hardware instruction counter.
+        run: sudo apt-get update -qq && sudo apt-get install -qq -y valgrind
 
       - name: Compare instruction counts
         run: |
+          set -euo pipefail
+          chmod +x "$RUNNER_TEMP"/builds/cadmpeg-*
+          git show HEAD^1:scripts/perf-accept.txt > "$RUNNER_TEMP/accept-base" 2>/dev/null || true
           python3 scripts/perf_gate.py \
-            --base "$RUNNER_TEMP/cadmpeg-base" --head "$RUNNER_TEMP/cadmpeg-head" \
+            --base "$RUNNER_TEMP/builds/cadmpeg-base" --head "$RUNNER_TEMP/builds/cadmpeg-head" \
             --base-accept "$RUNNER_TEMP/accept-base"

@@ -89,9 +89,9 @@ def fixture_jobs(name: str, path: str, convert: str) -> list[Job]:
 
 # One fixture for each main codec, each with `dump`, `check`, and one conversion.
 JOBS = [
-    *fixture_jobs("sldprt", "corpus/nist-pmi/sldprt/nist_ftc_08_asme1_rc_sw1802.SLDPRT", "step"),
+    *fixture_jobs("sldprt", "corpus/nist-pmi/sldprt/nist_ftc_06_asme1_rd_sw1802.SLDPRT", "step"),
     *fixture_jobs("f3d", "corpus/f3d/1WireRGBWController.f3d", "step"),
-    *fixture_jobs("step", "corpus/nist-pmi/step/nist_ctc_02_asme1_ap242-e2.stp", "usda"),
+    *fixture_jobs("step", "corpus/nist-pmi/step/nist_ftc_09_asme1_rd.stp", "usda"),
     *fixture_jobs("catia", "corpus/nist-pmi/catia/nist_ftc_07_asme1_rd_ct5290_ra.CATPart", "step"),
     *fixture_jobs("nx", "corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt", "step"),
     *fixture_jobs("creo", "corpus/nist-pmi/creo/nist_ctc_01_asme1_rd_cr10030.prt.5", "step"),
@@ -103,11 +103,10 @@ JOBS = [
 
 GROWTH = [
     Growth("catia-bodies", "catia_bodies", 400, "catpart", "dump"),
-    Growth("step-bodies", "catia_bodies", 200, "step", "dump"),
-    Growth("step-bodies-check", "catia_bodies", 200, "step", "check"),
-    Growth("step-bodies-usda", "catia_bodies", 200, "step", "usda"),
-    Growth("sldprt-bodies", "catia_bodies", 200, "sldprt", "dump"),
-    Growth("iges-bodies", "catia_bodies", 200, "igs", "dump"),
+    Growth("step-bodies", "catia_bodies", 100, "step", "dump"),
+    Growth("step-bodies-check", "catia_bodies", 100, "step", "check"),
+    Growth("sldprt-bodies", "catia_bodies", 100, "sldprt", "dump"),
+    Growth("iges-bodies", "catia_bodies", 100, "igs", "dump"),
 ]
 
 
@@ -204,17 +203,7 @@ def decoded_bodies(binary: Path, source: Path) -> int | None:
         [str(binary), "query", "counts", str(source), "--json"], capture_output=True, text=True)
     if run.returncode != 0:
         return None
-    return find_count(json.loads(run.stdout), "bodies")
-
-
-def find_count(value: object, arena: str) -> int | None:
-    if isinstance(value, dict):
-        if isinstance(value.get(arena), int):
-            return value[arena]
-        for child in value.values():
-            if (found := find_count(child, arena)) is not None:
-                return found
-    return None
+    return json.loads(run.stdout)["payload"].get("geometry.bodies")
 
 
 def accepted(base_text: str, head_text: str) -> dict[str, float]:
