@@ -100,9 +100,7 @@ pub(super) fn prepare_face(
         }
     }
 
-    let Some((_, _, outer_pts)) = valid_loops.first() else {
-        return None;
-    };
+    let (_, _, outer_pts) = valid_loops.first()?;
     let [nx, ny, nz, stored_d_in] = face.plane;
     let stored_n = Vector3::new(nx, ny, nz);
     let mut derived_plane = false;

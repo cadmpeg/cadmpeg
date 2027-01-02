@@ -360,8 +360,7 @@ pub(super) fn parse_meta_tlv(
                 }
             }
             TAG_META_SAVE_HISTORY => {
-                // discarded-value: damaged optional save history does not fail meta.dat
-                let _ = ctx.run_part(|| parse_save_history(ctx, payload, &budget, &mut summary))?;
+                drop(ctx.run_part(|| parse_save_history(ctx, payload, &budget, &mut summary))?);
             }
             0x0069 | 0x006C | 0x0071 | 0x0072 | 0x0079 => {}
             0x006E => {

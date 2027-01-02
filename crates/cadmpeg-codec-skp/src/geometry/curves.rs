@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -71,7 +71,7 @@ pub(super) fn emit_support_curves(
         if raw_edges.is_empty() {
             continue;
         }
-        let ordered = order_curve_edges(raw_edges, &emitter.edges);
+        let ordered = order_curve_edges(emitter.ctx, raw_edges, &emitter.edges)?;
         let c_id = ids::curve_id(def_key, skp_curve.entity_id);
         let Some(object_id) = NonBlankString::new(format!("d{def_key}-c{}", skp_curve.entity_id))
         else {
@@ -112,16 +112,17 @@ pub(super) fn emit_support_curves(
 /// Orders curve member edges into connected chains with forward/reverse flags
 /// in linear time using precomputed degree-1 seeds and per-vertex cursors.
 pub(super) fn order_curve_edges(
+    ctx: &DecodeContext,
     edges_in: &[EdgeIdx],
     prepared: &[Option<PreparedEdge>],
-) -> Vec<(EdgeIdx, bool, bool)> {
+) -> Result<Vec<(EdgeIdx, bool, bool)>, CodecError> {
     let valid: Vec<EdgeIdx> = edges_in
         .iter()
         .copied()
         .filter(|e| prepared.get(e.index()).and_then(Option::as_ref).is_some())
         .collect();
     if valid.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut adj: HashMap<VertexIdx, Vec<usize>> = HashMap::new();
     for (local, e_idx) in valid.iter().enumerate() {
@@ -141,7 +142,7 @@ pub(super) fn order_curve_edges(
         })
         .collect();
     let mut adj_cursor: HashMap<VertexIdx, usize> = HashMap::new();
-    let mut visited = vec![false; valid.len()];
+    let mut visited = ctx.alloc_filled(valid.len(), false, "skp curve chain visited")?;
     let mut out = Vec::new();
 
     // Walk open chains from their degree-1 endpoints first, then remaining cycles/self-loops.
@@ -206,7 +207,7 @@ pub(super) fn order_curve_edges(
     for seed in 0..valid.len() {
         walk_from(seed);
     }
-    out
+    Ok(out)
 }
 
 fn emit_composite_polyline(
