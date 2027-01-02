@@ -107,7 +107,7 @@ fn regions(regions: Vec<SketchProfileRegion>) -> crate::design::profiles::Profil
 fn group_of(region: Vec<DesignProfileCurveLoop>) -> DesignProfileRegionGroup {
     DesignProfileRegionGroup {
         region,
-        further: vec![],
+        ..DesignProfileRegionGroup::default()
     }
 }
 
@@ -116,6 +116,7 @@ fn first_whole_loop_region_that_its_further_regions_compose_adds_no_region() {
     let union = DesignProfileRegionGroup {
         region: stored_region(11, &[13]),
         further: vec![stored_region(11, &[12]), stored_region(12, &[13])],
+        ..DesignProfileRegionGroup::default()
     };
     let expected = Some(regions(vec![
         SketchProfileRegion::loops(0, vec![1]).unwrap(),
@@ -142,6 +143,7 @@ fn first_whole_loop_region_that_its_further_regions_do_not_compose_is_kept() {
     let partial = DesignProfileRegionGroup {
         region: stored_region(11, &[13]),
         further: vec![stored_region(11, &[12])],
+        ..DesignProfileRegionGroup::default()
     };
     assert_eq!(
         resolve_groups(&[
