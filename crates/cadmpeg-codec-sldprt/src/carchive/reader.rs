@@ -25,7 +25,6 @@ use super::layered_map::LayeredMap;
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
 use crate::declaration::{declaration_at, declaration_head};
-use crate::layout::mfc_new_class_header as header;
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
 use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
@@ -2886,19 +2885,15 @@ impl<'b> Reader<'b> {
         text_range(self.b, self.p).ok_or(Stop::End(self.p))
     }
 
-    /// The class that the declaration at `at` names, leaving the reader at the object's body. The
-    /// name is taken as written: a name of no known class stops the walk where it opens.
+    /// The class that the declaration at `at` names, leaving the reader at the object's body. Bytes
+    /// that are no class name stop the walk at the declaration, and the stop states where they stand
+    /// instead of repeating them.
     pub(crate) fn declared_class(&mut self, at: usize) -> Res<Arc<str>> {
-        let (_, name) = declaration_head(self.b, at).ok_or(Stop::End(at))?;
-        self.p = at
-            .checked_add(header::LEN)
-            .and_then(|start| start.checked_add(name.len()))
-            .ok_or(Stop::End(at))?;
-        Ok(name
-            .iter()
-            .map(|&byte| char::from(byte))
-            .collect::<String>()
-            .into())
+        declaration_head(self.b, at).ok_or(Stop::End(at))?;
+        let declaration =
+            declaration_at(self.b, at).ok_or_else(|| bad(format!("no class name at {at}")))?;
+        self.p = declaration.body().ok_or(Stop::End(at))?;
+        Ok(declaration.name.into())
     }
 
     pub(crate) fn ptr(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
