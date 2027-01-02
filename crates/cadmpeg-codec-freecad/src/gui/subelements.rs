@@ -145,7 +145,8 @@ mod tests {
     use super::{Spread, Subelement, Subelements};
     use crate::brep::ShapePayloadMeta;
     use crate::gui::shape_index::{GuiLookups, ShapeIndex, TopologyIndex};
-    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
+    use crate::native::{PropertyBody, PropertyRecord, RetainedXml};
+    use crate::property_type::PropertyFamily;
     use cadmpeg_brep::topology_transfer::TopologyOccurrence;
     use cadmpeg_ir::document::CadIr;
     use std::collections::HashMap;

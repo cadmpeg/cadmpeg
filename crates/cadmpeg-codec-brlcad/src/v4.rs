@@ -3,6 +3,8 @@
 //! parsing, and granule inventory scanning.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -185,10 +187,10 @@ pub(crate) fn looks_like_v4_header(bytes: &[u8]) -> bool {
     let Some(granule) = bytes.get(..GRANULE_LEN) else {
         return false;
     };
-    if granule[0] != ID_IDENT {
+    if granule.first() != Some(&ID_IDENT) {
         return false;
     }
-    if granule[1] > 9 {
+    if granule.get(1).is_none_or(|&u| u > 9) {
         return false;
     }
     if granule.get(2..8) != Some(b"v4\0\0\0\0".as_slice()) {
@@ -236,7 +238,11 @@ pub(crate) fn parse_v4(
         ));
     }
 
-    let unit_code = ident[1];
+    let Some(&unit_code) = ident.get(1) else {
+        return Err(CodecError::WrongFormat(
+            "input is missing BRL-CAD v4 unit code".into(),
+        ));
+    };
     let unit = V4Unit::from_code(unit_code);
     let version = decode_c_string(ident.get(2..8).unwrap_or_default());
     let title = decode_c_string(ident.get(8..80).unwrap_or_default());
@@ -263,7 +269,10 @@ pub(crate) fn parse_v4(
         total_granules = total_granules
             .checked_add(1)
             .ok_or_else(|| CodecError::Malformed("BRL-CAD v4 granule count overflow".into()))?;
-        let kind = V4GranuleKind::from_id(granule[0]);
+        let Some(&kind_byte) = granule.first() else {
+            break;
+        };
+        let kind = V4GranuleKind::from_id(kind_byte);
         let count = granule_counts.entry(kind.label()).or_insert(0);
         *count = count
             .checked_add(1)

@@ -13,6 +13,7 @@ pub(super) mod intersections;
 pub(super) mod nurbs_boundaries;
 pub(super) mod positional;
 pub(super) mod prototypes;
+pub(super) mod tab_cyl_rows;
 pub(super) mod transfer_curves;
 
 use crate::axis::{Axis, Sign};

@@ -2,6 +2,9 @@
 //! Kubotek `KeyCreator` / CADKEY (`.ckd`) container inspection and L0 CADIR v11
 //! decode.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};

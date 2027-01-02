@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded XML detection and parsing for `ProSTEP` iViP EDMD / IDX documents.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::BTreeMap;
 
@@ -1346,7 +1353,8 @@ fn parse_item_instance(node: Node<'_, '_>, unit_mm: f64) -> EdmdItemInstance {
     }
     if let (Some(tf), Some(z_off)) = (&mut inst.transform, inst.z_offset_mm) {
         if tf.apply_z_offset && z_off.is_finite() {
-            tf.rows[2][3] += z_off;
+            let [_, _, [_, _, _, tz]] = &mut tf.rows;
+            *tz += z_off;
         }
     }
     inst
@@ -1473,9 +1481,9 @@ fn parse_transformation(node: Node<'_, '_>, unit_mm: f64) -> Option<EdmdTransfor
     }
 
     // Refuse a singular linear 3x3 submatrix.
-    let det = rows[0][0] * (rows[1][1] * rows[2][2] - rows[1][2] * rows[2][1])
-        - rows[0][1] * (rows[1][0] * rows[2][2] - rows[1][2] * rows[2][0])
-        + rows[0][2] * (rows[1][0] * rows[2][1] - rows[1][1] * rows[2][0]);
+    let [[r00, r01, r02, _], [r10, r11, r12, _], [r20, r21, r22, _]] = rows;
+    let det = r00 * (r11 * r22 - r12 * r21) - r01 * (r10 * r22 - r12 * r20)
+        + r02 * (r10 * r21 - r11 * r20);
     if !det.is_finite() || det.abs() <= MIN_TRANSFORM_DET {
         return None;
     }

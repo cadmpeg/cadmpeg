@@ -8,6 +8,8 @@
 //! for paged logical-record assembly, [`property`] for typed property carriers,
 //! and [`appearance`] for neutral material and texture projection.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -700,7 +702,7 @@ fn read_property(
 
 fn read_texture_uri(bytes: &[u8], at: &mut usize, id: &str) -> Result<PropertyValue, CodecError> {
     let malformed = || CodecError::malformed(format_args!("Protein property {id} is truncated"));
-    let kind = take::<1>(bytes, at).ok_or_else(malformed)?[0];
+    let [kind] = take::<1>(bytes, at).ok_or_else(malformed)?;
     if kind == 1 {
         return Ok(PropertyValue::TextureUri(vec![take_lp_utf8_capped(
             bytes, at, 1_048_576,
@@ -754,7 +756,8 @@ fn read_value(
     let malformed = || CodecError::malformed(format_args!("Protein property {id} is truncated"));
     Ok(match carrier {
         ValueCarrier::Boolean => {
-            PropertyValue::Boolean(take::<1>(bytes, at).ok_or_else(malformed)?[0] != 0)
+            let [flag] = take::<1>(bytes, at).ok_or_else(malformed)?;
+            PropertyValue::Boolean(flag != 0)
         }
         ValueCarrier::Integer => {
             PropertyValue::Integer(read_u32_le(bytes, at).ok_or_else(malformed)?)
@@ -790,27 +793,25 @@ fn finite_value(value: f64, id: &str) -> Result<FiniteReal, CodecError> {
 }
 
 fn read_connections(bytes: &[u8], at: &mut usize) -> Result<Vec<String>, CodecError> {
-    let Some(present) = take::<1>(bytes, at) else {
+    let Some([present]) = take::<1>(bytes, at) else {
         return Err(CodecError::Malformed(
             "Protein property connection flag is truncated".into(),
         ));
     };
-    if present == [0] {
+    if present == 0 {
         return Ok(Vec::new());
     }
-    if present != [1] {
+    if present != 1 {
         return Err(CodecError::malformed(format_args!(
-            "Protein property has invalid connection flag {}",
-            present[0]
+            "Protein property has invalid connection flag {present}"
         )));
     }
-    let kind = take::<1>(bytes, at).ok_or_else(|| {
+    let [kind] = take::<1>(bytes, at).ok_or_else(|| {
         CodecError::Malformed("Protein property connection kind is truncated".into())
     })?;
-    if kind != [1] {
+    if kind != 1 {
         return Err(CodecError::malformed(format_args!(
-            "Protein property has invalid connection kind {}",
-            kind[0]
+            "Protein property has invalid connection kind {kind}"
         )));
     }
     let count = read_count(bytes, at, "connection")?;

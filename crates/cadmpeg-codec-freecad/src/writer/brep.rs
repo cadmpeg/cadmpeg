@@ -12,7 +12,8 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::queries::placed::{placed_instances, Visited};
+use cadmpeg_ir::queries::placed::placed_instances;
+use cadmpeg_ir::queries::Standing;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_lower::edge_recovery::recover_edge_curves;
 use cadmpeg_lower::placed_bodies::placed_bodies;
@@ -40,19 +41,11 @@ pub fn plan_brep_file(
             None => (Cow::Borrowed(ir), Vec::new()),
         };
     let mut unstated = BTreeSet::new();
-    let mut unresolved = Vec::new();
-    let instances = placed_instances(&complete, &mut |visited| {
-        if let Visited::Unresolved { error, .. } = visited {
-            unresolved.push(error.to_string());
-        }
-    });
-    for error in unresolved {
-        losses.push(FreecadLossCode::WriterRecordOmitted.note(format!(
-            "BREP export omits a part of the current state that does not resolve: {error}"
-        )));
-    }
-    let placed: Vec<_> = match instances {
+    let placed: Vec<_> = match placed_instances(&complete, &mut |_| {}) {
         Ok(instances) => {
+            // The write wrapper names each record that leaves an instance open.
+            let instances = instances.into_iter().map(Standing::or_as_held);
+            let instances: Vec<_> = instances.collect();
             let shown = instances.iter().filter(|at| display.is_shown(at.body));
             unstated.extend(shown.filter_map(|at| at.placement.unstated()));
             let placed = instances.iter();

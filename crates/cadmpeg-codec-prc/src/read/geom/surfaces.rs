@@ -363,6 +363,7 @@ fn read_surface_body_inner(
                 supplemental_doubles.push(reader.read_double()?);
             }
             let mut stations = gctx.rctx.alloc_vec(count, "PRC blend03 station")?;
+            let oob = || BitError::invalid(0, "blend03 station index out of range");
             for k in 0..count {
                 let at = |offset: usize| {
                     k.checked_mul(3)
@@ -371,20 +372,20 @@ fn read_surface_body_inner(
                 };
                 let (base, b1, b2) = (at(0)?, at(1)?, at(2)?);
                 stations.push(Blend03Station {
-                    parameter: parameters[k],
-                    multiplicity: multiplicities[k],
-                    rail_1: points[base],
-                    rail_2: points[b1],
-                    center: points[b2],
-                    angle: angles[k],
-                    d_rail_1: tangents[base],
-                    d_rail_2: tangents[b1],
-                    d_center: tangents[b2],
-                    d_angle: d_angles[k],
-                    d2_rail_1: d2s[base],
-                    d2_rail_2: d2s[b1],
-                    d2_center: d2s[b2],
-                    d2_angle: d2_angles[k],
+                    parameter: parameters.get(k).copied().ok_or_else(oob)?,
+                    multiplicity: multiplicities.get(k).copied().ok_or_else(oob)?,
+                    rail_1: points.get(base).copied().ok_or_else(oob)?,
+                    rail_2: points.get(b1).copied().ok_or_else(oob)?,
+                    center: points.get(b2).copied().ok_or_else(oob)?,
+                    angle: angles.get(k).copied().ok_or_else(oob)?,
+                    d_rail_1: tangents.get(base).copied().ok_or_else(oob)?,
+                    d_rail_2: tangents.get(b1).copied().ok_or_else(oob)?,
+                    d_center: tangents.get(b2).copied().ok_or_else(oob)?,
+                    d_angle: d_angles.get(k).copied().ok_or_else(oob)?,
+                    d2_rail_1: d2s.get(base).copied().ok_or_else(oob)?,
+                    d2_rail_2: d2s.get(b1).copied().ok_or_else(oob)?,
+                    d2_center: d2s.get(b2).copied().ok_or_else(oob)?,
+                    d2_angle: d2_angles.get(k).copied().ok_or_else(oob)?,
                 });
             }
             Ok(Surface::Blend03 {

@@ -684,7 +684,8 @@ fn check_hole_points_placed_agreement(
     let Some(hole_frame) = frames::values_frame(index, site.feature, None) else {
         return;
     };
-    let mut placed_points = Vec::with_capacity(placed.len());
+    let mut placed_points = Vec::new();
+    drop(placed_points.try_reserve_exact(placed.len()));
     for construction in placed {
         let Some(resolved) = construction.resolved else {
             return;

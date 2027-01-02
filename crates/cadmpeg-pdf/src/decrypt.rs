@@ -3,6 +3,7 @@
 //! empty user password (RC4 40–128 bit, AES-128 `AESV2`, AES-256 `AESV3` R5/R6,
 //! `Identity` crypt filters, and `/EncryptMetadata false`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -79,9 +80,9 @@ impl Decryptor {
             .ok_or_else(|| DecryptError::Malformed("missing /P in /Encrypt".into()))?;
         // PDF /P is a signed 32-bit integer stored in two's complement little-endian.
         let p_bits = u32::try_from(permissions).unwrap_or_else(|_| {
-            let wide = permissions.to_le_bytes();
+            let [b0, b1, b2, b3, ..] = permissions.to_le_bytes();
             // endian-exception: reconstructed-scalar
-            u32::from_le_bytes([wide[0], wide[1], wide[2], wide[3]])
+            u32::from_le_bytes([b0, b1, b2, b3])
         });
         let owner_bytes = encrypt
             .get(b"O".as_slice())
@@ -412,12 +413,12 @@ fn normalize_key_bytes(raw: u32, cf_entry: bool) -> Result<usize, DecryptError> 
 }
 
 fn derive_object_key(file_key: &[u8], obj_id: PdfObjId, aes_salt: bool) -> Vec<u8> {
-    let obj_le = obj_id.0.to_le_bytes();
-    let gen_le = obj_id.1.to_le_bytes();
+    let [o0, o1, o2, _] = obj_id.0.to_le_bytes();
+    let [g0, g1, ..] = obj_id.1.to_le_bytes();
     let suffix: &[u8] = if aes_salt { b"sAlT" } else { b"" };
-    let digest = md5_parts(&[file_key, &obj_le[..3], &gen_le[..2], suffix]);
+    let digest = md5_parts(&[file_key, &[o0, o1, o2], &[g0, g1], suffix]);
     let take = file_key.len().checked_add(5).unwrap_or(16).min(16);
-    digest[..take].to_vec()
+    digest.get(..take).unwrap_or(&digest).to_vec()
 }
 
 fn derive_file_key_v1_to_v4(
@@ -439,14 +440,17 @@ fn derive_file_key_v1_to_v4(
     let safe_len = key_len.min(digest.len());
     if revision >= 3 {
         for _ in 0..50 {
-            digest = md5(&digest[..safe_len]);
+            digest = md5(digest.get(..safe_len).unwrap_or(&digest));
         }
     }
-    let file_key = digest[..safe_len].to_vec();
+    let file_key = digest.get(..safe_len).unwrap_or(&digest).to_vec();
 
     if revision == 2 {
         let test = rc4_transform(&file_key, &PASSWORD_PADDING);
-        if user_bytes.len() < 16 || test[..16] != user_bytes[..16] {
+        if user_bytes
+            .get(..16)
+            .is_none_or(|expected| test.get(..16) != Some(expected))
+        {
             return Err(DecryptError::PasswordRequired);
         }
     } else {
@@ -462,7 +466,10 @@ fn derive_file_key_v1_to_v4(
             }
             rc4_apply(tmp_slice, &mut test);
         }
-        if user_bytes.len() < 16 || test[..16] != user_bytes[..16] {
+        if user_bytes
+            .get(..16)
+            .is_none_or(|expected| test.get(..16) != Some(expected))
+        {
             return Err(DecryptError::PasswordRequired);
         }
     }
@@ -528,8 +535,8 @@ fn derive_file_key_v5(
                 let mut block = [0_u8; 16];
                 block.copy_from_slice(perms_slice);
                 key_aes.decrypt_block(&mut block);
-                if block[9..12] == *b"adb" {
-                    *encrypt_metadata = block[8] != b'F';
+                if block.get(9..12) == Some(b"adb".as_slice()) {
+                    *encrypt_metadata = block.get(8).copied() != Some(b'F');
                 }
             }
         }
@@ -561,16 +568,25 @@ pub(crate) fn revision6_hash(
         let total_len = unit_len
             .checked_mul(64)
             .ok_or_else(|| DecryptError::Malformed("revision 6 hash buffer overflow".into()))?;
-        let mut buf = Vec::with_capacity(total_len);
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(total_len).map_err(|_| {
+            DecryptError::Malformed("revision 6 hash buffer allocation failed".into())
+        })?;
         for _ in 0..64 {
             buf.extend_from_slice(password);
             buf.extend_from_slice(&k);
             buf.extend_from_slice(u_vec);
         }
-        let aes = AesKey::new(&k[..16])
+        let aes_key_bytes = k.get(..16).ok_or_else(|| {
+            DecryptError::Malformed("revision 6 key shorter than 16 bytes".into())
+        })?;
+        let aes = AesKey::new(aes_key_bytes)
             .ok_or_else(|| DecryptError::Malformed("revision 6 AES-128 key init failed".into()))?;
+        let iv_bytes = k
+            .get(16..32)
+            .ok_or_else(|| DecryptError::Malformed("revision 6 IV shorter than 16 bytes".into()))?;
         let mut iv = [0_u8; 16];
-        iv.copy_from_slice(&k[16..32]);
+        iv.copy_from_slice(iv_bytes);
         if !aes.encrypt_cbc_nopad(&iv, &mut buf) {
             return Err(DecryptError::Malformed(
                 "revision 6 AES-128-CBC block alignment failed".into(),

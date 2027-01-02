@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::indexing_slicing))]
+
 use super::{lp_u32_bytes_at, lp_u32_units_at, push_lp_text, push_lp_utf16, Reference, Utf16View};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;

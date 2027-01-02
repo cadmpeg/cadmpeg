@@ -2356,6 +2356,28 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &vertex_names,
         &other_components,
     )?;
+    let shown_ends = crate::history::extrude_target::shown_end::read(
+        &extrusions,
+        &crate::history::extrude_target::shown_end::Inputs {
+            sketches: &sketches.planar,
+            groups: &design.design_construction_operand_groups,
+            operands: &OperandPlaces::of(&design.design_face_operands)
+                .list(&design.design_face_operands),
+            targets: &targets,
+            limit_faces: &limit_faces,
+            resolution: crate::design::profile_select::ExtrudeProfileResolution {
+                entities: &sketches.entities,
+                spatial_sketches: &sketches.spatial,
+                spatial_entities: &sketches.spatial_entities,
+                histories: &design.asm_histories,
+                scope_histories: &scope_histories,
+                linear_tolerance: geometry.tolerances.linear.get(),
+                angular_tolerance: geometry.tolerances.angular.get(),
+                profile_work: &profile_work,
+                ctx,
+            },
+        },
+    )?;
     let opposed_normals = crate::history::extrude_target::opposed_normal::read(
         scan,
         &extrusions,
@@ -2507,6 +2529,10 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     crate::history::extrude_target::other_component::profile::state(
         &mut design.design_parameter_scopes,
         profile_faces,
+    );
+    crate::history::extrude_target::shown_end::state(
+        &mut design.design_parameter_scopes,
+        shown_ends,
     );
     crate::history::extrude_target::opposed_normal::state(
         &mut design.design_parameter_scopes,

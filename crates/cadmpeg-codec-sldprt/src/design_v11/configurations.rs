@@ -10,6 +10,8 @@
 //! A configuration states its own suppression of a feature where its lane's
 //! flag differs from the base ([`suppression`]).
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::text::{NamedCount, NonBlankString};
@@ -67,7 +69,7 @@ pub(super) fn configurations(
         .count()
         == 1;
     let base_material = native[active].material.as_deref();
-    let mut records = Vec::with_capacity(native.len());
+    let mut records = Vec::new();
     for configuration in &native {
         let materials = configuration
             .material

@@ -9,7 +9,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NativeName};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
@@ -525,10 +525,7 @@ pub(super) fn pick(
     let name = NonBlankString::new(name)
         .ok_or_else(|| CodecError::malformed("Rhino v11 native name is blank"))?;
     Ok(Picked {
-        native: Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("rhino"),
-            value: NativeNameValue::Text(name),
-        }),
+        native: Some(NativeName::text(cadmpeg_ir::codec_id!("rhino"), name)),
         resolved,
         ..Picked::new(PickTarget::Native { within: None })
     })

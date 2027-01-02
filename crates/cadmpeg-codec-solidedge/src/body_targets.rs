@@ -2,6 +2,8 @@
 //! Targets proved from body entries, body records and ordered feature effects.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::body_count::{single_body_before, BodyEffect};
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -31,7 +33,7 @@ pub(crate) fn project(
     let proved = if one_design_body {
         proofs(listed)
     } else {
-        vec![false; listed.len()]
+        listed.iter().map(|_| false).collect()
     };
     let record = record.filter(|record| one_design_body && holds_one_body(listed, record));
     let features = feature_indices(&ir.design.features);
@@ -51,7 +53,10 @@ pub(crate) fn project(
         let Some(&index) = features.get(&feature_id(entry.object)) else {
             continue;
         };
-        if let Some(targets) = targets_of(&mut ir.design.features[index].definition.operation) {
+        let Some(feature) = ir.design.features.get_mut(index) else {
+            continue;
+        };
+        if let Some(targets) = targets_of(&mut feature.definition.operation) {
             if let Some(copied) = copied {
                 *targets = Some(copied);
                 losses.push(SolidEdgeLossCode::FeatureBooleanTargetAssumed.note(
@@ -76,7 +81,7 @@ pub(crate) fn project(
 }
 
 fn copy_target(listed: &[Listed], position: usize, records: &BodyRecords) -> Option<Targets> {
-    let entry = &listed[position];
+    let entry = listed.get(position)?;
     if entry.suppressed != Some(false) {
         return None;
     }
@@ -85,7 +90,7 @@ fn copy_target(listed: &[Listed], position: usize, records: &BodyRecords) -> Opt
         .iter()
         .filter(|record| record.features.contains(&entry.object));
     let record = named.next().filter(|_| named.next().is_none())?;
-    if !record.copied || !listed[..position].iter().any(|earlier| {
+    if !record.copied || !listed.get(..position)?.iter().any(|earlier| {
         Some(earlier.object) == record.creator
             && earlier.suppressed == Some(false)
             && matches!(&earlier.kind, Kind::Function(Some(name)) if name == "JMPartCopyFunction")
@@ -116,7 +121,7 @@ fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> 
 
 fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
     effects_after_first(listed).is_some_and(|(first, effects)| {
-        Some(listed[first].object) == record.creator
+        listed.get(first).map(|entry| entry.object) == record.creator
             && first.checked_add(1).is_some_and(|start| {
                 effects
                     .iter()
@@ -131,16 +136,18 @@ fn effects_after_first(listed: &[Listed]) -> Option<(usize, Vec<BodyEffect>)> {
     let first = effects
         .iter()
         .position(|effect| *effect != BodyEffect::None)
-        .filter(|index| starts_body(&listed[*index]))?;
-    if creates_body(&listed[first]) {
-        effects[first] = BodyEffect::First;
+        .filter(|&index| listed.get(index).is_some_and(starts_body))?;
+    if listed.get(first).is_some_and(creates_body) {
+        if let Some(slot) = effects.get_mut(first) {
+            *slot = BodyEffect::First;
+        }
     }
     Some((first, effects))
 }
 
 fn proofs(listed: &[Listed]) -> Vec<bool> {
     effects_after_first(listed).map_or_else(
-        || vec![false; listed.len()],
+        || listed.iter().map(|_| false).collect(),
         |(_, effects)| single_body_before(&effects, Some(1)),
     )
 }
