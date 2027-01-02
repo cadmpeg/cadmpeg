@@ -282,3 +282,21 @@ fn a_member_takes_the_face_of_an_earlier_feature_that_the_motion_shows() {
         assert_eq!(bind([3.0, 0.0]), (vec![], vec![]), "{kind:?}");
     }
 }
+
+#[test]
+fn the_sole_member_of_an_offset_takes_the_face_that_the_offset_consumes() {
+    let [x, z] = [(1.0, 0.0), (0.0, 1.0)].map(|(x, z)| Vector3::new(x, 0.0, z));
+    let [_, scope, _] = sized_scopes();
+    let bind = |members: &[u32], wall: f64| {
+        // The recipe names no face.
+        let (mut operand, topology) = named_by_references(tetrahedron_topology(), [-5; 4]);
+        operand.recipe_references.clear();
+        let previous = with_planes(topology.clone(), 300, &[(100, z, 0.0), (101, x, 0.0)]);
+        let result = with_planes(without_face(&topology, 100), 300, &[(101, x, wall)]);
+        bind_member(&scope, members, operand, (previous, result), &[101])
+    };
+    let consumed = F3dLossCode::FeatureOffsetFacesConsumedFaceAssumed.kind();
+    assert_eq!(bind(&[21], 0.0), (vec![100], vec![consumed]));
+    assert_eq!(bind(&[21], 1.0), (vec![], vec![]));
+    assert_eq!(bind(&[21, 22], 0.0), (vec![], vec![]));
+}

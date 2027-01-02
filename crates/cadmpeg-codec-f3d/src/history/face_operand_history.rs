@@ -1210,6 +1210,11 @@ impl FaceOperandPlan<'_> {
                         &mut batch.withdrawals,
                     );
                 }
+                batch.withdrawals.losses.extend(bind_consumed_offset_face(
+                    operand,
+                    &transition,
+                    self.operand_groups,
+                ));
                 if let Some(loss) =
                     super::full_round_center::bind_full_round_center(operand, &transition)
                 {
@@ -1377,6 +1382,41 @@ fn bind_offset_face_motion(
         operand.resolved_face_slots =
             offset_group_motion(operand, transition, operand_groups).unwrap_or_default();
     }
+}
+
+/// Select the face that an `OffsetFaces` deletes for its sole member, where no
+/// other reading gives the member a face and the operation moves no face.
+fn bind_consumed_offset_face(
+    operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    if !operand.resolved_face_slots.is_empty()
+        || operand.resolved_active_face.is_some()
+        || !is_sole_member(operand, transition.scope, operand_groups)
+    {
+        return None;
+    }
+    let face = super::face_motion::binding::consumed_face(
+        &scope_face_motion(transition.scope)?,
+        transition.history,
+        (transition.state, transition.previous),
+        (
+            transition.topology,
+            transition
+                .held
+                .topology(transition.history, transition.state)?,
+        ),
+    )?;
+    operand.resolved_face_slots = vec![face];
+    Some(
+        crate::loss::F3dLossCode::FeatureOffsetFacesConsumedFaceAssumed
+            .note(format!(
+                "Face operand {} is assumed to select face {face}: the offset deletes this face alone, inserts no face, and leaves the surface of each other face that it updates, so the face is taken to vanish between its neighbours.",
+                operand.id
+            ))
+            .about(&operand.id),
+    )
 }
 
 /// Select the one face of the preceding state that is tagged with the record

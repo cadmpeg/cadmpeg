@@ -642,6 +642,44 @@ fn kept_changes(
     Some(changes)
 }
 
+/// The one face that the transitions of an offset delete, where they insert no
+/// face and every face that they update keeps its surface.
+pub(crate) fn consumed_face(
+    motion: &FaceMotion,
+    history: &AsmHistory,
+    states: (&AsmDeltaState, &AsmDeltaState),
+    (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
+) -> Option<i64> {
+    let changes = kept_changes(history, states, (input, output))?;
+    consumed_among(motion, &changes, input, output)
+}
+
+fn consumed_among(
+    motion: &FaceMotion,
+    changes: &FaceChanges,
+    input: &AsmHistoricalTopology,
+    output: &AsmHistoricalTopology,
+) -> Option<i64> {
+    if !matches!(motion, FaceMotion::Offset { .. }) || !changes.inserted.is_empty() {
+        return None;
+    }
+    let mut deleted = changes.deleted.iter().copied();
+    let (Some(face), None) = (deleted.next(), deleted.next()) else {
+        return None;
+    };
+    if !input.faces.contains(&face) || output.faces.contains(&face) {
+        return None;
+    }
+    let (before, after) = (StateRows::new(input), StateRows::new(output));
+    let keeps_surface = |face: &i64| {
+        before
+            .moving_carrier(*face)
+            .zip(after.moving_carrier(*face))
+            .is_some_and(|(before, after)| rows_equal(before, after))
+    };
+    changes.updated.iter().all(keeps_surface).then_some(face)
+}
+
 /// What the transitions of a group show about one face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GroupFace {
