@@ -218,7 +218,7 @@ fn rings(sizes: &[u64]) -> Vec<DesignProfileRegionGroup> {
         .collect();
     vec![DesignProfileRegionGroup {
         region,
-        further: Vec::new(),
+        ..DesignProfileRegionGroup::default()
     }]
 }
 

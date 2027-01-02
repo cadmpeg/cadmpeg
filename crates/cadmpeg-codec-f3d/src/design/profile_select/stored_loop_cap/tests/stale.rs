@@ -39,7 +39,6 @@ pub(super) fn selection() -> DesignProfileCurveSelection {
         identity_end_offset: 0,
         lost_reference_records: Vec::new(),
         groups: vec![DesignProfileRegionGroup {
-            further: Vec::new(),
             region: vec![DesignProfileCurveLoop {
                 outer: true,
                 entries: [1, 2, 3, 4, 999]
@@ -54,6 +53,7 @@ pub(super) fn selection() -> DesignProfileCurveSelection {
                     })
                     .collect(),
             }],
+            ..DesignProfileRegionGroup::default()
         }],
     };
     selection.identity_end_offset = selection.lists_end().unwrap();
