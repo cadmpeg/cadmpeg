@@ -118,21 +118,21 @@ pub(crate) fn parse_color_and_transparency(
 fn parse_qif_color(node: Node<'_, '_>) -> Option<[f64; 3]> {
     let text = trimmed_text(node)?;
     let tokens: Vec<&str> = text.split_ascii_whitespace().collect();
-    if tokens.len() != 3 {
+    let [t0, t1, t2] = tokens.as_slice() else {
         return None;
-    }
+    };
     let looks_float = tokens
         .iter()
         .any(|t| t.contains('.') || t.contains('e') || t.contains('E'));
     if looks_float {
-        let r = parse_unit_float(tokens[0])?;
-        let g = parse_unit_float(tokens[1])?;
-        let b = parse_unit_float(tokens[2])?;
+        let r = parse_unit_float(t0)?;
+        let g = parse_unit_float(t1)?;
+        let b = parse_unit_float(t2)?;
         Some([r, g, b])
     } else {
-        let r = parse_byte_channel(tokens[0])?;
-        let g = parse_byte_channel(tokens[1])?;
-        let b = parse_byte_channel(tokens[2])?;
+        let r = parse_byte_channel(t0)?;
+        let g = parse_byte_channel(t1)?;
+        let b = parse_byte_channel(t2)?;
         Some([
             f64::from(r) / 255.0,
             f64::from(g) / 255.0,

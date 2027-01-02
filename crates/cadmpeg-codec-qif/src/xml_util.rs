@@ -147,11 +147,10 @@ pub(crate) fn resolve_angular_rad_per_unit(
 
 pub(crate) fn parse_vec3(text: &str) -> Option<[f64; 3]> {
     let values = parse_f64_list(text, 3)?;
-    if values.len() == 3 {
-        Some([values[0], values[1], values[2]])
-    } else {
-        None
-    }
+    let [x, y, z] = values.as_slice() else {
+        return None;
+    };
+    Some([*x, *y, *z])
 }
 
 pub(crate) fn parse_f64_list(text: &str, expected_max: usize) -> Option<Vec<f64>> {

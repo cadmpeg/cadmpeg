@@ -871,14 +871,10 @@ fn parse_transform_node(node: Node<'_, '_>) -> Option<RawTransform> {
             "Matrix33" => {
                 saw_any = true;
                 let values = parse_f64_list(child.text().unwrap_or(""), 9)?;
-                if values.len() != 9 {
+                let &[m00, m01, m02, m10, m11, m12, m20, m21, m22] = values.as_slice() else {
                     return None;
-                }
-                matrix33 = Some([
-                    [values[0], values[1], values[2]],
-                    [values[3], values[4], values[5]],
-                    [values[6], values[7], values[8]],
-                ]);
+                };
+                matrix33 = Some([[m00, m01, m02], [m10, m11, m12], [m20, m21, m22]]);
             }
             "XDirection" => {
                 saw_any = true;

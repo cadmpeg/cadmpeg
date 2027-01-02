@@ -966,9 +966,9 @@ fn parse_control_point_grid(
             }
         }
     }
-    if !rows.is_empty() {
+    if let Some(first_row) = rows.first() {
         let u_count = rows.len();
-        let v_count = rows[0].len();
+        let v_count = first_row.len();
         if rows.iter().all(|r| r.len() == v_count) {
             return Some((rows, u_count, v_count));
         }
@@ -1045,7 +1045,10 @@ fn parse_vec3_points(node: Node<'_, '_>) -> Option<Vec<[f64; 3]>> {
         return None;
     }
     for chunk in chunks {
-        out.push([chunk[0], chunk[1], chunk[2]]);
+        let &[x, y, z] = chunk else {
+            return None;
+        };
+        out.push([x, y, z]);
     }
     Some(out)
 }
@@ -1072,7 +1075,10 @@ fn parse_vec2_points(node: Node<'_, '_>) -> Option<Vec<[f64; 2]>> {
         return None;
     }
     for chunk in chunks {
-        out.push([chunk[0], chunk[1]]);
+        let &[x, y] = chunk else {
+            return None;
+        };
+        out.push([x, y]);
     }
     Some(out)
 }
@@ -1082,8 +1088,8 @@ fn parse_param_range(node: Node<'_, '_>) -> Option<[f64; 2]> {
         child_node(node, "ParamRange").or_else(|| child_node(node, "ParameterRange"))
     {
         let vals = parse_f64_list(range.text().unwrap_or(""), 2)?;
-        if vals.len() == 2 {
-            return Some([vals[0], vals[1]]);
+        if let [start, end] = vals.as_slice() {
+            return Some([*start, *end]);
         }
     }
     let start = child_finite_f64(node, &["StartParam", "ParamBeg", "TMin"])?;
@@ -1093,11 +1099,10 @@ fn parse_param_range(node: Node<'_, '_>) -> Option<[f64; 2]> {
 
 fn parse_vec2(text: &str) -> Option<[f64; 2]> {
     let values = parse_f64_list(text, 2)?;
-    if values.len() == 2 {
-        Some([values[0], values[1]])
-    } else {
-        None
-    }
+    let [x, y] = values.as_slice() else {
+        return None;
+    };
+    Some([*x, *y])
 }
 
 fn parse_all_f64(node: Node<'_, '_>) -> Option<Vec<f64>> {

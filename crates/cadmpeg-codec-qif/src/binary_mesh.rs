@@ -471,7 +471,8 @@ fn decode_base64_bounded(input: &str, budget: &WorkBudget) -> Result<Vec<u8>, Ba
                 return Err(Base64Error::InvalidPadding);
             }
             let val = decode_b64_digit(byte).ok_or(Base64Error::InvalidCharacter)?;
-            quantum[qlen] = val;
+            let slot = quantum.get_mut(qlen).ok_or(Base64Error::TooLarge)?;
+            *slot = val;
             qlen = qlen.checked_add(1).ok_or(Base64Error::TooLarge)?;
         }
 

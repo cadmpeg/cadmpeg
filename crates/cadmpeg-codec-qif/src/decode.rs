@@ -738,16 +738,17 @@ fn select_direct_root(
         .filter(|a| a.external_ref.is_none() && !placed_assemblies.contains(&a.id))
         .map(|a| a.id)
         .collect();
-    if unplaced_assemblies.len() == 1 && product.parts.iter().all(|p| placed_parts.contains(&p.id))
-    {
-        return Some(DirectRoot::Assembly(unplaced_assemblies[0]));
+    if let [only_asm] = unplaced_assemblies.as_slice() {
+        if product.parts.iter().all(|p| placed_parts.contains(&p.id)) {
+            return Some(DirectRoot::Assembly(*only_asm));
+        }
     }
-    if product.assemblies.is_empty()
-        && product.parts.len() == 1
-        && product.parts[0].external_ref.is_none()
-        && !placed_parts.contains(&product.parts[0].id)
-    {
-        return Some(DirectRoot::Part(product.parts[0].id));
+    if product.assemblies.is_empty() {
+        if let [only_part] = product.parts.as_slice() {
+            if only_part.external_ref.is_none() && !placed_parts.contains(&only_part.id) {
+                return Some(DirectRoot::Part(only_part.id));
+            }
+        }
     }
     None
 }
