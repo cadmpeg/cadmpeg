@@ -772,6 +772,7 @@ fn the_instances_of_the_taken_dimensions_lie_in_their_objects() {
         applied: true,
         operands: vec![("sgArcHandle".into(), Some(slot))],
         sides: None,
+        direction: None,
     };
     let instance = |offset: u64| crate::records::FeatureInputRelationInstance {
         id: format!("instance#{offset}"),

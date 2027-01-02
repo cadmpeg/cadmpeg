@@ -497,6 +497,8 @@ pub(crate) struct RowDimension {
     pub(crate) operands: Option<Vec<(ArrayKind, RowPlace)>>,
     /// The number of the side of each operand at which an arc is measured.
     pub(crate) sides: Option<[u16; 2]>,
+    /// The direction from which the angle of one line is measured.
+    pub(crate) direction: Option<[f64; 3]>,
 }
 
 /// The polygons and the patterns of one relation group of `sketch`.

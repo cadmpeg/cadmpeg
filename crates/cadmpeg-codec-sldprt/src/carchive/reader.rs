@@ -902,7 +902,16 @@ pub(crate) struct WalkedDimension {
     /// For a distance between two operands, the number of the side of each at which an arc is
     /// measured.
     pub(crate) sides: Option<[u16; 2]>,
+    /// The direction, in the coordinates of the sketch, from which the angle of one line is
+    /// measured.
+    pub(crate) direction: Option<[f64; 3]>,
 }
+
+/// The class of the angle of one line, which a point places.
+const ONE_LINE_ANGLE: &str = "sgOneEntAnglDim";
+
+/// The class of the angle of three points, which writes its last handle outside its parameter.
+const POINT_ANGLE: &str = "sgValG3Dim";
 
 /// The numbers of the sides of an arc that a distance can be measured at.
 const SIDES: std::ops::RangeInclusive<u16> = 1..=3;
@@ -3483,7 +3492,7 @@ impl<'b> Reader<'b> {
             _ => None,
         });
         let mut operands = stored.collect::<Vec<_>>();
-        if operands.is_empty() {
+        if operands.is_empty() || class == POINT_ANGLE {
             let read = self.trace.iter().rev();
             let read = read.take_while(|object| object.at >= start);
             let handles = read.filter(|object| object.class.ends_with("Handle"));
@@ -3507,21 +3516,47 @@ impl<'b> Reader<'b> {
             measure: word("measure"),
             applied: applied(parameter),
             sides: self.dimension_sides(start).filter(|_| operands.len() == 2),
+            direction: self
+                .dimension_direction(start)
+                .filter(|_| class == ONE_LINE_ANGLE),
             operands,
         })
     }
 
     /// The two words after the last handle of the dimension that starts at `start`.
     fn dimension_sides(&self, start: usize) -> Option<[u16; 2]> {
-        let read = self.trace.iter().rev();
-        let mut read = read.take_while(|object| object.at >= start);
-        let last = read.find(|object| object.class.ends_with(HANDLE_SUFFIX))?;
-        let first = *self.ends.get(&last.at)?;
+        let first = self.after_handles(start)?;
         let second = first.checked_add(size_of::<u16>())?;
         let third = second.checked_add(size_of::<u16>())?;
         let word = |at| self.pu16(at).ok().filter(|word| SIDES.contains(word));
         let sides = [word(first)?, word(second)?];
         word(third).map(|_| sides)
+    }
+
+    /// The direction that the dimension that starts at `start` stores after its three words and a
+    /// u32 `0`.
+    fn dimension_direction(&self, start: usize) -> Option<[f64; 3]> {
+        const WORDS_LEN: usize = 3 * size_of::<u16>();
+        let words = self.after_handles(start)?;
+        let zero = words.checked_add(WORDS_LEN)?;
+        let mut at = zero.checked_add(size_of::<u32>())?;
+        if View::u32_le_at(self.b, zero)? != 0 {
+            return None;
+        }
+        let mut direction = [0.0; 3];
+        for component in &mut direction {
+            *component = View::f64_le_at(self.b, at)?;
+            at = at.checked_add(size_of::<f64>())?;
+        }
+        Some(direction)
+    }
+
+    /// Where the last handle of the dimension that starts at `start` ends.
+    fn after_handles(&self, start: usize) -> Option<usize> {
+        let read = self.trace.iter().rev();
+        let mut read = read.take_while(|object| object.at >= start);
+        let last = read.find(|object| object.class.ends_with(HANDLE_SUFFIX))?;
+        self.ends.get(&last.at).copied()
     }
 
     /// Keep where the open object, the profile feature `name`, starts.

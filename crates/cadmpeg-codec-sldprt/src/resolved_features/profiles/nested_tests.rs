@@ -137,6 +137,7 @@ fn a_dimension_is_read_where_the_walk_of_its_sketch_reached_the_end() {
         operands: Vec::new(),
         sides: None,
         value: None,
+        direction: None,
     };
     let mut exact = ExactProfiles::default();
     walk_of(&mut exact, "lane").sketches = vec![WalkedSketch {

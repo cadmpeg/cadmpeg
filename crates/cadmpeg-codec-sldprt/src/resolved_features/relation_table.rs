@@ -1538,6 +1538,7 @@ pub(super) fn project_relation_tables_with_cache(
                         measure: dimension.measure,
                         operands: operands.collect(),
                         sides: dimension.sides,
+                        direction: dimension.direction,
                     })
                 });
                 let dimensions = dimensions.collect::<Vec<_>>();

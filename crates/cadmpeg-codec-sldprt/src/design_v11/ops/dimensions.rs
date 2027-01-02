@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, CircleSide, DefiningRole, DistanceAxis, Operand, Planar, PlanarCurve,
     RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
 };
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -55,6 +56,8 @@ pub(in crate::design_v11) struct RowDimension {
     pub(in crate::design_v11) operands: Option<Vec<(ArrayKind, Place)>>,
     /// The number of the side of each operand at which an arc is measured.
     pub(in crate::design_v11) sides: Option<[u16; 2]>,
+    /// The direction in the sketch from which the angle of one line is measured.
+    pub(in crate::design_v11) direction: Option<[f64; 3]>,
 }
 
 impl RowDimension {
@@ -77,7 +80,7 @@ pub(in crate::design_v11) struct Sized {
 /// What a dimension measures, before its value is known.
 enum Form {
     Distance([DistanceEnd; 2], DistanceAxis<Planar>),
-    Angle([Operand<Planar>; 2]),
+    Angle(AngleOperands<Planar>),
     Radial(Operand<Planar>),
     Length(Operand<Planar>),
 }
@@ -210,16 +213,62 @@ fn measured_curve(operands: Vec<(ArrayKind, Operand<Planar>)>) -> Option<Operand
 }
 
 /// The center point of an arc or a circle of the sketch, from which a distance to it is measured.
-fn center(entities: &[SketchEntity<Planar>], operand: Operand<Planar>) -> Option<Operand<Planar>> {
-    let Operand::Entity(arc) = &operand else {
-        return Some(operand);
+/// `None` where the sketch states no such point, or the operand lies outside the sketch.
+fn center(entities: &[SketchEntity<Planar>], operand: &Operand<Planar>) -> Option<DistanceEnd> {
+    let Operand::Entity(arc) = operand else {
+        return None;
     };
     let defines = |entity: &&SketchEntity<Planar>| {
         let mut roles = entity.roles.iter();
         roles.any(|held| &held.of == arc && held.role == DefiningRole::Center)
     };
     let point = crate::sole::sole(entities.iter().filter(defines))?;
-    Some(Operand::Entity(point.id.clone()))
+    Some(DistanceEnd {
+        operand: Operand::Entity(point.id.clone()),
+        side: None,
+    })
+}
+
+/// The axis of the sketch that lies along `direction`.
+fn sketch_axis(direction: [f64; 3]) -> Option<PrincipalEntity> {
+    match direction.map(|component| near(component.abs(), 1.0)) {
+        [true, false, false] => Some(PrincipalEntity::XAxis),
+        [false, true, false] => Some(PrincipalEntity::YAxis),
+        _ => None,
+    }
+}
+
+/// The angle from `a` to `b` at `vertex`.
+fn angle_at(vertex: Point2, [a, b]: [Point2; 2]) -> f64 {
+    let turn = |to: Point2| (to.v - vertex.v).atan2(to.u - vertex.u);
+    turn(b) - turn(a)
+}
+
+/// The angle that the geometry of the sketch has between `operands`, and the turn after which it
+/// repeats: half a turn between two lines, whose directions are free, and a whole one at a point.
+fn turned(context: &Context<'_>, operands: &AngleOperands<Planar>) -> Option<(f64, f64)> {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    match operands {
+        AngleOperands::Between([a, b]) => {
+            let turn = |operand: &Operand<Planar>| match operand {
+                Operand::Frame(PrincipalEntity::XAxis) => Some(0.0),
+                Operand::Frame(PrincipalEntity::YAxis) => Some(FRAC_PI_2),
+                _ => match locus(context, operand)? {
+                    Locus::Line([start, end]) => Some((end.v - start.v).atan2(end.u - start.u)),
+                    Locus::Point(_) | Locus::Arc(..) => None,
+                },
+            };
+            Some((turn(b)? - turn(a)?, PI))
+        }
+        AngleOperands::Points(points) => {
+            let [a, vertex, b] = points.each_ref().map(|point| match curve(context, point)? {
+                PlanarCurve::Point(point) => Some(point.get()),
+                _ => None,
+            });
+            Some((angle_at(vertex?, [a?, b?]), TAU))
+        }
+        AngleOperands::Sweep(_) => None,
+    }
 }
 
 /// The place on an arc that the stored `number` of a side names.
@@ -295,21 +344,16 @@ impl Reader<'_> {
         let form = self.measured(row, read)?;
         let context = self.context;
         match form {
-            Form::Angle([a, b]) => {
-                let turn = |operand: &Operand<Planar>| match locus(context, operand)? {
-                    Locus::Line([start, end]) => Some((end.v - start.v).atan2(end.u - start.u)),
-                    Locus::Point(_) | Locus::Arc(..) => None,
-                };
-                let between = turn(&a).zip(turn(&b)).map(|(a, b)| b - a);
+            Form::Angle(between) => {
+                let turned = turned(context, &between);
                 let held = Cell::new(true);
                 let agrees = |value: f64| {
-                    between.is_none_or(|between| {
-                        let whole = std::f64::consts::PI;
+                    turned.is_none_or(|(turned, whole)| {
                         let rest = |angle: f64| {
                             let rest = f64::rem_euclid(angle, whole);
                             rest.min(whole - rest)
                         };
-                        near(rest(between), rest(value))
+                        near(rest(turned), rest(value))
                     })
                 };
                 let holds = |value: f64| {
@@ -317,7 +361,6 @@ impl Reader<'_> {
                     Angle::new(value)
                 };
                 let value = self.named_size(&row.name, &ANGLE, holds)?;
-                let between = AngleOperands::Between([a, b]);
                 let sector = None;
                 let relation = SketchRelation::Angle {
                     between,
@@ -415,7 +458,23 @@ impl Reader<'_> {
         match (row.class.as_str(), kinds.as_slice()) {
             ("sgCircleDim" | "sgSameCircleDim", [Arc]) => Some(Form::Radial(operands.next()?)),
             ("sgAnglDim", [Line, Line]) if row.measure != Some(DOUBLED_ANGLE) => {
-                Some(Form::Angle([operands.next()?, operands.next()?]))
+                let between = [operands.next()?, operands.next()?];
+                Some(Form::Angle(AngleOperands::Between(between)))
+            }
+            ("sgOneEntAnglDim", [Line, Point] | [Point, Line]) => {
+                let axis = Operand::Frame(sketch_axis(row.direction?)?);
+                let line = operands.nth(kinds.iter().position(|kind| *kind == Line)?)?;
+                Some(Form::Angle(AngleOperands::Between([axis, line])))
+            }
+            ("sgValG3Dim", [Point, Point, Point]) => {
+                let points = operands.map(|operand| match operand {
+                    Operand::Entity(point) => Some(point),
+                    Operand::Frame(_) | Operand::Model(_) => None,
+                });
+                let points = points.collect::<Option<Vec<_>>>()?;
+                let [vertex, first, second] = points.try_into().ok()?;
+                let points = [first, vertex, second];
+                Some(Form::Angle(AngleOperands::Points(points)))
             }
             (class, [Point | Arc | Line, Point | Arc | Line]) => {
                 let along = match class {
@@ -433,13 +492,13 @@ impl Reader<'_> {
                         let side = None;
                         return Some(DistanceEnd { operand, side });
                     }
-                    if side == CircleSide::Center && matches!(operand, Operand::Entity(_)) {
-                        let operand = center(self.context.entities, operand)?;
-                        let side = None;
-                        return Some(DistanceEnd { operand, side });
-                    }
-                    let side = Some(side);
-                    Some(DistanceEnd { operand, side })
+                    let entities = self.context.entities;
+                    let at_center = side == CircleSide::Center;
+                    let point = at_center.then(|| center(entities, &operand)).flatten();
+                    Some(point.unwrap_or(DistanceEnd {
+                        operand,
+                        side: Some(side),
+                    }))
                 });
                 let ends = ends.collect::<Option<Vec<_>>>()?;
                 Some(Form::Distance(ends.try_into().ok()?, along))
@@ -490,9 +549,33 @@ mod tests {
             point("end", DefiningRole::End),
             point("center", DefiningRole::Center),
         ];
-        let from = |name: &str| center(&points, Operand::Entity(id(name)));
-        assert_eq!(from("arc"), Some(Operand::Entity(id("center"))));
+        let from = |name: &str| {
+            let end = center(&points, &Operand::Entity(id(name)));
+            end.map(|end| (end.operand, end.side))
+        };
+        let stated = (Operand::Entity(id("center")), None);
+        assert_eq!(from("arc"), Some(stated));
         assert_eq!(from("other"), None);
+    }
+
+    #[test]
+    fn the_angle_of_one_line_is_measured_from_an_axis_of_the_sketch() {
+        let (half, none) = (std::f64::consts::FRAC_1_SQRT_2, 0.0);
+        for (direction, axis) in [
+            ([-1.0, none, none], Some(PrincipalEntity::XAxis)),
+            ([-none, -1.0, -none], Some(PrincipalEntity::YAxis)),
+            ([none, none, 1.0], None),
+            ([half, half, none], None),
+        ] {
+            assert_eq!(sketch_axis(direction), axis, "{direction:?}");
+        }
+    }
+
+    #[test]
+    fn the_angle_of_three_points_lies_at_its_vertex() {
+        let vertex = Point2::new(1.0, 1.0);
+        let ends = [Point2::new(3.0, 1.0), Point2::new(1.0, 4.0)];
+        assert!(near(angle_at(vertex, ends), std::f64::consts::FRAC_PI_2));
     }
 
     #[test]

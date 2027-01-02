@@ -170,6 +170,7 @@ fn a_dimension_without_a_named_operand_or_parameter_is_counted() {
         measure: Some(1),
         operands,
         sides: None,
+        direction: None,
     };
     read.row_relations.dimensions = vec![
         dimension("operand", "D1", None),
@@ -212,6 +213,7 @@ fn a_dimension_of_another_value_than_the_geometry_is_stated_and_charged() {
             measure: Some(measure),
             operands: Some(lines.map(place).to_vec()),
             sides: None,
+            direction: None,
         }];
         let losses = project_read(
             &mut ir,

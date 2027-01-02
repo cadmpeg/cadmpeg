@@ -1019,6 +1019,7 @@ fn restate(
             measure: dimension.measure,
             operands,
             sides: dimension.sides,
+            direction: dimension.direction,
         });
     }
     for (constraint, (name, stated)) in relations.iter().zip(&stated) {
