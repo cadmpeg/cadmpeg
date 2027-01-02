@@ -6,12 +6,15 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::record_invalid;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
+use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsSurface},
     pcurve::Pcurve,
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::rings::ChordLoop;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntityKind;
@@ -914,6 +917,7 @@ impl<'a> WritableModel<'a> {
             })
             .collect::<Vec<_>>();
         let mut coedge_uvs: Vec<Option<Vec<cadmpeg_ir::math::Point2>>> = Vec::new();
+        let mut coedge_runs: Vec<ChordRun> = Vec::new();
         if owned_coedges.len() != geometry.coedges.len() {
             return Err(CodecError::NotImplemented(
                 "Brep contains orphan coedges".into(),
@@ -1015,11 +1019,13 @@ impl<'a> WritableModel<'a> {
                             findings.push(record_invalid(EntityKind::Pcurve, finding));
                         }
                         let iso = singular_trim_iso(surfaces[face.surface], &pcurve);
-                        coedge_uvs.push(if need_uv {
+                        let uv_samples = if need_uv {
                             sample_pcurve_uv(ctx, &pcurve)?
                         } else {
                             None
-                        });
+                        };
+                        coedge_runs.push(pcurve_run(&pcurve, uv_samples.as_deref()));
+                        coedge_uvs.push(uv_samples);
                         return Ok(WritableCoedge {
                             source: coedge,
                             edge: TrimEdge::Singular(vertex),
@@ -1098,6 +1104,23 @@ impl<'a> WritableModel<'a> {
                             } => super::trims::recompute_nurbs_trim(&target, surface, pole_count)?,
                         };
                         if let Some(recomputed) = recomputed {
+                            // Only a plane states the curve of a recomputed
+                            // trim: the edge projected onto it.
+                            coedge_runs.push(match surfaces[face.surface] {
+                                WritableFaceSurface::Plane {
+                                    origin,
+                                    normal,
+                                    u_axis,
+                                } => plane_edge_run(
+                                    &edges[edge],
+                                    reversed,
+                                    origin,
+                                    normal,
+                                    u_axis,
+                                    recomputed.uv_samples.as_deref(),
+                                ),
+                                WritableFaceSurface::Nurbs { .. } => None,
+                            });
                             (recomputed.payload, recomputed.domain, recomputed.uv_samples)
                         } else {
                             trim_misses.extend(trims.miss(face.source, coedge, &finding));
@@ -1107,6 +1130,7 @@ impl<'a> WritableModel<'a> {
                             } else {
                                 None
                             };
+                            coedge_runs.push(pcurve_run(&pcurve, uv_samples.as_deref()));
                             (pcurve.payload, pcurve.domain, uv_samples)
                         }
                     } else {
@@ -1115,6 +1139,7 @@ impl<'a> WritableModel<'a> {
                         } else {
                             None
                         };
+                        coedge_runs.push(pcurve_run(&pcurve, uv_samples.as_deref()));
                         (pcurve.payload, pcurve.domain, uv_samples)
                     }
                 } else if let WritableFaceSurface::Plane {
@@ -1149,6 +1174,14 @@ impl<'a> WritableModel<'a> {
                     } else {
                         None
                     };
+                    coedge_runs.push(plane_edge_run(
+                        &edges[edge],
+                        reversed,
+                        origin,
+                        normal,
+                        u_axis,
+                        uv_samples.as_deref(),
+                    ));
                     (
                         projected,
                         FiniteReal::raw_array(edges[edge].domain),
@@ -1179,6 +1212,7 @@ impl<'a> WritableModel<'a> {
             &mut loops,
             &loop_roles,
             &coedge_uvs,
+            &coedge_runs,
             &surfaces,
         )?);
         if used_pcurves.len() != geometry.pcurves.len() {
@@ -1393,6 +1427,84 @@ const LOOP_ROLE_CURVE_SAMPLES: u32 = 16;
 const LOOP_UV_AREA_RELATIVE_EPS: f64 = 1e-12;
 const LOOP_UV_CONTAINMENT_RELATIVE_TOL: f64 = 1e-10;
 const LOOP_BAND_RELATIVE_TOL: f64 = 1e-6;
+/// The chords by which a loop is tested for a crossing leave their curve by at
+/// most this part of the extent of its poles.
+const LOOP_CHORD_RELATIVE_ERROR: f64 = 1e-4;
+const LOOP_CHORD_LIMIT: usize = 4096;
+
+/// A coedge curve in the face parameters as chords: the ends of the chords in
+/// the direction of the coedge, and the farthest that the curve leaves them.
+type ChordRun = Option<(Vec<cadmpeg_ir::math::Point2>, f64)>;
+
+/// The chords of `curve` over `domain`, from its start to its end, or the other
+/// way where `reversed`. `None` for a periodic curve.
+fn nurbs_run(curve: &PcurveNurbs, [start, end]: [f64; 2], reversed: bool) -> ChordRun {
+    let poles = curve
+        .control_points()
+        .into_iter()
+        .map(cadmpeg_ir::scalar::FinitePoint2::get);
+    let [min, max] = cadmpeg_ir::numeric::planar::points_bounds(poles)?;
+    let error = (max.u - min.u).max(max.v - min.v) * LOOP_CHORD_RELATIVE_ERROR;
+    PlanarSpans::build(curve)?.chord_run(
+        Some([start.min(end), start.max(end)]),
+        error,
+        LOOP_CHORD_LIMIT,
+        reversed != (start > end),
+    )
+}
+
+/// The run of a pcurve whose samples are `samples`, where it has them. Only a
+/// line and a NURBS state their curve between the samples.
+fn pcurve_run(
+    pcurve: &WritablePcurve<'_>,
+    samples: Option<&[cadmpeg_ir::math::Point2]>,
+) -> ChordRun {
+    let samples = samples?;
+    match &pcurve.source.geometry {
+        PcurveGeometry::Line(_) => Some((samples.to_vec(), 0.0)),
+        PcurveGeometry::Nurbs { nurbs } => nurbs_run(nurbs, pcurve.domain, pcurve.reversed),
+        _ => None,
+    }
+}
+
+/// The run of an edge on a plane whose samples are `samples`.
+fn plane_edge_run(
+    edge: &WritableEdge<'_>,
+    reversed: bool,
+    origin: Point3,
+    normal: Vector3,
+    u_axis: Vector3,
+    samples: Option<&[cadmpeg_ir::math::Point2]>,
+) -> ChordRun {
+    let samples = samples?;
+    match edge.curve {
+        WritableEdgeCurve::Line(_) => Some((samples.to_vec(), 0.0)),
+        WritableEdgeCurve::Nurbs(curve) => {
+            if curve.periodic() {
+                return None;
+            }
+            let poles: Vec<_> = curve
+                .control_points()
+                .into_iter()
+                .map(|pole| {
+                    let [u, v, _] = super::plane_uv(pole.get(), origin, normal, u_axis);
+                    cadmpeg_ir::math::Point2::new(u, v)
+                })
+                .collect();
+            let projected = PcurveNurbs::from_lanes(
+                curve.degree(),
+                curve.knots().as_slice().to_vec(),
+                poles,
+                curve
+                    .weights()
+                    .map(|weights| weights.iter().map(|weight| weight.get()).collect()),
+                false,
+            )
+            .ok()?;
+            nurbs_run(&projected, FiniteReal::raw_array(edge.domain), reversed)
+        }
+    }
+}
 
 fn sample_parameter(start: f64, end: f64, step: u32, steps: u32) -> f64 {
     if step == 0 {
@@ -1417,7 +1529,6 @@ fn sample_pcurve_uv(
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::pcurve_uv;
     use cadmpeg_ir::eval::EvaluationFailure;
-    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 
     let [start, end] = pcurve.domain;
     let steps = match pcurve.source.geometry {
@@ -1487,6 +1598,9 @@ pub(super) fn sample_plane_edge_uv(
 
 struct LoopUvPolygon {
     points: Vec<cadmpeg_ir::math::Point2>,
+    /// The loop as chords, by which a crossing is proved. `None` where a
+    /// coedge has no such form.
+    chords: Option<ChordLoop>,
     min: cadmpeg_ir::math::Point2,
     max: cadmpeg_ir::math::Point2,
     abs_twice_area: f64,
@@ -1508,77 +1622,48 @@ impl LoopUvPolygon {
         }
         Some(Self {
             points,
+            chords: None,
             min,
             max,
             abs_twice_area: twice_area.abs(),
         })
     }
 
-    fn strictly_contains_point(&self, point: cadmpeg_ir::math::Point2, tol: f64) -> bool {
-        use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses};
-        use cadmpeg_ir::scalar::FinitePoint2;
+    /// The distance within which this loop touches another point or side.
+    fn contact(&self) -> f64 {
+        let span = (self.max.u - self.min.u).max(self.max.v - self.min.v);
+        (span * LOOP_UV_CONTAINMENT_RELATIVE_TOL).max(EPS_WRITE_DEGENERATE)
+    }
 
-        if point.u <= self.min.u + tol
-            || point.u >= self.max.u - tol
-            || point.v <= self.min.v + tol
-            || point.v >= self.max.v - tol
-        {
-            return false;
-        }
-        let Some(probe) = FinitePoint2::new(point) else {
-            return false;
-        };
-        let mut inside = false;
-        let n = self.points.len();
-        for i in 0..n {
-            let a = self.points[i];
-            let b = self.points[(i + 1) % n];
-            if let (Some(fa), Some(fb)) = (FinitePoint2::new(a), FinitePoint2::new(b)) {
-                if point_segment_distance(probe, fa, fb) <= tol {
-                    return false;
-                }
-            }
-            inside ^= ray_crosses(point, a, b);
-        }
-        inside
+    fn crosses_itself(&self) -> bool {
+        self.chords
+            .as_ref()
+            .is_some_and(|chords| chords.crosses_itself(self.contact()))
     }
 
     fn strictly_encloses(&self, other: &Self) -> bool {
-        use cadmpeg_ir::numeric::planar::segments_intersect;
+        use cadmpeg_ir::numeric::planar::{polygon_boundaries_intersect, strictly_inside_polygon};
 
-        if self.abs_twice_area <= other.abs_twice_area {
-            return false;
-        }
-        let span = (self.max.u - self.min.u).max(self.max.v - self.min.v);
-        let tol = (span * LOOP_UV_CONTAINMENT_RELATIVE_TOL).max(EPS_WRITE_DEGENERATE);
-        if !other
-            .points
-            .iter()
-            .all(|&pt| self.strictly_contains_point(pt, tol))
-        {
-            return false;
-        }
-        let outer_len = self.points.len();
-        let inner_len = other.points.len();
-        for outer_idx in 0..outer_len {
-            let outer_start = self.points[outer_idx];
-            let outer_end = self.points[(outer_idx + 1) % outer_len];
-            for inner_idx in 0..inner_len {
-                let inner_start = other.points[inner_idx];
-                let inner_end = other.points[(inner_idx + 1) % inner_len];
-                if segments_intersect(outer_start, outer_end, inner_start, inner_end, tol) {
-                    return false;
-                }
-            }
-        }
-        true
+        let tol = self.contact();
+        self.abs_twice_area > other.abs_twice_area
+            && other
+                .points
+                .iter()
+                .all(|&point| strictly_inside_polygon(point, &self.points, tol))
+            && !polygon_boundaries_intersect(&self.points, &other.points, tol, false)
     }
 }
 
 fn assemble_loop_uv_polygon(
     loop_: &WritableLoop<'_>,
     coedge_uvs: &[Option<Vec<cadmpeg_ir::math::Point2>>],
+    coedge_runs: &[ChordRun],
 ) -> Option<LoopUvPolygon> {
+    let runs = loop_
+        .coedges
+        .iter()
+        .map(|&coedge| coedge_runs.get(coedge)?.clone())
+        .collect::<Option<Vec<_>>>();
     let mut points = Vec::new();
     for &coedge_idx in &loop_.coedges {
         let samples = coedge_uvs.get(coedge_idx)?.as_ref()?;
@@ -1599,7 +1684,9 @@ fn assemble_loop_uv_polygon(
     if points.len() >= 2 && points.first() == points.last() {
         points.pop();
     }
-    LoopUvPolygon::from_samples(points)
+    let mut polygon = LoopUvPolygon::from_samples(points)?;
+    polygon.chords = runs.map(|runs| ChordLoop::new(&runs));
+    Some(polygon)
 }
 
 fn periodic_band_lower_pos(
@@ -1681,6 +1768,7 @@ fn resolve_unspecified_loop_roles(
     loops: &mut [WritableLoop<'_>],
     declared_roles: &[LoopBoundaryRole],
     coedge_uvs: &[Option<Vec<cadmpeg_ir::math::Point2>>],
+    coedge_runs: &[ChordRun],
     surfaces: &[WritableFaceSurface<'_>],
 ) -> Result<Vec<TrimMiss>, CodecError> {
     let single_face = faces.len() == 1;
@@ -1728,7 +1816,7 @@ fn resolve_unspecified_loop_roles(
         let Some(polygons) = face
             .loops
             .iter()
-            .map(|&loop_idx| assemble_loop_uv_polygon(&loops[loop_idx], coedge_uvs))
+            .map(|&loop_idx| assemble_loop_uv_polygon(&loops[loop_idx], coedge_uvs, coedge_runs))
             .collect::<Option<Vec<_>>>()
         else {
             fail(format!(
@@ -1737,6 +1825,13 @@ fn resolve_unspecified_loop_roles(
             ))?;
             continue;
         };
+        if polygons.iter().any(LoopUvPolygon::crosses_itself) {
+            fail(format!(
+                "face {} has a loop that crosses itself in parameter space",
+                face.source.id.as_str()
+            ))?;
+            continue;
+        }
         let explicit_outers = face
             .loops
             .iter()

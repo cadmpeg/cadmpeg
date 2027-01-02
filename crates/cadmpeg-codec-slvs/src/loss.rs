@@ -15,6 +15,7 @@ pub(crate) enum SlvsLossCode {
     DesignPending,
     ConstraintsPending,
     SurfacePending,
+    HoleInsideHole,
     CurvePending,
     StylePending,
 }
@@ -42,6 +43,7 @@ impl SlvsLossCode {
                 "surface.decode-pending",
                 LossTaxonomy::GeometryNotTransferred,
             ),
+            Self::HoleInsideHole => ("surface.hole-inside-hole", LossTaxonomy::DecodeDiagnostic),
             Self::CurvePending => ("curve.decode-pending", LossTaxonomy::GeometryNotTransferred),
             Self::StylePending => ("style.decode-pending", LossTaxonomy::MetadataNotTransferred),
         }
@@ -81,6 +83,7 @@ mod tests {
                 "constraints.decode-pending",
             ),
             (SlvsLossCode::SurfacePending, "surface.decode-pending"),
+            (SlvsLossCode::HoleInsideHole, "surface.hole-inside-hole"),
             (SlvsLossCode::CurvePending, "curve.decode-pending"),
             (SlvsLossCode::StylePending, "style.decode-pending"),
         ];

@@ -442,7 +442,8 @@ pub(super) struct ProfileIndex<'a> {
     by_id: HashMap<&'a str, &'a ReadEntity>,
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
-    split_limit_hits: std::cell::Cell<usize>,
+    /// Charges the decode for a count of compared curve pairs.
+    pub(super) charge: Option<&'a dyn Fn(u64) -> bool>,
     split_refused_hits: std::cell::Cell<usize>,
 }
 
@@ -628,23 +629,13 @@ impl<'a> ProfileIndex<'a> {
                 .iter()
                 .map(|entity| (entity.id.as_str(), entity))
                 .collect(),
-            split_limit_hits: std::cell::Cell::new(0),
+            charge: None,
             split_refused_hits: std::cell::Cell::new(0),
         }
     }
 
     pub(in crate::feature) fn split_losses(&self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         let mut losses = Vec::new();
-        losses.extend(
-            crate::loss::InventorLossCode::FeatureProfileSplitLoopLimitReached.counted(
-                self.split_limit_hits.get(),
-                |count| {
-                    format!(
-                        "{count} composite profile region(s) exceeded the split-loop cap and stayed unsplit."
-                    )
-                },
-            ),
-        );
         losses.extend(
             crate::loss::InventorLossCode::FeatureProfileSplitRefused.counted(
                 self.split_refused_hits.get(),

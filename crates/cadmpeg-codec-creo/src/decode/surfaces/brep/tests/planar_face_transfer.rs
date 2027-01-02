@@ -587,3 +587,23 @@ fn an_existing_middle_sample_range_precedes_conflicting_cap_samples() {
     }
     assert_eq!(results[0], results[1]);
 }
+
+#[test]
+fn a_loop_of_straight_sides_that_crosses_itself_keeps_the_face_with_a_loss() {
+    use crate::loss::CreoLossCode;
+
+    let crossed = [[0.0, 0.0], [20.0, 20.0], [20.0, 0.0], [0.0, 14.0]];
+    let simple = [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 14.0]];
+    for (points, losses_expected) in [(crossed, 1), (simple, 0)] {
+        let mut face = PlanarFace::new(&[closed_lines(10, &points)], false);
+        let (_, losses) = face.transfer();
+        assert_eq!(face.ir.geometry.faces.len(), 1);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code == CreoLossCode::TopologyLoopCrossesItself.kind())
+                .count(),
+            losses_expected
+        );
+    }
+}

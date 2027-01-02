@@ -225,8 +225,13 @@ impl PlanarSpans {
 
     fn part(&self, [from, to]: [f64; 2]) -> impl Iterator<Item = Cow<'_, Piece>> {
         let range = [from.min(to), from.max(to)];
-        self.pieces
+        // The pieces ascend in the parameter, so a short range reads few.
+        let first = self
+            .pieces
+            .partition_point(|piece| piece.range[1] < range[0]);
+        self.pieces[first..]
             .iter()
+            .take_while(move |piece| piece.range[0] <= range[1])
             .filter_map(move |piece| piece.within(range))
     }
 
@@ -269,6 +274,35 @@ impl PlanarSpans {
             }
         }
         Some(chords)
+    }
+
+    /// The [`Self::chords`] as one run of points, from the first end of the
+    /// first chord to the last end of the last, or the other way where
+    /// `reversed`, with the farthest that the curve leaves them.
+    pub fn chord_run(
+        &self,
+        range: Option<[f64; 2]>,
+        error: f64,
+        limit: usize,
+        reversed: bool,
+    ) -> Option<(Vec<Point2>, f64)> {
+        let chords = self.chords(range, error, limit)?;
+        let off = chords.iter().fold(0.0_f64, |off, &(_, next)| off.max(next));
+        let mut points: Vec<Point2> = chords.iter().map(|&((from, _), _)| from).collect();
+        points.extend(chords.last().map(|&((_, to), _)| to));
+        if reversed {
+            points.reverse();
+        }
+        Some((points, off))
+    }
+
+    /// Whether the curve over `range` lies within `error` of its chord there.
+    /// The bound holds at every parameter, not only at samples. `false` for a
+    /// range that the curve does not hold, or that spans a knot and is not flat
+    /// on each side of it.
+    pub fn flat_within(&self, range: [f64; 2], error: f64) -> bool {
+        let mut pieces = self.part(range).peekable();
+        pieces.peek().is_some() && pieces.all(|piece| piece.off_chord <= error)
     }
 
     /// The point of the curve at a parameter, taken into the domain.

@@ -308,3 +308,35 @@ fn nurbs_profile_point_cap_refuses_the_profile_set() {
         );
     });
 }
+
+/// The curve `y = 100 t (t - 1/4) (t - 1/2) (t - 3/4) (t - 1)` over `x = t`, as
+/// one Bezier span. It meets its chord at every quarter of the span.
+fn quarter_rooted_spline(ctx: &DecodeContext<'_>) -> ProfileEntity {
+    let heights = [0.0, 1.875, -4.0625, 4.0625, -1.875, 0.0];
+    let poles = heights
+        .iter()
+        .zip([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+        .map(|(&height, x)| Point2::new(x, height))
+        .collect();
+    let knots = [[0.0; 6], [1.0; 6]].concat();
+    let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(5, knots, poles, None, false)
+        .expect("curve");
+    entity(ctx, SectionGeometry::Nurbs { curve })
+}
+
+#[test]
+fn a_spline_bulge_between_its_quarter_points_crosses_a_line() {
+    crate::decode::with_service_context(|ctx| {
+        // The bulge near x = 0.1 is 0.35 high, and the top side is at 0.2.
+        let profile = vec![
+            quarter_rooted_spline(ctx),
+            line(ctx, [1.0, 0.0], [1.0, 0.2]),
+            line(ctx, [1.0, 0.2], [0.0, 0.2]),
+            line(ctx, [0.0, 0.2], [0.0, 0.0]),
+        ];
+        let mut refusal = LaneRefusals::new();
+        assert_eq!(swept_ordered(ctx, vec![profile], &mut refusal), None);
+        let records = refusal.take_records();
+        assert!(records[0].contains("two curves meet"), "{records:?}");
+    });
+}

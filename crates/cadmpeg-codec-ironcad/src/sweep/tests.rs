@@ -102,13 +102,18 @@ fn with_context<T>(run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
 }
 
 fn bounds(swept: &Swept, topology: &Topology) -> bool {
-    let boundary = swept.boundary(topology).expect("the sweep bounds a solid");
-    with_context(|ctx| boundary.bounds(ctx, topology)).expect("no refusal")
+    with_context(|ctx| {
+        let boundary = swept.boundary(ctx, topology).expect("no refusal");
+        boundary
+            .expect("the sweep bounds a solid")
+            .bounds(ctx, topology)
+    })
+    .expect("no refusal")
 }
 
 /// The boundary of a sweep whose ends its definition states.
 fn stated(swept: &Swept) -> Option<Boundary> {
-    swept.boundary(&Topology::default())
+    with_context(|ctx| swept.boundary(ctx, &Topology::default())).expect("no refusal")
 }
 
 fn bodies(topology: &Topology) -> Vec<BodyId> {
@@ -403,7 +408,9 @@ fn an_end_through_the_part_ends_with_its_kernel_body_past_the_part() {
     };
     assert!(bounds(&sweep, &tool));
 
-    let boundary = sweep.boundary(&tool).expect("a block");
+    let boundary = with_context(|ctx| sweep.boundary(ctx, &tool))
+        .expect("no refusal")
+        .expect("a block");
     let through = |low: f64, high: f64| {
         let part = block([-5.0, -5.0, low], [20.0, 20.0, high]);
         boundary.goes_through(&BodyFaces::new(&part), &bodies(&part))
@@ -855,4 +862,50 @@ fn a_transformed_nurbs_face_matches_through_proper_rigid_placement() {
             .covers(ctx, &BodyFaces::new(&only_wrapped), &bodies(&only_wrapped))
             .unwrap());
     });
+}
+
+#[test]
+fn a_profile_with_crossing_loops_has_no_boundary() {
+    let crossed = vec![
+        rectangle([0.0, 0.0], [10.0, 5.0]),
+        rectangle([5.0, 2.0], [15.0, 8.0]),
+    ];
+    assert!(stated(&along(crossed, 0.0, 3.0)).is_none(), "two loops");
+    let points = [
+        [0.0, 0.0],
+        [10.0, 10.0],
+        [10.0, 0.0],
+        [0.0, 8.0],
+        [0.0, 0.0],
+    ];
+    let bow = vec![chain(&points, &[0.0; 4])];
+    assert!(stated(&along(bow, 0.0, 3.0)).is_none(), "one loop");
+}
+
+#[test]
+fn a_hole_that_touches_its_outer_loop_keeps_the_boundary() {
+    let touching = vec![
+        rectangle([0.0, 0.0], [10.0, 10.0]),
+        Curve::Circle {
+            center: [2.0, 5.0],
+            radius: 2.0,
+            construction: false,
+        },
+    ];
+    assert!(stated(&along(touching, 0.0, 3.0)).is_some());
+}
+
+#[test]
+fn a_pinched_loop_keeps_the_boundary() {
+    let points = [
+        [0.0, 0.0],
+        [4.0, 0.0],
+        [2.0, 2.0],
+        [4.0, 4.0],
+        [0.0, 4.0],
+        [2.0, 2.0],
+        [0.0, 0.0],
+    ];
+    let pinched = vec![chain(&points, &[0.0; 6])];
+    assert!(stated(&along(pinched, 0.0, 3.0)).is_some());
 }

@@ -8,6 +8,7 @@ use super::{boundary_coedge, TopologyIndex};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::regions::nesting::outer_of_all;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv};
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -17,11 +18,13 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::LoopId;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::rings::{loop_lies_inside, polygon_sides};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Face, FaceBoundary, FaceLoops, Loop, Sense};
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 
 /// The equal steps in which an edge or a parameter curve is sampled for the
 /// polygon of its loop.
@@ -117,19 +120,22 @@ fn outer_loop(
             Err(_) => return Ok(None),
         }
     }
-    let Some((outer, area, polygon)) = polygons
-        .iter()
-        .max_by(|(_, left, _), (_, right, _)| left.total_cmp(right))
-    else {
-        return Ok(None);
-    };
-    let encloses_the_rest = polygons
-        .iter()
-        .filter(|(loop_id, _, _)| loop_id != outer)
-        .all(|(_, other_area, other)| {
-            area.is_finite() && *other_area > 0.0 && other_area < area && encloses(polygon, other)
-        });
-    Ok(encloses_the_rest.then(|| (*outer).clone()))
+    let areas: Vec<f64> = polygons.iter().map(|(_, area, _)| *area).collect();
+    let Ok(outer) = outer_of_all(
+        &areas,
+        |inner, outer| {
+            Ok::<_, Infallible>(
+                areas[outer].is_finite()
+                    && areas[inner] > 0.0
+                    && areas[inner] < areas[outer]
+                    && encloses(&polygons[outer].2, &polygons[inner].2),
+            )
+        },
+        // A sampled polygon has no bound on its distance from its curves, so
+        // it proves no crossing.
+        |_, _| Ok(false),
+    );
+    Ok(outer.map(|outer| polygons[outer].0.clone()))
 }
 
 /// The polygon of `loop_` in the frame of `plane`, with each curved edge
@@ -264,14 +270,6 @@ fn joined(chains: &[Vec<Point2>], reversed: bool) -> Option<Vec<Point2>> {
     (gap(polygon.last()?, polygon.first()?) <= allowed).then_some(polygon)
 }
 
-/// The sides of the closed `polygon`.
-fn sides(polygon: &[Point2]) -> impl Iterator<Item = (Point2, Point2)> + '_ {
-    polygon
-        .iter()
-        .copied()
-        .zip(polygon.iter().copied().cycle().skip(1))
-}
-
 /// Twice the area that the closed `polygon` encloses.
 fn doubled_area(polygon: &[Point2]) -> f64 {
     cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
@@ -279,54 +277,9 @@ fn doubled_area(polygon: &[Point2]) -> f64 {
         .abs()
 }
 
-fn side_of(from: Point2, to: Point2, point: Point2) -> f64 {
-    (to.u - from.u) * (point.v - from.v) - (to.v - from.v) * (point.u - from.u)
-}
-
-fn on_side(from: Point2, to: Point2, point: Point2) -> bool {
-    side_of(from, to, point) == 0.0
-        && (from.u.min(to.u)..=from.u.max(to.u)).contains(&point.u)
-        && (from.v.min(to.v)..=from.v.max(to.v)).contains(&point.v)
-}
-
-fn inside(polygon: &[Point2], point: Point2) -> bool {
-    sides(polygon)
-        .filter(|(from, to)| {
-            (from.v > point.v) != (to.v > point.v)
-                && point.u < (to.u - from.u) * (point.v - from.v) / (to.v - from.v) + from.u
-        })
-        .count()
-        % 2
-        == 1
-}
-
-/// Whether every side of `other` lies in `polygon`, allowing boundary contact.
+/// Whether `other` lies in `polygon`; a touch is allowed.
 fn encloses(polygon: &[Point2], other: &[Point2]) -> bool {
-    let mut has_interior = false;
-    for (start, end) in sides(other) {
-        for (from, to) in sides(polygon) {
-            let across = |a: f64, b: f64| (a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0);
-            if on_side(start, end, from) && from != start && from != end {
-                return false;
-            }
-            if across(side_of(from, to, start), side_of(from, to, end))
-                && across(side_of(start, end, from), side_of(start, end, to))
-            {
-                return false;
-            }
-        }
-        let middle = Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v));
-        for point in [start, middle] {
-            if sides(polygon).any(|(from, to)| on_side(from, to, point)) {
-                continue;
-            }
-            if !inside(polygon, point) {
-                return false;
-            }
-            has_interior = true;
-        }
-    }
-    has_interior
+    loop_lies_inside(&polygon_sides(other), &polygon_sides(polygon), 0.0)
 }
 
 #[cfg(test)]

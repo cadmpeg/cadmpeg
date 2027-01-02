@@ -15,6 +15,7 @@ pub(crate) enum SvgLossCode {
     PathMalformed,
     AttributeMalformed,
     GeometryDegenerate,
+    OutlineCrossesItself,
     UseCycleDetected,
     UseUnresolved,
     UseExternalRef,
@@ -46,6 +47,9 @@ impl SvgLossCode {
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
             Self::GeometryDegenerate => ("geometry.degenerate", LossTaxonomy::DecodeDiagnostic),
+            Self::OutlineCrossesItself => {
+                ("outline.crosses-itself", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::UseCycleDetected => ("use.cycle-detected", LossTaxonomy::DecodeDiagnostic),
             Self::UseUnresolved => ("use.unresolved", LossTaxonomy::DecodeDiagnostic),
             Self::UseExternalRef => ("use.external-ref", LossTaxonomy::MetadataNotTransferred),
@@ -109,6 +113,7 @@ mod tests {
             (SvgLossCode::PathMalformed, "path.malformed"),
             (SvgLossCode::AttributeMalformed, "attribute.malformed"),
             (SvgLossCode::GeometryDegenerate, "geometry.degenerate"),
+            (SvgLossCode::OutlineCrossesItself, "outline.crosses-itself"),
             (SvgLossCode::UseCycleDetected, "use.cycle-detected"),
             (SvgLossCode::UseUnresolved, "use.unresolved"),
             (SvgLossCode::UseExternalRef, "use.external-ref"),

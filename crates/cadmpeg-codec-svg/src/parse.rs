@@ -14,7 +14,8 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use roxmltree::{Document, Node, NodeId};
 
 use crate::css::{
-    DisplayMode, ResolvedAppearance, ResolvedStyle, StyleDiagnostics, Stylesheet, VisibilityMode,
+    DisplayMode, FillRule, ResolvedAppearance, ResolvedStyle, StyleDiagnostics, Stylesheet,
+    VisibilityMode,
 };
 use crate::loops::classify_and_orient_loops;
 pub(crate) use crate::loops::{make_loop, LoopEdge, LoopRole, LoweredCurve, LoweredLoop};
@@ -192,6 +193,7 @@ pub(crate) struct LossCounts {
     pub(crate) path_malformed: usize,
     pub(crate) attribute_malformed: usize,
     pub(crate) geometry_degenerate: usize,
+    pub(crate) outline_crossing: usize,
     pub(crate) use_cycle: usize,
     pub(crate) use_unresolved: usize,
     pub(crate) use_external: usize,
@@ -1599,7 +1601,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         if !loop_edges.is_empty() && matrix.is_invertible() {
             let start = group.loops.len();
             group.loops.push(make_loop(loop_edges));
-            classify_and_orient_loops(&group.curves, &mut group.loops[start..], fill_rule);
+            self.classify(group, start, fill_rule);
         }
     }
 
@@ -1631,7 +1633,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             if matrix.is_invertible() {
                 let start = group.loops.len();
                 group.loops.push(make_loop(vec![edge]));
-                classify_and_orient_loops(&group.curves, &mut group.loops[start..], fill_rule);
+                self.classify(group, start, fill_rule);
             }
         }
     }
@@ -1667,7 +1669,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             if matrix.is_invertible() {
                 let start = group.loops.len();
                 group.loops.push(make_loop(vec![edge]));
-                classify_and_orient_loops(&group.curves, &mut group.loops[start..], fill_rule);
+                self.classify(group, start, fill_rule);
             }
         }
     }
@@ -1716,7 +1718,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             if loop_edges.len() >= 2 && matrix.is_invertible() {
                 let start = group.loops.len();
                 group.loops.push(make_loop(loop_edges));
-                classify_and_orient_loops(&group.curves, &mut group.loops[start..], fill_rule);
+                self.classify(group, start, fill_rule);
             }
         }
     }
@@ -1797,7 +1799,19 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             }
         }
         if group.loops.len() > loop_start {
-            classify_and_orient_loops(&group.curves, &mut group.loops[loop_start..], fill_rule);
+            self.classify(group, loop_start, fill_rule);
+        }
+    }
+
+    /// Gives the loops of one element, from `start`, their roles, and counts
+    /// an outline that crosses itself.
+    fn classify(&mut self, group: &mut SvgGroup, start: usize, fill_rule: FillRule) {
+        if classify_and_orient_loops(&group.curves, &mut group.loops[start..], fill_rule) {
+            self.counts.outline_crossing = self
+                .counts
+                .outline_crossing
+                .checked_add(1)
+                .unwrap_or(self.counts.outline_crossing);
         }
     }
 
@@ -1985,6 +1999,12 @@ pub(crate) fn collect_losses(
         losses.push(SvgLossCode::GeometryDegenerate.note(format!(
             "{} zero-length, zero-radius, or singular-transformed curve(s) omitted",
             c.geometry_degenerate
+        )));
+    }
+    if c.outline_crossing > 0 {
+        losses.push(SvgLossCode::OutlineCrossesItself.note(format!(
+            "{} outline(s) cross themselves; their loops are kept and the fill rule gives their roles",
+            c.outline_crossing
         )));
     }
     if c.use_cycle > 0 {

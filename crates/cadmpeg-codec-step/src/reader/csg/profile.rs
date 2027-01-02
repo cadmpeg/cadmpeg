@@ -4,11 +4,16 @@
 //! (ISO 10303-42 §6.4.37, `swept_area_solid` WR1).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, loops_cross};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::polygon_area_twice;
-use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{PositiveLength, UnitVector3};
 use cadmpeg_ir::transform::Turn;
 
 use super::super::geometry::{prefers_cartesian_trim, trim_selectors, GeometryData};
@@ -153,29 +158,22 @@ impl Profile {
             .zip(&signed_areas)
             .map(|(poly, &area)| interior_point(poly, area > 0.0))
             .collect();
-        let parents: Vec<Option<usize>> = (0..self.loops.len())
-            .map(|inner| {
-                (0..self.loops.len())
-                    .filter(|&outer| {
-                        outer != inner
-                            && areas[outer] > areas[inner]
-                            && point_in_polygon(probes[inner], &polygons[outer])
-                    })
-                    .min_by(|&left, &right| areas[left].total_cmp(&areas[right]))
-            })
-            .collect();
-        let mut groups = Vec::new();
+        let nesting = Nesting::new(self.loops.len(), |outer, inner| {
+            areas[outer] > areas[inner] && encloses(polygons[outer].iter().copied(), probes[inner])
+        });
         for (index, &area) in signed_areas.iter().enumerate() {
-            let outer = nesting_depth(index, &parents).is_multiple_of(2);
-            if (area > 0.0) != outer {
+            if (area > 0.0) != nesting.around(index).len().is_multiple_of(2) {
                 self.loops[index] = reversed_loop(&self.loops[index]);
             }
-            if outer {
-                let mut group = vec![index];
-                group.extend((0..self.loops.len()).filter(|&child| parents[child] == Some(index)));
-                groups.push(group);
-            }
         }
+        let groups = nesting
+            .alternating()
+            .map(|(outer, holes)| {
+                std::iter::once(outer)
+                    .chain(holes.iter().copied())
+                    .collect()
+            })
+            .collect();
         (self, groups)
     }
 
@@ -362,35 +360,6 @@ fn interior_point(polygon: &[[f64; 2]], ccw: bool) -> [f64; 2] {
     }
 }
 
-fn point_in_polygon([px, py]: [f64; 2], polygon: &[[f64; 2]]) -> bool {
-    let mut inside = false;
-    let count = polygon.len();
-    for index in 0..count {
-        let [ax, ay] = polygon[index];
-        let next = index
-            .checked_add(1)
-            .and_then(|n| n.checked_rem(count))
-            .unwrap_or(0);
-        let [bx, by] = polygon[next];
-        if (ay > py) != (by > py) {
-            let crossing = ax + (py - ay) * (bx - ax) / (by - ay);
-            if px < crossing {
-                inside = !inside;
-            }
-        }
-    }
-    inside
-}
-
-fn nesting_depth(mut index: usize, parents: &[Option<usize>]) -> usize {
-    let mut depth: usize = 0;
-    while let Some(parent) = parents[index] {
-        depth = depth.checked_add(1).unwrap_or(depth);
-        index = parent;
-    }
-    depth
-}
-
 fn signed_area_2d(polygon: &[[f64; 2]]) -> f64 {
     polygon_area_twice(polygon).map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get)
 }
@@ -463,6 +432,11 @@ pub(super) fn read(
         loops.push(closed);
     }
     let normal = *axis.as_raw();
+    if boundaries_cross(&loops, origin.get(), normal, tolerance) {
+        return Err(format!(
+            "CURVE_BOUNDED_SURFACE #{surface} has a boundary that crosses itself or another"
+        ));
+    }
     Ok(ReadProfile {
         profile: Profile {
             origin: origin.get(),
@@ -470,6 +444,69 @@ pub(super) fn read(
             loops,
         },
         gap,
+    })
+}
+
+/// Whether a side of a loop on the plane through `origin` passes through
+/// another side of the same or another loop.
+fn boundaries_cross(
+    loops: &[ProfileLoop],
+    origin: Point3,
+    normal: Vector3,
+    tolerance: f64,
+) -> bool {
+    let Some(frame) = Frame::about(origin, normal) else {
+        return false;
+    };
+    let Some(loops) = loops
+        .iter()
+        .map(|profile_loop| {
+            profile_loop
+                .iter()
+                .map(|segment| planar_segment(segment, &frame))
+                .collect::<Option<Vec<_>>>()
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    loops.iter().enumerate().any(|(at, first)| {
+        loop_crosses_itself(first, tolerance)
+            || loops
+                .iter()
+                .skip(at)
+                .skip(1)
+                .any(|second| loops_cross(first, second, tolerance))
+    })
+}
+
+/// The side `segment` in the plane of `frame`.
+fn planar_segment(segment: &Segment, frame: &Frame) -> Option<PlanarSegment> {
+    let place = |point: Point3| {
+        let offset = point.vector_from(frame.origin);
+        Point2::new(offset.dot(frame.x), offset.dot(frame.y))
+    };
+    Some(match *segment {
+        Segment::Line { start, end } => PlanarSegment::Line {
+            start: place(start),
+            end: place(end),
+        },
+        Segment::Arc {
+            center,
+            normal,
+            radius,
+            start,
+            sweep,
+        } => {
+            let (center, start) = (place(center), place(start));
+            let start_angle = (start.v - center.v).portable_atan2(start.u - center.u);
+            PlanarSegment::Arc {
+                center,
+                radius: PositiveLength::new(radius)?,
+                start_angle,
+                end_angle: start_angle + sweep * normal.dot(frame.z).signum(),
+            }
+        }
     })
 }
 

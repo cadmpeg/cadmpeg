@@ -2186,6 +2186,10 @@ pub(crate) fn project(
         all.extend_from_slice(open_entities);
         all
     };
+    let charge_profile_pairs = |pairs| {
+        ctx.charge_entities(pairs, "compare Inventor profile curves")
+            .is_ok()
+    };
     let mut index = ProjectionIndex {
         result_model,
         result_states,
@@ -2293,6 +2297,7 @@ pub(crate) fn project(
         selection_reads: std::cell::RefCell::new(BTreeMap::new()),
         plate_operands: std::cell::RefCell::new(HashMap::new()),
     };
+    index.profiles.charge = Some(&charge_profile_pairs);
     let labels = crate::label::labels_by_owner(&inventory.labels);
     let token = feature_tokens.iter().next().copied();
     let history = match token {

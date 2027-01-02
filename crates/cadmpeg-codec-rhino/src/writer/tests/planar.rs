@@ -888,6 +888,32 @@ fn concave_outer_loop_rejects_crossing_inner_unspecified_loop() {
 }
 
 #[test]
+fn an_unspecified_loop_that_crosses_itself_gets_no_role() {
+    let mut ir = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(10.0, 0.0, 0.0),
+        Point3::new(10.0, 10.0, 0.0),
+        Point3::new(0.0, 10.0, 0.0),
+    ]);
+    add_polygon_hole(
+        &mut ir,
+        &[
+            Point3::new(2.0, 2.0, 0.0),
+            Point3::new(6.0, 6.0, 0.0),
+            Point3::new(6.0, 2.0, 0.0),
+            Point3::new(2.0, 5.0, 0.0),
+        ],
+    );
+    let (_, losses) = super::written(&ir);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains("crosses itself in parameter space")),
+        "expected refusal of the crossing loop: {losses:?}"
+    );
+}
+
+#[test]
 fn unspecified_plane_loop_with_overshooting_endpoint_parameter_resolves() {
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::topology::EdgeCarrier;

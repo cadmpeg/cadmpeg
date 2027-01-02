@@ -513,10 +513,12 @@ fn nurbs_profile_local_depth_ceiling_leaves_the_span_unsampled() {
     crate::decode::with_service_context(|ctx| {
         let mut evaluator = cadmpeg_ir::eval::decode::NurbsPointEvaluator::new(&curve);
         let mut points = Vec::new();
+        let spans = super::profile_spans(&curve).expect("spans");
         let sampled = super::append_nurbs_profile_span(
             ctx,
             &mut evaluator,
             &curve,
+            &spans,
             &super::NurbsProfileSpan {
                 start: 0.0,
                 end: 1.0,
@@ -546,10 +548,12 @@ fn nurbs_profile_local_point_ceiling_leaves_the_span_unsampled() {
     crate::decode::with_service_context(|ctx| {
         let mut evaluator = cadmpeg_ir::eval::decode::NurbsPointEvaluator::new(&curve);
         let mut points = vec![[0.0, 0.0]; 262_145];
+        let spans = super::profile_spans(&curve).expect("spans");
         let sampled = super::append_nurbs_profile_span(
             ctx,
             &mut evaluator,
             &curve,
+            &spans,
             &super::NurbsProfileSpan {
                 start: 0.0,
                 end: 1.0,

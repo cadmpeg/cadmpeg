@@ -114,9 +114,7 @@ fn enclosing_loop(
     tolerance: f64,
     work: &WorkBudget,
 ) -> Option<LoopId> {
-    use cadmpeg_ir::numeric::planar::{
-        holes_nest_once, polygon_area_twice, polygon_boundaries_intersect,
-    };
+    use cadmpeg_ir::numeric::planar::{holes_nest_once, polygon_area_twice, polygon_is_simple};
 
     let FaceLoops::Unspecified { loops } = &face.loops else {
         return None;
@@ -133,20 +131,11 @@ fn enclosing_loop(
         let points = polygon(index, id, plane, tolerance)?;
         let area = polygon_area_twice(&points)?.get().abs();
         let len = points.len();
-        let has_repeated = (0..len).any(|i| {
-            let Some(next) = i.checked_add(1).and_then(|n| n.checked_rem(len)) else {
-                return true;
-            };
-            points.get(i) == points.get(next)
-        });
         if !area.is_finite()
             || area <= 0.0
-            || has_repeated
             || !work.charge_by(len.checked_mul(len)?)
+            || !polygon_is_simple(&points, 0.0)
         {
-            return None;
-        }
-        if polygon_boundaries_intersect(&points, &points, 0.0, true) {
             return None;
         }
         areas.push(area);

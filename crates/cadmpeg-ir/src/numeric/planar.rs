@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 pub mod circle;
 pub mod ellipse;
 /// Bounded lines and circular arcs.
+pub mod rings;
 pub mod segment;
 
 /// Orientation of three finite points. Returns `None` for nonfinite input.
@@ -899,6 +900,35 @@ pub fn polygon_boundaries_intersect(
     false
 }
 
+/// Whether the closed ring of `corners`, the first not repeated, is simple:
+/// at least three finite corners, each side longer than `tolerance`, no side
+/// that turns back along the one before it, and no two sides that are not
+/// neighbors within `tolerance` of each other.
+#[must_use]
+pub fn polygon_is_simple(corners: &[Point2], tolerance: f64) -> bool {
+    let after = |skip| corners.iter().cycle().skip(skip);
+    corners.len() >= 3
+        && corners.iter().all(Point2::is_finite)
+        && corners
+            .iter()
+            .zip(after(1))
+            .zip(after(2))
+            .all(|((a, b), c)| {
+                let first = [b.u - a.u, b.v - a.v];
+                let second = [c.u - b.u, c.v - b.v];
+                let length = first[0].portable_hypot(first[1]);
+                let turn = first[0] * second[1] - first[1] * second[0];
+                let along = first[0] * second[0] + first[1] * second[1];
+                length.is_finite()
+                    && length > tolerance
+                    && turn.is_finite()
+                    && along.is_finite()
+                    && (along >= 0.0
+                        || turn.abs() > tolerance * length.max(second[0].portable_hypot(second[1])))
+            })
+        && !polygon_boundaries_intersect(corners, corners, tolerance, true)
+}
+
 /// Shifts `point` by whole multiples of `periods` inside `[low, high]` and
 /// returns the first lifted point accepted by `accept`.
 ///
@@ -1030,6 +1060,28 @@ pub fn holes_nest_once(polygons: &[Vec<Point2>], outer: usize, tolerance: f64) -
                     .enumerate()
                     .all(|(of, polygon)| of == index || inside(hole, polygon) == (of == outer))
         })
+}
+
+/// Whether each of `polygons` bounds an area of its own: no two sides of one
+/// polygon that are not neighbors meet, no two polygons meet, and none lies
+/// inside another. A touch within `tolerance` is a meeting.
+#[must_use]
+pub fn polygons_bound_separate_areas<P: AsRef<[Point2]>>(polygons: &[P], tolerance: f64) -> bool {
+    let holds = |of: &[Point2], other: &[Point2]| {
+        other
+            .first()
+            .is_some_and(|point| strictly_inside_polygon(*point, of, tolerance))
+    };
+    polygons.iter().enumerate().all(|(index, polygon)| {
+        let polygon = polygon.as_ref();
+        !polygon_boundaries_intersect(polygon, polygon, tolerance, true)
+            && polygons[index + 1..].iter().all(|other| {
+                let other = other.as_ref();
+                !polygon_boundaries_intersect(polygon, other, tolerance, false)
+                    && !holds(polygon, other)
+                    && !holds(other, polygon)
+            })
+    })
 }
 
 #[cfg(test)]

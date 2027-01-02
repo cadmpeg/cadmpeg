@@ -1013,18 +1013,8 @@ fn append_nurbs_profile_span(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     evaluator: &mut cadmpeg_ir::eval::decode::NurbsPointEvaluator<'_>,
     nurbs: &NurbsCurve,
+    spans: &PlanarSpans,
     span: &NurbsProfileSpan,
-    points: &mut Vec<[f64; 2]>,
-) -> Result<Result<(), ProfileSamplingStop>, cadmpeg_core::CodecError> {
-    append_nurbs_profile_span_with_midpoint(ctx, evaluator, nurbs, span, None, points)
-}
-
-fn append_nurbs_profile_span_with_midpoint(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    evaluator: &mut cadmpeg_ir::eval::decode::NurbsPointEvaluator<'_>,
-    nurbs: &NurbsCurve,
-    span: &NurbsProfileSpan,
-    known_midpoint: Option<(f64, [f64; 2])>,
     points: &mut Vec<[f64; 2]>,
 ) -> Result<Result<(), ProfileSamplingStop>, cadmpeg_core::CodecError> {
     // resource-cap: MAX_DEPTH = 4
@@ -1041,11 +1031,6 @@ fn append_nurbs_profile_span_with_midpoint(
     let base_points = points.len();
     let mut accepted = 0_usize;
     let is_linear = nurbs.degree() == 1 && nurbs.weights().is_none();
-    let mut midpoints: std::collections::BTreeMap<u64, [f64; 2]> =
-        std::collections::BTreeMap::new();
-    if let Some((param, point)) = known_midpoint {
-        midpoints.insert(param.to_bits(), point);
-    }
     let _depth = ctx.enter_nested("creo NURBS profile sampling depth")?;
     let result = cadmpeg_ir::numeric::halve::halve_spans(
         &[span.start, span.end],
@@ -1087,39 +1072,10 @@ fn append_nurbs_profile_span_with_midpoint(
             {
                 return accept();
             }
-            let middle_point = match midpoints.remove(&middle.to_bits()) {
-                Some(point) => Some(point),
-                None => {
-                    nurbs_profile_point(ctx, evaluator, nurbs, middle).map_err(HalveAbort::Codec)?
-                }
-            };
-            let first_quarter = sub.start + (sub.end - sub.start) * 0.25;
-            let third_quarter = sub.start + (sub.end - sub.start) * 0.75;
-            let (Some(middle_point), Some(first_quarter_point), Some(third_quarter_point)) = (
-                middle_point,
-                nurbs_profile_point(ctx, evaluator, nurbs, first_quarter)
-                    .map_err(HalveAbort::Codec)?,
-                nurbs_profile_point(ctx, evaluator, nurbs, third_quarter)
-                    .map_err(HalveAbort::Codec)?,
-            ) else {
-                return Err(HalveAbort::Stop(ProfileSamplingStop::Unresolved));
-            };
-            let flatness =
-                cadmpeg_ir::math::array::segment_distance(first_quarter_point, sub.from, sub.to)
-                    .max(cadmpeg_ir::math::array::segment_distance(
-                        middle_point,
-                        sub.from,
-                        sub.to,
-                    ))
-                    .max(cadmpeg_ir::math::array::segment_distance(
-                        third_quarter_point,
-                        sub.from,
-                        sub.to,
-                    ));
-            if !(flatness.is_finite() && tolerance.is_finite() && tolerance > 0.0) {
+            if !(tolerance.is_finite() && tolerance > 0.0) {
                 return Err(HalveAbort::Stop(ProfileSamplingStop::Unresolved));
             }
-            if flatness <= tolerance {
+            if spans.flat_within([sub.start, sub.end], tolerance) {
                 return accept();
             }
             let current_depth = usize::try_from(sub.depth)
@@ -1131,8 +1087,11 @@ fn append_nurbs_profile_span_with_midpoint(
                     value: MAX_DEPTH,
                 }));
             }
-            midpoints.insert(first_quarter.to_bits(), first_quarter_point);
-            midpoints.insert(third_quarter.to_bits(), third_quarter_point);
+            let Some(middle_point) =
+                nurbs_profile_point(ctx, evaluator, nurbs, middle).map_err(HalveAbort::Codec)?
+            else {
+                return Err(HalveAbort::Stop(ProfileSamplingStop::Unresolved));
+            };
             Ok(cadmpeg_ir::numeric::halve::Step::Split {
                 middle_t: middle,
                 middle: middle_point,
@@ -1153,12 +1112,40 @@ fn append_nurbs_profile_span_with_midpoint(
     }
 }
 
+/// The Bezier spans of a profile spline in the sketch plane.
+fn profile_spans(nurbs: &NurbsCurve) -> Option<PlanarSpans> {
+    let rows = nurbs.pole_rows();
+    let poles = (0..rows.count())
+        .map(|index| {
+            rows.point_at(index).map(|point| {
+                let point = point.get();
+                Point2::new(point.x, point.y)
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let weights = nurbs
+        .weights()
+        .map(|weights| weights.iter().map(|weight| weight.get()).collect());
+    let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        nurbs.degree(),
+        nurbs.knots().clone(),
+        poles,
+        weights,
+        nurbs.periodic(),
+    )
+    .ok()?;
+    PlanarSpans::of_period(&curve)
+}
+
 fn nurbs_profile_polyline(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     nurbs: &NurbsCurve,
     tolerance: f64,
 ) -> Result<Result<Vec<[f64; 2]>, ProfileSamplingStop>, cadmpeg_core::CodecError> {
     let Some(range) = nurbs_intrinsic_parameter_range(nurbs) else {
+        return Ok(Err(ProfileSamplingStop::Unresolved));
+    };
+    let Some(spans) = profile_spans(nurbs) else {
         return Ok(Err(ProfileSamplingStop::Unresolved));
     };
     let mut evaluator = cadmpeg_ir::eval::decode::NurbsPointEvaluator::new(nurbs);
@@ -1200,6 +1187,7 @@ fn nurbs_profile_polyline(
             ctx,
             &mut evaluator,
             nurbs,
+            &spans,
             &NurbsProfileSpan {
                 start,
                 end,

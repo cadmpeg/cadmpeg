@@ -3,7 +3,6 @@
 mod cast_limits;
 mod profile_program;
 
-use super::analytic_segment_intersections;
 use super::angle_strictly_inside_arc;
 use super::arrangement_region_containing_points;
 use super::closed_sketch_profiles;
@@ -536,7 +535,7 @@ fn analytic_arrangement_intersections_include_hidden_second_crossing() {
     };
 
     assert_eq!(
-        analytic_segment_intersections(&line, &circle)
+        line.intersections(&circle)
             .expect("analytic intersection family")
             .into_iter()
             .flatten()
@@ -1087,12 +1086,12 @@ fn numerical_followup_boolean_line_arc_matches_point_intersections() {
         start: Point2::new(-radius, 2. * radius),
         end: Point2::new(radius, 2. * radius),
     };
-    assert!(!super::boundary_segments_intersect(&line, &arc, 0.0));
+    assert!(!line.meets(&arc, 0.0));
     let point = PlanarSegment::Line {
         start: Point2::new(radius, 0.),
         end: Point2::new(radius, 0.),
     };
-    assert!(super::boundary_segments_intersect(&point, &arc, 0.0));
+    assert!(point.meets(&arc, 0.0));
 }
 
 #[test]
@@ -1100,11 +1099,11 @@ fn scaled_planar_intersections_preserve_separation_and_witnesses() {
     for r in [1e-200, 1e-100, 1., 1e200] {
         let a = Point2::new(0., 0.);
         let b = Point2::new(r, 0.);
-        assert!(!super::chords_meet(
+        assert!(!cadmpeg_ir::numeric::planar::segment::chords_meet(
             (a, b),
             (Point2::new(0., 2. * r), Point2::new(r, 2. * r))
         ));
-        assert!(super::chords_meet(
+        assert!(cadmpeg_ir::numeric::planar::segment::chords_meet(
             (a, Point2::new(r, r)),
             (Point2::new(0., r), b)
         ));
@@ -1116,9 +1115,9 @@ fn scaled_planar_intersections_preserve_separation_and_witnesses() {
             start_angle: 0.,
             end_angle: std::f64::consts::TAU,
         };
-        let points = super::arc_intersection_points(&arc(0.), &arc(r)).unwrap();
+        let points = arc(0.).intersections(&arc(r)).unwrap();
         assert_eq!(points.iter().flatten().count(), 2);
-        assert!(super::boundary_segments_intersect(&arc(0.), &arc(r), 0.0));
+        assert!(arc(0.).meets(&arc(r), 0.0));
         for point in points.into_iter().flatten() {
             assert!((point.u / r - 0.5).abs() <= 4. * f64::EPSILON);
         }
@@ -1136,7 +1135,7 @@ fn numerical_0922b_large_line_crossing() {
             start: Point2::new(0., -s),
             end: Point2::new(0., s),
         };
-        let r = analytic_segment_intersections(&a, &b).unwrap();
+        let r = a.intersections(&b).unwrap();
         println!("Fusion crossing scale{s:e}: {r:?}");
         assert_eq!(
             r.into_iter().flatten().collect::<Vec<_>>(),

@@ -2,6 +2,13 @@
 //! Family sketches, curves, planes, reference planes, dimensions, labels,
 //! alignments, and closed-loop assembly.
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, loops_cross};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
 
@@ -541,6 +548,56 @@ impl Curve2 {
                     + x_len * y_len * turn * (end - start))
             }
         }
+    }
+
+    /// Pushes the curve as sides of a planar loop: a line and a circular arc
+    /// as they are, an ellipse as chords. Returns how far the sides leave the
+    /// curve.
+    fn push_sides(&self, out: &mut Vec<PlanarSegment>) -> f64 {
+        let chord = |from: f64, to: f64| PlanarSegment::Line {
+            start: Point2::from(self.point_at(from)),
+            end: Point2::from(self.point_at(to)),
+        };
+        match self {
+            Self::Line { .. } => out.push(chord(0.0, 1.0)),
+            Self::Arc {
+                center,
+                x_axis,
+                y_axis,
+                radius,
+                start,
+                end,
+                ..
+            } => {
+                if let Some(radius) = PositiveLength::new(*radius) {
+                    let turn = (x_axis[0] * y_axis[1] - x_axis[1] * y_axis[0]).signum();
+                    let base = x_axis[1].portable_atan2(x_axis[0]);
+                    out.push(PlanarSegment::Arc {
+                        center: Point2::from(*center),
+                        radius,
+                        start_angle: base + turn * start,
+                        end_angle: base + turn * end,
+                    });
+                }
+            }
+            Self::Ellipse { start, end, .. } => {
+                let steps = cadmpeg_core::convert::truncate_f64_to_u32(
+                    ((end - start).abs() / POLY_STEP_RAD).ceil(),
+                )
+                .unwrap_or(1024)
+                .clamp(4, 1024);
+                let mut sag = 0.0_f64;
+                for k in 0..steps {
+                    let at = |step: f64| step / f64::from(steps);
+                    let step = f64::from(k);
+                    let side = chord(at(step), at(step + 1.0));
+                    sag = sag.max(side.distance(Point2::from(self.point_at(at(step + 0.5)))));
+                    out.push(side);
+                }
+                return sag;
+            }
+        }
+        0.0
     }
 
     /// Samples this curve into a polyline (omitting the final endpoint).
@@ -1099,6 +1156,29 @@ pub(super) fn assemble_profile_loops(curves: &[Curve2]) -> Result<Vec<ClosedLoop
         });
     }
 
+    let sides: Vec<(Vec<PlanarSegment>, f64)> = loops
+        .iter()
+        .map(|lp| {
+            let mut sides = Vec::new();
+            let contact = lp
+                .curves
+                .iter()
+                .map(|curve| curve.push_sides(&mut sides))
+                .fold(JOIN_TOLERANCE_FT, f64::max);
+            (sides, contact)
+        })
+        .collect();
+    for (at, (first, contact)) in sides.iter().enumerate() {
+        if loop_crosses_itself(first, *contact)
+            || sides
+                .iter()
+                .skip(at + 1)
+                .any(|(second, other)| loops_cross(first, second, contact.max(*other)))
+        {
+            return Err("sketch loops cross".to_owned());
+        }
+    }
+
     // Compute loop nesting depths via point-in-polygon on sampled outlines.
     let polys: Vec<Vec<Vec2>> = loops
         .iter()
@@ -1110,46 +1190,17 @@ pub(super) fn assemble_profile_loops(curves: &[Curve2]) -> Result<Vec<ClosedLoop
             pts
         })
         .collect();
-    for i in 0..loops.len() {
-        let Some(&probe) = polys[i].first() else {
-            continue;
-        };
-        let mut depth = 0_usize;
-        for (j, poly) in polys.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            if loops[j].signed_area.abs() > loops[i].signed_area.abs()
-                && point_in_polygon(probe, poly)
-            {
-                depth += 1;
-            }
-        }
-        loops[i].depth = depth;
+    let nesting = Nesting::new(loops.len(), |outer, inner| {
+        loops[outer].signed_area.abs() > loops[inner].signed_area.abs()
+            && polys[inner]
+                .first()
+                .is_some_and(|&probe| encloses(polys[outer].iter().copied(), probe))
+    });
+    for (at, lp) in loops.iter_mut().enumerate() {
+        lp.depth = nesting.around(at).len();
     }
 
     Ok(loops)
-}
-
-fn point_in_polygon(p: Vec2, poly: &[Vec2]) -> bool {
-    if poly.len() < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let pi = poly[i];
-        let pj = poly[j];
-        let crosses = (pi[1] > p[1]) != (pj[1] > p[1]);
-        if crosses {
-            let x_int = (pj[0] - pi[0]) * (p[1] - pi[1]) / (pj[1] - pi[1]) + pi[0];
-            if p[0] < x_int {
-                inside = !inside;
-            }
-        }
-        j = i;
-    }
-    inside
 }
 
 fn pair_f64(val: &FieldValue) -> Option<[f64; 2]> {

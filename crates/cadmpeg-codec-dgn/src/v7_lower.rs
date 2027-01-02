@@ -21,7 +21,8 @@ use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, LayerId, LoopId,
     PmiId, PointId, ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::polygon_is_simple;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -50,7 +51,6 @@ const MATRIX_DET_TOL: f64 = 1e-12;
 // resource-cap: MAX_BSPLINE_DEGREE_USIZE = 1
 const MAX_BSPLINE_DEGREE_USIZE: usize = 32;
 const SEGMENT_ON_TOL: f64 = 1e-9;
-const SEGMENT_ORIENT_TOL: f64 = 1e-12;
 
 /// Summary returned after lowering parsed V7 graphic elements into `CadIr`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -1485,56 +1485,16 @@ fn validate_planar_simple_polygon(ring: &[[f64; 3]]) -> Option<([f64; 3], [f64; 
         if vec_dot(rel, normal).abs() > PLANAR_TOL_MM {
             return None;
         }
-        pts2d.push([vec_dot(rel, u_axis), vec_dot(rel, v_axis)]);
+        pts2d.push(Point2::new(vec_dot(rel, u_axis), vec_dot(rel, v_axis)));
     }
-    // Reject self-intersecting polygons (skip adjacent edge pairs).
-    let last_edge = count.checked_sub(1);
-    for i in 0..count {
-        let i_next = next_ring_index(i, count);
-        for j in i.checked_add(2).unwrap_or(count)..count {
-            if i == 0 && last_edge == Some(j) {
-                continue;
-            }
-            let j_next = next_ring_index(j, count);
-            if segments_intersect_2d(pts2d[i], pts2d[i_next], pts2d[j], pts2d[j_next]) {
-                return None;
-            }
-        }
+    if !polygon_is_simple(&pts2d, SEGMENT_ON_TOL) {
+        return None;
     }
     Some((normal, u_axis))
 }
 
 fn next_ring_index(idx: usize, count: usize) -> usize {
     idx.checked_add(1).filter(|&next| next < count).unwrap_or(0)
-}
-
-fn orient_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
-    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-
-fn on_segment_2d(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> bool {
-    let eps = SEGMENT_ON_TOL;
-    p[0] >= a[0].min(b[0]) - eps
-        && p[0] <= a[0].max(b[0]) + eps
-        && p[1] >= a[1].min(b[1]) - eps
-        && p[1] <= a[1].max(b[1]) + eps
-}
-
-fn segments_intersect_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
-    let eps = SEGMENT_ORIENT_TOL;
-    let o1 = orient_2d(a, b, c);
-    let o2 = orient_2d(a, b, d);
-    let o3 = orient_2d(c, d, a);
-    let o4 = orient_2d(c, d, b);
-    if ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps))
-        && ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
-    {
-        return true;
-    }
-    (o1.abs() <= eps && on_segment_2d(a, b, c))
-        || (o2.abs() <= eps && on_segment_2d(a, b, d))
-        || (o3.abs() <= eps && on_segment_2d(c, d, a))
-        || (o4.abs() <= eps && on_segment_2d(c, d, b))
 }
 
 fn dedup_consecutive(raw: &[[f64; 3]], tol: f64) -> Vec<[f64; 3]> {

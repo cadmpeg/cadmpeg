@@ -10,7 +10,7 @@ use super::{
     oriented_loops, parallel_plane, ring_uses, HistoricalTopologyIndex, ParallelPlane, PlaneFrame,
     PlaneSides, Sampled, Step,
 };
-use crate::design::geometry::{analytic_segment_intersections, ProfileGeometryWork};
+use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
@@ -110,7 +110,7 @@ fn joints(pieces: &[PlanarSegment]) -> Vec<Point2> {
         let (start, end) = piece.ends();
         points.extend([start, end]);
         for other in &pieces[..index] {
-            let crossings = analytic_segment_intersections(piece, other).unwrap_or_default();
+            let crossings = piece.intersections(other).unwrap_or_default();
             points.extend(crossings.into_iter().flatten());
         }
     }

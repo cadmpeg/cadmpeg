@@ -509,6 +509,15 @@ impl LowerState<'_, '_> {
                                     },
                                 )? {
                                     Ok(info) => {
+                                        if info.hole_in_hole {
+                                            self.losses.push(VdaLossCode::HoleInsideHole.note(
+                                                format!(
+                                                    "FACE '{}' has a hole inside another hole; \
+                                                     both are kept as holes of the face",
+                                                    record.name
+                                                ),
+                                            ));
+                                        }
                                         self.reg
                                             .bodies_by_name
                                             .entry(record.name.clone())
