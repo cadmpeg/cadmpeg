@@ -248,10 +248,8 @@ fn truncations_and_session_limits_never_panic() {
         full.len().saturating_sub(1),
     ] {
         let slice = full.get(..cut).unwrap_or(&full);
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = Zw3dCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = Zw3dCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        drop(Zw3dCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(Zw3dCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
     }
 
     let mut strict = DecodeOptions::default();
