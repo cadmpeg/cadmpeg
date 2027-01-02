@@ -28,7 +28,7 @@ use crate::design::ops::shared::{
 use crate::design::ops::surface::ExtendMethod;
 use crate::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
 use crate::design::selection::{
-    Members, OrderedSelection, PickTarget, Picked, Picks, Selection, SetSelection,
+    OrderedSelection, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use crate::ids::OccurrenceId;
 use crate::provenance::ExternalDocument;
