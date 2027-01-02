@@ -175,12 +175,16 @@ fn history_only_head_consumed_rejects_wrong_blob_and_disagreement() {
 
 /// A join `Extrude` that takes its targets from the operand record 21.
 fn join_of_record_21() -> FeatureOperation {
+    join(crate::design_v11::read::record(21))
+}
+
+fn join(targets: SetSelection) -> FeatureOperation {
     FeatureOperation::Extrude(Box::new(cadmpeg_ir::design::ops::swept::Extrude::new(
         crate::design_v11::selections::unread(),
         SolidOutput {
             boolean: Some(Boolean::Apply {
                 op: cadmpeg_ir::design::options::BooleanOp::Join,
-                targets: Some(Targets::Selected(crate::design_v11::read::record(21))),
+                targets: Some(Targets::Selected(targets)),
             }),
             ..SolidOutput::new()
         },
@@ -313,6 +317,80 @@ fn multi_node_operand_tail_binds_all_or_nothing() {
     );
 }
 
+/// Operand 20 names no browser node, so the selection keeps its input state,
+/// which the document does not store.
+#[test]
+fn a_target_with_a_browser_node_states_no_body_of_an_unstored_input_state() {
+    let creator = with_states(scope_at(DesignFeatureKind::Split, CREATOR), 1, 0);
+    let consumer = scope_at(DesignFeatureKind::Extrude, SCOPE);
+    let mut records = Document::new([consumer.clone(), creator.clone()])
+        .groups([group(0, 100, &[20, 21], DesignOperandRole::BODIES_A)])
+        .records;
+    records.design_body_bindings = vec![history_only_pair(0, 7, 42, "BREP.a.smbh")];
+    records.histories.push(history(&[], &[5, 6]));
+    let body_tails = [TailBodyNodes {
+        tail_id: format!("{STREAM}:design-body-reference-tail#21"),
+        tail_record_index: 21,
+        nodes: vec![DesignCombineBodyNode {
+            record_index: 31,
+            body_entity_suffix: 7,
+            creating_scope_record_index: CREATOR,
+        }],
+    }];
+    let targets = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+        "at": {"kind": "input"},
+        "picks": {"kind": "named", "value": [super::native(20), super::native(21)]}
+    }))
+    .unwrap();
+    let creator_id = crate::record_ids::neutral_feature_id(&creator);
+    let features = vec![
+        scope_feature(
+            &creator,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        ),
+        feature(
+            "f3d:model:feature#unstated",
+            None,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        ),
+        scope_feature(&consumer, join(targets)),
+    ];
+    let held = held_topology(&["f3d:brep:entity#5", "f3d:brep:entity#6"]);
+    let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held)));
+    let (marks, _) = resolve_removal(
+        &mut ir,
+        &records,
+        &scope_def,
+        &body_tails,
+        &crate::test_support::history::settled_histories([(
+            creator.id.clone(),
+            HISTORY.to_owned(),
+        )]),
+        &BTreeMap::from([(
+            ("BREP.a.smbh".to_owned(), 42),
+            BodyId::mint("f3d:brep:entity#6").unwrap(),
+        )]),
+    );
+    let FeatureOperation::Extrude(extrude) =
+        &ir.design.features.last().unwrap().definition.operation
+    else {
+        panic!("expected Extrude");
+    };
+    let Some(Boolean::Apply {
+        targets: Some(Targets::Selected(selection)),
+        ..
+    }) = &extrude.output.boolean
+    else {
+        panic!("expected selected targets");
+    };
+    assert_eq!(selection.at, cadmpeg_ir::design::selection::Anchor::Input);
+    assert_eq!(picks(selection).len(), 2);
+    assert!(picks(selection).iter().all(|pick| pick.resolved.is_none()));
+    assert!(marks.iter().all(|mark| !mark.field.ends_with(".resolved")));
+    let errors = super::unstored::pick_errors(&ir);
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
 /// The second node names a body that a scope inserts without a body-map pair,
 /// or a scope that the design does not hold.
 #[test]
@@ -372,6 +450,7 @@ fn the_recipe_of_an_operand_with_several_browser_nodes_names_no_sole_body() {
             brep_source: "a.smbh".to_owned(),
             slot: 5,
             named_by_node: false,
+            named_by_chain: false,
         });
         records.design_body_recipe_operands.push(operand);
         let scope_histories = crate::test_support::history::settled_histories(

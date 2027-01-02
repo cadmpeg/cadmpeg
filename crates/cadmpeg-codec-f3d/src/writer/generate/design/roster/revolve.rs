@@ -484,5 +484,6 @@ pub(super) fn losses(
         entries,
     )
     .into_iter()
+    .chain(plan.axis_loss())
     .collect()
 }

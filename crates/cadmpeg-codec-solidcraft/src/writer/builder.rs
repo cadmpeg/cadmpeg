@@ -1313,7 +1313,7 @@ fn serialize_features(
                 extrude_sketch = Some(sketch);
                 record
             } else if let FeatureOperation::Revolve(revolve) = &item.feature.definition.operation {
-                super::revolve::record(ir, &lowered.lineage, revolve, item.id, item.feature.name.as_deref().unwrap_or("Revolve"), item.suppressed)?
+                super::revolve::record(ir, &lowered.lineage, revolve, &item.feature.id, item.id, item.feature.name.as_deref().unwrap_or("Revolve"), item.suppressed)?
             } else if let FeatureOperation::Sweep(sweep) = &item.feature.definition.operation {
                 super::swept::sweep(ir, &lowered.lineage, item, sweep)?
             } else if let FeatureOperation::Loft(loft) = &item.feature.definition.operation {

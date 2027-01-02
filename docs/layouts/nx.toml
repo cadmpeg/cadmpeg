@@ -5,7 +5,7 @@ format = "nx"
 spec = "docs/formats/siemens_nx.md"
 note = """
 Covers the SPLMSSTR and legacy CFB containers (§2 and §2.4), the object-model
-and FASTLOAD records (§3.3 and §7.1), the native assembly-placement and
+and FASTLOAD records (§3.3, §3.4, and §7.1), the native assembly-placement and
 display-JT records, and the Toggle and EXTREF container records. The Parasolid
 XT fixed-record layouts are in `docs/layouts/parasolid.toml`.
 
@@ -625,41 +625,6 @@ source = "spec"
 anchor = "payload_len:u32 BE`. `payload_len + 12` equals the bounded directory-entry size"
 
 [[record]]
-name = "om_section_header"
-kind = "byte"
-section = "7.1"
-anchor = "An OM section starts at signature `ff ff ff ff`, optionally preceded by `c0 d1 f1 ed`, and stores `payload_size:u32 BE` at `+8`"
-size = 14
-note = "Signature-relative. `section_end = signature_offset + 16 + payload_size`. An ID-bounded entity index in a standard size-framed part section uses signature offset +14 as its offset base."
-
-[[record.field]]
-name = "signature"
-offset = 0
-type = "bytes[4]"
-source = "spec"
-anchor = "An OM section starts at signature `ff ff ff ff`"
-
-[[record.field]]
-name = "payload_size"
-offset = 8
-type = "u32"
-endianness = "big"
-source = "spec"
-anchor = "stores `payload_size:u32 BE` at `+8`"
-
-[[record.field]]
-name = "om_marker"
-offset = 12
-type = "bytes[2]"
-source = "spec"
-anchor = "Bytes `+12..+14` are `OM`."
-
-[[record.gap]]
-offset = 4
-size = 4
-note = "Bytes +4..+8. The spec describes no field between the signature and the payload size."
-
-[[record]]
 name = "toggle_information_stream"
 kind = "byte"
 section = "2.2"
@@ -852,42 +817,68 @@ anchor = "a7 01 66 32 03"
 value = [167, 1, 102, 50, 3]
 
 [[record]]
-name = "rmfastload_prefix"
+name = "om_section_prefix"
 parsed_by = "crates/cadmpeg-codec-nx/src/om/rmfastload.rs"
 kind = "byte"
-section = "7.1"
-anchor = "`RMFastLoad` uses entry-relative physical column storage."
+section = "3.4"
+anchor = "A size-framed OM section is one contiguous run of these parts."
 size = 35
-note = "Entry-relative. The platform bytes begin after the length word. Their length and the following filename length determine the nine-word header start."
+note = "Relative to the start of the section. The platform bytes begin after the length word. Their length and the following file name length determine the start of the nine header words."
 
 [[record.field]]
 name = "signature"
 offset = 0
 type = "bytes[8]"
 source = "spec"
-anchor = "envelope is `ff ff ff ff 00 00 00 00 payload_len:u32 BE`"
+anchor = "+0 ff ff ff ff 00 00 00 00"
 value = [255, 255, 255, 255, 0, 0, 0, 0]
 
 [[record.field]]
-name = "payload_len"
+name = "payload_size"
 offset = 8
 type = "u32"
 endianness = "big"
 source = "spec"
-anchor = "`payload_len + 12` equal to the directory-entry size"
+anchor = "+8 payload_size:u32 BE from byte 12 through the check words"
 
 [[record.field]]
 name = "marker"
 offset = 12
 type = "bytes[4]"
 source = "spec"
-anchor = "Bytes `+12..+16` are"
+anchor = "+12 4f 4d 01 01"
 value = [79, 77, 1, 1]
 
-[[record.gap]]
+[[record.field]]
+name = "frame_version"
 offset = 16
-size = 15
-note = "Opaque prefix bytes."
+type = "u32"
+endianness = "big"
+source = "spec"
+anchor = "version of the frame:u32 BE"
+
+[[record.field]]
+name = "value_coding"
+offset = 20
+type = "u32"
+endianness = "big"
+source = "spec"
+anchor = "coding of the values:u32 BE"
+
+[[record.field]]
+name = "flags"
+offset = 24
+type = "bytes[3]"
+source = "spec"
+anchor = "three flag bytes; bit 0 of the first one states that member declarations follow the classes"
+
+[[record.field]]
+name = "save_time"
+offset = 27
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "time of the save:u32 LE, in seconds from 1970-01-01 UTC"
 
 [[record.field]]
 name = "platform_length"
@@ -895,68 +886,80 @@ offset = 31
 type = "u32"
 endianness = "little"
 source = "spec"
-anchor = "At `+31`, a `u32 LE`"
+anchor = "two texts, the platform and a file name, each length:u32 LE, text[length]"
 
 [[record]]
-name = "rmfastload_header"
+name = "om_section_words"
 parsed_by = "crates/cadmpeg-codec-nx/src/om/rmfastload.rs"
 kind = "byte"
-section = "7.1"
-anchor = "Nine `u32 LE` header words follow those strings:"
+section = "3.4"
+anchor = "nine header words:u32 LE"
 size = 36
 endianness = "little"
-note = "Offsets are relative to the first byte after both length-prefixed strings."
+note = "Relative to the first byte after both length-prefixed texts. Places count from byte 12 of the section."
 
 [[record.field]]
-name = "physical_span_count"
+name = "record_count"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "h[0] = physical_span_count"
+anchor = "Header word 0 is the number of records"
 
 [[record.field]]
-name = "opaque_word"
+name = "main_record"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "h[1] = opaque word"
+anchor = "word 1 is the ordinal of the record that this link names"
 
 [[record.field]]
-name = "reserved_word"
+name = "word_2"
 offset = 8
 type = "u32"
 source = "spec"
-anchor = "h[2] = 0"
-value = 0
+anchor = "Words 2 and 7 have no assigned meaning."
 
 [[record.field]]
 name = "class_count"
 offset = 12
 type = "u32"
 source = "spec"
-anchor = "h[3] = ordered class-registry count"
+anchor = "word 3 the number of classes"
 
 [[record.field]]
-name = "terminal_row_count"
+name = "row_count"
 offset = 16
 type = "u32"
 source = "spec"
-anchor = "h[4] = terminal triple-row count"
+anchor = "word 4 the number of rows"
 
 [[record.field]]
-name = "reserved_words"
+name = "foreign_section_count"
 offset = 20
-type = "bytes[12]"
+type = "u32"
 source = "spec"
-anchor = "h[5] = h[6] = h[7] = 0"
-value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+anchor = "Word 5 is the number of those sections that are in another file"
 
 [[record.field]]
-name = "terminal_offset"
+name = "linked_section_count"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "Word 6 is the number of sections that the rows lead to"
+
+[[record.field]]
+name = "word_7"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "Words 2 and 7 have no assigned meaning."
+
+[[record.field]]
+name = "row_table_place"
 offset = 32
 type = "u32"
 source = "spec"
-anchor = "h[8] = entry-relative terminal table offset"
+anchor = "word 8 the place of the row table"
 
 [[record]]
 name = "extract_face_prefix"

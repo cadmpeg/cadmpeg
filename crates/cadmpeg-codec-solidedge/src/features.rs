@@ -1627,12 +1627,14 @@ pub(crate) fn project<'a>(
     ir.scope_entry(definition)
         .current
         .push(CurrentState::new(at, EvaluationStatus::Current));
-    let hole_diameters = crate::sketches::project(ctx, cluster, types, &listed, ir, losses)?;
+    let later = crate::sketches::project(ctx, cluster, types, &listed, ir, losses)?;
     part_copy::project(ctx, snapshot, cluster, types, &listed, ir, losses)?;
     crate::stored_body::project(cluster, types, &listed, &stored.keys, ir, losses);
-    crate::extents::project(cluster, types, &listed, &stored.keys, ir, losses);
+    let mut axes = crate::axis_source::AxisSources::new(ctx, cluster, types, &listed);
+    crate::extents::project(cluster, types, &listed, &stored.keys, &mut axes, ir, losses);
     crate::sweeps::project(cluster, types, &listed, ir, losses);
-    crate::helix::project(cluster, types, &listed, ir, losses);
+    crate::helix::project(cluster, types, &listed, &mut axes, ir, losses);
+    crate::sketches::note_unread_proxies(&later.unused_proxies, axes.proxies(), losses);
     crate::sheet_metal::project_base_tabs(cluster, types, &listed, ir, losses);
     crate::sheet_metal::project_tabs(cluster, types, &listed, ir, losses);
     crate::sheet_metal::project_insert_bends(cluster, types, &listed, ir, losses);
@@ -1658,7 +1660,7 @@ pub(crate) fn project<'a>(
         cluster,
         types,
         &listed,
-        &hole_diameters,
+        &later.hole_diameters,
         ir,
         losses,
     );

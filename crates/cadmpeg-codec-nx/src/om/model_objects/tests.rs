@@ -34,7 +34,6 @@ fn encode_matrix(refcount: &[u8], u: [f64; 3], v: [f64; 3]) -> Vec<u8> {
 }
 
 fn build_model_section(objects: &[(u32, Vec<u8>)], extra_offset: bool) -> Vec<u8> {
-    // 16-byte OM header; object offsets are relative to offset 15.
     let mut section = Vec::new();
     section.extend_from_slice(&OM_SECTION_PREFIX);
     section.extend_from_slice(&[0, 0, 0, 0]); // payload_len patched at end
@@ -44,11 +43,11 @@ fn build_model_section(objects: &[(u32, Vec<u8>)], extra_offset: bool) -> Vec<u8
 
     let mut offsets = Vec::new();
     for (_, obj) in objects {
-        let rel = u32::try_from(section.len() - OM_OBJECT_BASE_OFFSET).unwrap();
+        let rel = u32::try_from(section.len() - OBJECT_BASE).unwrap();
         offsets.push(rel);
         section.extend_from_slice(obj);
     }
-    let end_rel = u32::try_from(section.len() - OM_OBJECT_BASE_OFFSET).unwrap();
+    let end_rel = u32::try_from(section.len() - OBJECT_BASE).unwrap();
     offsets.push(end_rel);
     if extra_offset {
         offsets.push(end_rel);
@@ -756,7 +755,7 @@ fn csys_direction_axis_spline_and_section_sketch_refs_decode_and_refuse_invalid(
 
 #[test]
 fn polynomial_spline_accepts_two_byte_compact_pole_count() {
-    // 260 poles encoded as two-byte compact_u15 (0x81, 0x04), order 4 (one-byte 5),
+    // 260 poles encoded as a two-byte number (0x81, 0x04), order 4 (one-byte 5),
     // open form 5, 264 knots (0x81, 0x08), 1040 homogeneous coords (0x84, 0x10).
     let num_poles = 260usize;
     let order = 4usize;
@@ -1016,7 +1015,8 @@ fn expression_table_reads_direct_literal_and_evaluated_tail_scalars() {
     let objs = [(100u32, e100), (101u32, e101)];
     let mut offs = Vec::new();
     for (_, o) in &objs {
-        offs.push(u32::try_from(sec.len() - 14).unwrap());
+        offs.push(u32::try_from(sec.len() - OBJECT_BASE).unwrap());
+        sec.extend_from_slice(&[0x01, 0x01]);
         sec.extend_from_slice(o);
     }
     sec.extend_from_slice(&0u32.to_le_bytes());
@@ -1067,7 +1067,8 @@ fn expression_object_bytes_do_not_overlap_next_object() {
     let objs = [(100u32, e0.clone()), (101u32, e1.clone())];
     let mut offs = Vec::new();
     for (_, o) in &objs {
-        offs.push(u32::try_from(sec.len() - 14).unwrap());
+        offs.push(u32::try_from(sec.len() - OBJECT_BASE).unwrap());
+        sec.extend_from_slice(&[0x01, 0x01]);
         sec.extend_from_slice(o);
     }
     sec.extend_from_slice(&0u32.to_le_bytes());
@@ -1254,4 +1255,146 @@ fn off_plane_external_reference_entities_are_excluded_without_charging_unproject
             SketchProjection::Unprojected
         ));
     }
+}
+
+#[test]
+fn an_object_starts_with_its_save_numbers() {
+    let name = [0x04, 0x04, b'p', b'1', 0x00, 0xff];
+    let mut constant = CONST_SCALAR_EXPR_PREFIX.to_vec();
+    constant.extend([0x41, 0x01, 0x02, 0xff]);
+    // One byte holds the number plus one, and two bytes hold 127 and more.
+    for saves in [
+        &[0x01, 0x7f][..],
+        &[0x01, 0x80, 0x7f],
+        &[0x80, 0x82, 0x80, 0xc8],
+    ] {
+        let mut section = [&OM_SECTION_PREFIX[..], &[0; 4], b"OM\x01\x01"].concat();
+        section.extend(b"UGS::EXP_expression\x00");
+        let mut places = Vec::new();
+        for fields in [&name[..], &constant] {
+            places.push(u32::try_from(section.len() - OBJECT_BASE).unwrap());
+            section.extend([saves, fields].concat());
+        }
+        section.extend([0; 4]);
+        for word in places.into_iter().chain([2, 100, 101]) {
+            section.extend(word.to_le_bytes());
+        }
+        let table = ExpressionObjectTable::parse(OmSectionSpan {
+            file_offset: 0,
+            bytes: &section,
+        })
+        .unwrap();
+        assert_eq!(table.expression_name(0), Some("p1"), "{saves:02x?}");
+        assert_eq!(table.constant_scalar(1), Some(2.0), "{saves:02x?}");
+    }
+}
+
+#[test]
+fn a_section_header_follows_the_longest_save_numbers_and_link() {
+    let head = [0xc0, 0x10, 0x00, 0xc0, 0x10, 0x01, 0xa1, 0x00, 0x00];
+    let object = [&head[..], &SECTION_HEADER_MARKER].concat();
+    let mut at = 0;
+    assert_eq!(read_saves(&object, &mut at), Some([0x1000, 0x1001]));
+    assert_eq!(
+        read_model_ref(&object, &mut at, 0),
+        Some(ModelRef::Index(0x1_0000))
+    );
+    assert_eq!(find_section_header(&object), Some(at));
+}
+
+#[test]
+fn an_object_behind_the_last_object_id_is_reached_by_its_place() {
+    let section = build_model_section(&[(10, vec![0x0a; 3]), (20, vec![0x0b; 4])], true);
+    // The table then states two IDs for three objects.
+    let table = ModelObjectTable::parse(scan_om_sections(&section, 0)[0]).unwrap();
+    assert_eq!(table.object(1).unwrap().0, [0x0b; 4]);
+    assert_eq!(
+        (table.object(2).unwrap().0.len(), table.object_id(2)),
+        (0, None)
+    );
+    assert!(table.object(3).is_none());
+}
+
+#[test]
+fn a_section_with_view_caches_has_any_number_of_objects_without_an_id() {
+    // Two objects with IDs, and `caches` objects behind them.
+    let table = |class: &[u8], caches: u8| {
+        let mut section = [
+            &OM_SECTION_PREFIX[..],
+            &[0; 4],
+            b"OM\x01\x01",
+            class,
+            &[0xaa; 16],
+        ]
+        .concat();
+        let mut places = Vec::new();
+        for object in 0..2 + caches {
+            places.push(u32::try_from(section.len() - OBJECT_BASE).unwrap());
+            section.extend([0x0a, object]);
+        }
+        section.extend([0; 4]);
+        for word in places.into_iter().chain([2, 10, 20]) {
+            section.extend(word.to_le_bytes());
+        }
+        let span = OmSectionSpan {
+            file_offset: 0,
+            bytes: &section,
+        };
+        let mut table = ModelObjectTable::parse(span)?;
+        assert_eq!((table.object_id(0), table.index_by_oid(10)), (None, None));
+        table.set_first_cache(1);
+        assert_eq!(
+            (table.object_id(0), table.index_by_oid(10)),
+            (Some(10), Some(0))
+        );
+        assert_eq!((table.object_id(1), table.index_by_oid(20)), (None, None));
+        table.object(3).map(|(bytes, _)| bytes.to_vec())
+    };
+    for caches in [3, 8, 40] {
+        assert_eq!(table(VIEW_CACHE_CLASS, caches), Some(vec![0x0a, 3]));
+        assert_eq!(table(b"UGS::MATRIX", caches), None);
+    }
+}
+
+#[test]
+fn a_sketch_reads_each_of_128_entities_and_a_name_of_130_letters() {
+    let mut line = vec![
+        0x06, 0x00, 0x04, 0x01, 0x04, 0x01, 0xc0, 0x45, 0x04, 0x04, 0x80, 0x86, 0x02, 0x00, 0x03,
+        0x00,
+    ];
+    for value in [0.0, 0.0, 0.0, 20.0, 0.0, 0.0] {
+        line.extend(encode_om_f64(value));
+    }
+    let mut sketch = vec![0x06, 0x00];
+    sketch.extend(SKETCH_MATRIX_MARKER);
+    sketch.push(0x3e);
+    sketch.extend(SKETCH_GEOM_ENTITIES_MARKER);
+    sketch.extend([0x80, 0x80]);
+    sketch.extend([0xff; 127]);
+    sketch.push(0x3f);
+    sketch.extend(SKETCH_ORIGIN_MARKER);
+    for _ in 0..3 {
+        sketch.extend(encode_om_f64(0.0));
+    }
+    let mut frame = vec![0x06, 0x00, 0x03, 0x80, 0x83];
+    frame.extend([b'S'; 130]);
+    frame.push(0);
+    frame.extend(SKETCH_NEW_SKETCH_MARKER);
+    frame.push(0x3f);
+    let section = build_model_section(
+        &[
+            (
+                100,
+                encode_matrix(&[0x03], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            ),
+            (101, line),
+            (102, sketch),
+            (103, frame),
+        ],
+        false,
+    );
+    let table = ModelObjectTable::parse(scan_om_sections(&section, 0)[0]).unwrap();
+    let sketch = parse_sketch_from_tol_csys(&table, 3, 1.0, &Tolerances::default()).unwrap();
+    assert_eq!(sketch.entities.len(), 1);
+    assert_eq!(sketch.name, Some("S".repeat(130)));
 }
