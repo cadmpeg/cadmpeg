@@ -640,6 +640,58 @@ fn a_point_can_halve_an_arc() {
     }
 }
 
+/// `docs/formats/sldprt.md`, "relation rows": a point concentric with a curve of the sketch stands on
+/// the center of the curve. A curve outside the sketch keeps the code of the row.
+#[test]
+fn a_point_concentric_with_a_curve_outside_the_sketch_keeps_the_code() {
+    const RECORD: usize = 40;
+    let own = |name: &str| mint::<SketchEntityId>(&format!("synthetic:test:id#{name}"));
+    let operand = |kind, name: Option<&str>| Resolved {
+        kind: Some(kind),
+        tag: HandleTag::Declared(String::new()),
+        slot: 0,
+        record: Some(RECORD),
+        marker: None,
+        locus: name.map(|name| SketchLocus::Entity(own(name))),
+        entity: name.map(own),
+    };
+    let row = RelationRow {
+        offset: 0,
+        code: CONCENTRIC,
+        flag: 0,
+        operands: Vec::new(),
+        size: None,
+    };
+    let outside = |record| (record == RECORD).then_some(RowPlace::Outside(None));
+    let read = |operands: [Resolved<'_>; 2]| row_relation(&row, &operands, |_| true, outside);
+    let point = (
+        ArrayKind::Point,
+        RowPlace::Own(SketchLocus::Entity(own("point"))),
+    );
+    for kind in [ArrayKind::Arc, ArrayKind::Ellipse] {
+        let relation = |code, curve| RowRelation {
+            code,
+            operands: vec![point.clone(), curve],
+            size: None,
+        };
+        let center = RowPlace::Own(SketchLocus::Center(own("curve")));
+        assert_eq!(
+            read([
+                operand(ArrayKind::Point, Some("point")),
+                operand(kind, Some("curve"))
+            ]),
+            Some(relation(COINCIDENT, (ArrayKind::Point, center)))
+        );
+        assert_eq!(
+            read([
+                operand(ArrayKind::Point, Some("point")),
+                operand(kind, None)
+            ]),
+            Some(relation(CONCENTRIC, (kind, RowPlace::Outside(None))))
+        );
+    }
+}
+
 /// `docs/formats/sldprt.md`, "relation rows": two splines are symmetric where a line maps the
 /// control points of one onto those of the other.
 #[test]
@@ -718,6 +770,7 @@ fn the_instances_of_the_taken_dimensions_lie_in_their_objects() {
         measure: Some(15),
         applied: true,
         operands: vec![("sgArcHandle".into(), Some(slot))],
+        sides: None,
     };
     let instance = |offset: u64| crate::records::FeatureInputRelationInstance {
         id: format!("instance#{offset}"),

@@ -4,6 +4,7 @@
 //! A side is found by its side mark, which ends the two class tags of the
 //! side. A class reference is resolved by [`DeclaredClasses`].
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 
@@ -112,7 +113,7 @@ impl SideReader {
             };
             offset = next;
         }
-        let mut sides = Vec::with_capacity(found.len());
+        let mut sides = Vec::new();
         let mut assumed = Vec::new();
         for (index, (start, class, class_assumed)) in found.iter().enumerate() {
             if *class_assumed {

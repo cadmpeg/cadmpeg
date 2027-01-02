@@ -21,7 +21,7 @@ use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
 use super::parameters::Entries;
-use super::profile_check::contours::{chosen_curves, chosen_regions, NamedRegion};
+use super::profile_check::contours::{chosen_curves, chosen_regions, open, NamedRegion};
 use super::profile_check::{self, Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{selection, Stored};
@@ -314,24 +314,27 @@ fn taken_regions(
         curves.collect::<Option<Vec<_>>>()
     });
     let regions = regions.collect::<Vec<_>>();
-    let chains = chains.collect::<Option<Vec<_>>>();
+    // A chain that names a curve which the sketch does not hold takes nothing.
+    let (chains, lost) = chains.partition::<Vec<_>, _>(Option::is_some);
+    let chains = chains.into_iter().flatten().collect::<Vec<_>>();
+    let passed_over = |contour: bool| contour || !lost.is_empty();
     let named = parts.chosen || !regions.is_empty() || !parts.chains.is_empty();
     let unmatched = || named.then_some(Taken::Unmatched);
-    if !solid {
-        let chosen = chains.and_then(|chains| chosen_curves(sketch, &regions, &chains, curves));
-        return match chosen {
+    // A solid cut along an open chain takes the curves of the chain: it closes no region.
+    let along = regions.is_empty() && open(sketch, &chains, curves);
+    if !solid || along {
+        return match chosen_curves(sketch, &regions, &chains, curves) {
             Some(chosen) => Some(Taken::Curves(
                 (!chosen.whole).then_some(chosen.curves),
-                chosen.passed_over,
+                passed_over(chosen.passed_over),
             )),
             None => unmatched(),
         };
     }
-    let chosen = chains.and_then(|chains| chosen_regions(sketch, &regions, &chains, curves));
-    match chosen {
+    match chosen_regions(sketch, &regions, &chains, curves) {
         Some(chosen) => Some(Taken::Regions(
             (!chosen.whole).then_some(chosen.regions),
-            chosen.passed_over,
+            passed_over(chosen.passed_over),
         )),
         None => unmatched(),
     }

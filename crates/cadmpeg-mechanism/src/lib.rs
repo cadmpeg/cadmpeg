@@ -10,6 +10,8 @@
 //! states: a mass record of the document takes only the properties that it
 //! leaves out.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod freedom;
 mod loss;
 mod mass;
@@ -60,6 +62,8 @@ pub enum MechanismError {
     Placement(EnumerationFailure),
     /// The bodies cannot be measured.
     Measure(MeasureError),
+    /// The decode session refused further work.
+    Codec(CodecError),
 }
 
 impl std::fmt::Display for MechanismError {
@@ -73,6 +77,7 @@ impl std::fmt::Display for MechanismError {
                 }
             }
             Self::Measure(error) => error.fmt(f),
+            Self::Codec(error) => error.fmt(f),
         }
     }
 }
@@ -82,7 +87,9 @@ impl std::error::Error for MechanismError {}
 impl From<MechanismError> for CodecError {
     fn from(error: MechanismError) -> Self {
         match error {
-            MechanismError::Measure(MeasureError::Codec(error)) => error,
+            MechanismError::Measure(MeasureError::Codec(error)) | MechanismError::Codec(error) => {
+                error
+            }
             error => Self::malformed(error),
         }
     }
@@ -93,8 +100,8 @@ impl From<MechanismError> for CodecError {
 ///
 /// # Errors
 ///
-/// Refuses an assembly whose placements do not resolve, and a measurement that
-/// exceeds the limits of `ctx`.
+/// Refuses an assembly whose placements do not resolve, and mate solving or a
+/// measurement that exceeds the limits of `ctx`.
 pub fn complete(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -126,10 +133,12 @@ pub fn complete(
             losses.push(code.note(format!("{} {what}: {}", ids.len(), ids.join(", "))));
         }
     }
-    if !assembly.unresolved.is_empty() {
+    if !assembly.open_by.is_empty() {
+        let reasons: Vec<_> = assembly.open_by.iter().map(String::as_str).collect();
         losses.push(MechanismLossCode::StateUnresolved.note(format!(
-            "the current state does not resolve in full: {}",
-            assembly.unresolved.join("; ")
+            "the document leaves the values of components open, and the model takes what the \
+             records hold: {}",
+            reasons.join("; ")
         )));
     }
     let colliders = ir.model.colliders.iter();
@@ -161,7 +170,7 @@ pub fn complete(
         open,
         unnamed,
         bent,
-    } = mates::solve(ir, &mut assembly);
+    } = mates::solve(ctx, ir, &mut assembly).map_err(MechanismError::Codec)?;
     for (features, code, what) in [
         (
             unread,

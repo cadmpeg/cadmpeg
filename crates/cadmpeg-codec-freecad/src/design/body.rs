@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
@@ -104,12 +103,11 @@ pub(crate) struct ReadImport {
 }
 
 pub(super) fn read_import(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadImport>, CodecError> {
     let property = required!(crate::native::property(properties, "FileName"));
-    let path = required!(super::string_property_value(ctx, property)?);
+    let path = required!(super::string_property_value(property));
     let format = match kind {
         "Part::ImportStep" => ReadImportFormat::Step,
         "Part::ImportIges" => ReadImportFormat::Iges,

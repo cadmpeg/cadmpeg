@@ -156,7 +156,7 @@ pub(in crate::design::profile_select) fn loop_selection(
                         })
                         .collect(),
                 }],
-                further: vec![],
+                ..Default::default()
             },
         ],
     };

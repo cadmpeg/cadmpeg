@@ -2,6 +2,8 @@
 //! Product definitions, occurrences, and ordered assembly relationships.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::curve_conversion::angularly_equal;
 use super::geometry::{
@@ -1339,7 +1341,7 @@ fn predefined_associativity_valid(
                 && dimension.is_some_and(|dimension| {
                     association_owners
                         .get(&entry.sequence)
-                        .is_some_and(|owners| owners[..] == [dimension])
+                        .is_some_and(|owners| owners.as_slice() == [dimension])
                 })
                 && entry.status.is_physically_dependent()
         }
@@ -1399,9 +1401,10 @@ fn closed_points_are_simple(
     context: PlaneBoundarySimplicity<'_, '_>,
 ) -> Result<bool, PlaneBoundaryError> {
     let resolution = context.resolution;
-    if points.len() < 3
-        || !points_coincide(points[0], *points.last().unwrap_or(&points[0]), resolution)
-    {
+    let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+        return Ok(false);
+    };
+    if points.len() < 3 || !points_coincide(first, last, resolution) {
         return Ok(false);
     }
     if !context.pairs.admit(points.len()) {
@@ -1613,20 +1616,31 @@ fn plane_boundary(
     let source_is_certified_simple = entries
         .get(boundary_sequence)
         .is_some_and(|entry| entry.entity_type == 106 && entry.form == 63);
-    if !bounded_plane_curve_is_simple(
-        geometry,
-        PlaneBoundarySimplicity {
-            plane,
-            resolution,
-            pairs: rules.pairs,
-            transform: Transform::identity(),
-            ctx,
-        },
-        source_is_certified_simple,
-        source_edge
-            .param_range()
-            .map(cadmpeg_ir::scalar::FiniteVector::get),
-    )? {
+    let simple = match ctx.run_part(|| {
+        match bounded_plane_curve_is_simple(
+            geometry,
+            PlaneBoundarySimplicity {
+                plane,
+                resolution,
+                pairs: rules.pairs,
+                transform: Transform::identity(),
+                ctx,
+            },
+            source_is_certified_simple,
+            source_edge
+                .param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
+        ) {
+            Ok(simple) => Ok(Ok(simple)),
+            Err(PlaneBoundaryError::Resource(error)) => Err(error),
+            Err(other) => Ok(Err(other)),
+        }
+    })? {
+        Ok(Ok(simple)) => simple,
+        Ok(Err(other)) => return Err(other),
+        Err(_) => return Err(PlaneBoundaryError::NotSimple),
+    };
+    if !simple {
         return Err(PlaneBoundaryError::NotSimple);
     }
     if !curve_geometry_coplanar(
@@ -2503,9 +2517,11 @@ pub(super) fn project(
             31 => {
                 entry.status.is_physically_dependent()
                     && owners.len() == 1
-                    && entries
-                        .get(owners[0])
-                        .is_some_and(|owner| dimension_type(owner.entity_type))
+                    && owners.first().is_some_and(|&owner| {
+                        entries
+                            .get(owner)
+                            .is_some_and(|owner| dimension_type(owner.entity_type))
+                    })
             }
             32 => {
                 !owners.is_empty()
@@ -2536,23 +2552,29 @@ pub(super) fn project(
                     })
                 });
                 owners.len() == 1
-                    && entries
-                        .get(owners[0])
-                        .is_some_and(|owner| owner.entity_type == 404)
+                    && owners.first().is_some_and(|&owner| {
+                        entries
+                            .get(owner)
+                            .is_some_and(|owner| owner.entity_type == 404)
+                    })
                     && unique_identity
                     && sole_sheet_id
             }
             34 => {
                 owners.len() == 1
-                    && entries.get(owners[0]).is_some_and(|owner| {
-                        crate::profile::general_note_type(owner.entity_type, owner.form)
+                    && owners.first().is_some_and(|&owner| {
+                        entries.get(owner).is_some_and(|owner| {
+                            crate::profile::general_note_type(owner.entity_type, owner.form)
+                        })
                     })
             }
             35 => {
                 owners.len() == 1
-                    && entries.get(owners[0]).is_some_and(|owner| {
-                        owner.entity_type == 312
-                            || crate::profile::general_note_type(owner.entity_type, owner.form)
+                    && owners.first().is_some_and(|&owner| {
+                        entries.get(owner).is_some_and(|owner| {
+                            owner.entity_type == 312
+                                || crate::profile::general_note_type(owner.entity_type, owner.form)
+                        })
                     })
             }
             36 => {
@@ -2687,7 +2709,7 @@ pub(super) fn project(
                 .is_some_and(|(values, shape)| {
                     let types = shape
                         .iter()
-                        .flat_map(|(data_type, count)| std::iter::repeat_n(*data_type, *count));
+                        .flat_map(|(data_type, count)| (0..*count).map(|_| *data_type));
                     values.zip(types.cycle()).all(|(value, data_type)| {
                         attribute_value_valid(record, value, data_type, &entries)
                     })

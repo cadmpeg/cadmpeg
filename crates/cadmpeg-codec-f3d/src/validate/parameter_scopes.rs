@@ -16,6 +16,7 @@ use super::{
     EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8,
 };
 use crate::design;
+use crate::design::decode::operands::limit_places::combine_tools::operations;
 use crate::design::decode::scopes::extrude::{
     frame_layouts,
     pick_normal::opposed_normal_admitted,
@@ -108,6 +109,50 @@ pub(super) fn extrude_limit_vertices_hold<'a>(
     )
 }
 
+pub(super) fn extrude_outside_targets_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    hold_one_group_each(
+        scope.extrude_outside_targets(),
+        groups,
+        |outside| outside.group_record_index,
+        |group, outside| {
+            group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+                && is_sole_member(group, outside.record_index)
+                && !outside.own.is_same_occurrence(&outside.target)
+                && !outside.names.is_empty()
+        },
+    )
+}
+
+/// Whether the shown end of `scope` names the sole member of a termination group
+/// and is away from the profile plane of a one-sided Extrude to a face.
+pub(super) fn extrude_shown_end_holds<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let Some(end) = scope.extrude_shown_end() else {
+        return true;
+    };
+    let ends_at_a_face = scope.extrude_prologue().is_some_and(|prologue| {
+        prologue.extent()
+            == Some(
+                cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeExtent::OneSidedToFace,
+            )
+    });
+    let mut named = groups
+        .clone()
+        .filter(|group| group.record_index == end.group_record_index);
+    let (Some(group), None) = (named.next(), named.next()) else {
+        return false;
+    };
+    ends_at_a_face
+        && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+        && is_sole_member(group, end.record_index)
+        && end.height.get() != 0.0
+}
+
 pub(super) fn extrude_profile_places_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
@@ -176,26 +221,48 @@ pub(super) fn operand_places_hold<'a>(
         && places_hold(&scope.operand_places, groups, selects_operand)
 }
 
+/// Whether `record` is a tool of the `Combine` `scope` that stores no
+/// cross-document body.
+fn is_own_tool(scope: &DesignParameterScope, record: u32) -> bool {
+    scope.combine_operation().is_some_and(|combine| {
+        combine.tools.iter().any(|tool| {
+            tool.record_index == record
+                && tool.external_identity.is_none()
+                && tool.legacy_external_identity.is_none()
+        })
+    })
+}
+
+/// Whether each stored pair of places of a `Combine` belongs to the operation
+/// record of one tool without a stored entity and names two places.
+pub(super) fn combine_tool_places_hold(scope: &DesignParameterScope) -> bool {
+    let mut held = HashSet::new();
+    scope.combine_tool_places.iter().all(|located| {
+        let places = &located.places;
+        let tool = operations(scope)
+            .find(|(operation, _)| *operation == places.group_record_index)
+            .map(|(_, selection)| selection);
+        tool.is_some_and(|tool| {
+            held.insert(tool)
+                && is_own_tool(scope, tool)
+                && !scope
+                    .combine_tool_entities
+                    .iter()
+                    .any(|entity| entity.record_index == tool)
+        }) && places.own.keys != places.source.keys
+    })
+}
+
 /// Whether each stored tool entity of `scope` belongs to one tool of a
 /// `Combine` that stores no cross-document body.
 pub(super) fn combine_tool_entities_hold(scope: &DesignParameterScope) -> bool {
     let mut held = HashSet::new();
-    let references = scope.reference_members();
     scope.combine_tool_entities.iter().all(|entity| {
-        let operation = references
-            .values()
-            .step_by(2)
-            .zip(references.values().skip(1).step_by(2))
-            .find(|(_, selection)| **selection == entity.record_index)
-            .map(|(operation, _)| *operation);
+        let operation = operations(scope)
+            .find(|(_, selection)| *selection == entity.record_index)
+            .map(|(operation, _)| operation);
         held.insert(entity.record_index)
-            && scope.combine_operation().is_some_and(|combine| {
-                combine.tools.iter().any(|tool| {
-                    tool.record_index == entity.record_index
-                        && tool.external_identity.is_none()
-                        && tool.legacy_external_identity.is_none()
-                })
-            })
+            && is_own_tool(scope, entity.record_index)
             && entity
                 .located
                 .as_ref()
@@ -426,14 +493,36 @@ pub(super) fn validate_parameter_scopes(
         let split_face_link = scope.split_face_operation().is_none_or(|operation| {
             operation.scope_offsets_valid(scope.byte_offset(), scope.reference_count_offset())
                 && operation.carrier_frame.is_none_or(|frame| {
-                    operation.direction_reference.local_record_index().is_some_and(|record_index| {
-                        records_by_index.get(&(native_stream, record_index)).is_some_and(|header| header.byte_offset == frame.primary_offset)
-                            && stream_types.get(u64::from(record_index)).is_some_and(|(guid, version)| {
-                                guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && version == frame.version
-                            })
-                            && sole_row(type_table(&native.design_types, native_stream).into_iter().map(|row| &**row).enumerate(), u64::from(record_index)).is_some()
-                            && native.design_record_headers.iter().filter(|header| design_stream(&header.id) == native_stream && header.byte_offset > frame.primary_offset).map(|header| header.byte_offset).min().is_none_or(|next| frame.end_offset <= next)
-                    })
+                    operation
+                        .direction_reference
+                        .local_record_index()
+                        .is_some_and(|record_index| {
+                            records_by_index
+                                .get(&(native_stream, record_index))
+                                .is_some_and(|header| header.byte_offset == frame.primary_offset)
+                                && stream_types.version_of(
+                                    record_index,
+                                    records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
+                                ) == Some(frame.version)
+                                && sole_row(
+                                    type_table(&native.design_types, native_stream)
+                                        .into_iter()
+                                        .map(|row| &**row)
+                                        .enumerate(),
+                                    u64::from(record_index),
+                                )
+                                .is_some()
+                                && native
+                                    .design_record_headers
+                                    .iter()
+                                    .filter(|header| {
+                                        design_stream(&header.id) == native_stream
+                                            && header.byte_offset > frame.primary_offset
+                                    })
+                                    .map(|header| header.byte_offset)
+                                    .min()
+                                    .is_none_or(|next| frame.end_offset <= next)
+                        })
                 })
         });
         let offset_faces_link = match scope.payload() {
@@ -1987,6 +2076,14 @@ pub(super) fn validate_parameter_scopes(
             extrude_limit_vertices_hold(scope, &scope_groups),
         );
         check(
+            "extrude_outside_targets",
+            extrude_outside_targets_hold(scope, &scope_groups),
+        );
+        check(
+            "extrude_shown_end",
+            extrude_shown_end_holds(scope, &scope_groups),
+        );
+        check(
             "extrude_opposed_normal",
             scope.extrude_opposed_normal().is_none_or(|opposed| {
                 scope
@@ -2005,6 +2102,7 @@ pub(super) fn validate_parameter_scopes(
         check("extrude_cap_profile", extrude_cap_profile_holds(scope));
         check("operand_places", operand_places_hold(scope, &scope_groups));
         check("combine_tool_entities", combine_tool_entities_hold(scope));
+        check("combine_tool_places", combine_tool_places_hold(scope));
         check("unique_index", unique_index);
         if !failed.is_empty() {
             findings.push(Finding {

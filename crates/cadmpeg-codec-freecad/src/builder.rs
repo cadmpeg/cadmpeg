@@ -6,11 +6,16 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Write};
 
 use cadmpeg_container::{member_options, MemberPath};
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::xml::{has_no_form, push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
+use flate2::write::DeflateEncoder;
+use flate2::Compression;
 
+use crate::raw_member;
 use crate::FcstdCodec;
 
 /// One XML value element in a source-less `FCStd` property.
@@ -173,6 +178,25 @@ impl FcstdDocumentBuilder {
         Ok(self)
     }
 
+    /// Add a property whose value is one element with one attribute. The
+    /// property type names the element.
+    pub(crate) fn add_scalar_property(
+        &mut self,
+        object: &str,
+        name: impl Into<String>,
+        type_name: &str,
+        attribute: &str,
+        value: impl Into<String>,
+    ) -> Result<&mut Self, CodecError> {
+        let tag = crate::property_type::property_type(type_name)
+            .and_then(|known| known.root)
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("{type_name} has no value element"))
+            })?;
+        let values = vec![FcstdPropertyValue::attribute(tag, attribute, value)];
+        self.add_property(object, name, type_name, values)
+    }
+
     /// Add a named payload; typed references determine its restoration order.
     pub fn add_side_entry(
         &mut self,
@@ -200,6 +224,11 @@ impl FcstdDocumentBuilder {
 
     /// Materialize the source-less graph as fully decoded CADIR.
     pub fn build(self) -> Result<CadIr, CodecError> {
+        if let Some((owner, property)) = self.shortened_texts().next() {
+            return Err(CodecError::malformed(format_args!(
+                "source-less FCStd {owner} {property} holds a character that XML has no form for"
+            )));
+        }
         let bytes = self.archive_bytes()?;
         FcstdCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -242,25 +271,14 @@ impl FcstdDocumentBuilder {
     pub(crate) fn archive_bytes(self) -> Result<Vec<u8>, CodecError> {
         let document = self.document_xml()?;
         let side_entries = self.restoration_entries(&document)?;
-        let mut cursor = Cursor::new(Vec::new());
-        {
-            let mut archive = zip::ZipWriter::new(&mut cursor);
-            let options = member_options(zip::CompressionMethod::Deflated);
-            archive
-                .start_file("Document.xml", options)
-                .map_err(|error| CodecError::Malformed(error.to_string()))?;
-            archive.write_all(document.as_bytes())?;
-            for (name, bytes) in side_entries {
-                archive
-                    .start_file(name, options)
-                    .map_err(|error| CodecError::Malformed(error.to_string()))?;
-                archive.write_all(bytes)?;
-            }
-            archive
-                .finish()
-                .map_err(|error| CodecError::Malformed(error.to_string()))?;
-        }
-        Ok(cursor.into_inner())
+        let members = std::iter::once(("Document.xml", document.as_bytes()))
+            .chain(
+                side_entries
+                    .iter()
+                    .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+            )
+            .collect::<Vec<_>>();
+        deflated_archive(&members)
     }
 
     fn restoration_entries(&self, document: &str) -> Result<Vec<&(String, Vec<u8>)>, CodecError> {
@@ -294,16 +312,19 @@ impl FcstdDocumentBuilder {
         if let Some(gui_xml) = &gui_xml {
             requests.push("GuiDocument.xml");
             for node in gui_xml.descendants().filter(roxmltree::Node::is_element) {
-                if node
+                // The property's own `name` attribute names the property.
+                let type_name = node
                     .ancestors()
+                    .skip(1)
                     .find(|ancestor| ancestor.has_tag_name("Property"))
-                    .and_then(|property| property.attribute("type"))
-                    .is_some_and(crate::property_type::is_xlink_type)
-                {
+                    .and_then(|property| property.attribute("type"));
+                // The reader takes no side entry from a property element itself.
+                if node.has_tag_name("Property") && node.has_attribute("type") {
                     continue;
                 }
                 for attribute in node.attributes() {
-                    if matches!(attribute.name(), "file" | "File") && !attribute.value().is_empty()
+                    if crate::persistence::matches_side_entry(type_name, attribute.name())
+                        && !attribute.value().is_empty()
                     {
                         requests.push(attribute.value());
                     }
@@ -411,6 +432,36 @@ impl FcstdDocumentBuilder {
         debug_assert!(!dropped || self.shortened_texts().next().is_some());
         Ok(xml)
     }
+}
+
+/// A ZIP archive of `members`, each deflated. Workers compress the members
+/// and the archive takes the streams in order.
+fn deflated_archive(members: &[(&str, &[u8])]) -> Result<Vec<u8>, CodecError> {
+    let streams = Schedule::default().map(members.len(), |at| {
+        let mut stream = DeflateEncoder::new(Vec::new(), Compression::default());
+        stream.write_all(members[at].1)?;
+        stream.finish()
+    });
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (&(name, bytes), stream) in members.iter().zip(streams) {
+        let copied = raw_member::copy(
+            &mut archive,
+            name,
+            &stream?,
+            crc32fast::hash(bytes),
+            u64_from_index(bytes.len()),
+        )?;
+        if !copied {
+            archive
+                .start_file(name, member_options(zip::CompressionMethod::Deflated))
+                .map_err(|error| CodecError::Malformed(error.to_string()))?;
+            archive.write_all(bytes)?;
+        }
+    }
+    let cursor = archive
+        .finish()
+        .map_err(|error| CodecError::Malformed(error.to_string()))?;
+    Ok(cursor.into_inner())
 }
 
 fn write_value(value: &FcstdPropertyValue, xml: &mut String) -> bool {

@@ -2,6 +2,8 @@
 //! `SketchUp` `.skp` document decode.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -13,8 +15,9 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::SourceMeta;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity};
+use cadmpeg_ir::{SourceMeta, StreamName};
 
 use crate::classic::{self, ClassicThumbnail};
 use crate::container::{self, insert_attribute, OpenedKind};
@@ -54,6 +57,7 @@ pub(crate) fn decode(
     );
 
     let mut ir = CadIr::empty();
+    let mut given_up = Vec::new();
     let retain_model = !ctx.container_only() && ctx.depth().scope().holds(ArenaClass::Model);
 
     match opened.kind {
@@ -110,7 +114,31 @@ pub(crate) fn decode(
                             "image/gif" => "CDib.gif",
                             _ => "CDib.png",
                         };
-                        embed_preview_image(ctx, name, view.window(), mime, &mut ir, &mut losses)?;
+                        if let Err(error) = ctx.run_part(|| {
+                            embed_preview_image(
+                                ctx,
+                                name,
+                                view.window(),
+                                mime,
+                                &mut ir,
+                                &mut losses,
+                            )
+                        })? {
+                            given_up.push(
+                                ctx.give_up_part(
+                                    Part::new(
+                                        FORMAT_ID,
+                                        "preview-thumbnail",
+                                        view,
+                                        [ArenaClass::Model],
+                                    )
+                                    .named(name)
+                                    .digest_only(),
+                                    Cause::Unreadable,
+                                    error,
+                                )?,
+                            );
+                        }
                     }
                     ClassicThumbnail::Unreadable(reason) => {
                         losses.push(SkpLossCode::ThumbnailUnreadable.note(reason));
@@ -119,16 +147,53 @@ pub(crate) fn decode(
             }
 
             if !ctx.container_only() {
-                let mut skp_model =
-                    classic::read_model(ctx, root, &header, &opened.preamble.version, &mut losses)?;
-                if let Some(units) = structure::length_unit_name(&skp_model) {
-                    insert_attribute(
-                        &mut attributes,
-                        cadmpeg_core::nonblank_const!("skp.units"),
-                        units.to_owned(),
-                    );
+                match ctx.run_part(|| {
+                    classic::read_model(ctx, root, &header, &opened.preamble.version, &mut losses)
+                })? {
+                    Ok(mut skp_model) => {
+                        if let Some(units) = structure::length_unit_name(&skp_model) {
+                            insert_attribute(
+                                &mut attributes,
+                                cadmpeg_core::nonblank_const!("skp.units"),
+                                units.to_owned(),
+                            );
+                        }
+                        if let Err(error) = ctx.run_part(|| {
+                            convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)
+                        })? {
+                            given_up.push(
+                                ctx.give_up_part(
+                                    Part::new(
+                                        FORMAT_ID,
+                                        "model-conversion",
+                                        root,
+                                        [ArenaClass::Model, ArenaClass::Design],
+                                    )
+                                    .named("model_stream")
+                                    .digest_only(),
+                                    Cause::Unreadable,
+                                    error,
+                                )?,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        given_up.push(
+                            ctx.give_up_part(
+                                Part::new(
+                                    FORMAT_ID,
+                                    "classic-model-stream",
+                                    root,
+                                    [ArenaClass::Model, ArenaClass::Design],
+                                )
+                                .named("model_stream")
+                                .digest_only(),
+                                Cause::Unreadable,
+                                error,
+                            )?,
+                        );
+                    }
                 }
-                convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)?;
             }
         }
         OpenedKind::Vff { header, snapshot } => {
@@ -179,7 +244,17 @@ pub(crate) fn decode(
             }
 
             if !ctx.container_only() {
-                let meta = vff::read_meta_dat(ctx, &snapshot, &mut losses)?;
+                let meta = match ctx.run_part(|| vff::read_meta_dat(ctx, &snapshot, &mut losses))? {
+                    Ok(meta) => meta,
+                    Err(error) => {
+                        given_up.push(ctx.give_up_part(
+                            named_part("meta-dat", vff::META_DAT_MEMBER, root, [ArenaClass::Model]),
+                            Cause::Unreadable,
+                            error,
+                        )?);
+                        None
+                    }
+                };
                 if let Some(meta) = &meta {
                     record_vff_meta(meta, &mut attributes);
                     if meta.scan_capped {
@@ -190,48 +265,108 @@ pub(crate) fn decode(
                 }
 
                 if retain_model {
-                    if let Some(preview) =
+                    let preview = ctx.run_part(|| {
                         vff::read_preview_thumbnail(ctx, &snapshot, meta.as_ref(), &mut losses)
-                    {
-                        embed_preview_image(
-                            ctx,
-                            &preview.name,
-                            preview.bytes.as_slice(),
-                            preview.mime,
-                            &mut ir,
-                            &mut losses,
-                        )?;
+                    })?;
+                    match preview {
+                        Ok(Some(preview)) => {
+                            if let Err(error) = ctx.run_part(|| {
+                                embed_preview_image(
+                                    ctx,
+                                    &preview.name,
+                                    preview.bytes.as_slice(),
+                                    preview.mime,
+                                    &mut ir,
+                                    &mut losses,
+                                )
+                            })? {
+                                given_up.push(ctx.give_up_part(
+                                    named_part(
+                                        "preview-thumbnail",
+                                        &preview.name,
+                                        root,
+                                        [ArenaClass::Model],
+                                    ),
+                                    Cause::Unreadable,
+                                    error,
+                                )?);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            given_up.push(ctx.give_up_part(
+                                named_part(
+                                    "preview-thumbnail",
+                                    vff::DEFAULT_PREVIEW_THUMBNAIL,
+                                    root,
+                                    [ArenaClass::Model],
+                                ),
+                                Cause::Unreadable,
+                                error,
+                            )?);
+                        }
                     }
                 }
 
-                if let Some((mut skp_model, summary)) = vff::read_vff_model(
-                    ctx,
-                    &snapshot,
-                    &opened.preamble.version,
-                    &header,
-                    meta.as_ref(),
-                    &mut losses,
-                )? {
-                    insert_attribute(
-                        &mut attributes,
-                        cadmpeg_core::nonblank_const!("skp.model_sections"),
-                        summary.section_count.to_string(),
-                    );
-                    if !attributes.contains_key(&cadmpeg_core::nonblank_const!("skp.units")) {
-                        if let Some(units) = structure::length_unit_name(&skp_model) {
-                            insert_attribute(
-                                &mut attributes,
-                                cadmpeg_core::nonblank_const!("skp.units"),
-                                units.to_owned(),
-                            );
+                let model_result = ctx.run_part(|| {
+                    vff::read_vff_model(
+                        ctx,
+                        &snapshot,
+                        &opened.preamble.version,
+                        &header,
+                        meta.as_ref(),
+                        &mut losses,
+                    )
+                })?;
+                match model_result {
+                    Ok(Some((mut skp_model, summary))) => {
+                        insert_attribute(
+                            &mut attributes,
+                            cadmpeg_core::nonblank_const!("skp.model_sections"),
+                            summary.section_count.to_string(),
+                        );
+                        if !attributes.contains_key(&cadmpeg_core::nonblank_const!("skp.units")) {
+                            if let Some(units) = structure::length_unit_name(&skp_model) {
+                                insert_attribute(
+                                    &mut attributes,
+                                    cadmpeg_core::nonblank_const!("skp.units"),
+                                    units.to_owned(),
+                                );
+                            }
+                        }
+                        if summary.scan_capped {
+                            losses.push(SkpLossCode::ModelScanCapped.note(
+                                "`model.dat` top-level TLV section scan reached its local work cap",
+                            ));
+                        }
+                        if let Err(error) = ctx.run_part(|| {
+                            convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)
+                        })? {
+                            given_up.push(ctx.give_up_part(
+                                named_part(
+                                    "model-conversion",
+                                    vff::MODEL_DAT_MEMBER,
+                                    root,
+                                    [ArenaClass::Model, ArenaClass::Design],
+                                ),
+                                Cause::Unreadable,
+                                error,
+                            )?);
                         }
                     }
-                    if summary.scan_capped {
-                        losses.push(SkpLossCode::ModelScanCapped.note(
-                            "`model.dat` top-level TLV section scan reached its local work cap",
-                        ));
+                    Ok(None) => {}
+                    Err(error) => {
+                        given_up.push(ctx.give_up_part(
+                            named_part(
+                                "model-dat",
+                                vff::MODEL_DAT_MEMBER,
+                                root,
+                                [ArenaClass::Model, ArenaClass::Design],
+                            ),
+                            Cause::Unreadable,
+                            error,
+                        )?);
                     }
-                    convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)?;
                 }
             }
         }
@@ -243,6 +378,8 @@ pub(crate) fn decode(
         dialect::layers(skp_dialect, declared),
         attributes,
     ));
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let mut body = DecodeBody::new(DecodeTransfer::at(
         ctx.depth(),
         ir.has_transferred_geometry(),
@@ -251,8 +388,25 @@ pub(crate) fn decode(
     Ok(Decoded {
         ir,
         body,
-        source_fidelity: SourceFidelity::for_root(root),
+        source_fidelity,
     })
+}
+
+const FORMAT_ID: &str = "skp";
+
+fn named_part<'a>(
+    kind: &'static str,
+    name: &str,
+    root: View<'a>,
+    holds: impl IntoIterator<Item = ArenaClass>,
+) -> Part<'a> {
+    let part = Part::new(FORMAT_ID, kind, root, holds)
+        .named(name)
+        .digest_only();
+    match StreamName::try_from(name.to_owned()) {
+        Ok(stream) => part.in_stream(stream),
+        Err(_) => part,
+    }
 }
 
 /// Shared neutral IR conversion sequence used identically by both `skp:classic`

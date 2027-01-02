@@ -224,6 +224,11 @@ pub(crate) fn map_ids(
             *link = map(link)?;
         }
     }
+    let sheets = &mut output.face_families.selected_sheets;
+    *sheets = sheets
+        .iter()
+        .map(|id| cadmpeg_ir::ids::ShellId::mint(map(id.as_str())?).map_err(CodecError::malformed))
+        .collect::<Result<_, CodecError>>()?;
     output.annotations.map_ids(map)
 }
 

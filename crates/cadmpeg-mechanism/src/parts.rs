@@ -84,8 +84,8 @@ pub(crate) struct Assembly {
     pub(crate) at_origin: BTreeSet<OccurrenceId>,
     /// Components that the current state holds out of the product.
     pub(crate) absent: BTreeSet<OccurrenceId>,
-    /// Why the current state does not resolve in full.
-    pub(crate) unresolved: Vec<String>,
+    /// What leaves the values of a component open.
+    pub(crate) open_by: BTreeSet<String>,
     /// Named components with more than one placement.
     pub(crate) repeated: BTreeSet<OccurrenceId>,
     /// Joints of a component that state no motion between two frames.
@@ -100,15 +100,12 @@ impl Assembly {
         let mut assembly = Self::default();
         let mut order = Vec::new();
         let instances = placed_instances(ir, &mut |visited| {
-            let placed = match visited {
+            (assembly.open_by).extend(visited.reason().map(|reason| reason.to_string()));
+            let placed = match visited.or_as_held() {
                 Visited::Placed(placed) => placed,
                 Visited::Absent { chain, .. } => {
                     let last = chain.last().map(|last| (*last).clone());
                     assembly.absent.extend(last);
-                    return;
-                }
-                Visited::Unresolved { error, .. } => {
-                    assembly.unresolved.push(error.to_string());
                     return;
                 }
             };
@@ -162,6 +159,7 @@ impl Assembly {
             .collect();
         let mut alone = BTreeSet::new();
         for instance in instances {
+            let instance = instance.or_as_held();
             let chain: Chain = instance.chain.into_iter().cloned().collect();
             let part = at.get(&chain[..relations.part(&chain)]).copied();
             let body = PlacedBody {

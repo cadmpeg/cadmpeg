@@ -215,7 +215,7 @@ fn edge_envelope(
                 .as_ref()?;
             ends(bounds).to_vec()
         }
-        _ => return None,
+        _ => vec![geometry.single_point()?],
     };
     if let Some(endpoints) = endpoints {
         points.extend(endpoints);

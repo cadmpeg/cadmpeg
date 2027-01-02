@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embedded preview asset and inner `QuickLZ` stream inspection for `BL` blocks.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::PlnLossCode;
@@ -47,12 +55,17 @@ pub(crate) fn inspect_bl_block(
     kind: u16,
     block: &[u8],
     stats: &mut PayloadStats,
-) {
+) -> Result<(), CodecError> {
     if let Some(slice) = inner_qlz_slice(block) {
         if let Some(next_count) = stats.inner_qlz_count.checked_add(1) {
             stats.inner_qlz_count = next_count;
         }
-        match quicklz::decompress_level1(ctx, slice, MAX_QLZ_CHUNK_BYTES) {
+        match ctx.run_part(|| {
+            quicklz::decompress_level1(ctx, slice, MAX_QLZ_CHUNK_BYTES).map_err(|err| match err {
+                quicklz::QlzError::Context(ce) => ce,
+                other => CodecError::malformed(other),
+            })
+        })? {
             Ok(_) => {
                 if let Some(next_ok) = stats.inner_qlz_ok_count.checked_add(1) {
                     stats.inner_qlz_ok_count = next_ok;
@@ -100,13 +113,14 @@ pub(crate) fn inspect_bl_block(
             stats.preview_jpeg_bytes = next_bytes;
         }
     }
+    Ok(())
 }
 
 fn inner_qlz_slice(block: &[u8]) -> Option<&[u8]> {
     if block.len() < 46 {
         return None;
     }
-    let flag = block[37];
+    let flag = *block.get(37)?;
     if !matches!(flag, 0x44..=0x47) {
         return None;
     }
@@ -142,7 +156,7 @@ fn find_embedded_png(block: &[u8]) -> Option<EmbeddedPngInfo> {
         None => png.len(),
     };
     let bounded = if declared_len >= 33 && declared_len <= png.len() {
-        &png[..declared_len]
+        png.get(..declared_len)?
     } else {
         png
     };

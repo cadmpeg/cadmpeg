@@ -5,6 +5,8 @@
 //! face without them has no area there. It also needs a seam edge where a
 //! boundary goes around the surface, and an edge without length at a pole.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::{index_from_u32, ResourceLimit};
@@ -23,6 +25,8 @@ use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 use cadmpeg_lower::joined_knots::{knot_runs, Direction};
 use cadmpeg_lower::parameter_line::ParameterLine;
+
+use crate::native::FULL_TURN_RAD;
 
 use super::traced::traced;
 use super::{axes_text, spline_text, unsupported, Shapes, Source, EPS_VERTEX, MAX_ARCS};
@@ -94,11 +98,14 @@ impl Trim {
             }
             .joined()?;
             let runs = joined.knots.iter().zip(&joined.multiplicities);
-            let knots = runs.flat_map(|(knot, count)| std::iter::repeat_n(*knot, *count));
+            let mut knots = Vec::new();
+            for (knot, count) in runs {
+                knots.extend((0..*count).map(|_| *knot));
+            }
             let scaled = |&(row, factor): &(usize, f64)| given[row].map(|lane| lane * factor);
             let poles: Vec<_> = joined.poles.iter().map(scaled).collect();
             let rational = poles.iter().any(|pole| pole[3] != 1.0);
-            let spline = HomogeneousSpline::new(spline.degree(), knots.collect(), poles, rational);
+            let spline = HomogeneousSpline::new(spline.degree(), knots, poles, rational);
             Image::Spline(spline.ok()?)
         };
         Some(Self { range, image })
@@ -344,14 +351,14 @@ impl Shapes<'_, '_, '_, '_> {
         coedge: &Coedge,
         range: Option<[f64; 2]>,
     ) -> Result<Option<Trim>, ResourceLimit> {
-        let on_face = self.source.uses.face_pcurves(coedge);
+        let on_face = self.uses.face_pcurves(coedge);
         let [(place, pcurve)] = on_face[..] else {
             return Ok(None);
         };
         let use_ = &coedge.pcurves[place];
         let directed = match use_.parameter_range {
             Some(range) => Some(range),
-            None => self.source.uses.directed_range(coedge, pcurve)?,
+            None => self.uses.directed_range(coedge, pcurve)?,
         };
         let along = directed
             .map(|range| coedge.sense.along(DirectedParameterRange::endpoints(range)))
@@ -372,12 +379,8 @@ impl Shapes<'_, '_, '_, '_> {
         surface: &Surface,
         range: Option<[f64; 2]>,
     ) -> Result<Option<Trim>, ResourceLimit> {
-        let Source {
-            ir,
-            index,
-            admission,
-            ..
-        } = self.source;
+        let Source { ir, index, .. } = self.source;
+        let admission = self.admission;
         let curve = edge
             .curve()
             .and_then(|id| index.curves(id.as_str(), StandardIndex));
@@ -396,7 +399,7 @@ impl Shapes<'_, '_, '_, '_> {
             // The tolerance of an edge can cover a gap to the surface, which is no
             // room for its image.
             let gap = ir.tolerances.linear.get() / 2.0;
-            let image = traced(*admission, form, solved, range, [gap, tolerance])?;
+            let image = traced(admission, form, solved, range, [gap, tolerance])?;
             Ok(image.and_then(|image| Trim::stated(&image, range, range)))
         };
         let Some(CurveImage {
@@ -412,7 +415,7 @@ impl Shapes<'_, '_, '_, '_> {
             || start.v.abs().max(end.v.abs()) <= FRAC_PI_2 + EPS_ANGLE;
         let follows = within_poles
             && image.follows(
-                *admission,
+                admission,
                 index,
                 &surface.geometry,
                 &curve.geometry,
@@ -444,7 +447,7 @@ impl Shapes<'_, '_, '_, '_> {
     /// of the surface, with an edge along each pole between two of them.
     fn lap(&mut self, face: &str, chart: &Chart<'_>, uses: Vec<Use>) -> Lap {
         let mut walk = LoopWalk::on(chart.surface);
-        let mut placed: Vec<Use> = Vec::with_capacity(uses.len());
+        let mut placed: Vec<Use> = Vec::new();
         let mut first = None;
         let mut last: Option<(usize, [[f64; 2]; 2], bool)> = None;
         let at_pole = |shapes: &mut Self,
@@ -461,7 +464,7 @@ impl Shapes<'_, '_, '_, '_> {
                 let upper = before[0][1] < before[1][1];
                 let (direction, mut amount) =
                     pole_travel(before[1][0], to[0], upper, chart.reversed);
-                if amount < EPS_ANGLE || TAU - amount < EPS_ANGLE {
+                if amount < FULL_TURN_RAD || TAU - amount < FULL_TURN_RAD {
                     amount = if edge == next { TAU } else { 0.0 };
                 }
                 to[0] = direction.mul_add(amount, before[1][0]);

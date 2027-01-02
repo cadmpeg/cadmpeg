@@ -7,10 +7,11 @@
 //! cannot hold stays as the source stores it, and a retained record the archive
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod brep;
 mod design;
 mod parametric;
-mod raw_member;
 mod reached;
 mod synthesis;
 pub(crate) mod target;
@@ -35,6 +36,7 @@ use crate::native::{
     PropertyBody, PropertyRecord, ValueRecord,
 };
 use crate::persistence::{Graph, Vocabulary};
+use crate::raw_member;
 use parametric::edits::ParameterEdits;
 use target::Resolution;
 
@@ -361,7 +363,7 @@ impl Unheld {
                 .collect::<Vec<_>>()
         };
         let mut split = Self {
-            expected: Vec::with_capacity(written.len()),
+            expected: Vec::new(),
             emptied: BTreeSet::new(),
             omitted: Vec::new(),
             members: HashSet::new(),
@@ -1044,8 +1046,8 @@ fn patch_object_touches(
             if !object.is_touched()
                 || node
                     .attribute("Touched")
-                    .and_then(|value| value.parse::<i64>().ok())
-                    .is_some_and(|value| value != 0)
+                    .and_then(crate::native::parse_int_flag)
+                    == Some(true)
             {
                 continue;
             }

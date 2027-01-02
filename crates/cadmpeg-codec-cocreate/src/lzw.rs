@@ -3,6 +3,8 @@
 //! legacy compressed `CoCreate` / `SolidDesigner` packages and bundles.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -35,10 +37,10 @@ struct LzwHeader {
 }
 
 fn parse_header(source: &[u8]) -> Option<LzwHeader> {
-    if source.len() < 3 || source[0..2] != LZW_MAGIC {
+    if source.get(0..2) != Some(LZW_MAGIC.as_slice()) {
         return None;
     }
-    let flags = source[2];
+    let flags = *source.get(2)?;
     if (flags & LZW_RESERVED_MASK) != 0 {
         return None;
     }
@@ -61,12 +63,15 @@ pub(crate) fn lzw_probe(source: &[u8], max_out: usize) -> Option<Vec<u8>> {
     }
     let work = WorkBudget::new(MAX_LZW_PROBE_STEPS);
     let mut out = Vec::new();
-    let result = decode_lzw_into(&source[3..], header, &work, |chunk| {
+    let payload = source.get(3..)?;
+    let result = decode_lzw_into(payload, header, &work, |chunk| {
         let Some(remaining) = max_out.checked_sub(out.len()) else {
             return Ok(false);
         };
         let take = chunk.len().min(remaining);
-        out.extend_from_slice(&chunk[..take]);
+        if let Some(prefix) = chunk.get(..take) {
+            out.extend_from_slice(prefix);
+        }
         Ok(out.len() < max_out)
     });
     match result {
@@ -85,9 +90,12 @@ pub(crate) fn inflate_lzw<'a>(
     let bytes = source.window();
     let header = parse_header(bytes)
         .ok_or_else(|| CodecError::Malformed("invalid Unix compress LZW header".into()))?;
+    let payload = bytes
+        .get(3..)
+        .ok_or_else(|| CodecError::Malformed("truncated Unix compress LZW header".into()))?;
     let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
     let work = WorkBudget::new(MAX_LZW_WORK_STEPS);
-    decode_lzw_into(&bytes[3..], header, &work, |chunk| {
+    decode_lzw_into(payload, header, &work, |chunk| {
         writer.write(chunk)?;
         Ok(true)
     })?;

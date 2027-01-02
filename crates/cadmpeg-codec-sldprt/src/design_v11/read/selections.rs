@@ -377,6 +377,15 @@ impl Read<'_> {
         self.held(record, ExactProfiles::thin_wall)
     }
 
+    /// Whether the thin specification of `record` holds the dimension display
+    /// of its cap ends.
+    pub(in crate::design_v11) fn wall_caps(&self, record: &records::Feature) -> bool {
+        self.held(record, |exact, lane, span| {
+            exact.wall_caps(lane, span).then_some(())
+        })
+        .is_some()
+    }
+
     /// The turn words of the helix `record`.
     pub(in crate::design_v11) fn helix_words(
         &self,

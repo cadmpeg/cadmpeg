@@ -11,7 +11,9 @@ mod face_extend;
 mod limit_point;
 mod opposed_normal;
 mod other_component;
+mod outside_target;
 pub(super) mod profile_place;
+mod shown_end;
 mod target_side;
 
 use cadmpeg_ir::design::construction::{
@@ -786,6 +788,19 @@ fn extent(
         _ => 0,
     };
     let mut at_body = [false; 2];
+    // The end face that shows the end lies in the stored direction.
+    let is_shown = match &extent {
+        StoredExtent::Between {
+            end: StoredEnd::Target { group, side },
+            sides: Sides::One,
+            ..
+        } => {
+            let offset = measures.offsets[*side].as_ref();
+            offset.is_none_or(|offset| offset.value == 0.0)
+                && group.is_some_and(|group| shown_end::plane(group, source).is_some())
+        }
+        _ => false,
+    };
     let (span, sides) = match extent {
         StoredExtent::Unread => (None, Sides::One),
         StoredExtent::Symmetric {
@@ -825,7 +840,7 @@ fn extent(
             (Some(span), sides)
         }
     };
-    if let Some(reading) = assumed {
+    if let Some(reading) = assumed.filter(|_| !is_shown) {
         losses.push(
             F3dLossCode::FeatureExtrudeTargetDirectionAssumed
                 .note(format!(
@@ -915,9 +930,15 @@ fn to_group(
         }
         return Limit::ToPoint(point.construction());
     }
+    if let (None, Some(plane)) = (offset, shown_end::plane(group, source)) {
+        return Limit::ToPlane(shown_end::state(group, plane, TARGET, source, losses));
+    }
     let mut target = source.members(Some(group), TARGET);
     let limited = other_component::FaceLimit::Side(side);
     other_component::state(group, limited, &mut target, native_options, source);
+    if offset.is_none() {
+        outside_target::state(group, &mut target, source);
+    }
     let offset = offset.and_then(|offset| {
         let turn = facing(group, source)
             .map(|(outward, normal)| ((outward.dot(normal) * sense.sign).signum(), sense.settled))

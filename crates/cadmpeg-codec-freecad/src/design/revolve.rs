@@ -9,28 +9,22 @@ use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 
 use super::operand::{
     allow_multi, face_maker_class, Links, ReadBoolean, ReadExtent, ReadMultiFace, ReadProfile,
-    ReadSelection,
+    ReadSelection, ReadTermination,
 };
 use super::{DesignReferenceGraph, PropertyRecord};
 
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum ReadAngular {
-    Angle(PositiveAngle),
-    ThroughAll,
-    ToFirst,
-    ToLast,
-    ToFace(ReadSelection),
-}
+pub(super) type ReadAngular = ReadTermination<PositiveAngle>;
 
 use crate::native::FULL_TURN_CAP_RAD;
 
 fn within_turn(extent: &ReadExtent<ReadAngular>) -> bool {
     let angle = |angular: &ReadAngular| match angular {
-        ReadAngular::Angle(angle) => angle.get(),
-        ReadAngular::ThroughAll
-        | ReadAngular::ToFirst
-        | ReadAngular::ToLast
-        | ReadAngular::ToFace(_) => 0.0,
+        ReadTermination::Blind(angle) => angle.get(),
+        ReadTermination::ThroughAll
+        | ReadTermination::ToFirst
+        | ReadTermination::ToLast
+        | ReadTermination::ToFace { .. }
+        | ReadTermination::ToShape { .. } => 0.0,
     };
     let total = match extent {
         ReadExtent::OneSided(angular) | ReadExtent::Symmetric(angular) => angle(angular),
@@ -69,7 +63,7 @@ pub(super) fn read(
 ) -> Result<Option<ReadRevolve>, CodecError> {
     let stored_class = if kind == "Part::Revolution" {
         match crate::native::property(properties, "FaceMakerClass") {
-            Some(property) => super::string_property_value(ctx, property)?,
+            Some(property) => super::string_property_value(property),
             None => None,
         }
     } else {
@@ -80,11 +74,11 @@ pub(super) fn read(
         profile => Some(profile),
     };
     let origin = if crate::native::property(properties, "Base").is_some() {
-        required!(super::vector_property(ctx, properties, "Base")?).as_point()
+        required!(super::vector_property(properties, "Base")).as_point()
     } else {
         FinitePoint3::ZERO
     };
-    let axis = required!(super::vector_property(ctx, properties, "Axis")?);
+    let axis = required!(super::vector_property(properties, "Axis"));
     let mut direction = required!(UnitVector3::normalized(*required!(NonzeroVector3::new(
         axis.get()
     ))));
@@ -95,7 +89,7 @@ pub(super) fn read(
     };
     let mode = required!(super::enumeration_selector(properties, "Type", 0));
     let midplane = if kind.starts_with("PartDesign::") {
-        let midplane = required!(super::bool_selector(ctx, properties, "Midplane", false)?);
+        let midplane = required!(super::bool_selector(properties, "Midplane", false));
         if mode != 0 && midplane {
             return Ok(None);
         }
@@ -105,37 +99,40 @@ pub(super) fn read(
     };
     let extent = if kind == "Part::Revolution" {
         let angle = required!(read_angle("Angle")?);
-        if required!(super::bool_selector(ctx, properties, "Symmetric", false)?) {
-            ReadExtent::Symmetric(ReadAngular::Angle(angle))
+        if required!(super::bool_selector(properties, "Symmetric", false)) {
+            ReadExtent::Symmetric(ReadTermination::Blind(angle))
         } else {
-            ReadExtent::OneSided(ReadAngular::Angle(angle))
+            ReadExtent::OneSided(ReadTermination::Blind(angle))
         }
     } else {
         match mode {
             0 => {
                 let angle = required!(read_angle("Angle")?);
                 if midplane {
-                    ReadExtent::Symmetric(ReadAngular::Angle(angle))
+                    ReadExtent::Symmetric(ReadTermination::Blind(angle))
                 } else {
-                    ReadExtent::OneSided(ReadAngular::Angle(angle))
+                    ReadExtent::OneSided(ReadTermination::Blind(angle))
                 }
             }
             1 => ReadExtent::OneSided(if kind == "PartDesign::Groove" {
-                ReadAngular::ThroughAll
+                ReadTermination::ThroughAll
             } else {
-                ReadAngular::ToLast
+                ReadTermination::ToLast
             }),
-            2 => ReadExtent::OneSided(ReadAngular::ToFirst),
+            2 => ReadExtent::OneSided(ReadTermination::ToFirst),
             3 => {
                 let face = required!(super::singular_operand(properties, "UpToFace"));
-                ReadExtent::OneSided(ReadAngular::ToFace(links.selection(face)))
+                ReadExtent::OneSided(ReadTermination::ToFace {
+                    selection: links.selection(face),
+                    offset: None,
+                })
             }
             4 => {
                 let first = required!(read_angle("Angle")?);
                 let second = required!(read_angle("Angle2")?);
                 ReadExtent::TwoSided {
-                    first: ReadAngular::Angle(first),
-                    second: ReadAngular::Angle(second),
+                    first: ReadTermination::Blind(first),
+                    second: ReadTermination::Blind(second),
                 }
             }
             _ => return Ok(None),
@@ -146,7 +143,7 @@ pub(super) fn read(
     }
     let stored = (origin.get(), direction);
     let reversed = kind.starts_with("PartDesign::")
-        && required!(super::bool_selector(ctx, properties, "Reversed", false)?);
+        && required!(super::bool_selector(properties, "Reversed", false));
     if reversed {
         direction = direction.reversed();
     }
@@ -195,11 +192,11 @@ pub(super) fn read(
         None
     };
     let solid = if kind == "Part::Revolution" {
-        required!(super::bool_selector(ctx, properties, "Solid", false)?)
+        required!(super::bool_selector(properties, "Solid", false))
     } else {
         true
     };
-    let allow_multi = required!(allow_multi(ctx, kind, properties)?);
+    let allow_multi = required!(allow_multi(kind, properties)?);
     let boolean = ReadBoolean::of(kind, links.starts());
     Ok(Some(ReadRevolve {
         profile,

@@ -576,3 +576,74 @@ fn heavy_low_want_history_parallelizes_with_exact_parity() {
         );
     }
 }
+
+/// A step to a state that holds only a record with no rows decodes that
+/// record, not the removal of each record that leaves, and the step back to
+/// the full table restores its rows.
+#[test]
+fn a_step_to_an_empty_state_decodes_the_table_it_keeps() {
+    use cadmpeg_asm::brep::carriers::StreamCarriers;
+    use cadmpeg_asm::history::{EntityVersionWalker, SlotVersions};
+
+    use super::super::engine::{
+        F3dIncrementalDecoder, HotUnitOutcome, StateArchive, UnitDecodeResult, UnitSource,
+    };
+
+    let bytes = CHANGES.history_smbh();
+    let header = cadmpeg_asm::asm_header::parse(&bytes).expect("asm header");
+    let (states, cached) = crate::test_support::with_decode_context(|ctx| {
+        crate::history::decode_unbound(
+            ctx,
+            &bytes,
+            "history",
+            cadmpeg_asm::kernel_header::RefWidth::Eight,
+            0,
+            1,
+        )
+        .expect("no ceiling")
+        .expect("unbound history")
+    });
+    let mut walker = EntityVersionWalker::new(&states, cached.active_count, &cached.archived_ids);
+    assert!(walker.next_step().is_some());
+    let full = walker.versions();
+    let mut empty = SlotVersions::new(0);
+    empty.insert(0, full.get(0).expect("the header record"));
+    let leaving = full
+        .iter()
+        .map(|(slot, _)| slot)
+        .filter(|&slot| slot != 0)
+        .collect::<Vec<_>>();
+    let archive = StateArchive::Legacy(&cached.archive);
+    let carriers = StreamCarriers::new(&cached.subtypes);
+    let source = UnitSource {
+        bytes: &bytes,
+        header: &header.metadata,
+        carriers: &carriers,
+        stream: "history",
+    };
+
+    crate::test_support::with_decode_context(|ctx| {
+        let mut decoder = F3dIncrementalDecoder::default();
+        let mut decode = |versions: &SlotVersions, delta: Option<&[i64]>| {
+            let HotUnitOutcome::Result(UnitDecodeResult::Incremental(out)) =
+                decoder.decode_unit_from_versions(ctx, versions, delta, archive, &source, 1)
+            else {
+                panic!("expected an incremental decode");
+            };
+            out
+        };
+        let first = decode(full, None).to_asm_brep();
+        assert!(!first.faces.is_empty());
+
+        let older = decode(&empty, Some(&leaving));
+        assert_eq!(older.dirty_manifest().changed_slots(), [0]);
+        let older = older.to_asm_brep();
+        assert!(older.bodies.is_empty() && older.faces.is_empty() && older.points.is_empty());
+
+        let again = decode(full, Some(&leaving)).to_asm_brep();
+        assert_eq!(again.bodies, first.bodies);
+        assert_eq!(again.faces, first.faces);
+        assert_eq!(again.edges, first.edges);
+        assert_eq!(again.points, first.points);
+    });
+}

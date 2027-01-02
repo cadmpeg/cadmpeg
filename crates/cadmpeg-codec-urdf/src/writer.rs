@@ -9,8 +9,11 @@
 //! One tree that nothing holds has its base for the root link, in the
 //! coordinates of the world. Any other model has a root link `world`.
 
+mod hull;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -25,6 +28,7 @@ use cadmpeg_mechanism::robot::{
     Shape, COVERAGE,
 };
 
+use self::hull::{convex_hull_within, MAX_STL_TRIANGLES};
 use crate::loss::UrdfLossCode;
 
 /// A limit, a force, or a speed that no joint reaches: URDF needs a value.
@@ -56,8 +60,8 @@ pub(crate) fn plan(
     stem: Option<&str>,
 ) -> Result<ExportBody, CodecError> {
     let (robot, mut losses) = Robot::of(ctx, ir)?;
-    let files = files(&robot, stem);
-    let mut writer = Writer::new(&robot, &files);
+    let meshes = plan_meshes(&robot, stem);
+    let mut writer = Writer::new(&robot, &meshes);
     writer.write();
     losses.extend(writer.losses());
     let mut body = ExportBody::synthesized(
@@ -67,10 +71,9 @@ pub(crate) fn plan(
         NativeDispositions::dropped("which the URDF writer does not write"),
     );
     body.losses = losses;
-    let meshes = files.into_iter().zip(&robot.meshes);
-    let companions = meshes.map(|(file, mesh)| {
+    let companions = meshes.companions.into_iter().map(|(file, payload)| {
         let refused = || CodecError::InvalidInput(format!("no STL file can hold the mesh {file}"));
-        let bytes = stl(mesh).ok_or_else(refused)?;
+        let bytes = payload.to_stl().ok_or_else(refused)?;
         let name = NonBlankString::new(file.as_str()).ok_or_else(refused)?;
         Ok(Companion { name, bytes })
     });
@@ -93,37 +96,230 @@ fn triple([x, y, z]: [f64; 3]) -> String {
     format!("{} {} {}", x + 0.0, y + 0.0, z + 0.0)
 }
 
+/// `name` up to its last whole character that fits within `limit` bytes.
+fn short_to(name: &str, limit: usize) -> &str {
+    let ends = name.char_indices().map(|(at, c)| at + c.len_utf8());
+    let end = ends.take_while(|end| *end <= limit).last();
+    &name[..end.unwrap_or(0)]
+}
+
 /// `name` up to its last whole character that a file system takes.
 fn short(name: &str) -> &str {
-    let ends = name.char_indices().map(|(at, c)| at + c.len_utf8());
-    let end = ends.take_while(|end| *end <= NAME_BYTES).last();
-    &name[..end.unwrap_or(0)]
+    short_to(name, NAME_BYTES)
+}
+
+/// A unique file stem derived from `base` and `suffix` within `NAME_BYTES`.
+fn derived_name(names: &mut Names, base: &str, suffix: &str) -> String {
+    let prefix = if let Some(limit) = NAME_BYTES.checked_sub(suffix.len()) {
+        short_to(base, limit)
+    } else {
+        ""
+    };
+    names.unique(Some(&format!("{prefix}{suffix}")), "mesh")
+}
+
+/// Splits `0..total` evenly into `ceil(total / max_chunk)` non-empty ranges,
+/// each of length at most `max_chunk`.
+fn even_chunks(total: usize, max_chunk: usize) -> Vec<Range<usize>> {
+    if total == 0 || max_chunk == 0 {
+        return Vec::new();
+    }
+    let parts = (total - 1) / max_chunk + 1;
+    let base = total / parts;
+    let extra = total % parts;
+    let mut ranges = Vec::with_capacity(parts);
+    let mut start = 0;
+    for index in 0..parts {
+        let len = if index < extra { base + 1 } else { base };
+        let end = start + len;
+        ranges.push(start..end);
+        start = end;
+    }
+    ranges
+}
+
+/// The folder name for a robot's STL files, relative to the URDF model.
+fn mesh_folder(robot: &Robot, stem: Option<&str>) -> String {
+    short(stem.unwrap_or(&robot.name)).replace(has_no_form, "_")
+}
+
+/// The base file stems for every mesh in `robot`, deduplicated case-insensitively.
+fn base_mesh_names(robot: &Robot) -> (Names, Vec<String>) {
+    let mut names = Names::default();
+    let bases = robot
+        .meshes
+        .iter()
+        .map(|mesh| names.unique(Some(&short(&mesh.name).to_ascii_lowercase()), "mesh"))
+        .collect();
+    (names, bases)
 }
 
 /// The path of the file of each mesh, from the folder of the model. `stem` is
 /// the file name of the model without its extension. A file system can take
 /// names that differ in case alone for one.
+#[cfg(test)]
 fn files(robot: &Robot, stem: Option<&str>) -> Vec<String> {
-    let folder = short(stem.unwrap_or(&robot.name)).replace(has_no_form, "_");
-    let mut names = Names::default();
-    let meshes = robot.meshes.iter();
-    meshes
-        .map(|mesh| {
-            let name = names.unique(Some(&short(&mesh.name).to_ascii_lowercase()), "mesh");
-            format!("{folder}_meshes/{name}.stl")
-        })
+    let folder = mesh_folder(robot, stem);
+    let (_, bases) = base_mesh_names(robot);
+    bases
+        .into_iter()
+        .map(|name| format!("{folder}_meshes/{name}.stl"))
         .collect()
+}
+
+/// The triangle data to write into one companion STL file.
+enum MeshPayload<'r> {
+    Slice { mesh: &'r Mesh, range: Range<usize> },
+    Owned(Mesh),
+}
+
+impl MeshPayload<'_> {
+    fn to_stl(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Slice { mesh, range } => {
+                stl_triangles(&mesh.vertices, &mesh.triangles[range.clone()])
+            }
+            Self::Owned(mesh) => stl(mesh),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct MeshUsage {
+    visual: bool,
+    collision: bool,
+}
+
+/// Planned STL files for every mesh in a [`Robot`].
+///
+/// Meshes at or below [`MAX_STL_TRIANGLES`] emit one file unchanged. Oversized
+/// visual meshes split evenly across multiple STL files; oversized collision
+/// meshes substitute their 3D convex hull when it fits within the limit, and
+/// otherwise keep the full mesh and record a loss entry.
+struct MeshPlan<'r> {
+    visual: Vec<Vec<String>>,
+    collision: Vec<String>,
+    companions: Vec<(String, MeshPayload<'r>)>,
+    oversized: Vec<String>,
+}
+
+fn plan_meshes<'r>(robot: &'r Robot, stem: Option<&str>) -> MeshPlan<'r> {
+    plan_meshes_within(robot, stem, MAX_STL_TRIANGLES)
+}
+
+fn plan_meshes_within<'r>(
+    robot: &'r Robot,
+    stem: Option<&str>,
+    max_triangles: usize,
+) -> MeshPlan<'r> {
+    let mut usage: Vec<MeshUsage> = (0..robot.meshes.len())
+        .map(|_| MeshUsage::default())
+        .collect();
+    let all_shapes = robot
+        .fixed
+        .iter()
+        .chain(robot.links.iter().flat_map(|link| &link.shapes));
+    for shape in all_shapes {
+        if let Form::Mesh(index) = shape.form {
+            if let Some(entry) = usage.get_mut(index) {
+                entry.visual |= shape.shown;
+                entry.collision |= shape.contact.is_some();
+            }
+        }
+    }
+
+    let folder = mesh_folder(robot, stem);
+    let (mut names, bases) = base_mesh_names(robot);
+    let mut visual = Vec::with_capacity(robot.meshes.len());
+    let mut collision = Vec::with_capacity(robot.meshes.len());
+    let mut companions = Vec::with_capacity(robot.meshes.len());
+    let mut oversized = Vec::new();
+
+    for (index, (mesh, base)) in robot.meshes.iter().zip(&bases).enumerate() {
+        let base_file = format!("{folder}_meshes/{base}.stl");
+        if mesh.triangles.len() <= max_triangles {
+            visual.push(vec![base_file.clone()]);
+            collision.push(base_file.clone());
+            companions.push((
+                base_file,
+                MeshPayload::Slice {
+                    mesh,
+                    range: 0..mesh.triangles.len(),
+                },
+            ));
+            continue;
+        }
+
+        let used = usage[index];
+        if used.visual {
+            let chunks = even_chunks(mesh.triangles.len(), max_triangles);
+            let mut part_files = Vec::with_capacity(chunks.len());
+            for (part_idx, range) in chunks.into_iter().enumerate() {
+                let part_num = part_idx + 1;
+                let part_name = derived_name(&mut names, base, &format!("_part{part_num}"));
+                let part_file = format!("{folder}_meshes/{part_name}.stl");
+                part_files.push(part_file.clone());
+                companions.push((part_file, MeshPayload::Slice { mesh, range }));
+            }
+            visual.push(part_files);
+        } else {
+            visual.push(Vec::new());
+        }
+
+        if used.collision {
+            if let Some(hull_mesh) = convex_hull_within(mesh, max_triangles) {
+                let hull_name = derived_name(&mut names, base, "_hull");
+                let hull_file = format!("{folder}_meshes/{hull_name}.stl");
+                collision.push(hull_file.clone());
+                companions.push((hull_file, MeshPayload::Owned(hull_mesh)));
+            } else {
+                collision.push(base_file.clone());
+                oversized.push(format!(
+                    "{} ({base_file}, {} triangles)",
+                    mesh.name,
+                    mesh.triangles.len()
+                ));
+                companions.push((
+                    base_file,
+                    MeshPayload::Slice {
+                        mesh,
+                        range: 0..mesh.triangles.len(),
+                    },
+                ));
+            }
+        } else {
+            collision.push(String::new());
+        }
+    }
+
+    MeshPlan {
+        visual,
+        collision,
+        companions,
+        oversized,
+    }
 }
 
 /// A binary STL file. `None` for a mesh with more triangles than it can count
 /// or a triangle without its vertices.
 fn stl(mesh: &Mesh) -> Option<Vec<u8>> {
-    let mut bytes = vec![0; 80];
-    bytes.extend(u32::try_from(mesh.triangles.len()).ok()?.to_le_bytes());
-    for triangle in &mesh.triangles {
+    stl_triangles(&mesh.vertices, &mesh.triangles)
+}
+
+/// A binary STL file for a slice of indexed triangles.
+fn stl_triangles(vertices: &[[f32; 3]], triangles: &[[u32; 3]]) -> Option<Vec<u8>> {
+    let count = u32::try_from(triangles.len()).ok()?;
+    let capacity = triangles
+        .len()
+        .checked_mul(50)
+        .and_then(|body| body.checked_add(84))?;
+    let mut bytes = Vec::with_capacity(capacity);
+    bytes.extend([0; 80]);
+    bytes.extend(count.to_le_bytes());
+    for triangle in triangles {
         let mut corners = [[0.0_f32; 3]; 3];
         for (corner, at) in corners.iter_mut().zip(triangle) {
-            *corner = *mesh.vertices.get(usize::try_from(*at).ok()?)?;
+            *corner = *vertices.get(usize::try_from(*at).ok()?)?;
         }
         let [a, b, c] = corners.map(|corner| corner.map(f64::from));
         let normal: [f64; 3] = array::cross(array::sub(b, a), array::sub(c, a));
@@ -168,7 +364,7 @@ struct Step<'r> {
 
 struct Writer<'r> {
     robot: &'r Robot,
-    files: &'r [String],
+    meshes: &'r MeshPlan<'r>,
     out: String,
     links: Names,
     joints: Names,
@@ -185,7 +381,7 @@ struct Writer<'r> {
 }
 
 impl<'r> Writer<'r> {
-    fn new(robot: &'r Robot, files: &'r [String]) -> Self {
+    fn new(robot: &'r Robot, meshes: &'r MeshPlan<'r>) -> Self {
         let holds = robot.links.iter().filter_map(|link| match &link.held {
             Held::By(hold) => Some(&hold.joint),
             Held::Free(_) => None,
@@ -199,7 +395,7 @@ impl<'r> Writer<'r> {
         let followers = followers.filter(|pair| on_tree(pair.follower) && on_tree(pair.leader));
         Self {
             robot,
-            files,
+            meshes,
             out: String::new(),
             links: Names::of(robot.links.iter().map(|link| link.name.as_str())),
             joints: Names::of(joints),
@@ -305,6 +501,13 @@ impl<'r> Writer<'r> {
                 UrdfLossCode::ContactFrictionOmitted,
                 "link(s) have a friction, which URDF does not have",
                 &rough.collect::<Vec<_>>(),
+            ),
+            listed(
+                UrdfLossCode::MeshTooManyTriangles,
+                &format!(
+                    "collision mesh(es) exceed MuJoCo's {MAX_STL_TRIANGLES}-triangle STL limit and could not be reduced to a convex hull within that limit"
+                ),
+                &self.meshes.oversized,
             ),
             gravity,
             self.loose.map(|link| {
@@ -495,14 +698,15 @@ impl<'r> Writer<'r> {
                 if !used {
                     continue;
                 }
-                for (form, at) in self.forms(shape.form) {
+                let visual = tag == "visual";
+                for (form, at) in self.forms(shape.form, visual) {
                     put!(self.out, "    <{tag}>\n");
                     self.origin(&place.then(&at), "      ");
                     put!(
                         self.out,
                         "      <geometry>\n        {form}\n      </geometry>\n"
                     );
-                    if let (Some([r, g, b, a]), "visual") = (shape.color, tag) {
+                    if let (Some([r, g, b, a]), true) = (shape.color, visual) {
                         // Materials of one name are one material.
                         put!(
                             self.out,
@@ -516,15 +720,22 @@ impl<'r> Writer<'r> {
     }
 
     /// The elements that make `form`, each at its place.
-    fn forms(&self, form: Form) -> Vec<(String, Pose)> {
+    fn forms(&self, form: Form, visual: bool) -> Vec<(String, Pose)> {
         let ball = |radius| format!("<sphere radius=\"{radius}\"/>");
+        let mesh_element = |path: &str| {
+            let mut element = "<mesh filename=\"".to_owned();
+            let dropped = push_xml(&mut element, path, XmlPlace::Attribute);
+            debug_assert!(!dropped, "the name of a folder has a form in XML");
+            element + "\"/>"
+        };
         let element = match form {
-            Form::Mesh(mesh) => {
-                let mut element = "<mesh filename=\"".to_owned();
-                let dropped = push_xml(&mut element, &self.files[mesh], XmlPlace::Attribute);
-                debug_assert!(!dropped, "the name of a folder has a form in XML");
-                element + "\"/>"
+            Form::Mesh(mesh) if visual => {
+                return self.meshes.visual[mesh]
+                    .iter()
+                    .map(|file| (mesh_element(file), Pose::default()))
+                    .collect();
             }
+            Form::Mesh(mesh) => mesh_element(&self.meshes.collision[mesh]),
             Form::Ball(radius) => ball(radius),
             Form::Cuboid(size) => format!("<box size=\"{}\"/>", triple(size)),
             Form::Capsule { radius, length } => {

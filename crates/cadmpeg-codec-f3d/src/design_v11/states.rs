@@ -2364,7 +2364,8 @@ fn resolve(
 
 #[cfg(test)]
 fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
-    plan_histories(entries, heads, names, &vec![BTreeSet::new(); heads.len()]).0
+    let links = vec![BTreeSet::new(); heads.len()];
+    plan_histories(entries, heads, names, &links, &|_, _| true).0
 }
 
 fn plan_histories(
@@ -2372,6 +2373,7 @@ fn plan_histories(
     heads: &[Option<i64>],
     names: &[&str],
     links: &[BTreeSet<usize>],
+    stores_input: &dyn Fn(&Entry<'_>, [i64; 2]) -> bool,
 ) -> (Plan, BTreeMap<usize, String>) {
     let assumed = assumed_tails(entries, heads);
     let mut at = last_items(entries, heads)
@@ -2384,7 +2386,7 @@ fn plan_histories(
         })
         .collect::<Vec<_>>();
     let mut set = vec![0_usize; heads.len()];
-    let mut later = vec![None::<&FeatureId>; heads.len()];
+    let mut later = vec![None::<(&Entry<'_>, i64)>; heads.len()];
     let mut planned = Vec::<Planned>::new();
     let mut gaps = Vec::new();
     let mut stopped = BTreeMap::<usize, String>::new();
@@ -2409,12 +2411,23 @@ fn plan_histories(
             if stopped.contains_key(&history) {
                 continue;
             }
-            if let (Some(gap), Some(next)) =
+            if let (Some(gap), Some((next, output))) =
                 (at[history].filter(|gap| *gap > state), later[history])
             {
+                let source = if stores_input(next, [gap, output]) {
+                    format!(
+                        "which feature {} stores as the state before it",
+                        next.feature
+                    )
+                } else {
+                    format!(
+                        "which is taken as the state before feature {}",
+                        next.feature
+                    )
+                };
                 gaps.push((history, Stop {
                     reason: format!(
-                        "no timeline item joins the states of {} after state {state} of feature {} up to state {gap}, which feature {next} stores as the state before it; the first item after feature {} is taken to hold the change of those states",
+                        "no timeline item joins the states of {} after state {state} of feature {} up to state {gap}, {source}; the first item after feature {} is taken to hold the change of those states",
                         names[history], entry.feature, entry.feature
                     ),
                     features: planned[set[history]..]
@@ -2483,7 +2496,7 @@ fn plan_histories(
             if !stopped.contains_key(&part.history) {
                 at[part.history] = part.previous;
                 set[part.history] = planned.len();
-                later[part.history] = Some(entry.feature);
+                later[part.history] = Some((entry, part.state));
             }
         }
     }
@@ -3269,6 +3282,29 @@ impl PoseGap {
         (!features.is_empty()).then(|| {
             F3dLossCode::HistoryStatePosesAssumed.note(format!(
                 "scope {}: the states after features {} take the current pose of each occurrence {of}.",
+                self.definition,
+                join(features)
+            ))
+        })
+    }
+
+    /// The loss of the evaluations from the position `from` on that take the
+    /// poses of an operation table whose entry at the cursor is not the current
+    /// placement. The states after the items `current` are the current state.
+    pub(super) fn uncaptured(
+        &self,
+        from: usize,
+        current: &BTreeSet<&FeatureId>,
+    ) -> Option<LossNote> {
+        let features = self
+            .evaluated
+            .iter()
+            .filter(|(position, feature)| *position >= from && !current.contains(feature))
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        (!features.is_empty()).then(|| {
+            F3dLossCode::HistoryStatePosesAssumed.note(format!(
+                "scope {}: the states after features {} take the poses that the operation table of each occurrence states, also where the current placement differs from the pose of the table at the saved timeline position: such an occurrence is taken to have moved after the last item, in a move that no item holds.",
                 self.definition,
                 join(features)
             ))
@@ -4576,7 +4612,9 @@ impl<'r> Reader<'r, '_> {
                 stop,
             },
             contradicted,
-        ) = plan_histories(&entries, &heads, &names, &links);
+        ) = plan_histories(&entries, &heads, &names, &links, &|entry, states| {
+            self.stores_states(entry, states)
+        });
         let left_out = contradicted_owned(&entries, &contradicted);
         let read_again = left_out
             .keys()
@@ -4849,6 +4887,16 @@ impl<'r> Reader<'r, '_> {
                     } if bodies.is_empty() && tessellations.is_empty()
                 )
             })
+    }
+
+    /// Whether a scope of `entry` stores `input` as the state before the state
+    /// `output`.
+    fn stores_states(&self, entry: &Entry<'_>, [input, output]: [i64; 2]) -> bool {
+        let own = self.tails.get(&(entry.stream, entry.record));
+        let owned = self.owned.get(entry.stream, entry.record);
+        own.into_iter()
+            .chain(owned.into_iter().flatten().map(|owned| &owned.tail))
+            .any(|tail| tail.previous == Some(input) && tail.state == Some(output))
     }
 
     fn entry(

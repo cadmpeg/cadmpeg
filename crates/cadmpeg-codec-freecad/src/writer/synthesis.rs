@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-4 export from neutral bodies and product structure.
 
+use crate::property_type::{LinkForm, PART_SHAPE_TAG, PLACEMENT_TAG};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,12 +65,7 @@ pub(super) fn label(
     object: &str,
     text: &str,
 ) -> Result<(), CodecError> {
-    builder.add_property(
-        object,
-        "Label",
-        "App::PropertyString",
-        vec![FcstdPropertyValue::attribute("String", "value", text)],
-    )?;
+    builder.add_scalar_property(object, "Label", "App::PropertyString", "value", text)?;
     Ok(())
 }
 
@@ -83,7 +79,7 @@ pub(super) fn group(
         "Group",
         "App::PropertyLinkList",
         vec![value(
-            "LinkList",
+            LinkForm::LinkList.root(),
             &[("count", children.len().to_string())],
             children
                 .iter()
@@ -114,12 +110,7 @@ pub(super) fn origin(
     builder
         .add_object(&origin, "App::Origin")?
         .add_dependency(owner, &origin)?
-        .add_property(
-            owner,
-            "Origin",
-            "App::PropertyLink",
-            vec![FcstdPropertyValue::attribute("Link", "value", &origin)],
-        )?;
+        .add_scalar_property(owner, "Origin", "App::PropertyLink", "value", &origin)?;
     let x = [1.0, 0.0, 0.0, 0.0];
     let y = [0.0, 1.0, 0.0, 0.0];
     let z = [0.0, 0.0, 1.0, 0.0];
@@ -137,12 +128,7 @@ pub(super) fn origin(
         builder
             .add_object(&name, kind)?
             .add_dependency(&origin, &name)?
-            .add_property(
-                &name,
-                "Role",
-                "App::PropertyString",
-                vec![FcstdPropertyValue::attribute("String", "value", role)],
-            )?;
+            .add_scalar_property(&name, "Role", "App::PropertyString", "value", role)?;
         let frame = Transform::affine(rows)
             .ok_or_else(|| CodecError::Malformed("invalid origin frame".into()))?;
         placement(builder, &name, "Placement", frame)?;
@@ -153,7 +139,7 @@ pub(super) fn origin(
         "OriginFeatures",
         "App::PropertyLinkList",
         vec![value(
-            "LinkList",
+            LinkForm::LinkList.root(),
             &[("count", links.len().to_string())],
             links,
         )],
@@ -173,7 +159,7 @@ pub(super) fn placement_value(transform: Transform) -> Result<FcstdPropertyValue
         .zip([px, py, pz, i, j, k, real])
         .map(|(key, number)| (key, number.to_string()))
         .collect::<Vec<_>>();
-    Ok(value("PropertyPlacement", &attributes, vec![]))
+    Ok(value(PLACEMENT_TAG, &attributes, vec![]))
 }
 
 pub(super) fn placement(
@@ -218,7 +204,7 @@ const FRAC_1_SQRT_2: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 pub(super) fn quaternion_placement(rotation: [f64; 4]) -> FcstdPropertyValue {
     value(
-        "PropertyPlacement",
+        PLACEMENT_TAG,
         &[
             ("Px", "0".into()),
             ("Py", "0".into()),
@@ -388,24 +374,33 @@ fn synthesize(
     let unplaced: BTreeMap<_, _> = placed.kept.into_iter().collect();
     let admission = EvaluationAdmission::Write(ctx);
     let (mut shaped, _) = with_redrawn_pcurves(admission, placed.document)?;
-    losses.extend(Reached::of(admission, &shaped)?.state(&mut shaped));
+    losses.extend(Reached::of(ctx, &shaped)?.state(&mut shaped));
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
     let mut providers = Vec::new();
-    let topology = super::topology::Source::new(ctx, &shaped);
+    let topology = super::topology::Source::new(&shaped);
     let mut refused = BTreeSet::new();
     for id in &absent.bodies {
         dropped(&mut losses, id.as_str(), OUT_OF_PRODUCT);
         refused.insert(id.to_string());
     }
-    for (index, body) in shaped.geometry.bodies.iter().enumerate() {
-        let written = match unplaced.get(&body.id) {
+    // Each body is written on its own; the document takes them in order.
+    let written_bodies = ctx.map_ordered(&shaped.geometry.bodies, |ctx, body| {
+        match unplaced.get(&body.id) {
             Some(reason) => Err(CodecError::NotImplemented(format!(
                 "FreeCAD holds no scaled, mirrored or sheared shape, and {reason}"
             ))),
-            None => super::topology::body(&topology, body),
-        };
+            None => super::topology::body(ctx, &topology, body),
+        }
+    });
+    for (index, (body, written)) in shaped
+        .geometry
+        .bodies
+        .iter()
+        .zip(written_bodies)
+        .enumerate()
+    {
         let written = match written {
             Ok(result) => result,
             Err(error) => {
@@ -446,7 +441,7 @@ fn synthesize(
             &name,
             "Shape",
             "Part::PropertyPartShape",
-            vec![FcstdPropertyValue::attribute("Part", "file", &file)],
+            vec![FcstdPropertyValue::attribute(PART_SHAPE_TAG, "file", &file)],
         )?;
         builder.add_side_entry(file, written.bytes)?;
         if let Some(transform) = body.transform {
@@ -637,11 +632,12 @@ fn synthesize(
             name,
             occurrence.name.as_deref().unwrap_or(name),
         )?;
-        builder.add_property(
+        builder.add_scalar_property(
             name,
             "LinkedObject",
             "App::PropertyXLink",
-            vec![FcstdPropertyValue::attribute("XLink", "name", prototype)],
+            "name",
+            prototype,
         )?;
         if let Some(transform) = occurrence.transform {
             for property in ["Placement", "LinkPlacement"] {

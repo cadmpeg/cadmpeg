@@ -15,6 +15,8 @@
 //! - [`property_set`] reads OLE property-set streams.
 //! - [`scan`] provides bounded container scanning helpers.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod archive;
 pub mod compound;
 pub mod compression;

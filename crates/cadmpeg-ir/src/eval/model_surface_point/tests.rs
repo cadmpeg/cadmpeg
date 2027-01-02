@@ -642,3 +642,74 @@ fn the_normal_along_a_track_on_an_offset_turns_as_the_support_does() {
         }
     }
 }
+
+#[test]
+fn offset_surface_jet_plain_matches_exact_near_principal_radius_and_sphere() {
+    use super::{offset_surface_jet, SurfaceJet};
+    use crate::scalar::{FinitePoint3, FiniteVector3};
+
+    let fv = |x, y, z| FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
+    let origin = FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+
+    // Cross and derivative near the 1e-3 cancellation boundary, paired with
+    // du opposite normal_u so du + distance * normal_u cancels to (1 - k * distance).
+    let du = Vector3::new(
+        -0.000_809_960_592_743_988_6,
+        0.820_601_667_613_472_3,
+        -9_016.088_856_042_523,
+    );
+    let dv = Vector3::new(
+        -0.000_122_004_121_471_379_39,
+        0.000_144_186_687_817_619_4,
+        1.313_414_906_309_207_3e-8,
+    );
+    let duu = Vector3::new(
+        62_055_563.341_873_646,
+        52_508_554.118_212_68,
+        -948.708_276_652_553_4,
+    );
+    let zero = Vector3::new(0.0, 0.0, 0.0);
+    let base = SurfaceJet {
+        point: origin,
+        first: Ok([fv(du.x, du.y, du.z), fv(dv.x, dv.y, dv.z)]),
+        second: Ok([
+            fv(duu.x, duu.y, duu.z),
+            fv(zero.x, zero.y, zero.z),
+            fv(zero.x, zero.y, zero.z),
+        ]),
+    };
+    for distance in [0.9, 0.99] {
+        let exact = offset_surface_jet::<false>(base, distance).unwrap();
+        let plain = offset_surface_jet::<true>(base, distance).unwrap();
+        let [e_du, e_dv] = FiniteVector3::raw_array(exact.first.unwrap());
+        let [p_du, p_dv] = FiniteVector3::raw_array(plain.first.unwrap());
+        assert_eq!(p_du, e_du, "distance={distance}");
+        assert_eq!(p_dv, e_dv, "distance={distance}");
+    }
+
+    // Inward offset of a sphere at 0.96 R cancels both first-partial lanes to 0.04.
+    let radius = 10.0_f64;
+    let distance = -0.96 * radius;
+    for (u, v) in [(0.3_f64, 0.7_f64), (1.1, -0.4), (2.2, 0.9)] {
+        let (su, cu) = u.sin_cos();
+        let (sv, cv) = v.sin_cos();
+        let point = FinitePoint3::new(Point3::new(radius * cv * cu, radius * cv * su, radius * sv))
+            .unwrap();
+        let s_du = fv(-radius * cv * su, radius * cv * cu, 0.0);
+        let s_dv = fv(-radius * sv * cu, -radius * sv * su, radius * cv);
+        let s_duu = fv(-radius * cv * cu, -radius * cv * su, 0.0);
+        let s_duv = fv(radius * sv * su, -radius * sv * cu, 0.0);
+        let s_dvv = fv(-radius * cv * cu, -radius * cv * su, -radius * sv);
+        let sphere_jet = SurfaceJet {
+            point,
+            first: Ok([s_du, s_dv]),
+            second: Ok([s_duu, s_duv, s_dvv]),
+        };
+        let exact = offset_surface_jet::<false>(sphere_jet, distance).unwrap();
+        let plain = offset_surface_jet::<true>(sphere_jet, distance).unwrap();
+        let [e_du, e_dv] = FiniteVector3::raw_array(exact.first.unwrap());
+        let [p_du, p_dv] = FiniteVector3::raw_array(plain.first.unwrap());
+        assert_eq!(p_du, e_du, "sphere u={u} v={v}");
+        assert_eq!(p_dv, e_dv, "sphere u={u} v={v}");
+    }
+}

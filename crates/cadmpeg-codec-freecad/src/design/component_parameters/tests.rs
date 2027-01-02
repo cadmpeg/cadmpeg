@@ -305,7 +305,8 @@ fn linked_object_labels_referenced_by_formulas_project_as_scope_parameters() {
 
 #[test]
 fn dynamic_component_uses_pre_parsed_values_without_reparsing_raw_xml() {
-    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml, ValueRecord};
+    use crate::native::{PropertyBody, PropertyRecord, RetainedXml, ValueRecord};
+    use crate::property_type::PropertyFamily;
     use std::collections::BTreeMap;
     let property = PropertyRecord {
         id: "fcstd:native:property#VarSet:Length".to_owned(),
@@ -329,9 +330,9 @@ fn dynamic_component_uses_pre_parsed_values_without_reparsing_raw_xml() {
         order: 0,
         xml: RetainedXml::from_text("<Property><broken".to_owned(), 0).expect("raw xml"),
     };
-    let (value, text) = super::dynamic_component(&property).expect("pre-parsed value");
+    let (value, text) = crate::facts::dynamic_scalar(&property).expect("pre-parsed value");
     assert_eq!(text, "42.5");
-    assert!(matches!(value, crate::design::stored::StoredValue::Length(l) if l.get() == 42.5));
+    assert!(matches!(value, crate::facts::StoredValue::Length(l) if l.get() == 42.5));
 }
 
 #[test]

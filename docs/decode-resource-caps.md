@@ -143,6 +143,49 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | Inventor | Measures shared parameter expression nodes once, skipping past `MAX_EXPRESSION_TEXT_BYTES` (`parameter.expression-bounded`) and charging emitted text to `retain_bytes`. |
 | SAT/ASM | Defines no production `MAX_*` constants. |
 | CATIA | Zero-entity, object-stream, `7C02` catalog, planar-loop, and B5 caps emit bound-specific losses; standard-family evidence searches emit `topology.standard-search-bounded`; local topology-search exhaustion leaves the candidate unsolved as `TopologySearchExhausted` (recorded in coverage). |
+| 3DXML (`cadmpeg-codec-3dxml`) | Charges `parse_xml`, `charge_entities`, and `retain_bytes`; declares kind-1 (4), kind-2 (8), and kind-4 (19) `MAX_*` caps (e.g., `MAX_MANIFEST_BYTES`, `MAX_ROOT_XML_BYTES`, `MAX_DECODED_XML_REPS`). |
+| Alibre (`cadmpeg-codec-alibre`) | Charges `enter_nested` and `charge_entities`; uses `counted`, `run_part`, and `give_up_part`; declares kind-2 (3), kind-4 (5), and kind-N (1) `MAX_*` caps. |
+| BRL-CAD (`cadmpeg-codec-brlcad`) | Expands v5 GZIP payloads via `begin_expand` after `per_expand_allowance`; uses `WorkBudget`, `counted`, `charge_entities`, and `retain_bytes`; declares kind-1 (1), kind-2 (20), and kind-4 (2) `MAX_*` caps. |
+| C3D (`cadmpeg-codec-c3d`) | Uses `WorkBudget` with kind-1 (6), kind-2 (6), and kind-4 (2) `MAX_*` caps (e.g., `MAX_ZIP_MEMBER_BYTES`, `MAX_CONTAINER_WORK`). |
+| CATIA V4 (`cadmpeg-codec-catiav4`) | Uses `WorkBudget` with kind-1 (1), kind-2 (4), and kind-4 (1) `MAX_*` caps (e.g., `MAX_CHUNKS`, `MAX_SCAN_WORK`). |
+| CATIA CGR (`cadmpeg-codec-cgr`) | Uses `WorkBudget`, `bounded_len`, and `alloc_filled` with kind-2 (7) and kind-4 (1) `MAX_*` caps (e.g., `MAX_DIRECTORY_SCAN_BYTES`, `MAX_CONTAINER_WORK`). |
+| KeyCreator / CADKEY (`cadmpeg-codec-ckd`) | Uses `WorkBudget` with kind-1 (6), kind-2 (8), and kind-4 (1) `MAX_*` caps (e.g., `MAX_CFB_STREAM_BYTES`, `MAX_CONTAINER_WORK`). |
+| Creo Elements/Direct (`cadmpeg-codec-cocreate`) | Expands streams via `begin_expand`; uses `WorkBudget` with kind-1 (3), kind-2 (1), and kind-4 (9) `MAX_*` caps (e.g., `MAX_MEMBER_EXPAND_BYTES`, `MAX_STREAM_WORK_UNITS`). |
+| MicroStation DGN (`cadmpeg-codec-dgn`) | Uses `WorkBudget` and `charge_entities` with kind-1 (7), kind-2 (17), and kind-4 (2) `MAX_*` caps (e.g., `MAX_V7_ELEMENTS`, `MAX_V7_SCAN_WORK`). |
+| Autodesk DWF (`cadmpeg-codec-dwf`) | Parses XML via `parse_xml`; uses `WorkBudget`, `charge_entities`, and `retain_bytes`; declares kind-1 (4), kind-2 (12), and kind-4 (25) `MAX_*` caps. |
+| AutoCAD DWG (`cadmpeg-codec-dwg`) | Expands sections via `begin_expand` after `per_expand_allowance`; uses `WorkBudget`, `enter_nested`, `alloc_filled`, `charge_entities`, and `retain_bytes`; declares kind-1 (32), kind-2 (71), and kind-4 (2) `MAX_*` caps. |
+| AutoCAD DXF (`cadmpeg-codec-dxf`) | Charges `enter_nested` and `charge_entities`; uses `WorkBudget` with kind-1 (7), kind-2 (23), and kind-4 (1) `MAX_*` caps (e.g., `MAX_PAIR_WORK`). |
+| eDrawings (`cadmpeg-codec-edrawings`) | Expands streams via `begin_expand`; uses `parse_xml`, `counted`, `admit_entities`, `charge_entities`, `retain_bytes`, and `give_up_part`; declares kind-2 (22), kind-4 (5), and kind-N (1) `MAX_*` caps. |
+| FBX (`cadmpeg-codec-fbx`) | Checks `per_expand_allowance`; charges `enter_nested`, `charge_entities`, and `retain_bytes`; uses `WorkBudget` with kind-2 (29) and kind-4 (2) `MAX_*` caps (`MAX_ASCII_WORK`, `MAX_BINARY_WORK`). |
+| IDF (`cadmpeg-codec-idf`) | Uses `WorkBudget` and `charge_entities` with kind-1 (2), kind-2 (5), and kind-4 (1) `MAX_*` caps (`MAX_PARSE_WORK`). |
+| IDX (`cadmpeg-codec-idx`) | Parses EDMD XML via `parse_xml`; uses `WorkBudget` with kind-1 (3), kind-2 (1), and kind-4 (5) `MAX_*` caps (`MAX_IDX_XML_BYTES`, `MAX_LOWERED_BODIES`). |
+| IFC (`cadmpeg-codec-ifc`) | Uses `WorkBudget`, `charge_entities`, and `retain_bytes` with kind-1 (12), kind-2 (4), and kind-4 (3) `MAX_*` caps (`MAX_ENTITY_WORK`). |
+| IronCAD (`cadmpeg-codec-ironcad`) | Expands via `begin_expand`; uses `run_part`, `give_up_part`, `retained_bytes_available`, `WorkBudget`, `bounded_len`, `counted`, `alloc_filled`, `charge_entities`, and `retain_bytes`; declares kind-1 (10) and kind-4 (1) `MAX_*` caps. |
+| KOMPAS-3D (`cadmpeg-codec-kompas`) | Parses XML via `parse_xml`; uses `WorkBudget` and `charge_entities` with kind-1 (3), kind-2 (3), and kind-4 (8) `MAX_*` caps. |
+| MJCF (`cadmpeg-codec-mjcf`) | Parses XML via `parse_xml` with kind-4 (5) `MAX_*` caps (`MAX_DEPTH`, `MAX_NODES`, `MAX_MESH_VERTICES`). |
+| Navisworks (`cadmpeg-codec-nwd`) | Uses `WorkBudget` with kind-1 (4), kind-2 (6), and kind-4 (1) `MAX_*` caps (`MAX_CFB_STREAM_BYTES`, `MAX_CONTAINER_WORK`). |
+| OpenSCAD (`cadmpeg-codec-openscad`) | Uses `WorkBudget` with kind-2 (20) and kind-4 (1) `MAX_*` caps (`MAX_PARSE_WORK`). |
+| Plasticity (`cadmpeg-codec-plasticity`) | Checks `per_expand_allowance` and `charge_entities` with kind-1 (3) `MAX_*` caps (`MAX_CHUNKS`, `MAX_GROUP_DEPTH`, `MAX_MANIFEST_BYTES`). |
+| ArchiCAD (`cadmpeg-codec-pln`) | Expands blocks via `begin_expand` after `per_expand_allowance`; uses `WorkBudget` and `alloc_filled` with kind-1 (3), kind-2 (5), and kind-4 (1) `MAX_*` caps (`MAX_CONTAINER_WORK`). |
+| PRC (`cadmpeg-codec-prc`) | Uses `counted`, `alloc_filled`, `charge_entities`, and `retain_bytes` with kind-1 (22) and kind-2 (9) `MAX_*` caps (no kind-4 `MAX_*` constants). |
+| QIF (`cadmpeg-codec-qif`) | Parses XML via `parse_xml`; uses `WorkBudget` with kind-1 (2), kind-2 (3), and kind-4 (9) `MAX_*` caps (`MAX_QIF_XML_BYTES`, `MAX_BINARY_WORK_UNITS`). |
+| Revit (`cadmpeg-codec-rvt`) | Checks `per_expand_allowance`; uses `parse_xml` and `counted` with kind-2 (61) `MAX_*` caps (e.g., `MAX_BASIC_FILE_INFO_BYTES`). |
+| SpaceClaim / Discovery (`cadmpeg-codec-scdoc`) | Parses XML via `parse_xml` with kind-1 (5) and kind-2 (2) `MAX_*` caps (`MAX_METADATA_XML_BYTES`, `MAX_DOCUMENT_XML_BYTES`). |
+| Shapr3D (`cadmpeg-codec-shapr3d`) | Parses JSON via `parse_json_value`; checks `per_expand_allowance`; uses `run_part` and `WorkBudget` with kind-1 (6), kind-2 (13), and kind-4 (1) `MAX_*` caps. |
+| SketchUp (`cadmpeg-codec-skp`) | Checks `per_expand_allowance` and `retained_bytes_available`; uses `try_transaction`, `parse_xml`, `enter_nested`, `counted`, `alloc_filled`, `WorkBudget`, `charge_entities`, and `retain_bytes`; declares kind-2 (14) and kind-4 (17) `MAX_*` caps. |
+| SolveSpace (`cadmpeg-codec-slvs`) | Uses `WorkBudget` with kind-2 (6) and kind-4 (1) `MAX_*` caps (`MAX_PARSE_WORK`). |
+| SolidCraft (`cadmpeg-codec-solidcraft`) | Parses JSON via `parse_json_value`; charges `charge_entities` and `retain_bytes`; declares kind-2 (9) and kind-N (2) `MAX_*` caps. |
+| Solid Edge (`cadmpeg-codec-solidedge`) | Uses `run_part`, `WorkBudget`, `enter_nested`, `bounded_len`, `alloc_filled`, and `charge_entities`; declares kind-1 (15), kind-2 (2), and kind-4 (7) `MAX_*` caps; see [Solid Edge object reads](#solid-edge-object-reads). |
+| SolidWorks (`cadmpeg-codec-sldprt`) | Checks `per_expand_allowance`; uses `run_part`, `give_up_part`, `parse_xml`, `enter_nested`, `WorkBudget`, `bounded_len`, `counted`, `alloc_filled`, `admit_entities`, `charge_entities`, and `retain_bytes`; declares kind-1 (7), kind-2 (9), kind-4 (8), and kind-N (9) `MAX_*` caps (also see `WorkBudget::new` sites above). |
+| SVG (`cadmpeg-codec-svg`) | Parses XML via `parse_xml`; uses `enter_nested`, `WorkBudget`, and `charge_entities`; declares kind-1 (14), kind-2 (11), and kind-4 (1) `MAX_*` caps (`MAX_PARSE_WORK`). |
+| TopSolid (`cadmpeg-codec-topsolid`) | Parses XML via `parse_xml`; uses `WorkBudget` with kind-1 (7), kind-2 (8), and kind-4 (6) `MAX_*` caps. |
+| U3D (`cadmpeg-codec-u3d`) | Uses `WorkBudget`, `counted`, `charge_entities`, and `retain_bytes` with kind-2 (23) and kind-4 (4) `MAX_*` caps (`MAX_AC_WORK`). |
+| URDF (`cadmpeg-codec-urdf`) | Parses XML via `parse_xml`; uses `WorkBudget`, `alloc_filled`, and `charge_entities` with kind-4 (9) `MAX_*` caps (`MAX_GRAPH_WORK`, `MAX_HULL_WORK`, `MAX_HULL_WORKING_FACES`) and kind-N (1) `MAX_STL_TRIANGLES`. |
+| VDA-FS (`cadmpeg-codec-vda`) | Uses `WorkBudget` and `charge_entities` with kind-1 (4), kind-2 (16), and kind-4 (1) `MAX_*` caps (`MAX_PARSE_WORK`). |
+| Vectorworks (`cadmpeg-codec-vwx`) | Expands payloads via `begin_expand` after `per_expand_allowance`; uses `WorkBudget`, `enter_nested`, `charge_entities`, and `retain_bytes`; declares kind-1 (5) and kind-4 (7) `MAX_*` caps (`MAX_BODY_SCAN_WORK`). |
+| Alias WIRE (`cadmpeg-codec-wire`) | Bounds header version scanning with kind-1 `MAX_VERSION_SCAN_LEN`. |
+| Parasolid (`cadmpeg-codec-xt`) | Defines no production `MAX_*` constants in the codec crate; charges `retain_bytes` and delegates transmit bounds to `cadmpeg-parasolid`. |
+| ZW3D (`cadmpeg-codec-zw3d`) | Uses `WorkBudget` with kind-1 (3), kind-2 (2), and kind-4 (1) `MAX_*` caps (`MAX_BODY_SCAN_BYTES`). |
 
 ### Solid Edge object reads
 

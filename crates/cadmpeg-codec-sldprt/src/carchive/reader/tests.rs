@@ -599,6 +599,54 @@ fn an_edge_record_inside_a_bend_child_belongs_to_the_flange() {
     assert!(owners("moExtrusion_c").is_empty());
 }
 
+/// `docs/formats/sldprt.md` §2.3: two classes whose bodies open with the same back-reference to the
+/// object that holds them.
+#[test]
+fn the_open_object_that_a_body_names_chooses_between_two_classes_of_one_opening() {
+    const OWNER: u32 = 20;
+    const TAG_INDEX: u32 = 28;
+    let class = |name: &str| Arc::<str>::from(name);
+    let opening = [21, 0, 5, 0x80, 7, 0];
+    let mut bytes = vec![28, 0x80];
+    bytes.extend(opening);
+    for (owner_at, owner_open, run, chosen) in [
+        (OWNER, true, None, Some("moSurfaceIdRep_c")),
+        (OWNER - 2, true, None, Some("moFilletSurfIdRep_c")),
+        (OWNER - 1, true, None, None),
+        (OWNER, false, None, None),
+        // Objects that an earlier tag showed, before the open object and between it and the class.
+        (OWNER, true, Some(OWNER), Some("moSurfaceIdRep_c")),
+        (OWNER, true, Some(OWNER + 1), None),
+        (OWNER, true, Some(27), None),
+    ] {
+        let ctx = service_decode_context();
+        let known = HashMap::from([
+            (25, class("moFilletSurfIdRep_c")),
+            (27, class("moSurfaceIdRep_c")),
+        ]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, 30, None);
+        reader.declared_openings.insert(25, opening);
+        reader.declared_openings.insert(27, opening);
+        reader.positions.insert(owner_at, 100);
+        reader.passed_runs.extend(run.map(|start| (start, 1)));
+        if owner_open {
+            reader.open.push(("VarFillet_c".into(), 100));
+        }
+        let found = reader.passed_class(TAG_INDEX, 0);
+        assert_eq!(found.as_deref(), chosen, "{owner_at} {owner_open} {run:?}");
+        if chosen.is_some() {
+            assert_eq!(reader.positions.get(&21), Some(&100));
+            assert_eq!(reader.known.get(&TAG_INDEX).map(|name| &**name), chosen);
+            assert_eq!(reader.counter, 30 + 21 - owner_at);
+            assert_eq!(reader.layout_assumptions.len(), 1);
+        } else {
+            assert_eq!(reader.positions.get(&owner_at), Some(&100));
+            assert_eq!(reader.counter, 30);
+            assert!(reader.layout_assumptions.is_empty());
+        }
+    }
+}
+
 #[test]
 fn a_flat_pattern_fixes_the_first_of_two_faces() {
     let face = |list: &[u32]| WalkedEntity::Face(list.to_vec());
@@ -649,8 +697,13 @@ fn an_edge_with_an_identity_of_its_own_keeps_the_two_faces_that_bound_it() {
 }
 
 /// A reference from byte 0 on to a component of class `component`, with the copy `class` of the
-/// `points`, each of three f64, that an entity of another document has.
-fn read_copy(component: &str, class: &str, points: &[[f64; 3]]) -> Option<WalkedProjection> {
+/// `points`, each of three f64, that an entity of another document has. `instance` names the
+/// component of the other document; the assembly itself has none.
+fn read_copy_of(
+    component: &str,
+    instance: Option<&str>,
+    (class, points): (&str, &[[f64; 3]]),
+) -> Option<WalkedProjection> {
     const COPY: usize = 64;
     const POINT: usize = 24;
     let mut bytes = vec![0; COPY];
@@ -680,7 +733,13 @@ fn read_copy(component: &str, class: &str, points: &[[f64; 3]]) -> Option<Walked
             reader.trace.extend(starts);
         }
         reader.ends.insert(4, end);
-        for (at, own, instance) in [(8, false, "Frame-1"), (20, true, "Plate-1")] {
+        if instance.is_none() {
+            reader.open.push(("moContextUnitComponent_c".into(), 8));
+            reader.note_unit_context("Default");
+            reader.open.pop();
+        }
+        let target = instance.map(|instance| (8, false, instance));
+        for (at, own, instance) in target.into_iter().chain([(20, true, "Plate-1")]) {
             reader.contexts.push(WalkedContext {
                 at,
                 own,
@@ -704,6 +763,29 @@ fn read_copy(component: &str, class: &str, points: &[[f64; 3]]) -> Option<Walked
         reader.note_projection(4, &pointer);
         reader.projections.pop()
     })
+}
+
+fn read_copy(component: &str, class: &str, points: &[[f64; 3]]) -> Option<WalkedProjection> {
+    read_copy_of(component, Some("Frame-1"), (class, points))
+}
+
+#[test]
+fn a_reference_without_an_instance_names_an_entity_of_the_assembly() {
+    let line = ("moLineBackedUpData_c", &[[0.0; 3], [0.01, 0.0, 0.0]][..]);
+    let projection = read_copy_of(SKETCH_ENTITY_CLASS, None, line).expect("a projection");
+    assert_eq!(projection.entity, None);
+    let foreign = projection.foreign.expect("an entity of the assembly");
+    assert_eq!(foreign.lists, [[7, 3]]);
+    let ForeignEntity { target, own } = &foreign.place;
+    assert_eq!(
+        target.as_deref(),
+        Some(&ComponentPath {
+            assembly: "Rig.SLDASM".to_owned(),
+            instances: Vec::new(),
+            configuration: Some("Default".to_owned()),
+        })
+    );
+    assert_eq!(own.as_ref().unwrap().instances, ["Plate-1"]);
 }
 
 #[test]
@@ -837,6 +919,29 @@ fn the_place_of_a_silhouette_follows_its_first_word() {
     });
 }
 
+/// A walk that lost its place reads any bytes as a declaration. Its stop names the position only.
+#[test]
+fn a_declaration_without_a_class_name_stops_the_walk_without_its_bytes() {
+    let ctx = service_decode_context();
+    let read = |schema: u16, length: u16, name: &[u8]| {
+        let mut bytes = u16::MAX.to_le_bytes().to_vec();
+        bytes.extend(schema.to_le_bytes());
+        bytes.extend(length.to_le_bytes());
+        bytes.extend_from_slice(name);
+        bytes.extend([0; 16]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        reader.declared_class(0).map(|class| (class, reader.p))
+    };
+    assert_eq!(read(1, 6, b"moPart"), Ok(("moPart".into(), 12)));
+    let nameless = || Err(Stop::Bad("no class name at 0".into()));
+    assert_eq!(read(1, 6, b"mo\0art"), nameless());
+    assert_eq!(read(1, 6, b"3dPart"), nameless());
+    assert_eq!(read(1, 0, b""), nameless());
+    assert_eq!(read(1, 64, &[b'a'; 64]), nameless());
+    assert_eq!(read(u16::MAX, 6, b"moPart"), nameless());
+    assert_eq!(read(1, 60, b"moPart"), Err(Stop::End(0)));
+}
+
 /// A handle that names an entity of a block instance holds a number of 0 or more after its slot,
 /// and the identifier of that entity in the host sketch follows the handle.
 #[test]
@@ -873,4 +978,88 @@ fn a_sketch_refers_to_an_entity_of_a_block_by_its_identifier() {
     assert_eq!(blocks(36), Some(vec![651, 699]));
     assert_eq!(blocks(0), Some(vec![651, 699]));
     assert_eq!(blocks(-1), None);
+}
+
+/// `docs/formats/sldprt.md` §2.3: a passed object that a later declaration showed is not counted
+/// again where the tag of a class declared before it shows it too.
+#[test]
+fn a_passed_object_that_two_class_tags_show_counts_once() {
+    let moved = |shifts: &[(u32, u32)]| {
+        let ctx = service_decode_context();
+        let known = [10, 20, 30].map(|index| (index, Arc::<str>::from(format!("moAt{index}_c"))));
+        let mut reader = Reader::new(&ctx, &[], 0, HashMap::from(known), 40, None);
+        for &(below, shift) in shifts {
+            assert!(reader.shift_passed(below, shift));
+        }
+        let index = |class: &str| {
+            (0..60).find(|index| {
+                reader
+                    .known
+                    .get(index)
+                    .is_some_and(|known| &**known == class)
+            })
+        };
+        let indices = ["moAt10_c", "moAt20_c", "moAt30_c"].map(|class| index(class).expect(class));
+        (indices, reader.counter)
+    };
+    assert_eq!(moved(&[(20, 1)]), ([10, 21, 31], 41));
+    // The class before it: the same object, so nothing behind it moves again.
+    assert_eq!(moved(&[(20, 1), (10, 1)]), ([11, 21, 31], 41));
+    // Two objects before the first class: one of them is new.
+    assert_eq!(moved(&[(20, 1), (10, 2)]), ([12, 22, 32], 42));
+    // One of two objects stood before the first class.
+    assert_eq!(moved(&[(20, 2), (10, 1)]), ([11, 22, 32], 42));
+    assert_eq!(moved(&[(20, 2), (10, 1), (11, 1)]), ([12, 22, 32], 42));
+    // A class behind it: a further object.
+    assert_eq!(moved(&[(10, 1), (21, 1)]), ([11, 22, 32], 42));
+    assert_eq!(moved(&[(30, 1), (20, 1), (10, 2)]), ([12, 22, 32], 42));
+}
+
+#[test]
+fn a_loop_component_names_its_face_and_the_faces_around_it() {
+    let ctx = service_decode_context();
+    let bytes = [0; 64];
+    for (entries, kept) in [(3, true), (4, false)] {
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let [from, _] = reader.hop_marks();
+        for (at, face) in [(20, 9_u32), (30, 3), (40, 4)] {
+            reader.p = at;
+            let own = face.to_le_bytes().to_vec();
+            reader.note_id_rep("moFromSktEntSurfIdRep_c", 42, 7, own);
+        }
+        reader.note_loop_ref(12, entries, from);
+        let entity = reader.entity("moCompLoop_c", 10, &V::None);
+        let faces = entity.map(|entity| match entity {
+            WalkedEntity::Loop(hops) => hops.iter().map(|hop| hop.own[0]).collect::<Vec<_>>(),
+            _ => panic!("a loop"),
+        });
+        assert_eq!(faces, kept.then(|| vec![9, 3, 4]));
+    }
+}
+
+#[test]
+fn the_sides_of_a_distance_follow_its_last_handle() {
+    const HANDLES: [usize; 2] = [4, 16];
+    const END: usize = 28;
+    for (words, expected) in [
+        ([1_u16, 2, 1], Some([1, 2])),
+        ([3, 1, 1], Some([3, 1])),
+        ([0, 2, 1], None),
+        ([1, 4, 1], None),
+    ] {
+        let mut bytes = vec![0; END];
+        bytes.extend(words.iter().flat_map(|word| word.to_le_bytes()));
+        crate::test_support::carchive::read_with(&bytes, None, |reader| {
+            assert_eq!(reader.dimension_sides(0), None);
+            for at in HANDLES {
+                reader.trace.push(Trace {
+                    class: "sgArcHandle".into(),
+                    body: at + 2,
+                    at,
+                });
+                reader.ends.insert(at, at + 12);
+            }
+            assert_eq!(reader.dimension_sides(0), expected);
+        });
+    }
 }

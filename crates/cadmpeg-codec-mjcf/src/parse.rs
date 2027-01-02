@@ -2,7 +2,14 @@
 //! Bounded XML parser for `MuJoCo` MJCF models with `<compiler>`, `<default>`
 //! class inheritance, `<asset>` resources, `<worldbody>`, `<equality>`,
 //! `<actuator>`, and `<keyframe>`.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::BTreeMap;
 
@@ -364,6 +371,14 @@ pub(crate) fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<MjcfModel, 
     Ok(parser.model)
 }
 
+struct BodyFrame<'a> {
+    body_idx: usize,
+    world_pose: Pose,
+    body_class: &'a str,
+    next_depth: usize,
+    children: roxmltree::Children<'a, 'a>,
+}
+
 struct Parser<'a> {
     doc: &'a Document<'a>,
     root: Node<'a, 'a>,
@@ -405,10 +420,9 @@ impl<'a> Parser<'a> {
     }
 
     fn tick_node(&mut self) -> Result<(), CodecError> {
-        let next = self
-            .visited_nodes
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("MJCF XML element count overflowed"))?;
+        let Some(next) = self.visited_nodes.checked_add(1) else {
+            return Err(CodecError::malformed("MJCF XML element count overflowed"));
+        };
         if next > MAX_NODES {
             return Err(CodecError::malformed(format!(
                 "MJCF model exceeds maximum element count of {MAX_NODES}"
@@ -529,8 +543,12 @@ impl<'a> Parser<'a> {
                 .split_ascii_whitespace()
                 .filter_map(|t| t.parse::<u8>().ok())
                 .collect();
-            if nums.len() == 2 && nums[0] <= nums[1] {
-                self.model.compiler.inertiagrouprange = [nums[0], nums[1]];
+            if let [lo, hi] = nums.as_slice() {
+                if lo <= hi {
+                    self.model.compiler.inertiagrouprange = [*lo, *hi];
+                } else {
+                    self.invalid_attr("compiler", "inertiagrouprange", range);
+                }
             } else {
                 self.invalid_attr("compiler", "inertiagrouprange", range);
             }
@@ -652,7 +670,7 @@ impl<'a> Parser<'a> {
             self.tick_node()?;
             match child.tag_name().name() {
                 "material" => self.parse_material(child),
-                "mesh" => self.parse_mesh(child)?,
+                "mesh" => self.parse_mesh(child),
                 "include" => {
                     let file = child.attribute("file").unwrap_or("<unnamed>");
                     self.model.losses.push(
@@ -694,7 +712,7 @@ impl<'a> Parser<'a> {
         );
     }
 
-    fn parse_mesh(&mut self, node: Node<'a, 'a>) -> Result<(), CodecError> {
+    fn parse_mesh(&mut self, node: Node<'a, 'a>) {
         let attrs = self.resolve_attrs(node, "mesh", "");
         let scale = attrs
             .get("scale")
@@ -724,7 +742,7 @@ impl<'a> Parser<'a> {
                     faces: Vec::new(),
                 },
             );
-            return Ok(());
+            return;
         }
 
         let mut vertices = Vec::new();
@@ -735,16 +753,18 @@ impl<'a> Parser<'a> {
             }
             let tri_count = nums.len() / 3;
             if tri_count > MAX_MESH_VERTICES {
-                return Err(CodecError::malformed(format!(
-                    "MJCF mesh \"{name}\" exceeds maximum vertex count of {MAX_MESH_VERTICES}"
-                )));
+                self.model
+                    .losses
+                    .push(MjcfLossCode::UnsupportedGeom.note(format!(
+                        "MJCF mesh \"{name}\" exceeds maximum vertex count of {MAX_MESH_VERTICES}"
+                    )));
+                return;
             }
+            let [sx, sy, sz] = scale;
             for chunk in nums.chunks_exact(3) {
-                vertices.push([
-                    chunk[0] * scale[0],
-                    chunk[1] * scale[1],
-                    chunk[2] * scale[2],
-                ]);
+                if let &[x, y, z] = chunk {
+                    vertices.push([x * sx, y * sy, z * sz]);
+                }
             }
         }
 
@@ -756,17 +776,21 @@ impl<'a> Parser<'a> {
             }
             let face_count = idxs.len() / 3;
             if face_count > MAX_MESH_FACES {
-                return Err(CodecError::malformed(format!(
-                    "MJCF mesh \"{name}\" exceeds maximum face count of {MAX_MESH_FACES}"
-                )));
+                self.model
+                    .losses
+                    .push(MjcfLossCode::UnsupportedGeom.note(format!(
+                        "MJCF mesh \"{name}\" exceeds maximum face count of {MAX_MESH_FACES}"
+                    )));
+                return;
             }
             for chunk in idxs.chunks_exact(3) {
-                faces.push([chunk[0], chunk[1], chunk[2]]);
+                if let &[a, b, c] = chunk {
+                    faces.push([a, b, c]);
+                }
             }
         }
 
         self.model.meshes.insert(name, MjcfMesh { vertices, faces });
-        Ok(())
     }
 
     fn parse_worldbody(&mut self, world: Node<'a, 'a>) -> Result<(), CodecError> {
@@ -803,14 +827,14 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    fn parse_body(
+    fn enter_body(
         &mut self,
         node: Node<'a, 'a>,
         parent: Option<usize>,
         parent_world: &Pose,
-        inherited_class: &str,
+        inherited_class: &'a str,
         depth: usize,
-    ) -> Result<(), CodecError> {
+    ) -> Result<BodyFrame<'a>, CodecError> {
         if depth > MAX_DEPTH {
             return Err(CodecError::malformed(format!(
                 "MJCF <body> nesting exceeds maximum depth of {MAX_DEPTH}"
@@ -839,7 +863,38 @@ impl<'a> Parser<'a> {
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("MJCF body depth overflowed"))?;
 
-        for child in node.children().filter(Node::is_element) {
+        Ok(BodyFrame {
+            body_idx,
+            world_pose,
+            body_class,
+            next_depth,
+            children: node.children(),
+        })
+    }
+
+    fn parse_body(
+        &mut self,
+        node: Node<'a, 'a>,
+        parent: Option<usize>,
+        parent_world: &Pose,
+        inherited_class: &'a str,
+        depth: usize,
+    ) -> Result<(), CodecError> {
+        let mut stack = Vec::new();
+        stack.push(self.enter_body(node, parent, parent_world, inherited_class, depth)?);
+
+        while let Some(frame) = stack.last_mut() {
+            let Some(child) = frame.children.next() else {
+                stack.pop();
+                continue;
+            };
+            if !child.is_element() {
+                continue;
+            }
+            let body_idx = frame.body_idx;
+            let world_pose = frame.world_pose;
+            let body_class = frame.body_class;
+            let next_depth = frame.next_depth;
             self.tick_node()?;
             match child.tag_name().name() {
                 "inertial" => {
@@ -891,7 +946,14 @@ impl<'a> Parser<'a> {
                     self.model.sites.push(site);
                 }
                 "body" => {
-                    self.parse_body(child, Some(body_idx), &world_pose, body_class, next_depth)?;
+                    let next = self.enter_body(
+                        child,
+                        Some(body_idx),
+                        &world_pose,
+                        body_class,
+                        next_depth,
+                    )?;
+                    stack.push(next);
                 }
                 "include" => {
                     let file = child.attribute("file").unwrap_or("<unnamed>");
@@ -940,9 +1002,9 @@ impl<'a> Parser<'a> {
             }
             self.invalid_attr(tag, "quat", raw);
         } else if let Some(raw) = attrs.get("axisangle") {
-            if let Some(v) = parse_f64_array::<4>(raw) {
-                let angle = self.model.compiler.angle_to_radians(v[3]);
-                if let Some(q) = math::quat_from_axis_angle([v[0], v[1], v[2]], angle) {
+            if let Some([ax, ay, az, ang]) = parse_f64_array::<4>(raw) {
+                let angle = self.model.compiler.angle_to_radians(ang);
+                if let Some(q) = math::quat_from_axis_angle([ax, ay, az], angle) {
                     return q;
                 }
             }
@@ -1448,9 +1510,10 @@ impl<'a> Parser<'a> {
                             *slot = val;
                         }
                     }
-                    if polycoef[2].abs() > NON_LINEAR_COEF_TOL
-                        || polycoef[3].abs() > NON_LINEAR_COEF_TOL
-                        || polycoef[4].abs() > NON_LINEAR_COEF_TOL
+                    let [_, _, c2, c3, c4] = polycoef;
+                    if c2.abs() > NON_LINEAR_COEF_TOL
+                        || c3.abs() > NON_LINEAR_COEF_TOL
+                        || c4.abs() > NON_LINEAR_COEF_TOL
                     {
                         self.model
                             .losses
@@ -1479,17 +1542,16 @@ impl<'a> Parser<'a> {
                         .cloned()
                         .unwrap_or_else(|| "world".to_owned());
                     let relpose = attrs.get("relpose").and_then(|raw| {
-                        let Some(vals) = parse_f64_array::<7>(raw) else {
+                        let Some([px, py, pz, qw, qx, qy, qz]) = parse_f64_array::<7>(raw) else {
                             self.invalid_attr("weld", "relpose", raw);
                             return None;
                         };
-                        let Some(quat) = math::quat_normalize([vals[3], vals[4], vals[5], vals[6]])
-                        else {
+                        let Some(quat) = math::quat_normalize([qw, qx, qy, qz]) else {
                             self.invalid_attr("weld", "relpose", raw);
                             return None;
                         };
                         Some(Pose {
-                            pos: [vals[0], vals[1], vals[2]],
+                            pos: [px, py, pz],
                             quat,
                         })
                     });

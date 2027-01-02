@@ -1,0 +1,773 @@
+# SPDX-License-Identifier: Apache-2.0
+# Untrusted allocation boundary modules, read by the `allocation_boundaries`
+# rule of scripts/check-source-policy.py (docs/source-policy.md).
+#
+# Each crate table sets either:
+# - `modules = ["src/...", ...]`: sorted, unique crate-relative `.rs` paths that
+#   enable `clippy::disallowed_methods` for production code; or
+# - `exempt = "<reason>"`: non-empty reason the crate has no enforced boundary.
+
+require_all_crates = true
+
+[cadmpeg]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-asm]
+modules = [
+    "src/acis_header.rs",
+    "src/asm_header.rs",
+    "src/binary_stream.rs",
+    "src/brep/attributes.rs",
+    "src/brep/dense.rs",
+    "src/brep/loss.rs",
+    "src/history.rs",
+    "src/history/archive/ids.rs",
+    "src/history/archive/lease.rs",
+    "src/history/archive/ledger.rs",
+    "src/history/archive/raw.rs",
+    "src/history/archive/subtypes.rs",
+    "src/history/archive/summary.rs",
+    "src/history/archive/symbolic.rs",
+    "src/kernel_header.rs",
+    "src/nurbs/pcurve.rs",
+    "src/nurbs/reader.rs",
+    "src/nurbs/toks.rs",
+    "src/sab.rs",
+    "src/sat.rs",
+    "src/sat/legacy.rs",
+    "src/sat/legacy_subtypes.rs",
+    "src/sat/plane_pcurves.rs",
+    "src/sat/segments.rs",
+]
+
+[cadmpeg-brep]
+modules = [
+    "src/record_source.rs",
+    "src/topology_records.rs",
+    "src/triangulation.rs",
+]
+
+[cadmpeg-check]
+modules = [
+    "src/lib.rs",
+]
+
+[cadmpeg-codec-3dxml]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/material_xml.rs",
+    "src/materials.rs",
+    "src/tessellation.rs",
+    "src/views.rs",
+    "src/xml.rs",
+    "src/xml_util.rs",
+]
+
+[cadmpeg-codec-alibre]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-brep]
+modules = [
+    "src/decode.rs",
+]
+
+[cadmpeg-codec-brlcad]
+modules = [
+    "src/container.rs",
+    "src/csg.rs",
+    "src/csg_extended.rs",
+    "src/csg_mesh.rs",
+    "src/csg_planar.rs",
+    "src/decode.rs",
+    "src/pnts.rs",
+    "src/v4.rs",
+    "src/v4_decode.rs",
+    "src/v5.rs",
+    "src/v5_gzip.rs",
+]
+
+[cadmpeg-codec-c3d]
+modules = [
+    "src/decode.rs",
+    "src/header.rs",
+    "src/streams.rs",
+]
+
+[cadmpeg-codec-catia]
+modules = [
+    "src/container/declared_contents.rs",
+    "src/container/property_sets.rs",
+    "src/families/a5a8/records.rs",
+    "src/families/consolidated/records.rs",
+    "src/families/freeform/standard_carriers.rs",
+    "src/families/knot_lane.rs",
+    "src/families/spline_record.rs",
+    "src/families/standard/records.rs",
+    "src/wire/records.rs",
+]
+
+[cadmpeg-codec-catiav4]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/ebcdic.rs",
+]
+
+[cadmpeg-codec-cgr]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+    "src/scene_graph.rs",
+]
+
+[cadmpeg-codec-ckd]
+modules = [
+    "src/acis.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+]
+
+[cadmpeg-codec-cocreate]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/lzw.rs",
+    "src/stream.rs",
+]
+
+[cadmpeg-codec-creo]
+modules = [
+    "src/decode/records.rs",
+    "src/decode/surfaces/brep.rs",
+    "src/decode/sweep/nurbs.rs",
+    "src/legacy_geometry.rs",
+    "src/loop_array.rs",
+    "src/psb.rs",
+    "src/scalar.rs",
+    "src/surface/fillet.rs",
+    "src/topology.rs",
+]
+
+[cadmpeg-codec-dgn]
+modules = [
+    "src/decode.rs",
+    "src/v7.rs",
+    "src/v7_elements.rs",
+    "src/v7_lower.rs",
+    "src/v7_solid_lower.rs",
+    "src/v7_surface.rs",
+    "src/v7_surface_lower.rs",
+    "src/v8.rs",
+]
+
+[cadmpeg-codec-dwf]
+modules = [
+    "src/container.rs",
+    "src/planar.rs",
+    "src/w2d_binary.rs",
+    "src/w3d_geom.rs",
+]
+
+[cadmpeg-codec-dwg]
+modules = [
+    "src/acds.rs",
+    "src/bits.rs",
+    "src/compress.rs",
+    "src/container.rs",
+    "src/database.rs",
+    "src/decode.rs",
+    "src/entities/solids/decode_acis.rs",
+    "src/entities/solids/mod.rs",
+    "src/entities/solids/parser.rs",
+    "src/metadata.rs",
+    "src/record.rs",
+]
+
+[cadmpeg-codec-dxf]
+modules = [
+    "src/acis.rs",
+    "src/acis_lower.rs",
+    "src/decode.rs",
+    "src/lower.rs",
+    "src/sections.rs",
+    "src/spline.rs",
+    "src/stream.rs",
+    "src/tolerance.rs",
+]
+
+[cadmpeg-codec-edrawings]
+modules = [
+    "src/decode.rs",
+    "src/hsf/annotations/attachments.rs",
+    "src/hsf/appearance/materials_xml.rs",
+    "src/package.rs",
+    "src/stream.rs",
+]
+
+[cadmpeg-codec-f3d]
+modules = [
+    "src/container.rs",
+    "src/design/decode/mesh.rs",
+    "src/history/binding/dense.rs",
+    "src/history/binding/indexed.rs",
+    "src/materials.rs",
+    "src/metastream.rs",
+    "src/paramesh.rs",
+    "src/xref.rs",
+]
+
+[cadmpeg-codec-fbx]
+modules = [
+    "src/ascii.rs",
+    "src/ast.rs",
+    "src/binary.rs",
+    "src/detect.rs",
+    "src/metadata.rs",
+]
+
+[cadmpeg-codec-freecad]
+modules = [
+    "src/container.rs",
+    "src/design/v11/attached_geometry.rs",
+    "src/design/v11/states.rs",
+    "src/design/v11/states/repeated.rs",
+    "src/design/v11/text_outlines.rs",
+    "src/drawing_content/dimension.rs",
+    "src/gui/shape_index.rs",
+    "src/native/entry_read.rs",
+    "src/writer.rs",
+    "src/writer/design/sketches/system.rs",
+    "src/writer/parametric/mod.rs",
+    "src/writer/parametric/plan.rs",
+    "src/writer/raw_member.rs",
+    "src/writer/target.rs",
+    "src/writer/topology.rs",
+    "src/writer/topology/traced.rs",
+    "src/writer/topology/trims.rs",
+]
+
+[cadmpeg-codec-idf]
+modules = [
+    "src/decode.rs",
+    "src/parser.rs",
+]
+
+[cadmpeg-codec-idx]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-ifc]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/parse.rs",
+]
+
+[cadmpeg-codec-iges]
+modules = [
+    "src/binary.rs",
+    "src/card/write.rs",
+    "src/entities/composite.rs",
+    "src/entities/drawing.rs",
+    "src/entities/structure.rs",
+    "src/entities/trimming.rs",
+    "src/entities/trimming/sewing.rs",
+    "src/global.rs",
+    "src/native.rs",
+    "src/representation.rs",
+    "src/writer.rs",
+    "src/writer/rational_support.rs",
+]
+
+[cadmpeg-codec-inventor]
+modules = [
+    "src/annotation/names.rs",
+    "src/assembly/constraints.rs",
+    "src/container.rs",
+    "src/database.rs",
+    "src/design.rs",
+    "src/design/scope.rs",
+    "src/design/scope/annotation_layout.rs",
+    "src/design_v11/assembly/constraints.rs",
+    "src/design_v11/evaluations.rs",
+    "src/design_v11/loft.rs",
+    "src/design_v11/operations/recorded.rs",
+    "src/feature.rs",
+    "src/feature/boundary_patch.rs",
+    "src/feature/edge_selection/adjacency.rs",
+    "src/feature/edge_selection/geometry.rs",
+    "src/feature/history_states.rs",
+    "src/feature/loft_sweep/projection/evidence.rs",
+    "src/feature/profile.rs",
+    "src/feature/profile/selection.rs",
+    "src/feature/split.rs",
+    "src/materials.rs",
+    "src/pmdc.rs",
+    "src/pmdc/class_offsets.rs",
+    "src/presentation.rs",
+    "src/property_set.rs",
+    "src/records.rs",
+    "src/rse.rs",
+    "src/sketch.rs",
+    "src/sketch/box_member.rs",
+    "src/sketch/polygon.rs",
+]
+
+[cadmpeg-codec-ironcad]
+modules = [
+    "src/acis.rs",
+    "src/appearance.rs",
+    "src/binding.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/document_properties.rs",
+    "src/drawing.rs",
+    "src/feature_objects.rs",
+    "src/frame.rs",
+    "src/history.rs",
+    "src/hsf.rs",
+    "src/image_data.rs",
+    "src/kernel.rs",
+    "src/legacy.rs",
+    "src/parameter_table.rs",
+    "src/parasolid.rs",
+    "src/sweep.rs",
+    "src/tree.rs",
+    "src/units.rs",
+    "src/vba.rs",
+]
+
+[cadmpeg-codec-jt]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-kompas]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/ole2.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-mjcf]
+modules = [
+    "src/parse.rs",
+]
+
+[cadmpeg-codec-nwd]
+modules = [
+    "src/decode.rs",
+    "src/header.rs",
+    "src/streams.rs",
+]
+
+[cadmpeg-codec-nx]
+modules = [
+    "src/decode/design_v11.rs",
+    "src/decode/design_v11/parameters.rs",
+    "src/native/features/surface_allocation.rs",
+    "src/native/operation.rs",
+    "src/om/boolean_bodies.rs",
+    "src/om/compact.rs",
+    "src/om/datum_index.rs",
+    "src/om/draft_leading.rs",
+    "src/om/edge_picks.rs",
+    "src/om/feature_constructions.rs",
+    "src/om/fset_indices.rs",
+    "src/om/index_table.rs",
+    "src/om/operation_chain.rs",
+    "src/om/pattern_members.rs",
+    "src/om/projected_references.rs",
+    "src/om/sketch_constraints/mirror.rs",
+    "src/om/sketch_constraints/offset.rs",
+    "src/om/sketch_constraints/pattern.rs",
+    "src/om/sketch_frames.rs",
+    "src/om/state_counter.rs",
+    "src/parasolid.rs",
+]
+
+[cadmpeg-codec-onshape]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-openscad]
+modules = [
+    "src/parser.rs",
+]
+
+[cadmpeg-codec-plasticity]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/manifest.rs",
+]
+
+[cadmpeg-codec-pln]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+    "src/quicklz.rs",
+]
+
+[cadmpeg-codec-prc]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/prc.rs",
+    "src/read/geomz/brep.rs",
+    "src/read/geomz/nurbs.rs",
+    "src/read/mod.rs",
+    "src/read/tess/arrays.rs",
+    "src/read/tess/compressed.rs",
+    "src/read/tess/markup.rs",
+    "src/read/tess/wire.rs",
+]
+
+[cadmpeg-codec-pvz]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-qif]
+modules = [
+    "src/appearances.rs",
+    "src/binary_mesh.rs",
+    "src/brep_lower.rs",
+    "src/brep_xml.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/pmi_lower.rs",
+    "src/views.rs",
+    "src/xml.rs",
+    "src/xml_util.rs",
+]
+
+[cadmpeg-codec-rhino]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-rvt]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/document.rs",
+    "src/pages.rs",
+    "src/partitions.rs",
+    "src/preview.rs",
+    "src/reader.rs",
+    "src/schema.rs",
+]
+
+[cadmpeg-codec-sat]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-scdoc]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/xml.rs",
+]
+
+[cadmpeg-codec-shapr3d]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-skp]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/geometry/curves.rs",
+    "src/geometry/face.rs",
+    "src/geometry/mod.rs",
+    "src/mfc.rs",
+    "src/structure/attrs.rs",
+    "src/vff/mod.rs",
+    "src/vff/tlv.rs",
+]
+
+[cadmpeg-codec-sldprt]
+modules = [
+    "src/annotations.rs",
+    "src/assembly/mates/sides.rs",
+    "src/carchive/rules/chamfer.rs",
+    "src/carchive/rules/ctx.rs",
+    "src/carchive/rules/feature/helix.rs",
+    "src/carchive/rules/feature/mirror_solid.rs",
+    "src/classification.rs",
+    "src/container.rs",
+    "src/design_v11/configurations.rs",
+    "src/design_v11/configurations/values.rs",
+    "src/design_v11/ops/agreement.rs",
+    "src/design_v11/ops/body.rs",
+    "src/design_v11/ops/swept.rs",
+    "src/design_v11/order.rs",
+    "src/design_v11/parameters.rs",
+    "src/design_v11/sketch/helpers.rs",
+    "src/design_v11/states/between/join.rs",
+    "src/drawing.rs",
+    "src/metadata/mass_properties.rs",
+    "src/native.rs",
+    "src/parasolid.rs",
+    "src/records.rs",
+    "src/resolved_features/classes.rs",
+    "src/resolved_features/helix.rs",
+    "src/resolved_features/hops.rs",
+    "src/resolved_features/lane_cache.rs",
+    "src/resolved_features/lofts.rs",
+    "src/resolved_features/operands.rs",
+    "src/resolved_features/split.rs",
+    "src/resolved_features/sweeps.rs",
+    "src/writer.rs",
+    "src/writer/native/archive.rs",
+    "src/writer/patch/sketch_write.rs",
+    "src/writer/patch/sketches.rs",
+]
+
+[cadmpeg-codec-slvs]
+modules = [
+    "src/brep.rs",
+    "src/decode.rs",
+    "src/design.rs",
+    "src/parser.rs",
+    "src/style.rs",
+]
+
+[cadmpeg-codec-solidcraft]
+modules = [
+    "src/body_counter.rs",
+    "src/cache.rs",
+    "src/cache/carrier.rs",
+    "src/cache/emit.rs",
+    "src/cache/mesh.rs",
+    "src/cache/value.rs",
+    "src/decode.rs",
+    "src/package.rs",
+    "src/points.rs",
+    "src/source.rs",
+]
+
+[cadmpeg-codec-solidedge]
+modules = [
+    "src/assembly/attachments.rs",
+    "src/assembly/mirror.rs",
+    "src/assembly/relations.rs",
+    "src/body_records.rs",
+    "src/body_targets.rs",
+    "src/combine.rs",
+    "src/container.rs",
+    "src/display/cache.rs",
+    "src/display/library.rs",
+    "src/display/mod.rs",
+    "src/drawing.rs",
+    "src/dynamic_attrs.rs",
+    "src/features.rs",
+    "src/features/unlisted.rs",
+    "src/packed.rs",
+    "src/part_groups.rs",
+    "src/partition.rs",
+    "src/patterns.rs",
+    "src/proxy.rs",
+    "src/proxy/monikers.rs",
+    "src/psm.rs",
+    "src/reference_planes.rs",
+    "src/sketches/relations/dimensions.rs",
+    "src/sketches/relations/geometric.rs",
+    "src/sketches/relations/geometric/external.rs",
+    "src/sketches/relations/geometric/projection.rs",
+    "src/sketches/spline_record.rs",
+    "src/spatial_sketch.rs",
+    "src/sweeps.rs",
+    "src/trace.rs",
+    "src/variables.rs",
+]
+
+[cadmpeg-codec-step]
+modules = [
+    "src/archive.rs",
+    "src/archive/recovery.rs",
+    "src/archive/root_index.rs",
+    "src/express_population.rs",
+    "src/parse.rs",
+    "src/parse/expansion.rs",
+    "src/parse/implementation_level.rs",
+    "src/parse/metadata.rs",
+    "src/parse/parallel.rs",
+    "src/parse/parameters.rs",
+    "src/parse/records.rs",
+    "src/parse/recovery.rs",
+    "src/parse/reference.rs",
+    "src/parse/schema_identifier.rs",
+    "src/parse/short_names.rs",
+    "src/parse/signature.rs",
+    "src/parse/strings.rs",
+    "src/part26_hdf5.rs",
+    "src/part28_xml.rs",
+    "src/reader/claims.rs",
+    "src/reader/topology/pcurve_identity.rs",
+    "src/stpx/pmi.rs",
+    "src/stpx/schema.rs",
+]
+
+[cadmpeg-codec-svg]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-codec-topsolid]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+]
+
+[cadmpeg-codec-u3d]
+modules = [
+    "src/bitstream.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/pdf_views.rs",
+    "src/texture.rs",
+    "src/u3d.rs",
+]
+
+[cadmpeg-codec-urdf]
+modules = [
+    "src/decode.rs",
+    "src/parse.rs",
+]
+
+[cadmpeg-codec-usd]
+modules = [
+    "src/decode.rs",
+    "src/layers.rs",
+    "src/usdc/compression.rs",
+    "src/usdc/sections.rs",
+    "src/usdc/value.rs",
+    "src/usdz.rs",
+    "src/usdz/source.rs",
+]
+
+[cadmpeg-codec-vda]
+modules = [
+    "src/decode.rs",
+    "src/detect.rs",
+    "src/parser.rs",
+    "src/polynomial.rs",
+    "src/trim.rs",
+]
+
+[cadmpeg-codec-vwx]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/snappy.rs",
+]
+
+[cadmpeg-codec-wire]
+modules = [
+    "src/container.rs",
+]
+
+[cadmpeg-codec-xt]
+modules = [
+    "src/decode.rs",
+    "src/detect.rs",
+]
+
+[cadmpeg-codec-zw3d]
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+]
+
+[cadmpeg-container]
+modules = [
+    "src/lib.rs",
+]
+
+[cadmpeg-core]
+modules = [
+    "src/lib.rs",
+]
+
+[cadmpeg-derive]
+exempt = "compile-time proc-macro crate; processes Rust TokenStream input only, no runtime file decoding"
+
+[cadmpeg-f3d-native]
+modules = [
+    "src/bytes.rs",
+    "src/bytes/property_block.rs",
+    "src/bytes/reference_fields.rs",
+    "src/bytes/utf16.rs",
+    "src/history_records.rs",
+    "src/native.rs",
+    "src/records.rs",
+    "src/scoped.rs",
+]
+
+[cadmpeg-ir]
+modules = [
+    "src/json_text/replay.rs",
+    "src/members.rs",
+    "src/native/canon.rs",
+    "src/native/mod.rs",
+    "src/native/pretty.rs",
+    "src/past_bounds.rs",
+    "src/past_bounds/probe.rs",
+    "src/read.rs",
+    "src/source_fidelity.rs",
+    "src/unknown/part.rs",
+]
+
+[cadmpeg-jt]
+modules = [
+    "src/lib.rs",
+]
+
+[cadmpeg-layout-tables]
+exempt = "test-only layout-table verifier with no src/ library or binary"
+
+[cadmpeg-lower]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-measure]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-mechanism]
+modules = [
+    "src/lib.rs",
+]
+
+[cadmpeg-parasolid]
+modules = [
+    "src/geometry/nurbs.rs",
+    "src/records.rs",
+    "src/records/deltas.rs",
+    "src/records/instance.rs",
+    "src/records/primary.rs",
+    "src/records/primary/node.rs",
+    "src/records/transcode/little_endian.rs",
+    "src/xt/attribute/facts.rs",
+    "src/xt/carrier.rs",
+    "src/xt/carrier/nurbs.rs",
+    "src/xt/file.rs",
+    "src/xt/framing.rs",
+    "src/xt/graph.rs",
+    "src/xt/topology/mod.rs",
+    "src/xt/vec3_at.rs",
+]
+
+[cadmpeg-pdf]
+modules = [
+    "src/lib.rs",
+]
+
+[cadmpeg-protein]
+modules = [
+    "src/lib.rs",
+]
+
+[cadmpeg-registry]
+exempt = "not yet migrated to clippy::disallowed_methods"
+
+[cadmpeg-tessellate]
+exempt = "not yet migrated to clippy::disallowed_methods"

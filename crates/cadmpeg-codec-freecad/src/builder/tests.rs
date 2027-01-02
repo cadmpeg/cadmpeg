@@ -275,3 +275,75 @@ fn source_less_gui_external_links_do_not_register_archive_requests() {
         ["GuiDocument.xml", "Opaque.bin", "External.FCStd"]
     );
 }
+
+#[test]
+fn build_refuses_text_that_xml_has_no_form_for() {
+    let builder = super::FcstdDocumentBuilder::new("label\u{1}");
+    assert!(matches!(
+        builder.build(),
+        Err(cadmpeg_core::CodecError::Malformed(_))
+    ));
+}
+
+#[test]
+fn source_less_gui_file_property_requests_its_named_payload() {
+    let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Model"><Properties Count="1"><Property name="Side" type="App::PropertyFile"><String value="" name="side.txt"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
+    let mut builder = super::FcstdDocumentBuilder::new("named GUI payload");
+    builder
+        .add_object("Model", "Part::Feature")
+        .expect("object");
+    for (name, bytes) in [
+        ("Opaque.bin", b"opaque".as_slice()),
+        ("GuiDocument.xml", gui.as_slice()),
+        ("side.txt", b"side".as_slice()),
+    ] {
+        builder
+            .add_side_entry(name, bytes.to_vec())
+            .expect("side entry");
+    }
+    let document = builder.document_xml().expect("valid document xml");
+    let entries = builder
+        .restoration_entries(&document)
+        .expect("request schedule");
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.0.as_str())
+            .collect::<Vec<_>>(),
+        ["GuiDocument.xml", "side.txt", "Opaque.bin"]
+    );
+}
+
+#[test]
+fn the_archive_is_the_one_a_zip_writer_gives_member_by_member() {
+    let mut noise = 1_u32;
+    let large = (0..300_000_u32)
+        .map(|at| {
+            noise = noise.wrapping_mul(48_271).wrapping_add(at);
+            noise.to_be_bytes()[0] & 0x3f
+        })
+        .collect::<Vec<_>>();
+    let members: [(&str, &[u8]); 4] = [
+        ("Document.xml", b"<Document/>"),
+        ("Large.brp", &large),
+        ("Empty.bin", b""),
+        ("\u{dc}nic\u{f6}de.brp", b"shape shape shape"),
+    ];
+
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in members {
+        writer
+            .start_file(
+                name,
+                cadmpeg_container::member_options(zip::CompressionMethod::Deflated),
+            )
+            .expect("start a member");
+        std::io::Write::write_all(&mut writer, bytes).expect("write a member");
+    }
+    let expected = writer.finish().expect("finish").into_inner();
+
+    assert_eq!(
+        super::deflated_archive(&members).expect("an archive"),
+        expected
+    );
+}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed property-set parser for outer `CATPropertySets` streams (§3.3).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{bounded_len, index_from_u32};
@@ -294,7 +296,8 @@ pub(crate) fn parse_property_sets(data: &[u8]) -> Option<Vec<PropertySet<'_>>> {
         endian,
         at: header::LEN,
     };
-    let mut sets = Vec::with_capacity(set_count);
+    let mut sets = Vec::new();
+    sets.try_reserve_exact(set_count).ok()?;
     for _ in 0..set_count {
         if reader.at == data.len() {
             break;
@@ -319,7 +322,10 @@ pub(crate) fn parse_property_sets(data: &[u8]) -> Option<Vec<PropertySet<'_>>> {
         else {
             break;
         };
-        let mut properties = Vec::with_capacity(prop_count);
+        let mut properties = Vec::new();
+        if properties.try_reserve_exact(prop_count).is_err() {
+            break;
+        }
         let mut complete = true;
         for _ in 0..prop_count {
             let (Some(key), Some(type_code)) = (reader.read_utf8_u16(), reader.read_u32()) else {

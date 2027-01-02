@@ -159,6 +159,8 @@ impl HistoryHeaderIndex {
 
 #[derive(Debug, Clone)]
 pub struct HistoryFraming {
+    width: RefWidth,
+    history_boundary: usize,
     preamble_offset: Option<usize>,
     pub delta_offsets: Vec<usize>,
 }
@@ -176,6 +178,8 @@ impl HistoryFraming {
             .filter_map(|offset| start.checked_add(offset))
             .collect();
         Self {
+            width,
+            history_boundary,
             preamble_offset,
             delta_offsets,
         }
@@ -197,9 +201,23 @@ impl HistoryFraming {
         };
         let first = self.delta_offsets.partition_point(|&offset| offset < start);
         Self {
+            width: self.width,
+            history_boundary,
             preamble_offset,
             delta_offsets: self.delta_offsets[first..].to_vec(),
         }
+    }
+
+    /// The reference width that the stream was scanned with.
+    #[must_use]
+    pub fn width(&self) -> RefWidth {
+        self.width
+    }
+
+    /// The history boundary that the stream was scanned from.
+    #[must_use]
+    pub fn history_boundary(&self) -> usize {
+        self.history_boundary
     }
 
     pub fn partition_start(&self) -> Option<usize> {

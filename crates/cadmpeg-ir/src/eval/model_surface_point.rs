@@ -88,7 +88,7 @@ impl SurfaceJet {
     }
 }
 
-pub(super) fn model_surface_jet<'ir>(
+pub(super) fn model_surface_jet<'ir, const PLAIN: bool>(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'ir>,
     surface: &SurfaceId,
@@ -98,7 +98,7 @@ pub(super) fn model_surface_jet<'ir>(
     selected: Option<&SurfaceLookup<'ir>>,
 ) -> JetResult {
     let order = SupportOrder::of(order);
-    surface_mapping(admission, index, surface, [u, v], order, selected)?.jet()
+    surface_mapping::<PLAIN>(admission, index, surface, [u, v], order, selected)?.jet::<PLAIN>()
 }
 
 pub(super) struct SurfaceWithBase {
@@ -113,9 +113,9 @@ pub(super) fn model_surface_with_base(
     [u, v]: [f64; 2],
 ) -> Result<SurfaceWithBase, EvaluationFailure<Point3>> {
     let order = SupportOrder::of(SurfaceOrder::Second);
-    let mapping = surface_mapping(admission, index, surface, [u, v], order, None)?;
+    let mapping = surface_mapping::<false>(admission, index, surface, [u, v], order, None)?;
     Ok(SurfaceWithBase {
-        surface: mapping.jet()?.first_order(),
+        surface: mapping.jet::<false>()?.first_order(),
         base: mapping.in_own_parameters(mapping.base),
     })
 }
@@ -143,8 +143,8 @@ pub(super) fn model_carrier_point(
         .map_err(EvaluationFailure::from)?
         .ok_or(EvaluationFailure::NoValue)?;
     let order = SupportOrder::of(SurfaceOrder::Point);
-    construction_mapping(admission, index, procedural, geometry, [u, v], order)?
-        .jet()
+    construction_mapping::<false>(admission, index, procedural, geometry, [u, v], order)?
+        .jet::<false>()
         .map(|jet| jet.point)
 }
 
@@ -178,16 +178,17 @@ impl SurfaceMapping {
         }
     }
 
-    fn offset_base(&self) -> JetResult {
+    fn offset_base<const PLAIN: bool>(&self) -> JetResult {
         if self.offset_distance == 0.0 {
             Ok(self.base)
         } else {
-            offset_surface_jet(self.base, self.offset_distance)
+            offset_surface_jet::<PLAIN>(self.base, self.offset_distance)
         }
     }
 
-    fn jet(&self) -> JetResult {
-        self.offset_base().map(|jet| self.in_own_parameters(jet))
+    fn jet<const PLAIN: bool>(&self) -> JetResult {
+        self.offset_base::<PLAIN>()
+            .map(|jet| self.in_own_parameters(jet))
     }
 
     fn in_own_parameters(&self, jet: SurfaceJet) -> SurfaceJet {
@@ -211,7 +212,7 @@ impl SurfaceMapping {
     }
 }
 
-fn surface_mapping<'ir>(
+fn surface_mapping<'ir, const PLAIN: bool>(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'ir>,
     surface: &SurfaceId,
@@ -240,9 +241,14 @@ fn surface_mapping<'ir>(
     }
     .map_err(EvaluationFailure::from)?
     {
-        Some(procedural) => {
-            construction_mapping(admission, index, procedural, &carrier.geometry, uv, order)
-        }
+        Some(procedural) => construction_mapping::<PLAIN>(
+            admission,
+            index,
+            procedural,
+            &carrier.geometry,
+            uv,
+            order,
+        ),
         None => solved_mapping(admission, &carrier.geometry, uv, order.order),
     }
 }
@@ -287,7 +293,7 @@ fn solved_jet(
     }
 }
 
-fn construction_mapping(
+fn construction_mapping<const PLAIN: bool>(
     admission: EvaluationAdmission<'_, '_>,
     index: &ModelIndex<'_>,
     procedural: &ProceduralSurface,
@@ -465,11 +471,11 @@ fn construction_mapping(
             at(rolling_ball_jet_point(definition, u, v))
         }
         ProceduralSurfaceDefinition::CurveBounded { support, .. } => {
-            surface_mapping(admission, index, support, uv, order, None)
+            surface_mapping::<PLAIN>(admission, index, support, uv, order, None)
         }
         ProceduralSurfaceDefinition::Replica { source, transform } => {
             let order = SupportOrder::of(order.order);
-            let source = surface_mapping(admission, index, source, uv, order, None)
+            let source = surface_mapping::<PLAIN>(admission, index, source, uv, order, None)
                 .map_err(|failure| failure.map(|point| placed_reach(*transform, point)))?;
             if let Some(map) = transform.similarity(OFFSET_REPLICA_DEVIATION) {
                 let side = if map.mirrored { -1.0 } else { 1.0 };
@@ -480,7 +486,7 @@ fn construction_mapping(
                 });
             }
             Ok(SurfaceMapping {
-                base: placed_jet(*transform, source.offset_base())?,
+                base: placed_jet(*transform, source.offset_base::<PLAIN>())?,
                 offset_distance: 0.0,
                 ..source
             })
@@ -493,7 +499,7 @@ fn construction_mapping(
                 .ok_or(EvaluationFailure::NoValue)?;
             let (support_v, v_reversed) = subset_parameter(v_range, v, *payload.v_sense())
                 .ok_or(EvaluationFailure::NoValue)?;
-            let support = surface_mapping(
+            let support = surface_mapping::<PLAIN>(
                 admission,
                 index,
                 payload.support(),
@@ -516,9 +522,9 @@ fn construction_mapping(
             };
             let distance = distance.get();
             if distance == 0.0 {
-                return surface_mapping(admission, index, support, uv, order, None);
+                return surface_mapping::<PLAIN>(admission, index, support, uv, order, None);
             }
-            surface_mapping(admission, index, support, uv, order.below_offset(), None)
+            surface_mapping::<PLAIN>(admission, index, support, uv, order.below_offset(), None)
                 .map(|support| support.offset(distance))
                 .map_err(|failure| failure.map(|_| UNREACHED_POINT))
         }
@@ -555,7 +561,7 @@ fn subset_parameter(
     Some((start + derivative * parameter, !agrees))
 }
 
-pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
+pub(super) fn offset_surface_jet<const PLAIN: bool>(base: SurfaceJet, distance: f64) -> JetResult {
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
     if !distance.is_finite() {
         return Err(EvaluationFailure::NonFinite(UNREACHED_POINT));
@@ -580,26 +586,54 @@ pub(super) fn offset_surface_jet(base: SurfaceJet, distance: f64) -> JetResult {
     let first = base.second.and_then(|second| {
         let (finite_cross, _, cubed_length) = unit_frame.ok_or(EvaluationFailure::NonFinite(()))?;
         let [duu, duv, dvv] = FiniteVector3::raw_array(second);
-        let unit_normal_derivative = |derivative: Vector3| {
-            unit_vector_derivative_with(finite_cross, cubed_length, admit_derivative(derivative))
-                .ok_or(EvaluationFailure::NonFinite(()))?
+        let lane = |base_tangent: Vector3,
+                    derivative: Vector3|
+         -> Result<Vector3, EvaluationFailure<()>> {
+            let admitted = admit_derivative(derivative);
+            let normal_d =
+                unit_vector_derivative_with::<PLAIN>(finite_cross, cubed_length, admitted)?;
+            let scaled = Vector3::new(
+                distance * normal_d.x,
+                distance * normal_d.y,
+                distance * normal_d.z,
+            );
+            let mut result = Vector3::new(
+                base_tangent.x + scaled.x,
+                base_tangent.y + scaled.y,
+                base_tangent.z + scaled.z,
+            );
+            if PLAIN {
+                let cancels = [
+                    (base_tangent.x, scaled.x, result.x),
+                    (base_tangent.y, scaled.y, result.y),
+                    (base_tangent.z, scaled.z, result.z),
+                ]
+                .into_iter()
+                .any(|(a, b, sum)| {
+                    let mag = a.abs() + b.abs();
+                    mag > 0.0 && sum.abs() < 0.5 * mag
+                });
+                if cancels {
+                    let exact_d =
+                        unit_vector_derivative_with::<false>(finite_cross, cubed_length, admitted)?;
+                    result = Vector3::new(
+                        base_tangent.x + distance * exact_d.x,
+                        base_tangent.y + distance * exact_d.y,
+                        base_tangent.z + distance * exact_d.z,
+                    );
+                }
+            }
+            Ok(result)
         };
-        let normal_u =
-            unit_normal_derivative(vector_sum(&[(1.0, duu.cross(dv)), (1.0, du.cross(duv))]))?;
-        let normal_v =
-            unit_normal_derivative(vector_sum(&[(1.0, duv.cross(dv)), (1.0, du.cross(dvv))]))?;
-        admit_lanes([
-            Vector3::new(
-                du.x + distance * normal_u.x,
-                du.y + distance * normal_u.y,
-                du.z + distance * normal_u.z,
-            ),
-            Vector3::new(
-                dv.x + distance * normal_v.x,
-                dv.y + distance * normal_v.y,
-                dv.z + distance * normal_v.z,
-            ),
-        ])
+        let du_offset = lane(
+            du,
+            vector_sum(&[(1.0, duu.cross(dv)), (1.0, du.cross(duv))]),
+        )?;
+        let dv_offset = lane(
+            dv,
+            vector_sum(&[(1.0, duv.cross(dv)), (1.0, du.cross(dvv))]),
+        )?;
+        admit_lanes([du_offset, dv_offset])
     });
     Ok(SurfaceJet {
         point,

@@ -1437,6 +1437,85 @@ fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
     assert!(unshown.unread("the wall of a thin feature"));
 }
 
+#[test]
+fn a_hollow_wall_takes_its_dimension_and_leaves_its_cap_ends_unread() {
+    use super::state_zero::set_read_profiles;
+    use crate::design_read::nodes::Role;
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+
+    const CAPS: &str = "the cap ends of a hollow wall";
+    let dimensions = [("D1", "10"), ("D5", "6mm")];
+    let keywords = boss_keywords(&dimensions);
+    let (_, native, _) = fixture_of("moBossThin_c", keywords.as_bytes());
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Boss");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let walled = |wall: u32, caps: bool, closed: Option<bool>| {
+        let change = |objects: &mut Objects<'_>, record: &str, stated: &mut DesignRead| {
+            match closed {
+                Some(true) => {
+                    let outline = ["l0", "l1", "l2", "l3"].map(|key| (key, false));
+                    set_read_profiles(stated, &[&outline]);
+                }
+                Some(false) => {}
+                None => {
+                    let mut nodes = stated.nodes.iter_mut();
+                    let node = nodes.find(|node| node.name.as_deref() == Some("Sketch1"));
+                    node.unwrap().role = Role::Sketch(None);
+                    stated.sketches.clear();
+                    stated.sketch_entities.clear();
+                    stated.sketch_constraints.clear();
+                }
+            }
+            let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+            let walk = walk_of(&mut exact, &lane.id);
+            walk.thin_walls = vec![(at, wall)];
+            walk.wall_caps = if caps { vec![at] } else { Vec::new() };
+            objects.witnessed.exact_profiles = Box::leak(Box::new(exact));
+            let blind = Termination::Blind { depth_m: None };
+            let spec = end_spec(Some(blind), Some(false), None);
+            objects.end_specs.insert(record.to_owned(), spec);
+        };
+        boss_of("moBossThin_c", &dimensions, None, change, |_| Vec::new())
+    };
+    for wall in 0..3 {
+        for (caps, closed) in [
+            (true, Some(true)),
+            (false, Some(true)),
+            (true, Some(false)),
+            (true, None),
+            (false, None),
+        ] {
+            let boss = walled(wall, caps, closed);
+            let Some(BodyForm::Thin(thin)) = &boss.extrude.output.body else {
+                panic!("a wall of type {wall}")
+            };
+            match (&thin.thickness, wall) {
+                (Thickness::Symmetric(value), 2) => assert!(boss.is(value, "D5")),
+                (
+                    Thickness::OneSide {
+                        value: Some(value),
+                        side: Some(side),
+                    },
+                    0 | 1,
+                ) => {
+                    assert!(boss.is(value, "D5"));
+                    let expected = if wall == 0 {
+                        WallSide::Outside
+                    } else {
+                        WallSide::Inside
+                    };
+                    assert_eq!(*side == expected, closed == Some(true));
+                }
+                (thickness, _) => panic!("{wall}: {thickness:?}"),
+            }
+            assert!(thin.ends.is_none());
+            let unread = caps && closed != Some(false);
+            assert_eq!(boss.unread(CAPS), unread, "{wall} {caps} {closed:?}");
+        }
+    }
+}
+
 /// The point of the origin feature is the origin of the part, not a point of a sketch.
 #[test]
 fn an_extrude_up_to_the_point_of_the_origin_feature_ends_at_the_origin() {
@@ -1593,6 +1672,38 @@ fn an_extrude_up_to_a_vertex_of_an_edge_names_the_edge() {
     }
 }
 
+/// The faces at a vertex can share a name, and the part can lack the feature of one.
+#[test]
+fn an_extrude_up_to_a_vertex_of_few_faces_names_their_edge_or_their_face() {
+    use crate::carchive::reader::WalkedEntity;
+    use cadmpeg_ir::design::names::{Generator, NameKind, TopoName};
+
+    let [one, other, third, lost] =
+        [(8, 3), (8, 4), (8, 5), (999, 1)].map(|(source, index)| vec![74, source, 7, 0, index]);
+    for (faces, expected) in [
+        (vec![&one, &other, &third, &lost], Some(None)),
+        (vec![&one, &other, &one], Some(Some(NameKind::Edge))),
+        (vec![&one, &other, &lost], Some(Some(NameKind::Edge))),
+        (vec![&one], Some(Some(NameKind::Face))),
+        (vec![&lost], None),
+    ] {
+        let vertex = WalkedEntity::Vertex(faces.into_iter().cloned().collect());
+        let named = match up_to(vertex) {
+            PickTarget::Entity(TopoName::Meeting { faces, .. }) => {
+                assert_eq!(faces.len(), 3);
+                Some(None)
+            }
+            PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Vertex,
+                generator: Some(Generator::Entity(on)),
+                ..
+            }) => Some(on.kind()),
+            _ => None,
+        };
+        assert_eq!(named, expected);
+    }
+}
+
 /// The regions of a contour chooser, here one known by its box, are what the extrude takes.
 #[test]
 fn an_extrude_picks_the_contour_that_its_profile_names() {
@@ -1609,22 +1720,22 @@ fn an_extrude_picks_the_contour_that_its_profile_names() {
     let (origin, normal, across) = stated.sketches[0].resolved_placement().unwrap();
     let up = normal.as_raw().cross(*across.as_raw());
     let center = origin.get() + across.as_raw().scale(25.0) + up.scale(15.0);
-    let taken = |offset: f64, chains: Vec<Vec<u32>>| {
-        let around = ContourBox {
+    let taken = |offset: Option<f64>, chains: Vec<Vec<u32>>| {
+        let chosen = offset.is_some();
+        let around = offset.map(|offset| ContourBox {
             center: [center.x + offset, center.y, center.z].map(|value| value / 1000.0),
             diagonal: 2.0 * 2.0_f64.sqrt() * radius / 1000.0,
-        };
+        });
         let selection = WalkedSelection {
             name: "Sketch1".to_owned(),
-            regions: if chains.is_empty() {
-                vec![WalkedRegion {
+            regions: around
+                .map(|around| WalkedRegion {
                     curves: Vec::new(),
                     around: Some(around),
-                }]
-            } else {
-                Vec::new()
-            },
-            chosen: chains.is_empty(),
+                })
+                .into_iter()
+                .collect(),
+            chosen,
             chains,
         };
         let selected = |objects: &mut Objects<'_>, _: &str, _: &mut DesignRead| {
@@ -1643,12 +1754,17 @@ fn an_extrude_picks_the_contour_that_its_profile_names() {
             _ => None,
         });
         let unmatched = boss.noted(SldprtLossCode::DesignProfileContourUnmatched);
-        (picks.collect::<Vec<_>>(), unmatched)
+        let passed_over = boss.noted(SldprtLossCode::DesignProfileContourPassedOver);
+        (picks.collect::<Vec<_>>(), [unmatched, passed_over])
     };
-    assert_eq!(taken(0.0, Vec::new()), (vec![Some(hole)], false));
-    assert_eq!(taken(1.0, Vec::new()), (vec![None], true));
-    // A chain alone that names no curve of the sketch selects nothing.
-    assert_eq!(taken(0.0, vec![vec![9999]]), (vec![None], true));
+    let chosen = || vec![Some(hole.clone())];
+    let whole = || vec![None];
+    assert_eq!(taken(Some(0.0), Vec::new()), (chosen(), [false, false]));
+    assert_eq!(taken(Some(1.0), Vec::new()), (whole(), [true, false]));
+    // A chain that names no curve of the sketch selects nothing.
+    let lost = || vec![vec![9999]];
+    assert_eq!(taken(None, lost()), (whole(), [true, false]));
+    assert_eq!(taken(Some(0.0), lost()), (chosen(), [false, true]));
 }
 
 /// A boss with a draft `D3` whose dimension stores the point `foot` of the profile, in metres, and

@@ -860,6 +860,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             b: point(":b"),
             along: Some(DistanceAxis::Horizontal),
             doubled: None,
+            sides: None,
             value: Dimension::Parameter(width.clone()),
         }
     );

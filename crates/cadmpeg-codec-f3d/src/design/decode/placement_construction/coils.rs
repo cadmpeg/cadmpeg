@@ -7,9 +7,7 @@ use crate::loss::F3dLossCode;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::{native_scope_matches, native_stream};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
-use cadmpeg_f3d_native::records::feature::coil::{
-    DesignCoilPlacement, DesignCoilSelection, DesignCoilTransform,
-};
+use cadmpeg_f3d_native::records::feature::coil::{DesignCoilPlacement, DesignCoilTransform};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -119,29 +117,14 @@ fn resolved_placement<'a>(
     ) else {
         return frame;
     };
-    let (Ok(asset_id), Ok(context_id)) = (
-        selection.asset_id.try_into(),
-        selection.context_id.try_into(),
-    ) else {
+    let Some(selection) = selection.coil_selection() else {
         return frame;
     };
     let bound = Bound::Placement(Box::new(DesignCoilPlacement {
         selection_record_index: selection_index,
         selection_record_byte_offset: header.byte_offset,
         selection_class_tag: header.class_tag.clone(),
-        selection: DesignCoilSelection::Persistent {
-            asset_id,
-            context_id,
-            serialization_form: selection.serialization_form,
-            identity_record_index: selection.identity_record_index,
-            primary_identity: selection.primary_identity,
-            secondary: selection.secondary.map(|identity| {
-                cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
-                    identity: identity.identity.value,
-                    curve_identity: identity.curve_identity.map(|value| value.value),
-                }
-            }),
-        },
+        selection,
         transform_record_index: placement_index,
         transform_record_byte_offset: placement.byte_offset,
         transform_class_tag: placement.class_tag.clone(),

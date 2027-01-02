@@ -485,3 +485,80 @@ fn rejects_malformed_xml_non_utf8_and_foreign_xml_cleanly() {
         DecodeFailure::Codec(CodecError::WrongFormat(_))
     ));
 }
+
+#[test]
+fn recursion_depth_part_limit_gives_up_nested_element_and_preserves_siblings() {
+    use cadmpeg_core::decode::{DecodePolicy, ResourceLimits};
+    use cadmpeg_ir::unknown::part::Cause;
+
+    // XML nesting stays shallow (depth <= 4) so `parse_xml` admits the tree,
+    // while `<use>` expansion drives `DomWalker::enter_nested` past 4.
+    let bytes = svg_doc(
+        "version=\"1.1\" width=\"100mm\" height=\"100mm\" viewBox=\"0 0 100 100\"",
+        concat!(
+            "<defs>",
+            "<g id=\"u1\"><circle cx=\"5\" cy=\"5\" r=\"2\"/></g>",
+            "<g id=\"u2\"><use href=\"#u1\"/></g>",
+            "<g id=\"u3\"><use href=\"#u2\"/></g>",
+            "<g id=\"u4\"><use href=\"#u3\"/></g>",
+            "</defs>",
+            "<line x1=\"0\" y1=\"0\" x2=\"10\" y2=\"0\"/>",
+            "<use href=\"#u4\"/>",
+            "<rect x=\"20\" y=\"20\" width=\"10\" height=\"10\"/>",
+        ),
+    );
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_recursion_depth: 4,
+                ..ResourceLimits::default()
+            },
+            ..DecodePolicy::default()
+        },
+        ..DecodeOptions::default()
+    };
+    let decoded = SvgCodec
+        .decode(&mut Cursor::new(&bytes), &options)
+        .expect("part-scoped recursion limit must isolate deep subtree");
+    // Top-level sibling line (1) + rect (4 edges) survive!
+    assert_eq!(decoded.ir().geometry.edges.len(), 5);
+    assert!(decoded
+        .ir()
+        .native
+        .namespace_any("svg")
+        .and_then(|ns| ns.arenas().get("unknowns"))
+        .is_some_and(|arena| !arena.is_empty()));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|note| note.code == Cause::Undecoded.kind()));
+}
+
+#[test]
+fn session_limit_zero_still_refuses_svg_decode() {
+    use cadmpeg_core::decode::{DecodePolicy, LimitScope, ResourceLimits};
+
+    let bytes = svg_doc(
+        "version=\"1.1\" width=\"100mm\" height=\"100mm\"",
+        "<line x1=\"0\" y1=\"0\" x2=\"10\" y2=\"0\"/>",
+    );
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_entities: 0,
+                ..ResourceLimits::default()
+            },
+            ..DecodePolicy::default()
+        },
+        ..DecodeOptions::default()
+    };
+    let err = SvgCodec
+        .decode(&mut Cursor::new(&bytes), &options)
+        .expect_err("zero max_entities must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

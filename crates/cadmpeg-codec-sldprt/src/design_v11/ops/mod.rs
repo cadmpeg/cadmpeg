@@ -157,6 +157,8 @@ pub(super) struct Out {
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
+    /// The fillets and chamfers that name loops.
+    loop_edges: Vec<FeatureId>,
     /// The helices whose axis and start follow from their words.
     helix_frames: Vec<FeatureId>,
     /// The flexes with a trim plane outside their bodies.
@@ -356,6 +358,12 @@ impl Out {
             "the fillet has two distances and does not tell which face each lies on. Assumed: the \
              first distance lies on the face whose loop runs with the edge, or on the first faces \
              of a face fillet",
+        ));
+        notes.extend(SldprtLossCode::DesignLoopEdgesAssumed.notes_about(
+            &self.loop_edges,
+            "the fillet or chamfer names loops, each by a list of faces. Assumed: it takes all the \
+             edges of each loop, the first face is the face of the loop, and the others are the \
+             faces across its edges in their order",
         ));
         notes.extend(SldprtLossCode::DesignDomeFormAssumed.notes_about(
             &self.plain_domes,

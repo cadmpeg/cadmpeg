@@ -175,3 +175,44 @@ fn shared_sheet_recovery_preserves_hole_containment() {
     assert_eq!(ir.geometry.faces.len(), 1);
     assert_no_reconciliation(&notes);
 }
+
+#[test]
+fn recovered_vertex_moves_the_shared_curve_only_when_both_faces_accept_it() {
+    let fit = |offset: f64| {
+        let mut patches = two_face_sheet();
+        patches[0].recovery.endpoint_vertex_shift = 0.002;
+        for patch in &mut patches {
+            for (id, point) in patch.sides.iter_mut().flat_map(|side| &mut side.vertices) {
+                if *id == 1 {
+                    point.y = 0.002;
+                }
+            }
+        }
+        patches[1].surface = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0., 0., offset),
+                Vector3::new(0., 0., 1.),
+                Vector3::new(1., 0., 0.),
+            )
+            .expect("plane"),
+        );
+        let mut records = BTreeMap::new();
+        fit_recovered_ends(&mut patches, &BTreeSet::from([0, 1]), &mut records);
+        [patches[0].sides[1].clone(), patches[1].sides[3].clone()]
+    };
+    for side in fit(0.0) {
+        let start = curve_point(&side.curve, 0.).expect("start");
+        assert!(start.distance(Point3::new(1., 0.002, 0.)) < 1e-12);
+        let uv = cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &side.pcurve,
+            0.,
+        )
+        .expect("projected start")
+        .get();
+        assert!((uv.v - start.y).abs() <= GAP_MM);
+    }
+    for side in fit(2. * GAP_MM) {
+        assert!(curve_point(&side.curve, 0.).expect("start").y.abs() < 1e-12);
+    }
+}

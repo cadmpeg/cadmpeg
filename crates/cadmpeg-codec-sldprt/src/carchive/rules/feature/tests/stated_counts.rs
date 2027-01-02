@@ -120,6 +120,51 @@ fn an_identifier_list_of_a_mark_record_can_hold_more_than_64_pairs() {
     assert_eq!(end.expect("the mark record"), bytes.len() - 2);
 }
 
+/// The end of a mark record's GUID form whose GUID `close` follows, and the length of that record
+/// with its closing bytes left out.
+fn guid_form_end(version: u32, close: &str) -> (Result<usize, Stop>, usize) {
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        "00*12 00*4 00*4 00*4 00*4 u32:0 u32:9 01 80 00*24 00 00",
+    );
+    push_fields(&mut bytes, "u32:1 u32:5");
+    bytes.extend(cstring("00000000-0000-0000-0000-000000000000"));
+    let head = bytes.len();
+    push_fields(&mut bytes, close);
+    let classes = HashMap::from([(1, "moPointBackedUpData_c".into())]);
+    let end = read_with_classes(&bytes, classes, 2, Some(version), |reader| {
+        feature::pmark_zero(reader, 0).map(|_| reader.p)
+    });
+    (end, head)
+}
+
+#[test]
+fn the_guid_form_of_a_mark_record_closes_with_ten_zero_bytes_below_7000() {
+    for (version, close, zeros) in [
+        (4_700, "00*10 01 80", 10),
+        (6_000, "00*10 01 80", 10),
+        (6_000, "00*10 ff fe ff 00", 10),
+        (6_000, "00*14 01 80", 14),
+        (7_000, "00*14 01 80", 14),
+        (14_000, "00*14 01 80", 14),
+    ] {
+        let (end, head) = guid_form_end(version, close);
+        assert_eq!(end.ok(), Some(head + zeros), "{version}: {close}");
+    }
+}
+
+#[test]
+fn a_mark_record_refuses_another_run_of_zero_bytes_after_its_guid() {
+    for (version, close) in [(6_000, "00*9 01 00 00 01 80"), (7_000, "00*10 01 80")] {
+        let (end, _) = guid_form_end(version, close);
+        assert!(
+            matches!(end, Err(Stop::Bad(_))),
+            "{version}: {close}: {end:?}"
+        );
+    }
+}
+
 #[test]
 fn a_mark_record_can_hold_more_than_eight_guid_pairs() {
     let mut bytes = 9_u32.to_le_bytes().to_vec();

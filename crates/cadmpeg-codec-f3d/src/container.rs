@@ -37,7 +37,7 @@ use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
 
 use crate::dialect::F3dDialect;
 use crate::manifest;
-use cadmpeg_f3d_native::history_records::framing::HistoryHeaderIndex;
+use cadmpeg_f3d_native::history_records::framing::{HistoryFraming, HistoryHeaderIndex};
 
 // resource-cap: MAX_ARCHIVE_BYTES = N
 pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
@@ -256,10 +256,18 @@ impl KernelFraming {
     }
 }
 
+/// What the scan stage found in the history partition of one stream.
 #[derive(Debug, Clone)]
-pub(crate) enum CachedHistoryHeader {
-    Absent,
-    Decoded(Arc<HistoryHeaderIndex>),
+pub(crate) enum ScannedHistory {
+    Unusable,
+    Framed(Arc<FramedHistory>),
+}
+
+/// The framing of a history partition with state headers.
+#[derive(Debug)]
+pub(crate) struct FramedHistory {
+    pub(crate) framing: HistoryFraming,
+    pub(crate) index: HistoryHeaderIndex,
 }
 
 #[derive(Debug, Clone)]
@@ -270,7 +278,7 @@ pub(crate) struct BrepFacts {
     pub(crate) empty_history: bool,
     pub(crate) sha256: Option<Sha256Digest>,
     pub(crate) history_boundary: Option<usize>,
-    pub(crate) cached_history_header: Option<CachedHistoryHeader>,
+    pub(crate) scanned_history: Option<ScannedHistory>,
     pub(crate) lazy: bool,
 }
 
@@ -1203,7 +1211,7 @@ struct InspectedBrep {
     sha: Option<Sha256Digest>,
     empty_history: bool,
     history_boundary: Option<usize>,
-    cached_history_header: Option<CachedHistoryHeader>,
+    scanned_history: Option<ScannedHistory>,
 }
 
 impl InspectedBrep {
@@ -1237,7 +1245,7 @@ fn inspect_brep_metadata(buf: &[u8]) -> InspectedBrep {
         sha: None,
         empty_history: false,
         history_boundary: None,
-        cached_history_header: None,
+        scanned_history: None,
     }
 }
 
@@ -1302,7 +1310,7 @@ fn inspect_brep_history(buf: &[u8]) -> InspectedBrep {
         sha: None,
         empty_history,
         history_boundary,
-        cached_history_header: None,
+        scanned_history: None,
     }
 }
 
@@ -1317,7 +1325,7 @@ fn inspect_brep_with_header(
 
     let empty_history =
         history_boundary.and_then(|limit| buf.get(limit..)) == Some(EMPTY_HISTORY_TAIL.as_slice());
-    let cached_history_header = if cache_history_header
+    let scanned_history = if cache_history_header
         && kernel
             .as_ref()
             .and_then(KernelFraming::asm_header)
@@ -1329,10 +1337,14 @@ fn inspect_brep_with_header(
             .map_or(cadmpeg_asm::kernel_header::RefWidth::Eight, |header| {
                 header.width
             });
+        let mut framing = HistoryFraming::scan(buf, width, history_boundary.unwrap_or(0));
         Some(
-            match HistoryHeaderIndex::read(buf, width, history_boundary.unwrap_or(0)) {
-                Some(header) => CachedHistoryHeader::Decoded(Arc::new(header)),
-                None => CachedHistoryHeader::Absent,
+            match HistoryHeaderIndex::read_from_framing(buf, width, &framing) {
+                Some(index) => {
+                    framing.delta_offsets.shrink_to_fit();
+                    ScannedHistory::Framed(Arc::new(FramedHistory { framing, index }))
+                }
+                None => ScannedHistory::Unusable,
             },
         )
     } else {
@@ -1343,7 +1355,7 @@ fn inspect_brep_with_header(
         sha,
         empty_history,
         history_boundary,
-        cached_history_header,
+        scanned_history,
     }
 }
 
@@ -2184,7 +2196,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     sha,
                     empty_history,
                     history_boundary,
-                    cached_history_header,
+                    scanned_history,
                 }) = framing.take()
                 {
                     breps.push(BrepFacts {
@@ -2194,7 +2206,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         sha256: sha,
                         empty_history,
                         history_boundary,
-                        cached_history_header,
+                        scanned_history,
                         lazy: false,
                     });
                 }
@@ -2219,7 +2231,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         sha256: None,
                         empty_history: false,
                         history_boundary: None,
-                        cached_history_header: None,
+                        scanned_history: None,
                         lazy: false,
                     });
                 }
@@ -2233,7 +2245,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     sha,
                     empty_history,
                     history_boundary,
-                    cached_history_header,
+                    scanned_history,
                 } = framing.unwrap_or_else(|| {
                     inspect_brep_with_header(
                         buf,
@@ -2250,7 +2262,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     sha256: sha,
                     empty_history,
                     history_boundary,
-                    cached_history_header,
+                    scanned_history,
                     lazy: false,
                 });
                 if let (Some(bytes), Some(buffers)) = (solved, buffers.as_deref_mut()) {
@@ -2280,7 +2292,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                     sha256: Some(Sha256Digest::from_bytes([0; 32])),
                     empty_history: false,
                     history_boundary: None,
-                    cached_history_header: None,
+                    scanned_history: None,
                     lazy: true,
                 });
             }
@@ -2338,7 +2350,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                 sha,
                 empty_history,
                 history_boundary,
-                cached_history_header,
+                scanned_history,
             } = facts;
             if let Some(entry) = entries.get_mut(entry_idx) {
                 fill_brep_attributes(buf, kernel.as_ref(), sha.as_ref(), &mut entry.attributes);
@@ -2348,7 +2360,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                 brep.sha256 = sha;
                 brep.empty_history = empty_history;
                 brep.history_boundary = history_boundary;
-                brep.cached_history_header = cached_history_header;
+                brep.scanned_history = scanned_history;
             }
         }
     }

@@ -652,3 +652,39 @@ fn rejects_hostile_and_malformed_xml_reps_without_panicking() {
         .iter()
         .any(|l| ThreeDxmlLossCode::AuthoredTessellationOpaque.matches(l)));
 }
+
+#[test]
+fn a_line_width_that_is_no_number_is_reported_and_keeps_the_color() {
+    let model = br#"<?xml version="1.0" encoding="utf-8" ?>
+<Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<Header><SchemaVersion>4.3</SchemaVersion><Title>Width</Title></Header>
+	<ProductStructure root="1">
+		<Reference3D id="1" name="Part"/>
+		<ReferenceRep id="2" name="Edges" format="TESSELLATED" version="1.2" associatedFile="urn:3DXML:Edges.3DRep"/>
+		<InstanceRep id="3" name="InstRep">
+			<IsAggregatedBy>1</IsAggregatedBy>
+			<IsInstanceOf>2</IsInstanceOf>
+		</InstanceRep>
+	</ProductStructure>
+</Model_3dxml>
+"#;
+    let rep = br#"<?xml version="1.0" encoding="utf-8" ?>
+<XMLRepresentation version="1.2" xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<Root xsi:type="BagRepType">
+		<Edges>
+			<LineAttributes width="abc">
+				<Color xsi:type="RGBAColorType" red="0" green="1" blue="0" alpha="1"/>
+			</LineAttributes>
+			<Polyline name="Border" vertices="0 0 0, 10 0 0"/>
+		</Edges>
+	</Root>
+</XMLRepresentation>
+"#;
+    let result = decode_design(&build_archive(model, &[("Edges.3DRep", rep)]));
+    assert_eq!(result.ir().model.appearances.len(), 1);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| ThreeDxmlLossCode::TessellationInvalid.matches(loss)));
+}

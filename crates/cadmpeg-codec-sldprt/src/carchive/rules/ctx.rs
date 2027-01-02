@@ -2,6 +2,7 @@
 //! chain it names, and the backed-up sketch geometry records.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::sync::Arc;
 
@@ -624,7 +625,7 @@ fn contextcomp_body(r: &mut Reader<'_>) -> Res<V> {
         "A"
     } else {
         xform(r)?;
-        let mut c = vec![0; 12];
+        let mut c = [0; 12].to_vec();
         c.extend_from_slice(&[0xff; 4]);
         if r.zeros(r.p, 10)
             && r.p.checked_add(26).is_some_and(|at| isver(r, at))
