@@ -137,6 +137,17 @@ fn name_of(material: &Value) -> Option<&str> {
     material.get("name").and_then(Value::as_str)
 }
 
+/// `items` in their stated order, grouped by section.
+fn by_section(
+    items: impl IntoIterator<Item = (&'static str, String)>,
+) -> BTreeMap<&'static str, Vec<String>> {
+    let mut sections = BTreeMap::<_, Vec<_>>::new();
+    for (section, item) in items {
+        sections.entry(section).or_default().push(item);
+    }
+    sections
+}
+
 pub(crate) struct Looks<'a> {
     appearances: Option<&'a Value>,
     faces: BTreeMap<Option<&'a str>, Vec<(usize, &'a Value)>>,
@@ -149,8 +160,10 @@ pub(crate) struct Looks<'a> {
     assigned: Vec<(BodyId, String)>,
     /// The looks that no body or face has yet, by their path.
     unplaced: BTreeSet<String>,
-    unread_opacities: BTreeSet<String>,
-    unread_fields: BTreeSet<String>,
+    /// The opacities and fields of looks that do not read, each with the
+    /// section that holds it.
+    unread_opacities: BTreeSet<(&'static str, String)>,
+    unread_fields: BTreeSet<(&'static str, String)>,
     unread_data: BTreeSet<String>,
     migrated_bodies: BTreeSet<String>,
     migrated_appearances: BTreeSet<String>,
@@ -220,20 +233,24 @@ impl<'a> Looks<'a> {
         self
     }
 
-    fn appearance(&mut self, look: &Value) -> Option<(String, Value)> {
+    /// The record of `look`, which `section` holds.
+    fn appearance(&mut self, section: &'static str, look: &Value) -> Option<(String, Value)> {
         let (key, record, unread) = appearance(look)?;
         let name = look.get("name").and_then(Value::as_str).unwrap_or("");
         if let Some(opacity) = unread_opacity(look) {
             self.unread_opacities
-                .insert(format!("{name:?} ({opacity})"));
+                .insert((section, format!("{name:?} ({opacity})")));
         }
-        self.unread_fields
-            .extend(unread.iter().map(|field| format!("{name:?} ({field})")));
+        self.unread_fields.extend(
+            unread
+                .iter()
+                .map(|field| (section, format!("{name:?} ({field})"))),
+        );
         Some((key, record))
     }
 
     fn record_with_origin(&mut self, look: &Value, migrated: bool) -> Option<String> {
-        let (key, record) = self.appearance(look)?;
+        let (key, record) = self.appearance("appearances", look)?;
         let appearance_id = id("appearance", &key);
         if migrated {
             self.migrated_appearances.insert(appearance_id.clone());
@@ -265,7 +282,7 @@ impl<'a> Looks<'a> {
             let look = user
                 .and_then(|user| user.get("appearance"))
                 .filter(|look| !look.is_null());
-            let read = look.and_then(|look| self.appearance(look));
+            let read = look.and_then(|look| self.appearance("user_materials", look));
             if look.is_some() && read.is_none() {
                 self.unplaced.insert(format!("user_materials/{name}"));
             }
@@ -452,58 +469,44 @@ impl<'a> Looks<'a> {
     /// The looks and their fields that no neutral record states, each with the
     /// section that holds them.
     fn losses(self) -> Vec<(&'static str, LossNote)> {
-        let (materials, rest): (BTreeSet<_>, BTreeSet<_>) = self
-            .unplaced
-            .into_iter()
-            .partition(|path| path.starts_with("materials/"));
-        let (visibility, looks): (BTreeSet<_>, BTreeSet<_>) = rest
-            .into_iter()
-            .partition(|path| path.starts_with("visibility/"));
-        let unplaced = "looks that do not read, or that name no decoded body or face, stay in the \
-                        retained section";
+        let unplaced = self.unplaced.into_iter().map(|path| {
+            let section = match path.split_once('/') {
+                Some(("materials", _)) => "materials",
+                Some(("user_materials", _)) => "user_materials",
+                Some(("visibility", _)) => "visibility",
+                _ => "appearances",
+            };
+            (section, path)
+        });
+        let data = self.unread_data.into_iter();
         [
             (
-                "appearances",
                 SolidcraftLossCode::LookOpacityUnread,
-                self.unread_opacities,
+                by_section(self.unread_opacities),
                 "looks whose opacity is not in 0 to 1 are read as opaque",
             ),
             (
-                "appearances",
                 SolidcraftLossCode::LookUnplaced,
-                looks,
-                unplaced,
+                by_section(unplaced),
+                "looks that do not read, or that name no decoded body or face, stay in the \
+                 retained section",
             ),
             (
-                "materials",
-                SolidcraftLossCode::LookUnplaced,
-                materials,
-                unplaced,
-            ),
-            (
-                "visibility",
-                SolidcraftLossCode::LookUnplaced,
-                visibility,
-                unplaced,
-            ),
-            (
-                "appearances",
                 SolidcraftLossCode::LookParameterUnread,
-                self.unread_fields,
+                by_section(self.unread_fields),
                 "look fields that are not numbers stay in the retained section",
             ),
             (
-                "user_materials",
                 SolidcraftLossCode::MaterialDataUndecoded,
-                self.unread_data,
+                by_section(data.map(|part| ("user_materials", part))),
                 "material data that does not read stays in the retained section",
             ),
         ]
         .into_iter()
-        .filter(|(_, _, items, _)| !items.is_empty())
-        .map(|(section, code, items, text)| {
-            let items: Vec<_> = items.into_iter().collect();
-            (section, code.note(format!("{text}: {}", items.join(", "))))
+        .flat_map(|(code, sections, text)| {
+            sections.into_iter().map(move |(section, items)| {
+                (section, code.note(format!("{text}: {}", items.join(", "))))
+            })
         })
         .collect()
     }

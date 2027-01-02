@@ -5,7 +5,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::section::{
-    plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection, CylinderSectionLimits,
+    circle_section, plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
+    CylinderSectionLimits,
 };
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -328,14 +329,12 @@ fn section(
         SolvedSurfaceGeometry::Sphere(sphere) => {
             let (center, radius) =
                 plane_sphere(cutting, sphere.center().get(), sphere.radius().get())?;
-            CircleCurve::try_new(
+            circle_section(
                 center,
                 turned(center),
                 *plane.frame().reference().as_raw(),
                 radius,
             )
-            .ok()
-            .map(SolvedCurveGeometry::Circle)
         }
         SolvedSurfaceGeometry::Plane(second) => {
             let mut line = plane_plane(

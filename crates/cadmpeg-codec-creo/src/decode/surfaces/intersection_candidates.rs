@@ -4,6 +4,7 @@
 use crate::vecmath::{add, cross, normalize, scale, sub};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::geometry::section::circle_section;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::{
@@ -126,18 +127,13 @@ pub(super) fn circle_candidate(
     radius: f64,
     tag: &'static str,
 ) -> Option<Component> {
-    Some((
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::from(center),
-                Vector3::from(axis),
-                Vector3::from(reference),
-                radius,
-            )
-            .ok()?,
-        )),
-        tag,
-    ))
+    let circle = circle_section(
+        Point3::from(center),
+        Vector3::from(axis),
+        Vector3::from(reference),
+        radius,
+    )?;
+    Some((CurveGeometry::Solved(circle), tag))
 }
 
 /// The figure of a carrier in one plane: across a direction it runs along, or

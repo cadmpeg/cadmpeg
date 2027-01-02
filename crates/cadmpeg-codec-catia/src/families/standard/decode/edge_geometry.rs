@@ -11,8 +11,8 @@ use cadmpeg_ir::eval::carrier_ends::edge_curve_misses;
 use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_angle_within};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, TorusSurface};
 use cadmpeg_ir::geometry::section::{
-    equal_cylinders, plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
-    CylinderSectionLimits,
+    circle_section, equal_cylinders, plane_cone, plane_cylinder, plane_plane, plane_sphere,
+    CylinderSection, CylinderSectionLimits,
 };
 use cadmpeg_ir::index::ModelIndex;
 
@@ -568,7 +568,10 @@ fn support_section(
                 (point.distance(center) - radius).abs() <= SPHERE_SECTION_ENDPOINT_TOLERANCE
             };
             (on_circle(start) && on_circle(end))
-                .then(|| section_circle(center, normal, radius))
+                .then(|| {
+                    let reference = *normal.derived_reference().as_raw();
+                    circle_section(center, *normal.as_raw(), reference, radius)
+                })
                 .flatten()
         }
         [Cylinder(cylinder), Plane(plane)] | [Plane(plane), Cylinder(cylinder)] => {
@@ -582,12 +585,15 @@ fn support_section(
                 CylinderSectionLimits {
                     parallel: CYLINDER_PLANE_CONIC_TOLERANCE,
                     perpendicular: CYLINDER_PLANE_CONIC_TOLERANCE,
-                    contact: 0.0,
+                    contact: STANDARD_SURFACE_POINT_TOLERANCE / radius,
                 },
             )?;
             match section {
                 CylinderSection::Rulings { .. } => line(*axis.as_raw()),
-                CylinderSection::Circle { center } => section_circle(center, normal, radius),
+                CylinderSection::Circle { .. } => {
+                    let reference = *normal.derived_reference().as_raw();
+                    section.conic(*normal.as_raw(), reference, radius)
+                }
                 CylinderSection::Ellipse {
                     center,
                     major_direction,
@@ -704,13 +710,6 @@ fn endpoints_on_ellipse(
         (along * along + across * across - 1.0).abs() <= CYLINDER_PLANE_CONIC_TOLERANCE
     };
     on(start) && on(end)
-}
-
-fn section_circle(center: Point3, normal: UnitVector3, radius: f64) -> Option<SolvedCurveGeometry> {
-    let reference = *normal.derived_reference().as_raw();
-    CircleCurve::try_new(center, *normal.as_raw(), reference, radius)
-        .ok()
-        .map(SolvedCurveGeometry::Circle)
 }
 
 pub(super) fn standard_native_support_witness(

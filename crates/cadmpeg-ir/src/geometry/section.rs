@@ -65,6 +65,20 @@ pub fn plane_sphere(
     })
 }
 
+/// The circle about `center` that turns about `normal` and starts at
+/// `reference`. `None` where the frame or the radius is not admitted.
+#[must_use]
+pub fn circle_section(
+    center: Point3,
+    normal: Vector3,
+    reference: Vector3,
+    radius: f64,
+) -> Option<SolvedCurveGeometry> {
+    CircleCurve::try_new(center, normal, reference, radius)
+        .ok()
+        .map(SolvedCurveGeometry::Circle)
+}
+
 /// The curve in which a plane cuts a circular cylinder.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CylinderSection {
@@ -107,11 +121,7 @@ impl CylinderSection {
     ) -> Option<SolvedCurveGeometry> {
         match self {
             Self::Rulings { .. } => None,
-            Self::Circle { center } => {
-                CircleCurve::try_new(center, normal, circle_reference, radius)
-                    .ok()
-                    .map(SolvedCurveGeometry::Circle)
-            }
+            Self::Circle { center } => circle_section(center, normal, circle_reference, radius),
             Self::Ellipse {
                 center,
                 major_direction,

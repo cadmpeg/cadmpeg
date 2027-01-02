@@ -26,7 +26,8 @@ use cadmpeg_ir::geometry::blends::BlendCrossSection;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::section::{
-    plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection, CylinderSectionLimits,
+    circle_section, plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
+    CylinderSectionLimits,
 };
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -874,19 +875,13 @@ fn plane_sphere_intersection(
         sphere.center().get(),
         sphere.radius().get(),
     )?;
-    let curve = CircleCurve::try_new(
+    let curve = circle_section(
         center,
         *normal.as_raw(),
         *normal.derived_reference().as_raw(),
         radius,
-    )
-    .ok()?;
-    conic_arc_about(
-        *normal.as_raw(),
-        &SolvedCurveGeometry::Circle(curve),
-        span,
-        mid_hint,
-    )
+    )?;
+    conic_arc_about(*normal.as_raw(), &curve, span, mid_hint)
 }
 
 fn plane_cone_intersection(
