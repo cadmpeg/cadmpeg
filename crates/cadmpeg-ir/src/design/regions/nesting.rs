@@ -13,7 +13,62 @@ pub struct Nesting {
     inside: Vec<Vec<usize>>,
 }
 
+/// The loop that holds all others: the first of the largest of `areas`, where
+/// each other loop lies inside it and no two of the others cross. `lies_inside`
+/// takes the inner loop first. `None` where there is no such loop.
+///
+/// # Errors
+///
+/// The first error of `lies_inside` or `cross`.
+pub fn outer_of_all<E>(
+    areas: &[f64],
+    mut lies_inside: impl FnMut(usize, usize) -> Result<bool, E>,
+    mut cross: impl FnMut(usize, usize) -> Result<bool, E>,
+) -> Result<Option<usize>, E> {
+    let Some(outer) = (0..areas.len()).reduce(|best, at| {
+        if areas[at].abs() > areas[best].abs() {
+            at
+        } else {
+            best
+        }
+    }) else {
+        return Ok(None);
+    };
+    for inner in (0..areas.len()).filter(|&at| at != outer) {
+        if !lies_inside(inner, outer)? {
+            return Ok(None);
+        }
+        for other in (0..areas.len()).skip(inner).skip(1) {
+            if other != outer && cross(inner, other)? {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(outer))
+}
+
 impl Nesting {
+    /// The owner of a hole: of `outers`, the one of least area for which `holds`
+    /// answers, with that answer. `holds` is asked in ascending order of area,
+    /// and `outers` is left in that order.
+    ///
+    /// # Errors
+    ///
+    /// The first error of `holds`.
+    pub fn nearest_owner<'a, T, R, E>(
+        outers: &'a mut [T],
+        area: impl Fn(&T) -> f64,
+        mut holds: impl FnMut(&T) -> Result<Option<R>, E>,
+    ) -> Result<Option<(&'a T, R)>, E> {
+        outers.sort_by(|left, right| area(left).total_cmp(&area(right)));
+        for outer in outers.iter() {
+            if let Some(answer) = holds(outer)? {
+                return Ok(Some((outer, answer)));
+            }
+        }
+        Ok(None)
+    }
+
     /// The nesting of `count` loops, where `contains` tells whether its first
     /// loop holds its second.
     pub fn new(count: usize, mut contains: impl FnMut(usize, usize) -> bool) -> Self {

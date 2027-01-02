@@ -5,17 +5,18 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::numeric::planar::rings::{
-    loop_crosses_itself, loop_lies_inside, loops_cross, polygon_sides,
-};
-use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::design::regions::nesting::outer_of_all;
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::ChordLoop;
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::eval::decode::{nurbs_curve_point_at, nurbs_surface_point};
+use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
 use cadmpeg_ir::geometry::{
@@ -42,6 +43,10 @@ use crate::parser::{ConsCurvePartner, FaceLoopSegment, TopPair, VdaEntity, VdaEn
 use crate::polynomial::{self, PolyConsSegment, PolyCurveSegment, SurfEvalRef};
 
 const LOOP_SAMPLE_STEPS: usize = 16;
+/// The chords by which a loop is tested for a crossing leave their curve by at
+/// most this part of the parameter span of the surface.
+const CHORD_ERROR: f64 = 1.0e-4;
+const MAX_SEGMENT_CHORDS: usize = 4096;
 const EDGE_VOLUME_STEPS: usize = 4;
 const EPS_PARAM_MATCH: f64 = 1.0e-5;
 const EPS_MIN_INTERVAL: f64 = 1.0e-12;
@@ -95,6 +100,8 @@ pub(crate) struct TrimmedFaceInfo {
     pub(crate) surface_id: SurfaceId,
     pub(crate) loop_ids: Vec<LoopId>,
     pub(crate) interior_uv: [f64; 2],
+    /// A hole of the face lies inside another of its holes.
+    pub(crate) hole_in_hole: bool,
     pub(crate) coedges: Vec<TrimmedCoedgeInfo>,
 }
 
@@ -127,8 +134,10 @@ struct PreparedLoop {
     segments: Vec<PreparedSegment>,
     signed_area: f64,
     polygon_uv: Vec<Point2>,
-    /// The distance within which two sides of `polygon_uv` only touch: the
-    /// closing tolerance, or the farthest a curve leaves its chord.
+    /// The loop as chords, by which a crossing is proved. `None` where a
+    /// segment has no such form.
+    chords: Option<ChordLoop>,
+    /// The widest gap that closes the loop.
     contact: f64,
 }
 
@@ -226,7 +235,7 @@ fn validate_and_prepare_loops(input: &TrimmedFaceInput<'_>) -> Result<Vec<Prepar
             return Err(format!("loop {lp_idx} is empty"));
         }
         let mut prepared = Vec::with_capacity(loop_segs.len());
-        let mut contact = uv_close_tol;
+        let mut runs = Some(Vec::new());
         for seg_spec in loop_segs {
             let cons = input
                 .cons_by_name
@@ -275,22 +284,26 @@ fn validate_and_prepare_loops(input: &TrimmedFaceInput<'_>) -> Result<Vec<Prepar
 
             let mut uv_samples = Vec::with_capacity(LOOP_SAMPLE_STEPS);
             let denom = f64_from_index(LOOP_SAMPLE_STEPS).unwrap_or(1.0);
-            let parameter =
-                |step: f64| seg_spec.t_start + (seg_spec.t_end - seg_spec.t_start) * (step / denom);
-            let at = |step: f64| {
-                polynomial::eval_cons_and_deriv(cons.knots, cons.segments, parameter(step))
-                    .map(|(uv, _)| uv)
-            };
             for step in 0..LOOP_SAMPLE_STEPS {
                 let step = f64_from_index(step).unwrap_or(0.0);
-                let [uv, middle, next] = [at(step)?, at(step + 0.5)?, at(step + 1.0)?];
-                let [from, middle, to] = [uv, middle, next].map(Point2::from);
-                let chord = PlanarSegment::Line {
-                    start: from,
-                    end: to,
-                };
-                contact = contact.max(chord.distance(middle));
+                let parameter =
+                    seg_spec.t_start + (seg_spec.t_end - seg_spec.t_start) * (step / denom);
+                let (uv, _) =
+                    polynomial::eval_cons_and_deriv(cons.knots, cons.segments, parameter)?;
                 uv_samples.push(uv);
+            }
+
+            let run = PlanarSpans::build(&pcurve).and_then(|spans| {
+                spans.chord_run(
+                    None,
+                    CHORD_ERROR * uv_span,
+                    MAX_SEGMENT_CHORDS,
+                    seg_spec.t_start > seg_spec.t_end,
+                )
+            });
+            match (&mut runs, run) {
+                (Some(runs), Some(run)) => runs.push(run),
+                _ => runs = None,
             }
 
             prepared.push(PreparedSegment {
@@ -338,14 +351,19 @@ fn validate_and_prepare_loops(input: &TrimmedFaceInput<'_>) -> Result<Vec<Prepar
             return Err(format!("loop {lp_idx} has degenerate zero UV area"));
         }
         let polygon_uv: Vec<Point2> = polygon_uv.into_iter().map(Point2::from).collect();
-        if loop_crosses_itself(&polygon_sides(&polygon_uv), contact) {
+        let chords = runs.map(|runs| ChordLoop::new(&runs));
+        if chords
+            .as_ref()
+            .is_some_and(|chords| chords.crosses_itself(uv_close_tol))
+        {
             return Err(format!("loop {lp_idx} crosses itself"));
         }
         prepared_loops.push(PreparedLoop {
             segments: prepared,
             signed_area,
             polygon_uv,
-            contact,
+            chords,
+            contact: uv_close_tol,
         });
     }
 
@@ -460,39 +478,36 @@ pub(crate) fn try_lower_trimmed_face(
         Err(err) => return Ok(Err(err)),
     };
 
-    // Determine outer loop (largest |signed area|) and verify inner containment.
-    let mut outer_idx = 0_usize;
-    let mut best_area = prepared_loops[0].signed_area.abs();
-    for (idx, lp) in prepared_loops.iter().enumerate().skip(1) {
-        let mag = lp.signed_area.abs();
-        if mag > best_area {
-            best_area = mag;
-            outer_idx = idx;
-        }
-    }
-    let sides: Vec<_> = prepared_loops
-        .iter()
-        .map(|lp| polygon_sides(&lp.polygon_uv))
-        .collect();
-    let outer = &prepared_loops[outer_idx];
-    for (idx, lp) in prepared_loops.iter().enumerate() {
-        if idx == outer_idx {
-            continue;
-        }
-        let contact = lp.contact.max(outer.contact);
-        if !loop_lies_inside(&sides[idx], &sides[outer_idx], contact) {
-            return Ok(Err(format!(
-                "loop {idx} is not contained inside outer loop {outer_idx}"
-            )));
-        }
-        for (other, holed) in prepared_loops.iter().enumerate().skip(idx).skip(1) {
-            if other != outer_idx
-                && loops_cross(&sides[idx], &sides[other], lp.contact.max(holed.contact))
-            {
-                return Ok(Err(format!("loops {idx} and {other} cross")));
-            }
-        }
-    }
+    // The outer loop has the largest |signed area|. Each other loop starts
+    // inside it, and no two loops are proved to cross.
+    let cross = |first: usize, second: usize| {
+        let (first, second) = (&prepared_loops[first], &prepared_loops[second]);
+        first
+            .chords
+            .as_ref()
+            .zip(second.chords.as_ref())
+            .is_some_and(|(chords, others)| chords.crosses(others, first.contact))
+    };
+    let holds = |outer: usize, inner: usize| {
+        encloses(
+            prepared_loops[outer].polygon_uv.iter().copied(),
+            prepared_loops[inner].polygon_uv[0],
+        )
+    };
+    let areas: Vec<f64> = prepared_loops.iter().map(|lp| lp.signed_area).collect();
+    let Ok(outer) = outer_of_all(
+        &areas,
+        |inner, outer| Ok::<_, Infallible>(holds(outer, inner) && !cross(inner, outer)),
+        |first, second| Ok(cross(first, second)),
+    );
+    let Some(outer_idx) = outer else {
+        return Ok(Err(
+            "the loops are not one outer loop with holes inside it, or two loops cross".to_owned(),
+        ));
+    };
+    let holes = || (0..areas.len()).filter(|&at| at != outer_idx);
+    let hole_in_hole =
+        holes().any(|outer| holes().any(|inner| inner != outer && holds(outer, inner)));
 
     // Orient outer loop CCW (signed area > 0) and inner loops CW (< 0).
     for (idx, lp) in prepared_loops.iter_mut().enumerate() {
@@ -761,6 +776,7 @@ pub(crate) fn try_lower_trimmed_face(
         surface_id: surf_id,
         loop_ids,
         interior_uv,
+        hole_in_hole,
         coedges: coedge_infos,
     }))
 }

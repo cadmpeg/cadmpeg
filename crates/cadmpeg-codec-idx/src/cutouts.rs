@@ -19,7 +19,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::merged_bounds;
-use cadmpeg_ir::numeric::planar::rings::{loop_is_simple, loops_meet};
+use cadmpeg_ir::numeric::planar::rings::{loop_is_simple, loops_apart, loops_meet};
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
 use cadmpeg_ir::topology::{
@@ -304,18 +304,7 @@ impl ClosedLoop2d {
     /// Returns `true` if `self` and `other` have strictly disjoint interiors
     /// and strictly separated boundaries (neither touches, intersects, nor nests).
     pub(crate) fn strictly_disjoint_from(&self, other: &Self) -> bool {
-        if loops_meet(&self.sides(), &other.sides(), GEOM_INTERSECT_TOL_MM) {
-            return false;
-        }
-        let ps = other.sample_interior_boundary_point();
-        if self.contains_point_strictly(ps) {
-            return false;
-        }
-        let po = self.sample_interior_boundary_point();
-        if other.contains_point_strictly(po) {
-            return false;
-        }
-        true
+        loops_apart(&self.sides(), &other.sides(), GEOM_INTERSECT_TOL_MM)
     }
 }
 

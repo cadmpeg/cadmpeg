@@ -16,7 +16,9 @@ use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::encloses;
-use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, loops_meet, polygon_sides};
+use cadmpeg_ir::numeric::planar::rings::{
+    loop_crosses_itself, loops_apart, loops_meet, polygon_sides,
+};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, PositiveLength, UnitVector3};
 
@@ -540,9 +542,7 @@ pub(crate) fn signed_area(vertices: &[[f64; 2]]) -> f64 {
 }
 
 fn loops_disjoint(a: &Loop2D, b: &Loop2D) -> bool {
-    !loops_meet(&a.sides(), &b.sides(), AXIS_TOL)
-        && !a.contains_point(b.sample_point())
-        && !b.contains_point(a.sample_point())
+    loops_apart(&a.sides(), &b.sides(), AXIS_TOL)
 }
 
 #[cfg(test)]

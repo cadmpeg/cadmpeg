@@ -9,8 +9,7 @@ use crate::word::short_class_index;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::numeric::planar::{
-    point_segment_distance, polygon_boundaries_intersect, ray_crosses, segments_intersect,
-    strictly_inside_polygon,
+    point_segment_distance, ray_crosses, segments_intersect, strictly_inside_polygon,
 };
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
@@ -2653,45 +2652,35 @@ fn planar_trim(
         {
             return None;
         }
-        let mut outer_index = None;
-        for (index, outer) in polygons.iter().enumerate() {
-            let mut contains_all = true;
-            for (inner_index, inner) in polygons.iter().enumerate() {
-                if index == inner_index {
-                    continue;
-                }
-                if !polygon_inside_polygon(inner, outer, sampling_tolerance, work)? {
-                    contains_all = false;
-                    break;
-                }
-            }
-            if contains_all {
-                for circle in &circles {
-                    if !work.charge_by(outer.points.len()) {
-                        return None;
-                    }
-                    if !circle_inside_polygon(&outer.points, *circle, sampling_tolerance) {
-                        contains_all = false;
-                        break;
-                    }
-                }
-            }
-            if contains_all && outer_index.replace(index).is_some() {
+        let areas: Vec<f64> = polygons
+            .iter()
+            .map(|polygon| {
+                cadmpeg_ir::numeric::planar::polygon_area_twice(&polygon.points)
+                    .map_or(0.0, |area| area.get())
+            })
+            .collect();
+        let outer_index = cadmpeg_ir::design::regions::nesting::outer_of_all(
+            &areas,
+            |inner, outer| {
+                polygon_inside_polygon(&polygons[inner], &polygons[outer], sampling_tolerance, work)
+                    .ok_or(())
+            },
+            |left, right| {
+                polygons_overlap(&polygons[left], &polygons[right], sampling_tolerance, work)
+                    .ok_or(())
+            },
+        )
+        .ok()??;
+        let outer_trim = polygons.remove(outer_index);
+        let polygon_holes = polygons;
+        for circle in &circles {
+            if !work.charge_by(outer_trim.points.len())
+                || !circle_inside_polygon(&outer_trim.points, *circle, sampling_tolerance)
+            {
                 return None;
             }
         }
-        let outer_index = outer_index?;
-        let outer_trim = polygons.remove(outer_index);
-        let polygon_holes = polygons;
-        for (index, left) in polygon_holes.iter().enumerate() {
-            let rest = index
-                .checked_add(1)
-                .and_then(|next| polygon_holes.get(next..))?;
-            for right in rest {
-                if polygons_overlap(left, right, sampling_tolerance, work)? {
-                    return None;
-                }
-            }
+        for left in &polygon_holes {
             for circle in &circles {
                 if !work.charge_by(left.points.len())
                     || circle_overlaps_polygon(*circle, &left.points, sampling_tolerance)
@@ -3201,10 +3190,9 @@ impl SweptEdge {
 }
 
 fn is_simple_polygon(polygon: &[Point2], tolerance: f64) -> bool {
-    polygon.len() >= 3
-        && cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
-            .is_some_and(|area| area.get().abs() > tolerance * tolerance)
-        && !polygon_boundaries_intersect(polygon, polygon, tolerance, true)
+    cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
+        .is_some_and(|area| area.get().abs() > tolerance * tolerance)
+        && cadmpeg_ir::numeric::planar::polygon_is_simple(polygon, tolerance)
 }
 
 fn triangulate_polygon(

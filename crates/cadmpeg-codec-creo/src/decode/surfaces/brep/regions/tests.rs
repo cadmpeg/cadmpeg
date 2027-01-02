@@ -14,8 +14,9 @@ use crate::topology::HalfEdgeId;
 
 use super::super::NativeCurveEvidence;
 use super::{
-    arcs_cross, crosses_itself, group_polygons, lone_loop_crosses_itself, outer_region, partition,
-    segment_arc_crosses, simple_polygon, CircularArc, PolygonExtent, PolygonGroupMode, EPS_REGION,
+    arcs_cross, crosses_itself, group_polygons, outer_region, partition, segment_arc_crosses,
+    simple_polygon, straight_loop_crosses_itself, CircularArc, PolygonExtent, PolygonGroupMode,
+    EPS_REGION,
 };
 
 #[test]
@@ -268,66 +269,103 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
     }
 }
 
-#[test]
-fn a_face_with_one_loop_that_crosses_itself_is_told_apart() {
-    for (corners, crosses) in [
-        ([[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 3.0]], false),
-        ([[0.0, 0.0], [4.0, 4.0], [4.0, 0.0], [0.0, 3.0]], true),
-    ] {
-        let mut vertices = BTreeMap::new();
-        let mut bindings = Vec::new();
-        let mut half_edges = Vec::new();
-        for (index, corner) in (1_u32..).zip(corners) {
-            let edge = HalfEdgeId {
-                curve_id: index,
-                side: crate::topology::Side::Zero,
-            };
-            half_edges.push(edge);
-            vertices.insert(index, [corner[0], corner[1], 0.0]);
-            bindings.push(crate::topology::HalfEdgeVertexIncidence {
-                half_edge: edge,
-                start_vertex_id: NonZeroU32::new(index).expect("vertex"),
-                end_vertex_id: NonZeroU32::new(index % 4 + 1),
-            });
-        }
-        let lp = crate::test_support::closed_loop(NonZeroU32::new(1), half_edges);
-        let map = bindings
-            .iter()
-            .map(|binding| (binding.half_edge, binding))
-            .collect();
-        let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0],
+/// Whether the one loop through `corners` on a plane is told to cross itself.
+/// The side from corner `at` has a line, or else a circle without a range.
+fn straight_loop_crosses(corners: &[[f64; 2]], straight: impl Fn(usize) -> bool) -> bool {
+    let count = u32::try_from(corners.len()).expect("corners");
+    let mut curves = Vec::new();
+    let mut vertices = BTreeMap::new();
+    let mut bindings = Vec::new();
+    let mut half_edges = Vec::new();
+    for (at, (index, corner)) in (1_u32..).zip(corners).enumerate() {
+        let edge = HalfEdgeId {
+            curve_id: index,
+            side: crate::topology::Side::Zero,
+        };
+        half_edges.push(edge);
+        vertices.insert(index, [corner[0], corner[1], 0.0]);
+        bindings.push(crate::topology::HalfEdgeVertexIncidence {
+            half_edge: edge,
+            start_vertex_id: NonZeroU32::new(index).expect("vertex"),
+            end_vertex_id: NonZeroU32::new(index % count + 1),
+        });
+        let next = corners[(at + 1) % corners.len()];
+        let start = Point3::new(corner[0], corner[1], 0.0);
+        let geometry = if straight(at) {
+            let direction = Point3::new(next[0], next[1], 0.0)
+                .vector_from(start)
+                .unit()
+                .expect("direction");
+            SolvedCurveGeometry::Line(LineCurve::try_new(start, direction).expect("line"))
+        } else {
+            SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    corner[0].hypot(corner[1]),
+                )
+                .expect("circle"),
+            )
+        };
+        curves.push(Curve::new(
+            CurveId::compose(&crate::identity::VISIBGEOM_CURVE, index),
+            CurveGeometry::Solved(geometry),
         ));
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::default();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-            .expect("context");
-        let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-        let found = lone_loop_crosses_itself(
-            &ctx,
-            &[&lp],
-            &super::super::FaceBoundary {
-                face_id: 1,
-                surface: &surface,
-                incidence: &map,
-                vertices: &vertices,
-                native_pcurves: &NativePcurveCandidates::new(),
-                chart_paths: &crate::curve::ChartPaths::default(),
-                curves: NativeCurveEvidence {
-                    model_curves: &[],
-                    curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
-                        std::iter::empty::<&str>(),
-                        "creo:visibgeom:curve#",
-                    ),
-                    source_carriers: &carriers,
-                },
-            },
-        )
-        .expect("trace");
-        assert_eq!(found, crosses);
     }
+    let lp = crate::test_support::closed_loop(NonZeroU32::new(1), half_edges);
+    let map = bindings
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect();
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    straight_loop_crosses_itself(
+        &lp,
+        &super::super::FaceBoundary {
+            face_id: 1,
+            surface: &surface,
+            incidence: &map,
+            vertices: &vertices,
+            native_pcurves: &NativePcurveCandidates::new(),
+            chart_paths: &crate::curve::ChartPaths::default(),
+            curves: NativeCurveEvidence {
+                model_curves: &curves,
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
+                    curves.iter().map(|curve| curve.id.as_str()),
+                    "creo:visibgeom:curve#",
+                ),
+                source_carriers: &carriers,
+            },
+        },
+    )
+}
+
+#[test]
+fn only_a_loop_of_straight_sides_is_told_to_cross_itself() {
+    let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 3.0]];
+    let bowtie = [[0.0, 0.0], [4.0, 4.0], [4.0, 0.0], [0.0, 3.0]];
+    assert!(!straight_loop_crosses(&square, |_| true));
+    assert!(straight_loop_crosses(&bowtie, |_| true));
+    // A thin C-shaped wall: the chords between the ends of its arcs cross, the
+    // arcs do not.
+    let on = |radius: f64, degrees: f64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        [radius * cos, radius * sin]
+    };
+    let wall = [
+        on(10.0, 10.0),
+        on(10.0, 90.0),
+        on(10.0, 350.0),
+        on(9.9, 350.0),
+        on(9.9, 10.0),
+    ];
+    assert!(straight_loop_crosses(&wall, |_| true));
+    assert!(!straight_loop_crosses(&wall, |at| at == 2 || at == 4));
 }
 
 #[test]

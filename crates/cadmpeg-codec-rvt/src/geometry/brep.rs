@@ -668,13 +668,12 @@ pub(crate) fn emit_geometry_solid(
             // `eval_normal` flips `cross(dS/du, dS/dv)` when `(!orient_flag) ^ face_flip`.
             let flip_outward =
                 (!pf.revt_surf.orient_flag()) ^ face_flip ^ face_normal_flip_adjust[p_idx];
-            let nesting = Nesting::new(loops.len(), |outer, inner| {
-                loops[outer].1.abs() > loops[inner].1.abs()
-                    && loops[inner]
-                        .2
-                        .first()
-                        .is_some_and(|&probe| encloses(loops[outer].2.iter().copied(), probe))
-            });
+            let nesting = nest_by_area(
+                &loops
+                    .iter()
+                    .map(|(_, area, poly)| (area.abs(), poly.as_slice()))
+                    .collect::<Vec<_>>(),
+            );
             let sides: Vec<_> = loops
                 .iter()
                 .map(|(_, _, poly)| {
@@ -888,6 +887,18 @@ pub(crate) fn emit_geometry_solid(
 enum Shared {
     Edge(usize),
     Vertex(usize),
+}
+
+/// The nesting of trim loops, each its area and its polygon: a loop holds a
+/// smaller one of which it encloses the first corner.
+fn nest_by_area(loops: &[(f64, &[[f64; 2]])]) -> Nesting {
+    Nesting::new(loops.len(), |outer, inner| {
+        loops[outer].0 > loops[inner].0
+            && loops[inner]
+                .1
+                .first()
+                .is_some_and(|&probe| encloses(loops[outer].1.iter().copied(), probe))
+    })
 }
 
 fn signed_uv_area(poly: &[[f64; 2]]) -> f64 {
@@ -1148,13 +1159,12 @@ fn face_net_area_ft2(graph: &ObjectGraph, pf: &PreparedFace) -> Option<f64> {
     if loops.is_empty() {
         return None;
     }
-    let nesting = Nesting::new(loops.len(), |outer, inner| {
-        loops[outer].0 > loops[inner].0
-            && loops[inner]
-                .2
-                .first()
-                .is_some_and(|&probe| encloses(loops[outer].2.iter().copied(), probe))
-    });
+    let nesting = nest_by_area(
+        &loops
+            .iter()
+            .map(|(area, _, poly)| (*area, poly.as_slice()))
+            .collect::<Vec<_>>(),
+    );
     let mut net = 0.0_f64;
     for (i, &(_, area3, _)) in loops.iter().enumerate() {
         if nesting.around(i).len().is_multiple_of(2) {

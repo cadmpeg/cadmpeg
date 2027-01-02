@@ -5,16 +5,17 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::numeric::planar::rings::{
-    loop_crosses_itself, loop_lies_inside, loops_cross, polygon_sides,
-};
-use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::design::regions::nesting::outer_of_all;
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::ChordLoop;
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::disjoint_set;
+use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::geometry::nurbs::{
     KnotVector, NurbsCurve, NurbsPoleGrid, NurbsPoles, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -64,6 +65,13 @@ const MIN_TRIM_INTERVAL: f64 = 1.0e-9;
 const PCURVE_LINEAR_UV_TOL: f64 = 1.0e-6;
 /// Samples generated per edge when projecting trim curves onto UV space.
 const CURVE_SAMPLE_STEPS: usize = 8;
+/// The chords by which a loop is tested for a crossing leave their curve by at
+/// most this part of the parameter square.
+const CHORD_ERROR: f64 = 1.0e-4;
+const MAX_SEGMENT_CHORDS: usize = 4096;
+/// The part of the patch size by which an affine patch can differ from its
+/// parallelogram.
+const EPS_AFFINE: f64 = 1.0e-9;
 /// Initial grid resolution used to seed closest-point UV projection.
 const UV_SEED_GRID: usize = 10;
 /// Maximum damped Gauss-Newton iterations for UV closest-point projection.
@@ -217,7 +225,9 @@ struct PreparedTrimSeg {
     p_end: [f64; 3],
     t_range: [f64; 2],
     uv_samples: Vec<[f64; 2]>,
-    contact: f64,
+    /// The segment as chords with their distance from its curve, by which a
+    /// crossing is proved. `None` where that distance is not known.
+    chords: Option<(Vec<Point2>, f64)>,
 }
 
 impl PreparedTrimSeg {
@@ -225,6 +235,9 @@ impl PreparedTrimSeg {
         std::mem::swap(&mut self.p_start, &mut self.p_end);
         self.sense = flip_sense(self.sense);
         self.uv_samples.reverse();
+        if let Some((points, _)) = &mut self.chords {
+            points.reverse();
+        }
         self
     }
 }
@@ -233,9 +246,8 @@ struct PreparedLoop {
     segments: Vec<PreparedTrimSeg>,
     uv_polygon: Vec<[f64; 2]>,
     signed_area: f64,
-    /// The distance within which two sides of `uv_polygon` only touch: the
-    /// farthest a curve leaves its chord.
-    contact: f64,
+    /// The loop as chords. `None` where a segment has no such form.
+    chords: Option<ChordLoop>,
 }
 
 impl PreparedLoop {
@@ -418,7 +430,12 @@ pub(crate) fn lower_cached_brep(
             }
         };
 
-        let Some((outer_idx, interior_uv)) = classify_loops(&loops) else {
+        let Some(ClassifiedLoops {
+            outer: outer_idx,
+            interior_uv,
+            hole_in_hole,
+        }) = classify_loops(&loops)
+        else {
             summary.pending_surfaces = summary
                 .pending_surfaces
                 .checked_add(1)
@@ -430,6 +447,12 @@ pub(crate) fn lower_cached_brep(
             }
             continue;
         };
+        if hole_in_hole {
+            losses.push(SlvsLossCode::HoleInsideHole.note(format!(
+                "surface {surf_handle:08x} has a hole inside another hole; both are kept as \
+                 holes of the face"
+            )));
+        }
 
         let face_idx = face_metas.len();
         let face_id = FaceId::mint(format!("slvs:geometry:face#f{surf_handle:08x}_{surf_idx}"))
@@ -1217,7 +1240,6 @@ fn build_surface_loops(
         let denom = f64_from_index(CURVE_SAMPLE_STEPS).unwrap_or(1.0);
         let mut uv_samples = Vec::with_capacity(CURVE_SAMPLE_STEPS.checked_add(1).unwrap_or(9));
         let mut seed = None;
-        let mut contact = PCURVE_LINEAR_UV_TOL;
         for step in 0..=CURVE_SAMPLE_STEPS {
             let u = f64_from_index(step).unwrap_or(0.0) / denom;
             let frac = if sense == Sense::Forward { u } else { 1.0 - u };
@@ -1237,21 +1259,6 @@ fn build_surface_loops(
                 ));
             }
             seed = Some(uv);
-            if let Some(&from) = uv_samples.last() {
-                let middle = (u - 0.5 / denom).clamp(0.0, 1.0);
-                let frac = if sense == Sense::Forward {
-                    middle
-                } else {
-                    1.0 - middle
-                };
-                let (middle, _) =
-                    patch.project_point(curve.eval(t_lo + (t_hi - t_lo) * frac), seed);
-                let chord = PlanarSegment::Line {
-                    start: Point2::from(from),
-                    end: Point2::from(uv),
-                };
-                contact = contact.max(chord.distance(Point2::from(middle)));
-            }
             uv_samples.push(uv);
         }
 
@@ -1263,7 +1270,7 @@ fn build_surface_loops(
             p_end,
             t_range,
             uv_samples,
-            contact,
+            chords: uv_chords(patch, curve, t_range, sense),
         });
     }
 
@@ -1350,12 +1357,19 @@ fn build_surface_loops(
         if area.abs() <= MIN_UV_AREA {
             return Err("TrimBy loop has near-zero UV area".to_owned());
         }
-        let contact = chain.iter().map(|seg| seg.contact).fold(0.0, f64::max);
-        if loop_crosses_itself(&uv_sides(&uv_polygon), contact) {
+        let chords = chain
+            .iter()
+            .map(|segment| segment.chords.clone())
+            .collect::<Option<Vec<_>>>()
+            .map(|runs| ChordLoop::new(&runs));
+        if chords
+            .as_ref()
+            .is_some_and(|chords| chords.crosses_itself(PCURVE_LINEAR_UV_TOL))
+        {
             return Err("TrimBy loop crosses itself".to_owned());
         }
         loops.push(PreparedLoop {
-            contact,
+            chords,
             segments: chain,
             uv_polygon,
             signed_area: area,
@@ -1365,48 +1379,110 @@ fn build_surface_loops(
     Ok(loops)
 }
 
-fn uv_sides(polygon: &[[f64; 2]]) -> Vec<PlanarSegment> {
-    polygon_sides(
-        &polygon
-            .iter()
-            .copied()
-            .map(Point2::from)
-            .collect::<Vec<_>>(),
+/// The chords of `curve` over `t_range` in the parameters of `patch`, in the
+/// direction of `sense`. Only an affine patch keeps the form of a curve, and
+/// only a Bezier curve states it between its points.
+fn uv_chords(
+    patch: &LoweredSurfacePatch,
+    curve: &LoweredCurve,
+    t_range: [f64; 2],
+    sense: Sense,
+) -> Option<(Vec<Point2>, f64)> {
+    let LoweredCurveKind::Bezier {
+        degree,
+        positions,
+        weights,
+    } = &curve.kind
+    else {
+        return None;
+    };
+    let [origin, along_u, along_v, across] =
+        [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|[u, v]| patch.eval(u, v).0);
+    let difference = |to: [f64; 3], from: [f64; 3]| [0, 1, 2].map(|axis| to[axis] - from[axis]);
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (a, b) = (difference(along_u, origin), difference(along_v, origin));
+    let opposite = [0, 1, 2].map(|axis| along_u[axis] + b[axis]);
+    let mut pole_weights = patch.weights.iter().flatten();
+    let first_weight = *pole_weights.next()?;
+    if patch.deg_m != 1
+        || patch.deg_n != 1
+        || dist3(across, opposite) > EPS_AFFINE * patch.bbox_diag.max(1.0)
+        || pole_weights.any(|&weight| weight != first_weight)
+    {
+        return None;
+    }
+    let (aa, ab, bb) = (dot(a, a), dot(a, b), dot(b, b));
+    let determinant = aa * bb - ab * ab;
+    let poles: Vec<Point2> = positions
+        .iter()
+        .map(|&position| {
+            let offset = difference(position, origin);
+            let (pa, pb) = (dot(offset, a), dot(offset, b));
+            Point2::new(
+                (pa * bb - pb * ab) / determinant,
+                (pb * aa - pa * ab) / determinant,
+            )
+        })
+        .collect();
+    let order = degree.checked_add(1)?;
+    let knots: Vec<f64> = std::iter::repeat_n(0.0, order)
+        .chain(std::iter::repeat_n(1.0, order))
+        .collect();
+    let pcurve = PcurveNurbs::from_lanes(
+        u32::try_from(*degree).ok()?,
+        knots,
+        poles,
+        Some(weights.clone()),
+        false,
+    )
+    .ok()?;
+    PlanarSpans::build(&pcurve)?.chord_run(
+        Some(t_range),
+        CHORD_ERROR,
+        MAX_SEGMENT_CHORDS,
+        sense == Sense::Reversed,
     )
 }
 
-fn classify_loops(loops: &[PreparedLoop]) -> Option<(usize, [f64; 2])> {
-    if loops.is_empty() {
-        return None;
-    }
-    let mut outer_idx = 0usize;
-    let mut max_area = loops[0].signed_area.abs();
-    for (i, lp) in loops.iter().enumerate().skip(1) {
-        let a = lp.signed_area.abs();
-        if a > max_area {
-            max_area = a;
-            outer_idx = i;
-        }
-    }
-    let sides: Vec<_> = loops.iter().map(|lp| uv_sides(&lp.uv_polygon)).collect();
-    let outer = &loops[outer_idx];
-    for (i, lp) in loops.iter().enumerate() {
-        if i == outer_idx {
-            continue;
-        }
-        if !loop_lies_inside(&sides[i], &sides[outer_idx], lp.contact.max(outer.contact)) {
-            return None;
-        }
-        for (other, holed) in loops.iter().enumerate().skip(i.checked_add(1)?) {
-            if other != outer_idx
-                && loops_cross(&sides[i], &sides[other], lp.contact.max(holed.contact))
-            {
-                return None;
-            }
-        }
-    }
-    let interior = mean_uv(&loops[outer_idx].uv_polygon);
-    Some((outer_idx, interior))
+/// The outer trim loop of a face and a point in it.
+struct ClassifiedLoops {
+    outer: usize,
+    interior_uv: [f64; 2],
+    /// A hole of the face lies inside another of its holes.
+    hole_in_hole: bool,
+}
+
+/// The loop of the largest area where each other loop starts inside it and no
+/// two loops are proved to cross.
+fn classify_loops(loops: &[PreparedLoop]) -> Option<ClassifiedLoops> {
+    let cross = |first: usize, second: usize| {
+        let (first, second) = (&loops[first], &loops[second]);
+        first
+            .chords
+            .as_ref()
+            .zip(second.chords.as_ref())
+            .is_some_and(|(chords, others)| chords.crosses(others, PCURVE_LINEAR_UV_TOL))
+    };
+    let holds = |outer: usize, inner: usize| {
+        loops[inner]
+            .uv_polygon
+            .first()
+            .is_some_and(|&first| encloses(loops[outer].uv_polygon.iter().copied(), first))
+    };
+    let areas: Vec<f64> = loops.iter().map(|lp| lp.signed_area).collect();
+    let Ok(outer) = outer_of_all(
+        &areas,
+        |inner, outer| Ok::<_, Infallible>(holds(outer, inner) && !cross(inner, outer)),
+        |first, second| Ok(cross(first, second)),
+    );
+    let outer = outer?;
+    let holes = || (0..loops.len()).filter(|&at| at != outer);
+    Some(ClassifiedLoops {
+        outer,
+        interior_uv: mean_uv(&loops[outer].uv_polygon),
+        hole_in_hole: holes()
+            .any(|first| holes().any(|other| other != first && holds(first, other))),
+    })
 }
 
 fn build_pcurve_nurbs(uv_samples: &[[f64; 2]]) -> Result<PcurveNurbs, CodecError> {

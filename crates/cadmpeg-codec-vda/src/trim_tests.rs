@@ -746,6 +746,95 @@ fn refuses_a_trimming_loop_that_crosses_itself() {
         .any(|loss| VdaLossCode::FaceTrimmingNotTransferred.matches(loss)));
 }
 
+/// A cubic `CONS` along the circle of `radius` about (0.5, 0.5), from one angle
+/// in degrees to another.
+fn arc_cons_stmt(name: &str, radius: f64, [from, to]: [f64; 2]) -> String {
+    let (from, to) = (from.to_radians(), to.to_radians());
+    let handle = radius * 4.0 / 3.0 * ((to - from) / 4.0).tan();
+    let [(s0, c0), (s1, c1)] = [from, to].map(f64::sin_cos);
+    let cubic = |poles: [f64; 4]| {
+        let [a, b, c, d] = poles;
+        [
+            a,
+            3.0 * (b - a),
+            3.0 * (c - 2.0 * b + a),
+            d - 3.0 * c + 3.0 * b - a,
+        ]
+    };
+    let u = cubic([
+        radius * c0,
+        radius * c0 - handle * s0,
+        radius * c1 + handle * s1,
+        radius * c1,
+    ]);
+    let v = cubic([
+        radius * s0,
+        radius * s0 + handle * c0,
+        radius * s1 - handle * c1,
+        radius * s1,
+    ]);
+    format!(
+        "{name} = CONS / S1, 1, 0.0, 1.0, 4, {:.9}, {:.9}, {:.9}, {:.9}, {:.9}, {:.9}, {:.9}, {:.9}\n",
+        u[0] + 0.5,
+        u[1],
+        u[2],
+        u[3],
+        v[0] + 0.5,
+        v[1],
+        v[2],
+        v[3]
+    )
+}
+
+#[test]
+fn keeps_the_trimming_of_a_thin_c_shaped_wall() {
+    let mut body = planar_surf_stmt("S1", [0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]);
+    // The outer and inner arcs are cut at different angles, so that chords of
+    // the two cross where the arcs do not.
+    let (outer, inner) = (0.4, 0.3997);
+    let arcs = [
+        (outer, [0.0, 90.0]),
+        (outer, [90.0, 180.0]),
+        (outer, [180.0, 270.0]),
+        (inner, [267.1875, 179.0625]),
+        (inner, [179.0625, 90.9375]),
+        (inner, [90.9375, 2.8125]),
+    ];
+    let end = |radius: f64, degrees: f64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        [0.5 + radius * cos, 0.5 + radius * sin]
+    };
+    for (at, (radius, angles)) in (1..).zip(arcs) {
+        body.push_str(&arc_cons_stmt(&format!("A{at}"), radius, angles));
+    }
+    body.push_str(&linear_cons_stmt(
+        "L1",
+        "S1",
+        end(outer, 270.0),
+        end(inner, 267.1875),
+    ));
+    body.push_str(&linear_cons_stmt(
+        "L2",
+        "S1",
+        end(inner, 2.8125),
+        end(outer, 0.0),
+    ));
+    body.push_str("F1 = FACE / S1, 1, 8");
+    for name in ["A1", "A2", "A3", "L1", "A4", "A5", "A6", "L2"] {
+        write!(body, ", {name}, 0.0, 1.0").expect("write face");
+    }
+    body.push('\n');
+
+    let decoded = decode(&vda_wrap(&body));
+    assert_clean_neutral(decoded.ir());
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VdaLossCode::FaceTrimmingNotTransferred.matches(loss)));
+    assert_eq!(decoded.ir().geometry.loops.len(), 1);
+}
+
 #[test]
 fn rejects_non_manifold_third_face_top_join_cleanly() {
     let mut body = String::new();

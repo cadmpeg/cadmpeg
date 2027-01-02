@@ -276,6 +276,26 @@ impl PlanarSpans {
         Some(chords)
     }
 
+    /// The [`Self::chords`] as one run of points, from the first end of the
+    /// first chord to the last end of the last, or the other way where
+    /// `reversed`, with the farthest that the curve leaves them.
+    pub fn chord_run(
+        &self,
+        range: Option<[f64; 2]>,
+        error: f64,
+        limit: usize,
+        reversed: bool,
+    ) -> Option<(Vec<Point2>, f64)> {
+        let chords = self.chords(range, error, limit)?;
+        let off = chords.iter().fold(0.0_f64, |off, &(_, next)| off.max(next));
+        let mut points: Vec<Point2> = chords.iter().map(|&((from, _), _)| from).collect();
+        points.extend(chords.last().map(|&((_, to), _)| to));
+        if reversed {
+            points.reverse();
+        }
+        Some((points, off))
+    }
+
     /// Whether the curve over `range` lies within `error` of its chord there.
     /// The bound holds at every parameter, not only at samples. `false` for a
     /// range that the curve does not hold, or that spans a knot and is not flat

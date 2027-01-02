@@ -8,6 +8,7 @@ use super::{boundary_coedge, TopologyIndex};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::regions::nesting::outer_of_all;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv};
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -23,6 +24,7 @@ use cadmpeg_ir::topology::{Face, FaceBoundary, FaceLoops, Loop, Sense};
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 
 /// The equal steps in which an edge or a parameter curve is sampled for the
 /// polygon of its loop.
@@ -118,19 +120,22 @@ fn outer_loop(
             Err(_) => return Ok(None),
         }
     }
-    let Some((outer, area, polygon)) = polygons
-        .iter()
-        .max_by(|(_, left, _), (_, right, _)| left.total_cmp(right))
-    else {
-        return Ok(None);
-    };
-    let encloses_the_rest = polygons
-        .iter()
-        .filter(|(loop_id, _, _)| loop_id != outer)
-        .all(|(_, other_area, other)| {
-            area.is_finite() && *other_area > 0.0 && other_area < area && encloses(polygon, other)
-        });
-    Ok(encloses_the_rest.then(|| (*outer).clone()))
+    let areas: Vec<f64> = polygons.iter().map(|(_, area, _)| *area).collect();
+    let Ok(outer) = outer_of_all(
+        &areas,
+        |inner, outer| {
+            Ok::<_, Infallible>(
+                areas[outer].is_finite()
+                    && areas[inner] > 0.0
+                    && areas[inner] < areas[outer]
+                    && encloses(&polygons[outer].2, &polygons[inner].2),
+            )
+        },
+        // A sampled polygon has no bound on its distance from its curves, so
+        // it proves no crossing.
+        |_, _| Ok(false),
+    );
+    Ok(outer.map(|outer| polygons[outer].0.clone()))
 }
 
 /// The polygon of `loop_` in the frame of `plane`, with each curved edge

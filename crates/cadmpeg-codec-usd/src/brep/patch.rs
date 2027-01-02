@@ -307,6 +307,7 @@ type FaceLoops = Vec<Vec<Nurbs<2>>>;
 
 /// The loops to leave out because they cross: holes, without which the face
 /// that holds them stands. Refuses a crossing that no face stands without.
+/// `contact` is the most by which two sides can differ from their curves.
 fn crossing_holes(polygons: &[Vec<Uv>], contact: f64) -> Result<Vec<usize>, String> {
     let sides: Vec<_> = polygons
         .iter()
@@ -383,7 +384,7 @@ fn faces(
     {
         return Err(format!("trim loop {index} encloses no area"));
     }
-    let left_out = crossing_holes(&polygons, contact)?;
+    let left_out = crossing_holes(&polygons, 2.0 * contact)?;
     for &index in left_out.iter().rev() {
         loops.remove(index);
         polygons.remove(index);

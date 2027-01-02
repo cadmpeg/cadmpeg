@@ -7,9 +7,11 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::numeric::planar::rings::polygon_sides;
+use cadmpeg_ir::numeric::planar::rings::{polygon_sides, ChordLoop};
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 
 use crate::css::FillRule;
@@ -70,6 +72,14 @@ const CURVE_FLATTEN_SEGMENTS: u32 = 32;
 /// Fixed polyline subdivision count for partial arcs and elliptical arcs.
 const ARC_FLATTEN_SEGMENTS: u32 = 16;
 
+/// The chords by which an outline is tested for a crossing leave their curve by
+/// at most this part of the extent of the outline.
+const CROSSING_CHORD_RELATIVE_ERROR: f64 = 1e-4;
+
+/// Most chords of one outline that is tested for a crossing.
+// resource-cap: MAX_CROSSING_CHORDS = 2
+const MAX_CROSSING_CHORDS: usize = 4_096;
+
 /// Tolerance for degenerate loop area or point-on-edge tests.
 const AREA_EPS: f64 = 1e-12;
 
@@ -95,15 +105,17 @@ struct LoopMetrics {
 /// Classifies a batch of closed loops from one compound `<path>` (or shape)
 /// under `fill_rule`, assigning each loop a [`LoopRole`] and orienting every
 /// `Outer` loop counterclockwise (CCW, signed area > 0) and every `Hole` loop
-/// clockwise (CW, signed area < 0).
+/// clockwise (CW, signed area < 0). Returns whether the outline crosses itself,
+/// which changes no role: the fill rule says what is inside.
 pub(crate) fn classify_and_orient_loops(
     curves: &[LoweredCurve],
     loops: &mut [LoweredLoop],
     fill_rule: FillRule,
-) {
+) -> bool {
     if loops.is_empty() {
-        return;
+        return false;
     }
+    let crosses = outline_crosses(curves, loops);
 
     // Single closed loop (e.g., <rect>, <circle>, <ellipse>, <polygon>, single-subpath <path>):
     // always an outer contour oriented CCW.
@@ -116,7 +128,7 @@ pub(crate) fn classify_and_orient_loops(
                 reverse_loop(lp);
             }
         }
-        return;
+        return crosses;
     }
 
     let metrics: Vec<LoopMetrics> = loops
@@ -186,6 +198,104 @@ pub(crate) fn classify_and_orient_loops(
             _ => {}
         }
     }
+    crosses
+}
+
+/// Whether a curve of `loops` passes through one of the same or another loop.
+/// An outline of more than [`MAX_CROSSING_CHORDS`] chords is not tested.
+fn outline_crosses(curves: &[LoweredCurve], loops: &[LoweredLoop]) -> bool {
+    let corners: Vec<[f64; 2]> = loops
+        .iter()
+        .flat_map(|lp| flatten_loop(curves, lp))
+        .collect();
+    let [min_x, min_y, max_x, max_y] = polygon_bbox(&corners);
+    let extent = (max_x - min_x).max(max_y - min_y);
+    let mut budget = MAX_CROSSING_CHORDS;
+    let Some(outlines) = loops
+        .iter()
+        .map(|lp| {
+            let runs = lp
+                .edges
+                .iter()
+                .map(|edge| {
+                    let run = chord_run(
+                        curves.get(edge.curve_index)?,
+                        edge.reversed,
+                        extent * CROSSING_CHORD_RELATIVE_ERROR,
+                        budget,
+                    )?;
+                    budget = budget.checked_sub(run.0.len().checked_sub(1)?)?;
+                    Some(run)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(ChordLoop::new(&runs))
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let contact = extent * AREA_EPS;
+    outlines.iter().enumerate().any(|(at, first)| {
+        first.crosses_itself(contact)
+            || outlines
+                .iter()
+                .skip(at)
+                .skip(1)
+                .any(|second| first.crosses(second, contact))
+    })
+}
+
+/// The chords of `curve` with their distance from it, in at most `limit` chords.
+fn chord_run(
+    curve: &LoweredCurve,
+    reversed: bool,
+    error: f64,
+    limit: usize,
+) -> Option<(Vec<Point2>, f64)> {
+    let point = |[u, v]: [f64; 2]| Point2::new(u, v);
+    let round = |center: [f64; 2], major: [f64; 2], radii: [f64; 2], range: Option<[f64; 2]>| {
+        let [from, to] = range.map_or([0.0, TAU], |[start, end]| {
+            let from = f64::rem_euclid(start, TAU);
+            let span = f64::rem_euclid(end - start, TAU);
+            [from, from + if span > 0.0 { span } else { TAU }]
+        });
+        PlanarSpans::of_ellipse(point(center), [from, to], |angle| {
+            let (sin, cos) = angle.portable_sin_cos();
+            Point2::new(
+                center[0] + radii[0] * cos * major[0] - radii[1] * sin * major[1],
+                center[1] + radii[0] * cos * major[1] + radii[1] * sin * major[0],
+            )
+        })
+    };
+    let bezier = |poles: &[[f64; 2]]| {
+        let degree = u32::try_from(poles.len().checked_sub(1)?).ok()?;
+        let knots: Vec<f64> = std::iter::repeat_n(0.0, poles.len())
+            .chain(std::iter::repeat_n(1.0, poles.len()))
+            .collect();
+        let poles = poles.iter().map(|&pole| point(pole)).collect();
+        PlanarSpans::build(&PcurveNurbs::from_lanes(degree, knots, poles, None, false).ok()?)
+    };
+    let spans = match *curve {
+        LoweredCurve::Line { start, end } => PlanarSpans::of_line(point(start), point(end)),
+        LoweredCurve::Circle { center, radius } => {
+            round(center, [1.0, 0.0], [radius, radius], None)
+        }
+        LoweredCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => round(center, [1.0, 0.0], [radius, radius], Some([start, end])),
+        LoweredCurve::Ellipse {
+            center,
+            major,
+            radii,
+            range,
+        } => round(center, major, radii, range),
+        LoweredCurve::QuadraticBezier { poles } => bezier(&poles),
+        LoweredCurve::CubicBezier { poles } => bezier(&poles),
+    }?;
+    spans.chord_run(None, error, limit, reversed)
 }
 
 /// Computes the signed shoelace area of a closed polygon in CAD XY coordinates.

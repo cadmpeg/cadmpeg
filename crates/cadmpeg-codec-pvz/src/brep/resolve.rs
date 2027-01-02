@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::convert::Infallible;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
@@ -575,12 +576,15 @@ pub(crate) fn face_regions(
             Ok(false)
         })
         .ok()?;
+    let mut ranks: Vec<usize> = (0..outers.len()).collect();
     for hole in holes {
-        let owner = nesting
-            .around(hole)
-            .iter()
-            .filter_map(|outer| outers.iter().position(|id| id == outer))
-            .min_by(|a, b| areas[*a].total_cmp(&areas[*b]));
+        let around = nesting.around(hole);
+        let Ok(found) = Nesting::nearest_owner(
+            &mut ranks,
+            |&rank| areas[rank],
+            |&rank| Ok::<_, Infallible>(around.contains(&outers[rank]).then_some(())),
+        );
+        let owner = found.map(|(&rank, ())| rank);
         match owner.and_then(|rank| regions.get_mut(rank)) {
             Some(region) => region.loops.push(hole),
             None => regions.push(RegionLoops {

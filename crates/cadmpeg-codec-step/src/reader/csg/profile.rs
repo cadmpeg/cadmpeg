@@ -5,12 +5,15 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, loops_cross};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::polygon_area_twice;
-use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{PositiveLength, UnitVector3};
 use cadmpeg_ir::transform::Turn;
 
 use super::super::geometry::{prefers_cartesian_trim, trim_selectors, GeometryData};
@@ -429,6 +432,11 @@ pub(super) fn read(
         loops.push(closed);
     }
     let normal = *axis.as_raw();
+    if boundaries_cross(&loops, origin.get(), normal, tolerance) {
+        return Err(format!(
+            "CURVE_BOUNDED_SURFACE #{surface} has a boundary that crosses itself or another"
+        ));
+    }
     Ok(ReadProfile {
         profile: Profile {
             origin: origin.get(),
@@ -436,6 +444,69 @@ pub(super) fn read(
             loops,
         },
         gap,
+    })
+}
+
+/// Whether a side of a loop on the plane through `origin` passes through
+/// another side of the same or another loop.
+fn boundaries_cross(
+    loops: &[ProfileLoop],
+    origin: Point3,
+    normal: Vector3,
+    tolerance: f64,
+) -> bool {
+    let Some(frame) = Frame::about(origin, normal) else {
+        return false;
+    };
+    let Some(loops) = loops
+        .iter()
+        .map(|profile_loop| {
+            profile_loop
+                .iter()
+                .map(|segment| planar_segment(segment, &frame))
+                .collect::<Option<Vec<_>>>()
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    loops.iter().enumerate().any(|(at, first)| {
+        loop_crosses_itself(first, tolerance)
+            || loops
+                .iter()
+                .skip(at)
+                .skip(1)
+                .any(|second| loops_cross(first, second, tolerance))
+    })
+}
+
+/// The side `segment` in the plane of `frame`.
+fn planar_segment(segment: &Segment, frame: &Frame) -> Option<PlanarSegment> {
+    let place = |point: Point3| {
+        let offset = point.vector_from(frame.origin);
+        Point2::new(offset.dot(frame.x), offset.dot(frame.y))
+    };
+    Some(match *segment {
+        Segment::Line { start, end } => PlanarSegment::Line {
+            start: place(start),
+            end: place(end),
+        },
+        Segment::Arc {
+            center,
+            normal,
+            radius,
+            start,
+            sweep,
+        } => {
+            let (center, start) = (place(center), place(start));
+            let start_angle = (start.v - center.v).portable_atan2(start.u - center.u);
+            PlanarSegment::Arc {
+                center,
+                radius: PositiveLength::new(radius)?,
+                start_angle,
+                end_angle: start_angle + sweep * normal.dot(frame.z).signum(),
+            }
+        }
     })
 }
 

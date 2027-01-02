@@ -485,3 +485,28 @@ fn rejects_malformed_xml_non_utf8_and_foreign_xml_cleanly() {
         DecodeFailure::Codec(CodecError::WrongFormat(_))
     ));
 }
+
+#[test]
+fn reports_an_outline_that_crosses_itself() {
+    let reported = |d: &str| {
+        let svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20mm\" height=\"20mm\"><path d=\"{d}\"/></svg>"
+        );
+        let decoded = SvgCodec
+            .decode(&mut Cursor::new(svg.as_bytes()), &DecodeOptions::default())
+            .expect("decode");
+        assert!(!decoded.ir().geometry.curves.is_empty(), "{d}");
+        let found = decoded
+            .report()
+            .losses
+            .iter()
+            .any(|note| SvgLossCode::OutlineCrossesItself.matches(note));
+        found
+    };
+    assert!(reported("M0 0 L10 10 L10 0 L0 8 Z"));
+    assert!(reported("M0 0 H8 V8 H0 Z M4 4 H12 V12 H4 Z"));
+    // A hole close inside a round outline crosses nothing.
+    assert!(!reported(
+        "M0 10 A10 10 0 1 0 20 10 A10 10 0 1 0 0 10 Z M0.01 10 A9.99 9.99 0 1 0 19.99 10 A9.99 9.99 0 1 0 0.01 10 Z"
+    ));
+}

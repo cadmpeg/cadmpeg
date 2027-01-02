@@ -21,7 +21,7 @@ use cadmpeg_ir::ids::{
     PmiId, PointId, ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::planar::polygon_boundaries_intersect;
+use cadmpeg_ir::numeric::planar::polygon_is_simple;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -1486,7 +1486,7 @@ fn validate_planar_simple_polygon(ring: &[[f64; 3]]) -> Option<([f64; 3], [f64; 
         }
         pts2d.push(Point2::new(vec_dot(rel, u_axis), vec_dot(rel, v_axis)));
     }
-    if polygon_boundaries_intersect(&pts2d, &pts2d, SEGMENT_ON_TOL, true) {
+    if !polygon_is_simple(&pts2d, SEGMENT_ON_TOL) {
         return None;
     }
     Some((normal, u_axis))

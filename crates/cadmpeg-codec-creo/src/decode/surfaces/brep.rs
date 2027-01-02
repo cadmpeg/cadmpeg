@@ -8,6 +8,7 @@ use crate::vecmath::points_agree_within;
 use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
@@ -2299,10 +2300,6 @@ fn ordered_sampled_chart_face_loops<'a>(
         let Some(polygon) = polygon else {
             return Ok(None);
         };
-        // The polygon traces the curves, so a crossing is in the file.
-        if regions::crosses_itself(&polygon) {
-            return Ok(None);
-        }
         polygons.push(polygon);
     }
     place_on_containing_turn(&mut polygons, surface_periods(boundary.surface));
@@ -2349,13 +2346,6 @@ fn ordered_chart_polygon_hole_loops<'a>(
         .map(|(center, radius)| radius.max(1.0).max(center[0].abs()).max(center[1].abs()))
         .fold(1.0_f64, f64::max);
     let tolerance = EPS_GEOMETRY_AGREE * circle_scale;
-    let circle_contains_circle = |outer: ([f64; 2], f64), inner: ([f64; 2], f64)| {
-        let distance = (outer.0[0] - inner.0[0]).hypot(outer.0[1] - inner.0[1]);
-        distance.is_finite()
-            && inner.1.is_finite()
-            && outer.1.is_finite()
-            && distance + inner.1 + tolerance < outer.1
-    };
     let circle_contains_polygon = |outer: ([f64; 2], f64), polygon: &[[f64; 2]]| {
         polygon.len() >= 3
             && polygon.iter().flatten().all(|value| value.is_finite())
@@ -2364,14 +2354,14 @@ fn ordered_chart_polygon_hole_loops<'a>(
                 distance.is_finite() && distance + tolerance < outer.1
             })
     };
+    let nesting = Nesting::new(circles.len(), |outer, inner| {
+        regions::circle_holds(circles[outer], circles[inner], tolerance)
+    });
     let circles_are_disjoint = |indices: &[usize]| {
         indices.iter().enumerate().all(|(position, first)| {
-            let (center, radius) = circles[*first];
             position.checked_add(1).is_some_and(|next| {
                 indices.iter().skip(next).all(|second| {
-                    let (other_center, other_radius) = circles[*second];
-                    (center[0] - other_center[0]).hypot(center[1] - other_center[1])
-                        > radius + other_radius + tolerance
+                    regions::circles_apart(circles[*first], circles[*second], tolerance)
                 })
             })
         })
@@ -2391,9 +2381,8 @@ fn ordered_chart_polygon_hole_loops<'a>(
         let contains_polygons = polygons
             .iter()
             .all(|(_, polygon)| circle_contains_polygon(*circle, polygon));
-        let contains_circles = circle_loops.iter().enumerate().all(|(other, (_, inner))| {
-            other == position || circle_contains_circle(*circle, *inner)
-        });
+        let contains_circles =
+            (0..circles.len()).all(|other| other == position || nesting.contains(position, other));
         let holes_are_disjoint = circles_are_disjoint(
             &(0..circle_loops.len())
                 .filter(|other| *other != position)
@@ -4509,10 +4498,17 @@ pub(in super::super) fn transfer_native_brep(
             diagnostics.reject_face(FaceAdmissionRejection::TwoEdgeParameterProof, face_id);
             continue;
         }
-        if regions::lone_loop_crosses_itself(ctx, loops, &boundary)? {
-            diagnostics.reject_face(FaceAdmissionRejection::LoopOrdering, face_id);
-            continue;
-        }
+        losses.extend(
+            loops
+                .iter()
+                .filter(|lp| regions::straight_loop_crosses_itself(lp, &boundary))
+                .map(|_| {
+                    crate::loss::CreoLossCode::TopologyLoopCrossesItself.note(format!(
+                        "source face {face_id} has a loop of straight sides that crosses \
+                         itself; the sides are kept as stored"
+                    ))
+                }),
+        );
         let mut regions =
             regions::planar_regions(ctx, loops, &boundary, regions::PolygonGroupMode::NestedOnly)?;
         if regions.is_none() {

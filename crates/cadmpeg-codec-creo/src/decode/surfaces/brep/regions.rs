@@ -17,6 +17,7 @@ use cadmpeg_ir::numeric::planar::{
 };
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use std::convert::Infallible;
 
 use crate::decode::analytic::pcurves::unique_oriented_native_pcurve;
 use cadmpeg_core::decode::exactly_one;
@@ -222,7 +223,7 @@ pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
 }
 
 /// Whether two sides of the polygon pass through each other.
-pub(super) fn crosses_itself(polygon: &[[f64; 2]]) -> bool {
+fn crosses_itself(polygon: &[[f64; 2]]) -> bool {
     let scale = polygon
         .iter()
         .flatten()
@@ -508,18 +509,34 @@ fn traced_planar_loop(
     Ok(Some(polygon))
 }
 
-/// Whether the only loop of a planar face passes through itself.
-pub(super) fn lone_loop_crosses_itself(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    loops: &[&crate::topology::Loop],
+/// Whether a loop of straight sides on a plane passes through itself. The two
+/// ends of a straight side state its whole curve, so the crossing is in the
+/// file. A loop with another side gives no answer here.
+pub(super) fn straight_loop_crosses_itself(
+    lp: &crate::topology::Loop,
     boundary: &FaceBoundary<'_>,
-) -> Result<bool, cadmpeg_core::CodecError> {
-    let ([lp], SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))) =
-        (loops, boundary.surface)
-    else {
-        return Ok(false);
-    };
-    Ok(traced_planar_loop(ctx, lp, boundary)?.is_some_and(|polygon| crosses_itself(&polygon)))
+) -> bool {
+    if !matches!(
+        boundary.surface,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+    ) {
+        return false;
+    }
+    lp.half_edges()
+        .iter()
+        .map(|edge| {
+            let curve = boundary.curves.model_curve(edge.curve_id)?;
+            matches!(
+                boundary.curves.source_carriers.curve_geometry(curve),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+            )
+            .then_some(())?;
+            let start = Point3::from(boundary.ends(*edge)?[0]);
+            let uv = cadmpeg_ir::eval::analytic_surface_parameters(boundary.surface, start)?.get();
+            Some([uv.u, uv.v])
+        })
+        .collect::<Option<Vec<_>>>()
+        .is_some_and(|polygon| crosses_itself(&polygon))
 }
 
 /// The regions of a planar face as `mode` admits them, from the corners of its loops
@@ -703,18 +720,31 @@ pub(super) fn group_polygons(
         return None;
     }
     let mut groups: Vec<Vec<usize>> = outer_indices.iter().map(|index| vec![*index]).collect();
+    let mut owners: Vec<(usize, usize)> = outer_indices.iter().copied().enumerate().collect();
     for index in (0..count).filter(|index| !same_sign(*index)) {
-        let mut owner: Option<(f64, usize)> = None;
-        for (group, &outer) in outer_indices.iter().enumerate() {
-            if contains[outer][index] && owner.is_none_or(|(area, _)| areas[outer].abs() < area) {
-                owner = Some((areas[outer].abs(), group));
-            }
-        }
-        let (_, group) = owner?;
+        let Ok(owner) = Nesting::nearest_owner(
+            &mut owners,
+            |&(_, outer)| areas[outer].abs(),
+            |&(_, outer)| Ok::<_, Infallible>(contains[outer][index].then_some(())),
+        );
+        let (&(group, _), ()) = owner?;
         groups[group].push(index);
     }
     groups.sort_by_key(|group| group[0]);
     Some(groups)
+}
+
+/// Whether circle `outer` holds circle `inner` with more than `tolerance`
+/// between them.
+pub(super) fn circle_holds(outer: Circle, inner: Circle, tolerance: f64) -> bool {
+    let distance = (outer.0[0] - inner.0[0]).hypot(outer.0[1] - inner.0[1]);
+    distance + inner.1 + tolerance < outer.1
+}
+
+/// Whether two discs are more than `tolerance` apart.
+pub(super) fn circles_apart(first: Circle, second: Circle, tolerance: f64) -> bool {
+    let distance = (first.0[0] - second.0[0]).hypot(first.0[1] - second.0[1]);
+    distance > first.1 + second.1 + tolerance
 }
 
 fn partition_circle_regions<'a>(
@@ -739,12 +769,12 @@ fn partition_circle_regions<'a>(
             if !distance.is_finite() {
                 return None;
             }
-            if distance > ri + rj + tol {
+            if circles_apart(circles[i].1, circles[j].1, tol) {
                 continue;
             }
-            if ri > rj + distance + tol {
+            if circle_holds(circles[i].1, circles[j].1, tol) {
                 contains[i][j] = true;
-            } else if rj > ri + distance + tol {
+            } else if circle_holds(circles[j].1, circles[i].1, tol) {
                 contains[j][i] = true;
             } else {
                 return None;

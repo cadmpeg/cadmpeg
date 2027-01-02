@@ -8,6 +8,9 @@
 //!
 //! A loop is its segments in order, each from its first to its last end. A
 //! polygon is the loop of the straight sides between its corners.
+//!
+//! A tolerance is the distance by which the sides can differ from the curves
+//! that they stand for. [`ChordLoop`] states it for chords.
 
 use super::segment::{directed_angle_parameter, loop_winding, on_circle, PlanarSegment};
 use super::{boxes_overlap, point_in_box};
@@ -198,10 +201,19 @@ fn gap(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).portable_hypot(a.v - b.v)
 }
 
-/// Whether two sides pass through each other away from their ends.
+/// Whether two sides pass through each other away from their ends. Two lines
+/// do where the ends of each lie farther than `tolerance` from the line of the
+/// other, on opposite sides of it.
 fn sides_pass_through(first: &PlanarSegment, second: &PlanarSegment, tolerance: f64) -> bool {
     let (a, b) = first.ends();
     let (c, d) = second.ends();
+    if let (PlanarSegment::Line { .. }, PlanarSegment::Line { .. }) = (first, second) {
+        let parts = |side, from, to| {
+            let (from, to) = (offset_from(side, from), offset_from(side, to));
+            from > tolerance && to < -tolerance || from < -tolerance && to > tolerance
+        };
+        return parts(first, c, d) && parts(second, a, b);
+    }
     first
         .intersections(second)
         .into_iter()
@@ -240,8 +252,18 @@ fn passes_through_side(
 
 /// Whether the two passes of a loop through one point, at the corners before
 /// the sides `first` and `second`, cross: the ways of one pass lie between and
-/// outside the ways of the other. A shared way is a touch.
-fn passes_cross(sides: &[PlanarSegment], first: usize, second: usize) -> bool {
+/// outside the ways of the other. A shared way is a touch, and so is a pass of
+/// which a side stays within `tolerance` of the other pass.
+fn passes_cross(sides: &[PlanarSegment], first: usize, second: usize, tolerance: f64) -> bool {
+    let pass = |at: usize| [&sides[(at + sides.len() - 1) % sides.len()], &sides[at]];
+    let apart = pass(second).iter().all(|side| {
+        pass(first)
+            .iter()
+            .all(|other| other.distance(side.middle()) > tolerance)
+    });
+    if !apart {
+        return false;
+    }
     let ways = |at: usize| {
         let incoming = &sides[(at + sides.len() - 1) % sides.len()];
         direction(incoming, 1.0, false).zip(direction(&sides[at], 0.0, true))
@@ -285,10 +307,75 @@ pub fn loop_crosses_itself(sides: &[PlanarSegment], tolerance: f64) -> bool {
                 && (i + 1) % count != j
                 && (j + 1) % count != i
                 && gap(sides[i].ends().0, sides[j].ends().0) <= tolerance
-                && passes_cross(sides, i, j);
+                && passes_cross(sides, i, j, tolerance);
             at_corner || twice || i < j && sides_pass_through(&sides[i], &sides[j], tolerance)
         })
     })
+}
+
+/// A closed loop as chords, with the farthest that a curve of the loop leaves
+/// its chord and the widest gap between one curve and the next. A loop with a
+/// curve of which that distance is not known has no such form and proves no
+/// crossing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChordLoop {
+    sides: Vec<PlanarSegment>,
+    error: f64,
+    gap: f64,
+}
+
+impl ChordLoop {
+    /// The loop of `runs` in order. A run is one curve: the ends of its chords
+    /// from its first end to its last, and the farthest that the curve leaves
+    /// them.
+    #[must_use]
+    pub fn new(runs: &[(Vec<Point2>, f64)]) -> Self {
+        let mut corners = Vec::new();
+        let (mut error, mut gap) = (0.0_f64, 0.0_f64);
+        for ((points, off), (next, _)) in runs.iter().zip(runs.iter().cycle().skip(1)) {
+            let Some((last, rest)) = points.split_last() else {
+                continue;
+            };
+            corners.extend_from_slice(rest);
+            error = error.max(*off);
+            match next.first() {
+                Some(first) if first != last => {
+                    corners.push(*last);
+                    gap = gap.max((last.u - first.u).portable_hypot(last.v - first.v));
+                }
+                _ => {}
+            }
+        }
+        Self {
+            sides: polygon_sides(&corners),
+            error,
+            gap,
+        }
+    }
+
+    /// Whether the curves cross one another within the loop. `contact` is the
+    /// least gap that the caller takes for none.
+    #[must_use]
+    pub fn crosses_itself(&self, contact: f64) -> bool {
+        loop_crosses_itself(&self.sides, 2.0 * self.error + self.gap.max(contact))
+    }
+
+    /// Whether the curves of the two loops cross, with `contact` as for
+    /// [`Self::crosses_itself`].
+    #[must_use]
+    pub fn crosses(&self, other: &Self, contact: f64) -> bool {
+        let gap = self.gap.max(other.gap).max(contact);
+        loops_cross(&self.sides, &other.sides, self.error + other.error + gap)
+    }
+}
+
+/// Whether the two loops stay apart: they do not meet and neither lies in the
+/// other.
+#[must_use]
+pub fn loops_apart(first: &[PlanarSegment], second: &[PlanarSegment], tolerance: f64) -> bool {
+    !loops_meet(first, second, tolerance)
+        && !loop_lies_inside(first, second, tolerance)
+        && !loop_lies_inside(second, first, tolerance)
 }
 
 /// Whether two sides meet or an end of one is within `tolerance` of the other.

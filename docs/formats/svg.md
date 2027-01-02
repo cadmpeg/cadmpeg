@@ -135,7 +135,9 @@ Supported geometry elements:
 - Closed compound `<path>` subpaths (and single closed primitives) are
   classified under the active `fill-rule` (`nonzero` winding vs `evenodd`
   parity) into outer contours and inner holes and oriented canonically (outer
-  CCW, holes CW via `BoundaryUse.reversed`). Unapplied `<clipPath>`, `<mask>`,
+  CCW, holes CW via `BoundaryUse.reversed`). An outline in which curves pass
+  through each other keeps its loops and its `fill-rule` roles and charges
+  `svg/outline.crosses-itself`. Unapplied `<clipPath>`, `<mask>`,
   and `<filter>` constructs continue to emit `svg/filter.not-transferred`
   because CADIR `DrawingDefinition::Clip` models rectangular sheet windows for
   drawing views rather than arbitrary vector clip boundaries on sketches.

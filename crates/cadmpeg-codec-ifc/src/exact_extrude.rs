@@ -7,7 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::numeric::planar::{holes_nest_once, polygon_boundaries_intersect};
+use cadmpeg_ir::numeric::planar::{holes_nest_once, polygon_is_simple};
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -750,9 +750,7 @@ pub(crate) fn validate_and_normalize_profile(profile: &mut Profile2D) -> bool {
         .chain(&clean_voids)
         .map(|ring| ring.iter().copied().map(Point2::from).collect())
         .collect();
-    if !rings
-        .iter()
-        .all(|ring| !polygon_boundaries_intersect(ring, ring, SEG_EPS, true))
+    if !rings.iter().all(|ring| polygon_is_simple(ring, SEG_EPS))
         || !holes_nest_once(&rings, 0, SEG_EPS)
     {
         return false;

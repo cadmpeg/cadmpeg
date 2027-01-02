@@ -3591,6 +3591,11 @@ it. The two curves stay native, outside the body, and the face charges
 A face with no loop on a plane, cylinder, or cone is stated partial
 (`creo/topology.face-boundary-unstated`).
 
+A loop on a plane whose sides are all lines crosses itself when two of its sides
+pass through each other. The face keeps its loops and charges
+`creo/topology.loop-crosses-itself`. A loop with a curved side is not tested: the
+chords between its ends do not state its curve.
+
 The two half-edge sides of one curve have opposite endpoint order. Their start
 vertices therefore define the curve's oriented endpoint pair when either
 side's closed loop supplies an end vertex. If both sides supply end vertices,
