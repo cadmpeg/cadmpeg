@@ -54,7 +54,7 @@ use crate::cached_values::Placement;
 use crate::context::{Eval, Work};
 use crate::edges::measure_edge;
 use crate::face::{FaceInput, FaceNeeds, FaceResult, Verdict};
-use crate::failure::Outcome;
+use crate::failure::{Missing, Outcome};
 use crate::owners::Owners;
 use crate::reason::{CaveatCode, UnavailableReason};
 use crate::report::{BodyMeasures, ListedOrder, NormalReading, WitnessKind};
@@ -388,6 +388,7 @@ struct Measured<'ir> {
     faces: FastMap<&'ir str, FaceResult<'ir>>,
     closed: BTreeSet<&'ir str>,
     origins: FastMap<&'ir str, Point3>,
+    unsummed_shells: FastMap<&'ir str, Missing>,
     starved: BTreeSet<&'ir str>,
     witnesses_ran_out: bool,
 }
@@ -473,6 +474,7 @@ impl<'ir> Stage<'_, 'ir> {
                 (face, needs)
             })
             .collect();
+        self.record_unsummed_shells(&mut measured, &faces)?;
         let results = self.faces(&measured, &faces, Work::Body)?;
         self.keep_faces(&mut measured, &faces, results);
         self.witnesses(&mut measured)?;
@@ -505,6 +507,7 @@ impl<'ir> Stage<'_, 'ir> {
         let closed = measured.closed.clone();
         measured.origins.retain(|body, _| closed.contains(body));
         self.origins(measured, &closed);
+        self.record_unsummed_shells(measured, &faces)?;
         let results = self.faces(measured, &faces, Work::Orientation)?;
         self.keep_faces(measured, &faces, results);
         let coarse = faces.iter().map(|(face, _)| face.id.as_str()).collect();
@@ -578,6 +581,68 @@ impl<'ir> Stage<'_, 'ir> {
         }
     }
 
+    fn record_unsummed_shells(
+        &self,
+        measured: &mut Measured<'ir>,
+        faces: &[(&'ir Face, FaceNeeds)],
+    ) -> Result<(), ResourceLimit> {
+        let owners = &self.measurer.owners;
+        let placements = self.placements;
+        let workers = cadmpeg_core::parallelism();
+        let probe = |&(face, _): &(&'ir Face, FaceNeeds)| {
+            let body = owners.face_body(face);
+            let input = FaceInput {
+                work: Work::Orientation,
+                owners,
+                edges: &measured.edges,
+                fidelity: self.measurer.input.fidelity,
+                body,
+                placement: placement_in(placements, body),
+                flux_origin: None,
+                unsummed: None,
+            };
+            input.unresolved_chart(face)
+        };
+        let found: Vec<Option<Missing>> =
+            if workers >= 2 && faces.len() >= crate::MIN_PARALLEL_ITEMS {
+                const CHUNK: usize = 64;
+                let chunks: Vec<&[(&'ir Face, FaceNeeds)]> = faces.chunks(CHUNK).collect();
+                let forks = self.ctx.fork_each(workers, &chunks, |_ctx, chunk| {
+                    let mut out = Vec::with_capacity(chunk.len());
+                    for item in *chunk {
+                        out.push(probe(item).ok()?);
+                    }
+                    Some(out)
+                });
+                if forks.len() == chunks.len() {
+                    forks.into_iter().flat_map(|fork| fork.value).collect()
+                } else {
+                    faces.iter().map(probe).collect::<Result<Vec<_>, _>>()?
+                }
+            } else {
+                faces.iter().map(probe).collect::<Result<Vec<_>, _>>()?
+            };
+        let mut by_face: FastMap<&'ir str, Missing> = crate::fast_map();
+        let mut shells: BTreeSet<&'ir ShellId> = BTreeSet::new();
+        for (&(face, _), missing) in faces.iter().zip(found) {
+            if let Some(missing) = missing {
+                if !measured.unsummed_shells.contains_key(face.shell.as_str()) {
+                    shells.insert(&face.shell);
+                }
+                by_face.insert(face.id.as_str(), missing);
+            }
+        }
+        for shell in shells {
+            for face in owners.stated_shell_faces(shell) {
+                if let Some(missing) = by_face.remove(face.id.as_str()) {
+                    measured.unsummed_shells.insert(shell.as_str(), missing);
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn faces(
         &self,
         measured: &Measured<'ir>,
@@ -622,6 +687,7 @@ impl<'ir> Stage<'_, 'ir> {
                     body,
                     placement: placement_in(placements, body),
                     flux_origin: body.and_then(|body| measured.origins.get(body).copied()),
+                    unsummed: measured.unsummed_shells.get(face.shell.as_str()),
                 };
                 if reuse_cached {
                     let prev = measured.faces.get(face.id.as_str());
@@ -1259,6 +1325,7 @@ mod tests {
                     body: Some(body),
                     placement: placement.clone(),
                     flux_origin: Some(origin),
+                    unsummed: None,
                 }
                 .measure(&eval, face, crate::face::FaceNeeds::Report)
                 .expect("session stays unrefused");
@@ -1421,6 +1488,7 @@ mod tests {
             body: owners.face_body(face),
             placement: Ok(crate::cached_values::Placement::identity()),
             flux_origin: Some(Point3::new(0.0, 0.0, 0.0)),
+            unsummed: None,
         };
         let eval_cf = Eval {
             ctx: &ctx,
@@ -1589,5 +1657,264 @@ mod tests {
         assert_eq!(pass_tight_par.used(), pass_tight_ser.used());
         assert_eq!(committed_tight, 0);
         assert!(!tu_par.is_empty());
+    }
+
+    #[test]
+    fn a_healthy_shell_keeps_its_flux_beside_a_shell_without_a_chart() {
+        use crate::face::FaceNeeds;
+        use crate::reason::UnavailableReason;
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::Point3;
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("fixture");
+        let base_shell = ir.geometry.shells[0].id.clone();
+        let region_id = ir.geometry.regions[0].id.clone();
+        let shell1_id = cadmpeg_ir::ids::ShellId::mint("test:model:shell#broken").unwrap();
+        let remap = |s: &str| format!("{s}_s1");
+
+        let orig_curves = ir.geometry.curves.clone();
+        let orig_surfaces = ir.geometry.surfaces.clone();
+        let orig_vertices = ir.geometry.vertices.clone();
+        let orig_edges = ir.geometry.edges.clone();
+        let orig_coedges = ir.geometry.coedges.clone();
+        let orig_loops = ir.geometry.loops.clone();
+        let orig_faces = ir.geometry.faces.clone();
+
+        for mut c in orig_curves {
+            c.id = cadmpeg_ir::ids::CurveId::mint(remap(c.id.as_str())).unwrap();
+            ir.geometry.curves.push(c);
+        }
+        for mut s in orig_surfaces {
+            s.id = cadmpeg_ir::ids::SurfaceId::mint(remap(s.id.as_str())).unwrap();
+            ir.geometry.surfaces.push(s);
+        }
+        for mut v in orig_vertices {
+            v.id = cadmpeg_ir::ids::VertexId::mint(remap(v.id.as_str())).unwrap();
+            ir.geometry.vertices.push(v);
+        }
+        for mut e in orig_edges {
+            e.id = cadmpeg_ir::ids::EdgeId::mint(remap(e.id.as_str())).unwrap();
+            match &mut e.carrier {
+                cadmpeg_ir::topology::EdgeCarrier::Curve(curve)
+                | cadmpeg_ir::topology::EdgeCarrier::Bounded(curve, _) => {
+                    *curve = cadmpeg_ir::ids::CurveId::mint(remap(curve.as_str())).unwrap();
+                }
+                cadmpeg_ir::topology::EdgeCarrier::Free
+                | cadmpeg_ir::topology::EdgeCarrier::Endpoints(_) => {}
+            }
+            e.ends = e.ends.map(|ends| cadmpeg_ir::topology::EdgeEnds {
+                start: cadmpeg_ir::ids::VertexId::mint(remap(ends.start.as_str())).unwrap(),
+                end: cadmpeg_ir::ids::VertexId::mint(remap(ends.end.as_str())).unwrap(),
+            });
+            ir.geometry.edges.push(e);
+        }
+        for mut c in orig_coedges {
+            c.id = cadmpeg_ir::ids::CoedgeId::mint(remap(c.id.as_str())).unwrap();
+            c.edge = cadmpeg_ir::ids::EdgeId::mint(remap(c.edge.as_str())).unwrap();
+            c.owner_loop = cadmpeg_ir::ids::LoopId::mint(remap(c.owner_loop.as_str())).unwrap();
+            c.radial_next = cadmpeg_ir::ids::CoedgeId::mint(remap(c.radial_next.as_str())).unwrap();
+            ir.geometry.coedges.push(c);
+        }
+        for mut lp in orig_loops {
+            lp.id = cadmpeg_ir::ids::LoopId::mint(remap(lp.id.as_str())).unwrap();
+            lp.face = cadmpeg_ir::ids::FaceId::mint(remap(lp.face.as_str())).unwrap();
+            let coedges: Vec<_> = lp
+                .coedges()
+                .iter()
+                .map(|id| cadmpeg_ir::ids::CoedgeId::mint(remap(id.as_str())).unwrap())
+                .collect();
+            lp.boundary = cadmpeg_ir::topology::LoopBoundary::Ring(
+                cadmpeg_ir::topology::LoopRing::new(coedges, Vec::new()).unwrap(),
+            );
+            ir.geometry.loops.push(lp);
+        }
+        let mut s1_face_ids = Vec::new();
+        for mut f in orig_faces {
+            f.id = cadmpeg_ir::ids::FaceId::mint(remap(f.id.as_str())).unwrap();
+            f.surface = cadmpeg_ir::ids::SurfaceId::mint(remap(f.surface.as_str())).unwrap();
+            f.shell = shell1_id.clone();
+            f.loops = match &f.loops {
+                cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } => {
+                    cadmpeg_ir::topology::FaceLoops::Classified {
+                        outer: cadmpeg_ir::ids::LoopId::mint(remap(outer.as_str())).unwrap(),
+                        inner: inner
+                            .iter()
+                            .map(|id| cadmpeg_ir::ids::LoopId::mint(remap(id.as_str())).unwrap())
+                            .collect(),
+                    }
+                }
+                cadmpeg_ir::topology::FaceLoops::Unspecified { loops } => {
+                    cadmpeg_ir::topology::FaceLoops::Unspecified {
+                        loops: loops
+                            .iter()
+                            .map(|id| cadmpeg_ir::ids::LoopId::mint(remap(id.as_str())).unwrap())
+                            .collect(),
+                    }
+                }
+                other => other.clone(),
+            };
+            s1_face_ids.push(f.id.clone());
+            ir.geometry.faces.push(f);
+        }
+        ir.geometry.shells.push(cadmpeg_ir::topology::Shell::new(
+            shell1_id.clone(),
+            region_id,
+        ));
+        ir.geometry.regions[0].push_shell(shell1_id.clone());
+
+        let broken_surface_id = ir.geometry.faces[6].surface.clone();
+        ir.geometry
+            .surfaces
+            .iter_mut()
+            .find(|s| s.id == broken_surface_id)
+            .expect("broken surface")
+            .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+
+        let nurbs_surface_id = ir.geometry.faces[7].surface.clone();
+        let rows =
+            [0.0, 5.0, 10.0].map(|x| [0.0, 5.0, 10.0].map(|y| Point3::new(x, y, 10.0)).to_vec());
+        let top_nurbs = NurbsSurface::new(
+            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 10.0, 10.0, 10.0], false),
+            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 10.0, 10.0, 10.0], false),
+            NurbsPoleGrid::Polynomial { rows: rows.into() },
+            false,
+        )
+        .expect("top nurbs");
+        ir.geometry
+            .surfaces
+            .iter_mut()
+            .find(|s| s.id == nurbs_surface_id)
+            .expect("nurbs surface")
+            .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(top_nurbs));
+
+        let flipped_face_id = ir.geometry.faces[8].id.clone();
+        ir.geometry.faces[8].sense = match ir.geometry.faces[8].sense {
+            Sense::Forward => Sense::Reversed,
+            Sense::Reversed => Sense::Forward,
+        };
+        ir.finalize();
+
+        let ctx = service_context();
+        let input = MeasureInput {
+            ir: &ir,
+            fidelity: None,
+            geometry_transferred: true,
+        };
+        let session = MeasureSession::new(input, MeasureOptions::default());
+        let placements = session.body_placements().expect("placements");
+        let pass = PassAllowance::new(1 << 26);
+        let row_pass = PassAllowance::new(0);
+        let stage = super::Stage {
+            measurer: &session,
+            ctx: &ctx,
+            pass: &pass,
+            placements: &placements,
+        };
+        let mut measured = super::Measured::default();
+        stage.checks(&mut measured).expect("checks");
+
+        assert!(
+            !measured.unsummed_shells.contains_key(base_shell.as_str()),
+            "healthy shell must not be marked unsummed"
+        );
+        let unsummed = measured
+            .unsummed_shells
+            .get(shell1_id.as_str())
+            .expect("broken shell must be marked unsummed");
+        assert_eq!(unsummed.reason, UnavailableReason::CarrierUnknown);
+        assert_eq!(unsummed.entity.as_deref(), Some(broken_surface_id.as_str()));
+
+        for face in ir.geometry.faces.iter().take(6) {
+            let result = measured.faces.get(face.id.as_str()).expect("healthy face");
+            assert!(
+                matches!(result.flux, Some(Ok(_))),
+                "healthy shell face {} lost its flux",
+                face.id.as_str()
+            );
+        }
+        for face_id in &s1_face_ids {
+            let result = measured
+                .faces
+                .get(face_id.as_str())
+                .expect("broken shell face");
+            assert!(
+                matches!(
+                    &result.flux,
+                    Some(Err(missing))
+                        if missing.reason == UnavailableReason::CarrierUnknown
+                            && missing.entity.as_deref() == Some(broken_surface_id.as_str())
+                ),
+                "broken shell face {} unexpected flux: {:?}",
+                face_id.as_str(),
+                result.flux
+            );
+        }
+
+        let nurbs_face = session
+            .owners
+            .face(s1_face_ids[1].as_str())
+            .expect("nurbs face");
+        let body_id = ir.geometry.bodies[0].id.as_str();
+        let origin = measured.origins.get(body_id).copied().expect("origin");
+        let [with_flux_pass, skipped_flux_pass] =
+            [PassAllowance::new(1 << 24), PassAllowance::new(1 << 24)];
+        let [with_flux_slice, skipped_flux_slice] =
+            [with_flux_pass.face_slice(), skipped_flux_pass.face_slice()];
+        let make_input = |unsummed| FaceInput {
+            work: Work::Orientation,
+            owners: &session.owners,
+            edges: &measured.edges,
+            fidelity: None,
+            body: Some(body_id),
+            placement: Ok(Placement::identity()),
+            flux_origin: Some(origin),
+            unsummed,
+        };
+        let _ = make_input(None)
+            .measure(
+                &Eval {
+                    ctx: &ctx,
+                    index: &session.owners.index,
+                    work: &with_flux_slice,
+                },
+                nurbs_face,
+                FaceNeeds::Orientation,
+            )
+            .expect("measure with flux");
+        let _ = make_input(Some(unsummed))
+            .measure(
+                &Eval {
+                    ctx: &ctx,
+                    index: &session.owners.index,
+                    work: &skipped_flux_slice,
+                },
+                nurbs_face,
+                FaceNeeds::Orientation,
+            )
+            .expect("measure without flux");
+        assert!(
+            skipped_flux_pass.used() < with_flux_pass.used(),
+            "skipping flux should reduce work: {} vs {}",
+            skipped_flux_pass.used(),
+            with_flux_pass.used()
+        );
+
+        let (found, _) = session
+            .findings_under(
+                &ctx,
+                &PassAllowance::new(1 << 26),
+                &row_pass,
+                &BTreeSet::new(),
+            )
+            .expect("findings");
+        assert!(
+            found.iter().any(|finding| {
+                finding.check == Check::Orientation
+                    && finding.entity.as_deref() == Some(flipped_face_id.as_str())
+            }),
+            "flipped face in broken shell must still report orientation finding: {found:#?}"
+        );
+        ctx.finish_session().expect("session");
     }
 }

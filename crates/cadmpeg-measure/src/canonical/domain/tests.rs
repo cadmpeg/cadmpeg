@@ -38,6 +38,7 @@ fn sampled_fallback_preserves_implicit_outer() {
                 body: None,
                 placement: Ok(Placement::identity()),
                 flux_origin: None,
+                unsummed: None,
             }
             .measure(&eval, face, crate::face::FaceNeeds::Report)
             .expect("measurement completes");

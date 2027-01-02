@@ -97,6 +97,7 @@ impl<'ir> MeasureSession<'_, 'ir> {
                 body,
                 placement: placement_of(body),
                 flux_origin: None,
+                unsummed: None,
             };
             faces.insert(face_id, input.measure(&eval, face, FaceNeeds::Report)?);
         }

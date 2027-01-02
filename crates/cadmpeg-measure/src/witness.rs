@@ -734,6 +734,7 @@ mod tests {
                 body: Some(body.id.as_str()),
                 placement: Ok(identity),
                 flux_origin: Some(cadmpeg_ir::math::Point3::new(-5.0, -5.0, -5.0)),
+                unsummed: None,
             };
             let mut result = input
                 .measure(&eval, face, crate::face::FaceNeeds::Report)

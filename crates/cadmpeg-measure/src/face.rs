@@ -219,6 +219,7 @@ pub(crate) struct FaceInput<'a, 'ir> {
     pub(crate) body: Option<&'ir str>,
     pub(crate) placement: Outcome<Placement>,
     pub(crate) flux_origin: Option<cadmpeg_ir::math::Point3>,
+    pub(crate) unsummed: Option<&'a Missing>,
 }
 
 struct Boundary<'ir> {
@@ -763,6 +764,7 @@ impl<'ir> FaceInput<'_, 'ir> {
         };
         let flux = match (self.flux_origin, plane_area, &chart, &boundary, &region) {
             (None, ..) => None,
+            (_, _, Ok(_), _, _) if self.unsummed.is_some() => self.unsummed.cloned().map(Err),
             (Some(origin), Some((plane, area, error)), ..) => Some(Ok(FaceFlux {
                 declared: plane_orientation_flux(plane, origin, area, error),
                 complement: None,
@@ -850,6 +852,45 @@ impl<'ir> FaceInput<'_, 'ir> {
         }
         result.settle_reading(verdict, witness);
         Ok(result)
+    }
+
+    pub(crate) fn unresolved_chart(
+        &self,
+        face: &'ir Face,
+    ) -> Result<Option<Missing>, ResourceLimit> {
+        let placement = match &self.placement {
+            Ok(placement) => *placement,
+            Err(missing) => return Ok(Some(missing.clone())),
+        };
+        let Some(surface) = self.owners.surface(face.surface.as_str()) else {
+            return Ok(Some(Missing {
+                reason: UnavailableReason::CarrierUnresolved,
+                entity: Some(face.surface.as_str().to_owned()),
+                message: "the face's surface does not resolve".to_owned(),
+            }));
+        };
+        let carrier = settle(
+            Carrier::resolve_in(self.owners, surface, placement)
+                .map_err(|failure| failure.at(face.id.as_str())),
+        )?;
+        match carrier {
+            Err(missing) => Ok(Some(missing)),
+            Ok(carrier) => {
+                if matches!(
+                    carrier.leaf,
+                    Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(_))
+                ) {
+                    return Ok(None);
+                }
+                Ok(settle(
+                    carrier
+                        .chart()
+                        .map(|_| ())
+                        .map_err(|failure| failure.at(face.id.as_str())),
+                )?
+                .err())
+            }
+        }
     }
 
     fn boundary(

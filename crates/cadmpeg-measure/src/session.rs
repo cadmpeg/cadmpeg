@@ -1112,6 +1112,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 flux_origin: body
                     .filter(|_| need_flux)
                     .and_then(|body| flux_origins.get(body).copied()),
+                unsummed: None,
             };
             let needs = match work {
                 Work::Orientation => FaceNeeds::ClosureFlux,
