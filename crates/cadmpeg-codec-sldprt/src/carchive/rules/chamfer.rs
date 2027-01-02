@@ -175,9 +175,7 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     let mut selected = r.entities_from(lists_at);
-    for _ in 0..nulls {
-        selected.push(None);
-    }
+    selected.extend((0..nulls).map(|_| None));
     let mut dims = Vec::new();
     displays(r, &mut dims)?;
     if isclass(r, r.p, EF)? {

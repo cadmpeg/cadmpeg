@@ -165,9 +165,7 @@ impl Archive {
 
     pub(super) fn zeros(&mut self, count: usize) {
         if self.bytes.len().checked_add(count).is_some() {
-            for _ in 0..count {
-                self.bytes.push(0);
-            }
+            self.bytes.extend((0..count).map(|_| 0));
         } else {
             self.record_overflow("stream byte length");
         }
