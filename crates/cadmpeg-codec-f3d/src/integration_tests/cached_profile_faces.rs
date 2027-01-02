@@ -19,16 +19,17 @@ const DESIGN: &[u8] = include_bytes!("../../../../corpus/f3d/extrude_face_low_ne
 const BULK_STREAM: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
 /// A record index above each one in the stream.
 const MARKER: u32 = 9000;
-const CODES: [F3dLossCode; 2] = [
+const CODES: [F3dLossCode; 3] = [
     F3dLossCode::FeatureSelectionReferenceLost,
     F3dLossCode::FeatureProfileRegionUnresolved,
+    F3dLossCode::FeatureExtrudeProfileCapAssumed,
 ];
 const HEADER_LEN: usize = 11;
 /// The length of a status record with an empty property list and no references.
 const STATUS_LEN: usize = 33;
 
 /// The profile pick of the second Extrude, and the codes of the losses that are
-/// about a lost reference or a native profile.
+/// about a lost reference, a native profile, or a profile that the result shows.
 fn profile_pick(bytes: &[u8]) -> (Value, Vec<LossKind>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -93,11 +94,13 @@ fn a_profile_face_that_the_design_cached_is_no_face_of_the_preceding_body() {
 
     let cached = with_lost_selection(record, "ENTITY_REFERENCE_LOST_USE_CACHE");
     let (cached, losses) = profile_pick(&cached);
-    assert_eq!(cached["native"], found["native"]);
+    assert_eq!(cached["target"]["kind"], "sketch_region", "{cached}");
+    let region = &cached["target"]["value"]["region"];
+    assert!(rows(&region["holes"]).is_empty(), "{cached}");
     assert!(cached["resolved"].is_null(), "{cached}");
     assert!(cached["witness"].is_null(), "{cached}");
-    assert_eq!(losses.len(), CODES.len(), "{losses:?}");
-    for code in CODES {
-        assert!(losses.contains(&code.kind()), "{losses:?}");
-    }
+    assert_eq!(
+        losses,
+        [F3dLossCode::FeatureExtrudeProfileCapAssumed.kind()]
+    );
 }

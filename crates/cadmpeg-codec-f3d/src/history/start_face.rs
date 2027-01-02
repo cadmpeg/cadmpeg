@@ -135,7 +135,7 @@ fn bind_start(
     Some(F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
         "Extrude start {} selects preceding face {face} by the names of the first prefix operand of its recipe: no complete face boundary confirms the selection, the Extrude changes this face, and one of its planes lies at the stored distance from there (DR-335).",
         operand.id
-    )))
+    )).about(&operand.id))
 }
 
 /// Selects the one face that repeats every name of the recipe's own face and

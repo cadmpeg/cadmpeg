@@ -1139,6 +1139,7 @@ fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
     );
 }
 
+mod extreme_points;
 mod hole_on_line;
 mod point_fix;
 mod projected;

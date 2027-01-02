@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{complete, complete_by_members, replaced_edges, ReplacedEdges};
+use super::{
+    complete, complete_by_members, remaining_candidate_note, replaced_edges, ReplacedEdges,
+};
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
@@ -404,7 +406,8 @@ fn candidates_that_other_members_state_leave_at_most_one_edge_to_a_member() {
             expected.iter().collect::<BTreeSet<_>>(),
             "{members:?}"
         );
-        assert_eq!(losses.len(), 1);
+        let records = members.iter().map(|member| member.0).collect::<Vec<_>>();
+        assert_eq!(losses, [remaining_candidate_note(&group(43, &records))]);
     }
 }
 

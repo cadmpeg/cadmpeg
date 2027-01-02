@@ -232,6 +232,29 @@ fn component_insert_prologue_length(scope: &super::scope::DesignParameterScope) 
         .checked_sub(PREFIX_AFTER_GUID)
 }
 
+/// Whether the prologue of a `Component Insert` scope can store its insertion
+/// matrix at the stream offset `transform`, or no matrix for `None`.
+pub fn component_insert_prologue_places(
+    scope: &super::scope::DesignParameterScope,
+    transform: Option<u64>,
+) -> bool {
+    use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix;
+    use InsertPrologueHead::{Marked, MarkedShifted, TenZero};
+    const FROM_TRANSFORM: u64 = u64_from_index(shifted_matrix::LEN - shifted_matrix::TRANSFORM);
+    let Some(length) = component_insert_prologue_length(scope) else {
+        return false;
+    };
+    let known = [TenZero, Marked, MarkedShifted].into_iter().any(|head| {
+        [false, true].into_iter().any(|typed| {
+            InsertPrologueForm::new(head, typed, transform.is_some()).length() == length
+        })
+    });
+    known
+        && transform.is_none_or(|transform| {
+            transform.checked_add(FROM_TRANSFORM) == scope.byte_offset().checked_add(length)
+        })
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DesignComponentInsertScope {
     pub construction: Option<DesignComponentInsertConstruction>,
