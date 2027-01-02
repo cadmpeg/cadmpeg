@@ -26,6 +26,8 @@ use cadmpeg_f3d_native::records::topology::construction::{
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
+mod spatial_loops;
+
 const BOUNDARY: DesignOperandRole = DesignOperandRole::BODIES_A;
 const INTERIOR: DesignOperandRole = DesignOperandRole::ROLE_0X21;
 fn patch_scope(references: &[u32], length: u64) -> DesignParameterScope {
