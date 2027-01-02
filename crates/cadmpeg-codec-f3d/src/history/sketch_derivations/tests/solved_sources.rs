@@ -37,17 +37,20 @@ fn solved_results_select_an_edge_that_the_references_leave_open() {
     tags.push(tag(AsmHistoricalEntityKind::Edge, 102, "6", 700));
     tags.extend([10, 20, 30].map(|face| tag(AsmHistoricalEntityKind::Face, face, "5", 600)));
     topology.persistent_subentity_tags = tags.into();
-    let mut caches = SketchDerivationCaches::default();
+    let state = crate::history::state_index::StateIndex::new(std::sync::Arc::new(topology));
+    let topology = state.topology();
+    let mut caches = DerivationScratch::default();
     let mut pick = |references: &mut Vec<DesignRecipeReference>, line| {
         assert_eq!(
-            resolve_edge_source(&ctx, references, &[], &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, references, &[], topology, &state, &mut caches).unwrap(),
             None
         );
         pick_from_results(
             ResultPickKind::Edge,
             &ground_results(&[line]),
             references,
-            &topology,
+            topology,
+            &state,
             &mut caches,
         )
     };
@@ -64,14 +67,17 @@ fn solved_results_select_an_edge_that_the_references_leave_open() {
     assert_eq!(pick(&mut faces, ALONG_X), ResultPick::One(100));
     assert_eq!(pick(&mut faces, ALONG_Y), ResultPick::NoMatch);
 
+    let mut topology = (**topology).clone();
     topology.faces.retain(|face| *face != 20);
-    let mut caches = SketchDerivationCaches::default();
+    let state = crate::history::state_index::StateIndex::new(std::sync::Arc::new(topology));
+    let mut caches = DerivationScratch::default();
     assert_eq!(
         pick_from_results(
             ResultPickKind::Edge,
             &ground_results(&[ALONG_X]),
             &faces,
-            &topology,
+            state.topology(),
+            &state,
             &mut caches,
         ),
         ResultPick::NoMatch
@@ -80,16 +86,13 @@ fn solved_results_select_an_edge_that_the_references_leave_open() {
 
 #[test]
 fn solved_results_select_a_face_that_the_references_leave_open() {
-    let topology = placed_box_corner();
-    let mut caches = SketchDerivationCaches::default();
+    let state =
+        crate::history::state_index::StateIndex::new(std::sync::Arc::new(placed_box_corner()));
+    let topology = state.topology();
+    let mut caches = DerivationScratch::default();
     let mut references = vec![recipe_ref("9", 600, 10)];
     for reference in &mut references {
-        bind_historical_recipe_reference_candidates(
-            reference,
-            &topology,
-            &mut caches.recipe_topologies,
-        )
-        .unwrap();
+        bind_historical_recipe_reference_candidates(reference, state.recipe_topology()).unwrap();
     }
     let results = ground_results(&[ALONG_X, ALONG_Y]);
     assert_eq!(
@@ -97,7 +100,8 @@ fn solved_results_select_a_face_that_the_references_leave_open() {
             ResultPickKind::Face,
             &results,
             &references,
-            &topology,
+            topology,
+            &state,
             &mut caches,
         ),
         ResultPick::One(10)
@@ -127,25 +131,24 @@ fn two_references_of_the_first_operand_leave_two_agreeing_faces_open() {
             (1000, 50, Point3::new(0.0, 0.0, 0.0)),
         )
     };
-    let mut caches = SketchDerivationCaches::default();
+    let state = crate::history::state_index::StateIndex::new(std::sync::Arc::new(topology));
+    let topology = state.topology();
+    let mut caches = DerivationScratch::default();
     let mut pick = |second_operand| {
         let mut references = [
             recipe_ref("4", 500, 10),
             recipe_ref("4", 501, second_operand),
         ];
         for reference in &mut references {
-            bind_historical_recipe_reference_candidates(
-                reference,
-                &topology,
-                &mut caches.recipe_topologies,
-            )
-            .unwrap();
+            bind_historical_recipe_reference_candidates(reference, state.recipe_topology())
+                .unwrap();
         }
         pick_from_results(
             ResultPickKind::Face,
             &ground_results(&[ALONG_X, ALONG_Y]),
             &references,
-            &topology,
+            topology,
+            &state,
             &mut caches,
         )
     };
@@ -295,18 +298,21 @@ fn a_placement_at_the_foot_of_the_origin_gives_results_from_that_foot() {
     let foot = BTreeSet::from([placement.id.clone()]);
     let placements = [placement];
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let topology = placed_box_corner();
+    let state =
+        crate::history::state_index::StateIndex::new(std::sync::Arc::new(placed_box_corner()));
+    let topology = state.topology();
     let pick = |foot_origin: &BTreeSet<String>| {
         let derivation = sketch_derivation(true, 1, &[Some(30)]);
         let results = solved(&derivation, &placements, foot_origin).unwrap();
-        let mut caches = SketchDerivationCaches::default();
+        let mut caches = DerivationScratch::default();
         let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
-        resolve_edge_source(&ctx, &mut faces, &[], &topology, &mut caches).unwrap();
+        resolve_edge_source(&ctx, &mut faces, &[], topology, &state, &mut caches).unwrap();
         pick_from_results(
             ResultPickKind::Edge,
             &results,
             &faces,
-            &topology,
+            topology,
+            &state,
             &mut caches,
         )
     };
@@ -350,13 +356,15 @@ fn a_comparison_of_solved_results_that_stops_at_its_work_limit_is_marked() {
         ..recipe_ref("5", 600, 10)
     };
     let references = vec![reference; faces.len()];
-    let mut caches = SketchDerivationCaches::default();
+    let state = crate::history::state_index::StateIndex::new(std::sync::Arc::new(topology));
+    let mut caches = DerivationScratch::default();
 
     let pick = pick_from_results(
         ResultPickKind::Edge,
         &ground_results(&[ALONG_X]),
         &references,
-        &topology,
+        state.topology(),
+        &state,
         &mut caches,
     );
 

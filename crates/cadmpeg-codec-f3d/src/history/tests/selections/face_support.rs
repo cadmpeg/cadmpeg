@@ -44,10 +44,12 @@ fn extrude_support_keeps_the_first_reference_after_context_subtraction() {
         reference.candidate_faces = keys;
         let candidates =
             face_operand_support_candidates(&preceding_candidates, Some(&reference), Some(-73));
+        let state =
+            crate::history::state_index::StateIndex::new(std::sync::Arc::new(topology.clone()));
         let contexts = historical_face_support_contexts(
             &candidates,
             &history,
-            &topology,
+            &state,
             &HashSet::new(),
             &mut TopologyQueryCache::default(),
         );
@@ -100,10 +102,11 @@ fn a_support_context_states_the_unique_preceding_plane_or_cylinder() {
             surface_planes: planes.into(),
             ..Default::default()
         };
+        let state = crate::history::state_index::StateIndex::new(std::sync::Arc::new(topology));
         let contexts = historical_face_support_contexts(
             &[face(4)],
             &history,
-            &topology,
+            &state,
             &HashSet::new(),
             &mut TopologyQueryCache::default(),
         );

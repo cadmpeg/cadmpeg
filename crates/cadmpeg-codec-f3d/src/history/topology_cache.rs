@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cache the topology indexes used by historical face and edge recipes.
 use super::cache::SnapshotCache;
-use super::selection::EdgeContextIndex;
 use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, LazyFaceBoundaries};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, LazyKeyedRows};
@@ -160,55 +159,6 @@ pub(super) struct TopologyQueryCache<'a> {
     pub(super) endpoints: SnapshotCache<'a, AsmHistoricalTopology, EdgeEndpoints>,
     pub(super) boundaries: SnapshotCache<'a, AsmHistoricalTopology, FaceBoundaries<'a>>,
     pub(super) loops: SnapshotCache<'a, AsmHistoricalTopology, LazyFaceBoundaries>,
-    pub(super) edge_contexts: SnapshotCache<'a, AsmHistoricalTopology, EdgeContextIndex>,
-    pub(super) face_recipes:
-        SnapshotCache<'a, AsmHistoricalTopology, super::face_recipe::FaceRecipeIndex>,
-    shared: Option<Arc<super::state_index::StateIndex>>,
-}
-
-impl<'a> TopologyQueryCache<'a> {
-    pub(super) fn with_state(state: Arc<super::state_index::StateIndex>) -> Self {
-        Self {
-            shared: Some(state),
-            ..Self::default()
-        }
-    }
-
-    pub(super) fn shared_state(&self) -> Option<&super::state_index::StateIndex> {
-        self.shared.as_deref()
-    }
-
-    pub(super) fn shared_state_arc(&self) -> Option<Arc<super::state_index::StateIndex>> {
-        self.shared.as_ref().map(Arc::clone)
-    }
-
-    pub(super) fn pick_tags(
-        &self,
-        topology: &AsmHistoricalTopology,
-    ) -> Option<&super::pick_tags::PickTagIndex> {
-        self.shared.as_ref().map(|state| state.pick_tags(topology))
-    }
-
-    pub(super) fn edge_context(
-        &mut self,
-        topology: &'a AsmHistoricalTopology,
-    ) -> &EdgeContextIndex {
-        if let Some(state) = &self.shared {
-            return state.edge_contexts(topology);
-        }
-        self.edge_contexts.get(topology, EdgeContextIndex::new)
-    }
-
-    pub(super) fn face_recipe(
-        &mut self,
-        topology: &'a AsmHistoricalTopology,
-    ) -> &super::face_recipe::FaceRecipeIndex {
-        if let Some(state) = &self.shared {
-            return state.face_recipes(topology);
-        }
-        self.face_recipes
-            .get(topology, super::face_recipe::FaceRecipeIndex::new)
-    }
 }
 
 pub(super) struct VertexBoundaryIndex {

@@ -1071,8 +1071,9 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
         crate::design::profile_select::inserted_cylindrical_profile_selection(
             &sketch,
             std::slice::from_ref(&circle),
-            &topology,
-            &cadmpeg_f3d_native::history_records::state_index::StateRows::standalone(),
+            &cadmpeg_f3d_native::history_records::state_index::StateRows::new(std::sync::Arc::new(
+                topology.clone()
+            )),
             10,
             1.0e-6,
             1.0e-9,
@@ -1085,8 +1086,9 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
         crate::design::profile_select::inserted_cylindrical_profile_selection(
             &sketch,
             std::slice::from_ref(&circle),
-            &tilted,
-            &cadmpeg_f3d_native::history_records::state_index::StateRows::standalone(),
+            &cadmpeg_f3d_native::history_records::state_index::StateRows::new(std::sync::Arc::new(
+                tilted
+            )),
             10,
             1.0e-6,
             1.0e-9,

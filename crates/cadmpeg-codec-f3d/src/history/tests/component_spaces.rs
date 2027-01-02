@@ -6,7 +6,7 @@
 )]
 
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
-use crate::history::recipe_index::RecipeTopologyCache;
+use crate::history::recipe_index::RecipeTopologyIndex;
 use crate::history::selection::bind_extrude_selection_history;
 use crate::history::vertex_recipes::common_vertex;
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -220,8 +220,7 @@ fn historical_recipe_join_unions_fragments_without_raw_selector_equality() {
     {
         bind_historical_recipe_reference_candidates(
             &mut reference,
-            &topology,
-            &mut RecipeTopologyCache::default(),
+            &RecipeTopologyIndex::new(&topology),
         )
     }
     .unwrap();

@@ -2139,7 +2139,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             contradicted: &contradicted,
             linear_tolerance: geometry.tolerances.linear.get(),
             angular_tolerance: geometry.tolerances.angular.get(),
-            state_indexes: Some(&state_indexes),
+            state_indexes: &state_indexes,
         },
         &mut face_profile_losses,
     )?;
@@ -2170,7 +2170,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     let profile_groups =
         crate::design::scope_members::ScopeGroups::of(&design.design_construction_operand_groups);
     losses.extend(
-        crate::design::profile_select::bind_extrude_profile_selections_with(
+        crate::design::profile_select::bind_extrude_profile_selections(
             &mut extrusions,
             &crate::design::profile_select::ExtrudeBindInputs {
                 groups: &design.design_extrude_selection_groups,
@@ -2201,7 +2201,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     ctx,
                 },
             },
-            Some(state_indexes.rows_store()),
+            state_indexes.rows_store(),
         )?,
     );
     state_indexes.release_after_profiles();
@@ -2253,7 +2253,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         scope_histories: &scope_histories,
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
-        state_indexes: Some(&state_indexes),
+        state_indexes: &state_indexes,
     };
     let vertex_names = crate::design::decode::operands::datum_inputs::limit_vertices(
         ctx,
@@ -2295,7 +2295,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         scope_histories: &scope_histories,
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
-        state_indexes: Some(&state_indexes),
+        state_indexes: &state_indexes,
     };
     let bound_faces =
         crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits, &mut losses)?;
@@ -3872,7 +3872,7 @@ fn extend_related_design_records(
             histories: asm_histories,
             scope_histories: &history_draft,
             lineage_scopes: &lineage_scopes,
-            state_indexes: Some(state_indexes),
+            state_indexes: &state_indexes,
         },
     );
     state_indexes.release_after_related();
@@ -3889,7 +3889,7 @@ fn extend_related_design_records(
         geometry.faces.iter().any(|face| {
             crate::history::brep_source::entity_brep_source(face.id.as_str()).is_some()
         }),
-        Some(state_indexes),
+        &state_indexes,
     )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
@@ -3966,10 +3966,10 @@ fn extend_related_design_records(
             histories: asm_histories,
             scope_histories: &history_draft,
             model_blobs: &model.blob_names,
-            state_indexes: Some(state_indexes),
+            state_indexes: &state_indexes,
         },
     )?;
-    state_indexes.release_after_post_related();
+    state_indexes.release_after_related();
     let shell_wall_selections = post_swept.shell_wall_selections;
     profile_losses.extend(post_swept.vertex_losses?);
     profile_losses.extend(post_swept.mirror_losses);

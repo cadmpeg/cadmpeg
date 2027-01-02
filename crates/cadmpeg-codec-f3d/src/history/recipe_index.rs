@@ -183,7 +183,7 @@ fn discriminated_groups(
     groups
 }
 
-pub(super) struct RecipeTopologyIndex {
+pub(crate) struct RecipeTopologyIndex {
     tags: cadmpeg_f3d_native::history_records::SharedVec<
         cadmpeg_f3d_native::history_records::AsmHistoricalPersistentSubentityTag,
     >,
@@ -315,35 +315,9 @@ impl RecipeTopologyIndex {
     }
 }
 
-#[derive(Default)]
-pub(super) struct RecipeTopologyCache<'a> {
-    shared: Option<std::sync::Arc<super::state_index::StateIndex>>,
-    entries: FastMap<*const AsmHistoricalTopology, std::sync::Arc<RecipeTopologyIndex>>,
-    inputs: std::marker::PhantomData<&'a AsmHistoricalTopology>,
-}
-
-impl<'a> RecipeTopologyCache<'a> {
-    pub(super) fn with_state(state: std::sync::Arc<super::state_index::StateIndex>) -> Self {
-        Self {
-            shared: Some(state),
-            entries: FastMap::default(),
-            inputs: std::marker::PhantomData,
-        }
-    }
-
-    pub(super) fn get(&mut self, topology: &'a AsmHistoricalTopology) -> &RecipeTopologyIndex {
-        if let Some(state) = &self.shared {
-            return state.recipe_topology(topology);
-        }
-        self.entries
-            .entry(std::ptr::from_ref(topology))
-            .or_insert_with(|| std::sync::Arc::new(RecipeTopologyIndex::new(topology)))
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::history::recipe_index::RecipeTopologyCache;
+    use crate::history::recipe_index::RecipeTopologyIndex;
     use cadmpeg_f3d_native::history_records::{
         AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
     };
@@ -380,8 +354,7 @@ mod tests {
             .into(),
             ..Default::default()
         };
-        let mut cache = RecipeTopologyCache::default();
-        let index = cache.get(&base);
+        let index = RecipeTopologyIndex::new(&base);
         assert_eq!(
             index.unique_alternate_face(std::slice::from_ref(&reference), 300, &[face(10)], None),
             Some(10)
@@ -426,7 +399,7 @@ mod tests {
         let mut ambiguous = base.clone();
         ambiguous.persistent_subentity_tags.push(tag(20, 1, 0, 300));
         assert_eq!(
-            cache.get(&ambiguous).unique_alternate_face(
+            RecipeTopologyIndex::new(&ambiguous).unique_alternate_face(
                 std::slice::from_ref(&reference),
                 300,
                 &[face(10)],
@@ -437,9 +410,12 @@ mod tests {
         let mut absent = base.clone();
         absent.faces = vec![20].into();
         assert_eq!(
-            cache
-                .get(&absent)
-                .unique_alternate_face(&[reference], 300, &[face(10)], None),
+            RecipeTopologyIndex::new(&absent).unique_alternate_face(
+                &[reference],
+                300,
+                &[face(10)],
+                None
+            ),
             None
         );
     }
@@ -574,9 +550,9 @@ mod tests {
             .into(),
             ..Default::default()
         };
-        let mut cache = RecipeTopologyCache::default();
-        let mut slots = |join| {
-            historical_recipe_faces(309, &topology, &mut cache, join)
+        let index = RecipeTopologyIndex::new(&topology);
+        let slots = |join| {
+            historical_recipe_faces(309, &index, join)
                 .unwrap()
                 .iter()
                 .filter_map(|face| crate::history::body_closures::stable_ref(face.as_str()))
@@ -640,8 +616,7 @@ mod tests {
         unsorted.edges.reverse();
 
         for topo in [&mut topology, &mut unsorted] {
-            let mut cache = RecipeTopologyCache::default();
-            let index = cache.get(topo);
+            let index = RecipeTopologyIndex::new(topo);
             assert_eq!(
                 index.matching_tags("a", (1, 0), 500).collect::<Vec<_>>(),
                 vec![0, 2]

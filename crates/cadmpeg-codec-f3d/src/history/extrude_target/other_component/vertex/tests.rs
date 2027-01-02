@@ -125,7 +125,7 @@ fn run_in(
             scope_histories: &scope_histories,
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
-            state_indexes: None,
+            state_indexes: &crate::history::state_index::StateIndexStore::default(),
         },
     )
     .unwrap();

@@ -3,7 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::topology_cache::TopologyQueryCache;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -36,11 +35,10 @@ pub(super) fn operation_binds(kind: &DesignFeatureKind) -> bool {
     )
 }
 
-pub(super) fn bind_operation_operand<'a>(
+pub(super) fn bind_operation_operand(
     operand: &mut DesignFaceOperand,
     kind: &DesignFeatureKind,
-    topology: &'a AsmHistoricalTopology,
-    indices: &mut TopologyQueryCache<'a>,
+    index: &FaceRecipeIndex,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     if operand.recipe_kind
         != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
@@ -52,7 +50,6 @@ pub(super) fn bind_operation_operand<'a>(
         operand.resolved_face_slots.clear();
         return None;
     }
-    let index = indices.face_recipe(topology);
     let resolved = if matches!(kind, DesignFeatureKind::Shell) {
         index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
     } else {

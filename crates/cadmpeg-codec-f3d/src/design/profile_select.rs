@@ -75,18 +75,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 struct CachedFacePoints {
-    topology: Arc<cadmpeg_f3d_native::history_records::AsmHistoricalTopology>,
     state: Arc<StateIndex>,
     stated: Mutex<FastMap<i64, Vec<Point3>>>,
 }
 
 impl CachedFacePoints {
-    fn new(
-        topology: Arc<cadmpeg_f3d_native::history_records::AsmHistoricalTopology>,
-        state: Arc<StateIndex>,
-    ) -> Self {
+    fn new(state: Arc<StateIndex>) -> Self {
         Self {
-            topology,
             state,
             stated: Mutex::new(FastMap::default()),
         }
@@ -101,7 +96,7 @@ impl CachedFacePoints {
         for &face in faces {
             let points = cache
                 .entry(face)
-                .or_insert_with(|| self.state.stated_face_points(&self.topology, face));
+                .or_insert_with(|| self.state.stated_face_points(face));
             for &pt in points.iter() {
                 if !out.contains(&pt) {
                     out.push(pt);
@@ -129,7 +124,7 @@ impl<'a> FacePointsCache<'a> {
         &self,
         history: &cadmpeg_f3d_native::history_records::AsmHistory,
         state: &cadmpeg_f3d_native::history_records::AsmDeltaState,
-    ) -> Arc<StateIndex> {
+    ) -> Option<Arc<StateIndex>> {
         self.store.get(history, state)
     }
 
@@ -137,21 +132,18 @@ impl<'a> FacePointsCache<'a> {
         &self,
         history: &cadmpeg_f3d_native::history_records::AsmHistory,
         state: &cadmpeg_f3d_native::history_records::AsmDeltaState,
-        topology: &Arc<cadmpeg_f3d_native::history_records::AsmHistoricalTopology>,
-    ) -> Arc<CachedFacePoints> {
+    ) -> Option<Arc<CachedFacePoints>> {
         let key = (std::ptr::from_ref(history).addr(), state.state_id);
         let mut map = self
             .by_state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.entry(key)
-            .or_insert_with(|| {
-                Arc::new(CachedFacePoints::new(
-                    Arc::clone(topology),
-                    self.store.get(history, state),
-                ))
-            })
-            .clone()
+        if let Some(entry) = map.get(&key) {
+            return Some(Arc::clone(entry));
+        }
+        let cached = Arc::new(CachedFacePoints::new(self.store.get(history, state)?));
+        map.insert(key, Arc::clone(&cached));
+        Some(cached)
     }
 }
 
@@ -336,32 +328,16 @@ pub(crate) struct EntitySelectionPathResolution<'a> {
     pub(crate) spatial_sketch_entities: &'a [crate::design::sketches::SpatialSketchEntity],
 }
 
-#[cfg(test)]
 pub(crate) fn bind_extrude_profile_selections(
     extrusions: &mut [Extrusion<'_>],
     inputs: &ExtrudeBindInputs<'_>,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    bind_extrude_profile_selections_with(extrusions, inputs, None)
-}
-
-pub(crate) fn bind_extrude_profile_selections_with(
-    extrusions: &mut [Extrusion<'_>],
-    inputs: &ExtrudeBindInputs<'_>,
-    state_indexes: Option<&StateIndexStore>,
+    state_indexes: &StateIndexStore,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     if extrusions.is_empty() {
         return Ok(Vec::new());
     }
-    let local_store;
-    let store = match state_indexes {
-        Some(store) => store,
-        None => {
-            local_store = StateIndexStore::default();
-            &local_store
-        }
-    };
     let mut losses = Vec::new();
-    let fast = ExtrudeFastIndex::build(inputs, store)?;
+    let fast = ExtrudeFastIndex::build(inputs, state_indexes)?;
     let _active_curves = fast.curves.install_active();
     inputs.resolution.profile_work.sharing_arrangements(
         inputs.sketches,
@@ -3560,8 +3536,13 @@ pub(super) fn resolved_extrude_profile_selection(
         if let (Some(state_id), Some(previous_state_id)) =
             (history_state_id, previous_history_state_id)
         {
-            resolved_profiles =
-                transition_profile_selection(sketch, resolution, state_id, previous_state_id)?;
+            resolved_profiles = transition_profile_selection(
+                sketch,
+                resolution,
+                state_id,
+                previous_state_id,
+                &StateIndexStore::default(),
+            )?;
         }
     }
     if let (Some(state_id), Some(previous_state_id)) = (history_state_id, previous_history_state_id)
@@ -3668,12 +3649,12 @@ fn resolve_historical_faces_to_sketch(
         return None;
     }
     let prev_index = match face_points_cache {
-        Some(cache) => cache.state_for(prev_history, prev_state),
-        None => Arc::new(StateIndex::standalone()),
+        Some(cache) => cache.state_for(prev_history, prev_state)?,
+        None => Arc::new(StateIndex::new(Arc::clone(&prev_topology))),
     };
     let first_face = face_ids[0];
     let face_surface = prev_index
-        .face_surfaces(&prev_topology)
+        .face_surfaces()
         .first(first_face)
         .map(|fs| fs.carrier)
         .or_else(|| {
@@ -3689,26 +3670,22 @@ fn resolve_historical_faces_to_sketch(
                 })
         });
     let face_plane = face_surface.and_then(|s| {
-        prev_index
-            .surface_planes(&prev_topology)
-            .first(s)
-            .cloned()
-            .or_else(|| {
-                prev_history
-                    .states()
-                    .iter()
-                    .filter_map(|st| prev_history.topology(st))
-                    .find_map(|t| t.surface_planes.iter().find(|sp| sp.surface == s).cloned())
-            })
+        prev_index.surface_planes().first(s).cloned().or_else(|| {
+            prev_history
+                .states()
+                .iter()
+                .filter_map(|st| prev_history.topology(st))
+                .find_map(|t| t.surface_planes.iter().find(|sp| sp.surface == s).cloned())
+        })
     });
     let face_verts = match face_points_cache {
         Some(cache) => cache
-            .for_state(prev_history, prev_state, &prev_topology)
+            .for_state(prev_history, prev_state)?
             .stated_many(face_ids),
         None => {
             let mut face_verts = Vec::new();
             for &fid in face_ids {
-                for pt in prev_index.stated_face_points(&prev_topology, fid) {
+                for pt in prev_index.stated_face_points(fid) {
                     if !face_verts.contains(&pt) {
                         face_verts.push(pt);
                     }
@@ -3718,12 +3695,12 @@ fn resolve_historical_faces_to_sketch(
         }
     };
 
-    let face_loops = prev_index.face_loops(&prev_topology);
-    let loop_coedges = prev_index.loop_coedges(&prev_topology);
-    let coedges = prev_index.coedges(&prev_topology);
-    let edge_curves = prev_index.edge_curves(&prev_topology);
-    let curve_axes = prev_index.curve_axes(&prev_topology);
-    let edge_vertices = prev_index.edge_vertices(&prev_topology);
+    let face_loops = prev_index.face_loops();
+    let loop_coedges = prev_index.loop_coedges();
+    let coedges = prev_index.coedges();
+    let edge_curves = prev_index.edge_curves();
+    let curve_axes = prev_index.curve_axes();
+    let edge_vertices = prev_index.edge_vertices();
     let edge_of = |coedge: i64| coedges.sole(coedge).map(|row| row.edge);
     let axis_of = |edge: i64| {
         let axis = curve_axes.sole(edge_curves.sole(edge)?.carrier?)?;
@@ -3732,7 +3709,7 @@ fn resolve_historical_faces_to_sketch(
             .ok()
             .flatten()
             .and_then(|v| {
-                let point = prev_index.sole_vertex_position(&prev_topology, v.start_vertex)?;
+                let point = prev_index.sole_vertex_position(v.start_vertex)?;
                 let norm = axis.direction.norm();
                 if norm <= 0.0 {
                     return None;
@@ -3915,7 +3892,6 @@ fn resolve_historical_faces_to_sketch(
                 let cyl = inserted_cylindrical_profile_selection(
                     candidate_sketch,
                     resolution.entities,
-                    &prev_topology,
                     &prev_index,
                     adj_face,
                     resolution.linear_tolerance,
@@ -3933,13 +3909,21 @@ fn resolve_historical_faces_to_sketch(
         let mut candidate_inferred_delta = (0_usize, 0_usize);
         if matched_loops.is_empty() {
             let before = resolution.profile_work.inferred_counts();
+            let local_store;
+            let store = match face_points_cache {
+                Some(cache) => cache.store,
+                None => {
+                    local_store = StateIndexStore::default();
+                    &local_store
+                }
+            };
             let delta = if let Ok(Some(ResolvedProfileSelection::Loops(loops))) =
-                transition_profile_selection_with(
+                transition_profile_selection(
                     candidate_sketch,
                     resolution,
                     state_id,
                     previous_state_id,
-                    face_points_cache.map(|cache| cache.store),
+                    store,
                 ) {
                 matched_loops = loops;
                 let after = resolution.profile_work.inferred_counts();
@@ -4213,16 +4197,7 @@ pub(in crate::design) fn transition_profile_selection(
     resolution: ScopedExtrudeProfileResolution<'_>,
     state_id: i64,
     previous_state_id: i64,
-) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    transition_profile_selection_with(sketch, resolution, state_id, previous_state_id, None)
-}
-
-fn transition_profile_selection_with(
-    sketch: &crate::design::sketches::Sketch,
-    resolution: ScopedExtrudeProfileResolution<'_>,
-    state_id: i64,
-    previous_state_id: i64,
-    state_indexes: Option<&StateIndexStore>,
+    state_indexes: &StateIndexStore,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
     let Some((history, end_state)) = unique_history_state(resolution.histories, state_id) else {
         return Ok(None);
@@ -4323,7 +4298,7 @@ fn transition_profile_selection_step(
     history: &cadmpeg_f3d_native::history_records::AsmHistory,
     state: &cadmpeg_f3d_native::history_records::AsmDeltaState,
     previous_state_id: i64,
-    state_indexes: Option<&StateIndexStore>,
+    state_indexes: &StateIndexStore,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
     macro_rules! geometric {
         ($value:expr) => {
@@ -4335,7 +4310,7 @@ fn transition_profile_selection_step(
     }
     let entities = resolution.entities;
     let profile_work = resolution.profile_work;
-    let topology = geometric!(history.topology(state));
+    let face_points = geometric!(state_indexes.get(history, state));
     let inserted_faces = &geometric!(state.transition.as_ref())
         .topology
         .faces
@@ -4346,17 +4321,12 @@ fn transition_profile_selection_step(
         .find(|s| s.state_id == previous_state_id);
     let prev_topology_opt = prev_state_opt.and_then(|s| history.topology(s));
     let tolerance = resolution.linear_tolerance;
-    let face_points = match state_indexes {
-        Some(store) => store.get(history, state),
-        None => Arc::new(StateIndex::standalone()),
-    };
     let mut cylindrical_selections = Vec::new();
     let mut cyl_counts: FastMap<u32, usize> = FastMap::default();
     for face in inserted_faces {
         let selection = inserted_cylindrical_profile_selection(
             sketch,
             entities,
-            &topology,
             &face_points,
             *face,
             tolerance,
@@ -4375,16 +4345,12 @@ fn transition_profile_selection_step(
     let mut prev_cyl_counts: FastMap<u32, usize> = FastMap::default();
     if cyl_counts.len() > 1 {
         if let (Some(prev_state), Some(prev_topo)) = (prev_state_opt, &prev_topology_opt) {
-            let prev_points = match state_indexes {
-                Some(store) => store.get(history, prev_state),
-                None => Arc::new(StateIndex::standalone()),
-            };
+            let prev_points = geometric!(state_indexes.get(history, prev_state));
             for fl in &prev_topo.face_loops {
                 if let Some(ResolvedProfileSelection::Loops(loops)) =
                     inserted_cylindrical_profile_selection(
                         sketch,
                         entities,
-                        prev_topo,
                         &prev_points,
                         fl.owner_ref,
                         tolerance,
@@ -4423,7 +4389,7 @@ fn transition_profile_selection_step(
     } = sketch.frame;
     let face_has_off_plane_point = |face: i64| -> bool {
         face_points
-            .stated_face_points(&topology, face)
+            .stated_face_points(face)
             .into_iter()
             .any(|pt| pt.vector_from(*sk_origin).dot(*sk_normal.as_raw()).abs() > tolerance)
     };
@@ -4439,14 +4405,13 @@ fn transition_profile_selection_step(
                 cyl_sel.is_some()
                     || (has_prior_faces && any_off_plane_face && !face_has_off_plane_point(*face))
                     || face_points
-                        .complete_face_points(&topology, *face)
+                        .complete_face_points(*face)
                         .is_none_or(|pts| pts.len() <= 2)
             });
     if only_circular_faces {
         let rings = BodyCircleRings {
             sketch,
             entities,
-            topology: &topology,
             face_points: &face_points,
             previous: prev_topology_opt.as_deref(),
             inserted_faces,
@@ -4474,7 +4439,7 @@ fn transition_profile_selection_step(
         if has_prior_faces && any_off_plane_face && !face_has_off_plane_point(*face) {
             continue;
         }
-        let points = face_points.complete_face_points(&topology, *face);
+        let points = face_points.complete_face_points(*face);
         let selection = match points.as_deref() {
             Some(points) => selection_containing_points(
                 sketch,
@@ -4543,7 +4508,7 @@ fn transition_profile_selection_step(
         circles_bounding(sketch, entities, &corners, tolerance, profile_work)
             .map(ResolvedProfileSelection::Loops)
     };
-    let mut near_sketch = face_corners(&face_points, &topology, inserted_faces);
+    let mut near_sketch = face_corners(&face_points, inserted_faces);
     near_sketch.retain(|corner| {
         let height = corner
             .position
@@ -4568,17 +4533,13 @@ fn transition_profile_selection_step(
         deleted,
         &previous_topology
     ));
-    let prev_points = match state_indexes {
-        Some(store) => store.get(previous_history, previous),
-        None => Arc::new(StateIndex::standalone()),
-    };
+    let prev_points = geometric!(state_indexes.get(previous_history, previous));
     let of_cylinder: Vec<_> = faces
         .iter()
         .map(|&face| {
             inserted_cylindrical_profile_selection(
                 sketch,
                 entities,
-                &previous_topology,
                 &prev_points,
                 face,
                 tolerance,
@@ -4589,7 +4550,7 @@ fn transition_profile_selection_step(
     if let Some(circles) = ordered_unique_profile_selections(&of_cylinder) {
         return Ok(Some(circles));
     }
-    let corners = face_corners(&prev_points, &previous_topology, &faces);
+    let corners = face_corners(&prev_points, &faces);
     if points_share_sketch_offset(sketch, corners.iter().map(|c| c.position), tolerance) {
         if let Some(circles) = circles_of(corners) {
             return Ok(Some(circles));
@@ -4597,19 +4558,17 @@ fn transition_profile_selection_step(
     }
     let mut selections = Vec::new();
     for face in faces {
-        selections.push(
-            match prev_points.complete_face_points(&previous_topology, face) {
-                Some(points) => selection_containing_points(
-                    sketch,
-                    entities,
-                    &points,
-                    tolerance,
-                    profile_work,
-                    resolution.ctx,
-                )?,
-                None => None,
-            },
-        );
+        selections.push(match prev_points.complete_face_points(face) {
+            Some(points) => selection_containing_points(
+                sketch,
+                entities,
+                &points,
+                tolerance,
+                profile_work,
+                resolution.ctx,
+            )?,
+            None => None,
+        });
     }
     Ok(ordered_unique_profile_selections(&selections))
 }
@@ -4620,14 +4579,10 @@ struct FaceCorner {
     closes: bool,
 }
 
-fn face_corners(
-    points: &StateIndex,
-    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-    faces: &[i64],
-) -> Vec<FaceCorner> {
+fn face_corners(points: &StateIndex, faces: &[i64]) -> Vec<FaceCorner> {
     let mut corners: Vec<FaceCorner> = Vec::new();
     let mut by_pos: Option<FastMap<[u64; 3], usize>> = None;
-    let edge_vertices = points.edge_vertices(topology);
+    let edge_vertices = points.edge_vertices();
     let key_of = |p: Point3| -> Option<[u64; 3]> {
         if p.x.is_nan() || p.y.is_nan() || p.z.is_nan() {
             return None;
@@ -4636,13 +4591,13 @@ fn face_corners(
         Some([norm(p.x), norm(p.y), norm(p.z)])
     };
     for &face in faces {
-        points.visit_edges(topology, face, |edge| {
+        points.visit_edges(face, |edge| {
             let edge = edge.and_then(|edge| edge_vertices.at_most_one(edge).ok().flatten());
             for (vertex, other) in edge.into_iter().flat_map(|edge| {
                 let ends = (edge.start_vertex, edge.end_vertex);
                 [ends, (ends.1, ends.0)]
             }) {
-                let Some(position) = points.sole_vertex_position(topology, vertex) else {
+                let Some(position) = points.sole_vertex_position(vertex) else {
                     continue;
                 };
                 let closes = vertex == other;
@@ -4847,7 +4802,6 @@ pub(super) struct ConcentricCircle<'a> {
 struct BodyCircleRings<'a> {
     sketch: &'a crate::design::sketches::Sketch,
     entities: &'a [crate::design::sketches::SketchEntity],
-    topology: &'a cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     face_points: &'a StateIndex,
     previous: Option<&'a cadmpeg_f3d_native::history_records::AsmHistoricalTopology>,
     inserted_faces: &'a [i64],
@@ -4893,7 +4847,6 @@ fn agreed_face_radii(
 ) -> Option<(f64, f64, u32)> {
     let BodyCircleRings {
         sketch,
-        topology,
         face_points,
         inserted_faces,
         cyl_loops,
@@ -4903,8 +4856,8 @@ fn agreed_face_radii(
     } = rings;
     let normal = *sketch.frame.normal.as_raw();
     let mut agreed: Option<(f64, f64, u32)> = None;
-    let face_surfaces = face_points.face_surfaces(topology);
-    let surface_planes = face_points.surface_planes(topology);
+    let face_surfaces = face_points.face_surfaces();
+    let surface_planes = face_points.surface_planes();
     for face in inserted_faces {
         let Ok(Some(binding)) = face_surfaces.at_most_one(*face) else {
             return None;
@@ -4919,7 +4872,7 @@ fn agreed_face_radii(
             continue;
         }
         let mut projected = Vec::new();
-        for point in face_points.stated_face_points(topology, *face) {
+        for point in face_points.stated_face_points(*face) {
             projected.push(sketch.frame.project(point));
         }
         if projected.is_empty() {
@@ -5125,17 +5078,16 @@ pub(super) fn concentric_ring_regions(
 fn inserted_cylindrical_profile_selection(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
-    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     face_points: &StateIndex,
     face: i64,
     linear_tolerance: f64,
     angular_tolerance: f64,
 ) -> Option<ResolvedProfileSelection> {
     let carrier = face_points
-        .face_surfaces(topology)
+        .face_surfaces()
         .sole(face)
         .map(|binding| binding.carrier)?;
-    let cylinder = face_points.surface_cylinders(topology).sole(carrier)?;
+    let cylinder = face_points.surface_cylinders().sole(carrier)?;
     if !cylinder.radius.is_finite() || cylinder.radius <= 0.0 {
         return None;
     }
@@ -5160,7 +5112,7 @@ fn inserted_cylindrical_profile_selection(
         cylinder.origin.y + parameter * cylinder.axis.y,
         cylinder.origin.z + parameter * cylinder.axis.z,
     ));
-    let points = face_points.complete_face_points(topology, face)?;
+    let points = face_points.complete_face_points(face)?;
     let mut projected = Vec::new();
     for point in &points {
         let point = sketch.frame.project(*point);
@@ -5316,12 +5268,12 @@ fn transition_spatial_profile_selection(
     };
     let tolerance = linear_tolerance;
     let unique = |faces: &[i64],
-                  topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology|
+                  topology: &Arc<cadmpeg_f3d_native::history_records::AsmHistoricalTopology>|
      -> Result<Option<u32>, CodecError> {
-        let face_points = StateIndex::standalone();
+        let face_points = StateIndex::new(Arc::clone(topology));
         let mut indices = Vec::new();
         for face in faces {
-            if let Some(points) = face_points.complete_face_points(topology, *face) {
+            if let Some(points) = face_points.complete_face_points(*face) {
                 if let Some(index) =
                     spatial_polyline_profile_containing_points(sketch, entities, &points, tolerance)
                 {

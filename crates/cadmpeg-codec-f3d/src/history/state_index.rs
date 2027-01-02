@@ -9,63 +9,26 @@ use super::recipe_index::RecipeTopologyIndex;
 use super::selection::EdgeContextIndex;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::keyed_rows::LazyKeyedRows;
-#[cfg(test)]
-use cadmpeg_f3d_native::history_records::state_index::StateRowsCounts;
-use cadmpeg_f3d_native::history_records::state_index::{SlotSet, StateRows, StateRowsStore};
+use cadmpeg_f3d_native::history_records::state_index::{StateRows, StateRowsStore};
 use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalPlane,
-    AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius, AsmHistoricalTopology, AsmHistory,
+    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalTopology, AsmHistory, SharedVec,
 };
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StateIndexCounts {
-    pub(crate) states: usize,
-    pub(crate) face_recipes: usize,
-    pub(crate) recipe_topologies: usize,
-    pub(crate) pick_tags: usize,
-    pub(crate) edge_contexts: usize,
-    pub(crate) surface_faces: usize,
-    pub(crate) rows: StateRowsCounts,
-}
-
-#[derive(Default)]
-struct StateIndexStats {
-    states: AtomicUsize,
-    face_recipes: AtomicUsize,
-    recipe_topologies: AtomicUsize,
-    pick_tags: AtomicUsize,
-    edge_contexts: AtomicUsize,
-    surface_faces: AtomicUsize,
-}
-
-impl StateIndexStats {
-    #[cfg(test)]
-    fn snapshot(&self, rows: StateRowsCounts) -> StateIndexCounts {
-        StateIndexCounts {
-            states: self.states.load(Ordering::Relaxed),
-            face_recipes: self.face_recipes.load(Ordering::Relaxed),
-            recipe_topologies: self.recipe_topologies.load(Ordering::Relaxed),
-            pick_tags: self.pick_tags.load(Ordering::Relaxed),
-            edge_contexts: self.edge_contexts.load(Ordering::Relaxed),
-            surface_faces: self.surface_faces.load(Ordering::Relaxed),
-            rows,
-        }
-    }
-}
-
-/// Mapping from surface carrier slot to sorted, deduplicated live face slots.
+/// Mapping from surface carrier slot to sorted live face slots, preserving
+/// multiplicity so duplicate `(face, carrier)` bindings disqualify a sole face.
 pub(crate) struct SurfaceFacesIndex {
     by_carrier: FastMap<i64, Vec<i64>>,
 }
 
 impl SurfaceFacesIndex {
-    fn build(faces: &SlotSet, face_surfaces: &LazyKeyedRows<AsmHistoricalCarrierBinding>) -> Self {
+    fn build(
+        faces: &LazyKeyedRows<i64>,
+        bindings: &SharedVec<AsmHistoricalCarrierBinding>,
+    ) -> Self {
         let mut by_carrier: FastMap<i64, Vec<i64>> = FastMap::default();
-        for binding in face_surfaces.rows() {
-            if faces.contains(binding.entity) {
+        for binding in bindings {
+            if faces.rank(binding.entity).is_some() {
                 by_carrier
                     .entry(binding.carrier)
                     .or_default()
@@ -75,7 +38,6 @@ impl SurfaceFacesIndex {
         for slots in by_carrier.values_mut() {
             if slots.len() > 1 {
                 slots.sort_unstable();
-                slots.dedup();
             }
         }
         Self { by_carrier }
@@ -85,6 +47,13 @@ impl SurfaceFacesIndex {
     pub(crate) fn faces_on(&self, carrier: i64) -> &[i64] {
         self.by_carrier.get(&carrier).map_or(&[], Vec::as_slice)
     }
+
+    #[inline]
+    pub(crate) fn unique_faces_on(&self, carrier: i64) -> Vec<i64> {
+        let mut slots = self.faces_on(carrier).to_vec();
+        slots.dedup();
+        slots
+    }
 }
 
 /// Per-face carrier table built once from `face_surfaces` bindings.
@@ -93,15 +62,14 @@ pub(crate) struct FaceCarriersIndex {
 }
 
 impl FaceCarriersIndex {
-    fn build(face_surfaces: &LazyKeyedRows<AsmHistoricalCarrierBinding>) -> Self {
+    fn build(bindings: &SharedVec<AsmHistoricalCarrierBinding>) -> Self {
         let mut by_face = FastMap::with_capacity_and_hasher(
-            face_surfaces.len(),
+            bindings.len(),
             std::hash::BuildHasherDefault::default(),
         );
         cadmpeg_core::decode::extend_unique(
             &mut by_face,
-            face_surfaces
-                .rows()
+            bindings
                 .iter()
                 .map(|binding| (binding.entity, binding.carrier)),
         );
@@ -114,9 +82,9 @@ impl FaceCarriersIndex {
     }
 }
 
-/// Shared lazy index set for one `(history, state)` snapshot.
+/// Shared lazy index set owned by one [`AsmHistoricalTopology`].
 pub(crate) struct StateIndex {
-    stats: Option<Arc<StateIndexStats>>,
+    topology: Arc<AsmHistoricalTopology>,
     rows: OnceLock<Arc<StateRows>>,
 
     surface_faces: OnceLock<SurfaceFacesIndex>,
@@ -129,9 +97,14 @@ pub(crate) struct StateIndex {
 }
 
 impl StateIndex {
-    fn new(rows: Arc<StateRows>, stats: Option<Arc<StateIndexStats>>) -> Self {
+    pub(crate) fn new(topology: Arc<AsmHistoricalTopology>) -> Self {
+        let rows = Arc::new(StateRows::new(Arc::clone(&topology)));
+        Self::with_rows(topology, rows)
+    }
+
+    fn with_rows(topology: Arc<AsmHistoricalTopology>, rows: Arc<StateRows>) -> Self {
         Self {
-            stats,
+            topology,
             rows: OnceLock::from(rows),
             surface_faces: OnceLock::new(),
             face_carriers: OnceLock::new(),
@@ -142,123 +115,71 @@ impl StateIndex {
         }
     }
 
-    pub(crate) fn standalone() -> Self {
-        Self::new(Arc::new(StateRows::standalone()), None)
+    fn new_without_rows(topology: Arc<AsmHistoricalTopology>) -> Self {
+        Self {
+            topology,
+            rows: OnceLock::new(),
+            surface_faces: OnceLock::new(),
+            face_carriers: OnceLock::new(),
+            face_recipes: OnceLock::new(),
+            recipe_topology: OnceLock::new(),
+            pick_tags: OnceLock::new(),
+            edge_contexts: OnceLock::new(),
+        }
     }
 
     #[inline]
-    fn rows(&self) -> &StateRows {
-        self.rows
-            .get_or_init(|| Arc::new(StateRows::standalone()))
-            .as_ref()
+    pub(crate) const fn topology(&self) -> &Arc<AsmHistoricalTopology> {
+        &self.topology
     }
 
-    pub(crate) fn faces(&self, topology: &AsmHistoricalTopology) -> &SlotSet {
-        self.rows().faces(topology)
+    #[inline]
+    pub(crate) fn rows(&self) -> Option<&Arc<StateRows>> {
+        self.rows.get()
     }
 
-    pub(crate) fn face_surfaces(
-        &self,
-        topology: &AsmHistoricalTopology,
-    ) -> &LazyKeyedRows<AsmHistoricalCarrierBinding> {
-        self.rows().face_surfaces(topology)
-    }
-
-    pub(crate) fn surface_planes(
-        &self,
-        topology: &AsmHistoricalTopology,
-    ) -> &LazyKeyedRows<AsmHistoricalPlane> {
-        self.rows().surface_planes(topology)
-    }
-
-    pub(crate) fn surface_cylinders(
-        &self,
-        topology: &AsmHistoricalTopology,
-    ) -> &LazyKeyedRows<AsmHistoricalCylinder> {
-        self.rows().surface_cylinders(topology)
-    }
-
-    pub(crate) fn surface_axes(
-        &self,
-        topology: &AsmHistoricalTopology,
-    ) -> &LazyKeyedRows<AsmHistoricalSurfaceAxis> {
-        self.rows().surface_axes(topology)
-    }
-
-    pub(crate) fn surface_radii(
-        &self,
-        topology: &AsmHistoricalTopology,
-    ) -> &LazyKeyedRows<AsmHistoricalSurfaceRadius> {
-        self.rows().surface_radii(topology)
-    }
-
-    pub(crate) fn visit_complete_edges(
-        &self,
-        topology: &AsmHistoricalTopology,
-        face: i64,
-        visit: impl FnMut(i64) -> Option<()>,
-    ) -> Option<()> {
-        self.rows().visit_complete_edges(topology, face, visit)
-    }
-
-    pub(crate) fn surface_faces(&self, topology: &AsmHistoricalTopology) -> &SurfaceFacesIndex {
-        self.surface_faces.get_or_init(|| {
-            if let Some(stats) = &self.stats {
-                stats.surface_faces.fetch_add(1, Ordering::Relaxed);
+    pub(crate) fn surface_faces(&self) -> &SurfaceFacesIndex {
+        self.surface_faces.get_or_init(|| match self.rows.get() {
+            Some(rows) => SurfaceFacesIndex::build(rows.faces(), &self.topology.face_surfaces),
+            None => {
+                let faces = LazyKeyedRows::new(&self.topology.faces);
+                faces.ensure_dense();
+                SurfaceFacesIndex::build(&faces, &self.topology.face_surfaces)
             }
-            SurfaceFacesIndex::build(self.faces(topology), self.face_surfaces(topology))
         })
     }
 
-    pub(crate) fn face_carriers(&self, topology: &AsmHistoricalTopology) -> &FaceCarriersIndex {
+    pub(crate) fn face_carriers(&self) -> &FaceCarriersIndex {
         self.face_carriers
-            .get_or_init(|| FaceCarriersIndex::build(self.face_surfaces(topology)))
+            .get_or_init(|| FaceCarriersIndex::build(&self.topology.face_surfaces))
     }
 
-    pub(super) fn face_recipes(&self, topology: &AsmHistoricalTopology) -> &FaceRecipeIndex {
-        self.face_recipes.get_or_init(|| {
-            if let Some(stats) = &self.stats {
-                stats.face_recipes.fetch_add(1, Ordering::Relaxed);
-            }
-            let rows = self.rows();
-            FaceRecipeIndex::from_rows(
-                Arc::clone(rows.faces_rows(topology)),
-                Arc::clone(rows.face_loops(topology)),
-                Arc::clone(rows.loop_coedges(topology)),
-                Arc::clone(rows.coedges(topology)),
-                Arc::clone(rows.edge_vertices(topology)),
-            )
+    pub(super) fn face_recipes(&self) -> &FaceRecipeIndex {
+        self.face_recipes.get_or_init(|| match self.rows.get() {
+            Some(rows) => FaceRecipeIndex::from_rows(
+                Arc::clone(rows.faces()),
+                Arc::clone(rows.face_loops()),
+                Arc::clone(rows.loop_coedges()),
+                Arc::clone(rows.coedges()),
+                Arc::clone(rows.edge_vertices()),
+            ),
+            None => FaceRecipeIndex::new(&self.topology),
         })
     }
 
-    pub(super) fn recipe_topology(
-        &self,
-        topology: &AsmHistoricalTopology,
-    ) -> &Arc<RecipeTopologyIndex> {
-        self.recipe_topology.get_or_init(|| {
-            if let Some(stats) = &self.stats {
-                stats.recipe_topologies.fetch_add(1, Ordering::Relaxed);
-            }
-            Arc::new(RecipeTopologyIndex::new(topology))
-        })
+    pub(super) fn recipe_topology(&self) -> &Arc<RecipeTopologyIndex> {
+        self.recipe_topology
+            .get_or_init(|| Arc::new(RecipeTopologyIndex::new(&self.topology)))
     }
 
-    pub(super) fn pick_tags(&self, topology: &AsmHistoricalTopology) -> &PickTagIndex {
-        self.pick_tags.get_or_init(|| {
-            if let Some(stats) = &self.stats {
-                stats.pick_tags.fetch_add(1, Ordering::Relaxed);
-            }
-            PickTagIndex::new(topology)
-        })
+    pub(super) fn pick_tags(&self) -> &PickTagIndex {
+        self.pick_tags
+            .get_or_init(|| PickTagIndex::new(&self.topology))
     }
 
-    pub(super) fn edge_contexts(&self, topology: &AsmHistoricalTopology) -> &EdgeContextIndex {
-        self.edge_contexts.get_or_init(|| {
-            if let Some(stats) = &self.stats {
-                stats.edge_contexts.fetch_add(1, Ordering::Relaxed);
-            }
-            EdgeContextIndex::new(topology)
-        })
+    pub(super) fn edge_contexts(&self) -> &EdgeContextIndex {
+        self.edge_contexts
+            .get_or_init(|| EdgeContextIndex::new(&self.topology))
     }
 
     fn release_after_related(&mut self) {
@@ -268,37 +189,19 @@ impl StateIndex {
         self.face_carriers.take();
     }
 
-    fn release_after_post_related(&mut self) {
-        self.release_after_related();
-    }
-
     fn release_after_profiles(&mut self) {
-        self.release_after_post_related();
+        self.release_after_related();
         self.rows.take();
-    }
-
-    fn release_recipes(&mut self) {
-        self.face_recipes.take();
-        self.recipe_topology.take();
     }
 }
 
 /// Process-local store mapping each `(history, state)` pair to its shared lazy
 /// [`StateIndex`] and underlying [`StateRowsStore`].
+#[derive(Default)]
 pub(crate) struct StateIndexStore {
     rows: StateRowsStore,
     entries: RwLock<FastMap<(usize, usize), Arc<StateIndex>>>,
-    stats: Arc<StateIndexStats>,
-}
-
-impl Default for StateIndexStore {
-    fn default() -> Self {
-        Self {
-            rows: StateRowsStore::default(),
-            entries: RwLock::new(FastMap::default()),
-            stats: Arc::new(StateIndexStats::default()),
-        }
-    }
+    rows_released: bool,
 }
 
 impl StateIndexStore {
@@ -310,11 +213,15 @@ impl StateIndexStore {
         )
     }
 
-    pub(crate) fn rows_store(&self) -> &StateRowsStore {
+    pub(crate) const fn rows_store(&self) -> &StateRowsStore {
         &self.rows
     }
 
-    pub(crate) fn get(&self, history: &AsmHistory, state: &AsmDeltaState) -> Arc<StateIndex> {
+    pub(crate) fn get(
+        &self,
+        history: &AsmHistory,
+        state: &AsmDeltaState,
+    ) -> Option<Arc<StateIndex>> {
         let key = Self::key(history, state);
         {
             let map = self
@@ -322,25 +229,32 @@ impl StateIndexStore {
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(entry) = map.get(&key) {
-                return Arc::clone(entry);
+                return Some(Arc::clone(entry));
             }
         }
-        let rows = self.rows.get(history, state);
+        let created = if self.rows_released {
+            let topology = history.topology(state)?;
+            StateIndex::new_without_rows(topology)
+        } else {
+            let rows = self.rows.get(history, state)?;
+            let topology = Arc::clone(rows.topology());
+            StateIndex::with_rows(topology, rows)
+        };
         let mut map = self
             .entries
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(map.entry(key).or_insert_with(|| {
-            self.stats.states.fetch_add(1, Ordering::Relaxed);
-            Arc::new(StateIndex::new(rows, Some(Arc::clone(&self.stats))))
-        }))
+        Some(Arc::clone(
+            map.entry(key).or_insert_with(|| Arc::new(created)),
+        ))
     }
 
-    pub(crate) fn get_by_index(&self, history: &AsmHistory, state_index: usize) -> Arc<StateIndex> {
-        match history.states().get(state_index) {
-            Some(state) => self.get(history, state),
-            None => Arc::new(StateIndex::standalone()),
-        }
+    pub(crate) fn get_by_index(
+        &self,
+        history: &AsmHistory,
+        state_index: usize,
+    ) -> Option<Arc<StateIndex>> {
+        self.get(history, history.states().get(state_index)?)
     }
 
     pub(crate) fn release_after_related(&mut self) {
@@ -355,20 +269,9 @@ impl StateIndexStore {
         }
     }
 
-    pub(crate) fn release_after_post_related(&mut self) {
-        let map = self
-            .entries
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for entry in map.values_mut() {
-            if let Some(state) = Arc::get_mut(entry) {
-                state.release_after_post_related();
-            }
-        }
-    }
-
     pub(crate) fn release_after_profiles(&mut self) {
         self.rows.clear();
+        self.rows_released = true;
         let map = self
             .entries
             .get_mut()
@@ -382,27 +285,25 @@ impl StateIndexStore {
 
     pub(crate) fn release_recipes(&mut self) {
         self.rows.clear();
+        self.rows_released = true;
         let map = self
             .entries
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for entry in map.values_mut() {
-            if let Some(state) = Arc::get_mut(entry) {
-                state.release_recipes();
-            }
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn stats(&self) -> StateIndexCounts {
-        self.stats.snapshot(self.rows.stats())
+        map.clear();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::face_boundaries::preceding_support_face_slots;
+    use crate::history::face_support::historical_face_support_contexts;
+    use crate::history::topology_cache::TopologyQueryCache;
     use crate::test_support::history::{linked_state, tetrahedron_topology};
+    use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+    use cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding;
+    use cadmpeg_ir::ids::FaceId;
 
     #[test]
     fn shared_state_index_builds_each_index_once_across_consumers_and_threads() {
@@ -411,57 +312,110 @@ mod tests {
         let history =
             crate::test_support::history::history("f3d:history".into(), 0, None, false, vec![s]);
         let state = &history.states()[0];
-        let topology = history.topology(state).expect("topology");
         let mut store = StateIndexStore::default();
+        let barrier = std::sync::Barrier::new(4);
 
-        std::thread::scope(|scope| {
+        let observed: Vec<[usize; 8]> = std::thread::scope(|scope| {
             let mut handles = Vec::new();
             for _ in 0..4 {
                 handles.push(scope.spawn(|| {
-                    let shared = store.get(&history, state);
-                    let _ = shared.face_recipes(&topology);
-                    let _ = shared.recipe_topology(&topology);
-                    let _ = shared.pick_tags(&topology);
-                    let _ = shared.edge_contexts(&topology);
-                    let _ = shared.surface_faces(&topology);
-                    let _ = shared.face_surfaces(&topology);
-                    let _ = shared.surface_planes(&topology);
-                    let _ = shared.surface_cylinders(&topology);
-                    let _ = store
-                        .rows_store()
-                        .get(&history, state)
-                        .face_surfaces(&topology);
+                    barrier.wait();
+                    let shared = store.get(&history, state).expect("state index");
+                    let rows = shared.rows().expect("rows before release");
+                    let store_rows = store.rows_store().get(&history, state).expect("rows");
+                    assert!(Arc::ptr_eq(rows, &store_rows));
+                    [
+                        Arc::as_ptr(&shared).addr(),
+                        Arc::as_ptr(rows).addr(),
+                        std::ptr::from_ref(shared.face_recipes()).addr(),
+                        Arc::as_ptr(shared.recipe_topology()).addr(),
+                        std::ptr::from_ref(shared.pick_tags()).addr(),
+                        std::ptr::from_ref(shared.edge_contexts()).addr(),
+                        std::ptr::from_ref(shared.surface_faces()).addr(),
+                        std::ptr::from_ref(shared.face_carriers()).addr(),
+                    ]
                 }));
             }
-            for handle in handles {
-                handle.join().expect("thread");
-            }
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("thread"))
+                .collect()
         });
-
-        let counts = store.stats();
-        assert_eq!(counts.states, 1);
-        assert_eq!(counts.rows.states, 1);
-        assert_eq!(counts.face_recipes, 1);
-        assert_eq!(counts.recipe_topologies, 1);
-        assert_eq!(counts.pick_tags, 1);
-        assert_eq!(counts.edge_contexts, 1);
-        assert_eq!(counts.surface_faces, 1);
-        let entry = store.get(&history, state);
-        let rows = store.rows_store().get(&history, state);
-        assert!(Arc::ptr_eq(entry.rows.get().expect("rows"), &rows));
-        drop(entry);
-        drop(rows);
+        for row in &observed[1..] {
+            assert_eq!(row, &observed[0]);
+        }
 
         store.release_after_related();
-        store.release_after_post_related();
+        {
+            let entry = store.get(&history, state).expect("state index");
+            assert!(entry.pick_tags.get().is_none());
+            assert!(entry.edge_contexts.get().is_none());
+            assert!(entry.surface_faces.get().is_none());
+            assert!(entry.face_carriers.get().is_none());
+            assert!(entry.rows().is_some());
+        }
+
         store.release_after_profiles();
+        {
+            let entry = store.get(&history, state).expect("state index");
+            assert!(entry.rows().is_none());
+            let first_recipe = std::ptr::from_ref(entry.face_recipes());
+            assert!(entry.rows().is_none());
+            let second_recipe = std::ptr::from_ref(entry.face_recipes());
+            assert_eq!(first_recipe, second_recipe);
+        }
+
         store.release_recipes();
-        let entry = store.get(&history, state);
-        assert!(entry.pick_tags.get().is_none());
-        assert!(entry.edge_contexts.get().is_none());
-        assert!(entry.surface_faces.get().is_none());
-        assert!(entry.face_carriers.get().is_none());
-        assert!(entry.face_recipes.get().is_none());
-        assert!(entry.recipe_topology.get().is_none());
+        assert!(store
+            .entries
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty());
+    }
+
+    #[test]
+    fn surface_faces_keeps_duplicate_bindings_for_sole_face_and_dedups_for_support() {
+        let mut topology = tetrahedron_topology();
+        let face = topology.faces[0];
+        let carrier = 77;
+        topology.face_surfaces = SharedVec::from(vec![
+            AsmHistoricalCarrierBinding {
+                entity: face,
+                carrier,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: face,
+                carrier,
+            },
+        ]);
+        let history = crate::test_support::history::history(
+            "f3d:history".into(),
+            0,
+            None,
+            false,
+            vec![linked_state(1, None)],
+        );
+        let index = StateIndex::new(Arc::new(topology.clone()));
+
+        assert_eq!(index.surface_faces().faces_on(carrier), &[face, face]);
+        assert_eq!(index.surface_faces().unique_faces_on(carrier), &[face]);
+
+        let face_id = FaceId::mint(format!("f3d:brep:entity#{face}")).expect("face id");
+        assert!(
+            preceding_support_face_slots(std::slice::from_ref(&face_id), &topology, &index,)
+                .is_empty()
+        );
+
+        let mut queries = TopologyQueryCache::default();
+        let changed = FastSet::default();
+        let contexts = historical_face_support_contexts(
+            std::slice::from_ref(&face_id),
+            &history,
+            &index,
+            &changed,
+            &mut queries,
+        );
+        assert_eq!(contexts.len(), 1);
+        assert_eq!(contexts[0].preceding_face_slots, [face]);
     }
 }

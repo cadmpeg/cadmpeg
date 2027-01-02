@@ -20,7 +20,7 @@ use cadmpeg_ir::topology::parallel;
 
 use super::extrude_face_offset::along_face;
 use super::face_operand_history::{FaceNames, OwnNameFace};
-use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
+use super::face_recipe::{own_name::named_faces, MAX_FACE_RECIPE_MATCH_WORK};
 use super::topology_rows::FacePlanes;
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
@@ -44,7 +44,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
-    pub(crate) state_indexes: Option<&'a super::state_index::StateIndexStore>,
+    pub(crate) state_indexes: &'a super::state_index::StateIndexStore,
 }
 
 pub(crate) mod absent_sketch;
@@ -182,10 +182,9 @@ pub(crate) fn bind(
     let eval_results: Vec<CandidateOutcome> = Schedule::at_once(workers)
         .when(chunks.len() >= 2)
         .map(chunks.len(), |chunk_idx| {
-            let mut recipe_cache = FastMap::<(usize, usize), FaceRecipeIndex>::default();
             chunks[chunk_idx]
                 .iter()
-                .map(|candidate| eval_candidate(&eval_ctx, candidate, &mut recipe_cache))
+                .map(|candidate| eval_candidate(&eval_ctx, candidate))
                 .collect::<Vec<_>>()
         })
         .into_iter()
@@ -220,7 +219,6 @@ pub(crate) fn bind(
     let mut losses = Vec::new();
     let mut mutated_operands = FastSet::<usize>::default();
     let mut settled_own_names = FastSet::<String>::default();
-    let mut recipe_cache = FastMap::<(usize, usize), FaceRecipeIndex>::default();
     let mut candidate_iter = candidates.iter().zip(eval_results).peekable();
 
     for (ext_idx, extrusion) in extrusions.iter().enumerate() {
@@ -240,7 +238,6 @@ pub(crate) fn bind(
                         sketches,
                         input,
                         &operand_places,
-                        &mut recipe_cache,
                         &mut charged,
                         (&mut mutated_operands, &mut settled_own_names),
                     )?
@@ -258,7 +255,6 @@ pub(crate) fn bind(
                                     sketches,
                                     input,
                                     &operand_places,
-                                    &mut recipe_cache,
                                     &mut charged,
                                     (&mut mutated_operands, &mut settled_own_names),
                                 )?
@@ -343,7 +339,7 @@ struct EvalContext<'a> {
     planes: &'a [Option<FacePlanes<'a>>],
     linear_tolerance: f64,
     angular_tolerance: f64,
-    state_indexes: Option<&'a super::state_index::StateIndexStore>,
+    state_indexes: &'a super::state_index::StateIndexStore,
 }
 
 enum OperandMutation {
@@ -393,13 +389,9 @@ fn sole_face_operand_idx(
     ))?
 }
 
-fn eval_candidate(
-    ctx: &EvalContext<'_>,
-    candidate: &Candidate<'_>,
-    recipe_cache: &mut FastMap<(usize, usize), FaceRecipeIndex>,
-) -> CandidateOutcome {
+fn eval_candidate(ctx: &EvalContext<'_>, candidate: &Candidate<'_>) -> CandidateOutcome {
     let mut read_operands = Vec::new();
-    let result = eval_candidate_inner(ctx, candidate, recipe_cache, &mut read_operands);
+    let result = eval_candidate_inner(ctx, candidate, &mut read_operands);
     CandidateOutcome {
         read_operands,
         result,
@@ -409,7 +401,6 @@ fn eval_candidate(
 fn eval_candidate_inner(
     ctx: &EvalContext<'_>,
     candidate: &Candidate<'_>,
-    recipe_cache: &mut FastMap<(usize, usize), FaceRecipeIndex>,
     read_operands: &mut Vec<usize>,
 ) -> Result<Option<CandidateEval>, CodecError> {
     let Extrusion {
@@ -503,19 +494,13 @@ fn eval_candidate_inner(
         [slot] if stands => Some(slot),
         _ => None,
     };
-    let recipe_key = (state.history, state.previous);
-    let shared_state = ctx
-        .state_indexes
-        .map(|store| store.get_by_index(history, state.previous));
+    let Some(shared_state) = ctx.state_indexes.get_by_index(history, state.previous) else {
+        return Ok(None);
+    };
     let has_multi_named = named.len() > 1;
     let mut losses = Vec::new();
     if has_multi_named {
-        let recipes = match &shared_state {
-            Some(shared) => shared.face_recipes(before),
-            None => recipe_cache
-                .entry(recipe_key)
-                .or_insert_with(|| FaceRecipeIndex::new(before)),
-        };
+        let recipes = shared_state.face_recipes();
         if let Some(slot) = sole_retained {
             match recipes.binds_face(operand, slot) {
                 Ok(true) => return Ok(None),
@@ -615,22 +600,14 @@ fn eval_candidate_inner(
         )).about(&operand.id)
     };
     let own = if has_multi_named {
-        let recipes = shared_state
-            .as_ref()
-            .map(|shared| shared.face_recipes(before))
-            .or_else(|| recipe_cache.get(&recipe_key));
-        match recipes {
-            Some(recipes) => {
-                let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                match recipes.resolve_own_name(operand, before, &work) {
-                    Ok(face) => face,
-                    Err(BudgetExhausted) => {
-                        losses.push(super::deleted_named_face::work_exceeded(operand));
-                        None
-                    }
-                }
+        let recipes = shared_state.face_recipes();
+        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        match recipes.resolve_own_name(operand, before, &work) {
+            Ok(face) => face,
+            Err(BudgetExhausted) => {
+                losses.push(super::deleted_named_face::work_exceeded(operand));
+                None
             }
-            None => None,
         }
     } else {
         None
@@ -663,12 +640,7 @@ fn eval_candidate_inner(
             let binds = if has_multi_named {
                 false
             } else {
-                let recipes = match &shared_state {
-                    Some(shared) => shared.face_recipes(before),
-                    None => recipe_cache
-                        .entry(recipe_key)
-                        .or_insert_with(|| FaceRecipeIndex::new(before)),
-                };
+                let recipes = shared_state.face_recipes();
                 match recipes.binds_face(operand, slot) {
                     Ok(binds) => binds,
                     Err(BudgetExhausted) => {
@@ -698,10 +670,7 @@ fn eval_candidate_inner(
     }
     let selected = selected.or_else(|| {
         let slot = if has_multi_named {
-            let recipes = shared_state
-                .as_ref()
-                .map(|shared| shared.face_recipes(before))
-                .or_else(|| recipe_cache.get(&recipe_key))?;
+            let recipes = shared_state.face_recipes();
             own.or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
                 let closest = match recipes.closest_named_faces(operand, &named, &work) {
@@ -789,7 +758,6 @@ fn reconciled(
     sketches: &[Sketch],
     input: &mut Inputs<'_>,
     operand_places: &OperandPlaces,
-    recipe_cache: &mut FastMap<(usize, usize), FaceRecipeIndex>,
     losses: &mut Vec<LossNote>,
     (mutated_operands, settled_own_names): (&mut FastSet<usize>, &mut FastSet<String>),
 ) -> Result<Option<Target>, CodecError> {
@@ -879,18 +847,12 @@ fn reconciled(
         [slot] if stands => Some(slot),
         _ => None,
     };
-    let recipe_key = (state.history, state.previous);
-    let shared_state = input
-        .state_indexes
-        .map(|store| store.get_by_index(history, state.previous));
+    let Some(shared_state) = input.state_indexes.get_by_index(history, state.previous) else {
+        return Ok(None);
+    };
     let has_multi_named = named.len() > 1;
     if has_multi_named {
-        let recipes = match &shared_state {
-            Some(shared) => shared.face_recipes(&before),
-            None => recipe_cache
-                .entry(recipe_key)
-                .or_insert_with(|| FaceRecipeIndex::new(&before)),
-        };
+        let recipes = shared_state.face_recipes();
         if let Some(slot) = sole_retained {
             match recipes.binds_face(operand, slot) {
                 Ok(true) => return Ok(None),
@@ -988,22 +950,14 @@ fn reconciled(
         )).about(&operand.id)
     };
     let own = if has_multi_named {
-        let recipes = shared_state
-            .as_ref()
-            .map(|shared| shared.face_recipes(&before))
-            .or_else(|| recipe_cache.get(&recipe_key));
-        match recipes {
-            Some(recipes) => {
-                let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-                match recipes.resolve_own_name(operand, &before, &work) {
-                    Ok(face) => face,
-                    Err(BudgetExhausted) => {
-                        losses.push(super::deleted_named_face::work_exceeded(operand));
-                        None
-                    }
-                }
+        let recipes = shared_state.face_recipes();
+        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        match recipes.resolve_own_name(operand, &before, &work) {
+            Ok(face) => face,
+            Err(BudgetExhausted) => {
+                losses.push(super::deleted_named_face::work_exceeded(operand));
+                None
             }
-            None => None,
         }
     } else {
         None
@@ -1024,12 +978,7 @@ fn reconciled(
             let binds = if has_multi_named {
                 false
             } else {
-                let recipes = match &shared_state {
-                    Some(shared) => shared.face_recipes(&before),
-                    None => recipe_cache
-                        .entry(recipe_key)
-                        .or_insert_with(|| FaceRecipeIndex::new(&before)),
-                };
+                let recipes = shared_state.face_recipes();
                 match recipes.binds_face(operand, slot) {
                     Ok(binds) => binds,
                     Err(BudgetExhausted) => {
@@ -1055,10 +1004,7 @@ fn reconciled(
     settled_own_names.insert(operand.id.clone());
     let selected = selected.or_else(|| {
         let slot = if has_multi_named {
-            let recipes = shared_state
-                .as_ref()
-                .map(|shared| shared.face_recipes(&before))
-                .or_else(|| recipe_cache.get(&recipe_key))?;
+            let recipes = shared_state.face_recipes();
             own.or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
                 let closest = match recipes.closest_named_faces(operand, &named, &work) {

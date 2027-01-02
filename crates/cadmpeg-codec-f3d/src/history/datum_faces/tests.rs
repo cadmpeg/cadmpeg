@@ -166,7 +166,7 @@ fn bind_in_blobs(
         crate::design::test_support::order_of(&[timeline(order)]),
         (&recipes, &[history], &HistoryDraft::default()),
         named_blobs,
-        None,
+        &crate::history::state_index::StateIndexStore::default(),
     )
     .unwrap();
     operand
@@ -311,7 +311,7 @@ fn a_datum_face_recipe_resolves_in_an_earlier_history_when_another_body_is_more_
         )]),
         (&recipes, &[first, second], &scope_histories),
         false,
-        None,
+        &crate::history::state_index::StateIndexStore::default(),
     )
     .unwrap();
     assert_eq!(op.candidate_faces, [face(10)]);

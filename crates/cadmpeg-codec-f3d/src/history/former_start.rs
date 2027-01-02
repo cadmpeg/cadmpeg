@@ -20,7 +20,7 @@ use super::face_boundaries::{face_turnover_across_state_chain, FaceTurnover};
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::face_recipe::own_name::read_named_faces;
 use super::face_selections::scope_selection_state;
-use super::recipe_index::RecipeTopologyCache;
+use super::recipe_index::RecipeTopologyIndex;
 use super::topology_rows::FacePlanes;
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
@@ -273,9 +273,9 @@ fn names_in(
     recipe: &mut DesignFaceOperand,
     topology: &AsmHistoricalTopology,
 ) -> Result<Option<BTreeSet<i64>>, CodecError> {
-    let mut topologies = RecipeTopologyCache::default();
+    let recipe_topology = RecipeTopologyIndex::new(topology);
     for reference in &mut recipe.recipe_references {
-        bind_historical_recipe_reference_candidates(reference, topology, &mut topologies)?;
+        bind_historical_recipe_reference_candidates(reference, &recipe_topology)?;
     }
     Ok(read_named_faces(recipe, topology))
 }

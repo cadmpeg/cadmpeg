@@ -3,7 +3,6 @@
 
 use super::deleted_group::{bind_operation, named_by_references, named_in_part};
 use super::prior_feature::deletion_topologies;
-use crate::history::cache::SnapshotCache;
 use crate::history::face_operand_history::{select_tagged_face, FaceOperandBatch, FaceOperandPlan};
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{
@@ -128,14 +127,8 @@ fn the_face_of_a_tag_is_reported_as_one_that_the_names_do_not_give() {
     });
     let mut operand = four_face_bounded_operand();
     let mut batch = FaceOperandBatch::default();
-    select_tagged_face(
-        &mut operand,
-        &topology,
-        &crate::history::topology_cache::TopologyQueryCache::default(),
-        &mut SnapshotCache::default(),
-        0,
-        &mut batch.withdrawals,
-    );
+    let state_index = crate::history::state_index::StateIndex::new(std::sync::Arc::new(topology));
+    select_tagged_face(&mut operand, &state_index, 0, &mut batch.withdrawals);
     let plan = FaceOperandPlan {
         operand_groups: &[],
         recipe_record_indices: FastMap::default(),

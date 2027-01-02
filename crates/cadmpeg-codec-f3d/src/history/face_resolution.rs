@@ -35,38 +35,6 @@ pub(super) enum DraftSurfaceGeometry {
     },
 }
 
-pub(super) fn draft_surface_geometry_in(
-    state: &super::state_index::StateIndex,
-    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-    face: i64,
-) -> Option<DraftSurfaceGeometry> {
-    let carrier = state.face_surfaces(topology).sole(face)?.carrier;
-    if let Some(plane) = state.surface_planes(topology).first(carrier) {
-        return Some(DraftSurfaceGeometry::Plane {
-            origin: plane.origin,
-            normal: plane.normal,
-        });
-    }
-    if let Some(cylinder) = state.surface_cylinders(topology).first(carrier) {
-        return Some(DraftSurfaceGeometry::Cylinder {
-            origin: cylinder.origin,
-            axis: cylinder.axis,
-            radius: cylinder.radius,
-        });
-    }
-    state
-        .surface_axes(topology)
-        .first(carrier)
-        .map(|axis| DraftSurfaceGeometry::Axis {
-            origin: axis.origin,
-            direction: axis.direction,
-            radius: state
-                .surface_radii(topology)
-                .first(carrier)
-                .map(|radius| radius.radius),
-        })
-}
-
 pub(super) fn draft_surface_geometry(
     topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     face: i64,
@@ -201,16 +169,14 @@ pub(super) fn resolve_draft_face_by_surface_transition(
         .then_some(face);
     }
     let mut changed = None;
-    let preceding_state = super::state_index::StateIndex::standalone();
-    let result_state = super::state_index::StateIndex::standalone();
-    let preceding_faces = preceding_state.faces(preceding);
-    let result_faces = result_state.faces(result);
+    let preceding_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&preceding.faces);
+    let result_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&result.faces);
     for face in candidates
         .into_iter()
         .filter(|face| preceding_faces.contains(*face) && result_faces.contains(*face))
         .filter(|face| {
-            draft_surface_geometry_in(&preceding_state, preceding, *face)
-                .zip(draft_surface_geometry_in(&result_state, result, *face))
+            draft_surface_geometry(preceding, *face)
+                .zip(draft_surface_geometry(result, *face))
                 .is_some_and(|(before, after)| before != after)
         })
     {

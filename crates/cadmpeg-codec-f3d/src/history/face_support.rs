@@ -9,21 +9,19 @@ use super::state_index::StateIndex;
 use crate::history::topology_cache::TopologyQueryCache;
 use cadmpeg_core::decode::extend_unique;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalTopology, AsmHistory,
-};
+use cadmpeg_f3d_native::history_records::state_index::StateRows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalCarrierBinding, AsmHistory};
 use std::collections::HashSet;
 
 fn historical_surface_geometry(
-    state: &StateIndex,
-    topology: &AsmHistoricalTopology,
+    rows: &StateRows,
     surface: i64,
 ) -> Option<
     cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalSurfaceGeometry,
 > {
     use cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalSurfaceGeometry;
-    let mut planes = state.surface_planes(topology).each(surface);
-    let mut cylinders = state.surface_cylinders(topology).each(surface);
+    let mut planes = rows.surface_planes().each(surface);
+    let mut cylinders = rows.surface_cylinders().each(surface);
     match (planes.next(), cylinders.next()) {
         (Some(plane), None) if planes.next().is_none() => {
             Some(DesignHistoricalSurfaceGeometry::Plane {
@@ -124,17 +122,18 @@ fn summarize_missing_carriers_from_history(
 pub(in crate::history) fn historical_face_support_contexts<'a, S: std::hash::BuildHasher>(
     candidates: &[cadmpeg_ir::ids::FaceId],
     history: &'a AsmHistory,
-    preceding_topology: &'a AsmHistoricalTopology,
+    preceding_state: &'a StateIndex,
     changed_faces: &HashSet<i64, S>,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Vec<
     cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext,
 > {
-    let owned_state = topology_queries
-        .shared_state_arc()
-        .unwrap_or_else(|| std::sync::Arc::new(StateIndex::standalone()));
-    let preceding_face_carriers = owned_state.face_carriers(preceding_topology);
-    let carrier_preceding_faces = owned_state.surface_faces(preceding_topology);
+    let preceding_face_carriers = preceding_state.face_carriers();
+    let carrier_preceding_faces = preceding_state.surface_faces();
+    let preceding_topology = preceding_state.topology();
+    let rows = preceding_state
+        .rows()
+        .expect("state rows released before face support lookup");
 
     let mut parsed_candidates = Vec::with_capacity(candidates.len());
     let mut missing_faces = FastSet::default();
@@ -161,11 +160,10 @@ pub(in crate::history) fn historical_face_support_contexts<'a, S: std::hash::Bui
         else {
             continue;
         };
-        let slots = carrier_preceding_faces.faces_on(surface_slot);
-        if slots.is_empty() {
+        let preceding_face_slots = carrier_preceding_faces.unique_faces_on(surface_slot);
+        if preceding_face_slots.is_empty() {
             continue;
         }
-        let preceding_face_slots = slots.to_vec();
         let changed_preceding_face_slots = preceding_face_slots
             .iter()
             .copied()
@@ -177,8 +175,7 @@ pub(in crate::history) fn historical_face_support_contexts<'a, S: std::hash::Bui
             topology_queries,
         );
 
-        let preceding_surface =
-            historical_surface_geometry(&owned_state, preceding_topology, surface_slot);
+        let preceding_surface = historical_surface_geometry(rows, surface_slot);
         contexts.push(
             cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext {
                 active_face_slot,

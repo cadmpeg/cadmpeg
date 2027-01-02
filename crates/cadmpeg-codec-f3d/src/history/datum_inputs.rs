@@ -11,7 +11,7 @@ use super::face_operand_history::{
 };
 use super::feature_states::{last_states, FeatureStates, StateIndex};
 use super::history_stream;
-use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
+use super::recipe_index::ReferenceJoin;
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints, TopologyQueryCache};
 use super::topology_rows::{outward, plane_of_surface, surface_of_face};
 use super::vertex_recipes::{common_recipe_vertex, input_state};
@@ -115,8 +115,7 @@ pub(super) fn visit_datum_input_group<'a>(
     (history_index, state_index): StateIndex,
     topology: &'a AsmHistoricalTopology,
     jobs: &[&DatumInputJob<'_>],
-    recipe_topologies: &mut RecipeTopologyCache<'a>,
-    shared_state: Option<std::sync::Arc<super::state_index::StateIndex>>,
+    shared_state: &super::state_index::StateIndex,
     out: &mut Vec<Result<Found, CodecError>>,
 ) {
     let Some((held, state)) = histories
@@ -125,10 +124,8 @@ pub(super) fn visit_datum_input_group<'a>(
     else {
         return;
     };
-    let mut queries = match shared_state {
-        Some(state) => TopologyQueryCache::with_state(state),
-        None => TopologyQueryCache::default(),
-    };
+    let mut queries = TopologyQueryCache::default();
+    let recipe_topology = shared_state.recipe_topology();
     let positions = VertexPositions::new(topology);
     let mut placed = Vec::new();
     for job in jobs {
@@ -140,7 +137,7 @@ pub(super) fn visit_datum_input_group<'a>(
             }
         };
         let mut names = recipe.references.clone();
-        match common_recipe_vertex(&mut names, topology, recipe_topologies, &mut queries) {
+        match common_recipe_vertex(&mut names, topology, recipe_topology, &mut queries) {
             Ok(vertex) => out.extend(vertex.and_then(|slot| {
                 let position = positions.position(slot)?;
                 Some(Ok(Found {
@@ -165,8 +162,8 @@ pub(super) fn visit_datum_input_group<'a>(
     let surroundings = Surroundings::new(topology);
     for job in placed {
         let selected = match job.sought {
-            Sought::Recipe(recipe) => surroundings.select(recipe, recipe_topologies),
-            Sought::Body(body) => surroundings.select_of_body(body, recipe_topologies),
+            Sought::Recipe(recipe) => surroundings.select(recipe, recipe_topology),
+            Sought::Body(body) => surroundings.select_of_body(body, recipe_topology),
         };
         match selected {
             Ok(Some((kind, slot, ranked))) => out.push(Ok(Found {
@@ -269,16 +266,8 @@ pub(crate) fn bind(
         true,
         |histories, history, state, topology, group, out: &mut Vec<Result<Found, CodecError>>| {
             let refs: Vec<&DatumInputJob<'_>> = group.iter().collect();
-            let mut names = RecipeTopologyCache::default();
-            visit_datum_input_group(
-                histories,
-                (history, state),
-                topology,
-                &refs,
-                &mut names,
-                None,
-                out,
-            );
+            let shared = super::state_index::StateIndex::new(std::sync::Arc::new(topology.clone()));
+            visit_datum_input_group(histories, (history, state), topology, &refs, &shared, out);
         },
     );
     finish_datum_inputs(
@@ -339,15 +328,11 @@ impl<'a> Surroundings<'a> {
     fn select(
         &self,
         recipe: &DatumRecipe,
-        recipe_topologies: &mut RecipeTopologyCache<'a>,
+        recipe_topology: &super::recipe_index::RecipeTopologyIndex,
     ) -> Result<Option<(DesignDatumEntityKind, i64, bool)>, CodecError> {
         let mut references = recipe.references.clone();
         for reference in &mut references {
-            bind_historical_recipe_reference_candidates(
-                reference,
-                self.topology,
-                recipe_topologies,
-            )?;
+            bind_historical_recipe_reference_candidates(reference, recipe_topology)?;
         }
         let lanes = reference_lanes(&references)
             .into_iter()
@@ -433,16 +418,11 @@ impl<'a> Surroundings<'a> {
     fn select_of_body(
         &self,
         body: &DatumBody,
-        recipe_topologies: &mut RecipeTopologyCache<'a>,
+        recipe_topology: &super::recipe_index::RecipeTopologyIndex,
     ) -> Result<Option<(DesignDatumEntityKind, i64, bool)>, CodecError> {
         let mut named = FastSet::default();
         for reference in &body.design_references {
-            let faces = historical_recipe_faces(
-                *reference,
-                self.topology,
-                recipe_topologies,
-                ReferenceJoin::Plain,
-            )?;
+            let faces = historical_recipe_faces(*reference, recipe_topology, ReferenceJoin::Plain)?;
             named.extend(faces.iter().filter_map(|face| stable_ref(face.as_str())));
         }
         let mut agreeing = named

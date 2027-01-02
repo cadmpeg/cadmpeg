@@ -268,10 +268,6 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
         self.rows.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.rows.len() == 0
-    }
-
     #[inline]
     pub fn at(&self, rank: usize) -> &T {
         match self.order() {
@@ -400,13 +396,6 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
         }
         let after = self.rows.partition_point(|row| row.key() <= key);
         last_if_sole(after, key, |rank| &self.rows[rank])
-    }
-}
-
-impl LazyKeyedRows<AsmHistoricalRelation> {
-    pub fn members(&self, owner: i64) -> Option<&[i64]> {
-        self.get(owner)
-            .map(|relation| relation.member_refs.as_slice())
     }
 }
 

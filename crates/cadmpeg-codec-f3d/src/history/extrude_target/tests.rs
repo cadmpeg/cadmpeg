@@ -4,7 +4,7 @@ use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::scope_histories::ScopeHistories;
 use crate::history::face_operand_history::{
-    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
+    bind_historical_face_operand_candidates, FaceOperandTransition,
 };
 use crate::history::fallback_face::Withdrawals;
 use crate::test_support::extrusion::{extrusion, travel};
@@ -225,6 +225,9 @@ fn run_steps(
         let [current, previous] = histories[0].states() else {
             panic!("expected two states")
         };
+        let topology = histories[0].topology(previous).unwrap();
+        let state_index =
+            crate::history::state_index::StateIndex::new(std::sync::Arc::clone(&topology));
         bind_historical_face_operand_candidates(
             &mut operand,
             &FaceOperandTransition {
@@ -232,12 +235,13 @@ fn run_steps(
                 history: &histories[0],
                 state: current,
                 previous,
-                topology: &histories[0].topology(previous).unwrap(),
+                topology: state_index.topology(),
                 held: &HeldTopologies::new(&histories),
             },
             &groups,
             &FastMap::default(),
-            &mut FaceOperandCaches::default(),
+            &state_index,
+            &mut crate::history::topology_cache::TopologyQueryCache::default(),
             &mut withdrawals,
         )
         .unwrap();
@@ -264,7 +268,7 @@ fn run_steps(
             scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
-            state_indexes: None,
+            state_indexes: &crate::history::state_index::StateIndexStore::default(),
         },
     )
     .unwrap();
@@ -528,7 +532,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
             scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
-            state_indexes: None,
+            state_indexes: &crate::history::state_index::StateIndexStore::default(),
         },
     )
     .unwrap();

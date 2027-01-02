@@ -1253,9 +1253,9 @@ fn historical_pattern_identity_axis_candidates(
             .collect::<Vec<_>>(),
         _ => {
             let mut axes = Vec::new();
-            let mut contexts = super::topology_cache::TopologyQueryCache::default();
+            let contexts = EdgeContextIndex::new(topology);
             for edge in historical_identity_edges(kind, entity_ref, topology) {
-                let Some(axis) = historical_edge_axis(edge, topology, &mut contexts) else {
+                let Some(axis) = historical_edge_axis(edge, topology, &contexts) else {
                     continue;
                 };
 

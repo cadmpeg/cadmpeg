@@ -3,7 +3,7 @@
 
 use super::added_cylinders::{coaxial_radii, parallel_directions, AddedCylinders};
 use super::edge_operand_history::historical_edge_axis;
-use super::topology_cache::TopologyQueryCache;
+use super::selection::EdgeContextIndex;
 use super::EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalCylinder, AsmHistory};
 use cadmpeg_f3d_native::records::feature::sheet_metal::DesignHemGapForm;
@@ -14,9 +14,9 @@ pub(super) fn hem_gap_length_form_for_scope(
     histories: &[AsmHistory],
 ) -> Option<DesignHemGapForm> {
     let added = AddedCylinders::of_scope(scope, histories)?;
+    let contexts = EdgeContextIndex::new(&added.before);
     let edge_direction =
-        historical_edge_axis(edge_slot, &added.before, &mut TopologyQueryCache::default())
-            .map(|(_, direction)| direction);
+        historical_edge_axis(edge_slot, &added.before, &contexts).map(|(_, direction)| direction);
     hem_gap_length_form(added.iter().filter(|cylinder| {
         edge_direction.is_none_or(|direction| parallel_directions(direction, cylinder.axis))
     }))

@@ -30,7 +30,7 @@ use super::face_operand_history::{
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::feature_states::{last_state_in, FeatureState, FeatureStates, StateIndex};
 use super::own_edge::first_operand;
-use super::recipe_index::RecipeTopologyCache;
+use super::recipe_index::RecipeTopologyIndex;
 use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::common_recipe_vertex;
@@ -276,7 +276,8 @@ fn eval_derivation_job<'a>(
     topology: &'a AsmHistoricalTopology,
     job: &PreparedDerivationJob<'_>,
     (recipes, recipe_index): (&[ConstructionRecipe], &RecipeIndex<'_>),
-    caches: &mut SketchDerivationCaches<'a>,
+    state: &super::state_index::StateIndex,
+    scratch: &mut DerivationScratch<'a>,
 ) -> EvalOutcome {
     let hit = |entity: SourceEntity| SourceHit {
         history_index,
@@ -325,7 +326,8 @@ fn eval_derivation_job<'a>(
                 recipe_member,
                 job.results_in(history_index),
                 topology,
-                caches,
+                state,
+                scratch,
             )
             .map(|found| found.map(|found| found.map(hit)))
         }
@@ -783,15 +785,12 @@ pub(super) fn visit_sketch_derivation_primary_group(
     topology: &AsmHistoricalTopology,
     plan: &SketchDerivationPlan<'_>,
     group: &[&SketchDerivationPrimaryJob],
-    shared_state: Option<std::sync::Arc<super::state_index::StateIndex>>,
+    shared_state: &super::state_index::StateIndex,
     out: &mut Vec<SketchDerivationPrimaryOutcome>,
 ) {
     let history = &all[history_index];
     let state_id = history.states()[state_index].state_id;
-    let mut caches = match shared_state {
-        Some(state) => SketchDerivationCaches::with_state(state),
-        None => SketchDerivationCaches::default(),
-    };
+    let mut scratch = DerivationScratch::default();
     for job in group {
         let job_idx = job.job_idx;
         let outcome = eval_derivation_job(
@@ -801,7 +800,8 @@ pub(super) fn visit_sketch_derivation_primary_group(
             topology,
             &plan.jobs[job_idx],
             (plan.recipes, &plan.recipe_index),
-            &mut caches,
+            shared_state,
+            &mut scratch,
         );
         let projected = match (&outcome, &plan.jobs[job_idx].stored) {
             (Ok(Some(Finding::Stated(hit))), Some((axes, results))) => {
@@ -872,7 +872,9 @@ pub(super) fn finish_sketch_derivation_sources(
                  out: &mut Vec<(usize, usize, EvalOutcome)>| {
                     let history = &all[history_index];
                     let state_id = history.states()[state_index].state_id;
-                    let mut caches = SketchDerivationCaches::default();
+                    let shared_state =
+                        super::state_index::StateIndex::new(std::sync::Arc::new(topology.clone()));
+                    let mut scratch = DerivationScratch::default();
                     for &&(job_idx, sib_rank) in group {
                         let outcome = eval_derivation_job(
                             local_ctx,
@@ -881,7 +883,8 @@ pub(super) fn finish_sketch_derivation_sources(
                             topology,
                             &jobs[job_idx],
                             (recipes, &recipe_index),
-                            &mut caches,
+                            &shared_state,
+                            &mut scratch,
                         );
                         out.push((job_idx, sib_rank, outcome));
                     }
@@ -987,13 +990,15 @@ pub(crate) fn resolve_sketch_derivation_sources(
         true,
         |local_ctx, all, history_index, state_index, topology, group, out| {
             let refs: Vec<&SketchDerivationPrimaryJob> = group.to_vec();
+            let shared_state =
+                super::state_index::StateIndex::new(std::sync::Arc::new(topology.clone()));
             visit_sketch_derivation_primary_group(
                 (local_ctx, all),
                 (history_index, state_index),
                 topology,
                 &plan,
                 &refs,
-                None,
+                &shared_state,
                 out,
             );
         },
@@ -1922,7 +1927,8 @@ fn resolve_recipe_member<'a>(
     member: RecipeMember<'_>,
     results: Option<&SolvedResults>,
     topology: &'a AsmHistoricalTopology,
-    caches: &mut SketchDerivationCaches<'a>,
+    state: &super::state_index::StateIndex,
+    scratch: &mut DerivationScratch<'a>,
 ) -> Result<Option<Finding<SourceEntity>>, CodecError> {
     let RecipeMember {
         bytes,
@@ -1936,7 +1942,7 @@ fn resolve_recipe_member<'a>(
         recipes,
         recipe_index,
     } = member;
-    caches.search_exhausted = false;
+    scratch.search_exhausted = false;
     let mut sides_stopped = false;
     let found: Result<_, CodecError> = match first_kind {
         ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace => {
@@ -1961,7 +1967,7 @@ fn resolve_recipe_member<'a>(
             let Ok(recipe_record_index) = i32::try_from(operand.recipe_record_index()) else {
                 return Ok(None);
             };
-            let face = resolve_face_source(&mut operand, recipe_record_index, topology, caches)?;
+            let face = resolve_face_source(&mut operand, recipe_record_index, state, scratch)?;
             if let Some(face) = face {
                 return Ok(Some(Finding::Stated(face)));
             }
@@ -1971,11 +1977,12 @@ fn resolve_recipe_member<'a>(
                     results,
                     &operand.recipe_references,
                     topology,
-                    caches,
+                    state,
+                    scratch,
                 );
                 picked(
                     pick,
-                    caches.search_exhausted,
+                    scratch.search_exhausted,
                     SketchDerivationEntityKind::Face,
                 )
             }))
@@ -1999,7 +2006,8 @@ fn resolve_recipe_member<'a>(
                 &mut parsed.recipe_references,
                 &parsed.recipe_program,
                 topology,
-                caches,
+                state,
+                scratch,
             )?;
             if let Some(slot) = slot {
                 return Ok(Some(Finding::Stated(SourceEntity::new(
@@ -2013,11 +2021,12 @@ fn resolve_recipe_member<'a>(
                     results,
                     &parsed.recipe_references,
                     topology,
-                    caches,
+                    state,
+                    scratch,
                 );
                 picked(
                     pick,
-                    caches.search_exhausted,
+                    scratch.search_exhausted,
                     SketchDerivationEntityKind::Edge,
                 )
             }))
@@ -2059,7 +2068,8 @@ fn resolve_recipe_member<'a>(
             let Some(mut recipe) = recipe else {
                 return Ok(None);
             };
-            let slot = resolve_vertex_source(&mut recipe, topology, caches)?;
+            let slot =
+                resolve_vertex_source(&mut recipe, topology, state.recipe_topology(), scratch)?;
             Ok(slot.map(|slot| {
                 Finding::Stated(SourceEntity::new(SketchDerivationEntityKind::Vertex, slot))
             }))
@@ -2067,7 +2077,10 @@ fn resolve_recipe_member<'a>(
         ConstructionRecipeKind::Body => Ok(None),
     };
     // A search that stopped at its work limit found no answer, not an absent one.
-    Ok(found?.or_else(|| (caches.search_exhausted || sides_stopped).then_some(Finding::Exhausted)))
+    Ok(
+        found?
+            .or_else(|| (scratch.search_exhausted || sides_stopped).then_some(Finding::Exhausted)),
+    )
 }
 
 fn picked(
@@ -2091,25 +2104,12 @@ fn picked(
 const MAX_RESULT_COMPARISONS: usize = 1 << 24;
 
 #[derive(Default)]
-pub(crate) struct SketchDerivationCaches<'a> {
-    recipe_topologies: RecipeTopologyCache<'a>,
-    face_recipes: SnapshotCache<'a, AsmHistoricalTopology, FaceRecipeIndex>,
+pub(crate) struct DerivationScratch<'a> {
     topology_queries: TopologyQueryCache<'a>,
     edge_traces: SnapshotCache<'a, AsmHistoricalTopology, EdgeTraces>,
     search_exhausted: bool,
-    live_faces: SnapshotCache<'a, AsmHistoricalTopology, FamilySlots<'a>>,
     live_edges: SnapshotCache<'a, AsmHistoricalTopology, FamilySlots<'a>>,
     live_vertices: SnapshotCache<'a, AsmHistoricalTopology, FamilySlots<'a>>,
-}
-
-impl SketchDerivationCaches<'_> {
-    pub(super) fn with_state(state: std::sync::Arc<super::state_index::StateIndex>) -> Self {
-        Self {
-            recipe_topologies: RecipeTopologyCache::with_state(std::sync::Arc::clone(&state)),
-            topology_queries: TopologyQueryCache::with_state(state),
-            ..Self::default()
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -2123,17 +2123,31 @@ fn pick_from_results<'a>(
     results: &SolvedResults,
     references: &[DesignRecipeReference],
     topology: &'a AsmHistoricalTopology,
-    caches: &mut SketchDerivationCaches<'a>,
+    state: &super::state_index::StateIndex,
+    scratch: &mut DerivationScratch<'a>,
 ) -> ResultPick {
-    let faces = named_slots(
-        references,
-        caches
-            .live_faces
-            .get(topology, |topology| FamilySlots::new(&topology.faces)),
-        |reference| reference.candidate_faces.iter().map(FaceId::as_str),
-    );
-    let traces = caches.edge_traces.get(topology, EdgeTraces::new);
-    let boundaries = caches
+    let faces = if let Some(rows) = state.rows() {
+        let live = rows.faces();
+        references
+            .iter()
+            .map(|reference| {
+                reference
+                    .candidate_faces
+                    .iter()
+                    .map(FaceId::as_str)
+                    .filter_map(stable_ref)
+                    .filter(|slot| live.rank(*slot).is_some())
+                    .collect()
+            })
+            .collect()
+    } else {
+        let live = FamilySlots::new(&topology.faces);
+        named_slots(references, &live, |reference| {
+            reference.candidate_faces.iter().map(FaceId::as_str)
+        })
+    };
+    let traces = scratch.edge_traces.get(topology, EdgeTraces::new);
+    let boundaries = scratch
         .topology_queries
         .vertices
         .get(topology, VertexBoundaryIndex::new);
@@ -2146,7 +2160,7 @@ fn pick_from_results<'a>(
         ResultPickKind::Edge => {
             let edges = named_slots(
                 references,
-                caches
+                scratch
                     .live_edges
                     .get(topology, |topology| FamilySlots::new(&topology.edges)),
                 |reference| reference.candidate_edges.iter().map(EdgeId::as_str),
@@ -2154,7 +2168,7 @@ fn pick_from_results<'a>(
             results.edge(&faces, &edges, &boundaries.boundaries, traces, &budget)
         }
     };
-    caches.search_exhausted |= budget.exhausted();
+    scratch.search_exhausted |= budget.exhausted();
     pick
 }
 
@@ -2183,34 +2197,28 @@ fn one_slot(slots: &[i64]) -> Option<i64> {
 pub(crate) fn resolve_face_source<'a>(
     operand: &mut DesignFaceOperand,
     recipe_record_index: i32,
-    topology: &'a AsmHistoricalTopology,
-    caches: &mut SketchDerivationCaches<'a>,
+    state: &super::state_index::StateIndex,
+    scratch: &mut DerivationScratch<'a>,
 ) -> Result<Option<SourceEntity>, CodecError> {
+    let recipe_topology = state.recipe_topology();
     for reference in &mut operand.recipe_references {
-        bind_historical_recipe_reference_candidates(
-            reference,
-            topology,
-            &mut caches.recipe_topologies,
-        )?;
+        bind_historical_recipe_reference_candidates(reference, recipe_topology)?;
     }
-    let live_faces = caches
-        .live_faces
-        .get(topology, |topology| FamilySlots::new(&topology.faces));
+    let rows = state
+        .rows()
+        .expect("state rows released before face source");
+    let live_faces = rows.faces();
     let mut every_name = false;
     let mut face = None;
     if FaceRecipeIndex::reads(operand) {
-        let index = if caches.topology_queries.shared_state().is_some() {
-            caches.topology_queries.face_recipe(topology)
-        } else {
-            caches.face_recipes.get(topology, FaceRecipeIndex::new)
-        };
+        let index = state.face_recipes();
         let work = || WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
         let read = match index.resolve_complete(operand, &work()) {
             Ok(None) => index.resolve_loop_program(operand, &work()),
             read => read,
         };
         let Ok(read) = read else {
-            caches.search_exhausted = true;
+            scratch.search_exhausted = true;
             return Ok(None);
         };
         face = read;
@@ -2225,13 +2233,17 @@ pub(crate) fn resolve_face_source<'a>(
             &operand.recipe_references,
             recipe_record_index,
         );
-        face = one_slot(&live_slots(
-            candidates.iter().flatten().map(FaceId::as_str),
-            live_faces,
-        ));
+        let slots: Vec<i64> = candidates
+            .iter()
+            .flatten()
+            .map(FaceId::as_str)
+            .filter_map(stable_ref)
+            .filter(|slot| live_faces.rank(*slot).is_some())
+            .collect();
+        face = one_slot(&slots);
     }
     Ok(face
-        .filter(|slot| live_faces.contains(*slot))
+        .filter(|slot| live_faces.rank(*slot).is_some())
         .map(|slot| SourceEntity {
             every_name,
             ..SourceEntity::new(SketchDerivationEntityKind::Face, slot)
@@ -2243,16 +2255,14 @@ pub(crate) fn resolve_edge_source<'a>(
     references: &mut [DesignRecipeReference],
     recipe_program: &[i32],
     topology: &'a AsmHistoricalTopology,
-    caches: &mut SketchDerivationCaches<'a>,
+    state: &super::state_index::StateIndex,
+    scratch: &mut DerivationScratch<'a>,
 ) -> Result<Option<i64>, CodecError> {
+    let recipe_topology = state.recipe_topology();
     for reference in references.iter_mut() {
-        bind_historical_recipe_reference_candidates(
-            reference,
-            topology,
-            &mut caches.recipe_topologies,
-        )?;
+        bind_historical_recipe_reference_candidates(reference, recipe_topology)?;
     }
-    let live_edges = caches
+    let live_edges = scratch
         .live_edges
         .get(topology, |topology| FamilySlots::new(&topology.edges));
     let named = named_slots(references, live_edges, |reference| {
@@ -2264,10 +2274,8 @@ pub(crate) fn resolve_edge_source<'a>(
     if let Some([edge]) = common_edges(named).as_deref() {
         return Ok(Some(*edge));
     }
-    let live_faces = caches
-        .live_faces
-        .get(topology, |topology| FamilySlots::new(&topology.faces));
-    let boundary_index = caches
+    let live_faces = FamilySlots::new(&topology.faces);
+    let boundary_index = scratch
         .topology_queries
         .vertices
         .get(topology, VertexBoundaryIndex::new);
@@ -2281,7 +2289,7 @@ pub(crate) fn resolve_edge_source<'a>(
     };
     let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
     let structure = edge_recipe_structure_within(ctx, &budget, recipe_program);
-    caches.search_exhausted |= budget.exhausted();
+    scratch.search_exhausted |= budget.exhausted();
     if let Ok(Some(structure)) = structure {
         let lanes = reference_lanes(references);
         if let Some(edge) = primary_reference_common_edge(&structure, |ordinal| {
@@ -2289,14 +2297,14 @@ pub(crate) fn resolve_edge_source<'a>(
             let ids = lane
                 .iter()
                 .flat_map(|reference| reference.candidate_faces.iter());
-            let face = one_slot(&live_slots(ids.map(FaceId::as_str), live_faces))?;
+            let face = one_slot(&live_slots(ids.map(FaceId::as_str), &live_faces))?;
             Some((face, boundary(face)?))
         }) {
             return Ok(Some(edge));
         }
     }
     let mut unique_faces = Vec::new();
-    for faces in named_slots(references, live_faces, |reference| {
+    for faces in named_slots(references, &live_faces, |reference| {
         reference.candidate_faces.iter().map(FaceId::as_str)
     }) {
         if let Some(face) = one_slot(&faces) {
@@ -2315,15 +2323,16 @@ pub(crate) fn resolve_edge_source<'a>(
 pub(crate) fn resolve_vertex_source<'a>(
     recipe: &mut DesignVertexRecipe,
     topology: &'a AsmHistoricalTopology,
-    caches: &mut SketchDerivationCaches<'a>,
+    recipe_topology: &RecipeTopologyIndex,
+    scratch: &mut DerivationScratch<'a>,
 ) -> Result<Option<i64>, CodecError> {
     let vertex = common_recipe_vertex(
         &mut recipe.recipe_references,
         topology,
-        &mut caches.recipe_topologies,
-        &mut caches.topology_queries,
+        recipe_topology,
+        &mut scratch.topology_queries,
     )?;
-    let live_vertices = caches
+    let live_vertices = scratch
         .live_vertices
         .get(topology, |topology| FamilySlots::new(&topology.vertices));
     Ok(vertex.filter(|slot| live_vertices.contains(*slot)))
@@ -2448,42 +2457,45 @@ mod tests {
     #[test]
     fn edge_source_resolves_unique_direct_edge_and_shared_face_edge_and_rejects_ambiguous() {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let topology = box_corner_topology();
-        let mut caches = SketchDerivationCaches::default();
+        let state = crate::history::state_index::StateIndex::new(std::sync::Arc::new(
+            box_corner_topology(),
+        ));
+        let topology = state.topology();
+        let mut caches = DerivationScratch::default();
 
         let mut refs = vec![recipe_ref("7", 700, 10)];
         assert_eq!(
-            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], topology, &state, &mut caches).unwrap(),
             Some(100)
         );
 
         let mut refs = vec![recipe_ref("8", 700, 10)];
         assert_eq!(
-            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], topology, &state, &mut caches).unwrap(),
             None
         );
 
         let mut refs = vec![recipe_ref("8", 700, 10), recipe_ref("7", 700, 20)];
         assert_eq!(
-            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], topology, &state, &mut caches).unwrap(),
             Some(100)
         );
 
         let mut refs = vec![recipe_ref("1", 500, 10), recipe_ref("2", 500, 20)];
         assert_eq!(
-            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], topology, &state, &mut caches).unwrap(),
             Some(100)
         );
 
         let mut refs = vec![recipe_ref("1", 500, 10)];
         assert_eq!(
-            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], topology, &state, &mut caches).unwrap(),
             None
         );
 
         let mut refs = vec![recipe_ref("9", 600, 10), recipe_ref("2", 500, 20)];
         assert_eq!(
-            resolve_edge_source(&ctx, &mut refs, &[], &topology, &mut caches).unwrap(),
+            resolve_edge_source(&ctx, &mut refs, &[], topology, &state, &mut caches).unwrap(),
             None
         );
 
@@ -2501,7 +2513,8 @@ mod tests {
                 &ctx,
                 &mut refs,
                 &primary_side_program,
-                &topology,
+                topology,
+                &state,
                 &mut caches
             )
             .unwrap(),
@@ -2511,8 +2524,11 @@ mod tests {
 
     #[test]
     fn vertex_source_resolves_unique_common_vertex_and_rejects_ambiguous_or_missing() {
-        let topology = box_corner_topology();
-        let mut caches = SketchDerivationCaches::default();
+        let state = crate::history::state_index::StateIndex::new(std::sync::Arc::new(
+            box_corner_topology(),
+        ));
+        let topology = state.topology();
+        let mut caches = DerivationScratch::default();
 
         let make_recipe = |refs| {
             DesignVertexRecipe::try_new(DesignVertexRecipeDraft {
@@ -2542,13 +2558,15 @@ mod tests {
             recipe_ref("3", 500, 30),
         ]);
         assert_eq!(
-            resolve_vertex_source(&mut recipe, &topology, &mut caches).unwrap(),
+            resolve_vertex_source(&mut recipe, topology, state.recipe_topology(), &mut caches)
+                .unwrap(),
             Some(1000)
         );
 
         let mut recipe = make_recipe(vec![recipe_ref("1", 500, 10), recipe_ref("2", 500, 20)]);
         assert_eq!(
-            resolve_vertex_source(&mut recipe, &topology, &mut caches).unwrap(),
+            resolve_vertex_source(&mut recipe, topology, state.recipe_topology(), &mut caches)
+                .unwrap(),
             None
         );
 
@@ -2558,11 +2576,12 @@ mod tests {
             recipe_ref("3", 500, 30),
         ]);
         assert_eq!(
-            resolve_vertex_source(&mut recipe, &topology, &mut caches).unwrap(),
+            resolve_vertex_source(&mut recipe, topology, state.recipe_topology(), &mut caches)
+                .unwrap(),
             None
         );
 
-        let mut topology_no_pos = topology.clone();
+        let mut topology_no_pos = (**topology).clone();
         topology_no_pos.vertex_points.clear();
         topology_no_pos.point_positions.clear();
         let mut topology_unique = topology_no_pos;
@@ -2608,15 +2627,29 @@ mod tests {
             recipe_ref("2", 500, 20),
             recipe_ref("3", 500, 30),
         ]);
-        let mut caches_unique = SketchDerivationCaches::default();
+        let state_unique =
+            crate::history::state_index::StateIndex::new(std::sync::Arc::new(topology_unique));
+        let mut caches_unique = DerivationScratch::default();
         assert_eq!(
-            resolve_vertex_source(&mut recipe, &topology_unique, &mut caches_unique).unwrap(),
+            resolve_vertex_source(
+                &mut recipe,
+                state_unique.topology(),
+                state_unique.recipe_topology(),
+                &mut caches_unique,
+            )
+            .unwrap(),
             Some(1000)
         );
 
         let mut recipe = make_recipe(vec![recipe_ref("99", 500, 10)]);
         assert_eq!(
-            resolve_vertex_source(&mut recipe, &topology_unique, &mut caches_unique).unwrap(),
+            resolve_vertex_source(
+                &mut recipe,
+                state_unique.topology(),
+                state_unique.recipe_topology(),
+                &mut caches_unique,
+            )
+            .unwrap(),
             None
         );
     }

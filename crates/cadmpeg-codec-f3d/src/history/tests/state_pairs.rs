@@ -705,7 +705,8 @@ fn circular_pattern_surface_radius_scales_tolerance_at_boundary() {
 }
 
 fn edge_axis(edge: i64, topology: &AsmHistoricalTopology) -> Option<(Point3, Vector3)> {
-    historical_edge_axis(edge, topology, &mut Default::default())
+    let contexts = crate::history::selection::EdgeContextIndex::new(topology);
+    historical_edge_axis(edge, topology, &contexts)
 }
 
 #[test]
@@ -1131,11 +1132,13 @@ fn active_face_support_retains_invariant_preceding_owners() {
         ..AsmHistoricalTopology::default()
     };
     let changed_faces = HashSet::from([5]);
+    let preceding_state =
+        crate::history::state_index::StateIndex::new(std::sync::Arc::new(preceding));
     assert_eq!(
         historical_face_support_contexts(
             &[FaceId::mint("f3d:brep:entity#40").expect("identity grammar")],
             &history,
-            &preceding,
+            &preceding_state,
             &changed_faces,
             &mut crate::history::topology_cache::TopologyQueryCache::default()
         ),
@@ -1159,7 +1162,7 @@ fn active_face_support_retains_invariant_preceding_owners() {
         historical_face_support_contexts(
             &[FaceId::mint("f3d:brep:entity#4").expect("identity grammar")],
             &variant,
-            &preceding,
+            &preceding_state,
             &changed_faces,
             &mut crate::history::topology_cache::TopologyQueryCache::default()
         ),
@@ -1178,7 +1181,7 @@ fn active_face_support_retains_invariant_preceding_owners() {
         historical_face_support_contexts(
             &[FaceId::mint("f3d:brep:entity#40").expect("identity grammar")],
             &variant,
-            &preceding,
+            &preceding_state,
             &changed_faces,
             &mut crate::history::topology_cache::TopologyQueryCache::default(),
         )
@@ -1447,19 +1450,22 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
     let result_state = boundary_state(2, 20);
     let preceding_state = boundary_state(1, 10);
     let mut face_boundaries = FaceBoundaryArena::default();
+    let state_index = crate::history::state_index::StateIndex::new(std::sync::Arc::new(topology));
+    let topology = state_index.topology();
     let context = edge_recipe_reference_context(
         2,
         std::slice::from_ref(&reference),
         EdgeBoundaryContext {
             state: &result_state,
-            topology: &topology,
+            topology,
             boundary_edges: &[7, 99],
         },
         EdgeBoundaryContext {
             state: &preceding_state,
-            topology: &topology,
+            topology,
             boundary_edges: &[7, 98],
         },
+        &state_index,
         &HashSet::from([7]),
         &mut crate::history::topology_cache::TopologyQueryCache::default(),
         &mut face_boundaries,
@@ -1517,14 +1523,15 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         std::slice::from_ref(&reference),
         EdgeBoundaryContext {
             state: &result_state,
-            topology: &topology,
+            topology,
             boundary_edges: &[7, 99],
         },
         EdgeBoundaryContext {
             state: &preceding_state,
-            topology: &topology,
+            topology,
             boundary_edges: &[7, 98],
         },
+        &state_index,
         &HashSet::from([7]),
         &mut crate::history::topology_cache::TopologyQueryCache::default(),
         &mut FaceBoundaryArena::default(),
@@ -1543,14 +1550,15 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         std::slice::from_ref(&reference),
         EdgeBoundaryContext {
             state: &result_state,
-            topology: &topology,
+            topology,
             boundary_edges: &[99],
         },
         EdgeBoundaryContext {
             state: &preceding_state,
-            topology: &topology,
+            topology,
             boundary_edges: &[98],
         },
+        &state_index,
         &HashSet::from([7]),
         &mut crate::history::topology_cache::TopologyQueryCache::default(),
         &mut FaceBoundaryArena::default(),

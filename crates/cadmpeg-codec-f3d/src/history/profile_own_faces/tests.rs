@@ -191,7 +191,7 @@ fn bound(case: Case, mut operands: Vec<DesignFaceOperand>) -> Bound {
                 contradicted: &contradicted,
                 linear_tolerance: 1e-6,
                 angular_tolerance: 1e-9,
-                state_indexes: None,
+                state_indexes: &crate::history::state_index::StateIndexStore::default(),
             },
             &mut losses,
         )
