@@ -2319,7 +2319,8 @@ fn unresolved_target(
 
 fn dedup_targets(targets: Vec<InstanceTarget<PmiTarget>>) -> Vec<InstanceTarget<PmiTarget>> {
     let mut out: Vec<InstanceTarget<PmiTarget>> = Vec::new();
-    let _ = out.try_reserve_exact(targets.len()); // discarded-value: best-effort preallocation; push preserves behavior
+    // discarded-value: best-effort preallocation; push preserves behavior
+    let _ = out.try_reserve_exact(targets.len());
     for target in targets {
         if !out.contains(&target) {
             out.push(target);
