@@ -65,6 +65,7 @@ fn sole_loop_with_non_construction_text_does_not_bind_loop_zero() {
                 cut: false,
                 reach: None,
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
         .unwrap();
         assert_ne!(

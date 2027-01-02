@@ -2096,6 +2096,14 @@ fn bind_one_extrude_profile_selection_indexed(
                 if !matching_groups.is_empty() {
                     let inferred_before = scoped_resolution.profile_work.inferred_counts();
                     let assumed_before = scoped_resolution.profile_work.assumed();
+                    let local_store;
+                    let state_indexes = match fast {
+                        Some(fast) => fast.face_points.store,
+                        None => {
+                            local_store = StateIndexStore::default();
+                            &local_store
+                        }
+                    };
                     let mut selections = Vec::new();
                     for group in &matching_groups {
                         let selection = resolved_extrude_profile_selection(
@@ -2110,6 +2118,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 cut,
                                 reach: travel.reach(),
                             },
+                            state_indexes,
                         )?;
                         selections.push(selection);
                     }
@@ -3565,6 +3574,7 @@ pub(super) fn resolved_extrude_profile_selection(
     sketch: &crate::design::sketches::Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
     transition: ExtrudeTransition,
+    state_indexes: &StateIndexStore,
 ) -> Result<crate::design::profiles::ProfileRef, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
@@ -3612,7 +3622,7 @@ pub(super) fn resolved_extrude_profile_selection(
                 resolution,
                 state_id,
                 previous_state_id,
-                &StateIndexStore::default(),
+                state_indexes,
             )?;
         }
     }

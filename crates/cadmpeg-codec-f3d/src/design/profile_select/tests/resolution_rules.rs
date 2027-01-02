@@ -199,6 +199,7 @@ fn multiloop_fallback_selects_smallest_profile() {
                 cut: false,
                 reach: None,
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
         .unwrap();
 
@@ -1981,6 +1982,7 @@ fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
                 cut: false,
                 reach: Some(5.0),
             },
+            &cadmpeg_f3d_native::history_records::state_index::StateRowsStore::default(),
         )
         .unwrap();
         let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = resolved else {
