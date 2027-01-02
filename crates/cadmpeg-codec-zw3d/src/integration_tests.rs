@@ -231,3 +231,36 @@ fn classifies_vx_legacy_and_variant_and_respects_container_depth() {
         .attributes
         .contains_key("zw3d.markers"));
 }
+
+#[test]
+fn truncations_and_session_limits_never_panic() {
+    use cadmpeg_core::decode::LimitScope;
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::codec::DecodeFailure;
+
+    let full = build_768_container(*b"Z3", b"HDR", b"", b"", b"CGAT DMAT");
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        full.len() / 2,
+        full.len().saturating_sub(1),
+    ] {
+        let slice = full.get(..cut).unwrap_or(&full);
+        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
+        let _ = Zw3dCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
+        let _ = Zw3dCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+    }
+
+    let mut strict = DecodeOptions::default();
+    strict.limits.max_input_bytes = 0;
+    let err = Zw3dCodec
+        .decode(&mut Cursor::new(&full), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+}

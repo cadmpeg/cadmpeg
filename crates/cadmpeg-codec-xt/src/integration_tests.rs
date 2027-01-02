@@ -1179,3 +1179,39 @@ fn neutral_binary_user_fields_report_user_fields_loss_once() {
         "losses: {losses:?}"
     );
 }
+
+#[test]
+fn truncations_and_session_limits_never_panic() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let stream = cadmpeg_parasolid::test_support::transmit::transmit_header_of(
+        b": TRANSMIT FILE (partition) uf",
+        b"SCH_999_13006",
+        None,
+    );
+    let full = transmit_file("binary", "\n", &stream);
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        full.len() / 2,
+        full.len().saturating_sub(1),
+    ] {
+        let slice = full.get(..cut).unwrap_or(&full);
+        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
+        let _ = XtCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
+        let _ = decode(slice);
+    }
+
+    let mut strict = DecodeOptions::default();
+    strict.limits.max_input_bytes = 0;
+    let err = XtCodec
+        .decode(&mut Cursor::new(&full), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+}

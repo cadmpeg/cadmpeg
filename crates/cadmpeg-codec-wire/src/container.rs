@@ -2,6 +2,8 @@
 //! `Autodesk Alias` `.wire` header detection, opening, and container summary.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -218,7 +220,7 @@ pub(crate) fn declared_entries(header: &WireHeader) -> Vec<(NonBlankString, Stri
 /// Encodes the 12-byte leading header prefix as lowercase hexadecimal.
 pub(crate) fn format_prefix_hex(prefix: &[u8; PREFIX_LEN]) -> String {
     use std::fmt::Write as _;
-    let mut out = String::with_capacity(PREFIX_HEX_LEN);
+    let mut out = String::new();
     for &byte in prefix {
         if write!(&mut out, "{byte:02x}").is_err() {
             break;
