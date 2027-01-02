@@ -48,6 +48,38 @@ fn detects_ifc_and_rejects_step_and_arbitrary_bytes() {
 }
 
 #[test]
+fn detects_and_refuses_ifcxml_after_doctype_with_declarations() {
+    let codec = IfcCodec;
+    let ifcxml_with_doctype = br#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE ifc:ifcXML [
+  <!ENTITY m "1">
+  <!ENTITY q "] >">
+  <!-- ]> -->
+  <?pi ]> ?>
+]>
+<ifc:ifcXML xmlns:ifc="http://www.buildingsmart-tech.org/ifcXML/IFC4/Add2" id="uos_1"/>
+"#;
+    assert_eq!(confidence(&codec, ifcxml_with_doctype), Confidence::Medium);
+    let err = codec
+        .inspect(
+            &mut Cursor::new(ifcxml_with_doctype.as_slice()),
+            &InspectOptions::default(),
+        )
+        .expect_err("refuse ifcXML with DOCTYPE declarations");
+    assert!(matches!(
+        err,
+        CodecError::UnsupportedDialect { ref dialects, .. }
+            if dialects.primary().dialect() == &IFC_IFCXML
+    ));
+
+    let uos_with_doctype = br#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE uos [ <!ENTITY m ']>'> ]>
+<uos xmlns="http://www.buildingsmart-tech.org/ifcXML/IFC4/Add2"/>
+"#;
+    assert_eq!(confidence(&codec, uos_with_doctype), Confidence::Medium);
+}
+
+#[test]
 fn classifies_all_ifc_dialect_rows_and_agrees_with_inspect() {
     let codec = IfcCodec;
     let cases = [
