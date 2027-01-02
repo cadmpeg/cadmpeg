@@ -874,7 +874,7 @@ fn a_history_that_shares_a_consumed_body_stops_with_the_contradicted_one() {
     let links = links_of(11);
     assert_eq!(links, [BTreeSet::from([1]), BTreeSet::from([0])]);
     let (plan, stopped) =
-        super::super::plan_histories(&entries, &[Some(4), Some(4)], &names, &links);
+        super::super::plan_histories(&entries, &[Some(4), Some(4)], &names, &links, &|_, _| true);
     assert_eq!(stopped.keys().copied().collect::<Vec<_>>(), [0, 1]);
     assert!(stopped[&0].ends_with("BREP.x shares a body with that history"));
     assert_eq!(

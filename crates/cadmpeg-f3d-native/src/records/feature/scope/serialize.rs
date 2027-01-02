@@ -102,6 +102,7 @@ impl Serialize for DesignParameterScope {
         emit_some!("group_profiles", self.group_profiles);
         emit_some!("operand_places", self.operand_places);
         emit_some!("combine_tool_entities", self.combine_tool_entities);
+        emit_some!("combine_tool_places", self.combine_tool_places);
         emit!("id", &self.id);
         emit!("byte_offset", self.byte_offset);
         emit!("class_tag", self.class_tag.as_str());
@@ -143,6 +144,7 @@ impl Serialize for DesignParameterScope {
             );
             emit_some!("extrude_limit_faces", extrude.extrude_limit_faces);
             emit_some!("extrude_limit_vertices", extrude.extrude_limit_vertices);
+            emit_some!("extrude_outside_targets", extrude.extrude_outside_targets);
             emit_opt!("extrude_shown_end", extrude.extrude_shown_end.as_ref());
             emit_opt!(
                 "extrude_opposed_normal",

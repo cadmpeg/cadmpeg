@@ -1773,6 +1773,7 @@ mod mixed_profile_walls;
 mod opaque_walls;
 mod opposed_normal;
 mod other_component;
+mod outside_target;
 mod place_in_target;
 mod plane_targets;
 mod point_limits;

@@ -19,7 +19,7 @@ use cadmpeg_ir::transform::Transform;
 use super::super::body::Source;
 use super::super::read::{LimitReach, ProfileReach};
 use super::other_component::frame;
-use crate::design::decode::operands::limit_places::selects_profile;
+use crate::design::decode::operands::limit_places::{common_places, selects_profile};
 use crate::loss::F3dLossCode;
 use crate::xref::operation_pose::agree;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
@@ -51,22 +51,16 @@ pub(super) fn state(
         return;
     }
     let groups = source.read.groups(source.scope).iter();
-    let sole = groups.filter(|group| selects_profile(group)).count() == 1;
-    let sole = match stored {
-        [places] if sole => Some(places),
-        _ => None,
-    };
+    let count = groups.filter(|group| selects_profile(group)).count();
+    let common = common_places(stored.iter()).filter(|_| stored.len() == count);
     if lacks_component(picks, source) {
-        state_without_component(
-            stored,
-            sole.as_slice(),
-            picks,
-            (HOLDER, native_options),
-            source,
-        );
+        let covered = stored.iter().filter(|_| common.is_some());
+        let covered = covered.collect::<Vec<_>>();
+        state_without_component(stored, &covered, picks, (HOLDER, native_options), source);
         return;
     }
-    let reach = sole.and_then(|places| source.read.profile_reach(places, source.component, picks));
+    let reach =
+        common.and_then(|places| source.read.profile_reach(places, source.component, picks));
     let Some(reach) = reach else {
         if !needs_no_context(stored, picks, source) {
             source.unread.push(HOLDER);

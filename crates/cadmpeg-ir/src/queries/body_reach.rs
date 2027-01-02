@@ -19,7 +19,7 @@ use crate::ids::{
 };
 use crate::index::records::TopologyRecords;
 use crate::schema::EntitySchema;
-use crate::topology::ShellMember;
+use crate::topology::{Coedge, ShellMember};
 
 /// The identities of the records that a walk met.
 pub type ReachedIds<'a> = HashSet<&'a str, FastBuildHasher>;
@@ -257,6 +257,28 @@ impl<'a> BodyIndex<'a> {
         reached
     }
 
+    /// The records with `identities`, as [`Topology::subset`] gives them. Of
+    /// records of one arena that share an identity, this keeps the last and
+    /// [`Topology::subset`] keeps all. The cost is that of the chosen records,
+    /// not of the topology.
+    #[must_use]
+    pub fn subset(&self, identities: &ReachedIds<'_>) -> Topology {
+        let records = self.records();
+        let mut subset = Topology::default();
+        macro_rules! copy {
+            ($($arena:ident $record:ident),*) => {$(
+                let mut held: Vec<_> = (identities.iter())
+                    .filter_map(|id| records.$arena(id))
+                    .collect();
+                held.sort_unstable_by_key(|record| std::ptr::from_ref(*record));
+                subset.$arena = held.into_iter().cloned().collect();
+            )*};
+        }
+        crate::topology_arenas!(copy);
+        close_rings(records, &mut subset.coedges, identities.clone());
+        subset
+    }
+
     /// The records that `starts` use, in the order of their arenas, with each
     /// radial ring closed past the coedges left out. A coedge whose ring does
     /// not lead back to the part names itself.
@@ -288,19 +310,7 @@ impl<'a> BodyIndex<'a> {
             )*};
         }
         used_arenas!(copy);
-        let mut left_out = Vec::new();
-        for coedge in &part.coedges {
-            let mut next = &coedge.radial_next;
-            while !reached.contains(next.as_str()) {
-                let Some(record) = records.coedges(next.as_str()) else {
-                    break;
-                };
-                reached.insert(record.id.as_str());
-                left_out.push((record.id.as_str(), &record.radial_next));
-                next = &record.radial_next;
-            }
-        }
-        crate::topology::radial_rings::close(&mut part.coedges, left_out);
+        close_rings(records, &mut part.coedges, reached);
         let held: ReachedIds<'_> = met.iter().map(|record| record.as_str()).collect();
         for coedge in &mut part.coedges {
             if !held.contains(coedge.radial_next.as_str()) {
@@ -309,6 +319,28 @@ impl<'a> BodyIndex<'a> {
         }
         part
     }
+}
+
+/// Closes each radial ring of `coedges` past the uses that `held` does not
+/// name, reading only the uses that a ring leads through.
+fn close_rings<'h, 'a: 'h>(
+    records: &TopologyRecords<'a>,
+    coedges: &mut [Coedge],
+    mut held: ReachedIds<'h>,
+) {
+    let mut left_out = Vec::new();
+    for coedge in coedges.iter() {
+        let mut next = &coedge.radial_next;
+        while !held.contains(next.as_str()) {
+            let Some(record) = records.coedges(next.as_str()) else {
+                break;
+            };
+            held.insert(record.id.as_str());
+            left_out.push((record.id.as_str(), &record.radial_next));
+            next = &record.radial_next;
+        }
+    }
+    crate::topology::radial_rings::close(coedges, left_out);
 }
 
 pub(crate) fn composite_segments(geometry: &CurveGeometry) -> Option<&CompositeCurveSegments> {

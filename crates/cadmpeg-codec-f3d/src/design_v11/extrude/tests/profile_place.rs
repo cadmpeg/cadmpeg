@@ -420,7 +420,7 @@ fn a_member_component_that_contradicts_its_path_states_no_placement() {
 }
 
 #[test]
-fn a_member_profile_with_two_groups_of_places_states_no_placement() {
+fn a_member_profile_with_two_places_for_one_group_states_no_placement() {
     for (z, charged) in [(0.0, false), (1.0, true)] {
         let mut document = of_member(10.0);
         let extrude = document.records.design_parameter_scopes[0].extrude_mut();
@@ -434,5 +434,53 @@ fn a_member_profile_with_two_groups_of_places_states_no_placement() {
             2
         ];
         assert_charged_alone(&document.stated(), charged);
+    }
+}
+
+/// `document` with a second profile group of its Sketch that stores `others`.
+fn of_two_groups(mut document: Document, others: Option<DesignProfilePlaces>) -> Document {
+    let groups = &mut document.records.design_construction_operand_groups;
+    let mut second = group(1, 110, &[101], DesignOperandRole::PROFILE);
+    second.id = groups[0].id.replace("#100", "#110");
+    groups.push(second);
+    let extrude = document.records.design_parameter_scopes[0].extrude_mut();
+    extrude.unwrap().extrude_profile_places.extend(others);
+    document
+}
+
+#[test]
+fn profile_groups_with_equal_places_state_their_component() {
+    let others = DesignProfilePlaces {
+        group_record_index: 110,
+        own: place(&["1"], 1.0),
+        source: place(&[], 0.0),
+    };
+    let stated = of_two_groups(of_root_sketch(10.0), Some(others.clone())).stated();
+    assert!(reaches_root(&stated, &["1"]), "{:?}", context(&stated));
+    assert_uncharged(&stated);
+
+    let stated = of_two_groups(of_root_sketch(30.0), Some(others.clone())).stated();
+    assert!(reaches_root(&stated, &["1"]), "{:?}", context(&stated));
+    assert_eq!(height(&stated), Some(-10.0));
+
+    let stated = of_two_groups(of_member(10.0), Some(others)).stated();
+    assert_eq!(context(&stated), None);
+    assert_eq!(height(&stated), Some(-10.0));
+    assert!(!noted_with(&stated, OMITTED, HOLDER), "{:?}", stated.losses);
+}
+
+#[test]
+fn profile_groups_without_equal_places_state_no_component() {
+    let places = |own, source| {
+        Some(DesignProfilePlaces {
+            group_record_index: 110,
+            own: place(&["1"], own),
+            source: place(&[], source),
+        })
+    };
+    for others in [None, places(2.0, 0.0), places(1.0, 0.5)] {
+        for document in [of_root_sketch(10.0), of_member(10.0)] {
+            assert_charged_alone(&of_two_groups(document, others.clone()).stated(), true);
+        }
     }
 }
