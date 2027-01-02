@@ -159,10 +159,21 @@ pub fn take_at_checked<'a, T>(
     at: &mut usize,
     len: usize,
 ) -> Result<&'a [T], RangeError> {
+    let range = take_range(at, len, items.len())?;
+    items.get(range).ok_or(RangeError::Truncated)
+}
+
+/// Return `*at..*at + len` and advance `*at`, when the range ends at or before `limit`.
+pub fn take_range(
+    at: &mut usize,
+    len: usize,
+    limit: usize,
+) -> Result<std::ops::Range<usize>, RangeError> {
     let end = at.checked_add(len).ok_or(RangeError::Overflow)?;
-    let slice = items.get(*at..end).ok_or(RangeError::Truncated)?;
-    *at = end;
-    Ok(slice)
+    if end > limit {
+        return Err(RangeError::Truncated);
+    }
+    Ok(std::mem::replace(at, end)..end)
 }
 
 /// Return `items[*at..*at + len]` and advance `*at`, or `None` on overflow or truncation.
@@ -379,8 +390,8 @@ pub fn splice_str(source: &str, edits: &mut [Splice<'_>]) -> Result<String, Spli
 mod tests {
     use super::{
         contains, find, find_from, find_in, find_iter, overwrite, overwrite_at,
-        replace_same_length, splice, splice_str, take_at, FixedWriteError, RangeError, Splice,
-        SpliceError, TextRewrite,
+        replace_same_length, splice, splice_str, take_at, take_range, FixedWriteError, RangeError,
+        Splice, SpliceError, TextRewrite,
     };
     use std::borrow::Cow;
 
@@ -417,6 +428,18 @@ mod tests {
         assert_eq!(at, 3);
         let mut max = usize::MAX;
         assert_eq!(take_at(b"a", &mut max, 1), None);
+    }
+
+    #[test]
+    fn take_range_stops_at_the_limit_and_stays_on_refusal() {
+        let mut at = 2;
+        assert_eq!(take_range(&mut at, 3, 5), Ok(2..5));
+        assert_eq!(take_range(&mut at, 1, 5), Err(RangeError::Truncated));
+        assert_eq!(
+            take_range(&mut at, usize::MAX, 5),
+            Err(RangeError::Overflow)
+        );
+        assert_eq!(at, 5);
     }
 
     #[test]

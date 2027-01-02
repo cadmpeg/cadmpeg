@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::read::common::expect_tag;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::bits::{BitError, BitReader};
@@ -530,14 +531,9 @@ pub(crate) fn decode_markup_tess(
 }
 
 fn take_codes(codes: &[u32], cur: &mut usize, count: usize) -> Result<Vec<u32>, BitError> {
-    let end = cur
-        .checked_add(count)
-        .ok_or_else(|| BitError::invalid(0, "markup inner code cursor overflow"))?;
-    let slice = codes
-        .get(*cur..end)
-        .ok_or_else(|| BitError::truncated(0, "markup inner codes truncated"))?;
-    *cur = end;
-    Ok(slice.to_vec())
+    take_at(codes, cur, count)
+        .map(<[u32]>::to_vec)
+        .ok_or_else(|| BitError::truncated(0, "markup inner codes truncated"))
 }
 
 fn take_doubles<'a>(
@@ -545,14 +541,8 @@ fn take_doubles<'a>(
     cur: &mut usize,
     count: usize,
 ) -> Result<&'a [f64], BitError> {
-    let end = cur
-        .checked_add(count)
-        .ok_or_else(|| BitError::invalid(0, "markup doubles cursor overflow"))?;
-    let slice = coords
-        .get(*cur..end)
-        .ok_or_else(|| BitError::truncated(0, "markup coordinate doubles truncated"))?;
-    *cur = end;
-    Ok(slice)
+    take_at(coords, cur, count)
+        .ok_or_else(|| BitError::truncated(0, "markup coordinate doubles truncated"))
 }
 
 fn take_points(coords: &[f64], cur: &mut usize, doubles: usize) -> Result<Vec<[f64; 3]>, BitError> {

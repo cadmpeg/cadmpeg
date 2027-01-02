@@ -24,6 +24,7 @@ use crate::math::{Point3, Vector3};
 use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
+use cadmpeg_core::absent_key::admit_read;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -766,23 +767,22 @@ pub(super) enum ProceduralCurveDefinitionWire {
 
 impl<'de> Deserialize<'de> for ProceduralCurveDefinition {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = ProceduralCurveDefinitionWire::deserialize(deserializer)?;
-        match &value {
-            Self::SurfaceCurve {
-                family,
-                fit_tolerance: Some(_),
-            } if family.has_cache_first_tail() => {
-                Err(serde::de::Error::custom(SURFACE_CURVE_ONE_FIT_HOME))
-            }
-            Self::Intersection {
-                asm: Some(IntersectionAsm::CacheFirst(_)),
-                cache: Some(_),
-                ..
-            } => Err(serde::de::Error::custom(
-                "an intersection states a cache contract and a cache-first form",
-            )),
-            _ => Ok(value),
-        }
+        admit_read(
+            deserializer,
+            ProceduralCurveDefinitionWire::deserialize,
+            |value| match &value {
+                Self::SurfaceCurve {
+                    family,
+                    fit_tolerance: Some(_),
+                } if family.has_cache_first_tail() => Err(SURFACE_CURVE_ONE_FIT_HOME),
+                Self::Intersection {
+                    asm: Some(IntersectionAsm::CacheFirst(_)),
+                    cache: Some(_),
+                    ..
+                } => Err("an intersection states a cache contract and a cache-first form"),
+                _ => Ok(value),
+            },
+        )
     }
 }
 

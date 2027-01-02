@@ -452,7 +452,8 @@ fn open_rof_fdb(
                     )));
                 break;
             }
-            let Some(block) = rem.get(..size) else {
+            let start = off;
+            let Some(block) = take_at(bytes, &mut off, size) else {
                 break;
             };
             let kind = read_u16_le(block, 6).unwrap_or(0);
@@ -462,7 +463,7 @@ fn open_rof_fdb(
                     noncanonical_count = next;
                 }
             }
-            if off == ROF_FDB_HEADER_LEN && kind == KIND_ROOT {
+            if start == ROF_FDB_HEADER_LEN && kind == KIND_ROOT {
                 root_block = parse_root_block(block);
             }
             let Some(next_top_level) = top_level_bl_count.checked_add(1) else {
@@ -478,16 +479,8 @@ fn open_rof_fdb(
             *entry = next_kind_count;
 
             if scan_payloads {
-                metadata::inspect_bl_block(ctx, u64_from_index(off), kind, block, &mut stats)?;
+                metadata::inspect_bl_block(ctx, u64_from_index(start), kind, block, &mut stats)?;
             }
-
-            let Some(next_off) = off.checked_add(size) else {
-                if let Some(next) = noncanonical_count.checked_add(1) {
-                    noncanonical_count = next;
-                }
-                break;
-            };
-            off = next_off;
         } else if rem.len() >= 36 && rem.starts_with(&ZBLK_MARKER) {
             let Some(declared_uncomp) = read_u64_le(rem, 16) else {
                 if let Some(next) = noncanonical_count.checked_add(1) {

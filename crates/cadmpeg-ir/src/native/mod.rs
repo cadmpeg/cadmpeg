@@ -1034,17 +1034,16 @@ fn render(id: &crate::ids::Identity, fields: &Map<String, Value>) -> Box<str> {
 
 impl<'de> Deserialize<'de> for NativeRecord {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut fields = cadmpeg_core::distinct_keys::json_object(deserializer)?;
-        let Some(Value::String(id)) = fields.remove("id") else {
-            return Err(<D::Error as serde::de::Error>::custom(
-                NativeConvertError::MissingId,
-            ));
-        };
-        Self::new(
-            crate::ids::Identity::new(id).map_err(serde::de::Error::custom)?,
-            fields,
+        cadmpeg_core::absent_key::admit_read(
+            deserializer,
+            cadmpeg_core::distinct_keys::json_object,
+            |mut fields| {
+                let Some(Value::String(id)) = fields.remove("id") else {
+                    return Err(NativeConvertError::MissingId);
+                };
+                Self::new(crate::ids::Identity::new(id)?, fields)
+            },
         )
-        .map_err(serde::de::Error::custom)
     }
 }
 

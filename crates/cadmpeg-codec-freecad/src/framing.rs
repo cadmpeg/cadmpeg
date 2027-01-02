@@ -4,6 +4,7 @@
 //! file.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_front;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -89,9 +90,7 @@ fn partition<'a>(
         parts.push(if let Some(bytes) = take_member(span, &mut members) {
             bytes
         } else {
-            let (bytes, rest) = framing.split_at_checked(usize::try_from(span_len(span)?).ok()?)?;
-            framing = rest;
-            bytes
+            take_front(&mut framing, usize::try_from(span_len(span)?).ok()?)?
         });
     }
     (framing.is_empty() && !parts.is_empty()).then_some((parts, end))

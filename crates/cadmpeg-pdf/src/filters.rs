@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::compression::inflate_zlib_member;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
@@ -309,14 +310,10 @@ pub(crate) fn decode_run_length<'a>(
             let take = usize::from(len_byte).checked_add(1).ok_or_else(|| {
                 CodecError::Malformed("RunLengthDecode literal length overflow".into())
             })?;
-            let end = pos
-                .checked_add(take)
-                .ok_or_else(|| CodecError::Malformed("RunLengthDecode offset overflow".into()))?;
-            let slice = input.get(pos..end).ok_or_else(|| {
+            let slice = take_at(input, &mut pos, take).ok_or_else(|| {
                 CodecError::Malformed("truncated RunLengthDecode literal run".into())
             })?;
             chunk.extend_from_slice(slice);
-            pos = end;
         } else {
             let repeat = 257_usize
                 .checked_sub(usize::from(len_byte))

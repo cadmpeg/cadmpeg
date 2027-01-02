@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::unknown::part::Cause;
@@ -122,26 +123,21 @@ impl<const N: usize> Curves<N> {
                     "{name}: an order is 0 or above its vertex count"
                 )));
             }
-            let knot_end = knot
-                .checked_add(vertices)
-                .and_then(|end| end.checked_add(order))
+            let knot_count = vertices
+                .checked_add(order)
                 .ok_or_else(|| Fault::broken(format!("{name}: the knot offset overflows")))?;
-            let point_end = point
-                .checked_add(vertices)
-                .ok_or_else(|| Fault::broken(format!("{name}: the vertex offset overflows")))?;
-            let knots = self
-                .knots
-                .get(knot..knot_end)
+            let knots = take_at(&self.knots, &mut knot, knot_count)
                 .ok_or_else(|| Fault::broken(format!("{name}: the knots end early")))?;
+            let start = point;
+            let points = take_at(&self.control_vertices, &mut point, vertices)
+                .ok_or_else(|| Fault::broken(format!("{name}: the control vertices end early")))?;
             out.push(Some(NurbsCurveRecord {
                 order,
-                points: self.control_vertices[point..point_end].to_vec(),
-                weights: self.weights[point..point_end].to_vec(),
+                points: points.to_vec(),
+                weights: self.weights[start..point].to_vec(),
                 knots: knots.to_vec(),
                 form: Form::Open,
             }));
-            point = point_end;
-            knot = knot_end;
         }
         if knot != self.knots.len() {
             return Err(Fault::broken(format!(
@@ -507,18 +503,15 @@ fn unpack_surfaces(surfaces: &Surfaces) -> Result<Vec<NurbsSurfaceRecord>, Fault
         let points = u_count
             .checked_mul(v_count)
             .ok_or_else(|| Fault::unread("a surface vertex count overflows"))?;
-        let point_end = point
-            .checked_add(points)
-            .ok_or_else(|| Fault::unread("a surface vertex offset overflows"))?;
-        let u_knot_end = u_knot
-            .checked_add(u_count)
-            .and_then(|end| end.checked_add(u_order))
+        let u_knot_count = u_count
+            .checked_add(u_order)
             .ok_or_else(|| Fault::unread("a surface U knot offset overflows"))?;
-        let v_knot_end = v_knot
-            .checked_add(v_count)
-            .and_then(|end| end.checked_add(v_order))
+        let v_knot_count = v_count
+            .checked_add(v_order)
             .ok_or_else(|| Fault::unread("a surface V knot offset overflows"))?;
-        let range = point..point_end;
+        let start = point;
+        let control_vertices = take_at(&surfaces.control_vertices, &mut point, points)
+            .ok_or_else(|| Fault::broken("the surface control vertices end early"))?;
         out.push(NurbsSurfaceRecord {
             u_order,
             v_order,
@@ -526,30 +519,19 @@ fn unpack_surfaces(surfaces: &Surfaces) -> Result<Vec<NurbsSurfaceRecord>, Fault
             v_count,
             u_form: Form::Open,
             v_form: Form::Open,
-            points: surfaces
-                .control_vertices
-                .get(range.clone())
-                .ok_or_else(|| Fault::broken("the surface control vertices end early"))?
-                .to_vec(),
+            points: control_vertices.to_vec(),
             weights: surfaces
                 .weights
-                .get(range)
+                .get(start..point)
                 .ok_or_else(|| Fault::broken("the surface weights end early"))?
                 .to_vec(),
-            u_knots: surfaces
-                .u_knots
-                .get(u_knot..u_knot_end)
+            u_knots: take_at(&surfaces.u_knots, &mut u_knot, u_knot_count)
                 .ok_or_else(|| Fault::broken("the surface U knots end early"))?
                 .to_vec(),
-            v_knots: surfaces
-                .v_knots
-                .get(v_knot..v_knot_end)
+            v_knots: take_at(&surfaces.v_knots, &mut v_knot, v_knot_count)
                 .ok_or_else(|| Fault::broken("the surface V knots end early"))?
                 .to_vec(),
         });
-        point = point_end;
-        u_knot = u_knot_end;
-        v_knot = v_knot_end;
     }
     if point != surfaces.control_vertices.len()
         || point != surfaces.weights.len()

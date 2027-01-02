@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::{splice, Splice};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
@@ -62,7 +63,9 @@ pub(crate) fn expand(
         rows: Vec::new(),
         losses: Vec::new(),
     };
-    let mut copied = 0;
+    let mut edits = Vec::new();
+    // Ends of the last row in the stored and in the expanded file.
+    let (mut copied, mut written) = (0_usize, 0_usize);
     for DirectoryRow {
         raw_name,
         offset,
@@ -73,19 +76,18 @@ pub(crate) fn expand(
         if offset < copied {
             continue;
         }
-        let Some(gap) = data.get(copied..offset) else {
-            return Ok(None);
-        };
-        file.bytes.extend_from_slice(gap);
         let Some(end) = offset.checked_add(length) else {
             return Ok(None);
         };
         let Some(region) = data.get(offset..end) else {
             return Ok(None);
         };
-        copied = end;
-        let start = file.bytes.len();
+        let start = offset
+            .checked_sub(copied)
+            .and_then(|gap| written.checked_add(gap))
+            .ok_or_else(|| CodecError::malformed("legacy expanded section offset overflow"))?;
         let mut stored = None;
+        let mut expanded_length = length;
         if is_compressed(region, 0) {
             let expansion = expand_lzw_section(ctx, region, None)?.and_then(|expanded| {
                 if has_section_header(&expanded, &raw_name) {
@@ -98,33 +100,30 @@ pub(crate) fn expand(
             match expansion {
                 Ok(expanded) => {
                     stored = Some(StoredRegion { offset, length });
-                    file.bytes.extend_from_slice(&expanded);
+                    expanded_length = expanded.len();
+                    edits.push(Splice {
+                        range: offset..end,
+                        with: expanded.into(),
+                    });
                 }
-                Err(refusal) => {
-                    file.losses.push(SectionExpansionLoss::omitted(
-                        &raw_name, start, start, region, refusal,
-                    ));
-                    file.bytes.extend_from_slice(region);
-                }
+                Err(refusal) => file.losses.push(SectionExpansionLoss::omitted(
+                    &raw_name, start, start, region, refusal,
+                )),
             }
-        } else {
-            file.bytes.extend_from_slice(region);
         }
+        copied = end;
+        written = start
+            .checked_add(expanded_length)
+            .ok_or_else(|| CodecError::malformed("legacy expanded section length overflow"))?;
         file.rows.push(DirectoryRow {
             raw_name,
             offset: start,
-            length: file
-                .bytes
-                .len()
-                .checked_sub(start)
-                .ok_or_else(|| CodecError::malformed("legacy expanded section length underflow"))?,
+            length: expanded_length,
             stored,
         });
     }
-    let Some(tail) = data.get(copied..) else {
-        return Ok(None);
-    };
-    file.bytes.extend_from_slice(tail);
+    file.bytes = splice(data, &mut edits)
+        .map_err(|error| CodecError::malformed(format_args!("legacy expansion: {error}")))?;
     Ok(Some(file))
 }
 

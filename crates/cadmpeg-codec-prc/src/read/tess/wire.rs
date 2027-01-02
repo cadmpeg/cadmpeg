@@ -9,6 +9,7 @@ use crate::model::common::prc_type;
 use crate::model::tess::Tess3dWire;
 use crate::read::common::expect_tag;
 use crate::read::common::ReadCtx;
+use cadmpeg_core::bytes::take_at;
 
 use super::plain::{read_content_base_tess_data, read_vertex_colors};
 
@@ -214,13 +215,9 @@ pub(crate) fn decode_wire_polylines(wire: &Tess3dWire) -> Result<Vec<WirePolylin
             .map_err(|_| BitError::invalid(0, "wire element count overflows usize"))?;
         let is_closing = (head & WIRE_FLAG_IS_CLOSING) != 0;
         let is_continuous = (head & WIRE_FLAG_IS_CONTINUOUS) != 0;
-        let end = at
-            .checked_add(count)
-            .ok_or_else(|| BitError::invalid(0, "wire element end overflow"))?;
-        let Some(indices) = wire.wire_indices.get(at..end) else {
+        let Some(indices) = take_at(&wire.wire_indices, &mut at, count) else {
             return Err(BitError::invalid(0, "wire element overruns wire_indices"));
         };
-        at = end;
 
         let mut points = Vec::new();
         if is_continuous {
