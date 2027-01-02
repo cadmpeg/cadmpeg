@@ -970,3 +970,89 @@ Objects:  {
         "{losses:?}"
     );
 }
+
+#[test]
+fn unreadable_rotation_camera_texture_scalar_and_clamped_colors_are_reported() {
+    let fbx = br#"; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+Objects:  {
+	Model: 10, "Model::Arm", "Mesh" {
+		Properties70:  {
+			P: "RotationOrder", "enum", "", "", "bad"
+			P: "Lcl Scaling", "Lcl Scaling", "", "A",1.0,nan,1.0
+		}
+	}
+	Material: 20, "Material::Paint", "" {
+		Properties70:  {
+			P: "BaseColor", "Color", "", "A",1.5,0.0,0.0
+			P: "Roughness", "Number", "", "A","rough"
+			P: "Opacity", "Number", "", "A",-0.4
+		}
+	}
+	Texture: 30, "Texture::Tex", "" {
+		Properties70:  {
+			P: "Translation", "Vector3D", "Vector", "", "oops"
+		}
+	}
+	NodeAttribute: 40, "NodeAttribute::Cam", "Camera" {
+		Properties70:  {
+			P: "Position", "Vector3D", "Vector", "", 1.0, 2.0
+		}
+	}
+}
+"#;
+    let decoded = decode_default(fbx);
+    let losses = &decoded.report().losses;
+    assert!(
+        losses.iter().any(
+            |l| FbxLossCode::TransformInvalid.matches(l) && l.message.contains("RotationOrder")
+        ),
+        "{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|l| FbxLossCode::TransformInvalid.matches(l) && l.message.contains("Lcl Scaling")),
+        "{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|l| FbxLossCode::TransformInvalid.matches(l)
+                && l.message.contains("Cam")
+                && l.message.contains("Position")),
+        "{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|l| FbxLossCode::MaterialPropertyInvalid.matches(l)
+                && l.message.contains("Roughness")),
+        "{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|l| FbxLossCode::MaterialPropertyInvalid.matches(l)
+                && l.message.contains("Opacity")),
+        "{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|l| FbxLossCode::MaterialPropertyInvalid.matches(l)
+                && l.message.contains("base colour")),
+        "{losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|l| FbxLossCode::MaterialPropertyInvalid.matches(l)
+                && l.message.contains("Tex")
+                && l.message.contains("Translation")),
+        "{losses:?}"
+    );
+}

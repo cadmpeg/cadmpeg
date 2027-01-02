@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
-use cadmpeg_core::decode::{u64_from_index, utf16le_lossy, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, utf16le, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use crate::schema::{PlanFieldKind, Schema, SchemaField, SchemaRef};
@@ -914,7 +914,14 @@ impl Cursor<'_, '_> {
                 };
                 let text = match ctx {
                     Some(ctx) => ctx.utf16le_kept(raw),
-                    None => utf16le_lossy(raw),
+                    None => match utf16le(raw) {
+                        Some(text) => text,
+                        None => {
+                            return Ok(Err(ReadError::Malformed(
+                                "invalid UTF-16LE string sequence".into(),
+                            )));
+                        }
+                    },
                 };
                 Ok(Ok(FieldValue::Str(Arc::from(text))))
             }

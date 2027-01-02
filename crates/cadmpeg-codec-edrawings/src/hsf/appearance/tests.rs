@@ -1765,6 +1765,7 @@ fn appearances_that_differ_in_one_field_stay_apart() {
         asset_cache: BTreeMap::default(),
         style_cache: HashMap::default(),
         texture_notes: BTreeMap::default(),
+        clamped_colours: 0,
         next_binding: 0,
         next_asset: 0,
     };
@@ -1910,4 +1911,24 @@ fn colour_by_index_missing_or_oob_palette_reports_face_colour_reduced() {
             "expected AppearanceFaceColourReduced for with_map={with_map} index={index}, got: {losses:?}"
         );
     }
+}
+
+#[test]
+fn out_of_range_colour_sets_clamped_flag_while_rounding_noise_does_not() {
+    let clamped = resolve_appearance(
+        LayerInputs {
+            display_state: Some((Some([1.5, 0.0, 0.0]), Some(0.0))),
+            ..LayerInputs::default()
+        },
+        Vec::new(),
+    );
+    assert!(clamped.colour_clamped);
+    let noise = resolve_appearance(
+        LayerInputs {
+            display_state: Some((Some([1.0 + 1e-7, -1e-7, 0.5]), Some(0.0))),
+            ..LayerInputs::default()
+        },
+        Vec::new(),
+    );
+    assert!(!noise.colour_clamped);
 }

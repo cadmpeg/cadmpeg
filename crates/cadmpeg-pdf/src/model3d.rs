@@ -11,7 +11,6 @@ use cadmpeg_ir::codec::Confidence;
 use memchr::memmem;
 
 use crate::document::{parse_pdf_header, PdfDoc, PdfError, PdfHeader, PdfPageInfo};
-use crate::lex::decode_pdf_text_string;
 use crate::object::{dict_has_name, PdfDict, PdfObj, PdfObjId, PdfStreamRef};
 use crate::views::{
     bump, parse_3d_view, parse_animation_style, parse_f64_array, parse_node_dict, Pdf3dView,
@@ -1086,7 +1085,7 @@ pub fn extract_3d_document<'a>(
         let name = doc
             .resolve_dict_entry(&dict, b"NM")
             .or_else(|| doc.resolve_dict_entry(&dict, b"T"))
-            .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+            .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
         let interactive = doc
             .resolve_dict_entry(&dict, b"3DI")
             .and_then(|o| o.as_bool());
@@ -1346,6 +1345,13 @@ pub fn extract_3d_document<'a>(
         });
     }
 
+    if doc.had_bad_utf16() {
+        diagnostics.push(PdfDiagnostic {
+            kind: PdfDiagnosticKind::StreamUnreadable,
+            message: "PDF text string contains malformed UTF-16; each bad unit or trailing byte is replaced".to_owned(),
+        });
+    }
+
     Ok(PdfExtraction {
         header: doc.header.clone(),
         streams,
@@ -1484,7 +1490,7 @@ impl ViewSet {
                 _ => None,
             },
             PdfObj::Str(raw) => {
-                let wanted = decode_pdf_text_string(raw);
+                let wanted = doc.decode_text_string(raw);
                 listed.iter().copied().find(|id| {
                     self.index
                         .get(id)
@@ -1719,7 +1725,7 @@ fn resolve_filespec_stream(
     let filename = doc
         .resolve_dict_entry(&fs_dict, b"UF")
         .or_else(|| doc.resolve_dict_entry(&fs_dict, b"F"))
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let ef_dict = doc
         .resolve_dict_entry(&fs_dict, b"EF")
         .and_then(|o| o.as_dict().cloned())?;
@@ -1761,12 +1767,12 @@ fn process_filespec(
     let name = doc
         .resolve_dict_entry(&fs_dict, b"UF")
         .or_else(|| doc.resolve_dict_entry(&fs_dict, b"F"))
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string))
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)))
         .or_else(|| fallback_name.filter(|s| !s.is_empty()).map(str::to_owned))
         .unwrap_or_default();
     let description = doc
         .resolve_dict_entry(&fs_dict, b"Desc")
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let Some((_, stream_ref, _)) = resolve_filespec_stream(doc, filespec_obj) else {
         return;
     };
@@ -1903,10 +1909,10 @@ fn parse_callout(
     let name = doc
         .resolve_dict_entry(dict, b"NM")
         .or_else(|| doc.resolve_dict_entry(dict, b"T"))
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let contents = doc
         .resolve_dict_entry(dict, b"Contents")
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     // A 3D markup names its view in `/ExData`, other annotations in `/3DV`.
     let view_ref = dict
         .get(b"3DV".as_slice())
@@ -1939,7 +1945,7 @@ fn parse_callout(
             }
         },
         None => (
-            node_raw.and_then(|o| o.as_str_bytes().map(decode_pdf_text_string)),
+            node_raw.and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw))),
             false,
         ),
     };

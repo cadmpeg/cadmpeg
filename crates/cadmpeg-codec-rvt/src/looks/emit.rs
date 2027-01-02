@@ -77,8 +77,11 @@ pub(crate) fn emit_looks_ir(
         app.schema = Some("RevitMaterial".to_owned());
 
         let mut out_of_range = false;
+        const UNIT_NOISE_EPS: f64 = 1e-6;
         let mut unit = |value: f64| {
-            out_of_range |= !(0.0..=1.0).contains(&value);
+            let finite_near_unit =
+                value.is_finite() && (-UNIT_NOISE_EPS..=1.0 + UNIT_NOISE_EPS).contains(&value);
+            out_of_range |= !finite_near_unit;
             value.clamp(0.0, 1.0)
         };
 

@@ -154,6 +154,7 @@ pub(super) struct ResolvedAppearance {
     locked: bool,
     has_override_colour: bool,
     has_transmission: bool,
+    colour_clamped: bool,
 }
 
 fn appearances_differ(a: &ResolvedAppearance, b: &ResolvedAppearance) -> bool {
@@ -190,6 +191,7 @@ struct Emitter {
     asset_cache: BTreeMap<usize, AssetId>,
     style_cache: HashMap<SegmentId, HashMap<String, StyleMatch>>,
     texture_notes: BTreeMap<String, usize>,
+    clamped_colours: usize,
     next_binding: usize,
     next_asset: usize,
 }
@@ -263,6 +265,7 @@ impl<'a> AppearanceContext<'a> {
                 asset_cache: BTreeMap::new(),
                 style_cache: HashMap::new(),
                 texture_notes: BTreeMap::new(),
+                clamped_colours: 0,
                 next_binding: ir.model.appearance_bindings.len(),
                 next_asset: ir.model.assets.len(),
             },
@@ -714,6 +717,12 @@ impl<'a> AppearanceContext<'a> {
                 .collect();
             losses.push(EdrawingsLossCode::AppearanceTextureReduced.note(reasons.join("; ")));
         }
+        if self.emitter.clamped_colours > 0 {
+            losses.push(EdrawingsLossCode::AppearanceFaceColourReduced.note(format!(
+                "{} appearance colour(s) or transmission value(s) lay outside 0..=1 and were clamped",
+                self.emitter.clamped_colours
+            )));
+        }
         Ok(())
     }
 }
@@ -732,9 +741,17 @@ fn resolve_appearance(layers: LayerInputs<'_>, textures: Vec<TextureRef>) -> Res
         || layer_transmission(layers.sub, layers.sub_xml, false).is_some()
         || layer_transmission(layers.body, layers.body_xml, false).is_some();
 
+    let mut colour_clamped = false;
     let base_color = rgb.and_then(|[r, g, b]| {
-        let [r, g, b, transmission] =
-            [r, g, b, scope_transmission.unwrap_or(0.0)].map(|part| part.clamp(0.0, 1.0));
+        const UNIT_NOISE_EPS: f64 = 1e-6;
+        let raw = [r, g, b, scope_transmission.unwrap_or(0.0)];
+        if raw
+            .iter()
+            .any(|&part| !part.is_finite() || part < -UNIT_NOISE_EPS || part > 1.0 + UNIT_NOISE_EPS)
+        {
+            colour_clamped = true;
+        }
+        let [r, g, b, transmission] = raw.map(|part| part.clamp(0.0, 1.0));
         Color::new(r, g, b, transmission).map(Color::invert_alpha)
     });
 
@@ -800,6 +817,7 @@ fn resolve_appearance(layers: LayerInputs<'_>, textures: Vec<TextureRef>) -> Res
         locked,
         has_override_colour,
         has_transmission,
+        colour_clamped,
     }
 }
 
@@ -2146,6 +2164,12 @@ impl Emitter {
             textures: resolved.textures.clone(),
             ..Appearance::new(id.clone())
         });
+        if resolved.colour_clamped {
+            bump(
+                &mut self.clamped_colours,
+                "clamped appearance colour count overflow",
+            )?;
+        }
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
             admitted,

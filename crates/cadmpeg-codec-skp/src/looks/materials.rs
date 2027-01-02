@@ -69,6 +69,7 @@ struct XmlPbrExtras {
     workflow: Option<u32>,
     x_scale: Option<f64>,
     y_scale: Option<f64>,
+    bad_scales: Vec<String>,
     roughness_invert: Option<bool>,
     base_color_factor: Option<[u8; 4]>,
     bad_base_color_factor: Option<String>,
@@ -184,8 +185,27 @@ impl<'a> MaterialEmitter<'a, '_> {
             has_extras = true;
         }
 
+        let xml_pbr = mat.xml.as_deref().and_then(parse_material_xml_pbr_extras);
+        if let Some(xp) = &xml_pbr {
+            let label = app
+                .name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(mat.name.as_str());
+            if let Some(bad) = &xp.bad_base_color_factor {
+                self.tallies
+                    .bad_base_color_factors
+                    .push(format!("material `{label}` ({}): `{bad}`", mat.entity_id));
+            }
+            for bad in &xp.bad_scales {
+                self.tallies
+                    .bad_pbr_scales
+                    .push(format!("material `{label}` ({}): {bad}", mat.entity_id));
+            }
+        }
+
         if let Some(pbr) = &mat.pbr {
-            if self.emit_pbr(mat, mat_key, pbr, &mut app, &mut extras)? {
+            if self.emit_pbr(mat, mat_key, pbr, xml_pbr.as_ref(), &mut app, &mut extras)? {
                 has_extras = true;
             }
         }
@@ -220,14 +240,14 @@ impl<'a> MaterialEmitter<'a, '_> {
         mat: &'a Material,
         mat_key: u64,
         pbr: &'a PbrProperties,
+        xml_pbr: Option<&XmlPbrExtras>,
         app: &mut Appearance,
         extras: &mut Map<String, Value>,
     ) -> Result<bool, CodecError> {
         let mut has_extras = false;
-        let xml_pbr = mat.xml.as_deref().and_then(parse_material_xml_pbr_extras);
-        let workflow_pbr = xml_pbr.as_ref().is_some_and(|x| x.workflow == Some(1));
+        let workflow_pbr = xml_pbr.is_some_and(|x| x.workflow == Some(1));
 
-        let tile_override = xml_pbr.as_ref().and_then(|x| match (x.x_scale, x.y_scale) {
+        let tile_override = xml_pbr.and_then(|x| match (x.x_scale, x.y_scale) {
             (Some(w), Some(h)) if w > 0.0 && h > 0.0 => Some((w, h)),
             _ => None,
         });
@@ -265,21 +285,11 @@ impl<'a> MaterialEmitter<'a, '_> {
             }
         }
 
-        if let Some(xp) = &xml_pbr {
+        if let Some(xp) = xml_pbr {
             if xp.roughness_invert == Some(true) {
                 extras.insert("roughness_texture_invert".to_owned(), Value::from(true));
                 bump(&mut self.tallies.textures_inverted_roughness)?;
                 has_extras = true;
-            }
-            if let Some(bad) = &xp.bad_base_color_factor {
-                let label = app
-                    .name
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(mat.name.as_str());
-                self.tallies
-                    .bad_base_color_factors
-                    .push(format!("material `{label}` ({}): `{bad}`", mat.entity_id));
             }
             if let Some(bcf) = xp.base_color_factor {
                 if bcf != [255, 255, 255, 255] {
@@ -636,6 +646,7 @@ fn parse_material_xml_pbr_extras(xml: &str) -> Option<XmlPbrExtras> {
         workflow,
         x_scale: None,
         y_scale: None,
+        bad_scales: Vec::new(),
         roughness_invert: None,
         base_color_factor: None,
         bad_base_color_factor: None,
@@ -644,8 +655,17 @@ fn parse_material_xml_pbr_extras(xml: &str) -> Option<XmlPbrExtras> {
         .children()
         .find(|node| node.tag_name().name() == "pbrMR")
     {
-        extras.x_scale = pbr.attribute("xScale").and_then(|s| s.parse::<f64>().ok());
-        extras.y_scale = pbr.attribute("yScale").and_then(|s| s.parse::<f64>().ok());
+        for (attr, slot) in [
+            ("xScale", &mut extras.x_scale),
+            ("yScale", &mut extras.y_scale),
+        ] {
+            if let Some(raw) = pbr.attribute(attr) {
+                match raw.trim().parse::<f64>() {
+                    Ok(value) if value.is_finite() => *slot = Some(value),
+                    _ => extras.bad_scales.push(format!("{attr}=`{raw}`")),
+                }
+            }
+        }
         for child in pbr.children().filter(roxmltree::Node::is_element) {
             let text = child.text().map_or("", str::trim);
             match child.tag_name().name() {

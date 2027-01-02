@@ -143,7 +143,19 @@ pub(crate) fn extract_material(
         }
         decoded
     };
-    let scalar = |prop: &str| find_prop(node, prop)?.first().and_then(FbxProperty::as_f64);
+    let mut scalar = |prop: &str| {
+        let vals = find_prop(node, prop)?;
+        let decoded = vals
+            .first()
+            .and_then(FbxProperty::as_f64)
+            .filter(|v| v.is_finite());
+        if decoded.is_none() {
+            losses.push(FbxLossCode::MaterialPropertyInvalid.note(format!(
+                "material `{name}` ({fbx_id}) states unreadable `{prop}`"
+            )));
+        }
+        decoded
+    };
 
     let shading_model = node
         .child("ShadingModel")
@@ -191,6 +203,7 @@ pub(crate) fn extract_texture(
     fbx_id: i64,
     name: String,
     find_prop: impl for<'a> Fn(&'a FbxNode, &str) -> Option<&'a [FbxProperty]>,
+    losses: &mut Vec<LossNote>,
 ) -> FbxTexture {
     let child_str = |child_name: &str| {
         node.child(child_name)
@@ -200,7 +213,16 @@ pub(crate) fn extract_texture(
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     };
-    let vec3 = |prop: &str| crate::metadata::decode_vec3(find_prop(node, prop)?);
+    let mut vec3 = |prop: &str| {
+        let vals = find_prop(node, prop)?;
+        let decoded = crate::metadata::decode_vec3(vals);
+        if decoded.is_none() {
+            losses.push(FbxLossCode::MaterialPropertyInvalid.note(format!(
+                "texture `{name}` ({fbx_id}) states unreadable `{prop}`"
+            )));
+        }
+        decoded
+    };
     let trans = vec3("Translation");
     let scale = vec3("Scaling");
     let rot = vec3("Rotation");
@@ -265,8 +287,14 @@ pub(crate) fn extract_video(node: &FbxNode, fbx_id: i64, name: String) -> FbxVid
     }
 }
 
-fn clamp_unit(v: f64) -> Option<f64> {
-    v.is_finite().then(|| v.clamp(0.0, 1.0))
+const UNIT_NOISE_EPS: f64 = 1e-6;
+
+fn clamp_unit_checked(v: f64) -> Option<(f64, bool)> {
+    if !v.is_finite() {
+        return None;
+    }
+    let clamped = v < -UNIT_NOISE_EPS || v > 1.0 + UNIT_NOISE_EPS;
+    Some((v.clamp(0.0, 1.0), clamped))
 }
 
 fn insert_prop(
@@ -376,9 +404,43 @@ pub(crate) fn lower_materials_and_assets(
         );
 
         let alpha = if let Some(t) = mat.transparency_factor {
-            clamp_unit(1.0 - t).unwrap_or(1.0)
+            match clamp_unit_checked(1.0 - t) {
+                Some((a, clamped)) => {
+                    if clamped {
+                        losses.push(FbxLossCode::MaterialPropertyInvalid.note(format!(
+                            "material `{}` ({}) states out-of-range `TransparencyFactor` {t}; clamped to 0..=1",
+                            mat.name, mat.fbx_id
+                        )));
+                    }
+                    a
+                }
+                None => {
+                    losses.push(FbxLossCode::MaterialPropertyInvalid.note(format!(
+                        "material `{}` ({}) states non-finite `TransparencyFactor`; opaque assumed",
+                        mat.name, mat.fbx_id
+                    )));
+                    1.0
+                }
+            }
         } else if let Some(o) = mat.opacity {
-            clamp_unit(o).unwrap_or(1.0)
+            match clamp_unit_checked(o) {
+                Some((a, clamped)) => {
+                    if clamped {
+                        losses.push(FbxLossCode::MaterialPropertyInvalid.note(format!(
+                            "material `{}` ({}) states out-of-range `Opacity` {o}; clamped to 0..=1",
+                            mat.name, mat.fbx_id
+                        )));
+                    }
+                    a
+                }
+                None => {
+                    losses.push(FbxLossCode::MaterialPropertyInvalid.note(format!(
+                        "material `{}` ({}) states non-finite `Opacity`; opaque assumed",
+                        mat.name, mat.fbx_id
+                    )));
+                    1.0
+                }
+            }
         } else {
             1.0
         };
@@ -392,8 +454,23 @@ pub(crate) fn lower_materials_and_assets(
             Some([d[0] * f, d[1] * f, d[2] * f])
         });
         if let Some([r, g, b]) = base_rgb {
-            if let (Some(cr), Some(cg), Some(cb)) = (clamp_unit(r), clamp_unit(g), clamp_unit(b)) {
+            if let (Some((cr, r_cl)), Some((cg, g_cl)), Some((cb, b_cl))) = (
+                clamp_unit_checked(r),
+                clamp_unit_checked(g),
+                clamp_unit_checked(b),
+            ) {
+                if r_cl || g_cl || b_cl {
+                    losses.push(FbxLossCode::MaterialPropertyInvalid.note(format!(
+                        "material `{}` ({}) states out-of-range base colour [{r}, {g}, {b}]; clamped to 0..=1",
+                        mat.name, mat.fbx_id
+                    )));
+                }
                 appearance.base_color = Color::new(cr, cg, cb, alpha);
+            } else {
+                losses.push(FbxLossCode::MaterialPropertyInvalid.note(format!(
+                    "material `{}` ({}) states non-finite base colour; base colour dropped",
+                    mat.name, mat.fbx_id
+                )));
             }
         }
 

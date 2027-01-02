@@ -791,6 +791,12 @@ fn read_contents_metadata(
                     meta.crc_ok, meta.isize_ok
                 )));
             }
+            if meta.bad_utf16 {
+                losses.push(
+                    RvtLossCode::ContentsUnreadable
+                        .note("`Contents` contains malformed UTF-16; each bad unit is replaced"),
+                );
+            }
         }
         Err(reason) => {
             losses.push(RvtLossCode::ContentsUnreadable.note(reason));

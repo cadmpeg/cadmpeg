@@ -150,12 +150,15 @@ fn parse_byte_channel(token: &str) -> Option<u8> {
 
 type AppearanceKey = (u64, u64, u64, u64, Option<u64>);
 
+const UNIT_NOISE_EPS: f64 = 1e-6;
+
 /// Lowers collected QIF appearances into deduplicated CADIR `Appearance` and
 /// `AppearanceBinding` records obeying `cadmpeg-check` precedence invariants.
 pub(crate) fn lower_appearances(
     inventory: &QifAppearanceInventory,
     ctx: &AppearanceLowerCtx<'_>,
     ir: &mut CadIr,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     if inventory.entries.is_empty() {
         return;
@@ -175,10 +178,26 @@ pub(crate) fn lower_appearances(
         }
         let [r, g, b] = spec.rgb.unwrap_or([1.0, 1.0, 1.0]);
         let alpha = match spec.transparency {
-            Some(t) => (1.0 - t).clamp(0.0, 1.0),
+            Some(t) => {
+                let raw_alpha = 1.0 - t;
+                if !raw_alpha.is_finite()
+                    || raw_alpha < -UNIT_NOISE_EPS
+                    || raw_alpha > 1.0 + UNIT_NOISE_EPS
+                {
+                    losses.push(crate::loss::QifLossCode::AppearanceUnreadable.note(format!(
+                        "appearance id={} states out-of-range transparency {t}; clamped to 0..=1",
+                        spec.qif_id
+                    )));
+                }
+                raw_alpha.clamp(0.0, 1.0)
+            }
             None => 1.0,
         };
         let Some(color) = Color::new(r, g, b, alpha) else {
+            losses.push(crate::loss::QifLossCode::AppearanceUnreadable.note(format!(
+                "appearance id={} states invalid colour [{r}, {g}, {b}] with alpha {alpha}; appearance dropped",
+                spec.qif_id
+            )));
             continue;
         };
         let key: AppearanceKey = (
@@ -214,6 +233,76 @@ pub(crate) fn lower_appearances(
         binding.precedence = precedence;
         binding.source_entity_id = Some(spec.qif_id.to_string());
         ir.model.appearance_bindings.push(binding);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamped_and_dropped_colours_are_reported_while_rounding_noise_is_silent() {
+        let mut ir = CadIr::empty();
+        let def_id = ids::part(1);
+        let mut defs = BTreeMap::new();
+        defs.insert(
+            def_id.clone(),
+            cadmpeg_ir::structure::ProductDefinition::new(def_id.clone()),
+        );
+        let emitted_occurrences = BTreeSet::new();
+        let topo_map = crate::brep_lower::BrepTopoMap::default();
+        let meshes = BTreeSet::new();
+        let ctx = AppearanceLowerCtx {
+            topo_map: &topo_map,
+            emitted_surface_meshes: &meshes,
+            emitted_face_meshes: &meshes,
+            defs_by_id: &defs,
+            emitted_occurrences: &emitted_occurrences,
+        };
+        let inv = QifAppearanceInventory {
+            entries: vec![QifAppearanceSpec {
+                kind: QifAppearanceKind::Part,
+                qif_id: 1,
+                rgb: Some([0.5, 0.5, 0.5]),
+                transparency: Some(1.0 + 1e-7),
+            }],
+        };
+        let mut losses = Vec::new();
+        lower_appearances(&inv, &ctx, &mut ir, &mut losses);
+        assert!(
+            losses.is_empty(),
+            "rounding noise should be silent: {losses:?}"
+        );
+
+        let mut ir2 = CadIr::empty();
+        let inv2 = QifAppearanceInventory {
+            entries: vec![QifAppearanceSpec {
+                kind: QifAppearanceKind::Part,
+                qif_id: 1,
+                rgb: Some([0.5, 0.5, 0.5]),
+                transparency: Some(1.5),
+            }],
+        };
+        let mut losses2 = Vec::new();
+        lower_appearances(&inv2, &ctx, &mut ir2, &mut losses2);
+        assert!(losses2
+            .iter()
+            .any(|l| crate::loss::QifLossCode::AppearanceUnreadable.matches(l)));
+
+        let mut ir3 = CadIr::empty();
+        let inv3 = QifAppearanceInventory {
+            entries: vec![QifAppearanceSpec {
+                kind: QifAppearanceKind::Part,
+                qif_id: 1,
+                rgb: Some([f64::NAN, 0.0, 0.0]),
+                transparency: None,
+            }],
+        };
+        let mut losses3 = Vec::new();
+        lower_appearances(&inv3, &ctx, &mut ir3, &mut losses3);
+        assert!(losses3
+            .iter()
+            .any(|l| crate::loss::QifLossCode::AppearanceUnreadable.matches(l)));
     }
 }
 

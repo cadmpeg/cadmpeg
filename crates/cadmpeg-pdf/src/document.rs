@@ -14,7 +14,7 @@ use crate::decrypt::{DecryptError, Decryptor};
 use crate::filters::{
     apply_filters, extract_filter_pipeline, filter_pipeline_label, FilterError, FilterSpec,
 };
-use crate::lex::{decode_pdf_text_string, relative_child, Lexer, SCANNED_BYTES_PER_UNIT};
+use crate::lex::{decode_pdf_text_string_checked, relative_child, Lexer, SCANNED_BYTES_PER_UNIT};
 use crate::object::{dict_has_name, PdfDict, PdfObj, PdfObjId, PdfStreamRef};
 use crate::xref::{XrefEntry, XrefTable};
 
@@ -166,6 +166,8 @@ pub(crate) struct PdfDoc<'a, 'ctx> {
     active_loads: RefCell<BTreeSet<u32>>,
     /// Object streams that could not be decoded, and why.
     unreadable_objstms: RefCell<BTreeMap<u32, PdfError>>,
+    /// True when any UTF-16 PDF text string required replacement decoding.
+    bad_utf16: std::cell::Cell<bool>,
 }
 
 /// Parses a `%PDF-M.m` header within the leading 1,024-byte window.
@@ -215,6 +217,7 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
             active_objstms: RefCell::new(BTreeSet::new()),
             active_loads: RefCell::new(BTreeSet::new()),
             unreadable_objstms: RefCell::new(BTreeMap::new()),
+            bad_utf16: std::cell::Cell::new(false),
         };
         doc.init_decryptor()?;
         if doc.xref.rebuilt_by_scan {
@@ -604,6 +607,18 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
         self.unreadable_objstms.take()
     }
 
+    pub(crate) fn decode_text_string(&self, raw: &[u8]) -> String {
+        let (text, bad) = decode_pdf_text_string_checked(raw);
+        if bad {
+            self.bad_utf16.set(true);
+        }
+        text
+    }
+
+    pub(crate) fn had_bad_utf16(&self) -> bool {
+        self.bad_utf16.get()
+    }
+
     /// Resolves `/Length`, `/Filter`, and `/DecodeParms` for a stream reference.
     pub(crate) fn stream_length(&self, stream: &PdfStreamRef) -> StreamLen {
         if stream.truncated {
@@ -866,7 +881,7 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
             .resolve_dict_entry(dict, b"Title")
             .and_then(|o| o.as_str_bytes().map(<[u8]>::to_vec))
             .filter(|bytes| self.budget.charge_by(bytes.len()))
-            .map(|bytes| decode_pdf_text_string(&bytes));
+            .map(|bytes| self.decode_text_string(&bytes));
         let annots = dict.get(b"Annots".as_slice()).cloned();
         out.push(PdfPageInfo {
             index,
@@ -903,7 +918,7 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
                 let prefix = dict
                     .get(b"P".as_slice())
                     .and_then(PdfObj::as_str_bytes)
-                    .map(decode_pdf_text_string)
+                    .map(|raw| self.decode_text_string(raw))
                     .unwrap_or_default();
                 let start = dict
                     .get(b"St".as_slice())
@@ -963,7 +978,7 @@ impl<'a, 'ctx> PdfDoc<'a, 'ctx> {
                 }
                 let key = pair[0]
                     .as_str_bytes()
-                    .map(decode_pdf_text_string)
+                    .map(|raw| self.decode_text_string(raw))
                     .unwrap_or_default();
                 out.push((key, pair[1].clone()));
             }

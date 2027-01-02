@@ -1185,3 +1185,43 @@ fn unreadable_pbr_base_color_factor_is_reported() {
             && l.message.contains("999999999999")
     }));
 }
+
+#[test]
+fn unreadable_pbr_xml_fields_without_pbr_struct_are_reported() {
+    let mut b = ModelBuilder::new(SkpFamily::Vff, "25.0.1");
+    let mat_idx = b.add_material(
+        43,
+        "NoPbrStruct",
+        Rgba {
+            r: 100,
+            g: 100,
+            b: 100,
+            a: 255,
+        },
+    );
+    let mut model = b.build();
+    let mat = &mut model.materials[mat_idx.index()];
+    mat.pbr = None;
+    mat.xml = Some(
+        r#"<materialDocument><mat:material name="NoPbrStruct" workflow="1"><mat:pbrMR xScale="bad" yScale="nan"><mat:baseColorFactor>nope</mat:baseColorFactor></mat:pbrMR></mat:material></materialDocument>"#
+            .to_owned(),
+    );
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    super::apply(&ctx, SkpCodec.native_token(), &model, &mut ir, &mut losses).unwrap();
+    ctx.finish_session().unwrap();
+
+    assert!(losses.iter().any(|l| {
+        SkpLossCode::LooksRecordDamaged.matches(l)
+            && l.message.contains("baseColorFactor")
+            && l.message.contains("nope")
+    }));
+    assert!(losses.iter().any(|l| {
+        SkpLossCode::LooksRecordDamaged.matches(l)
+            && l.message.contains("xScale")
+            && l.message.contains("yScale")
+    }));
+}

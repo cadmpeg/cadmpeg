@@ -32,7 +32,7 @@ use crate::materials::{
     self, FbxMaterial, FbxTexture, FbxVideo, MaterialScene, MaterialTextureLink,
     TessMaterialBinding, MAX_FBX_MATERIALS, MAX_FBX_TEXTURES, MAX_FBX_VIDEOS,
 };
-use crate::metadata::{self, find_fbx_property, find_i32_property, GlobalSettingsInfo, HeaderInfo};
+use crate::metadata::{self, find_fbx_property, GlobalSettingsInfo, HeaderInfo};
 use crate::nurbs::{self, FbxNurbsGeometry, NurbsEmitEnv};
 use crate::subdiv::{self, FbxSubDiv};
 use crate::trim_nurbs::{self, FbxTrimBoundary, FbxTrimNurbsSurface};
@@ -460,7 +460,19 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         read_opt_vec3("GeometricRotation").unwrap_or([0.0, 0.0, 0.0]);
                     let geometric_scaling =
                         read_opt_vec3("GeometricScaling").unwrap_or([1.0, 1.0, 1.0]);
-                    let rotation_order = find_i32_property(obj, "RotationOrder").unwrap_or(0);
+                    let rotation_order = match find_fbx_property(obj, "RotationOrder") {
+                        None => 0,
+                        Some(vals) => vals
+                            .first()
+                            .and_then(FbxProperty::as_i64)
+                            .and_then(|v| i32::try_from(v).ok())
+                            .unwrap_or_else(|| {
+                                losses.push(FbxLossCode::TransformInvalid.note(format!(
+                                    "model `{name}` ({fbx_id}) states unreadable `RotationOrder`; default kept"
+                                )));
+                                0
+                            }),
+                    };
                     let visible = find_fbx_property(obj, "Visibility")
                         .and_then(|vals| vals.first())
                         .and_then(FbxProperty::as_bool)
@@ -525,6 +537,7 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         fbx_id,
                         name,
                         find_fbx_property,
+                        losses,
                     ));
                 }
                 "Video" => {
@@ -572,6 +585,7 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                             fbx_id,
                             name,
                             find_fbx_property,
+                            losses,
                         ));
                     } else if subclass_lower == "light" {
                         bump_inventory(&mut inventory.light_camera, 1, &mut scan_capped);

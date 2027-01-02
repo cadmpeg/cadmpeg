@@ -314,8 +314,23 @@ fn parse_material_xml_doc(
                 .and_then(|n| n.text())
                 .map(str::trim)
         };
-        let pbr_x_scale = el.attribute("xScale").and_then(|v| v.parse::<f64>().ok());
-        let pbr_y_scale = el.attribute("yScale").and_then(|v| v.parse::<f64>().ok());
+        let mat_label = display_name.as_deref().unwrap_or(folder);
+        let mut parse_pbr_f64 = |name: &str, raw: Option<&str>| -> Option<f64> {
+            let raw = raw?;
+            match raw.trim().parse::<f64>() {
+                Ok(v) if v.is_finite() => Some(v),
+                _ => {
+                    model.push_diagnostic(
+                        DiagnosticKind::XmlError,
+                        format!("material `{mat_label}` `<pbrMR>` field `{name}` is unreadable: `{raw}`"),
+                        None,
+                    );
+                    None
+                }
+            }
+        };
+        let pbr_x_scale = parse_pbr_f64("xScale", el.attribute("xScale"));
+        let pbr_y_scale = parse_pbr_f64("yScale", el.attribute("yScale"));
         let mut read_pbr_tex = |tag_name: &str| -> Option<Texture> {
             let tex_el = el
                 .children()
@@ -345,19 +360,30 @@ fn parse_material_xml_doc(
         let roughness_texture = read_pbr_tex("roughness_texture");
         let normal_texture = read_pbr_tex("normal_texture");
         let ao_texture = read_pbr_tex("occlusion_texture");
+        let normal_style = child_text("normalMapStyle").and_then(|v| match v.parse::<u32>() {
+            Ok(style) => Some(style),
+            Err(_) => {
+                model.push_diagnostic(
+                    DiagnosticKind::XmlError,
+                    format!("material `{mat_label}` `<pbrMR>` field `normalMapStyle` is unreadable: `{v}`"),
+                    None,
+                );
+                None
+            }
+        });
         Some(PbrProperties {
             metallic_enabled: child_text("enable_metalness").map(|v| v == "1"),
-            metallic_factor: child_text("metallicFactor").and_then(|v| v.parse().ok()),
+            metallic_factor: parse_pbr_f64("metallicFactor", child_text("metallicFactor")),
             metallic_texture,
             roughness_enabled: child_text("enable_roughness").map(|v| v == "1"),
-            roughness_factor: child_text("roughnessFactor").and_then(|v| v.parse().ok()),
+            roughness_factor: parse_pbr_f64("roughnessFactor", child_text("roughnessFactor")),
             roughness_texture,
             normal_enabled: child_text("enable_normal").map(|v| v == "1"),
-            normal_scale: child_text("normalScale").and_then(|v| v.parse().ok()),
-            normal_style: child_text("normalMapStyle").and_then(|v| v.parse().ok()),
+            normal_scale: parse_pbr_f64("normalScale", child_text("normalScale")),
+            normal_style,
             normal_texture,
             ao_enabled: child_text("enable_occlusion").map(|v| v == "1"),
-            ao_strength: child_text("occlusionStrength").and_then(|v| v.parse().ok()),
+            ao_strength: parse_pbr_f64("occlusionStrength", child_text("occlusionStrength")),
             ao_texture,
         })
     } else {

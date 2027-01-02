@@ -262,7 +262,8 @@ pub(crate) fn decode_vec3(vals: &[FbxProperty]) -> Option<[f64; 3]> {
     if vals.len() < 3 {
         return None;
     }
-    Some([vals[0].as_f64()?, vals[1].as_f64()?, vals[2].as_f64()?])
+    let out = [vals[0].as_f64()?, vals[1].as_f64()?, vals[2].as_f64()?];
+    out.iter().all(|v| v.is_finite()).then_some(out)
 }
 
 pub(crate) fn find_i32_property(node: &FbxNode, target_name: &str) -> Option<i32> {

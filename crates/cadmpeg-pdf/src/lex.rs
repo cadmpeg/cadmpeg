@@ -621,20 +621,32 @@ pub(crate) fn parse_f64_ascii(bytes: &[u8]) -> Option<f64> {
 }
 
 /// Decodes a PDF text string (UTF-16BE BOM, UTF-16LE BOM, UTF-8 BOM, valid
-/// UTF-8, or ISO 32000-1 Annex D `PDFDocEncoding`) into a Rust `String`.
-pub(crate) fn decode_pdf_text_string(raw: &[u8]) -> String {
+/// UTF-8, or ISO 32000-1 Annex D `PDFDocEncoding`) into a Rust `String`, and
+/// reports whether a UTF-16 string contained an odd trailing byte or unpaired
+/// surrogate that was replaced.
+pub(crate) fn decode_pdf_text_string_checked(raw: &[u8]) -> (String, bool) {
+    let mut bad_utf16 = false;
     let decoded = if let Some(rest) = raw.strip_prefix(&[0xfe, 0xff]) {
-        let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|p| (u16::from(p[0]) << 8) | u16::from(p[1]))
-            .collect();
-        String::from_utf16_lossy(&units)
+        if rest.len() % 2 != 0 {
+            bad_utf16 = true;
+        }
+        let mut view = View::over_retained(rest);
+        let units = std::iter::from_fn(move || view.u16_be());
+        let mut out = String::new();
+        for ch in char::decode_utf16(units) {
+            match ch {
+                Ok(c) => out.push(c),
+                Err(_) => {
+                    bad_utf16 = true;
+                    out.push(char::REPLACEMENT_CHARACTER);
+                }
+            }
+        }
+        out
     } else if let Some(rest) = raw.strip_prefix(&[0xff, 0xfe]) {
-        let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|p| u16::from(p[0]) | (u16::from(p[1]) << 8))
-            .collect();
-        String::from_utf16_lossy(&units)
+        let (text, replaced) = cadmpeg_core::decode::utf16le_checked(rest);
+        bad_utf16 = replaced;
+        text
     } else if let Some(rest) = raw.strip_prefix(&[0xef, 0xbb, 0xbf]) {
         String::from_utf8_lossy(rest).into_owned()
     } else if let Ok(text) = std::str::from_utf8(raw) {
@@ -646,7 +658,12 @@ pub(crate) fn decode_pdf_text_string(raw: &[u8]) -> String {
         }
         out
     };
-    decoded.trim_end_matches('\0').to_owned()
+    (decoded.trim_end_matches('\0').to_owned(), bad_utf16)
+}
+
+#[cfg(test)]
+pub(crate) fn decode_pdf_text_string(raw: &[u8]) -> String {
+    decode_pdf_text_string_checked(raw).0
 }
 
 /// Maps one byte in ISO 32000-1 Annex D `PDFDocEncoding` to Unicode.
@@ -756,6 +773,21 @@ mod tests {
             decode_pdf_text_string(&[0x80, 0x20, 0xb0]),
             "\u{2022} \u{00b0}"
         );
+    }
+
+    #[test]
+    fn flags_malformed_utf16be_and_utf16le_text_strings() {
+        let (ok_be, bad_be) = super::decode_pdf_text_string_checked(&[0xfe, 0xff, 0x00, b'A']);
+        assert_eq!(ok_be, "A");
+        assert!(!bad_be);
+        let (_, odd_be) = super::decode_pdf_text_string_checked(&[0xfe, 0xff, 0x00, b'A', 0x00]);
+        assert!(odd_be);
+        let (_, unpaired_be) = super::decode_pdf_text_string_checked(&[0xfe, 0xff, 0xd8, 0x00]);
+        assert!(unpaired_be);
+        let (_, odd_le) = super::decode_pdf_text_string_checked(&[0xff, 0xfe, b'A', 0x00, 0x00]);
+        assert!(odd_le);
+        let (_, unpaired_le) = super::decode_pdf_text_string_checked(&[0xff, 0xfe, 0x00, 0xd8]);
+        assert!(unpaired_le);
     }
 
     #[test]

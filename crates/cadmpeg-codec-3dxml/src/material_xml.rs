@@ -59,6 +59,7 @@ pub(crate) struct MaterialParams {
     pub(crate) texture_links: Vec<TextureLinkRecord>,
     pub(crate) decoded_any: bool,
     pub(crate) had_error: bool,
+    pub(crate) unreadable_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -405,18 +406,18 @@ fn parse_attr_f64(node: Node<'_, '_>, name: &str) -> Option<f64> {
 pub(crate) fn parse_techrep_xml(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-) -> Result<Option<MaterialParams>, CodecError> {
+) -> Result<Result<MaterialParams, Vec<String>>, CodecError> {
     if !looks_like_techrep_xml_prefix(bytes) {
-        return Ok(None);
+        return Ok(Err(Vec::new()));
     }
     let Ok(text) = std::str::from_utf8(bytes) else {
-        return Ok(None);
+        return Ok(Err(Vec::new()));
     };
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let doc = match ctx.parse_xml(text, "3DXML TECHREP material") {
         Ok(doc) => doc,
         Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
-        Err(_) => return Ok(None),
+        Err(_) => return Ok(Err(Vec::new())),
     };
 
     let root = doc.root_element();
@@ -443,7 +444,12 @@ pub(crate) fn parse_techrep_xml(
                     }
                     params.decoded_any = true;
                 }
-                ColorParse::Invalid => params.had_error = true,
+                ColorParse::Invalid => {
+                    params.had_error = true;
+                    params
+                        .unreadable_fields
+                        .push("SurfaceAttributes".to_owned());
+                }
                 ColorParse::Absent => {}
             },
             "Parameter" | "Property" => {
@@ -468,7 +474,11 @@ pub(crate) fn parse_techrep_xml(
                         params.decoded_any = true;
                     } else {
                         params.had_error = true;
+                        params.unreadable_fields.push("Transparency".to_owned());
                     }
+                } else {
+                    params.had_error = true;
+                    params.unreadable_fields.push("Transparency".to_owned());
                 }
             }
             "Opacity" => {
@@ -478,7 +488,11 @@ pub(crate) fn parse_techrep_xml(
                         params.decoded_any = true;
                     } else {
                         params.had_error = true;
+                        params.unreadable_fields.push("Opacity".to_owned());
                     }
+                } else {
+                    params.had_error = true;
+                    params.unreadable_fields.push("Opacity".to_owned());
                 }
             }
             "Roughness" => {
@@ -488,7 +502,11 @@ pub(crate) fn parse_techrep_xml(
                         params.decoded_any = true;
                     } else {
                         params.had_error = true;
+                        params.unreadable_fields.push("Roughness".to_owned());
                     }
+                } else {
+                    params.had_error = true;
+                    params.unreadable_fields.push("Roughness".to_owned());
                 }
             }
             "Shininess" | "Glossiness" => {
@@ -498,7 +516,15 @@ pub(crate) fn parse_techrep_xml(
                         params.decoded_any = true;
                     } else {
                         params.had_error = true;
+                        params
+                            .unreadable_fields
+                            .push(node.tag_name().name().to_owned());
                     }
+                } else {
+                    params.had_error = true;
+                    params
+                        .unreadable_fields
+                        .push(node.tag_name().name().to_owned());
                 }
             }
             "Metallic" | "Metalness" => {
@@ -508,7 +534,15 @@ pub(crate) fn parse_techrep_xml(
                         params.decoded_any = true;
                     } else {
                         params.had_error = true;
+                        params
+                            .unreadable_fields
+                            .push(node.tag_name().name().to_owned());
                     }
+                } else {
+                    params.had_error = true;
+                    params
+                        .unreadable_fields
+                        .push(node.tag_name().name().to_owned());
                 }
             }
             "PLMRelation" => {
@@ -536,9 +570,9 @@ pub(crate) fn parse_techrep_xml(
     }
 
     if params.decoded_any && !params.had_error {
-        Ok(Some(params))
+        Ok(Ok(params))
     } else {
-        Ok(None)
+        Ok(Err(params.unreadable_fields))
     }
 }
 
@@ -569,7 +603,12 @@ fn parse_color_slot_node(node: Node<'_, '_>, slot: ColorSlot, params: &mut Mater
             }
             params.decoded_any = true;
         }
-        ColorParse::Invalid => params.had_error = true,
+        ColorParse::Invalid => {
+            params.had_error = true;
+            params
+                .unreadable_fields
+                .push(node.tag_name().name().to_owned());
+        }
         ColorParse::Absent => {}
     }
 }
@@ -604,9 +643,11 @@ fn parse_parameter_node(
                     params.decoded_any = true;
                 } else {
                     params.had_error = true;
+                    params.unreadable_fields.push(name_raw.to_owned());
                 }
             } else {
                 params.had_error = true;
+                params.unreadable_fields.push(name_raw.to_owned());
             }
         }
         "opacity" | "alpha" => {
@@ -616,9 +657,11 @@ fn parse_parameter_node(
                     params.decoded_any = true;
                 } else {
                     params.had_error = true;
+                    params.unreadable_fields.push(name_raw.to_owned());
                 }
             } else {
                 params.had_error = true;
+                params.unreadable_fields.push(name_raw.to_owned());
             }
         }
         "roughness" | "generic_roughness" => {
@@ -628,9 +671,11 @@ fn parse_parameter_node(
                     params.decoded_any = true;
                 } else {
                     params.had_error = true;
+                    params.unreadable_fields.push(name_raw.to_owned());
                 }
             } else {
                 params.had_error = true;
+                params.unreadable_fields.push(name_raw.to_owned());
             }
         }
         "shininess" | "glossiness" | "specular_gloss" | "exponent" => {
@@ -640,9 +685,11 @@ fn parse_parameter_node(
                     params.decoded_any = true;
                 } else {
                     params.had_error = true;
+                    params.unreadable_fields.push(name_raw.to_owned());
                 }
             } else {
                 params.had_error = true;
+                params.unreadable_fields.push(name_raw.to_owned());
             }
         }
         "metallic" | "metalness" => {
@@ -652,9 +699,11 @@ fn parse_parameter_node(
                     params.decoded_any = true;
                 } else {
                     params.had_error = true;
+                    params.unreadable_fields.push(name_raw.to_owned());
                 }
             } else {
                 params.had_error = true;
+                params.unreadable_fields.push(name_raw.to_owned());
             }
         }
         "uscale" | "u_scale" | "scaleu" | "scalex" | "scale_x" | "repeatu_scale" => {

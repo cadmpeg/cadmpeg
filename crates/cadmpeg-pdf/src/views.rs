@@ -10,7 +10,7 @@ use cadmpeg_ir::scalar::{FinitePoint3, InteriorAngle, PositiveLength, UnitVector
 use cadmpeg_ir::views::{SavedView, SectionPlane, ViewCamera, ViewProjection, ViewSection};
 
 use crate::document::PdfDoc;
-use crate::lex::decode_pdf_text_string;
+use crate::lex::decode_pdf_text_string_checked;
 use crate::object::{dict_has_name, PdfDict, PdfObj, PdfObjId};
 
 /// Maximum `/Type /3DNode` overrides parsed per view.
@@ -345,7 +345,7 @@ impl Pdf3dView {
         let text = |key: &[u8]| {
             dict.get(key)
                 .and_then(PdfObj::as_str_bytes)
-                .map(decode_pdf_text_string)
+                .map(|raw| decode_pdf_text_string_checked(raw).0)
         };
         let camera = dict.get(b"C2W".as_slice()).and_then(PdfObj::as_array);
         let same_camera = match (self.camera_to_world, camera) {
@@ -473,13 +473,13 @@ pub(crate) fn parse_3d_view(
 ) -> Pdf3dView {
     let external_name = doc
         .resolve_dict_entry(dict, b"XN")
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let internal_name = doc
         .resolve_dict_entry(dict, b"IN")
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let u3d_path = doc
         .resolve_dict_entry(dict, b"U3DPath")
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let camera_mode = doc
         .resolve_dict_entry(dict, b"MS")
         .and_then(|o| o.as_name().map(|n| String::from_utf8_lossy(n).into_owned()));
@@ -703,7 +703,7 @@ pub(crate) fn parse_node_dict(
 ) -> Pdf3dNodeOverride {
     let node_name = doc
         .resolve_dict_entry(dict, b"N")
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let visible = doc.resolve_dict_entry(dict, b"V").and_then(|o| o.as_bool());
     let opacity = doc.resolve_dict_entry(dict, b"O").and_then(|o| o.as_f64());
     let matrix = doc
@@ -735,14 +735,14 @@ pub(crate) fn parse_measure_dict(
         .map(|n| String::from_utf8_lossy(n).into_owned())?;
     let name = doc
         .resolve_dict_entry(dict, b"N")
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let units = doc
         .resolve_dict_entry(dict, b"U")
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let text = doc
         .resolve_dict_entry(dict, b"TX")
         .or_else(|| doc.resolve_dict_entry(dict, b"T"))
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let value = doc
         .resolve_dict_entry(dict, b"Value")
         .or_else(|| doc.resolve_dict_entry(dict, b"M"))
@@ -779,11 +779,11 @@ pub(crate) fn parse_comment_dict(
 ) -> Pdf3dComment {
     let contents = doc
         .resolve_dict_entry(dict, b"Contents")
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let title = doc
         .resolve_dict_entry(dict, b"NM")
         .or_else(|| doc.resolve_dict_entry(dict, b"T"))
-        .and_then(|o| o.as_str_bytes().map(decode_pdf_text_string));
+        .and_then(|o| o.as_str_bytes().map(|raw| doc.decode_text_string(raw)));
     let view_ref = dict.get(b"3DV".as_slice()).and_then(PdfObj::as_ref);
     let node_ref = dict.get(b"3DNode".as_slice()).and_then(PdfObj::as_ref);
     Pdf3dComment {

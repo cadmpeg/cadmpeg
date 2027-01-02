@@ -433,3 +433,33 @@ fn a_surface_value_outside_the_unit_range_is_reported() {
         .iter()
         .any(|note| RvtLossCode::MaterialValueClamped.matches(note)));
 }
+
+#[test]
+fn unit_range_rounding_noise_does_not_report_clamped_value() {
+    let arena = DecodeArena::new();
+    let ctx = test_ctx(&arena);
+    let mut ir = CadIr::empty();
+    let mut model = RvtModel::default();
+    model.appearance_assets.insert(
+        901,
+        AppearanceAssetEntry {
+            id: 901,
+            root_schema: "GenericSchema".to_owned(),
+            roughness: Some(1.0 + 1e-7),
+            ..AppearanceAssetEntry::default()
+        },
+    );
+    model.materials.insert(
+        701,
+        MaterialEntry {
+            id: 701,
+            appearance_asset_id: Some(901),
+            ..MaterialEntry::default()
+        },
+    );
+    let mut losses = Vec::new();
+    emit_looks_ir(&ctx, &model, &mut ir, &mut losses).expect("emit looks");
+    assert!(!losses
+        .iter()
+        .any(|note| RvtLossCode::MaterialValueClamped.matches(note)));
+}

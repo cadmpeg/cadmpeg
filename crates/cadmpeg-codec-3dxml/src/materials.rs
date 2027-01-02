@@ -125,11 +125,19 @@ impl MaterialCatalog {
             if is_techrep {
                 if let (Some(snap), Some(target)) = (snapshot, domain.associated_file.as_deref()) {
                     match load_techrep_member(ctx, snap, target, self) {
-                        Ok(Some(parsed)) => {
+                        Ok(Ok(parsed)) => {
                             merge_material_params(&mut domain, parsed);
                             techrep_ok = true;
                         }
-                        Ok(None) => {
+                        Ok(Err(bad)) => {
+                            if !bad.is_empty() {
+                                let label = domain.name.as_deref().unwrap_or("");
+                                losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                                    "material `{label}` ({}) states unreadable TECHREP field(s): {}",
+                                    domain.id,
+                                    bad.join(", ")
+                                )));
+                            }
                             techrep_ok = false;
                         }
                         Err(err) => return Err(err),
@@ -519,12 +527,12 @@ fn load_techrep_member(
     snapshot: &ArchiveSnapshot<'_>,
     target: &str,
     catalog: &mut MaterialCatalog,
-) -> Result<Option<MaterialParams>, CodecError> {
+) -> Result<Result<MaterialParams, Vec<String>>, CodecError> {
     if catalog.techrep_docs_loaded >= MAX_TECHREP_DOCS {
-        return Ok(None);
+        return Ok(Err(Vec::new()));
     }
     let Some(entry) = container::resolve_member_name(snapshot, target) else {
-        return Ok(None);
+        return Ok(Err(Vec::new()));
     };
     if entry.encrypted
         || entry.uncompressed_size > MAX_TECHREP_XML_BYTES
@@ -533,16 +541,16 @@ fn load_techrep_member(
             ZipCompression::Stored | ZipCompression::Deflate | ZipCompression::Zstd
         )
     {
-        return Ok(None);
+        return Ok(Err(Vec::new()));
     }
     let entry_name = entry.name.clone();
     let view = match snapshot.open(ctx, &entry_name) {
         Ok(view) => view,
         Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
-        Err(_) => return Ok(None),
+        Err(_) => return Ok(Err(Vec::new())),
     };
     let Some(next) = catalog.techrep_docs_loaded.checked_add(1) else {
-        return Ok(None);
+        return Ok(Err(Vec::new()));
     };
     catalog.techrep_docs_loaded = next;
     material_xml::parse_techrep_xml(ctx, view.window())

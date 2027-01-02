@@ -678,6 +678,7 @@ fn lower_model(
             emitted_occurrences: &emitted_occurrences,
         },
         ir,
+        losses,
     );
 
     // Lower `<ViewSet>` saved views.

@@ -64,11 +64,18 @@ pub(crate) fn extract_camera_attr(
     fbx_id: i64,
     name: String,
     find_prop: impl for<'a> Fn(&'a FbxNode, &str) -> Option<&'a [FbxProperty]>,
+    losses: &mut Vec<LossNote>,
 ) -> FbxCameraAttr {
-    let vec3 = |prop: &str| {
-        find_prop(node, prop)
-            .and_then(crate::metadata::decode_vec3)
-            .or_else(|| crate::metadata::decode_vec3(&node.child(prop)?.properties))
+    let mut vec3 = |prop: &str| {
+        let raw =
+            find_prop(node, prop).or_else(|| node.child(prop).map(|n| n.properties.as_slice()))?;
+        let decoded = crate::metadata::decode_vec3(raw);
+        if decoded.is_none() {
+            losses.push(FbxLossCode::TransformInvalid.note(format!(
+                "camera `{name}` ({fbx_id}) states unreadable `{prop}`; default kept"
+            )));
+        }
+        decoded
     };
     let scalar = |prop: &str| {
         find_prop(node, prop)

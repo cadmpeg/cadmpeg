@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::decode::{utf16le_lossy, DecodeContext, View};
+use cadmpeg_core::decode::{utf16le_checked, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use crate::pages::{inflate_member, MAX_MEMBER_INFLATED_BYTES};
@@ -49,6 +49,7 @@ pub(crate) struct ContentsMetadata {
     pub(crate) inflated_len: usize,
     pub(crate) crc_ok: bool,
     pub(crate) isize_ok: bool,
+    pub(crate) bad_utf16: bool,
 }
 
 /// Trailing `ARasterImage` numeric fields stored after PNG `IEND` in
@@ -141,7 +142,8 @@ pub(crate) fn parse_contents(
     };
     let dec = &member.data;
     let root_class_tag = View::u16_le_at(dec, 0);
-    let (owner_name, software_version, central_guid_hex) = scan_storage_index_fields(dec);
+    let (owner_name, software_version, central_guid_hex, bad_utf16) =
+        scan_storage_index_fields(dec);
 
     Ok(Ok(ContentsMetadata {
         archive_version: header.version,
@@ -152,16 +154,19 @@ pub(crate) fn parse_contents(
         inflated_len: dec.len(),
         crc_ok: member.crc_ok,
         isize_ok: member.isize_ok,
+        bad_utf16,
     }))
 }
 
-fn scan_storage_index_fields(dec: &[u8]) -> (Option<String>, Option<String>, Option<String>) {
+fn scan_storage_index_fields(dec: &[u8]) -> (Option<String>, Option<String>, Option<String>, bool) {
     // DocumentStorageIndexImpl begins with u16 tag, u32 flag/count, then
     // length-prefixed UTF-16LE owner name (when non-zero).
     let mut owner_name = None;
+    let mut bad_utf16 = false;
     if let Some(flag) = View::u32_le_at(dec, 2) {
         if flag != 0 {
-            if let Some((s, _)) = read_u16str_at(dec, 6) {
+            if let Some((s, replaced, _)) = read_u16str_at(dec, 6) {
+                bad_utf16 |= replaced;
                 if !s.is_empty() && s.is_ascii() {
                     owner_name = Some(s);
                 }
@@ -180,7 +185,8 @@ fn scan_storage_index_fields(dec: &[u8]) -> (Option<String>, Option<String>, Opt
         }
         let len_u32 = View::u32_le_at(dec, off).unwrap_or(0);
         if (7..=40).contains(&len_u32) && looks_like_software_version_at(dec, off, len_u32) {
-            if let Some((s, _)) = read_u16str_at(dec, off) {
+            if let Some((s, replaced, _)) = read_u16str_at(dec, off) {
+                bad_utf16 |= replaced;
                 software_version = Some(s);
                 break;
             }
@@ -210,7 +216,7 @@ fn scan_storage_index_fields(dec: &[u8]) -> (Option<String>, Option<String>, Opt
         };
         off = next_off;
     }
-    (owner_name, software_version, central_guid_hex)
+    (owner_name, software_version, central_guid_hex, bad_utf16)
 }
 
 /// Checks whether a length-prefixed UTF-16LE slice at `offset` holds a
@@ -276,7 +282,7 @@ fn looks_like_software_version_at(dec: &[u8], offset: usize, units: u32) -> bool
     parts == 3 && (1..=4).contains(&part_len)
 }
 
-fn read_u16str_at(bytes: &[u8], offset: usize) -> Option<(String, usize)> {
+fn read_u16str_at(bytes: &[u8], offset: usize) -> Option<(String, bool, usize)> {
     let units = View::u32_le_at(bytes, offset)?;
     if units > MAX_CONTENTS_STRING_UNITS {
         return None;
@@ -285,7 +291,8 @@ fn read_u16str_at(bytes: &[u8], offset: usize) -> Option<(String, usize)> {
     let start = offset.checked_add(4)?;
     let end = start.checked_add(byte_len)?;
     let slice = bytes.get(start..end)?;
-    Some((utf16le_lossy(slice), end))
+    let (text, bad_utf16) = utf16le_checked(slice);
+    Some((text, bad_utf16, end))
 }
 
 /// Parses the `0x05221962` archive header and trailing `ARasterImage` scalar
@@ -422,6 +429,28 @@ mod tests {
         assert_eq!(meta.owner_name.as_deref(), Some("tester"));
         assert_eq!(meta.software_version.as_deref(), Some("20240501_1200(x64)"));
         assert!(meta.crc_ok && meta.isize_ok);
+        assert!(!meta.bad_utf16);
+    }
+
+    #[test]
+    fn malformed_utf16_in_contents_sets_bad_utf16() {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&1285_u16.to_le_bytes());
+        payload.extend_from_slice(&1_u32.to_le_bytes());
+        let units: [u16; 2] = [u16::from(b'a'), 0xd800];
+        payload.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+        for u in units {
+            payload.extend_from_slice(&u.to_le_bytes());
+        }
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        gz.write_all(&payload).unwrap();
+        let compressed = gz.finish().unwrap();
+        let mut stream = build_header(0x1c, b"", false);
+        stream.extend_from_slice(&compressed);
+        let meta = parse_contents(None, &stream)
+            .expect("no fatal error")
+            .expect("contents parses");
+        assert!(meta.bad_utf16);
     }
 
     #[test]
