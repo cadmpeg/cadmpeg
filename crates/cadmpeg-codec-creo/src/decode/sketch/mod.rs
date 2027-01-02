@@ -9,6 +9,7 @@ pub(super) mod geometry;
 pub(super) mod intersect;
 pub(super) mod radii;
 pub(super) mod skamp;
+mod stated_coordinates;
 
 #[cfg(test)]
 mod tests;

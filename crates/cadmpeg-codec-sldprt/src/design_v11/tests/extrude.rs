@@ -1502,12 +1502,72 @@ fn an_extrude_up_to_the_point_of_the_origin_feature_ends_at_the_origin() {
     assert!(matches!(ends_at(&after, 106), PickTarget::Datum { .. }));
 }
 
+/// What an extrude up to the vertex `entity` picks.
+fn up_to(entity: crate::carchive::reader::WalkedEntity) -> PickTarget {
+    use cadmpeg_ir::design::construction::InputReference;
+    let boss = boss(&[("D1", "10")], None, |objects, record| {
+        let termination = Termination::ToVertex {
+            reference: "vertex".to_owned(),
+            point: None,
+            entity: Some(entity),
+            foreign: None,
+        };
+        let spec = end_spec(Some(termination), Some(false), None);
+        objects.end_specs.insert(record.to_owned(), spec);
+    });
+    let Some(Span::Between { end, .. }) = &boss.extrude.span else {
+        panic!("expected one side")
+    };
+    let Limit::ToPoint(point) = end.as_ref() else {
+        panic!("expected a point")
+    };
+    let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
+        panic!("expected picks")
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected a named vertex")
+    };
+    picks.as_slice()[0].target.clone()
+}
+
+/// A silhouette is made by the feature of its face. Its role is the class of its component.
+#[test]
+fn a_silhouette_names_its_class_and_its_face() {
+    use crate::carchive::reader::WalkedEntity;
+    use cadmpeg_ir::design::names::{CodecName, GenerationRole, Generator, NameKind, TopoName};
+    for (class, expected) in [
+        ("moCompSilhEdge_c", NameKind::Curve),
+        ("moCompSilhVertex_c", NameKind::Vertex),
+    ] {
+        let silhouette = |source| WalkedEntity::Silhouette {
+            class: class.to_owned(),
+            face: Box::new(WalkedEntity::Face(vec![74, source, 7, 0, 3])),
+        };
+        let PickTarget::Entity(TopoName::Generated {
+            kind,
+            role: Some(GenerationRole::Other(role)),
+            generator: Some(Generator::Entity(face)),
+            ..
+        }) = up_to(silhouette(8))
+        else {
+            panic!("a silhouette of a face")
+        };
+        assert_eq!(kind, expected);
+        let class = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), class);
+        assert_eq!(Some(role), class);
+        assert_eq!(face.kind(), Some(NameKind::Face));
+        // No feature of the part has the number 999.
+        let PickTarget::Native { .. } = up_to(silhouette(999)) else {
+            panic!("no name")
+        };
+    }
+}
+
 /// A vertex by the identities of the edges that meet there, or as an end of an
 /// edge, is a vertex that the feature of the edge makes.
 #[test]
 fn an_extrude_up_to_a_vertex_of_an_edge_names_the_edge() {
     use crate::carchive::reader::{WalkedEntity, WalkedFaceHop};
-    use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::names::{Generator, NameKind, TopoName};
 
     let hop = |class: &str, fid| WalkedFaceHop {
@@ -1521,35 +1581,13 @@ fn an_extrude_up_to_a_vertex_of_an_edge_names_the_edge() {
     let corner = |fid| WalkedEntity::Corner(vec![hop("moFromSktEntSurfIdRep_c", 8), edge(fid)]);
     let end = WalkedEntity::End(Box::new(WalkedEntity::Identity(Box::new(edge(8)))));
     for (entity, named) in [(corner(8), true), (end, true), (corner(999), false)] {
-        let boss = boss(&[("D1", "10")], None, |objects, record| {
-            let termination = Termination::ToVertex {
-                reference: "vertex".to_owned(),
-                point: None,
-                entity: Some(entity),
-                foreign: None,
-            };
-            let spec = end_spec(Some(termination), Some(false), None);
-            objects.end_specs.insert(record.to_owned(), spec);
-        });
-        let Some(Span::Between { end, .. }) = &boss.extrude.span else {
-            panic!("expected one side")
-        };
-        let Limit::ToPoint(point) = end.as_ref() else {
-            panic!("expected a point")
-        };
-        let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
-            panic!("expected picks")
-        };
-        let Picks::Named(picks) = &selection.picks else {
-            panic!("expected a named vertex")
-        };
+        let target = up_to(entity);
         let of_edge = |name: &TopoName| {
             matches!(name, TopoName::Generated { kind: NameKind::Vertex, generator: Some(Generator::Entity(edge)), .. }
                 if edge.kind() == Some(NameKind::Edge))
         };
-        let target = &picks.as_slice()[0].target;
         assert_eq!(
-            matches!(target, PickTarget::Entity(name) if of_edge(name)),
+            matches!(&target, PickTarget::Entity(name) if of_edge(name)),
             named
         );
     }

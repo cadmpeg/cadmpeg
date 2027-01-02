@@ -70,6 +70,32 @@ fn an_undecided_side_keeps_the_sketch_normal_and_is_charged() {
 }
 
 #[test]
+fn the_walls_of_a_through_all_cut_state_its_direction() {
+    use DesignExtrudeCapSide::{AgainstSketch, WithSketch};
+
+    let form = Form {
+        operation: DesignExtrudeOperation::Cut,
+        ..to(DesignExtrudeExtent::OneSidedThroughAll)
+    };
+    for (side, turned) in [(AgainstSketch, true), (WithSketch, false)] {
+        let stated = opposed(document(form), Some(side)).stated();
+        assert_eq!(reversed(&stated), Some(turned));
+        assert_eq!(limits(&stated), (&Limit::AtOrigin, &Limit::ThroughAll));
+        assert_eq!(stated.noted(BY_CAPS), turned);
+        assert!(!stated.noted(OPPOSED));
+    }
+    let undecided = opposed(document(form), None).stated();
+    assert_eq!(reversed(&undecided), Some(false));
+    assert!(undecided.noted(OPPOSED) && !undecided.noted(BY_CAPS));
+    let mut losses = undecided.losses.iter();
+    assert!(losses.all(|loss| !loss.message.contains("is opposite")));
+    let [a, b] = ["a", "b"].map(|name| Some(component(name)));
+    let elsewhere = owned_by(over_face(form, UP, false), a, b).stated();
+    assert_eq!(reversed(&elsewhere), Some(false));
+    assert!(elsewhere.noted(OPPOSED) && !elsewhere.noted(BY_CAPS));
+}
+
+#[test]
 fn a_target_plane_states_the_direction_against_an_opposed_normal() {
     let form = to(DesignExtrudeExtent::OneSidedToFace);
     let ahead = over_face(form, UP, false).groups([end(1, 120, 121)]);
@@ -124,10 +150,16 @@ fn an_offset_start_keeps_its_place_when_the_caps_turn_the_direction() {
 }
 
 fn owned(extrude: Option<DesignScopeOwner>, sketch: Option<DesignScopeOwner>) -> Document {
-    let mut document = opposed(
-        length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0),
-        Some(DesignExtrudeCapSide::AgainstSketch),
-    );
+    let document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+    owned_by(document, extrude, sketch)
+}
+
+fn owned_by(
+    document: Document,
+    extrude: Option<DesignScopeOwner>,
+    sketch: Option<DesignScopeOwner>,
+) -> Document {
+    let mut document = opposed(document, Some(DesignExtrudeCapSide::AgainstSketch));
     let mut scope = scope_at(DesignScopePayload::Sketch(None), 50);
     scope.product_owner = sketch;
     document.records.design_parameter_scopes[0].product_owner = extrude;

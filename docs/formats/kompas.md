@@ -6,6 +6,8 @@
 
 ASCON KOMPAS-3D native part (`.m3d`), assembly (`.a3d`), and 2D drawing (`.cdw`) files are proprietary CAD containers backed by the C3D geometric modeling kernel. This document records only container generations, XML/OLE2 metadata structures, stream classifications, and cross-format disambiguation rules established from publicly available container descriptions. Unverified internal binary schemas (C3D B-rep serialization, parametric feature trees, sketches, and 2D drawing vector entities) are tracked in [`kompas-open-items.md`](kompas-open-items.md).
 
+`kompas/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Container generations
 
 KOMPAS-3D uses two physical container generations across `.m3d`, `.a3d`, and `.cdw` documents:
@@ -51,4 +53,4 @@ OLE2 disambiguation explicitly rejects SolidWorks (`SwXmlContents`, `Contents/Sw
   - `kompas/drawing-annotations.decode-pending`: dimensions, tolerances, GOST title blocks (stamps), and annotations.
   - `kompas/references.external-unresolved`: external referenced `.m3d`/`.a3d`/`.cdw` files not opened in single-file decode.
   - `kompas/preview.decode-pending`: embedded preview images not transferred.
-  - `kompas/container.noncanonical`, `kompas/manifest.unreadable`, `kompas/metadata.unreadable`, `kompas/stream.unreadable`, `kompas/scan.capped`: non-fatal container/metadata/bound diagnostics.
+  - `kompas/container.noncanonical`, `kompas/manifest.unreadable`, `kompas/metadata.unreadable`, `kompas/scan.capped`: non-fatal container/metadata/bound diagnostics. A stream that the decoder reads and that does not give its bytes is a given-up part: `source.record-unreadable` states its cause and digest, and its damaged chain is not reported a second time.

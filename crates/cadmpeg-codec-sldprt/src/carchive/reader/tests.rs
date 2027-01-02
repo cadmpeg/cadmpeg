@@ -647,3 +647,230 @@ fn an_edge_with_an_identity_of_its_own_keeps_the_two_faces_that_bound_it() {
     assert_eq!(reader.edge_faces_in(10..20), None);
     assert_eq!(reader.edge_faces_in(20..30), None);
 }
+
+/// A reference from byte 0 on to a component of class `component`, with the copy `class` of the
+/// `points`, each of three f64, that an entity of another document has.
+fn read_copy(component: &str, class: &str, points: &[[f64; 3]]) -> Option<WalkedProjection> {
+    const COPY: usize = 64;
+    const POINT: usize = 24;
+    let mut bytes = vec![0; COPY];
+    bytes.extend(
+        points
+            .iter()
+            .flatten()
+            .flat_map(|value| value.to_le_bytes()),
+    );
+    let end = bytes.len();
+    let object = |class: &str, at, body| Trace {
+        class: class.into(),
+        body,
+        at,
+    };
+    crate::test_support::carchive::read_with(&bytes, None, |reader| {
+        reader.open.push(("sgExtEnt_c".into(), 2));
+        reader.trace.push(object("moSketchExtRef_w", 4, 6));
+        reader.trace.push(object(component, 6, 8));
+        reader
+            .trace
+            .push(object("moContextChainComponent_c", 8, 10));
+        reader.trace.push(object(class, 60, COPY));
+        if class != POINT_COPY_CLASS {
+            let starts = (0..points.len()).map(|index| COPY + index * POINT);
+            let starts = starts.map(|at| object(POINT_COPY_CLASS, at - 2, at));
+            reader.trace.extend(starts);
+        }
+        reader.ends.insert(4, end);
+        for (at, own, instance) in [(8, false, "Frame-1"), (20, true, "Plate-1")] {
+            reader.contexts.push(WalkedContext {
+                at,
+                own,
+                path: std::sync::Arc::new(ComponentPath {
+                    assembly: "Rig.SLDASM".to_owned(),
+                    instances: vec![instance.to_owned()],
+                    configuration: None,
+                }),
+            });
+        }
+        let curve = WalkedEntity::SketchCurve {
+            sketch: 7,
+            handle: "sgLineHandle".to_owned(),
+            slot: 3,
+        };
+        reader.sketch_references.insert(6, curve);
+        let pointer = Ptr::Obj {
+            class: "moSketchExtRef_w".into(),
+            value: V::None,
+        };
+        reader.note_projection(4, &pointer);
+        reader.projections.pop()
+    })
+}
+
+#[test]
+fn a_reference_to_another_document_keeps_its_path_and_its_copy() {
+    let [start, end, center] = [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0; 3]];
+    for (class, points, held) in [
+        (
+            "moPointBackedUpData_c",
+            &[start][..],
+            HeldCopy::Point(start),
+        ),
+        (
+            "moLineBackedUpData_c",
+            &[start, end],
+            HeldCopy::Line([start, end]),
+        ),
+        (
+            "moArcBackedUpData_c",
+            &[start, end, center],
+            HeldCopy::Arc {
+                ends: [start, end],
+                center,
+            },
+        ),
+    ] {
+        let projection = read_copy(SKETCH_ENTITY_CLASS, class, points).expect("a projection");
+        // The number of the sketch is that of the other document and names no sketch of this one.
+        assert_eq!(projection.entity, None, "{class}");
+        let foreign = projection.foreign.expect("an entity of another document");
+        assert_eq!(projection.held, Some(held), "{class}");
+        assert_eq!(foreign.class, SKETCH_ENTITY_CLASS);
+        assert_eq!(foreign.lists, [[7, 3]]);
+        let instance = |path: &Option<std::sync::Arc<ComponentPath>>| {
+            path.as_ref().map(|path| path.instances.concat())
+        };
+        let ForeignEntity { target, own } = &foreign.place;
+        assert_eq!(instance(target).as_deref(), Some("Frame-1"));
+        assert_eq!(instance(own).as_deref(), Some("Plate-1"));
+    }
+    let short = read_copy(SKETCH_ENTITY_CLASS, "moLineBackedUpData_c", &[start]);
+    assert_eq!(short.and_then(|read| read.held), None);
+}
+
+#[test]
+fn a_temporary_axis_of_another_document_keeps_its_point_and_direction() {
+    let (point, direction) = ([0.01, 0.02, 0.03], [0.0, 0.0, -1.0]);
+    let values = [[0.005; 1].as_slice(), &point, &direction].concat();
+    let bytes: Vec<u8> = values
+        .iter()
+        .flat_map(|value: &f64| value.to_le_bytes())
+        .collect();
+    crate::test_support::carchive::read_with(&bytes, None, |reader| {
+        assert_eq!(reader.held_copy(0..bytes.len()), None);
+        reader.note_axis();
+        let axis = Some(HeldCopy::Axis { point, direction });
+        assert_eq!(reader.held_copy(0..bytes.len()), axis);
+        // The values belong to the reference that they stand in.
+        assert_eq!(reader.held_copy(1..bytes.len()), None);
+    });
+}
+
+#[test]
+fn a_sketch_refers_to_a_silhouette_by_its_face() {
+    for class in SILHOUETTE_CLASSES {
+        crate::test_support::carchive::read_with(&[0; 4], None, |reader| {
+            let silhouette = |reader: &Reader<'_>| reader.sketch_reference(class, 1, &V::None);
+            reader.p = 2;
+            assert_eq!(silhouette(reader), None);
+            // The face, and then the faces at the ends of the silhouette.
+            for face in [3_u32, 4, 5] {
+                let own = face.to_le_bytes().to_vec();
+                reader.note_id_rep("moFromSktEntSurfIdRep_c", 26, 9, own);
+            }
+            reader.p = 4;
+            let Some(WalkedEntity::Silhouette { class: kept, face }) = silhouette(reader) else {
+                panic!("a silhouette")
+            };
+            assert_eq!(kept, class);
+            assert_eq!(*face, WalkedEntity::Face(vec![74, 26, 9, 0, 3]));
+            reader.trace.push(Trace {
+                class: "moContextChainComponent_c".into(),
+                body: 3,
+                at: 3,
+            });
+            assert_eq!(silhouette(reader), None);
+        });
+    }
+}
+
+#[test]
+fn a_facet_vertex_keeps_the_words_that_name_it() {
+    let words = [26_u32, 1_743_153_467, 1, 1, 3, 18_180, u32::MAX, 2];
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    for (len, whole) in [(bytes.len(), true), (bytes.len() - 1, false)] {
+        crate::test_support::carchive::read_with(&bytes[..len], None, |reader| {
+            reader
+                .open
+                .push(("moCompMeshFeatureFacetVertex_c".into(), 0));
+            reader.note_facet_vertex();
+            let vertex = WalkedEntity::FacetVertex {
+                feature: words[0],
+                words: words[1..].to_vec(),
+            };
+            let kept = reader.sketch_references.get(&0);
+            assert_eq!(kept, whole.then_some(&vertex));
+        });
+    }
+}
+
+#[test]
+fn the_place_of_a_silhouette_follows_its_first_word() {
+    let mut bytes = 12_u32.to_le_bytes().to_vec();
+    bytes.extend(
+        [1.5_f64, 0.025]
+            .iter()
+            .flat_map(|value| value.to_le_bytes()),
+    );
+    // The word after the values of an edge belongs to its handle block.
+    bytes.extend(7_u32.to_le_bytes());
+    crate::test_support::carchive::read_with(&bytes, None, |reader| {
+        assert_eq!(reader.silhouette_place(&(0..bytes.len())), None);
+        for end in [None, Some(2)] {
+            reader.note_silhouette(0, end);
+            let place = SilhouettePlace {
+                parameters: [1.5, 0.025],
+                end,
+            };
+            assert_eq!(reader.silhouette_place(&(0..bytes.len())), Some(place));
+        }
+        assert_eq!(reader.silhouette_place(&(1..bytes.len())), None);
+    });
+}
+
+/// A handle that names an entity of a block instance holds a number of 0 or more after its slot,
+/// and the identifier of that entity in the host sketch follows the handle.
+#[test]
+fn a_sketch_refers_to_an_entity_of_a_block_by_its_identifier() {
+    let blocks = |instance: i32| {
+        let mut bytes = vec![0; 12];
+        bytes.extend(3_u16.to_le_bytes());
+        bytes.extend(instance.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(57_u32.to_le_bytes());
+        crate::test_support::carchive::read_with(&bytes, None, |reader| {
+            let object = |class: &str, at, body| Trace {
+                class: class.into(),
+                body,
+                at,
+            };
+            reader.trace.push(object("moSketchExtRef_w", 4, 6));
+            reader.trace.push(object("moCompSketchEntHandle_c", 6, 8));
+            reader.trace.push(object("sgLineHandle", 10, 12));
+            for (feature, entity) in [(651, 57), (651, 25), (699, 57), (700, 30)] {
+                reader.note_block_entity(feature, entity);
+            }
+            reader.p = 22;
+            reader.open.push(("moCompSketchEntHandle_c".into(), 6));
+            let object = |class: &str| Ptr::Obj {
+                class: class.into(),
+                value: V::None,
+            };
+            reader.note_block_reference(10, &object("sgLineHandle"));
+            reader.note_projection(4, &object("moSketchExtRef_w"));
+            reader.projections.pop().expect("a projection").blocks
+        })
+    };
+    assert_eq!(blocks(36), Some(vec![651, 699]));
+    assert_eq!(blocks(0), Some(vec![651, 699]));
+    assert_eq!(blocks(-1), None);
+}

@@ -16,6 +16,8 @@ A Shapr3D `.shapr` file is either a ZIP archive or a raw SQLite 3 database.
 
 SQLite write/read version bytes may indicate rollback journal (`1`/`1`) or WAL (`2`/`2`).
 
+`shapr3d/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Workspace SQLite schema
 
 The `workspace` SQLite 3 database stores its catalog in `sqlite_master` rooted at page 1.
@@ -119,7 +121,7 @@ Two layouts exist:
   - `ConstraintAngleBetweenCurves(ConstraintID, SketchID, CurveID1, CurveID2, PointOfCurve1IsEndPoint, PointOfCurve2IsEndPoint, Angle)` (angle in radians; matches JSON type `0`).
   - `ConstraintArcRadius(ConstraintID, SketchID, ArcID, Radius)` and `ConstraintCircleRadius(ConstraintID, SketchID, CircleID, Radius)` (radius in meters; match JSON types `1`, `2`, `21`).
   - `ConstraintDistanceBetweenPointAndLine(ConstraintID, SketchID, LineID, PointID, Distance)` (matches JSON type `4`).
-  - `ConstraintDistanceBetweenPoints(ConstraintID, SketchID, PointID1, PointID2, Distance, TypeOfConstraint)` (`TypeOfConstraint = 2` matches JSON type `3` aligned Euclidean distance).
+  - `ConstraintDistanceBetweenPoints(ConstraintID, SketchID, PointID1, PointID2, Distance, TypeOfConstraint)` (`TypeOfConstraint = 2` matches JSON type `3` aligned Euclidean distance). A row whose `TypeOfConstraint` does not read is read as `2`, with `shapr3d:sketch.row-unreadable`.
   - `ConstraintEqualLengthLines(ConstraintID, SketchID, Line1ID, Line2ID)` (matches JSON type `9`).
   - `ConstraintHorizontalOrVerticalLine(ConstraintID, SketchID, LineID, Type)` (`0` horizontal, `1` vertical; matches JSON type `8`).
   - `ConstraintMidpointOnLine(ConstraintID, SketchID, LineID, PointID)` (matches JSON type `12`).
@@ -129,6 +131,7 @@ Two layouts exist:
   - `ConstraintConcentricCirclesOrArcs`, `ConstraintEqualRadiusCirclesOrArcs`, `ConstraintSymmetryArcOrCircle`, `ConstraintSymmetryLineLine`, and `ConstraintSymmetryPointPoint` are retained as native sketch relations.
   - `ConstraintParameters` stores cached solver parameter values (referenced by `SketchArcs.{RadiusID,StartAngleID,EndAngleID}`), and `ConstraintVisuals` stores display label offsets `(LabelOffsetX, LabelOffsetY)`.
   - Legacy tables whose semantics are unsettled (`ConstraintAngleBetweenCurves`, `ConstraintDistanceBetweenPointAndLine`, `ConstraintEqualLengthLines`, `ConstraintMidpointOnLine`, `ConstraintParallelLine`, `ConstraintPointOnArc`, `ConstraintTangentLineAndLine`, `ConstraintTangentSplineOnCurve`) emit `shapr3d:sketch.constraint-unverified` when a row decodes to a neutral relation.
+- An end flag or a `distanceType` that does not read takes `false` or `2`, and a tangent contact that names no sketch point is not stated. Each of these cases gets `shapr3d:sketch.row-unreadable`.
 - Auxiliary sketch tables:
   - `ConstraintVisualMementos(ConstraintID, SketchID, Data)` stores display label offsets (`offsetX`, `offsetY`, optional `offsetRelativeTo`).
   - `HistorySketchConstraints` carries constraint descriptors (including parametric `expressionNodeID` links); `HistorySketchDescriptorOrder` stores descriptor order; `HistorySketchPointCoincidences` stores coincidence descriptors; `SketchPatternCurveTracking` tracks patterned curves against their constraint descriptor.
@@ -216,7 +219,7 @@ In `HistoryFolders` and `Folders`, the single row with `FolderName = "root"` roo
 
 The float value `1337.0` in `transmission`, `ior`, `roughnessScale`, or `scale` marks an unset property.
 
-Parasolid transmit streams in `Shapes`, `BodyRevisionPartitions`, `BodyRevisionBlocks`, and `HistoryImportedBodies` / `HistoryImportedPrototypes` may also carry `SDL/TYSA_COLOUR` and `SDL/TYSA_NAME` attributes on bodies and faces, as well as `SDL/TYSA_TRANSLUCENCY` and application attributes. The decoder attaches these through the shared Parasolid attribute transfer into `ir.model.attributes`, body/face names, and body/face colors, while omitting literal `"NONE"` placeholder values from `face.name` (keeping the raw `SDL/TYSA_NAME` record in `ir.model.attributes`). Explicit Shapr3D `Metadata`, `Shapes.ShapeName`, and `MaterialInstances` values take precedence; `0xA0A0A4`, `0xCAFEBABE`, and unset rows leave `SDL/TYSA_COLOUR` intact, and empty or absent names leave `SDL/TYSA_NAME` intact.
+Parasolid transmit streams in `Shapes`, `BodyRevisionPartitions`, `BodyRevisionBlocks`, and `HistoryImportedBodies` / `HistoryImportedPrototypes` may also carry `SDL/TYSA_COLOUR` and `SDL/TYSA_NAME` attributes on bodies and faces, as well as `SDL/TYSA_TRANSLUCENCY` and application attributes. The decoder attaches these through the shared Parasolid attribute transfer into `ir.model.attributes`, body/face names, and body/face colors, while omitting literal `"NONE"` placeholder values from `face.name` (keeping the raw `SDL/TYSA_NAME` record in `ir.model.attributes`). Explicit Shapr3D `Metadata`, `Shapes.ShapeName`, and `MaterialInstances` values take precedence; `0xA0A0A4`, `0xCAFEBABE`, and rows without a readable `baseColor` leave `SDL/TYSA_COLOUR` intact, and empty or absent names leave `SDL/TYSA_NAME` intact.
 
 ### 4.6 Legacy `Shapes`
 
@@ -224,13 +227,13 @@ In `Shapes`, `ShapeName`, `Hidden`, and `ShapeGroupID` are optional schema colum
 
 ### 4.7 Display units
 
-In earlier workspaces, `Settings.UISerialization` holds a UTF-8 JSON object whose `WorkspaceKey.UnitKey` integer identifies the display length unit (`Grid.LockedDensity` is stored in meters). Newer workspaces leave `Settings.UISerialization` empty or absent.
+In earlier workspaces, `Settings.UISerialization` holds a UTF-8 JSON object whose `WorkspaceKey.UnitKey` integer identifies the display length unit (`Grid.LockedDensity` is stored in meters). Newer workspaces leave `Settings.UISerialization` empty or absent. A value that is not JSON states no display unit, and `shapr3d:document.units-unreadable` reports it.
 
 ## 5. Modeling history (`HistoryTreeNodes`)
 
 `HistoryTreeNodes` stores `(HistoryTreeNodeID, HistoryTreeNodeType, Properties)`. Each workspace uses one encoding for `Properties`: UTF-8 JSON when the payload starts with `{`, or MessagePack otherwise.
 
-Step order follows depth-first pre-order traversal from the type-`0` root node, because `HistoryTreeNodeID` order does not match display order. `Settings.HistorySuppressedNodes` stores a JSON object `{"nodes":[...]}` listing suppressed step node identifiers.
+Step order follows depth-first pre-order traversal from the type-`0` root node, because `HistoryTreeNodeID` order does not match display order. `Settings.HistorySuppressedNodes` stores a JSON object `{"nodes":[...]}` listing suppressed step node identifiers. A value that does not read in full gives `shapr3d:history.tree-incomplete`.
 
 ### 5.1 Node types
 

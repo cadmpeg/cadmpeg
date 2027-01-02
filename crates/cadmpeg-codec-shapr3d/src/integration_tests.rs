@@ -1929,3 +1929,57 @@ fn reuses_history_names_across_items_and_history_without_capping_sketches() {
         .all(|loss| !Shapr3dLossCode::WorkspaceScanCapped.matches(loss)
             && !Shapr3dLossCode::SketchScanCapped.matches(loss)));
 }
+
+#[test]
+fn a_suppressed_step_list_that_is_not_readable_is_reported() {
+    for text in ["not json", r"{}", r#"{"nodes":[10,"x"]}"#] {
+        assert!(suppressed_list_leaves_history_incomplete(text), "{text}");
+    }
+}
+
+#[test]
+fn an_empty_suppressed_step_setting_states_no_list() {
+    assert!(!suppressed_list_leaves_history_incomplete(""));
+}
+
+/// Whether a design decode with the setting `text` reports an incomplete history.
+fn suppressed_list_leaves_history_incomplete(text: &str) -> bool {
+    let root = br#"{"children":[10]}"#.to_vec();
+    let step =
+        br#"{"version":16,"stepName":"Step","functionName":"OtherOp","parameters":[]}"#.to_vec();
+    let db = sqlite_db_with_tables(&[
+            TableData {
+                name: "Settings",
+                sql: "CREATE TABLE Settings(SettingName TEXT, SettingValue TEXT)",
+                without_rowid: false,
+                rows: vec![(
+                    1,
+                    vec![Field::Text("HistorySuppressedNodes"), Field::Text(text)],
+                )],
+            },
+            TableData {
+                name: "HistoryTreeNodes",
+                sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER, HistoryTreeNodeType INTEGER, Properties BLOB)",
+                without_rowid: false,
+                rows: vec![
+                    (1, vec![Field::Int(1), Field::Int(0), Field::Blob(&root)]),
+                    (2, vec![Field::Int(10), Field::Int(2), Field::Blob(&step)]),
+                ],
+            },
+        ]);
+    let archive = zip_archive(&[("workspace", &db)], true);
+    let decoded = Shapr3dCodec
+        .decode(
+            &mut Cursor::new(&archive),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+    decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::HistoryTreeIncomplete.matches(loss))
+}

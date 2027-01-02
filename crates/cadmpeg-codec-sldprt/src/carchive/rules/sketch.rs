@@ -4930,6 +4930,7 @@ const MESH_VERTEX_NAME_REACH: usize = 32;
 /// name.
 pub(crate) fn meshvertex(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
+    r.note_facet_vertex();
     let reach = at_off(r.p, MESH_VERTEX_HANDLE_REACH, "mesh vertex reach")?;
     let Some(run) = r.find(&M12345, r.p, reach) else {
         return Err(bad(format!("mesh vertex handle at +{}", r.p)));
@@ -4966,7 +4967,9 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
     let id = r.u32()?;
     let stamp = r.u32()?;
+    let handle_at = r.p;
     let handle = r.ptr(None)?;
+    r.note_block_reference(handle_at, &handle);
     let slot = handle.value().and_then(V::as_int);
     let slot = slot.and_then(|slot| u16::try_from(slot).ok());
     if let (Some(slot), Some(&(_, at))) = (slot, r.open.last()) {
@@ -6811,6 +6814,12 @@ fn temp_axis_halves_at(r: &Reader<'_>, values_end: usize) -> Option<usize> {
         })
 }
 
+/// The seven values of a temporary axis, whose place the reader keeps for the reference.
+fn axis_values(r: &mut Reader<'_>) -> Res<V> {
+    r.note_axis();
+    f64s(r, TEMP_AXIS_VALUES)
+}
+
 pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let e = r.ptr(None)?;
     if let Some(start) = mate_selection_start(r, r.p).filter(|_| r.st.mate) {
@@ -6845,7 +6854,7 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
         {
             return Ok(V::from(e));
         }
-        let ax = f64s(r, TEMP_AXIS_VALUES)?;
+        let ax = axis_values(r)?;
         r.expect_zeros(z, &format!("temp axis {z} zero"))?;
         let nm = r.cstring()?;
         return Ok(V::List(vec![V::from(e), ax, V::Str(nm)]));
@@ -6917,18 +6926,18 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     if !off(values_end, z).is_some_and(|p| r.eq(p, &STRING_MARKER)) {
         if temp_axis_halves_at(r, values_end).is_some() {
             // No name: zero bytes with two f64 `0.5` among them, then the next object.
-            let ax = f64s(r, 7)?;
+            let ax = axis_values(r)?;
             r.p = at_off(values_end, TEMP_AXIS_HALVES_BLOCK, "tempaxis halves end")?;
             return Ok(V::List(vec![V::from(e), ax]));
         }
         if let Some(next) = object_after_zeros(r, values_end, TEMP_AXIS_UNNAMED_ZEROS) {
             // No name: zero bytes, then the next object.
-            let ax = f64s(r, 7)?;
+            let ax = axis_values(r)?;
             r.p = next;
             return Ok(V::List(vec![V::from(e), ax]));
         }
     }
-    let ax = f64s(r, 7)?;
+    let ax = axis_values(r)?;
     r.expect_zeros(z, &format!("temp axis {z} zero"))?;
     let nm = r.cstring()?;
     Ok(V::List(vec![V::from(e), ax, V::Str(nm)]))
@@ -8501,9 +8510,10 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("sgBlock triples"));
     }
     for _ in 0..n {
+        let instance = r.u32()?;
         r.u32()?;
-        r.u32()?;
-        r.u32()?;
+        let entity = r.u32()?;
+        r.note_block_entity(instance, entity);
     }
     r.u32()?;
     let handle = r.ptr(Some(&["sgPointHandle", "sgLineHandle"]))?;

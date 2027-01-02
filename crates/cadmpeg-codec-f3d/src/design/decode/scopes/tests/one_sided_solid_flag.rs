@@ -175,3 +175,92 @@ fn a_marked_scope_of_another_length_is_no_referenced_angle_frame() {
         );
     }
 }
+
+/// A referenced-angle frame whose result-body node list directly follows its
+/// profile-group reference.
+fn adjacent_lists_frame(marked: bool, operation: u32, flags: [u8; 2], nodes: &[u32]) -> Vec<u8> {
+    let table: &[u32] = if operation == 4 {
+        &[71, 72, 73, 74, ANGLE, 91]
+    } else {
+        &[71, 72, 73, 74, 75, 76, ANGLE, 91]
+    };
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"331", SCOPE);
+    if marked {
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.push(1);
+        bytes.extend_from_slice(&[0; 4]);
+    } else {
+        bytes.extend_from_slice(&[0; 10]);
+    }
+    bytes.extend_from_slice(&operation.to_le_bytes());
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(&flags);
+    bytes.extend_from_slice(&[0; 3]);
+    push_marked_reference(&mut bytes, ANGLE);
+    push_marked_reference(&mut bytes, 73);
+    bytes.push(0);
+    push_marked_reference(&mut bytes, 91);
+    bytes.push(0);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    push_marked_reference(&mut bytes, 71);
+    bytes.extend_from_slice(&u32::try_from(nodes.len()).unwrap().to_le_bytes());
+    for node in nodes {
+        push_marked_reference(&mut bytes, *node);
+    }
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    if operation == 4 {
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+    } else {
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        push_marked_reference(&mut bytes, 75);
+    }
+    lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+    bytes.extend_from_slice(&[0; 3]);
+    bytes.extend_from_slice(&u32::try_from(table.len()).unwrap().to_le_bytes());
+    for record in table {
+        push_marked_reference(&mut bytes, *record);
+    }
+    bytes.extend_from_slice(&17_u32.to_le_bytes());
+    lp_utf16(&mut bytes, "Revolve");
+    let mut tail = [0; 77];
+    tail[0..4].copy_from_slice(&2_u32.to_le_bytes());
+    tail[31..35].copy_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&tail);
+    indexed_header(&mut bytes, *b"258", SCOPE);
+    bytes
+}
+
+#[test]
+fn a_node_list_next_to_the_profile_reference_keeps_the_referenced_angle_fields() {
+    for (marked, operation, nodes, read_operation, operation_offset) in [
+        (true, 4, &[301][..], DesignExtrudeOperation::NewBody, 25),
+        (true, 4, &[301, 302], DesignExtrudeOperation::NewBody, 25),
+        (true, 2, &[], DesignExtrudeOperation::Cut, 25),
+        (false, 1, &[], DesignExtrudeOperation::Join, 21),
+    ] {
+        for (flags, solid) in [([1, 1], true), ([0, 1], true), ([1, 0], false)] {
+            let bytes = adjacent_lists_frame(marked, operation, flags, nodes);
+            let (scope, construction) = read(&bytes);
+            let construction = construction.expect("the referenced-angle prologue");
+            assert_eq!(construction.operation, read_operation);
+            assert_eq!(construction.operation_offset, operation_offset);
+            assert_eq!(construction.angle_record_index, ANGLE);
+            assert_eq!(construction.solid, Some(solid));
+            assert_eq!(marker_one_revolve_assumed_length(&bytes, &scope), None);
+            assert_eq!(
+                referenced_revolve_reference_loss(&bytes, &scope, &construction),
+                None
+            );
+        }
+    }
+}
+
+#[test]
+fn a_node_list_that_contradicts_the_operation_is_refused() {
+    for (operation, nodes) in [(4, &[][..]), (2, &[301])] {
+        let bytes = adjacent_lists_frame(false, operation, [0, 1], nodes);
+        assert_eq!(read(&bytes).1, None);
+    }
+}

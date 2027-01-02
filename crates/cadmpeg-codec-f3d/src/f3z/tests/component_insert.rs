@@ -9,7 +9,7 @@ use std::io::Cursor;
 use crate::test_support::assembly_fixture::{
     f3d_with_xref_placements_and_records, f3z_archive, XREF_ROLE,
 };
-use crate::test_support::component_insert_fixture::unbound_matrix_insert;
+use crate::test_support::component_insert_fixture::{headed_matrix_insert, unbound_matrix_insert};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dLossCode;
@@ -25,7 +25,14 @@ const PLACED_CARRIER: u32 = 10;
 const RELATION: u32 = 11;
 
 fn root(relation_carrier: u32) -> Vec<u8> {
-    let (insert, records) = unbound_matrix_insert(relation_carrier, RELATION, INSERTION_CM);
+    root_with(unbound_matrix_insert(
+        relation_carrier,
+        RELATION,
+        INSERTION_CM,
+    ))
+}
+
+fn root_with((insert, records): (Vec<u8>, [(&str, u64, u64); 2])) -> Vec<u8> {
     f3d_with_xref_placements_and_records(
         "assembly-design",
         "root.f3d",
@@ -103,6 +110,44 @@ fn insert_joins_the_bundle_member_that_its_relation_carrier_places() {
         &result,
         F3dLossCode::FeatureComponentInsertMembershipAssumed
     ));
+}
+
+#[test]
+fn insert_joins_its_member_whichever_head_its_scope_stores() {
+    let member = f3d_with_smbh(&synthetic_geometry_smbh());
+    for head in [
+        &[0; 10][..],
+        &[0; 14],
+        &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+    ] {
+        let root = root_with(headed_matrix_insert(
+            head,
+            PLACED_CARRIER,
+            RELATION,
+            INSERTION_CM,
+        ));
+        let result = decode(&[("root.f3d", &root), ("member.f3d", &member)]);
+        let [occurrence] = top_level(&result)[..] else {
+            panic!("one top-level occurrence for the head {head:?}");
+        };
+        assert_eq!(occurrence.transform.unwrap().rows()[0][3], 10.0);
+        let native = cadmpeg_f3d_native::native::F3dNative::load_inner(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            result.ir().native.namespace_any("f3d").unwrap(),
+        )
+        .unwrap();
+        let placements = native
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| scope.component_insert_placement())
+            .map(|placement| (placement.carrier_record_index, placement.matrix.is_some()))
+            .collect::<Vec<_>>();
+        assert_eq!(placements, [(Some(PLACED_CARRIER), true)], "{head:?}");
+        assert!(!charged(
+            &result,
+            F3dLossCode::FeatureComponentInsertMembershipAssumed
+        ));
+    }
 }
 
 #[test]

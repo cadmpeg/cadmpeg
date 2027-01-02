@@ -8,11 +8,12 @@ use super::{assembly, error, missing_record, warning, Site};
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendEquations, BendSet, BendTable, ConnectBetween, ConvertBend, ConvertFrom,
-    Flange, FlangeHeight, FlangeWidth, HeightDatum, KFactorTable, Rip, RipPath, SheetMetal,
-    SheetMetalKind, StampForm, StampOutline,
+    k_factor_in_sheet, stored_k_factor, BendAllowance, BendEquations, BendSet, BendTable,
+    ConnectBetween, ConvertBend, ConvertFrom, Flange, FlangeHeight, FlangeWidth, HeightDatum,
+    KFactorTable, Rip, RipPath, SheetMetal, SheetMetalKind, StampForm, StampOutline,
 };
 use cadmpeg_ir::design::options::{ProfileRef, Thickness, WallSide};
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::selection::{PickContext, PickTarget, SetSelection};
 use cadmpeg_ir::report::check::Finding;
 
@@ -35,17 +36,33 @@ pub(super) fn check_rules(index: &DesignRecords<'_>, findings: &mut Vec<Finding>
             );
         }
         if let Some(allowance) = &rule.allowance {
-            check_allowance(id, allowance, findings);
+            check_allowance(id, allowance, &index.ir.design.parameters, findings);
         }
     }
 }
 
-fn check_allowance(id: &str, allowance: &BendAllowance, findings: &mut Vec<Finding>) {
+fn check_allowance(
+    id: &str,
+    allowance: &BendAllowance,
+    parameters: &[DesignParameter],
+    findings: &mut Vec<Finding>,
+) {
     match allowance {
         BendAllowance::KFactorTable(table) => check_k_factor_table(id, table, findings),
         BendAllowance::Table(table) => check_bend_table(id, table, findings),
         BendAllowance::Equations(equations) => check_equations(id, equations, findings),
-        BendAllowance::KFactor(_) => {}
+        BendAllowance::KFactor(factor) => {
+            if stored_k_factor(factor, parameters).is_some_and(|value| !k_factor_in_sheet(value)) {
+                error(
+                    findings,
+                    id,
+                    cadmpeg_ir::rule!(
+                        "design.kfactor-outside-sheet",
+                        "a K-factor is below 0 or above 1"
+                    ),
+                );
+            }
+        }
     }
 }
 
@@ -226,7 +243,12 @@ pub(super) fn check_sheet_metal(
         }
     }
     if let Some(allowance) = &sheet.allowance {
-        check_allowance(site.entity, allowance, findings);
+        check_allowance(
+            site.entity,
+            allowance,
+            &index.ir.design.parameters,
+            findings,
+        );
         if !has_bend(&sheet.kind) {
             error(
                 findings,

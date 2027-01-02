@@ -121,6 +121,46 @@ pub(super) fn short_end_len(r: &Reader<'_>) -> Option<usize> {
         .then_some(short_end::LEN.checked_add(rest)?)
 }
 
+/// The most vertices whose positions the tail of an edge dimension states.
+const DIMENSION_VERTICES: u32 = 4096;
+
+/// The tail of a variable fillet's edge dimension at the reader, and its length: the zero bytes of
+/// a radius entry's tail, then the positions of the edge's start and end vertex in the fillet's
+/// list of vertex dimensions, as two little-endian u32. An object follows the tail.
+pub(super) fn edge_ends(r: &Reader<'_>) -> Option<(usize, [u32; 2])> {
+    [short_tail::LEN, LONG_TAIL].into_iter().find_map(|zeros| {
+        let start_at = r.p.checked_add(zeros)?;
+        let end_at = start_at.checked_add(4)?;
+        let next = end_at.checked_add(4)?;
+        let ends = [r.pu32(start_at).ok()?, r.pu32(end_at).ok()?];
+        let [start, end] = ends;
+        (r.zeros(r.p, zeros)
+            && start != end
+            && start.max(end) < DIMENSION_VERTICES
+            && objat(r, next))
+        .then_some((next.checked_sub(r.p)?, ends))
+    })
+}
+
+/// The length, from the reader, of the tail of an edge dimension that has lost its edge: both
+/// positions are `ff ff ff ff`. The edge names no component, so its reader can take the zero bytes
+/// before the positions with its own. An object follows the tail.
+pub(super) fn lost_edge_ends(r: &Reader<'_>) -> Option<usize> {
+    const POSITIONS: usize = 8;
+    [0, short_tail::LEN, LONG_TAIL]
+        .into_iter()
+        .find_map(|lead| {
+            let positions = r.p.checked_add(lead)?;
+            let zeros_at = positions.checked_sub(short_tail::LEN)?;
+            let next = positions.checked_add(POSITIONS)?;
+            (r.zeros(r.p, lead)
+                && r.zeros(zeros_at, short_tail::LEN)
+                && r.ffs(positions, POSITIONS)
+                && objat(r, next))
+            .then_some(next.checked_sub(r.p)?)
+        })
+}
+
 /// Whether the 22 zero bytes that end the stream in place of a fillet's end block stand at the
 /// reader, in a file of `swVersion` 16000 or later.
 pub(super) fn stream_end_at(r: &Reader<'_>) -> bool {

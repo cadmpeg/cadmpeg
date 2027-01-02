@@ -8,6 +8,7 @@ use cadmpeg_core::decode::View;
 
 use crate::layout::body_recipe_single_entry as recipe_record;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyLink;
 
 /// Ten zero bytes and the u32 values `1`, `3` and `1` before the entry count.
 const PROLOGUE: [u8; 22] = [
@@ -19,9 +20,9 @@ const ENTRY_DIGITS: RangeInclusive<usize> = 1..=20;
 const ITEM_DIGITS: RangeInclusive<usize> = 0..=20;
 
 pub(super) struct BodyRecipeTable<'a> {
-    /// The identity text of the last entry, with its offset. The key follows
-    /// the text.
-    pub(super) last_entry: Option<(&'a str, usize)>,
+    /// The identity text of each entry, with its offset. The key follows the
+    /// text.
+    pub(super) entries: Vec<(&'a str, usize)>,
     /// Offset of the recipe-family name.
     pub(super) name_at: usize,
 }
@@ -30,42 +31,64 @@ pub(super) struct BodyRecipeTable<'a> {
 pub(super) fn read(bytes: &[u8], record: usize) -> Option<BodyRecipeTable<'_>> {
     let mut view = View::over_retained(bytes);
     view.seek(record.checked_add(recipe_record::ENTRY_COUNT)?)?;
-    let mut last_entry = None;
-    entries(bytes, &mut view, ENTRY_DIGITS, &mut last_entry)?;
+    let listed = entries(bytes, &mut view, ENTRY_DIGITS)?;
     for _ in 0..view.u32_le()? {
-        entries(bytes, &mut view, ITEM_DIGITS, &mut None)?;
+        entries(bytes, &mut view, ITEM_DIGITS)?;
     }
     (view.u32_le()? == FAMILY_NAME_LENGTH).then(|| BodyRecipeTable {
-        last_entry,
+        entries: listed,
         name_at: view.position(),
     })
 }
 
-/// The last entry of the recipe whose family name starts at `name_at`. The
-/// recipe record starts at or after `floor`.
-pub(super) fn last_entry(bytes: &[u8], floor: usize, name_at: usize) -> Option<(&str, usize)> {
+/// The entries of the recipe whose family name starts at `name_at`. The recipe
+/// record starts at or after `floor`.
+fn entries_before(bytes: &[u8], floor: usize, name_at: usize) -> Option<Vec<(&str, usize)>> {
     let prologue = memchr::memmem::rfind(bytes.get(floor..name_at)?, &PROLOGUE)?;
     let record = floor
         .checked_add(prologue)?
         .checked_sub(recipe_record::ZERO_RUN_10)?;
     let table = read(bytes, record)?;
-    if table.name_at != name_at {
-        return None;
-    }
-    table.last_entry
+    (table.name_at == name_at).then_some(table.entries)
 }
 
-/// Read a counted entry list and put its last entry into `last`.
+/// The last entry of the recipe whose family name starts at `name_at`. The
+/// recipe record starts at or after `floor`.
+pub(super) fn last_entry(bytes: &[u8], floor: usize, name_at: usize) -> Option<(&str, usize)> {
+    entries_before(bytes, floor, name_at)?.pop()
+}
+
+/// The Design links of the entries before the last one of the recipe whose
+/// family name starts at `name_at`. The recipe record starts at or after
+/// `floor`.
+pub(super) fn earlier_links(bytes: &[u8], floor: usize, name_at: usize) -> Vec<DesignBodyLink> {
+    let links = entries_before(bytes, floor, name_at).and_then(|mut entries| {
+        entries.pop()?;
+        entries
+            .into_iter()
+            .map(|(identity, at)| {
+                let key = View::u32_le_at(bytes, at.checked_add(identity.len())?)?;
+                Some(DesignBodyLink {
+                    design_id: identity.to_owned(),
+                    design_reference: i64::from(key),
+                })
+            })
+            .collect()
+    });
+    links.unwrap_or_default()
+}
+
+/// Read a counted entry list.
 fn entries<'a>(
     bytes: &'a [u8],
     view: &mut View<'_>,
     digits: RangeInclusive<usize>,
-    last: &mut Option<(&'a str, usize)>,
-) -> Option<()> {
+) -> Option<Vec<(&'a str, usize)>> {
+    let mut listed = Vec::new();
     for _ in 0..view.u32_le()? {
         let (identity, key) =
             lp_ascii_filtered_view(bytes, view.position(), digits.clone(), u8::is_ascii_digit)?;
-        *last = Some((identity, key.checked_sub(identity.len())?));
+        listed.push((identity, key.checked_sub(identity.len())?));
         view.seek(key.checked_add(size_of::<u32>())?)?;
         let identities = usize::try_from(view.u32_le()?).ok()?;
         view.skip(identities.checked_mul(size_of::<u32>())?)?;
@@ -73,7 +96,7 @@ fn entries<'a>(
             return None;
         }
     }
-    Some(())
+    Some(listed)
 }
 
 #[cfg(test)]

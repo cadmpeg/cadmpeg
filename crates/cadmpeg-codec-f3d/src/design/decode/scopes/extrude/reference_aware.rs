@@ -23,7 +23,7 @@ use crate::layout::shifted_typed_reference_extrude_prologue as shifted_typed;
 use crate::layout::typed_reference_extrude_anchor_prefix as typed_anchor;
 use crate::layout::typed_reference_extrude_prologue as typed;
 use cadmpeg_f3d_native::bytes::zeros_in;
-use cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
+use cadmpeg_f3d_native::bytes::{local_reference_len, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudePrologueReference,
 };
@@ -85,6 +85,27 @@ impl TypedPrefix {
     }
 }
 
+/// The place of the field `field` of the current face-target payload whose
+/// first side extent is at `first`. A field behind a reference moves with the
+/// end of the reference.
+pub(in crate::design::decode::scopes) fn target_field_at(
+    first: usize,
+    field: usize,
+    typed: bool,
+) -> Option<usize> {
+    let references = [
+        target_payload::FIRST_SIDE_TARGET_WORD,
+        target_payload::SECOND_SIDE_TARGET_WORD,
+    ]
+    .into_iter()
+    .filter(|end| *end <= field)
+    .count();
+    let longer = local_reference_len(typed).checked_sub(local_reference_len(false))?;
+    first
+        .checked_add(field)?
+        .checked_add(longer.checked_mul(references)?)
+}
+
 /// The place of the second side extent. `in_payload` tells whether the payload
 /// of a first side that ends at a face states it.
 pub(super) fn second_side_at(
@@ -92,9 +113,10 @@ pub(super) fn second_side_at(
     first_code: u32,
     in_payload: bool,
     reference_count_at: usize,
+    typed: bool,
 ) -> Option<usize> {
     match (first_code, in_payload) {
-        (2, true) => first.checked_add(target_payload::SECOND_SIDE_EXTENT),
+        (2, true) => target_field_at(first, target_payload::SECOND_SIDE_EXTENT, typed),
         (2, false) => reference_count_at.checked_sub(4),
         _ => first.checked_add(extent_pair::SECOND_SIDE_EXTENT),
     }
@@ -253,7 +275,7 @@ pub(super) fn stores(
     let present = first.checked_sub(slots)?;
     let in_payload = codes[1] == 2
         || (codes[1] == 1 && stated == DesignExtrudeExtent::TwoSidedTargetToDistanceOptionZero);
-    let second_side = second_side_at(first, codes[0], in_payload, count_at);
+    let second_side = second_side_at(first, codes[0], in_payload, count_at, is_typed);
     let word_holds = opaque_distance_word.is_none_or(|word| {
         index_from_u64(word.byte_offset)
             .and_then(|at| at.checked_sub(first))
