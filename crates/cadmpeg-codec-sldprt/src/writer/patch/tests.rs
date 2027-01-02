@@ -1203,7 +1203,7 @@ fn a_text_of_zero_takes_the_new_value_beside_a_number_that_rounding_left() {
 /// class is found by its name.
 #[test]
 fn a_rename_reaches_a_stream_that_declares_the_class_before_another_object() {
-    use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName, ObjectId};
+    use crate::records::{FeatureInputClass, FeatureInputName, ObjectId};
     let lane = |id: &str, names: &[(&str, u64)]| {
         let mut lane = crate::test_support::history::bare_lane(id);
         lane.classes = vec![FeatureInputClass {
