@@ -185,6 +185,17 @@ fn arrange_own(
     arrange_all(sketch, &own.collect(), |_| false).ok()
 }
 
+/// Whether `chains` hold curves that close no region.
+pub(in crate::design_v11) fn open(
+    sketch: &SketchId,
+    chains: &[Vec<SketchEntityId>],
+    curves: &Curves<'_>,
+) -> bool {
+    let named = chains.iter().flatten().collect::<HashSet<_>>();
+    let own = arrange_own(sketch, curves, &named);
+    !named.is_empty() && own.is_some_and(|own| faces(&own).is_ok_and(<[Face]>::is_empty))
+}
+
 /// The regions that a feature takes of a sketch.
 pub(in crate::design_v11) struct Chosen {
     pub(in crate::design_v11) regions: Vec<SketchRegion>,
