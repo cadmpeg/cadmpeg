@@ -480,8 +480,11 @@ impl<'a> Vectors<'a> {
             .collect::<Vec<_>>();
         let (mut joined, contested) = self.joined(&hops, faces);
         let fits = |joined: &Joins, token: usize, declaration: usize, singleton: bool| {
-            let (tag, first_use) = tokens[token];
-            let (at, name) = declarations[declaration];
+            let (Some(&(tag, first_use)), Some(&(at, name))) =
+                (tokens.get(token), declarations.get(declaration))
+            else {
+                return false;
+            };
             at.is_none_or(|at| at < first_use)
                 && joined
                     .get(&tag)

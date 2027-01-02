@@ -2895,10 +2895,12 @@ fn display_list_table(
         .flat_map(|run| run.to_le_bytes())
         .collect::<Vec<_>>();
     descriptor(out, 4, 8, 2, mesh.strip_lengths().len(), &strips)?;
-    let position_bytes = mesh.vertex_count().checked_mul(12).ok_or_else(|| {
-        CodecError::Malformed("tessellation position buffer size overflow".into())
-    })?;
-    let mut positions = Vec::with_capacity(position_bytes);
+    if mesh.vertex_count().checked_mul(12).is_none() {
+        return Err(CodecError::Malformed(
+            "tessellation position buffer size overflow".into(),
+        ));
+    }
+    let mut positions = Vec::new();
     for point in mesh.vertices() {
         for value in [point.x, point.y, point.z] {
             positions.extend_from_slice(
@@ -2907,11 +2909,12 @@ fn display_list_table(
         }
     }
     descriptor(out, 12, 100, 2, mesh.vertex_count(), &positions)?;
-    let normal_bytes =
-        mesh.vertex_normals().len().checked_mul(12).ok_or_else(|| {
-            CodecError::Malformed("tessellation normal buffer size overflow".into())
-        })?;
-    let mut normals = Vec::with_capacity(normal_bytes);
+    if mesh.vertex_normals().len().checked_mul(12).is_none() {
+        return Err(CodecError::Malformed(
+            "tessellation normal buffer size overflow".into(),
+        ));
+    }
+    let mut normals = Vec::new();
     for normal in mesh.vertex_normals() {
         for value in [normal.x, normal.y, normal.z] {
             normals.extend_from_slice(&tessellation_f32(value, "normal")?.to_le_bytes());
@@ -3048,10 +3051,12 @@ fn sequential_tessellation(
         }
         let item_size = usize::try_from(channel.item_size())
             .map_err(|_| CodecError::Malformed("tessellation channel item size overflow".into()))?;
-        let data_bytes = indices.len().checked_mul(item_size).ok_or_else(|| {
-            CodecError::Malformed("tessellation channel data size overflow".into())
-        })?;
-        let mut data = Vec::with_capacity(data_bytes);
+        if indices.len().checked_mul(item_size).is_none() {
+            return Err(CodecError::Malformed(
+                "tessellation channel data size overflow".into(),
+            ));
+        }
+        let mut data = Vec::new();
         for &index in &indices {
             let start = index.checked_mul(item_size).ok_or_else(|| {
                 CodecError::Malformed("tessellation channel offset overflow".into())
@@ -3116,7 +3121,7 @@ fn sequential_tessellation(
 fn strip_rows<V: Clone>(
     vertices: &[V],
 ) -> Result<Option<cadmpeg_ir::tessellation::Strips<V>>, CodecError> {
-    let mut strips = Vec::with_capacity(vertices.chunks(3).len());
+    let mut strips = Vec::new();
     for corners in vertices.chunks(3) {
         strips.push(
             cadmpeg_ir::tessellation::Strip::new(corners.to_vec()).ok_or_else(|| {

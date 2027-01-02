@@ -377,8 +377,9 @@ fn chained_wrapped_stream(
         });
         let count = inflated.len();
         if count > 0 {
-            let (start, ref frame) = frames[0];
-            first_frame = Some(start..frame.member.end);
+            if let Some((start, frame)) = frames.first() {
+                first_frame = Some(*start..frame.member.end);
+            }
         }
         frame_outputs.extend(inflated);
         count

@@ -1976,7 +1976,9 @@ pub(crate) fn configuration_index(section: &str) -> Option<usize> {
         .windows(b"config-".len())
         .position(|window| window.eq_ignore_ascii_case(b"config-"))?
         .checked_add(b"config-".len())?;
-    let digit_count = section.as_bytes()[start..]
+    let digit_count = section
+        .as_bytes()
+        .get(start..)?
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
