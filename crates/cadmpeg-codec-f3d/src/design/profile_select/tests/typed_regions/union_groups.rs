@@ -85,6 +85,9 @@ fn resolve_groups(
     selections: &[DesignProfileCurveSelection],
 ) -> Option<crate::design::profiles::ProfileRef> {
     let mut group = group();
+    group
+        .try_set_members(group.members()[..selections.len()].to_vec())
+        .unwrap();
     group.operand_role =
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::PROFILE,
