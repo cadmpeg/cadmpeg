@@ -59,7 +59,8 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::queries::presence::Presence;
-use cadmpeg_ir::queries::DisplayQueries;
+use cadmpeg_ir::queries::{DisplayQueries, EditError, Standing};
+use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshProperty, Meshed, Tessellation, TessellationMesh,
@@ -2598,6 +2599,26 @@ impl<'ir> Writer<'ir> {
         );
     }
 
+    /// The colour that a mesh shows at its instance and in its state, else
+    /// that of its `body` there. Where a marked arrangement leaves it open, it
+    /// is the one that holds with what that arrangement states, and the write
+    /// wrapper names the arrangement (`cadir-v11.md` §3.4).
+    fn placed_color(
+        &self,
+        mesh: InstanceTarget<AppearanceTarget>,
+        body: Option<&Body>,
+    ) -> Result<Option<Color>, EditError> {
+        let of_mesh = self.placed.color(&mesh)?.or_as_held();
+        let (None, Some(body)) = (of_mesh, body) else {
+            return Ok(of_mesh);
+        };
+        let body = InstanceTarget {
+            entity: AppearanceTarget::Body(body.id.clone()),
+            ..mesh
+        };
+        self.placed.color(&body).map(Standing::or_as_held)
+    }
+
     fn mesh_with(
         &mut self,
         source: MeshTessellation<'_>,
@@ -2659,24 +2680,19 @@ impl<'ir> Writer<'ir> {
             self.out.line(")");
         } else {
             let state = tessellation.and_then(|tessellation| tessellation.state.clone());
-            let of_mesh = if instance.is_none() && state.is_none() {
-                self.display.look(tessellation_id).map(|look| look.color)
-            } else {
-                let target = cadmpeg_ir::references::InstanceTarget {
+            let placed = (instance.is_some() || state.is_some()).then(|| {
+                let target = InstanceTarget {
                     entity: AppearanceTarget::Tessellation(tessellation_id.clone()),
                     path: instance,
                     state,
                 };
-                self.placed.color(&target).ok().map(|color| {
-                    color.or_else(|| {
-                        let body = AppearanceTarget::Body(body?.id.clone());
-                        let target = cadmpeg_ir::references::InstanceTarget {
-                            entity: body,
-                            ..target
-                        };
-                        self.placed.color(&target).ok().flatten()
-                    })
-                })
+                self.placed_color(target, body)
+            });
+            let of_mesh = match placed {
+                None => self.display.look(tessellation_id).map(|look| look.color),
+                Some(Ok(color)) => Some(color),
+                // The path or the state does not resolve.
+                Some(Err(_)) => None,
             };
             match (of_mesh, body) {
                 (Some(color), _) => self.color_primvars(color),

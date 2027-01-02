@@ -506,8 +506,8 @@ pub fn compare(
 ) -> Result<Comparison, ResourceLimit> {
     let worlds = [a_ir, b_ir].map(instances::world_instances);
     let placement = Placements {
-        a: placement::class(a_ir, worlds[0].as_ref()),
-        b: placement::class(b_ir, worlds[1].as_ref()),
+        a: placement::class(a_ir, worlds[0].as_ref().map(|world| &world.placed)),
+        b: placement::class(b_ir, worlds[1].as_ref().map(|world| &world.placed)),
     };
     let context = Context {
         floor: options.relative_floor,
@@ -557,6 +557,9 @@ pub fn compare(
     };
 
     let mut causes: Vec<CompareCause> = Vec::new();
+    if worlds.iter().flatten().any(|world| !world.settled) {
+        causes.push(CompareCause::InstanceUnsettled);
+    }
     let mut pairs = Vec::new();
     let mut left = Vec::new();
     let mut unmatched = [Vec::new(), Vec::new()];
@@ -631,8 +634,8 @@ pub fn compare(
                 + a_ir.tolerances.linear.get()
                 + b_ir.tolerances.linear.get();
             Some(instances::instance_rows(
-                world_a,
-                world_b,
+                &world_a.placed,
+                &world_b.placed,
                 &paired,
                 context.scale,
                 tolerance,
