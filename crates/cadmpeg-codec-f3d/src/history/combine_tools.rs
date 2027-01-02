@@ -419,8 +419,11 @@ fn copies_of_tools(
     copies.into_iter().map(|(position, _)| position).collect()
 }
 
+/// Charge each body tool whose component stands several times and whose pick
+/// states no occurrence. The locators of the tool group of a `Split` name one.
 pub(crate) fn tool_occurrence_losses(
     operands: &[DesignBodyRecipeOperand],
+    scopes: &[DesignParameterScope],
     naming_spaces: &[DesignComponentNamingSpace],
     carriers: &[DesignComponentOccurrence],
     occurrences: &[Occurrence],
@@ -428,6 +431,7 @@ pub(crate) fn tool_occurrence_losses(
     operands
         .iter()
         .filter(|operand| operand.component_body.is_some())
+        .filter(|operand| !is_located(operand, scopes))
         .filter(|operand| {
             component(operand, naming_spaces).is_some_and(|component| {
                 let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
@@ -454,6 +458,28 @@ pub(crate) fn tool_occurrence_losses(
             ))
         })
         .collect()
+}
+
+/// Whether the operand group of `operand` stores the places of two components.
+fn is_located(operand: &DesignBodyRecipeOperand, scopes: &[DesignParameterScope]) -> bool {
+    let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
+    scopes.iter().any(|scope| {
+        scope.record_index == operand.scope_record_index
+            && cadmpeg_f3d_native::ids::native_stream(&scope.id) == stream
+            && places_group_of(scope, operand)
+    })
+}
+
+/// Whether `scope` stores the places of two components for the operand group of
+/// `operand`.
+pub(crate) fn places_group_of(
+    scope: &DesignParameterScope,
+    operand: &DesignBodyRecipeOperand,
+) -> bool {
+    operand.owner.group().is_some_and(|(group, _)| {
+        let mut stored = scope.operand_places.iter();
+        stored.any(|places| places.group_record_index == group)
+    })
 }
 
 pub(super) struct OperandComponent<'a> {
@@ -487,6 +513,21 @@ fn component<'a>(
         operand.context_id.as_str(),
         naming_spaces,
     )
+}
+
+/// The UUID, in lower case, of the component that the context GUID of `operand`
+/// names.
+pub(crate) fn component_uuid(
+    operand: &DesignBodyRecipeOperand,
+    naming_spaces: &[DesignComponentNamingSpace],
+) -> Option<String> {
+    let held = component(operand, naming_spaces)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
+    let space = naming_spaces.iter().find(|space| {
+        space.component_record_index == held.record_index
+            && cadmpeg_f3d_native::ids::native_stream(&space.id) == stream
+    })?;
+    Some(space.context_uuid.as_str().to_ascii_lowercase())
 }
 
 pub(super) fn component_of_context<'a>(

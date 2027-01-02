@@ -398,8 +398,16 @@ struct ToolReach {
     stands: bool,
 }
 
-/// The component of a datum that a feature picks in another component.
-pub(super) struct DatumReach {
+/// Whether `context` gives the place of the component that it names.
+pub(super) fn is_placed(context: Option<&PickContext>) -> bool {
+    matches!(
+        context,
+        Some(PickContext::Occurrence(_) | PickContext::InContext { own: Some(_), .. })
+    )
+}
+
+/// The component of a datum or a body that a feature picks in another component.
+pub(super) struct OperandReach {
     pub(super) context: Option<PickContext>,
     /// Whether both components stand as the operand group stores them.
     pub(super) stands: bool,
@@ -2967,24 +2975,62 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
         component: Option<&ProductDefinitionId>,
         (datum, record): (&FeatureId, Option<u32>),
-    ) -> Option<DatumReach> {
-        let Scope {
-            definition,
-            places: held,
-            ..
-        } = self.scope;
+    ) -> Option<OperandReach> {
         let datum = *self.index.datums.get(datum)?;
         let (held_by, scope_owner) = (datum.product_owner.as_ref()?, scope.product_owner.as_ref()?);
         if held_by == scope_owner {
             return None;
         }
-        let own = component.unwrap_or(definition);
         let Some(home) = self.owner_component(datum) else {
-            return Some(DatumReach {
+            return Some(OperandReach {
                 context: None,
                 stands: false,
             });
         };
+        self.home_reach(scope, component, (home, record))
+    }
+
+    /// The component of the body that the tool at `record` of the `Split`
+    /// `scope` selects in another component than the targets. `None` where the
+    /// component of the feature holds it, or where neither the locators of the
+    /// tool group nor a sole occurrence give its place.
+    pub(super) fn split_tool_reach(
+        &self,
+        scope: &'a DesignParameterScope,
+        component: Option<&ProductDefinitionId>,
+        record: u32,
+    ) -> Option<OperandReach> {
+        use crate::history::combine_tools::{component_uuid, places_group_of};
+
+        let tool = self.body_recipe(scope, record)?;
+        tool.component_body.as_ref()?;
+        let spaces = &self.index.records.design_component_naming_spaces;
+        let home = component_uuid(tool, spaces)
+            .zip(native_stream(&scope.id))
+            .and_then(|(uuid, stream)| self.component_definition(stream, &uuid));
+        let owned = component.is_some() || scope.product_owner.is_some();
+        let reach = match home.filter(|_| owned) {
+            Some(home) => self.home_reach(scope, component, (home, Some(record)))?,
+            None => OperandReach {
+                context: None,
+                stands: false,
+            },
+        };
+        (is_placed(reach.context.as_ref()) || places_group_of(scope, tool)).then_some(reach)
+    }
+
+    fn home_reach(
+        &self,
+        scope: &'a DesignParameterScope,
+        component: Option<&ProductDefinitionId>,
+        (home, record): (&ProductDefinitionId, Option<u32>),
+    ) -> Option<OperandReach> {
+        let Scope {
+            definition,
+            places: held,
+            ..
+        } = self.scope;
+        let own = component.unwrap_or(definition);
         if home == own {
             return None;
         }
@@ -3017,7 +3063,7 @@ impl<'a> Read<'a> {
             ),
         };
         let picked = stored.and_then(|places| places.source.placement_in(&places.own));
-        Some(DatumReach {
+        Some(OperandReach {
             context,
             stands: present
                 .zip(picked)

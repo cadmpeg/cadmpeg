@@ -484,7 +484,7 @@ fn a_tool_of_a_component_that_is_placed_several_times_is_charged() {
         let spaces = components();
         let operands = bound(CONTEXTS[1], 1, 7, tool_links, &spaces);
         let occurrences = instances(&carriers[0], count);
-        tool_occurrence_losses(&operands, &spaces, carriers, &occurrences)
+        tool_occurrence_losses(&operands, &[], &spaces, carriers, &occurrences)
             .into_iter()
             .map(|loss| loss.code)
             .collect::<Vec<_>>()
@@ -503,6 +503,41 @@ fn a_tool_of_a_component_that_is_placed_several_times_is_charged() {
     ];
     assert!(charged(links, &others, 1).is_empty());
     assert!(charged(&[], &twice, 2).is_empty());
+}
+
+#[test]
+fn a_split_tool_whose_group_stores_its_places_is_charged_by_its_pick() {
+    use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+    use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+    use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+
+    let operands = split(CONTEXTS[1], CONTEXTS[0], &[(5, "1092", 7)]);
+    let carriers = [carrier(STREAM, 400, 30)];
+    for (group_record_index, charged) in [(TOOL_GROUP, 0), (TARGET_GROUP, 1)] {
+        let mut scope = DesignParameterScope::try_empty(
+            &format!("{STREAM}:design-parameter-scope#100"),
+            DesignFeatureKind::Split,
+            100,
+        )
+        .unwrap();
+        let place = || DesignOccurrencePlace {
+            keys: Vec::new(),
+            placement: SketchPlacementMatrix::IDENTITY,
+        };
+        scope.operand_places = vec![DesignProfilePlaces {
+            group_record_index,
+            own: place(),
+            source: place(),
+        }];
+        let losses = tool_occurrence_losses(
+            &operands,
+            &[scope],
+            &components(),
+            &carriers,
+            &instances(&carriers[0], 2),
+        );
+        assert_eq!(losses.len(), charged, "{group_record_index}");
+    }
 }
 
 const TOOL_GROUP: u32 = 200;

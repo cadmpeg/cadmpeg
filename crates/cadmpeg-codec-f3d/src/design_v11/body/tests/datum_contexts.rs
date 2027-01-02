@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Datums and Sketch curves that a feature picks in another component.
+//! Datums, body tools and Sketch curves that a feature picks in another
+//! component.
 
 use super::mirror_plane_placement::{owner, placed_at, whole, with_part, PART_UUID, ROOT_UUID};
 use super::split_sketch_tool::with_sketch_lines;
@@ -126,6 +127,119 @@ fn a_split_of_an_archive_member_that_states_its_component_places_its_plane() {
             Some(from_root(Some("1"))),
             "{z}"
         );
+        assert_eq!(stated.lost(HOLDER), charged, "{z}: {:?}", stated.losses);
+    }
+}
+
+/// A `Split` in the part or in the root component, with a body of the component
+/// `holder` as its tool.
+fn body_split(in_part: bool, holder: &str, places: &[&str]) -> Document {
+    use cadmpeg_f3d_native::records::recipes::DesignComponentBodyContext;
+    use cadmpeg_f3d_native::records::topology::body_recipe::{
+        DesignBodyRecipeOperand, DesignComponentBody, DesignOperandOwner,
+    };
+
+    let mut split = split_scope(false);
+    split.product_owner = Some(owner(if in_part { PART_UUID } else { ROOT_UUID }));
+    let document = Document::new([split]).groups([
+        group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
+        group(2, 102, &[103], DesignOperandRole::BODIES_A),
+    ]);
+    let mut document = with_part(document, in_part, places);
+    for space in &mut document.records.design_component_naming_spaces {
+        let uuid = space
+            .context_uuid
+            .as_str()
+            .replacen("aaaaaaaa", "cccccccc", 1);
+        space.body_context = Some(DesignComponentBodyContext {
+            definition_record_index: space.component_record_index + 1,
+            uuid: uuid.try_into().unwrap(),
+            uuid_offset: 0,
+            blob_names: Vec::new(),
+        });
+    }
+    let mut draft = crate::design::test_support::body_recipe_operand_draft(STREAM, SCOPE, 101);
+    draft.context_id = holder
+        .replacen("aaaaaaaa", "cccccccc", 1)
+        .try_into()
+        .unwrap();
+    draft.owner = DesignOperandOwner::Group {
+        group_record_index: 100,
+        group_member_ordinal: 0,
+    };
+    let mut tool = DesignBodyRecipeOperand::try_new(draft).unwrap();
+    tool.component_body = Some(DesignComponentBody {
+        brep_source: "b.smbh".into(),
+        slot: 5,
+        named_by_node: false,
+        named_by_chain: false,
+    });
+    document.records.design_body_recipe_operands.push(tool);
+    document
+}
+
+fn body_tool_context(stated: &Stated) -> Option<PickContext> {
+    let FeatureOperation::Split(split) = &stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        targets,
+        tools: SplitTool::Geometry { tools, .. },
+        ..
+    } = &split.mode
+    else {
+        panic!("expected a body tool")
+    };
+    let [target] = picks(targets.as_ref().unwrap()) else {
+        panic!("expected one target")
+    };
+    assert_eq!(target.context, None);
+    let [pick] = picks(tools) else {
+        panic!("expected one tool")
+    };
+    pick.context.clone()
+}
+
+#[test]
+fn a_split_names_the_component_of_its_body_tool() {
+    for (in_part, holder, context) in [
+        (true, ROOT_UUID, Some(from_root(Some("1")))),
+        (
+            false,
+            PART_UUID,
+            Some(PickContext::Occurrence(placed_at("1"))),
+        ),
+        (true, PART_UUID, None),
+    ] {
+        let stated = body_split(in_part, holder, &["1"]).stated();
+        assert_eq!(body_tool_context(&stated), context, "{in_part}");
+        assert!(!stated.noted(UNPLACED), "{in_part}");
+    }
+    let mut unread = body_split(true, ROOT_UUID, &["1"]);
+    unread.records.design_body_recipe_operands[0].component_body = None;
+    assert_eq!(body_tool_context(&unread.stated()), None);
+}
+
+#[test]
+fn the_locators_of_a_body_tool_name_its_split_among_several_occurrences() {
+    let twice = || body_split(true, ROOT_UUID, &["1", "2"]);
+    for (own, context, unplaced) in [
+        ("2", Some(from_root(Some("2"))), false),
+        ("9", Some(from_root(None)), true),
+    ] {
+        let stated = located(twice(), own, 0.0).stated();
+        assert_eq!(body_tool_context(&stated), context, "{own}");
+        assert_eq!(stated.noted(UNPLACED), unplaced, "{own}");
+    }
+}
+
+#[test]
+fn a_split_whose_component_moved_since_the_pick_of_its_body_tool_is_charged() {
+    for (z, charged) in [(10.0, false), (30.0, true)] {
+        let mut document = located(body_split(true, ROOT_UUID, &["1"]), "1", 1.0);
+        document.occurrences[0].transform = raised(z);
+        let stated = document.stated();
+        assert_eq!(body_tool_context(&stated), Some(from_root(Some("1"))));
         assert_eq!(stated.lost(HOLDER), charged, "{z}: {:?}", stated.losses);
     }
 }
