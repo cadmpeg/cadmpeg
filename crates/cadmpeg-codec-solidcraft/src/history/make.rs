@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ids::{
     CableRouteId, ConfigurationRulesId, ContactSetId, ContainerId, FeatureId, MotionStudyId,
     MotionTraceId, ParameterId, SketchConstraintId, SketchEntityId, SketchId, WeldId,
 };
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NativeName};
 use cadmpeg_ir::design::options::{
     state_option, BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
 };
@@ -63,10 +63,10 @@ pub(super) fn codec_name(name: &str) -> Option<CodecName> {
 }
 
 pub(super) fn native_name(value: &str) -> Option<NativeName> {
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("solidcraft"),
-        value: NativeNameValue::Text(text(value)?),
-    })
+    Some(NativeName::text(
+        cadmpeg_ir::codec_id!("solidcraft"),
+        text(value)?,
+    ))
 }
 
 pub(super) fn point3(value: V3) -> Option<FinitePoint3> {

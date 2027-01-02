@@ -25,13 +25,14 @@ use crate::transform::{
 };
 use crate::units::{
     parse_length, parse_preserve_aspect_ratio, parse_view_box, LengthResolveError, LengthUnit,
-    LengthValue, PreserveAspectRatio, ViewBox, ViewportSize, MM_PER_PX,
+    LengthValue, PreserveAspectRatio, ViewBox, ViewportSize,
 };
 pub(crate) use crate::xml_scan::detect;
 use crate::xml_scan::{
     extract_doctype, match_svg_opening_tag, skip_xml_prologue, INKSCAPE_NS, SVG_NS, XLINK_NS,
     XML_NS,
 };
+use cadmpeg_ir::design::units::MM_PER_CSS_PX;
 
 /// Maximum `<id>` elements indexed for `<use>` resolution.
 // resource-cap: MAX_INDEXED_IDS = 2
@@ -391,7 +392,7 @@ fn extract_root_metadata(
                 meta.units_assumed_px = true;
             }
             let mat = Affine2::from_view_box(0.0, 0.0, w_mm, h_mm, vb, aspect)
-                .unwrap_or(Affine2::scale(MM_PER_PX, MM_PER_PX));
+                .unwrap_or(Affine2::scale(MM_PER_CSS_PX, MM_PER_CSS_PX));
             (
                 mat,
                 ViewportSize {
@@ -408,7 +409,7 @@ fn extract_root_metadata(
             let h_mm = vb.height * s;
             meta.height_mm = Some(h_mm);
             let mat = Affine2::from_view_box(0.0, 0.0, w_mm, h_mm, vb, aspect)
-                .unwrap_or(Affine2::scale(MM_PER_PX, MM_PER_PX));
+                .unwrap_or(Affine2::scale(MM_PER_CSS_PX, MM_PER_CSS_PX));
             (
                 mat,
                 ViewportSize {
@@ -425,7 +426,7 @@ fn extract_root_metadata(
             let w_mm = vb.width * s;
             meta.width_mm = Some(w_mm);
             let mat = Affine2::from_view_box(0.0, 0.0, w_mm, h_mm, vb, aspect)
-                .unwrap_or(Affine2::scale(MM_PER_PX, MM_PER_PX));
+                .unwrap_or(Affine2::scale(MM_PER_CSS_PX, MM_PER_CSS_PX));
             (
                 mat,
                 ViewportSize {
@@ -436,10 +437,10 @@ fn extract_root_metadata(
         }
         (Some(vb), _, _) => {
             meta.units_assumed_px = true;
-            let w_mm = vb.width * MM_PER_PX;
-            let h_mm = vb.height * MM_PER_PX;
+            let w_mm = vb.width * MM_PER_CSS_PX;
+            let h_mm = vb.height * MM_PER_CSS_PX;
             let mat = Affine2::from_view_box(0.0, 0.0, w_mm, h_mm, vb, aspect)
-                .unwrap_or(Affine2::scale(MM_PER_PX, MM_PER_PX));
+                .unwrap_or(Affine2::scale(MM_PER_CSS_PX, MM_PER_CSS_PX));
             (
                 mat,
                 ViewportSize {
@@ -450,12 +451,12 @@ fn extract_root_metadata(
         }
         (None, w_mm, h_mm) => {
             // Without viewBox, user units are CSS px (96 DPI). Explicit physical
-            // units on child attributes still scale via user_units_factor() * MM_PER_PX
+            // units on child attributes still scale via user_units_factor() * MM_PER_CSS_PX
             // to exact millimeters.
-            let vp_w = w_mm.map(|v| v / MM_PER_PX);
-            let vp_h = h_mm.map(|v| v / MM_PER_PX);
+            let vp_w = w_mm.map(|v| v / MM_PER_CSS_PX);
+            let vp_h = h_mm.map(|v| v / MM_PER_CSS_PX);
             (
-                Affine2::scale(MM_PER_PX, MM_PER_PX),
+                Affine2::scale(MM_PER_CSS_PX, MM_PER_CSS_PX),
                 ViewportSize {
                     width: vp_w,
                     height: vp_h,

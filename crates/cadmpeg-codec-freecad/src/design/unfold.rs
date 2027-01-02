@@ -5,7 +5,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -48,33 +47,22 @@ pub(super) fn is_unfold(object: &ObjectRecord, properties: &[&PropertyRecord]) -
     bend_wall::is_command(object, properties, "SheetMetalUnfoldCmd", "SMUnfold")
 }
 
-pub(super) fn read(
-    ctx: &DecodeContext<'_>,
-    owned: &[&PropertyRecord],
-    links: &Links<'_>,
-) -> Result<ReadUnfold, CodecError> {
+pub(super) fn read(owned: &[&PropertyRecord], links: &Links<'_>) -> Result<ReadUnfold, CodecError> {
     Ok(ReadUnfold {
-        parameters: super::native_parameters(ctx, owned)?,
-        flat: read_flat(ctx, owned, links)?,
+        parameters: super::native_parameters(owned),
+        flat: read_flat(owned, links)?,
     })
 }
 
 fn read_flat(
-    ctx: &DecodeContext<'_>,
     owned: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Result<ReadFlat, &'static str>, CodecError> {
     const FLAG: &str = "a flag it stores is not readable";
-    if stated!(
-        super::bool_selector(ctx, owned, "GenerateBendCuts", false)?,
-        FLAG
-    ) {
+    if stated!(super::bool_selector(owned, "GenerateBendCuts", false), FLAG) {
         return Ok(Err("it cuts its bend lines"));
     }
-    let sketches = stated!(
-        super::bool_selector(ctx, owned, "GenerateSketch", false)?,
-        FLAG
-    );
+    let sketches = stated!(super::bool_selector(owned, "GenerateSketch", false), FLAG);
     if property(owned, "MaterialSheet").is_some_and(|sheet| {
         !sheet
             .values()

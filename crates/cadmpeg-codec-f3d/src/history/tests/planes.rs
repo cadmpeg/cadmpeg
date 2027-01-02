@@ -989,6 +989,7 @@ fn a_construction_plane_identity_names_its_work_plane_without_an_assumption() {
                     work_plane_construction: None,
                     input_selections: None,
                     work_plane_entity: (plane_scope == 371).then_some(368),
+                    work_plane_component_transform: None,
                 },
             );
         }

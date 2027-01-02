@@ -20,6 +20,7 @@ use cadmpeg_ir::math::Vector3;
 use super::{element, frame_placement, picked_plane, principal_pick, Out};
 use crate::builder::FcstdPropertyValue;
 use crate::loss::FreecadLossCode;
+use crate::property_type::{CONSTRAINT_LIST_TAG, GEOMETRY_LIST_TAG};
 use system::{Carrier, Equation, Locus, Refusal, Straight, System};
 
 /// `Sketcher` geometry index for "no geometry".
@@ -1158,7 +1159,7 @@ pub(super) fn write(
         "Geometry",
         "Part::PropertyGeometryList",
         element(
-            "GeometryList",
+            GEOMETRY_LIST_TAG,
             &[("count", geometry_rows.len().to_string())],
             geometry_rows,
         ),
@@ -1177,7 +1178,7 @@ pub(super) fn write(
         "Constraints",
         "Sketcher::PropertyConstraintList",
         element(
-            "ConstraintList",
+            CONSTRAINT_LIST_TAG,
             &[("count", rows.len().to_string())],
             rows.iter().map(Row::xml).collect(),
         ),

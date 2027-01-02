@@ -8,6 +8,8 @@
 //! section names, and extracts embedded Parasolid streams.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::parasolid::WRAPPED_PAYLOAD_MAGIC;
@@ -94,7 +96,10 @@ pub(crate) fn payload_family(payload: &[u8]) -> PayloadFamily {
         PayloadFamily::Unqlite
     } else if payload.starts_with(b"<?xml")
         || payload.starts_with(&[0xff, 0xfe])
-        || (payload.first() == Some(&0x86) && contains(&payload[..payload.len().min(64)], b"<"))
+        || (payload.first() == Some(&0x86)
+            && payload
+                .get(..payload.len().min(64))
+                .is_some_and(|head| contains(head, b"<")))
         || payload.starts_with(b"\x85<?xml")
     {
         PayloadFamily::Xml
@@ -411,9 +416,9 @@ pub(crate) fn looks_like_sldprt(
     if version != Some(NATIVE_VERSION) {
         return Ok(false);
     }
-    Ok(prefix[outer_hdr::LEN..]
-        .windows(MARKER.len())
-        .any(|w| w == MARKER))
+    Ok(prefix
+        .get(outer_hdr::LEN..)
+        .is_some_and(|tail| tail.windows(MARKER.len()).any(|w| w == MARKER)))
 }
 
 fn completed_scan<'a>(
@@ -696,12 +701,11 @@ fn walk_native_markers_with_workers(
     // The payloads that differ from their checksum, and the frame of each part in `given_up`.
     let mut mismatched = BTreeMap::new();
     let mut given_up_in = Vec::new();
-    let offsets: Vec<usize> = if bytes.len() > outer_hdr::LEN {
-        memchr::memmem::find_iter(&bytes[outer_hdr::LEN..], &MARKER)
+    let offsets: Vec<usize> = match bytes.get(outer_hdr::LEN..) {
+        Some(tail) => memchr::memmem::find_iter(tail, &MARKER)
             .filter_map(|rel| outer_hdr::LEN.checked_add(rel))
-            .collect()
-    } else {
-        Vec::new()
+            .collect(),
+        None => Vec::new(),
     };
     let mut cands = Vec::new();
     let mut cand_end = outer_hdr::LEN;
@@ -756,13 +760,17 @@ fn walk_native_markers_with_workers(
                     let cause = Cause::Unreadable.of(&error);
                     let part = native_block_part(bytes, off, end);
                     given_up.push(ctx.give_up_part(part, cause, error)?);
-                    given_up_in.resize(given_up.len(), off);
+                    while given_up_in.len() < given_up.len() {
+                        given_up_in.push(off);
+                    }
                     cursor = end;
                     continue;
                 }
             },
         };
-        given_up_in.resize(given_up.len(), off);
+        while given_up_in.len() < given_up.len() {
+            given_up_in.push(off);
+        }
         match block {
             LocalFrame::Valid(block) => {
                 cursor = block
@@ -987,7 +995,7 @@ fn give_up_wrapped_member(
         "sldprt",
         WRAPPED_MEMBER_PART,
         u64_from_index(span.start),
-        &payload[span.clone()],
+        payload.get(span.clone()).unwrap_or_default(),
         SECTION_HOLDS,
     )
     .in_stream(stream.clone())
@@ -1233,7 +1241,7 @@ fn compound_streams_with_workers(
     } else {
         0
     };
-    for &entry in &stream_entries[start_serial..] {
+    for &entry in stream_entries.get(start_serial..).unwrap_or_default() {
         let opened = open_compound_stream_payload(ctx, &snapshot, entry, configuration_bodies)?;
         let path = entry.path();
         let directory_id = entry.id().directory_id();
@@ -1808,10 +1816,11 @@ impl<'a> ActiveParasolidSite<'a> {
 /// features of the assembly cut them (spec §11.12).
 pub(crate) fn is_cut_component_section(name: &str) -> bool {
     name.replace('\\', "/")
+        .to_ascii_lowercase()
         .rsplit('/')
         .next()
-        .and_then(|leaf| leaf.split_once("_caBodyPartition_"))
-        .is_some_and(|(configuration, _)| configuration.starts_with("Config-"))
+        .and_then(|leaf| leaf.split_once(COMPONENT_BODY_INFIX))
+        .is_some_and(|(configuration, _)| configuration.starts_with("config-"))
 }
 
 pub(crate) fn is_stock_bodies_section(name: &str) -> bool {
@@ -1967,13 +1976,19 @@ pub(crate) fn configuration_index(section: &str) -> Option<usize> {
         .windows(b"config-".len())
         .position(|window| window.eq_ignore_ascii_case(b"config-"))?
         .checked_add(b"config-".len())?;
-    let digit_count = section.as_bytes()[start..]
+    let digit_count = section
+        .as_bytes()
+        .get(start..)?
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
     let end = start.checked_add(digit_count)?;
     (digit_count > 0)
-        .then(|| section[start..end].parse().ok())
+        .then(|| {
+            section
+                .get(start..end)
+                .and_then(|digits| digits.parse().ok())
+        })
         .flatten()
 }
 
@@ -2116,6 +2131,47 @@ pub(crate) fn virtual_component_key(name: &str) -> Option<String> {
     }
     let key = name.get(VIRTUAL_PREFIX.len()..)?.to_ascii_lowercase();
     (key.len() > VIRTUAL_SUFFIX.len() && key.ends_with(VIRTUAL_SUFFIX)).then_some(key)
+}
+
+const COMPONENT_BODY_PREFIX: &str = "attachments/";
+const COMPONENT_BODY_INFIX: &str = "_cabodypartition_";
+const COMPONENT_BODY_STAMP_DIGITS: usize = 16;
+
+/// What the name of a changed component body section states (`sldprt.md`
+/// §11.12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ComponentBodyKey {
+    pub(crate) configuration: usize,
+    stamp: u64,
+}
+
+/// The key that `name`, a section name without its folder, states.
+pub(crate) fn component_body_key(name: &str) -> Option<ComponentBodyKey> {
+    let name = name.to_ascii_lowercase();
+    let (configuration, stamp) = name
+        .strip_prefix("config-")?
+        .split_once(COMPONENT_BODY_INFIX)?;
+    let hexadecimal = stamp.len() == COMPONENT_BODY_STAMP_DIGITS
+        && stamp.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let decimal =
+        !configuration.is_empty() && configuration.bytes().all(|byte| byte.is_ascii_digit());
+    Some(ComponentBodyKey {
+        configuration: decimal.then(|| configuration.parse().ok()).flatten()?,
+        stamp: hexadecimal
+            .then(|| u64::from_str_radix(stamp, 16).ok())
+            .flatten()?,
+    })
+}
+
+/// The key of a section that holds a component body that the assembly
+/// changed, or `None` for another section (`sldprt.md` §11.12).
+pub(crate) fn component_body_section(name: &str) -> Option<ComponentBodyKey> {
+    let name = unwrapped_name(name).replace('\\', "/");
+    let (folder, name) = name.split_at_checked(COMPONENT_BODY_PREFIX.len())?;
+    folder
+        .eq_ignore_ascii_case(COMPONENT_BODY_PREFIX)
+        .then(|| component_body_key(name))
+        .flatten()
 }
 
 const XML_LEAD_MARKERS: [u8; 2] = [0x85, 0x86];

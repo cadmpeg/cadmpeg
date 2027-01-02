@@ -1,12 +1,15 @@
-//! The method block of a thread feature (`moSweepThread_c`) and the bytes that can end it after its
+//! The thread feature (`moSweepThread_c`), its method block and the bytes that can end it after its
 //! last object.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
-use super::{at_eq, at_obj, f64s};
-use crate::carchive::reader::{Reader, Res, ThreadValues, WalkedThreadEnd, WalkedThreadMethod, V};
+use super::{add_or, at_eq, at_obj, bodyhead, f64s, feature, objat, refgeo, units_after_head};
+use crate::carchive::reader::{
+    bad, Reader, Res, ThreadValues, WalkedThread, WalkedThreadEnd, WalkedThreadMethod, V,
+};
+use crate::carchive::rules::refs::handle_run;
 use crate::framed_string::text_at;
 use crate::layout::modeled_thread_method_block as block;
 
@@ -108,6 +111,121 @@ pub(super) fn end_point(r: &mut Reader<'_>) -> Res<V> {
     let point = V::List(f64s(r, 3)?);
     r.p = r.len();
     Ok(point)
+}
+
+const THREAD_EDGE_REACH: usize = 200;
+
+pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
+    let n = feature(r, "moSweepThread_c")?;
+    let hd = bodyhead(r, "moSweepThread_c")?;
+    units_after_head(r, &hd)?;
+    r.ptr(Some(&["moPMarkRecord_c"]))?;
+    r.cstring()?;
+    r.u32()?;
+    r.cstring()?;
+    r.u32()?;
+    r.cstring()?;
+    r.cstring()?;
+    r.expect_zeros(36, "thread 36 zero")?;
+    r.u32()?;
+    let pitch = r.f64()?;
+    let size = r.cstring()?;
+    let lib = r.cstring()?;
+    let start = r.p;
+    r.ptr(None)?;
+    let start = r.lists_from(start);
+    r.expect_zeros(62, "thread 62 zero")?;
+    r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "thread 1 0")?;
+    r.u32()?;
+    r.expect_zeros(12, "thread 12 zero")?;
+    handle_run(r)?;
+    r.f64()?;
+    r.f64()?;
+    let mut ffb = vec![0];
+    ffb.extend_from_slice(&[0xff; 8]);
+    ffb.extend_from_slice(&[0; 6]);
+    r.expect_bytes(&ffb, "thread ff block")?;
+    let mut axis = [0.0; 6];
+    for value in &mut axis {
+        *value = r.f64()?;
+    }
+    r.f64()?;
+    r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "thread 1 0 b")?;
+    let end = r.p;
+    let face = r.ptr(None)?;
+    let end = match face.obj_class() {
+        Some("moSingleFaceRef_w") => {
+            let lists = r.lists_from(end);
+            WalkedThreadEnd::Face(lists.and_then(|lists| lists.into_iter().next()))
+        }
+        Some(_) => WalkedThreadEnd::Edge(r.lists_from(end)),
+        None => WalkedThreadEnd::Stated,
+    };
+    if face.obj_class() == Some("moSingleFaceRef_w") {
+        r.expect_zeros(10, "thread face 10 zero")?;
+        r.u32()?;
+        r.expect_bytes(
+            &[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0],
+            "thread face 0 -1 0",
+        )?;
+        handle_run(r)?;
+        for _ in 0..4 {
+            r.f64()?;
+        }
+        r.expect_zeros(4, "thread face u32 0")?;
+        r.u32()?;
+        r.u32()?;
+    } else if face.obj_class() == Some("moCircleRef_w") {
+        // An edge target: the edge's handle block, the `ff` block, seven f64,
+        // u32 `1` and u16 `0`.
+        let Some(reach_end) = r.p.checked_add(THREAD_EDGE_REACH) else {
+            return Err(bad(format!("thread edge ff block at +{}", r.p)));
+        };
+        let Some(at) = r.find(&ffb, r.p, reach_end) else {
+            return Err(bad(format!("thread edge ff block at +{}", r.p)));
+        };
+        r.p = add_or(at, ffb.len(), "thread edge ff block offset overflow")?;
+        f64s(r, 7)?;
+        r.expect_bytes(&[1, 0, 0, 0, 0, 0], "thread edge 1 0")?;
+    } else if !face.is_null() {
+        return Err(bad("thread face form"));
+    }
+    let method = method_block(r, &end)?;
+    let mut cylinder = None;
+    while objat(r, r.p) {
+        let at = r.p;
+        let x = r.ptr(None)?;
+        let Some(class) = x.obj_class().map(str::to_owned) else {
+            return Err(bad("thread object is not an object"));
+        };
+        if class == "moCylinderRef_w" && cylinder.is_none() {
+            cylinder = r.lists_from(at).and_then(|lists| lists.into_iter().next());
+        }
+        if class.ends_with("Ref_w") {
+            refgeo(r, &class)?;
+        }
+    }
+    if let V::Str(name) = n.get("name") {
+        r.threads.push(WalkedThread {
+            name: name.clone(),
+            size: size.clone(),
+            profile: lib.clone(),
+            pitch: (pitch.is_finite() && pitch > 0.0).then_some(pitch),
+            axis,
+            start,
+            end,
+            method,
+            face: cylinder,
+        });
+    }
+    let end_point = end_point(r)?;
+    Ok(V::map([
+        ("n", n),
+        ("size", V::from(size)),
+        ("pitch", V::from(pitch)),
+        ("lib", V::from(lib)),
+        ("end_point", end_point),
+    ]))
 }
 
 const THREAD_VALUES: usize = 33;

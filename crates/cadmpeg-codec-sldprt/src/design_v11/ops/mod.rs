@@ -64,6 +64,9 @@ pub(super) struct Foreign {
 
 #[derive(Default)]
 pub(super) struct Out {
+    /// The sketches that refer to a silhouette edge or vertex whose place the reference does not
+    /// hold.
+    silhouettes: Vec<FeatureId>,
     /// The deforms and the freeforms.
     deformations: Vec<FeatureId>,
     /// The sketches of the circular patterns whose center handle names no point at the center.
@@ -154,6 +157,8 @@ pub(super) struct Out {
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
+    /// The fillets and chamfers that name loops.
+    loop_edges: Vec<FeatureId>,
     /// The helices whose axis and start follow from their words.
     helix_frames: Vec<FeatureId>,
     /// The flexes with a trim plane outside their bodies.
@@ -354,6 +359,12 @@ impl Out {
              first distance lies on the face whose loop runs with the edge, or on the first faces \
              of a face fillet",
         ));
+        notes.extend(SldprtLossCode::DesignLoopEdgesAssumed.notes_about(
+            &self.loop_edges,
+            "the fillet or chamfer names loops, each by a list of faces. Assumed: it takes all the \
+             edges of each loop, the first face is the face of the loop, and the others are the \
+             faces across its edges in their order",
+        ));
         notes.extend(SldprtLossCode::DesignDomeFormAssumed.notes_about(
             &self.plain_domes,
             "the dome sets none of the option bytes that close its object. Assumed: a convex cap \
@@ -539,6 +550,12 @@ impl Out {
             "an operand is an entity of another document of the assembly that the part is edited \
              in; the geometry that the part backs up with the reference is not read and stays in \
              the native stream",
+        ));
+        notes.extend(SldprtLossCode::DesignSketchSilhouetteUnplaced.notes_about(
+            &self.silhouettes,
+            "the sketch refers to a silhouette of a face and keeps no copy of its geometry; the \
+             pick names the face, and its native name alone keeps the surface parameters that \
+             tell which silhouette of the face the reference means",
         ));
         notes.extend(SldprtLossCode::DesignInContextConfigurationAssumed.notes_about(
             &self.foreign.configured,

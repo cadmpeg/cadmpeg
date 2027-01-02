@@ -100,6 +100,7 @@ pub(crate) enum SldprtLossCode {
     SketchHandleUnresolved => ("sketch.handle-unresolved", Warning, FeatureHistoryRetained),
     SketchPlacementUnread => ("sketch.placement-unread", Warning, FeatureHistoryRetained),
     SketchLineDegenerate => ("sketch.line-degenerate", Warning, FeatureHistoryRetained),
+    SketchArcDegenerate => ("sketch.arc-degenerate", Warning, FeatureHistoryRetained),
     SketchEdgeCurveUnplaced => ("sketch.edge-curve-unplaced", Warning, FeatureHistoryRetained),
     SketchArcRecordConflict => ("sketch.arc-record-conflict", Warning, FeatureHistoryRetained),
     SketchMarkerRecordUnread => ("sketch.marker-record-unread", Warning, FeatureHistoryRetained),
@@ -318,6 +319,8 @@ pub(crate) enum SldprtLossCode {
     AppearanceAssignmentUnresolved => ("appearance.assignment-unresolved", Warning, MaterialNotTransferred),
     NativeAppearanceScopeUnresolved => ("appearance.native-scope-unresolved", Warning, MaterialNotTransferred),
     AppearanceFaceTargetAssumed => ("appearance.face-target-assumed", Warning, MaterialNotTransferred),
+    AppearanceDisplayStateAssumed => ("appearance.display-state-assumed", Warning, MaterialNotTransferred),
+    AppearanceTextureNotTransferred => ("appearance.texture-not-transferred", Warning, MaterialNotTransferred),
     TessellationFaceOwnershipUnresolved => ("tessellation.face-ownership-unresolved", Warning, ReferenceGraphNotClosed),
     TessellationOwnerWorkCapped => ("tessellation.owner-work-capped", Warning, ReferenceGraphNotClosed),
     TessellationReusedTagAmbiguous => ("tessellation.reused-tag-ambiguous", Warning, ReferenceGraphNotClosed),
@@ -423,8 +426,8 @@ pub(crate) enum SldprtLossCode {
     AssemblyMateValueUnread => ("assembly.mate-value-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentsExternal => ("assembly.components-external", Info, AssemblyComponentsExternal),
     AssemblyVirtualComponentsNotTransferred => ("assembly.virtual-components-not-transferred", Warning, AssemblyComponentsExternal),
-    /// The bodies of a component after the cuts of the assembly are stored by
-    /// a key that no decoded record names, so they join no occurrence.
+    /// The bodies of a component after the cuts of the assembly are stored in
+    /// a section that is not joined to one placed component.
     AssemblyCutComponentsNotPlaced => ("assembly.cut-components-not-placed", Warning, AssemblyComponentsExternal),
     AssemblyPlacementUnresolved => ("assembly.placement-unresolved", Error, AssemblyPlacementsNotTransferred),
     AssemblyComponentStateUnread => ("assembly.component-state-unread", Warning, AssemblyPlacementsNotTransferred),
@@ -435,6 +438,9 @@ pub(crate) enum SldprtLossCode {
     /// The assembly gives a flexible part a shape of its own, which is not
     /// transferred; the occurrence keeps the shape of the part document.
     AssemblyFlexiblePartShapeNotTransferred => ("assembly.flexible-part-shape-not-transferred", Error, AssemblyPlacementsNotTransferred),
+    /// A component shows the solids that the assembly changed, and an unchanged
+    /// solid or a surface body of its part is not stated for it.
+    AssemblyComponentSurfaceBodiesUnstated => ("assembly.component-surface-bodies-unstated", Warning, GeometryNotTransferred),
     /// The assembly hides or shows a component inside a sub-assembly, and the
     /// record of that choice is not resolved.
     AssemblyNestedVisibilityNotTransferred => ("assembly.nested-visibility-not-transferred", Warning, AssemblyPlacementsNotTransferred),
@@ -624,6 +630,9 @@ pub(crate) enum SldprtLossCode {
     /// Fillets of two distances whose sides the decoder takes from the order of
     /// the distances.
     DesignFilletDistanceSideAssumed => ("design.fillet-distance-side-assumed", Warning, DecodeDiagnostic),
+    /// Fillets and chamfers that name loops, which the decoder takes for all the edges of each
+    /// loop, by the faces that the reference of the loop names.
+    DesignLoopEdgesAssumed => ("design.loop-edges-assumed", Warning, DecodeDiagnostic),
     /// Split lines whose projection the decoder takes to run both ways or one way
     /// along the normal of the sketch, by one byte.
     DesignSplitLineDirectionAssumed => ("design.split-line-direction-assumed", Warning, DecodeDiagnostic),
@@ -655,6 +664,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationSinglePoint => ("design.sketch-relation-single-point", Warning, DecodeDiagnostic),
     /// A relation-table row of row flag `1`, which the design leaves out.
     DesignSketchRelationNotApplied => ("design.sketch-relation-not-applied", Warning, DecodeDiagnostic),
+    /// A sketch refers to a silhouette of a face that has more than one.
+    DesignSketchSilhouetteUnplaced => ("design.sketch-silhouette-unplaced", Warning, DecodeDiagnostic),
     /// A relation to an entity outside its sketch that the design does not name.
     DesignSketchReferenceUnnamed => ("design.sketch-reference-unnamed", Warning, DecodeDiagnostic),
     /// A point or a tangent that a relation holds on an ellipse, past the ends of the arc.
@@ -866,6 +877,7 @@ mod tests {
                 "sketch.handle-unresolved",
                 "sketch.placement-unread",
                 "sketch.line-degenerate",
+                "sketch.arc-degenerate",
                 "sketch.edge-curve-unplaced",
                 "sketch.arc-record-conflict",
                 "sketch.marker-record-unread",
@@ -1015,6 +1027,8 @@ mod tests {
                 "appearance.assignment-unresolved",
                 "appearance.native-scope-unresolved",
                 "appearance.face-target-assumed",
+                "appearance.display-state-assumed",
+                "appearance.texture-not-transferred",
                 "tessellation.face-ownership-unresolved",
                 "tessellation.owner-work-capped",
                 "tessellation.reused-tag-ambiguous",
@@ -1114,6 +1128,7 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
                 "assembly.flexible-part-shape-not-transferred",
+                "assembly.component-surface-bodies-unstated",
                 "assembly.nested-visibility-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.mirror-not-typed",
@@ -1232,6 +1247,7 @@ mod tests {
                 "design.composite-curve-list-assumed",
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
+                "design.loop-edges-assumed",
                 "design.split-line-direction-assumed",
                 "design.draft-side-native",
                 "design.draft-pull-sense-assumed",
@@ -1248,6 +1264,7 @@ mod tests {
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
+                "design.sketch-silhouette-unplaced",
                 "design.sketch-reference-unnamed",
                 "design.sketch-relation-past-arc-assumed",
                 "design.sketch-dimension-unstated",

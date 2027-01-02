@@ -50,6 +50,7 @@ pub(crate) enum StepLossCode {
     ImplementationLevelUnverified,
     HeaderMetadataNoncanonical,
     HeaderControlsOmitted,
+    TextCharactersOmitted,
     SourceDialectUnverified,
     SourceSchemaEditionAssumed,
     AttributeStringInvalid,
@@ -469,6 +470,7 @@ impl StepLossCode {
             Self::ImplementationLevelUnverified => "parse.implementation-level-unverified",
             Self::HeaderMetadataNoncanonical => "parse.header-metadata-noncanonical",
             Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
+            Self::TextCharactersOmitted => "metadata.text-characters-omitted",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceSchemaEditionAssumed => "source.schema-edition-assumed",
             Self::AttributeStringInvalid => "attribute.string-invalid",
@@ -1049,7 +1051,8 @@ impl StepLossCode {
             | Self::TrimSelectorAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CsgDesignUnscoped
             | Self::ParsePresentationLiteralUnrepresentable
-            | Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
+            | Self::HeaderControlsOmitted
+            | Self::TextCharactersOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::NauoPlacementUnresolved
             | Self::BodyConflictingMappedPlacements
             | Self::AssemblyOccurrenceOmittedNoParentProduct
@@ -1295,6 +1298,7 @@ mod tests {
                 "parse.implementation-level-unverified",
                 "parse.header-metadata-noncanonical",
                 "metadata.header-controls-omitted",
+                "metadata.text-characters-omitted",
                 "source.dialect-unverified",
                 "source.schema-edition-assumed",
                 "attribute.string-invalid",

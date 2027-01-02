@@ -123,7 +123,7 @@ fn align_body([first, second]: [(u32, u32); 2]) -> Vec<u8> {
     body
 }
 
-fn symmetric_body(axis: u32, first: u32, second: u32, selector: u32) -> Vec<u8> {
+pub(super) fn symmetric_body(axis: u32, first: u32, second: u32, selector: u32) -> Vec<u8> {
     let mut body = vec![0_u8; 26 - 8];
     put_u32(&mut body, 8, axis);
     put_u32(&mut body, 12, first);
@@ -381,7 +381,7 @@ fn a_proxy_without_one_finite_marker_of_a_read_class_is_unread() {
 
 #[test]
 fn an_older_tag_is_read_with_a_marker_and_charges_the_assumption() {
-    const STATED: [[u8; 3]; 8] = [
+    const STATED: [[u8; 3]; 11] = [
         [0x02, 0x42, 0x02],
         [0x02, 0x43, 0x02],
         [0x02, 0x46, 0x02],
@@ -390,6 +390,9 @@ fn an_older_tag_is_read_with_a_marker_and_charges_the_assumption() {
         [0x04, 0x49, 0x02],
         [0x04, 0x49, 0x00],
         [0x0B, 0x07, 0x00],
+        [0x0B, 0x03, 0x00],
+        [0x0B, 0x05, 0x00],
+        [0x0B, 0x09, 0x00],
     ];
     const OLDER: [[u8; 3]; 7] = [
         [0x02, 0x42, 0xFF],
@@ -778,7 +781,12 @@ fn a_fillet_arc_is_tangent_to_a_sketch_line_and_a_projected_line() {
     let half_turn = std::f64::consts::PI;
     // The arc has its centre at (2, 2) mm and touches x = 0 and y = 0.
     let arc = arc_body(0.002, 0.002, 0.002, 1, half_turn, 1.5 * half_turn);
-    for (v, constraints) in [(0.0, 2), (0.001, 0)] {
+    for (class, v, constraints) in [
+        ("CLSID_JFilletCns2d", 0.0, 2),
+        ("CLSID_JFilletCns2d", 0.001, 0),
+        ("FilletCns", 0.0, 2),
+        ("FilletCns", 0.001, 0),
+    ] {
         let mut body = vec![0_u8; 62 - 8];
         put_u32(&mut body, 8, 200);
         put_u32(&mut body, 12, 201);
@@ -788,7 +796,7 @@ fn a_fillet_arc_is_tangent_to_a_sketch_line_and_a_projected_line() {
                 (200, LINE, line_body(0.0, 0.01, 0.0, 0.002)),
                 (201, ARC, arc.clone()),
             ],
-            ("CLSID_JFilletCns2d", body),
+            (class, body),
             line_proxy([0.002, v, 0.02, v]),
         );
         assert_checks(&result);

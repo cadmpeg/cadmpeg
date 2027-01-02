@@ -717,9 +717,21 @@ start a sibling surface row. The header of a row that starts at the frame start 
 after `e3` owns its bytes, and no other row starts in them. The count is the frame's slot extent; a slot may
 have no materialized fixed-prefix row header. Every unique validated row inside
 the frame is retained when the validated-row count does not exceed the stored
-count. More validated headers than slots makes the frame invalid and withholds
-all rows from it. A frame is complete only when its number of unique validated
-rows equals the stored count. Datum and prototype joins require a complete
+count. In a frame with more validated headers than slots, the named-record row
+and the headers that start at the frame start or after `e3` are the rows when
+four conditions hold: they are as many as the slots and have different
+identifiers; the section has one `crv_array` and all the edges that it counts
+are read (§4); an edge names each of them as `F0` or `F1`; and no edge names the
+identifier of another header of the frame. The other headers
+are then bytes of row bodies, and the frame is charged one
+`creo/geometry.surface-row-start-reading` diagnostic with their number. An edge
+can also name a surface that has no row, so a name without the count selects no
+row. In all other cases more validated headers than slots makes the frame
+invalid, withholds all rows from it, and charges one
+`creo/container.surface-array-overfull` loss with the number of the headers. A
+frame is complete only when its number of unique validated rows equals the
+stored count.
+Datum and prototype joins require a complete
 frame and do not use rows from an incomplete frame.
 
 A positional surface parameter body ends at its compound close, the next validated surface-row header, or a named-record header. A named-record boundary has `e0`, a field-type byte in `00..24`, a nonempty ASCII identifier beginning with a letter, and a null terminator. An `e0` byte inside an opaque numeric or pointer token is not a boundary.
@@ -2098,8 +2110,8 @@ prototype only when both records are in the same section and the prototype's
 the same order. A missing or non-unique join leaves the prototype chart origin
 undefined.
 
-The `tab_cyl` surface `v` parameter runs over `[0, |sweep|]` in document
-length units along the unit sweep direction, matching the stored pcurve `v`
+The `v` parameter of a `tab_cyl` surface from a cubic-curve replay or from a
+prototype `dum_array` runs over `[0, |sweep|]` in document length units along the unit sweep direction, matching the stored pcurve `v`
 coordinates on adjacent edges.
 
 When a `tab_cyl` prototype carries `type = 19`, `degree = 3`, a contiguous
@@ -2116,6 +2128,48 @@ and origin yields the model-space cubic Bezier directrix; the third column of
 along that axis from the owning row's six-scalar `00 0c 9a` frame, or from
 incident ruling pcurves spanning `[0, length]` when the frame span is zero;
 when both are present they must agree.
+
+A complete `tab_cyl` row with a control-point directrix states its own frame
+and directrix. Its positional body, after the surface-row header, is:
+
+```text
+<u0> <v0> <u1> <v1> <corner A: 3> <corner B: 3> [f7 <ref>] e3
+<local_sys: 12> e3
+<curve_id> 13 e2 [<color_ci>] 01 00 03 18 e6 0f e6
+f8 04 f7 <id0> fb e2
+f7 <ref> <P0: 3> f1 f7 <id0> e2 <P1: 3> e2 <P2: 3> e2 <P3: 3>
+f2 f7 <ref> f6 e3
+```
+
+The ten envelope scalars use the surface-row scalar lane. `local_sys` and the
+points use the member-frame scalars of §9.1, and `local_sys` also uses the
+repeats `e4`, `e5`, and `e6`. The curve fields are `id`, `type = 19`, `gen_info`,
+an optional `color`, `flip = 1`, `tan_cond = 0`, `degree = 3`, `params`,
+`c_pnts`, `dum_array`, and the null `max_deg_fast_eval`.
+
+The first instance of a structure names its fields, and the later instances
+state the same fields in the same order without names. The surface structure
+opens with `srf_prim_ptr(tab_cyl)` and the curve structure with
+`curve(b_spline)`, each before its `e3`. The two structures take their names
+independently. A named `local_sys` states `f9 04 03`, a named `flip` states
+`f1` before its value, a named `params` states `f8 08`, and a named `dum_array`
+states `f8 03` in place of the reference before `P0`. A named curve ends with
+`max_deg_fast_eval f2 f6 f2 f7 <ref> e3`.
+
+`local_sys` is a right-handed orthonormal row-major matrix and then an origin.
+The surface is `O + M (C(u) + (0, 0, v))`, where `C` is the cubic Bezier curve
+of the four points over `[0, 1]`. The row uses the part `u0..u1`, `v0..v1` of
+this chart. Both intervals increase, and `v` can start at any value. `u0` and
+`u1` can pass the ends of `[0, 1]` by `1e-6`. The pcurves of incident edges use
+the same chart. Corners A and B are two opposite corners of the model-space
+box of that part of the surface.
+
+The reader computes this box from the ends and the interior turns of each
+coordinate. Each side must agree with the stored corners within `1e-9` of the
+largest of one and the two stored coordinates of that axis, in magnitude. A row
+that fails this check or an interval rule transfers no surface and charges
+`creo/geometry.tabulated-cylinder-row-unverified`. The transfer keeps the
+carrier of a row that another `tab_cyl` production has placed.
 
 The direction/directrix form of a `geom_type = 2c` positional body begins with
 a three-scalar model-space sweep-direction frame followed by the bytes
@@ -3471,9 +3525,10 @@ that boundary; retained prefix fields alone do not prove a complete row.
 `<count>` is the frame slot extent. The frame ends at the next `crv_array`,
 `lo_array`, `qlt_array`, or `srf_array` label. A complete positional row must
 have all seven prefix fields and a row-close `e3`. Rows are retained only
-while their count does not exceed the frame extent. An unresolvable row
-boundary or an overfull frame withholds the affected positional rows. The row
-body is retained as exact native bytes and has no neutral loop meaning.
+while their count does not exceed the frame extent, or where §3 selects the
+rows of an overfull frame. An unresolvable row boundary or any other overfull
+frame withholds the affected positional rows. The row body is retained as exact
+native bytes and has no neutral loop meaning.
 
 ## 4. Curve namespace: `crv_array`
 
@@ -3624,6 +3679,17 @@ integer, and zero through four terminal compact links. A `<compact-link>` is a
 only its extent bounds the linkage and its value is not interpreted here. A
 final row can then carry `e1 e0 00` or `e1 f5 05 f6 e0 00` before the next
 namespace boundary. Array-item linkage does not extend the parameter body.
+
+A link list has one terminal compact link after it. A row can leave out
+`f8 <count>` and keep the list. The list then has the last count that an earlier
+row of the same `crv_array` states, the named row included, and the row has
+exactly `count + 1` compact links. Rows without a list do not change this count.
+A row that does not frame from its own bytes makes the count unknown until a
+later row states one. A frame with at most four
+uncounted links has precedence over a frame with a repeated list, so a repeated
+list applies only to a row that has no other frame. A row with more than four
+uncounted links and any other number of them does not frame, and charges the
+curve loss of its section.
 
 A suffix candidate is a sequence of four canonical topology reference
 identifiers (with the packed tier for values at least `0x4000`) followed by two
@@ -5905,9 +5971,26 @@ constant-radius rule applies to the set of these elements.
 distance elements with bit-identical positive values state one constant
 distance. The decoder reads that distance as the setback on both faces.
 This is an assumption about the unread dimension scheme, charged as
-`feature.chamfer-distance-assumed` (DE-40). Another dimension kind, an
-unread value, or unequal stored distances leaves the constant size unread
-and charges `feature.blend-size-unresolved`.
+`feature.chamfer-distance-assumed` (DE-40).
+Two distance elements with different values state two setbacks. A distance
+element followed by one `dim_type` `21` element below 180 states a setback and
+the angle between the same face and the chamfer face. Slot order is value
+order. No field that names the face of the first value is read (DE-40). The
+decoder compares both assignments with the placed planes: for each input edge,
+the two planes beside it and the chamfer plane give two setbacks and an angle.
+The removed boundaries of the feature's `contours` array or the edge's
+topology row name the two faces; if they differ, the faces are unread.
+When exactly one assignment agrees at every input edge, its faces are the
+reference faces. This is an assumption, charged as
+`feature.chamfer-reference-inferred`. When a plane is unread, both
+assignments agree at an edge, or one face would carry the first value at one
+edge and the second at another, the two values transfer in slot order without a
+reference face, charged as `feature.chamfer-reference-unread`. The same holds
+when the chamfer plane crosses or contains one of the input edges: a chamfer
+that closes a pocket also replaces edges that it does not cut. When every
+input edge is measured and none agrees with either assignment, the size stays
+unread. Any other set of elements leaves the size unread. Both cases charge
+`feature.blend-size-unresolved`.
 A round reads only its owned `dim_type` `3` elements and ignores its elements
 of another kind. An unread value or unequal radii leaves its constant radius
 unread and charges `feature.blend-size-unresolved`.
@@ -6836,6 +6919,50 @@ A labelled feature definition states the same three frames by name: `P` is
 `place_rec_ptr.local_sys`, `M` is the type-20 row of `trf_arr`, and `L` is the
 section-location `local_sys`. The same rule applies. A definition with no
 `place_rec_ptr.local_sys`, or with more than one, leaves the copy unplaced.
+
+A positional feature record can also name the feature that it copies. The record
+ends at the model fields `f6 02` of the next feature record that are followed by
+`e1` or `e3`. `e3 c0 ab cd` opens its source reference: `e1` is a null
+reference, and `e3 [f7 <class>] <feature id> e1 00 00` or
+`e3 e0 01 feat_id 00 <feature id> e0 00 ref_model_info 00 e1` names the source. A
+type-98 instruction `[f7 <class>] 62 18 f6 f6 <geometry id> <second> 00 00 01 00`
+names the geometry of the mirror plane. `<second>` is a geometry identifier or
+`f6`. A record with more than one source reference states no source, and a record
+with more than one type-98 instruction states no plane.
+
+`M` places a copy relative to the first feature of a chain of copies. The map
+from the named source to the copy is therefore `R = M(copy) · M(source)⁻¹`, where
+`M(source)` is the identity when the source has no type-20 row. When only a
+labelled definition of the source holds a type-20 row, `M(source)` is unread. A
+copy is a mirror of its source when `R` is a pure reflection within `1e-9`: its
+matrix is `I − 2nnᵀ` and its shift is parallel to `n`. The mirror plane has the
+normal `n` and goes through half that shift. A rotation, a translation, or a
+reflection with a shift along its plane is no mirror, and the step keeps its own
+operation.
+
+The step of a mirror names the step of the source and the feature of the one
+`ActDatums` plane with the named geometry identifier. The plane can be parallel
+to a model plane or tilted. These conditions apply:
+
+- The step of the source is before the step of the copy.
+- The datum plane, where it is read, is the plane of `R`. Without a read datum
+  plane, or when its step is not before the copy, the step keeps the plane of
+  `R`, its plane reference stays unread, and
+  `feature.mirror-plane-reference-unread` reports it.
+- The plane faces of the copy are the images of the plane faces of the source.
+  When both features have a complete envelope for each plane face and `R` keeps
+  the coordinate axes, each reflected box must equal one box of the copy.
+
+Equal records of one copied feature count once. A mirrored copy that fails a
+condition, names a plane but no source, has records that differ, or has an
+unread transform keeps its own operation with `feature.mirror-copy-unread`. A
+copied sketch, a copied datum, and a copy without faces keep their own steps
+without a loss.
+
+No read field states that the copy is dependent on its source. An independent
+copy can have the same faces, so faces that agree do not state it either. Each
+mirror step is therefore an assumption: the copy follows its source and keeps its
+shape. `feature.mirror-copy-assumed` reports it (`SP-4500`).
 
 A section with neither a placement header nor a labelled section location also
 shares the placement of its enclosing feature. When that feature is not a copy,

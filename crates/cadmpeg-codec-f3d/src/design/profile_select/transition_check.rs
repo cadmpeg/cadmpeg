@@ -15,7 +15,7 @@ use super::{
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
     analytic_segment_intersections, boundary_use_carrier, boundary_use_samples, detached_curves,
-    entities_share_carrier, profile_nesting, sketch_geometry_parameter_range,
+    entities_share_carrier, profile_nesting, run_together, sketch_geometry_parameter_range,
 };
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -79,6 +79,12 @@ struct Stored {
     hole_lost: Vec<FastSet<SketchEntityId>>,
     sides: FastMap<SketchEntityId, [bool; 2]>,
     hole_sides: FastMap<SketchEntityId, [bool; 2]>,
+    /// The traversal flags that the exterior rings of all stored regions give to
+    /// their curves.
+    exterior_sides: FastMap<SketchEntityId, [bool; 2]>,
+    /// The curves of hole rings that no exterior ring names with the area on the
+    /// inside of the hole, each with its traversal flag.
+    bare_holes: FastMap<SketchEntityId, bool>,
     closed: Vec<SketchProfileRegion>,
     assumed: Vec<SketchProfileRegion>,
     complete: bool,
@@ -176,6 +182,10 @@ impl Stored {
         let whole = entries.iter().all(|(_, curves, _)| !curves.is_empty());
         for (name, curves, reversed) in entries {
             self.absent |= curves.is_empty();
+            if let (true, [curve], Some(reversed)) = (outer, curves.as_slice(), reversed) {
+                let sides = self.exterior_sides.entry(curve.clone()).or_default();
+                sides[usize::from(reversed)] = true;
+            }
             if let ([curve], true) = (curves.as_slice(), region.is_some()) {
                 if let (true, Some(reversed)) = (outer || whole, reversed) {
                     let sides = if outer {
@@ -268,6 +278,21 @@ impl Stored {
                 self.hole_lost.push(around.cloned().collect());
             }
         }
+        let exterior_sides = &self.exterior_sides;
+        let is_bare = |curve: &SketchEntityId, reversed: bool| {
+            exterior_sides
+                .get(curve)
+                .is_none_or(|sides| !sides[usize::from(!reversed)])
+        };
+        let bare = self.hole_sides.iter().filter_map(|(curve, sides)| {
+            let reversed = match sides {
+                [true, false] => false,
+                [false, true] => true,
+                _ => return None,
+            };
+            is_bare(curve, reversed).then(|| (curve.clone(), reversed))
+        });
+        self.bare_holes = bare.collect();
     }
 }
 
@@ -292,6 +317,7 @@ pub(super) fn of_extrude(
     // the side by itself.
     if let (Some(stored), ShownBy::Material) = (&mut stored, shown_by) {
         stored.sides.clear();
+        stored.bare_holes.clear();
     }
     resolution.profile_work.note_skips_of(&work);
     match stored {
@@ -604,9 +630,18 @@ fn compare(
             .filter(|loops| own_rings::states_loops(&closed, loops, std::slice::from_ref(sketch)));
         return Ok(Checked::Stored(loops.unwrap_or(closed)));
     }
-    let Some(mut regions) = regions else {
+    let Some(shown) = regions else {
         return Ok(Checked::Refused);
     };
+    let mut regions = Vec::with_capacity(shown.len());
+    let mut fills_hole = false;
+    for region in shown {
+        if fills_stored_hole(&region, &stored, sketch, resolution)? {
+            fills_hole = true;
+        } else {
+            regions.push(region);
+        }
+    }
     let mut lacking = Vec::new();
     for region in &stored.closed {
         match covers(&regions, region, sketch, resolution)? {
@@ -628,7 +663,8 @@ fn compare(
     }
     let named = stored.absent || adds_no_outline(&regions, &stored, sketch, resolution);
     let held = holds_outline(&regions, &stored, sketch, resolution);
-    if !(held || left_by_edits(&regions, &stored, sketch, resolution))
+    let is_left = held || !fills_hole && left_by_edits(&regions, &stored, sketch, resolution);
+    if !is_left
         || !(named || rejoins_rings(&regions, &stored, sketch, resolution))
         || lies_on_other_sides(&regions, &stored, sketch, resolution)?
     {
@@ -1370,6 +1406,37 @@ fn lies_on_other_sides(
     Ok(other)
 }
 
+/// Whether `region` lies inside a stored hole ring that bounds it whole, and no
+/// stored exterior ring picks the area inside the hole.
+fn fills_stored_hole(
+    region: &SketchProfileRegion,
+    stored: &Stored,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let is_bounded = region_curves(region, sketch).is_some_and(|curves| {
+        !curves.is_empty()
+            && curves
+                .iter()
+                .all(|curve| stored.bare_holes.contains_key(*curve))
+            && !stored.exteriors.iter().any(|ring| {
+                let mut ring = ring.iter().peekable();
+                ring.peek().is_some()
+                    && ring.all(|curve| lies_on(curve, curves.iter().copied(), resolution))
+            })
+    });
+    if !is_bounded {
+        return Ok(false);
+    }
+    let sides = polygons(region, sketch, resolution)?
+        .and_then(|polygons| area_sides(region, &polygons, sketch, resolution));
+    Ok(sides.is_some_and(|sides| {
+        sides
+            .iter()
+            .all(|(curve, reversed)| stored.bare_holes.get(curve) == Some(&!*reversed))
+    }))
+}
+
 /// Each boundary curve of `region`, and whether the traversal that has the
 /// region on its left runs against the curve. `polygons` are the rings of the
 /// region.
@@ -1458,6 +1525,8 @@ fn outline_curves<'a>(
     )
 }
 
+/// Whether `curve` is one of `others`, lies on the line or circle of one, or runs
+/// along a spline or an elliptical curve of them.
 pub(super) fn lies_on<'a>(
     curve: &SketchEntityId,
     others: impl Iterator<Item = &'a SketchEntityId> + Clone,
@@ -1470,9 +1539,10 @@ pub(super) fn lies_on<'a>(
     let Some(curve) = find(curve) else {
         return false;
     };
-    others
-        .filter_map(find)
-        .any(|other| entities_share_carrier(&[curve, other], resolution.linear_tolerance))
+    let tolerance = resolution.linear_tolerance;
+    others.filter_map(find).any(|other| {
+        entities_share_carrier(&[curve, other], tolerance) || run_together(curve, other, tolerance)
+    })
 }
 
 pub(super) fn covers(

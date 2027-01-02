@@ -28,6 +28,7 @@ pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 mod tests;
 
 pub(crate) mod boundary;
+pub(crate) mod display_states;
 pub(crate) mod face_moves;
 pub(crate) mod flex;
 mod layered_map;
@@ -118,6 +119,7 @@ pub(crate) struct Walk {
     pub(crate) member_parts: Vec<(usize, reader::MemberPart)>,
     pub(crate) thread_values: Vec<reader::ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    pub(crate) wall_caps: Vec<usize>,
     /// The motions of the moves and copies of bodies.
     pub(crate) body_moves: Vec<reader::WalkedBodyMove>,
     pub(crate) turn_ends: Vec<(usize, u32)>,
@@ -533,6 +535,7 @@ fn finish(
         weld_beads,
         molds,
         thin_walls: r.thin_walls,
+        wall_caps: r.wall_caps,
         body_moves: r.body_moves,
         turn_ends: r.turn_ends,
         turn_faces: r.turn_faces,

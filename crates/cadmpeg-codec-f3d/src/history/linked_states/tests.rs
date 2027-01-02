@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::inferred_history_losses;
-use crate::test_support::history::history_scope;
 use crate::test_support::history::State;
+use crate::test_support::history::{component_context, history_scope};
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
@@ -104,18 +104,26 @@ fn a_body_link_in_the_history_of_the_candidate_faces_proves_that_history() {
             design_id: "2036".into(),
             design_reference: 8,
             length_assumed,
+            earlier: Vec::new(),
         }]
     };
-    let charged = |first: &[_], second: &[_]| {
+    let contexts = [component_context(
+        STREAM,
+        operands[0].context_id.as_str(),
+        "BREP.second.smbh",
+    )];
+    let charged_in = |naming_spaces: &[_], first: &[_], second: &[_]| {
         let histories = [
             linked_history("first", first),
             linked_history("second", second),
         ];
         let recipes = std::slice::from_ref(&recipe);
-        !inferred_history_losses(&operands, recipes, &scopes, &histories).is_empty()
+        !inferred_history_losses(&operands, recipes, &scopes, naming_spaces, &histories).is_empty()
     };
+    let charged = |first: &[_], second: &[_]| charged_in(&[], first, second);
     assert!(!charged(&[], &link(false)));
     assert!(charged(&link(false), &[]));
     assert!(charged(&link(false), &link(false)));
     assert!(charged(&[], &link(true)));
+    assert!(!charged_in(&contexts, &link(false), &[]));
 }

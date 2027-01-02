@@ -2062,6 +2062,30 @@ pub(super) fn entities_share_carrier(
     }
 }
 
+/// Whether two splines, or two elliptical curves, that are no construction
+/// geometry run along each other from end to end.
+pub(super) fn run_together(
+    left: &crate::design::sketches::SketchEntity,
+    right: &crate::design::sketches::SketchEntity,
+    tolerance: f64,
+) -> bool {
+    let whole = |entity: &crate::design::sketches::SketchEntity| {
+        let is_curved = matches!(
+            entity.geometry,
+            SketchGeometry::Curve(PlanarCurve::Nurbs(_) | PlanarCurve::Ellipse { .. })
+        );
+        (is_curved && !entity.construction).then(|| whole_curve_range(&entity.geometry))?
+    };
+    let ranges = whole(left).zip(whole(right));
+    ranges.is_some_and(|(left_range, right_range)| {
+        runs_coincide(
+            (&left.geometry, left_range),
+            (&right.geometry, right_range),
+            tolerance,
+        )
+    })
+}
+
 /// Whether two lines longer than `tolerance` lie on one line, or two arcs on
 /// one circle.
 fn segments_share_carrier(left: &PlanarSegment, right: &PlanarSegment, tolerance: f64) -> bool {
@@ -5850,6 +5874,30 @@ pub(super) fn boundary_use_carrier(
     curve_part(&entity.geometry, use_.parameter_range.endpoints())
 }
 
+/// Chords along a boundary use on a spline or an ellipse, in ascending order of
+/// its parameter, each off the curve by at most `error`. `work` holds the index
+/// of `entities`.
+pub(super) fn boundary_use_chords(
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    entities: &[crate::design::sketches::SketchEntity],
+    work: &ProfileGeometryWork,
+    error: f64,
+) -> Option<Vec<PlanarSegment>> {
+    let entity = boundary_use_entity(use_, entities, Some(work))?;
+    let [from, to] = use_.parameter_range.endpoints();
+    let (spans, range) = curve_spans(&entity.geometry, Some([from.min(to), from.max(to)]))?;
+    let chords = spans.chords(range, error, MAX_SUBDIVISIONS);
+    if chords.is_none() {
+        work.note(ProfileNotes::DENSIFICATION_SKIPPED);
+    }
+    Some(
+        chords?
+            .into_iter()
+            .map(|((start, end), _)| PlanarSegment::Line { start, end })
+            .collect(),
+    )
+}
+
 pub(super) fn curve_overlaps_boundary_use(
     curve: &crate::design::sketches::SketchEntity,
     use_: &crate::design::profiles::SketchProfileBoundaryUse,
@@ -6554,6 +6602,22 @@ fn directed_pieces(mut pieces: Vec<CertifiedPiece>, reversed: bool) -> Vec<Certi
     pieces
 }
 
+/// The spans of a spline or an ellipse, and the part of them in `range` where
+/// one is given. `None` for that part stands for all spans.
+fn curve_spans(
+    geometry: &SketchGeometry,
+    range: Option<[f64; 2]>,
+) -> Option<(PlanarSpans, Option<[f64; 2]>)> {
+    match geometry.curve()? {
+        PlanarCurve::Nurbs(curve) => Some((PlanarSpans::of_period(curve)?, range)),
+        curve @ PlanarCurve::Ellipse { range: own, .. } => {
+            let own = own.map_or([0.0, std::f64::consts::TAU], |own| own.map(Angle::get));
+            Some((elliptical_arcs::spans(curve, range.unwrap_or(own))?, None))
+        }
+        _ => None,
+    }
+}
+
 /// The pieces of a curve in the direction of its parameter, in `range` where
 /// one is given. The chords of a spline or an ellipse are off it by at most
 /// the square root of the tolerance and the scale of the curve.
@@ -6570,14 +6634,7 @@ fn certified_curve_pieces(
     if let Some(segment) = segment {
         return Some(vec![CertifiedPiece::Exact(segment)]);
     }
-    let (spans, range) = match geometry.curve()? {
-        PlanarCurve::Nurbs(curve) => (PlanarSpans::of_period(curve)?, range),
-        curve @ PlanarCurve::Ellipse { range: own, .. } => {
-            let own = own.map_or([0.0, std::f64::consts::TAU], |own| own.map(Angle::get));
-            (elliptical_arcs::spans(curve, range.unwrap_or(own))?, None)
-        }
-        _ => return None,
-    };
+    let (spans, range) = curve_spans(geometry, range)?;
     let scale = magnitude(&spans.bounds());
     let error = (tolerance * scale)
         .sqrt()

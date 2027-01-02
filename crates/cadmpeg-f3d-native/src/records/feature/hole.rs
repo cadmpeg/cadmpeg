@@ -482,8 +482,17 @@ impl DesignHoleConstruction {
                 {
                     return Some(vec![self.locations.first()?.stored_entry()]);
                 }
-                self.centered_on_edge_axis()
-                    .then_some(vec![(&self.position, &self.frame)])
+                let carrier = self.frame.point(self.position)?.map(FiniteReal::get);
+                if self.centered_on_edge_axis(carrier) {
+                    return Some(vec![(&self.position, &self.frame)]);
+                }
+                let face_point = self.locations.iter().find(|location| {
+                    location.reference_type == POINT_DATA_HOST_POINT
+                        && location
+                            .own_point()
+                            .is_some_and(|point| self.centered_on_edge_axis(point))
+                })?;
+                Some(vec![face_point.stored_entry()])
             }
             HOLE_CARRIER_PLANE_POINT => match self.locations.as_slice() {
                 [location]
@@ -498,14 +507,13 @@ impl DesignHoleConstruction {
         }
     }
 
-    /// Whether face points and edge centers place the Hole at the carrier
-    /// position: the face points lie in the plane through that position across
-    /// the carrier normal, and the edge centers on the line along the normal.
-    fn centered_on_edge_axis(&self) -> bool {
-        let (Some(origin), Some(normal)) = (self.frame.point(self.position), self.normal()) else {
+    /// Whether face points and edge centers place the Hole at `origin`: the face
+    /// points lie in the plane through that position across the carrier normal,
+    /// and the edge centers on the line along the normal.
+    fn centered_on_edge_axis(&self, origin: [f64; 3]) -> bool {
+        let Some(normal) = self.normal() else {
             return false;
         };
-        let origin = origin.map(FiniteReal::get);
         let lies = |location: &DesignHoleLocation| {
             let Some(point) = location.own_point() else {
                 return false;
@@ -739,7 +747,8 @@ pub struct DesignHoleFaceSelection {
     pub next_byte_offset: u64,
 }
 
-/// The face of the state before a Hole that its stored placement selects.
+/// The face of the state before a Hole that its stored placement or the names of
+/// its face selection select.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignPlacementFace {
@@ -751,6 +760,9 @@ pub struct DesignPlacementFace {
     /// surface.
     #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
     pub replaced: bool,
+    /// Whether the names of the face selection give the face.
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub named: bool,
 }
 
 /// What states the start face of a Hole.
@@ -762,12 +774,15 @@ pub enum StartFaceEvidence {
     Placement,
     /// The stored placement, on a face that the transition replaces.
     ReplacedFace,
+    /// The names of the face selection, which selects no face by itself.
+    Named,
 }
 
 impl DesignPlacementFace {
     pub fn evidence(self) -> StartFaceEvidence {
         match self {
             Self { drilled: true, .. } => StartFaceEvidence::Stated,
+            Self { named: true, .. } => StartFaceEvidence::Named,
             Self { replaced: true, .. } => StartFaceEvidence::ReplacedFace,
             Self { .. } => StartFaceEvidence::Placement,
         }
@@ -1089,6 +1104,30 @@ mod tests {
             .locations
             .extend(carrier(19, A, &[(5, BEHIND)]).locations);
         assert_eq!(entry_points(&on_plane), None);
+    }
+
+    /// f3d.md: the axis of the edge meets the start face at the face point, and
+    /// the carrier position lies beside that axis, or on it away from the face.
+    #[test]
+    fn a_face_point_on_the_axis_of_an_edge_places_the_hole_away_from_the_carrier() {
+        const EDGE: [f64; 3] = [3.0, 1.5, 2.6];
+        for points in [
+            &[(17, B), (5, EDGE)][..],
+            &[(5, EDGE), (17, B)],
+            &[(17, A), (5, EDGE), (17, B)],
+        ] {
+            for position in [A, [2.9, 1.5, 7.0], [3.0, 1.5, 7.0]] {
+                let hole = carrier(19, position, points);
+                assert_eq!(entry_points(&hole), Some(vec![B]), "{points:?}");
+                for location in &hole.locations {
+                    let at_entry = location.position == crate::bytes::test_support::reals(B);
+                    assert_eq!(hole.enters_at(location), at_entry);
+                }
+            }
+        }
+        // The axes of two edges do not meet the face at one point.
+        let apart = [(17, B), (5, EDGE), (5, [3.0, 1.6, 2.6])];
+        assert_eq!(entry_points(&carrier(19, A, &apart)), None);
     }
 
     #[test]

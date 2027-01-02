@@ -747,6 +747,21 @@ pub(crate) mod link_cns_2d_long {
     pub(crate) const LAST_WORD: usize = 26;
 }
 
+/// Byte offsets for the `embedded_spline_2d` record.
+///
+/// Spec §5.5. Record length 51 B.
+///
+/// ```text
+/// Offsets start at the marker, which has no fixed offset in the proxy.
+/// ```
+pub(crate) mod embedded_spline_2d {
+    /// Stated value of `marker` (`bytes[19]`). Spec §5.5.
+    pub(crate) const MARKER_VALUE: [u8; 19] = [
+        0x02, 0x00, 0x43, 0x83, 0x94, 0xe1, 0xd3, 0xcd, 0x11, 0x8a, 0xea, 0x08, 0x00, 0x36, 0x01,
+        0xb4, 0x4a, 0x00, 0x00,
+    ];
+}
+
 /// Byte offsets for the `sketch_dim_header` record.
 ///
 /// Spec §5.5. Record length 18 B.
@@ -815,6 +830,8 @@ pub(crate) mod sketch_dim_compact_operand {
 pub(crate) mod sketch_dim_short_operand {
     /// Record length in bytes. Spec §5.5.
     pub(crate) const LEN: usize = 22;
+    /// Offset of `point_index` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const POINT_INDEX: usize = 18;
 }
 
 /// Byte offsets for the `sketch_dim_after_operands` record.
@@ -2163,10 +2180,22 @@ pub(crate) mod reference_plane_construction {
 ///
 /// Spec §5.2. Record length 42 B.
 pub(crate) mod bsp_curve_2d {
+    /// Offset of `body` (`bytes[32]`). Spec §5.2.
+    pub(crate) const BODY: usize = 10;
+}
+
+/// Byte offsets for the `spline_body_2d` record.
+///
+/// Spec §5.2. Record length 32 B.
+///
+/// ```text
+/// Offsets start at the spline body. The poles, one byte, the knot count, the multiplicities and the knots follow from `first_pole_x`.
+/// ```
+pub(crate) mod spline_body_2d {
     /// Offset of `pole_count` (`u32`, little-endian). Spec §5.2.
-    pub(crate) const POLE_COUNT: usize = 18;
+    pub(crate) const POLE_COUNT: usize = 8;
     /// Offset of `first_pole_x` (`f64`, little-endian). Spec §5.2.
-    pub(crate) const FIRST_POLE_X: usize = 26;
+    pub(crate) const FIRST_POLE_X: usize = 16;
 }
 
 /// Byte offsets for the `part_copy` record.

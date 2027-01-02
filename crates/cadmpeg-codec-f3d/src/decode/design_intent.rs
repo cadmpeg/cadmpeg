@@ -2377,6 +2377,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &revolutions,
         &crate::history::swept_selections::Sources {
             scopes: &design.design_parameter_scopes,
+            scope_histories: &scope_histories,
             groups: &design.design_construction_operand_groups,
             faces: &design.design_face_operands,
             bodies: &design.design_body_recipe_operands,
@@ -2416,10 +2417,26 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             &extrusions,
         )?,
     );
+    let operands = crate::design::decode::operands::sketch_profiles::absent_sketch_operands(
+        scan,
+        &design.design_construction_operand_groups,
+        &extrusions,
+        &sketchless,
+    )?;
+    sketchless.extend(operands);
+    let cached = crate::design::decode::operands::sketch_profiles::cached_face_profiles(
+        scan,
+        &design.design_construction_operand_groups,
+        &extrusions,
+        &lost,
+        &sketchless,
+    )?;
+    sketchless.extend(cached);
     crate::history::extrude_target::absent_sketch::component_turn::drop_turned(
         scan,
         &mut sketchless,
         &crate::history::extrude_target::absent_sketch::component_turn::Sources {
+            extrusions: &extrusions,
             scopes: &design.design_parameter_scopes,
             types: &prereqs.design_types,
             naming_spaces: &prereqs.design_component_naming_spaces,
@@ -2565,7 +2582,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         },
     ));
     losses.extend(selection_work.losses());
-    crate::history::binding_histories::bind_tail_history_sweep(
+    losses.extend(crate::history::binding_histories::bind_tail_history_sweep(
         ctx,
         crate::history::binding_histories::TailHistoryInputs {
             trim_operations: &mut design.design_surface_trim_operations,
@@ -2578,7 +2595,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
         },
-    )?;
+    )?);
     let inserted_kinds = crate::history::feature_outputs::inserted_body_kinds(
         &design.design_parameter_scopes,
         &design.asm_histories,
@@ -2624,6 +2641,13 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             occurrences: products.occurrences,
         },
     ));
+    crate::design::operand_losses::OperandOwners {
+        scopes: &design.design_parameter_scopes,
+        timeline_scopes: &timeline_scopes,
+        groups: &design.design_construction_operand_groups,
+        faces: &design.design_face_operands,
+    }
+    .state_features(&mut losses);
     let phase_one_headers = prereqs
         .design_record_headers
         .iter()
@@ -3683,6 +3707,19 @@ fn extend_related_design_records(
         asm_histories,
         prereqs.feature_timelines().unwrap_or_default(),
         &mut scope_history_losses,
+    );
+    let source_losses = crate::history::body_recipe_sources::bind(
+        &mut design.design_body_recipe_operands,
+        &prereqs.construction_recipes,
+        &design.design_parameter_scopes,
+        &prereqs.design_component_naming_spaces,
+        asm_histories,
+        &history_draft,
+    );
+    scope_history_losses.extend(
+        source_losses
+            .into_iter()
+            .filter(|loss| !profile_losses.contains(loss)),
     );
     let owner_sources = owner_sources_res?;
     let lineage_scopes = crate::history::compact_lineage::bind(

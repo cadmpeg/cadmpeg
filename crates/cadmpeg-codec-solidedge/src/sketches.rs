@@ -25,7 +25,6 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -57,6 +56,8 @@ mod profile_sets;
 pub(crate) use profile_sets::parse as profile_set_members;
 pub(crate) mod relations;
 pub(crate) use relations::{constraint_id, HoleDiameter};
+mod spline_record;
+use spline_record::spline_body;
 
 const PART_CLASS: &str = "CLSID_JMPart";
 const PROFILE_CLASS: &str = "CLSID_JProfile";
@@ -147,18 +148,14 @@ const LOFT_GUIDE_FIRST: usize = sweep_list_header::LEN - sweep_list_header::COUN
 const EPS_AXIS_UNIT: f64 = 1e-6;
 const EPS_AXIS_ORTHO: f64 = 1e-6;
 const REAL: usize = 8;
-const POLE_LEN: usize = 2 * REAL;
 /// A member identifier that names no object (§5.1).
 const NO_MEMBER: u32 = 0xFFFF_FFFF;
 /// A member identifier that marks construction geometry in the first member
 /// table (§5.1).
 const CONSTRUCTION_SENTINEL: u32 = 0xFFFF_FFFD;
 const WORD: usize = 4;
-const KNOT_ENTRY_LEN: usize = WORD + REAL;
 const NORMAL_OFFSET: usize = profile::NORMAL - profile::ORIGIN;
 const X_AXIS_OFFSET: usize = profile::X_AXIS - profile::ORIGIN;
-/// Bytes from the last pole of a spline to its knot count (§5.2).
-const SPLINE_KNOT_COUNT: usize = 1;
 
 fn profile_offsets(function: &str) -> &'static [usize] {
     match function {
@@ -761,68 +758,8 @@ fn direction_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool 
         .is_some_and(|direction| !matches!(direction, CLOCKWISE | COUNTERCLOCKWISE))
 }
 
-/// A spline: its poles, then its distinct knots with their multiplicities
-/// (§5.2).
 fn spline(bytes: &[u8]) -> Option<PlanarCurve> {
-    let (pole_rows, poles_end) = crate::counted_rows(
-        bytes,
-        bsp_curve_2d::POLE_COUNT,
-        bsp_curve_2d::FIRST_POLE_X,
-        POLE_LEN,
-    )?;
-    let pole_count = pole_rows.chunks_exact(POLE_LEN).len();
-    let mut poles = Vec::new();
-    for index in 0_usize..pole_count {
-        let offset = index
-            .checked_mul(POLE_LEN)
-            .and_then(|step| bsp_curve_2d::FIRST_POLE_X.checked_add(step))?;
-        poles.push(point(bytes, offset)?);
-    }
-    let knot_count_at = poles_end.checked_add(SPLINE_KNOT_COUNT)?;
-    let multiplicities_at = knot_count_at.checked_add(WORD)?;
-    let (knot_rows, _) = crate::counted_span(bytes, knot_count_at, KNOT_ENTRY_LEN)?;
-    let knot_count = knot_rows.chunks_exact(KNOT_ENTRY_LEN).len();
-    let values_at = knot_count
-        .checked_mul(WORD)
-        .and_then(|len| multiplicities_at.checked_add(len))?;
-    let mut knots = Vec::new();
-    let mut order = 0_usize;
-    let mut max_knots = 0_usize;
-    let mut total_knots = 0_usize;
-    let mut previous = None;
-    for index in 0_usize..knot_count {
-        let mult_at = index
-            .checked_mul(WORD)
-            .and_then(|step| multiplicities_at.checked_add(step))?;
-        let multiplicity = usize::try_from(View::u32_le_at(bytes, mult_at)?).ok()?;
-        if multiplicity == 0 || multiplicity > pole_count {
-            return None;
-        }
-        if index == 0 {
-            order = multiplicity;
-            max_knots = pole_count.checked_add(order)?;
-        }
-        total_knots = total_knots.checked_add(multiplicity)?;
-        if total_knots > max_knots {
-            return None;
-        }
-        let value_at = index
-            .checked_mul(REAL)
-            .and_then(|step| values_at.checked_add(step))?;
-        let value = View::f64_le_at(bytes, value_at)?;
-        if previous.is_some_and(|previous| value <= previous) {
-            return None;
-        }
-        previous = Some(value);
-        knots.extend(std::iter::repeat_n(value, multiplicity));
-    }
-    if total_knots != max_knots {
-        return None;
-    }
-    let degree = u32::try_from(order.checked_sub(1)?).ok()?;
-    PcurveNurbs::from_lanes(degree, knots, poles, None, false)
-        .ok()
-        .map(PlanarCurve::Nurbs)
+    spline_body(bytes.get(bsp_curve_2d::BODY..)?).map(PlanarCurve::Nurbs)
 }
 
 enum Member {
@@ -2129,6 +2066,22 @@ pub(crate) fn project(
             )),
         );
     }
+    if projected.assumed_indices > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionPointsAssumed.note(format!(
+                "{} sketch dimensions name a point by an index whose meaning is assumed in records \
+                 with 22-byte operands",
+                projected.assumed_indices
+            )),
+        );
+    }
+    if projected.assumed_extremes > 0 {
+        losses.push(SolidEdgeLossCode::SketchExtremePointAssumed.note(format!(
+            "{} sketch relations read keypoint selector 0x100 as an extreme point of an arc or a \
+             circle and state its centre",
+            projected.assumed_extremes
+        )));
+    }
     if projected.assumed_kinds > 0 {
         losses.push(SolidEdgeLossCode::SketchDimensionKindAssumed.note(format!(
             "{} sketch dimensions of kind 9 without a trailing value are read as twice a distance",
@@ -2173,6 +2126,13 @@ pub(crate) fn project(
                 projected.external_projections
             )),
         );
+    }
+    if projected.polynomial_operands > 0 {
+        losses.push(SolidEdgeLossCode::SketchPolynomialAssumed.note(format!(
+            "{} sketch relations use a projected spline read as polynomial; no weight field is \
+             known",
+            projected.polynomial_operands
+        )));
     }
     for ((class, reason), count) in projected.unread {
         losses.push(relations_unread(&class, reason, count));

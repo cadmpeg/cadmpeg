@@ -3,6 +3,7 @@
 use crate::native::frame::FiniteFrame;
 use crate::native::{parse_finite, PropertyRecord};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector3;
@@ -79,7 +80,7 @@ fn placement_value_components(
     if property.type_name != "App::PropertyPlacement" {
         return Err(PlacementIssue::RuntimeType);
     }
-    let Some(value) = property.sole_value("PropertyPlacement") else {
+    let Some(value) = property.sole_value(crate::property_type::PLACEMENT_TAG) else {
         return Err(if property.values().len() == 1 {
             PlacementIssue::ValueTag
         } else {
@@ -107,8 +108,8 @@ fn placement_value_components(
         let unit = Vector3::from(unit);
         let (x, y, z) = (unit.x, unit.y, unit.z);
         let half_angle = angle.get() / 2.0;
-        let scale = half_angle.sin();
-        let components = [x * scale, y * scale, z * scale, half_angle.cos()];
+        let (scale, real) = half_angle.portable_sin_cos();
+        let components = [x * scale, y * scale, z * scale, real];
         let [Some(q0), Some(q1), Some(q2), Some(q3)] = components.map(FiniteReal::new) else {
             return Err(PlacementIssue::Rotation);
         };
@@ -152,7 +153,7 @@ fn placement_components_admitted(values: FiniteVector<7>) -> Option<FiniteFrame>
 const EPS_PITCH_POLE: f64 = 16.0 * f64::EPSILON;
 
 pub(crate) fn placement_axis_angle(property: &PropertyRecord) -> Option<([f64; 3], f64)> {
-    let value = property.sole_value("PropertyPlacement")?;
+    let value = property.sole_value(crate::property_type::PLACEMENT_TAG)?;
     let number = |name: &str| parse_finite(value.attributes.get(name)?);
     Some(([number("Ox")?, number("Oy")?, number("Oz")?], number("A")?))
 }

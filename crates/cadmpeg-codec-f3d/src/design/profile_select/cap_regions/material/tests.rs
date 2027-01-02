@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{PlaneFrame, Sampled};
-use super::{changed_regions, outlines, Change};
+use super::{changed_regions, outlines, Change, Undecided};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
 use crate::design::profile_select::ring_names::RingNames;
@@ -14,15 +14,17 @@ use crate::test_support::history::{delta_state, edge_sample, history, plane_face
 use cadmpeg_f3d_native::history_records::{
     AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalEdge, AsmHistoricalEntityDelta, AsmHistoricalEnvelope, AsmHistoricalFaceSense,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPickTags, AsmHistoricalPlane,
+    AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::BTreeSet;
 
+mod curved_sides;
 mod cylinders;
 mod idle_regions;
 mod islands;
@@ -252,12 +254,35 @@ fn picked_regions(
 /// The picked regions, and how many regions the names rule out.
 fn regions_with_names(
     entities: &[SketchEntity],
-    [before, after]: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
+    states: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
     travel: &ExtrudeTravel,
     names: Option<&RingNames>,
 ) -> Option<(Vec<SketchProfileRegion>, usize)> {
-    let states = [(2, after), (1, before)]
-        .into_iter()
+    regions_by(entities, states.into(), travel, (names, Undecided::Refused))
+}
+
+/// As [`regions_with_names`], for a step from the first of `states` to the last
+/// one.
+fn regions_after(
+    entities: &[SketchEntity],
+    states: Vec<(AsmHistoricalTopology, Vec<AsmEntityVersion>)>,
+    travel: &ExtrudeTravel,
+    names: Option<&RingNames>,
+) -> Option<(Vec<SketchProfileRegion>, usize)> {
+    regions_by(entities, states, travel, (names, Undecided::Refused))
+}
+
+/// As [`regions_after`], with the given reading of the regions that the names
+/// decide neither way.
+fn regions_by(
+    entities: &[SketchEntity],
+    states: Vec<(AsmHistoricalTopology, Vec<AsmEntityVersion>)>,
+    travel: &ExtrudeTravel,
+    rings: (Option<&RingNames>, Undecided),
+) -> Option<(Vec<SketchProfileRegion>, usize)> {
+    let last = i64::try_from(states.len()).unwrap();
+    let states = (1..)
+        .zip(states)
         .map(|(state, (topology, versions))| {
             (
                 delta_state(
@@ -269,13 +294,13 @@ fn regions_with_names(
                 versions,
             )
         })
-        .collect();
+        .collect::<Vec<_>>();
     let history = history(
         "synthetic:test:history#changed-material".into(),
         0,
         None,
         false,
-        states,
+        states.into_iter().rev().collect(),
     );
     let shown = crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
@@ -290,9 +315,9 @@ fn regions_with_names(
                 profile_work: &work,
                 ctx,
             },
-            (2, 1),
+            (last, 1),
             travel,
-            names,
+            rings,
         )
     })
     .unwrap()?;
@@ -318,6 +343,34 @@ fn a_cut_through_a_body_shows_the_region_whose_material_it_removes() {
     assert_eq!(
         picked(&before, &after, DesignExtrudeOperation::Cut),
         Some(middle_cell())
+    );
+}
+
+#[test]
+fn a_step_after_a_state_that_changes_no_body_shows_its_region() {
+    let before = body(&[block(10, [0.0, 3.0], -1.0, 2.0)]);
+    let after = body(&[
+        block(11, [0.0, 1.0], -1.0, 2.0),
+        block(12, [2.0, 3.0], -1.0, 2.0),
+    ]);
+    let through = travel(
+        DesignExtrudeOperation::Cut,
+        TravelSides::One(TravelEnd::ThroughAll),
+    );
+    let picked_after = |between: AsmHistoricalTopology| {
+        let states = [&before, &between, &after].map(|state| (state.clone(), Vec::new()));
+        regions_after(&cells(), states.into(), &through, None).map(|(regions, _)| regions.len())
+    };
+    let mut tagged = before.clone();
+    tagged.pick_tags.push(AsmHistoricalPickTags {
+        entity_ref: 10_000,
+        entity_kind: AsmHistoricalEntityKind::Face,
+        picks: vec![3],
+    });
+    assert_eq!(picked_after(tagged), Some(1));
+    assert_eq!(
+        picked_after(body(&[block(10, [0.0, 3.0], -1.0, 1.5)])),
+        None
     );
 }
 
@@ -667,6 +720,71 @@ fn an_unread_face_that_the_step_changes_hides_the_change() {
         assert_eq!(
             picked_from([before, after], DesignExtrudeOperation::Cut),
             None
+        );
+    }
+}
+
+/// The top of the middle block with one more loop, of an edge at one point.
+fn with_an_edge_at_one_point(mut topology: AsmHistoricalTopology) -> AsmHistoricalTopology {
+    const TOP: i64 = 12_001;
+    let [ring, edge, vertex] = [90_000, 90_001, 90_002];
+    let point = Point3::new(1.5, 0.5, 2.0);
+    for row in &mut topology.face_loops {
+        if row.owner_ref == TOP {
+            row.member_refs.push(ring);
+        }
+    }
+    topology.loop_coedges.push(AsmHistoricalRelation {
+        owner_ref: ring,
+        member_refs: vec![edge],
+    });
+    topology.coedge_topology.push(AsmHistoricalCoedge {
+        coedge: edge,
+        owner_loop: ring,
+        edge,
+        next: 0,
+        previous: 0,
+        radial_next: 0,
+    });
+    topology.edge_vertices.push(AsmHistoricalEdge {
+        edge,
+        start_vertex: vertex,
+        end_vertex: vertex,
+    });
+    topology.vertex_points.push(AsmHistoricalCarrierBinding {
+        entity: vertex,
+        carrier: vertex + 100,
+    });
+    topology.point_positions.push(AsmHistoricalPoint {
+        point: vertex + 100,
+        position: point,
+    });
+    topology
+        .edge_curves
+        .push(AsmHistoricalOptionalCarrierBinding {
+            entity: edge,
+            carrier: Some(edge + 100),
+        });
+    topology.edge_envelopes.push(AsmHistoricalEnvelope {
+        entity: edge,
+        boundary: Vec::new(),
+        low: point,
+        high: point,
+    });
+    topology
+}
+
+#[test]
+fn an_edge_at_one_point_of_a_face_hides_nothing() {
+    let blocks = row([[-1.0, 2.0]; 2]);
+    let full = with_an_edge_at_one_point(body(&blocks));
+    let open = body(&[blocks[0], blocks[2]]);
+    let mut without_box = full.clone();
+    without_box.edge_envelopes.retain(|_| false);
+    for (full, expected) in [(full, Some(middle_cell())), (without_box, None)] {
+        assert_eq!(
+            picked_from([full, open.clone()], DesignExtrudeOperation::Cut),
+            expected
         );
     }
 }
@@ -1440,7 +1558,7 @@ fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
     let cut = DesignExtrudeOperation::Cut;
     let through = travel(cut, TravelSides::One(TravelEnd::ThroughAll));
     let work = ProfileGeometryWork::new();
-    let outlines = outlines(&sampled, &entities, &work).unwrap();
+    let outlines = outlines(&sampled, &entities, &work, TOLERANCE).unwrap();
     let shown = super::picked(&change, &through, (&sampled, &outlines), TOLERANCE);
     shown.is_some_and(|(shown, _)| {
         let regions = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();

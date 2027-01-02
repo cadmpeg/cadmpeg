@@ -2,6 +2,8 @@
 //! Decoding for ISO 14739-1 PRC streams and 3D PDF containers into
 //! [`cadmpeg_ir::CadIr`] through the typed bitstream readers in [`crate::read`].
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,6 +14,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity, SourceMeta};
 
 use crate::bodies::BodySlot;
@@ -41,6 +44,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     record_container_attributes(&opened, &mut attributes, &mut declared);
     let mut losses = std::mem::take(&mut opened.losses);
+    let mut given_up = std::mem::take(&mut opened.given_up);
 
     let mut has_any_model_section = false;
     let mut totals = Totals::default();
@@ -83,7 +87,28 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             continue;
         }
 
-        let model = read::read_stream(ctx, stream.view, &stream.header, &stream.structure_spans)?;
+        let model = match ctx.run_part(|| {
+            read::read_stream(
+                ctx,
+                stream.view,
+                &stream.header,
+                &stream.structure_spans,
+                &mut given_up,
+            )
+        })? {
+            Ok(model) => model,
+            Err(error) => {
+                let reason = error.to_string();
+                let part = Part::new("prc", "stream", stream.view, [ArenaClass::Model])
+                    .named(format!("prc-stream[{stream_idx}]"))
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(PrcLossCode::SectionUnreadable.note(format!(
+                    "PRC stream[{stream_idx}] failed to decode: {reason}"
+                )));
+                continue;
+            }
+        };
         record_sections(&model, stream_idx, &mut totals, &mut losses)?;
         record_first_globals(&model, stream_idx, &mut attributes);
 
@@ -210,12 +235,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         dialect::layers(opened.dialect, declared),
         attributes,
     ));
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     body.losses.extend(losses);
     body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_transferred_geometry());
     Ok(Decoded {
         ir,
         body,
-        source_fidelity: SourceFidelity::for_root(root),
+        source_fidelity,
     })
 }
 

@@ -2,6 +2,8 @@
 //! Bounded ISO 14739-1 PRC binary header, file-structure table, section
 //! framing, and `ModelFileData` bitstream metadata reader.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{u64_from_index, ParseError, View};
 use cadmpeg_core::CodecError;
@@ -305,7 +307,7 @@ fn parse_header_inner(mut view: View<'_>) -> Result<PrcHeader, PrcParseError> {
     let counted = view
         .counted(u64::from(fs_count_u32), 24)
         .ok_or_else(|| PrcParseError("PRC file structure table exceeds remaining bytes".into()))?;
-    let mut file_structures = Vec::with_capacity(counted.get());
+    let mut file_structures = Vec::new();
     for _ in 0..counted.get() {
         let uuid = read_uuid(&mut view)?;
         let reserved = view.req_u32_le()?;
@@ -320,7 +322,7 @@ fn parse_header_inner(mut view: View<'_>) -> Result<PrcHeader, PrcParseError> {
         let sec_counted = view.counted(u64::from(n_offsets_u32), 4).ok_or_else(|| {
             PrcParseError("PRC section offset table exceeds remaining bytes".into())
         })?;
-        let mut section_offsets = Vec::with_capacity(sec_counted.get());
+        let mut section_offsets = Vec::new();
         for _ in 0..sec_counted.get() {
             section_offsets.push(view.req_u32_le()?);
         }
@@ -424,7 +426,7 @@ pub(crate) fn structure_section_spans(
             "PRC file structure {index} end ({structure_end}) exceeds stream length ({effective_limit})"
         )));
     }
-    let mut spans = Vec::with_capacity(info.section_offsets.len());
+    let mut spans = Vec::new();
     for (slot, &raw_start) in info.section_offsets.iter().enumerate() {
         let start = usize::try_from(raw_start)
             .map_err(|_| CodecError::Malformed("PRC section offset overflows usize".into()))?;
@@ -477,10 +479,8 @@ pub(crate) fn model_file_span(
 
 /// Formats a 4-word PRC UUID as hyphen-separated lowercase hexadecimal.
 pub(crate) fn format_uuid(uuid: [u32; 4]) -> String {
-    format!(
-        "{:08x}-{:08x}-{:08x}-{:08x}",
-        uuid[0], uuid[1], uuid[2], uuid[3]
-    )
+    let [a, b, c, d] = uuid;
+    format!("{a:08x}-{b:08x}-{c:08x}-{d:08x}")
 }
 
 fn read_uuid(view: &mut View<'_>) -> Result<[u32; 4], PrcParseError> {
@@ -504,7 +504,7 @@ fn read_uncompressed_blocks(view: &mut View<'_>) -> Result<Vec<UncompressedBlock
     let counted = view.counted(u64::from(count_u32), 4).ok_or_else(|| {
         PrcParseError("PRC uncompressed file list exceeds remaining bytes".into())
     })?;
-    let mut blocks = Vec::with_capacity(counted.get());
+    let mut blocks = Vec::new();
     for _ in 0..counted.get() {
         let size = view.req_u32_le()?;
         let size_usize = usize::try_from(size)
