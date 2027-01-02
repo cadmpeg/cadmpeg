@@ -88,20 +88,17 @@ impl RegistryDeclaration<'_> {
 pub(crate) fn registry_token_at(tail: &[u8], offset: usize) -> Option<RegistryToken> {
     let prefix = *tail.get(offset)?;
     let width = super::state_index::index_token_width(prefix)?;
+    let raw = tail.get(offset..offset.checked_add(width)?)?;
+    let number = super::state_index::index_token_value(raw);
     let value = match width {
         1 => RegistryValue::Direct(prefix),
-        2 => {
-            let next = u16::from(*tail.get(offset.checked_add(1)?)?);
-            let base = (u16::from(prefix & 0x0f) << 8) | next;
-            RegistryValue::Compact(base.checked_add(1)?)
-        }
-        3 => {
-            let high = u32::from(*tail.get(offset.checked_add(1)?)?);
-            let low = u32::from(*tail.get(offset.checked_add(2)?)?);
-            RegistryValue::Wide(
-                ((u32::from(prefix & 0x0f) << 16) | (high << 8) | low).checked_add(1)?,
-            )
-        }
+        2 => RegistryValue::Compact(u16::try_from(number).ok()?.checked_add(1)?),
+        // A registry token also takes the low bit of `f1` (`siemens_nx.md` §3.3).
+        3 => RegistryValue::Wide(
+            number
+                .checked_add(if prefix == 0xf1 { 0x1_0000 } else { 0 })?
+                .checked_add(1)?,
+        ),
         _ => return None,
     };
     Some(RegistryToken(value))

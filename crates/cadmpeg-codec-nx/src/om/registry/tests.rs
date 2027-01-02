@@ -237,3 +237,15 @@ fn field_definitions_scans_past_256_bytes_of_plain_declarations() {
         assert_eq!(scanned.last().map(|f| f.name), Some("m_last"));
     });
 }
+
+#[test]
+fn a_wide_registry_token_takes_the_low_bit_of_its_marker_and_counts_from_one() {
+    for (bytes, value) in [
+        ([0x90, 0x00, 0x02], 3),
+        ([0xa2, 0x00, 0x02], 0x2_0003),
+        ([0xf1, 0x00, 0x02], 0x1_0003),
+    ] {
+        let token = crate::om::registry::registry_token_at(&bytes, 0).expect("wide token");
+        assert_eq!((token.value(), token.width()), (value, 3));
+    }
+}

@@ -2,74 +2,49 @@
 //! Complete operation-state tagged integer tokens.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::number_token::read_number;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TokenBytes {
-    Short([u8; 3]),
-    Medium([u8; 4]),
-    Wide([u8; 5]),
+pub(crate) struct StateTaggedValue {
+    bytes: [u8; 5],
+    width: usize,
+    value: u32,
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StateTaggedValue(TokenBytes);
 
 impl StateTaggedValue {
     pub(crate) fn read_at(bytes: &[u8], at: usize) -> Option<Self> {
-        let token = match bytes.get(at..)? {
-            [marker @ 0xa0..=0xbf, a, b, ..] => TokenBytes::Short([*marker, *a, *b]),
-            [marker @ 0xc0..=0xdf, a, b, c, ..] => TokenBytes::Medium([*marker, *a, *b, *c]),
-            [marker @ (0xe0 | 0xff), a, b, c, d, ..] => TokenBytes::Wide([*marker, *a, *b, *c, *d]),
-            _ => return None,
-        };
-        Some(Self(token))
+        // The forms of one and two bytes are not tagged values.
+        if *bytes.get(at)? < 0xa0 {
+            return None;
+        }
+        let mut end = at;
+        let number = read_number(bytes, &mut end)?;
+        let raw = bytes.get(at..end)?;
+        let mut stored = [0; 5];
+        stored.get_mut(..raw.len())?.copy_from_slice(raw);
+        Some(Self {
+            bytes: stored,
+            width: raw.len(),
+            value: u32::try_from(number & i64::from(u32::MAX)).ok()?,
+        })
     }
 
     pub(super) fn raw(&self) -> &[u8] {
-        match &self.0 {
-            TokenBytes::Short(bytes) => bytes,
-            TokenBytes::Medium(bytes) => bytes,
-            TokenBytes::Wide(bytes) => bytes,
-        }
+        self.bytes.get(..self.width).unwrap_or_default()
     }
 
     pub(crate) fn marker(self) -> u8 {
-        match self.0 {
-            TokenBytes::Short([marker, ..])
-            | TokenBytes::Medium([marker, ..])
-            | TokenBytes::Wide([marker, ..]) => marker,
-        }
+        self.bytes[0]
     }
 
     /// The number that the token states (`siemens_nx.md` §3.4), as the 32-bit
     /// word of its two's complement.
     pub(crate) fn value(self) -> u32 {
-        match self.0 {
-            TokenBytes::Short([marker, a, b]) => {
-                // `b0..bf` state the numbers from -2^20.
-                let high = if marker < 0xb0 {
-                    u32::from(marker & 0x0f)
-                } else {
-                    u32::from(marker) | 0xfff0
-                };
-                (high << 16) | (u32::from(a) << 8) | u32::from(b)
-            }
-            TokenBytes::Medium([marker, a, b, c]) => {
-                // `d0..df` state the numbers from -2^28.
-                let high = if marker < 0xd0 {
-                    marker & 0x0f
-                } else {
-                    marker | 0xf0
-                };
-                (u32::from(high) << 24) | (u32::from(a) << 16) | (u32::from(b) << 8) | u32::from(c)
-            }
-            TokenBytes::Wide([_, a, b, c, d]) => {
-                (u32::from(a) << 24) | (u32::from(b) << 16) | (u32::from(c) << 8) | u32::from(d)
-            }
-        }
+        self.value
     }
 }
 

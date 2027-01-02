@@ -12,19 +12,30 @@ pub(crate) fn read_number(bytes: &[u8], at: &mut usize) -> Option<i64> {
     let digit = i64::from(first & 0x0f);
     // The bits above the digit of a negative number.
     let negative = digit | !0x0f;
-    let (high, low) = match first {
-        0x00..=0x7f => (i64::from(first).checked_sub(1)?, 0),
-        0x80..=0x8f => (digit, 1),
-        0x91..=0x9f => (negative, 1),
-        0xa0..=0xaf => (digit, 2),
-        0xb0..=0xbf => (negative, 2),
-        0xc0..=0xcf => (digit, 3),
-        0xd0..=0xdf => (negative, 3),
-        0xe0 => (0, 4),
-        0xff => (-1, 4),
+    let high = match first {
+        0x00..=0x7f => i64::from(first).checked_sub(1)?,
+        0x80..=0x8f | 0xa0..=0xaf | 0xc0..=0xcf => digit,
+        0x91..=0x9f | 0xb0..=0xbf | 0xd0..=0xdf => negative,
+        0xe0 => 0,
+        0xff => -1,
         _ => return None,
     };
+    let low = match first {
+        0x00..=0x7f => 0,
+        _ => long_width(first)?.checked_sub(1)?,
+    };
     read_low(bytes, at, high, low)
+}
+
+/// The width of a number of two bytes or more, from its first byte.
+pub(crate) fn long_width(first: u8) -> Option<usize> {
+    match first {
+        0x80..=0x9f => Some(2),
+        0xa0..=0xbf => Some(3),
+        0xc0..=0xdf => Some(4),
+        0xe0 | 0xff => Some(5),
+        _ => None,
+    }
 }
 
 /// Reads a number of a field with 16 bits: in one or two bytes as
