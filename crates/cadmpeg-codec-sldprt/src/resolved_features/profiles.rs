@@ -171,7 +171,8 @@ impl ExactProfiles {
         span: &std::ops::Range<usize>,
         of: impl Fn(&Walk) -> &Vec<(usize, u32)>,
     ) -> Option<u32> {
-        sole::sole_in(self.slice(lane, of), |(at, _)| span.contains(at)).map(|(_, word)| *word)
+        let words = of(self.through(lane, span)?);
+        sole::sole_in(words, |(at, _)| span.contains(at)).map(|(_, word)| *word)
     }
 
     pub(crate) fn by_lane<T: Clone>(&self, of: impl Fn(&Walk) -> &T) -> HashMap<String, T> {
@@ -194,7 +195,7 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<&crate::carchive::reader::BodyMotion> {
-        sole::sole_in(&self.walks.get(lane)?.body_moves, |held| {
+        sole::sole_in(&self.through(lane, span)?.body_moves, |held| {
             span.contains(&held.at)
         })
         .map(|held| &held.motion)
@@ -206,7 +207,7 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<&crate::carchive::reader::WalkedEntity> {
-        sole::sole_in(&self.walks.get(lane)?.turn_faces, |held| {
+        sole::sole_in(&self.through(lane, span)?.turn_faces, |held| {
             span.contains(&held.0)
         })?
         .1
@@ -223,7 +224,7 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<&crate::carchive::flex::WalkedFlex> {
-        let flexes = self.walks.get(lane)?.flexes.iter();
+        let flexes = self.through(lane, span)?.flexes.iter();
         sole::sole(flexes.filter(|flex| span.contains(&flex.at)))
     }
 
@@ -245,7 +246,8 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> &[crate::carchive::references::ReferenceList] {
-        let lists = self.slice(lane, |walk| &walk.reference_lists);
+        let walk = self.through(lane, span);
+        let lists = walk.map_or(&[][..], |walk| &walk.reference_lists);
         in_span(lists, span, |list, at| list.at < at)
     }
 
@@ -256,7 +258,7 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<crate::carchive::surface_words::SurfaceWords> {
-        let words = self.walks.get(lane)?.surfaces.words.iter();
+        let words = self.through(lane, span)?.surfaces.words.iter();
         sole(words.filter(|(end, _)| span.start < *end && *end <= span.end))
             .map(|(_, first)| *first)
     }
@@ -267,7 +269,7 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<&crate::carchive::face_moves::FaceMove> {
-        let moves = self.walks.get(lane)?.surfaces.moves.iter();
+        let moves = self.through(lane, span)?.surfaces.moves.iter();
         let mut moves = moves.filter(|read| span.start < read.end && read.end <= span.end);
         moves.next().filter(|_| moves.next().is_none())
     }
@@ -278,7 +280,7 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<&crate::carchive::surface_cuts::SurfaceCut> {
-        let cuts = self.walks.get(lane)?.surfaces.cuts.iter();
+        let cuts = self.through(lane, span)?.surfaces.cuts.iter();
         let mut cuts = cuts.filter(|cut| span.start < cut.end && cut.end <= span.end);
         cuts.next().filter(|_| cuts.next().is_none())
     }
@@ -289,11 +291,9 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> &[crate::carchive::boundary::BoundarySection] {
-        let surfaces = self.walks.get(lane).map(|walk| &walk.surfaces);
+        let surfaces = self.through(lane, span).map(|walk| &walk.surfaces);
         let sections = surfaces.map_or(&[][..], |surfaces| surfaces.sections.as_slice());
-        let first = sections.partition_point(|section| section.at < span.start);
-        let last = sections.partition_point(|section| section.at < span.end);
-        sections.get(first..last).unwrap_or_default()
+        in_span(sections, span, |section, at| section.at < at)
     }
 
     /// The objects in `span` of the lane `lane` that can be parts of a loft, in stream order.
@@ -314,11 +314,9 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> &[crate::carchive::surface_words::PieceBox] {
-        let surfaces = self.walks.get(lane).map(|walk| &walk.surfaces);
+        let surfaces = self.through(lane, span).map(|walk| &walk.surfaces);
         let boxes = surfaces.map_or(&[][..], |surfaces| surfaces.boxes.as_slice());
-        let first = boxes.partition_point(|piece| piece.at < span.start);
-        let last = boxes.partition_point(|piece| piece.at < span.end);
-        boxes.get(first..last).unwrap_or_default()
+        in_span(boxes, span, |piece, at| piece.at < at)
     }
 
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
@@ -344,10 +342,9 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> &[(usize, crate::carchive::reader::MemberPart)] {
-        let parts = self.slice(lane, |walk| &walk.member_parts);
-        let [first, last] =
-            [span.start, span.end].map(|at| parts.partition_point(|part| part.0 < at));
-        parts.get(first..last).unwrap_or_default()
+        let walk = self.through(lane, span);
+        let parts = walk.map_or(&[][..], |walk| &walk.member_parts);
+        in_span(parts, span, |part, at| part.0 < at)
     }
 
     /// The mold features in `span` of the lane `lane`, in stream order.
@@ -356,10 +353,9 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> &[(usize, Option<crate::carchive::molds::WalkedMold>)] {
-        let molds = self.slice(lane, |walk| &walk.molds);
-        let [first, last] =
-            [span.start, span.end].map(|at| molds.partition_point(|mold| mold.0 < at));
-        molds.get(first..last).unwrap_or_default()
+        let walk = self.through(lane, span);
+        let molds = walk.map_or(&[][..], |walk| &walk.molds);
+        in_span(molds, span, |mold, at| mold.0 < at)
     }
 
     /// The weld beads in `span` of the lane `lane`, in stream order.
@@ -368,10 +364,9 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> &[(usize, Option<crate::carchive::references::WalkedBead>)] {
-        let beads = self.slice(lane, |walk| &walk.weld_beads);
-        let [first, last] =
-            [span.start, span.end].map(|at| beads.partition_point(|bead| bead.0 < at));
-        beads.get(first..last).unwrap_or_default()
+        let walk = self.through(lane, span);
+        let beads = walk.map_or(&[][..], |walk| &walk.weld_beads);
+        in_span(beads, span, |bead, at| bead.0 < at)
     }
 
     /// The sole part of the macro feature `object`.
@@ -639,7 +634,7 @@ impl ExactProfiles {
         &crate::carchive::reader::WalkedExtension,
         Option<&crate::carchive::reader::WalkedEntity>,
     )> {
-        let walk = self.walks.get(lane)?;
+        let walk = self.through(lane, span)?;
         let extension = sole::sole_in(&walk.extensions, |held| span.contains(&held.at))?;
         let entities = &walk.entities;
         let after = entities.partition_point(|(end, _)| *end <= extension.at);
@@ -738,7 +733,7 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<&crate::carchive::reader::WalkedPoint> {
-        sole::sole_in(&self.walks.get(lane)?.point_references, |point| {
+        sole::sole_in(&self.through(lane, span)?.point_references, |point| {
             span.contains(&point.end)
         })
     }
@@ -749,7 +744,9 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<&crate::carchive::reader::WalkedFill> {
-        sole::sole_in(&self.walks.get(lane)?.fills, |fill| span.contains(&fill.at))
+        sole::sole_in(&self.through(lane, span)?.fills, |fill| {
+            span.contains(&fill.at)
+        })
     }
 
     /// Whether the lane `lane` holds the dome `feature` with closing option bytes of
@@ -826,7 +823,8 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> &[crate::carchive::reader::WalkedRadius] {
-        let radii = self.slice(lane, |walk| &walk.edge_radii);
+        let walk = self.through(lane, span);
+        let radii = walk.map_or(&[][..], |walk| &walk.edge_radii);
         in_span(radii, span, |radius, at| radius.at < at)
     }
 
@@ -944,7 +942,7 @@ impl ExactProfiles {
         lane: &str,
         span: &std::ops::Range<usize>,
     ) -> Option<crate::carchive::reader::ThreadValues> {
-        sole::sole_in(&self.walks.get(lane)?.thread_values, |held| {
+        sole::sole_in(&self.through(lane, span)?.thread_values, |held| {
             span.contains(&held.at)
         })
         .copied()
