@@ -6,7 +6,6 @@
 use cadmpeg_core::decode::View;
 
 use crate::layout::extrefstream_handle_set_record as handle_set;
-use crate::om::compact::long_number_width;
 use crate::om::state_index::StateIndexToken;
 
 const HANDLE_TOKEN_LEN: usize = 5;
@@ -26,7 +25,10 @@ pub(super) fn count_token_len(handles: usize) -> Option<usize> {
 fn tail_token_len(lead: u8) -> Option<usize> {
     match lead {
         HANDLE_TOKEN_TAG | 0xff => Some(HANDLE_TOKEN_LEN),
-        _ => long_number_width(lead),
+        0x80..=0x9f => Some(2),
+        0xa0..=0xbf => Some(3),
+        0xc0..=0xdf => Some(4),
+        _ => None,
     }
 }
 

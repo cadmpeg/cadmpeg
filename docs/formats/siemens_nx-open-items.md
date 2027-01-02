@@ -220,7 +220,7 @@ or assign its semantic role.
 
 **Question.** How are the remaining sketch constraints (vertex-level relations and alternate dimension framings), driving-dimension expression links, construction/reference flags, rational B-splines with non-unit weights, and the `feature_history` scalar-pair fallback records serialized and linked to solved sketch entities?
 
-**Known.** `siemens_nx.md` §7.1 defines the cross-section `feature_history` -> `model` join (`UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch`) that projects sketch name, orthonormal plane frame (`SketchOrigin::Stored`), and solved planar `Point`, `Line`, `Circle`, `Arc` (including included curves), `Ellipse`, and open or periodic unit-weight `Nurbs` entities, and distinguishes genuinely empty sketches from unprojected sketches. `siemens_nx.md` §7.1 also defines the `feature_history` scalar-pair fallback lanes retained when no `model` sketch entities are decoded, the 3D world-coordinate vertex header `(03|04) 01 c0 (40|43|45) (00|04) 00, schema:compact_u15, 01, x:om_scalar, y:om_scalar, z:om_scalar` projected onto the sketch plane, and the decoded `UGS::CS2_constraint` (`Coincident`, `Concentric`, `Horizontal`, `Vertical`, `Parallel`, `Perpendicular`, `Collinear`, `Tangent`, `Equal`, `EqualDistance` for `(0x15, 0x10)` and `(0x16, 0x08)`, `Symmetric` for `(0x0c, 0x1d)` and zero-pitch entity-list-free `(0x27, 0x2a)` mirror records with member flags in `{0x00, 0x01}`, `Offset` for entity-list-free `(0x23, 0x26)` records with equal non-zero distance scalars, `Pattern` for 1D non-zero-pitch `(0x27, 0x2a)` records plus internal paired `(0x28, 0x01)` auxiliary pitch records, `Fixed` on geometry entities and resolved vertices, plus internal empty `(0x13, 0x01)` records, endpoint, arc-center, and three-vertex single-curve bindings, direct bidirectional `Point` -> `CS2_vertex` bindings via `cc 01 17 21` / `e0 2c 01 17 21`, internal `(0x13, 0x01)` records on single-owner `CS2_vertex` objects linked to a reference entity via `e0 2c 01 17 21`, `Frame::Origin` resolution for reference-entity vertices projected to `(0, 0)` within linear tolerance, and fixed reference axes, including `04 00 80 d8` framings) and `UGS::CS2_dim_constraint` (`Distance` aligned/horizontal/vertical, `Radial` radius/diameter, and `Angle`) records under `00 00 80 d8 01` (accepting signed inline `Distance` scalars verified by magnitude against solved geometry) and under alternate prefixes (`00 00 03 01`, `00 00 65 01`, `04 00 65`) whose active scalar is read from the linked dimension object's unique `01 01 00 00 01 01 01 00 00 00` field. A separate `0x60`-prefixed 9-byte scalar encoding has been observed inside a `UGS::MATRIX` record referenced by solved sketch arcs; its decoding rule is not yet established.
+**Known.** `siemens_nx.md` §7.1 defines the cross-section `feature_history` -> `model` join (`UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch`) that projects sketch name, orthonormal plane frame (`SketchOrigin::Stored`), and solved planar `Point`, `Line`, `Circle`, `Arc` (including included curves), `Ellipse`, and open or periodic unit-weight `Nurbs` entities, and distinguishes genuinely empty sketches from unprojected sketches. `siemens_nx.md` §7.1 also defines the `feature_history` scalar-pair fallback lanes retained when no `model` sketch entities are decoded, the 3D world-coordinate vertex header `(03|04) 01 c0 (40|43|45) (00|04) 00, schema:short, 01, x:om_scalar, y:om_scalar, z:om_scalar` projected onto the sketch plane, and the decoded `UGS::CS2_constraint` (`Coincident`, `Concentric`, `Horizontal`, `Vertical`, `Parallel`, `Perpendicular`, `Collinear`, `Tangent`, `Equal`, `EqualDistance` for `(0x15, 0x10)` and `(0x16, 0x08)`, `Symmetric` for `(0x0c, 0x1d)` and zero-pitch entity-list-free `(0x27, 0x2a)` mirror records with member flags in `{0x00, 0x01}`, `Offset` for entity-list-free `(0x23, 0x26)` records with equal non-zero distance scalars, `Pattern` for 1D non-zero-pitch `(0x27, 0x2a)` records plus internal paired `(0x28, 0x01)` auxiliary pitch records, `Fixed` on geometry entities and resolved vertices, plus internal empty `(0x13, 0x01)` records, endpoint, arc-center, and three-vertex single-curve bindings, direct bidirectional `Point` -> `CS2_vertex` bindings via `cc 01 17 21` / `e0 2c 01 17 21`, internal `(0x13, 0x01)` records on single-owner `CS2_vertex` objects linked to a reference entity via `e0 2c 01 17 21`, `Frame::Origin` resolution for reference-entity vertices projected to `(0, 0)` within linear tolerance, and fixed reference axes, including `04 00 80 d8` framings) and `UGS::CS2_dim_constraint` (`Distance` aligned/horizontal/vertical, `Radial` radius/diameter, and `Angle`) records under `00 00 80 d8 01` (accepting signed inline `Distance` scalars verified by magnitude against solved geometry) and under alternate prefixes (`00 00 03 01`, `00 00 65 01`, `04 00 65`) whose active scalar is read from the linked dimension object's unique `01 01 00 00 01 01 01 00 00 00` field. A separate `0x60`-prefixed 9-byte scalar encoding has been observed inside a `UGS::MATRIX` record referenced by solved sketch arcs; its decoding rule is not yet established.
 
 **Need.** We must identify the remaining `UGS::CS2_constraint` codes (such as non-reference `(0x13, 0x02)` records, unbound `(0x13, 0x01)` point records, `(0x1c, 0x01)`, `(0x24, 0x27)`, `(0x2d, 0x2e)`, 2D non-zero-pitch `(0x27, 0x2a)` pattern records, `(0x23, 0x26)` offset records with unequal `s1`/`s2` scalars, and `(0x27, 0x2a)` mirror records with member flags outside `{0x00, 0x01}`), alternate `UGS::CS2_dim_constraint` object-value markers and datum-reference `(0x01, 0x17)` dimensions, driving-dimension expression links, construction/reference flags, non-unit-weight rational spline sketch entities, and the `0x60`-prefixed 9-byte scalar encoding in `UGS::MATRIX`, as well as the coordinate space and owner roles of the `feature_history` scalar-pair lanes.
 
@@ -713,14 +713,6 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Conflict.** The physical span count locates storage; it does not identify a topology kind or establish active membership. A product boundary and a topology registry declaration constrain the admitted identity table but do not assign semantics to every complete physical array.
 
-### OM-61. `RMFastLoad` opaque storage roles
-
-**Question.** What do header word `h[1]` and the terminal triple tokens, preamble, and trailer encode?
-
-**Known.** `siemens_nx.md` §7.1 "`RMFastLoad` uses entry-relative physical column storage." defines the unique boundary array and complete terminal triple table. Boundaries can split complete product strings and logical rows. The terminal and class-registry counts are independent; none of the three token positions supplies a universal section-local class selector.
-
-**Need.** Identify independently discriminated logical fields and their native identity relations. Preserve opaque bytes until a complete row supplies the required selector or relation.
-
 ### OM-62. Plain declarations after the final complete member head
 
 **Question.** Which independent boundary delimits a plain-name declaration lane after the final complete `m_` head?
@@ -735,7 +727,7 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Question.** What do OM section header bytes `+4..+8` and `+14..+16` carry?
 
-**Known.** `siemens_nx.md` §7.1 computes `section_end = signature_offset + 16 + payload_size`, names `payload_size` at `+8` and `OM` at `+12..+14`, leaving `+4..+8` and `+14..+16` unassigned.
+**Known.** `siemens_nx.md` §3.4 "A size-framed OM section is one contiguous run" gives the frame. The bytes `+4..+8` are 0, and `+14..+16` are `01 01`.
 
 **Need.** We must assign these bytes a field or confirm them as padding before the header grammar is complete.
 
@@ -770,6 +762,16 @@ these records by one.
 **Need.** Confirm the four assumed readings. Identify the member that `disposition` serializes and the meaning of its one-byte values, of `81 0f`, and of other values. Identify the meaning of `blank` values other than `00` and `04`, and of `body_kind` values other than 2, 3, and 4. Give a body and a face the background color, and a body a color with an index below 127, and compare the stored tokens of the model section and of the `RMFastLoad` rows.
 
 **Conflict.** The terminal-lineage statuses can mark plain-stream bodies as terminal, also in parts whose NX-written STEP exports omit those bodies. §7.2 states that historical and tool bodies can own partition streams, so a partition stream does not by itself mark a body as current.
+
+### OM-6547. Cutting plane and perspective of a view
+
+**Question.** Which fields state the cutting plane of a view, and which field states a perspective projection?
+
+**Known.** `siemens_nx.md` §7.1 "After its head, a view holds a number with the line font and width" gives the fields up to the scale. An optional layer mask and an embedded object of the kind of the view follow: `UGS::VIEW_canned`, `UGS::VIEW_modeling`, or, for subtype 17, `UGS::PMI::LightweightSectionView`. The embedded object starts with a `UGS::VIEW_parametric`, which holds six reals and a `UGS::VIEW_perspective_relative`. That object holds a distance, one byte, and two reals. The distance is zero, or that from the target to the eye of the camera object to which the view refers, and the byte is zero.
+
+The decoder makes two assumptions. Each transferred view has a parallel camera, because its box has the same width at each depth, and the decoder charges `view.projection-assumed`. A view of subtype 7 has no cutting plane, and the decoder charges `view.section-absent-assumed`; such a view can be cut too. A view of subtype 17 is cut, and `view.section-not-transferred` records its plane.
+
+**Need.** Save a part with one section view. Move the plane, turn it, and set the view to perspective, with one change for each save. Compare the view object and the objects to which it refers.
 
 ### OM-67. `TEXT` placement and size
 
@@ -817,9 +819,37 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 
 **Question.** Which serialized OM fields bind the remaining unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLEND`, `THICKEN_SHEET`, and `RIB` operations (such as the faces or edges that operations other than `BLEND` and `CHAMFER` select, hole thread standards and start/end chamfers, rib wall thickness, and profiles without an earlier owning sketch)?
 
-**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, target body, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius and picked edges, `CHAMFER` size expressions and picked edges, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as face or seed picks, edge picks of operations other than `BLEND` and `CHAMFER`, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
+**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, target body, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius and picked edges, `CHAMFER` size expressions and picked edges, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as face or seed picks, edge picks of operations other than `BLEND` and `CHAMFER`, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch). The last field of a `UGS::SNAP_TO_selected` item, `<compact_u15>` in §7.1, and the field behind `ff` of a `UGS::SNAP_TO_thru_all` or `UGS::SNAP_TO_thru_next` item have the form of a link (§3.4), to a `UGS::FACE_REFERENCE` and to a `UGS::BREF`; the reader skips them as a token of one or two bytes and reads no target.
 
 **Need.** For each family, save a minimal single-feature part twice, changing one authored control (face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
+
+### OM-6547A. Header of a section frame
+
+**Question.** What do the other bits of the three flag bytes and the header words 2 and 7
+of an OM section state? What does the coding 39 of `/Root/FastLoad/Structure` change
+against 37? Why does a segment of type 15 end with `ff ff` and not with the end marker?
+
+**Known.** `siemens_nx.md` §3.4 "A size-framed OM section is one contiguous run"
+gives the frame. In the 14 sections of the two files of `corpus/`, the version of the frame
+is 10, and words 2 and 7 are 0. The coding is 39 in the two `/Root/FastLoad/Structure` and 37
+in the other 12. The first flag byte is `73` in the two `/Root/FastLoad/RMFastLoad`, and
+`13`, or `12` in a section without member declarations, in the others. The second flag byte
+is 1 in the two sections of segment type 1 only, and the third one is 0.
+
+**Need.** Save a part and an assembly in two releases, and compare these fields.
+
+### OM-6547B. Closing number of a save entry
+
+**Question.** What does the last number of the entry of a save state?
+
+**Known.** `siemens_nx.md` §3.4 "**Saves.** The first record states each save of the section"
+gives the entry. In each section of `nist_ctc_03_asme1_nx1980_rc.prt` that states saves, the
+number is 15 for the saves 1 to 20 and 18 for the saves 21 to 134. In
+`NIST mtc crada assembly.prt` it is 18 for all saves. The reader keeps the number in the
+journal rows and the audit rows.
+
+**Need.** Save one part again in each of several releases, and compare the number of each
+new entry with the release and with the message of its chain.
 
 ## 3. Assembly and material data
 

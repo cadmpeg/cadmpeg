@@ -140,6 +140,7 @@ fn started(case: &Case) -> Started {
     )
     .unwrap();
     assert!(losses.len() <= 1);
+    assert!(losses.iter().all(|loss| loss.is_about(&operands[0].id)));
     let code = losses.first().map(|loss| {
         [
             F3dLossCode::FeatureFaceRecipeOwnNameAssumed,

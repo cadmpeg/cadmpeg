@@ -50,21 +50,14 @@ pub(super) struct CommonFrameWire {
     /// Serialized operation group count.
     #[serde(default)]
     group_count: u8,
-    /// Duplicated frame-local ordinal.
+    /// Duplicated save number of the next object of the section.
     local_ordinal: u32,
     /// Exact canonical token repeated for the local ordinal.
     raw_local_ordinal: NativeBytes<Vec<u8>>,
-    /// Nullable object reference following the duplicated ordinal.
+    /// Nullable link to an operation following the duplicated ordinal.
     object_index: Option<u32>,
     /// Exact canonical nullable object-reference token.
     raw_object_index: NativeBytes<Vec<u8>>,
-    /// Unique target in the native offset-store data-block arena, when found.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_data_block"
-    )]
-    data_block: Option<String>,
     /// Exact serialized frame byte length.
     byte_len: u64,
     /// Absolute offset of the first compact index token.
@@ -93,21 +86,14 @@ pub(super) struct TerminalFrameWire {
         deserialize_with = "deserialize_immediate_common_frame"
     )]
     immediate_common_frame: Option<String>,
-    /// Duplicated frame-local ordinal.
+    /// Duplicated save number of the next object of the section.
     local_ordinal: u32,
     /// Exact canonical token repeated for the local ordinal.
     raw_local_ordinal: NativeBytes<Vec<u8>>,
-    /// Nullable object reference following the duplicated ordinal.
+    /// Nullable link to an operation following the duplicated ordinal.
     object_index: Option<u32>,
     /// Exact canonical nullable object-reference token.
     raw_object_index: NativeBytes<Vec<u8>>,
-    /// Unique target in the native offset-store data-block arena, when found.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_data_block"
-    )]
-    data_block: Option<String>,
     /// Absolute offset of the first local-ordinal token.
     source_offset: u64,
     /// Absolute offset of the object-reference token.
@@ -116,7 +102,7 @@ pub(super) struct TerminalFrameWire {
 
 fn serialize_frame_suffix<M: SerializeMap>(
     wire: &mut M,
-    suffix: &CommonFrameSuffix<Option<String>>,
+    suffix: &CommonFrameSuffix,
 ) -> Result<(), M::Error> {
     super::borrowed_wires::serialize_token_pair(
         wire,
@@ -132,9 +118,6 @@ fn serialize_frame_suffix<M: SerializeMap>(
         suffix.object_index(),
         suffix.raw_object_index(),
     )?;
-    if let Some(value) = suffix.target().and_then(Option::as_deref) {
-        wire.serialize_entry("data_block", value)?;
-    }
     Ok(())
 }
 
@@ -216,7 +199,6 @@ impl From<FeatureOperationCommonFrame> for CommonFrameWire {
             raw_local_ordinal: (frame.suffix().raw_local_ordinal().to_vec()).into(),
             object_index: frame.suffix().object_index(),
             raw_object_index: (frame.suffix().raw_object_index().to_vec()).into(),
-            data_block: frame.suffix().target().cloned().flatten(),
             byte_len: cadmpeg_core::decode::u64_from_index(frame.byte_len()),
             source_offset: frame.offset(),
             index_source_offsets: frame.index_offsets(),
@@ -237,13 +219,8 @@ impl TryFrom<CommonFrameWire> for FeatureOperationCommonFrame {
             wire.object_index,
             &wire.raw_object_index,
         )?;
-        let frame = CommonFrame::<u64, Option<String>>::new(
-            prefix,
-            *wire.state,
-            suffix.with_target(wire.data_block)?,
-            wire.source_offset,
-        )
-        .ok_or("source_offset: common-frame end overflows")?;
+        let frame = CommonFrame::<u64>::new(prefix, *wire.state, suffix, wire.source_offset)
+            .ok_or("source_offset: common-frame end overflows")?;
         if wire.byte_len != cadmpeg_core::decode::u64_from_index(frame.byte_len()) {
             return Err("byte_len disagrees with common frame");
         }
@@ -291,7 +268,6 @@ impl From<FeatureOperationTerminalFrame> for TerminalFrameWire {
             raw_local_ordinal: (value.frame.suffix().raw_local_ordinal().to_vec()).into(),
             object_index: value.frame.suffix().object_index(),
             raw_object_index: (value.frame.suffix().raw_object_index().to_vec()).into(),
-            data_block: value.frame.suffix().target().cloned().flatten(),
             source_offset: value.frame.offset(),
             object_index_source_offset: value.frame.object_index_offset(),
         }
@@ -308,10 +284,7 @@ impl TryFrom<TerminalFrameWire> for FeatureOperationTerminalFrame {
             &wire.raw_object_index,
         )?;
         let frame = crate::om::check_wire(
-            TerminalFrame::<u64, Option<String>>::new(
-                suffix.with_target(wire.data_block)?,
-                wire.source_offset,
-            ),
+            TerminalFrame::<u64>::new(suffix, wire.source_offset),
             |frame| wire.object_index_source_offset == frame.object_index_offset(),
             "source_offset: terminal-frame end overflows",
             "object_index_source_offset disagrees with terminal frame",
@@ -353,7 +326,6 @@ mod tests {
             ("local_ordinal_source_offset", cadmpeg_core::json!(117)),
             ("object_index_source_offset", cadmpeg_core::json!(119)),
             ("source_offset", cadmpeg_core::json!(u64::MAX)),
-            ("data_block", cadmpeg_core::json!("block")),
         ] {
             let mut wire: serde_json::Value = serde_json::from_str(COMMON).unwrap();
             wire[field] = value;
@@ -385,16 +357,11 @@ mod tests {
 
     #[test]
     fn a_top_level_frame_key_names_itself_in_its_refusal() {
-        for key in [
-            "legacy_inactive_modules",
-            "modifies_parasolid_data",
-            "data_block",
-        ] {
+        for key in ["legacy_inactive_modules", "modifies_parasolid_data"] {
             states_the_key(key, &refusal::<super::CommonFrameWire>(key));
         }
-        for key in ["immediate_common_frame", "data_block"] {
-            states_the_key(key, &refusal::<super::TerminalFrameWire>(key));
-        }
+        let key = "immediate_common_frame";
+        states_the_key(key, &refusal::<super::TerminalFrameWire>(key));
     }
 }
 
@@ -408,7 +375,6 @@ cadmpeg_core::named_optional_field!(
     bool,
     "modifies_parasolid_data"
 );
-cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");
 cadmpeg_core::named_optional_field!(
     deserialize_immediate_common_frame,
     String,

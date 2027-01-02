@@ -22,7 +22,7 @@ use crate::xt::emitted::replay_solves::{
     CompactInputKey, EdgeSpan, KeySink, ReplaySolves, SurfaceDigestScope,
 };
 use crate::xt::identity::XtScopeRole;
-use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey};
 use cadmpeg_ir::eval::foot::{self, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::periods::{lifted, LoopWalk};
 use cadmpeg_ir::topology::owners::surfaces_of_loops;
@@ -1064,6 +1064,10 @@ pub(crate) fn restate_refined_chart_edges(
             if let Ok(carrier) =
                 cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(range))
             {
+                if edge.carrier != carrier {
+                    brep.computed_fields
+                        .insert(((&edge.id).into(), "carrier.param_range"));
+                }
                 edge.carrier = carrier;
             }
         }
@@ -1230,13 +1234,19 @@ fn restate_refined_chart_pcurves(
             else {
                 continue;
             };
+            let fit_moved = metadata.fit_tolerance() != Some(fit);
             brep.pcurves[index].metadata = PcurveMetadata::general(
                 metadata.wrapper_reversed(),
                 metadata.parameter_range(),
                 Some(fit),
             );
             brep.pcurves[index].geometry = geometry;
-            brep.restated_pcurves.insert(brep.pcurves[index].id.clone());
+            let key = AnnotationKey::from(&brep.pcurves[index].id);
+            if fit_moved {
+                brep.computed_fields
+                    .insert((key.clone(), "metadata.form.fit_tolerance"));
+            }
+            brep.computed_fields.insert((key, "geometry"));
             continue;
         }
         let bound = departure + REFINED_CHORD_TOLERANCE_MM;
@@ -1255,6 +1265,10 @@ fn restate_refined_chart_pcurves(
             metadata.parameter_range(),
             Some(fit),
         );
+        brep.computed_fields.insert((
+            (&brep.pcurves[index].id).into(),
+            "metadata.form.fit_tolerance",
+        ));
     }
     Ok(())
 }
@@ -3370,10 +3384,17 @@ impl CoedgePcurveMoves {
             }
         }
         brep.pcurves.retain(|pcurve| !released.contains(&pcurve.id));
+        let released: std::collections::BTreeSet<AnnotationKey> =
+            released.iter().map(AnnotationKey::from).collect();
+        brep.computed_fields
+            .retain(|(key, _)| !released.contains(key));
         for pcurve in &mut brep.pcurves {
             if let Some(geometry) = self.restated.get(&pcurve.id) {
-                pcurve.geometry = geometry.clone();
-                brep.restated_pcurves.insert(pcurve.id.clone());
+                if pcurve.geometry != *geometry {
+                    brep.computed_fields
+                        .insert(((&pcurve.id).into(), "geometry"));
+                    pcurve.geometry = geometry.clone();
+                }
                 pcurve.metadata = cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     pcurve.wrapper_reversed(),
                     pcurve.parameter_range(),
@@ -5383,7 +5404,7 @@ pub fn complete_boundaries(
     })
 }
 
-/// Mark the surface caches and the pcurves that the completion computed. An XT
+/// Mark the surface caches and the fields that the completion computed. An XT
 /// blend record states no cache.
 fn note_computed_geometry(
     brep: &ProjectedBrep,
@@ -5399,9 +5420,9 @@ fn note_computed_geometry(
                 .map_err(CodecError::malformed)?;
         }
     }
-    for pcurve in &brep.restated_pcurves {
+    for (key, field) in &brep.computed_fields {
         annotations
-            .derived(pcurve, "geometry")
+            .derived(key.clone(), field)
             .map_err(CodecError::malformed)?;
     }
     Ok(())

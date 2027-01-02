@@ -151,17 +151,6 @@ pub(crate) fn byte_len_sum<T>(
     items.into_iter().map(width).sum()
 }
 
-/// The width of a number whose lead byte `80..=df` says that one, two or three
-/// bytes follow.
-pub(crate) fn long_number_width(lead: u8) -> Option<usize> {
-    match lead {
-        0x80..=0x9f => Some(2),
-        0xa0..=0xbf => Some(3),
-        0xc0..=0xdf => Some(4),
-        _ => None,
-    }
-}
-
 /// The end of a frame of `fixed_bytes` and tokens of the given widths that
 /// starts at `offset`, or `None` if it does not fit `u64`.
 pub(crate) fn checked_frame_end(

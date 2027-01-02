@@ -113,7 +113,7 @@ pub(super) struct OmAuditTrailRow {
     record: crate::om::audit::AuditRecord,
     /// Directory entry containing the audit-trail section.
     source_entry: String,
-    /// Absolute file offset of the row's opening `04` marker.
+    /// Absolute file offset of the first byte of the row.
     source_offset: u64,
     /// Absolute file offset immediately past the row.
     end_offset: u64,
@@ -438,7 +438,7 @@ pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> 
         };
         for row in rows {
             let record = row.record();
-            let ordinal = record.ordinal.value();
+            let ordinal = u32::from(record.save.number());
             let Some(source_offset) = crate::om::checked_relocate(entry_offset, row.offset())
             else {
                 continue;

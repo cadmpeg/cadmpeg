@@ -71,6 +71,7 @@ use crate::om::compact::CompactIndexAtom;
 use crate::om::compact::CountedIndexMembers;
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::fixed::Q155;
+use crate::om::operation_chain::{operation_saves, ObjectSaves};
 use crate::om::operation_state::{operation_state, OperationState};
 use crate::om::reference_index::PayloadIndexToken;
 
@@ -357,7 +358,7 @@ pub(super) struct FeatureOperationCommonFrame {
     pub(super) id: String,
     pub(super) operation_record: String,
     pub(super) ordinal: u32,
-    pub(super) frame: crate::om::common_frame::CommonFrame<u64, Option<String>>,
+    pub(super) frame: crate::om::common_frame::CommonFrame<u64>,
 }
 
 /// Canonical terminal common-frame suffix of one feature operation.
@@ -367,10 +368,11 @@ pub(super) struct FeatureOperationTerminalFrame {
     pub(super) id: String,
     pub(super) operation_record: String,
     pub(super) immediate_common_frame: Option<String>,
-    pub(super) frame: crate::om::common_frame::TerminalFrame<u64, Option<String>>,
+    pub(super) frame: crate::om::common_frame::TerminalFrame<u64>,
 }
 
-/// Exact join from an operation terminal ordinal to its state-journal row.
+/// Join from an operation to the state-journal row of the last save that
+/// changed its object.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct FeatureOperationStateJournalUse {
     /// Globally unique operation-to-journal relation identity.
@@ -381,15 +383,16 @@ pub(super) struct FeatureOperationStateJournalUse {
     operation_label: String,
     /// Owning bounded operation record.
     operation_record: String,
-    /// Terminal frame carrying the local ordinal.
-    operation_terminal_frame: String,
     /// State-journal group containing the matching row.
     journal_group: String,
     /// Zero-based row order within the journal group.
     pub(super) journal_row_ordinal: u32,
-    /// Ordinal shared by the operation terminal frame and the journal row.
+    /// The number of the save that made the object of the operation.
+    introduced_state: u32,
+    /// The number of the last save that changed it, which the journal row has.
     state_ordinal: u32,
-    /// Absolute source offset of the operation terminal frame.
+    /// Absolute source offset of the object of the operation, whose first two
+    /// numbers are these saves.
     pub(super) operation_source_offset: u64,
     /// Absolute source offset of the matching journal row.
     journal_source_offset: u64,
@@ -3918,6 +3921,23 @@ pub(super) fn feature_operation_states(
     Ok(states)
 }
 
+/// The save numbers of the object of each feature operation, by the id of its
+/// label.
+pub(super) fn feature_operation_saves(
+    container: &Container,
+) -> Result<BTreeMap<String, ObjectSaves>, cadmpeg_core::CodecError> {
+    let mut saves = BTreeMap::new();
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let headers: Vec<_> = operations.iter().map(|(header, _)| *header).collect();
+        for (label, stated) in labels.iter().zip(operation_saves(bytes, &headers)) {
+            if let Some(stated) = stated {
+                saves.insert(label.clone(), stated);
+            }
+        }
+    })?;
+    Ok(saves)
+}
+
 /// An edge that a feature operation picks, by the two faces beside it.
 pub(super) struct FeatureEdgePick {
     /// The id of the label of the operation that made each face, and the label
@@ -4720,7 +4740,6 @@ pub(super) fn feature_operation_object_references(
 pub(super) fn feature_operation_common_frames(
     container: &Container,
 ) -> Result<Vec<FeatureOperationCommonFrame>, cadmpeg_core::CodecError> {
-    let indexed = container.indexed_om_sections();
     let mut frames = Vec::new();
     visit_feature_history_operation_records(
         container,
@@ -4734,14 +4753,10 @@ pub(super) fn feature_operation_common_frames(
                     continue;
                 };
 
-                let target = frame
-                    .suffix()
-                    .object_index()
-                    .and_then(|index| unique_offset_data_block_id(&indexed, index));
-                let Some(frame) = crate::om::common_frame::CommonFrame::<u64, Option<String>>::new(
+                let Some(frame) = crate::om::common_frame::CommonFrame::<u64>::new(
                     frame.prefix(),
                     frame.state(),
-                    (*frame.suffix()).map_target(|_, ()| target),
+                    *frame.suffix(),
                     offset,
                 ) else {
                     continue;
@@ -4773,7 +4788,6 @@ pub(super) fn feature_operation_terminal_frames(
     container: &Container,
     common_frames: &[FeatureOperationCommonFrame],
 ) -> Result<Vec<FeatureOperationTerminalFrame>, cadmpeg_core::CodecError> {
-    let indexed = container.indexed_om_sections();
     collect_operation_records(
         container,
         "operation-terminal-frame",
@@ -4798,15 +4812,9 @@ pub(super) fn feature_operation_terminal_frames(
             else {
                 return Ok(None);
             };
-            let target = decoded
-                .frame
-                .suffix()
-                .object_index()
-                .and_then(|index| unique_offset_data_block_id(&indexed, index));
-            let Some(frame) = crate::om::common_frame::TerminalFrame::<u64, Option<String>>::new(
-                (*decoded.frame.suffix()).map_target(|_, ()| target),
-                offset,
-            ) else {
+            let Some(frame) =
+                crate::om::common_frame::TerminalFrame::<u64>::new(*decoded.frame.suffix(), offset)
+            else {
                 return Ok(None);
             };
 
@@ -4823,10 +4831,9 @@ pub(super) fn feature_operation_terminal_frames(
 pub(super) fn feature_operation_state_journal_uses(
     labels: &[FeatureOperationLabel],
     records: &[FeatureOperationRecord],
-    terminal_frames: &[FeatureOperationTerminalFrame],
+    saves: &BTreeMap<String, ObjectSaves>,
     journal_groups: &[OmOperationStateJournalGroup],
 ) -> Vec<FeatureOperationStateJournalUse> {
-    let records_by_id = super::attach::index_last_by_id(records, |record| record.id.as_str());
     let labels_by_id = super::attach::index_last_by_id(labels, |label| label.id.as_str());
     let mut journal_rows = BTreeMap::new();
     for group in journal_groups {
@@ -4836,30 +4843,36 @@ pub(super) fn feature_operation_state_journal_uses(
             };
             cadmpeg_core::decode::insert_unique(
                 &mut journal_rows,
-                (group.section_link.as_str(), row.ordinal().value()),
+                (group.section_link.as_str(), row.save()),
                 (group, row_ordinal, row),
             );
         }
     }
     let mut uses = Vec::new();
-    for frame in terminal_frames {
-        let Some(label) = records_by_id
-            .get(frame.operation_record.as_str())
-            .and_then(|record| labels_by_id.get(record.operation_label.as_str()).copied())
+    for record in records {
+        let Some(label) = labels_by_id.get(record.operation_label.as_str()) else {
+            continue;
+        };
+        let Some(saves) = saves.get(label.id.as_str()) else {
+            continue;
+        };
+        // The offset of a label is that of the end of its header.
+        let Some(object_offset) = label
+            .source_offset
+            .checked_sub(cadmpeg_core::decode::u64_from_index(saves.before_header))
         else {
             continue;
         };
-        let Some(Some((group, journal_row_ordinal, row))) = journal_rows.get(&(
-            label.section_link.as_str(),
-            frame.frame.suffix().local_ordinal(),
-        )) else {
+        let Some(Some((group, journal_row_ordinal, row))) =
+            journal_rows.get(&(label.section_link.as_str(), saves.modified))
+        else {
             continue;
         };
         let journal_row_ordinal = *journal_row_ordinal;
-        let operation_key = frame
-            .operation_record
+        let operation_key = record
+            .id
             .strip_prefix("nx:feature-history:operation-record#")
-            .unwrap_or(frame.operation_record.as_str());
+            .unwrap_or(record.id.as_str());
         let journal_key = group
             .id
             .strip_prefix("nx:feature-history:operation-state-journal-group#")
@@ -4872,12 +4885,12 @@ pub(super) fn feature_operation_state_journal_uses(
             id,
             section_link: label.section_link.clone(),
             operation_label: label.id.clone(),
-            operation_record: frame.operation_record.clone(),
-            operation_terminal_frame: frame.id.clone(),
+            operation_record: record.id.clone(),
             journal_group: group.id.clone(),
             journal_row_ordinal,
-            state_ordinal: row.ordinal().value(),
-            operation_source_offset: frame.frame.offset(),
+            introduced_state: saves.introduced,
+            state_ordinal: saves.modified,
+            operation_source_offset: object_offset,
             journal_source_offset: row.offset(),
         });
     }

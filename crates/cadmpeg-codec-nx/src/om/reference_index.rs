@@ -136,12 +136,13 @@ pub(crate) struct CanonicalFeatureReferenceToken(FeatureReferenceToken);
 impl CanonicalFeatureReferenceToken {
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
         let token = FeatureReferenceToken::read(bytes)?;
-        let width = match token.value() {
-            0..=0x7f => 1,
-            0x80..=0xfff => 2,
-            _ => 3,
+        // The one-byte form is one more than the number, so 127 is `80 7f`.
+        let shortest = match token.raw().len() {
+            1 => 0,
+            2 => 0x7f,
+            _ => 0x1000,
         };
-        (token.raw().len() == width).then_some(Self(token))
+        (token.value() >= shortest).then_some(Self(token))
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
@@ -155,6 +156,13 @@ impl CanonicalFeatureReferenceToken {
 
     pub(crate) fn value(self) -> u32 {
         self.0.value()
+    }
+    /// The number that the token states. `00` states none.
+    pub(crate) fn number(self) -> Option<u32> {
+        match self.raw() {
+            [_] => self.value().checked_sub(1),
+            _ => Some(self.value()),
+        }
     }
     pub(crate) fn byte_len(self) -> u8 {
         self.0.byte_len()

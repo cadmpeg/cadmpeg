@@ -9,12 +9,12 @@ use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 use super::{holds_the_stored_loops, Inputs, Shown};
+use crate::design::decode::operands::sketch_profiles::SketchlessProfile;
 use crate::design::profile_select::cap_regions::outline::{
     beside, outline, wall_runs_along, within,
 };
 use crate::design::profile_select::cap_regions::HistoricalTopologyIndex;
 use crate::design::sketches::SketchFrame;
-use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup;
 
 /// Linear tolerances within which the ends of two pieces are one joint.
 const TOLERANCES_PER_JOINT: f64 = 4.0;
@@ -22,15 +22,19 @@ const TOLERANCES_PER_JOINT: f64 = 4.0;
 impl Inputs<'_> {
     /// The profile that the growth of the end faces shows. A piece of its
     /// outline is a part of the new outline, where the wall runs back along
-    /// the extrusion, or a part of the outline before the step.
+    /// the extrusion, or a part of the outline before the step. Without stored
+    /// rings the growth can be a part of the profile.
     pub(super) fn grown_faces(
         &self,
         frame: SketchFrame,
         (after, faces): (&HistoricalTopologyIndex<'_>, &[i64]),
         (before, held): (&HistoricalTopologyIndex<'_>, &[i64]),
         direction: Vector3,
-        groups: &[DesignProfileRegionGroup],
+        selection: &SketchlessProfile,
     ) -> Option<Shown> {
+        if selection.cached_faces.is_some() {
+            return None;
+        }
         let tolerance = self.linear_tolerance;
         let outlines = |index: &HistoricalTopologyIndex<'_>, faces: &[i64]| {
             faces
@@ -94,12 +98,15 @@ impl Inputs<'_> {
                         .is_some_and(|piece| within(piece.middle(), std::slice::from_ref(ring)))
             })
         });
-        let alone = groups.iter().all(|group| group.further.is_empty());
-        if nested || !alone || !has_the_stored_pieces(&rings, groups) {
+        let alone = selection
+            .groups
+            .iter()
+            .all(|group| group.further.is_empty());
+        if nested || !alone || !has_the_stored_pieces(&rings, selection) {
             return None;
         }
         let regions = rings.into_iter().map(|ring| vec![ring]).collect::<Vec<_>>();
-        holds_the_stored_loops(&regions, groups, true).then_some(Shown {
+        holds_the_stored_loops(&regions, selection, true).then_some(Shown {
             frame,
             regions,
             met,
@@ -115,12 +122,17 @@ fn pieces(
 
 /// Whether each loop of the first region of each group has as many entries as
 /// one of `rings` has pieces. The first region is the outline of its group.
+/// Cached faces store no entries.
 pub(super) fn has_the_stored_pieces(
     rings: &[Vec<PlanarSegment>],
-    groups: &[DesignProfileRegionGroup],
+    selection: &SketchlessProfile,
 ) -> bool {
+    if selection.cached_faces.is_some() {
+        return true;
+    }
     let mut shown = rings.iter().map(Vec::len).collect::<Vec<_>>();
-    let mut stored = groups
+    let mut stored = selection
+        .groups
         .iter()
         .flat_map(|group| &group.region)
         .map(|ring| ring.entries.len())

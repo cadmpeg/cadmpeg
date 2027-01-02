@@ -84,6 +84,10 @@ pub struct DesignContourCurrentFrame {
     /// The curves of the profile in picked order. Empty where they do not read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profile_curves: Vec<DesignContourCurve>,
+    /// Whether the profile group names each curve by a selection of its own, in
+    /// place of one selection of a chain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub separate_picks: bool,
     /// Whether the scope owns the record that binds a bend radius of its own.
     pub bend_radius_override: bool,
 }

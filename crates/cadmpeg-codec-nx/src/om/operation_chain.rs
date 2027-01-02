@@ -10,11 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{index_from_u32, View};
 
-use super::compact::long_number_width;
-use super::model_objects::{read_model_ref, ModelRef};
+use super::model_objects::{read_model_ref, read_saves, ModelRef, OBJECT_BASE};
 
-/// The start of the first object, from the start of its section.
-const OBJECT_BASE: usize = 12;
 /// The first bytes of an operation header.
 const HEADER_MARKER: [u8; 5] = [0x80, 0xcd, 0x01, 0x04, 0x01];
 
@@ -91,27 +88,67 @@ fn ids_after(words: &[u32], at: usize, run: usize) -> Option<usize> {
     (distinct.len() == count).then_some(count)
 }
 
-/// Skips one number: `01..7f`, or `80..9f`, `a0..bf` or `c0..df` with one, two
-/// or three more bytes.
-fn skip_number(bytes: &[u8], at: &mut usize) -> Option<()> {
-    let width = match *bytes.get(*at)? {
-        0x01..=0x7f => 1,
-        lead => long_number_width(lead)?,
-    };
-    *at = at.checked_add(width)?;
-    Some(())
-}
-
 /// The link of `object`: null at the end of the chain, or an operation. `None`
-/// where it does not read. Two numbers stand before it.
+/// where it does not read. The two save numbers of the object stand before it.
 fn link(object: &[u8], index: usize, operations: &BTreeSet<usize>) -> Option<ModelRef> {
     let mut at = 0;
-    skip_number(object, &mut at)?;
-    skip_number(object, &mut at)?;
+    read_saves(object, &mut at)?;
     read_model_ref(object, &mut at, index).filter(|link| match link {
         ModelRef::Null => true,
         ModelRef::Index(target) => operations.contains(target),
     })
+}
+
+/// The two save numbers at the start of the object of an operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ObjectSaves {
+    /// The bytes from the start of the object to the place that `headers` names.
+    pub(crate) before_header: usize,
+    /// The save that made the object.
+    pub(crate) introduced: u32,
+    /// The last save that changed it.
+    pub(crate) modified: u32,
+}
+
+/// The save numbers of the object of each operation, for the operations whose
+/// headers lie at `headers` in the section. An operation has none where its
+/// object is not known: the section has no object table, or the object does not
+/// hold the header of exactly this operation.
+pub(crate) fn operation_saves(section: &[u8], headers: &[usize]) -> Vec<Option<ObjectSaves>> {
+    let Some(objects) = ObjectStarts::read(section) else {
+        return vec![None; headers.len()];
+    };
+    let owners: Vec<_> = headers
+        .iter()
+        .map(|header| objects.containing(*header))
+        .collect();
+    let mut operations = BTreeMap::new();
+    for owner in owners.iter().flatten() {
+        cadmpeg_core::decode::insert_unique(&mut operations, *owner, ());
+    }
+    headers
+        .iter()
+        .zip(owners)
+        .map(|(header, owner)| {
+            let owner = owner?;
+            (*operations.get(&owner)?)?;
+            let start = *objects.starts.get(owner)?;
+            // The table states no end for the last object.
+            let end = objects
+                .starts
+                .get(owner.checked_add(1_usize)?)
+                .copied()
+                .unwrap_or(section.len());
+            let object = section.get(start..end)?;
+            find(object, &HEADER_MARKER)?;
+            let [introduced, modified] = read_saves(object, &mut 0)?;
+            Some(ObjectSaves {
+                before_header: header.checked_sub(start)?,
+                introduced,
+                modified,
+            })
+        })
+        .collect()
 }
 
 /// The place of each operation in the chain of `section`, for the operations

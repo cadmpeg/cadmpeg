@@ -1071,7 +1071,9 @@ fn in_own_frame(
 }
 
 /// The one placement frame that the scope references. The scope references the
-/// record of its Sketch too, which can have the length of such a frame.
+/// record of its Sketch too, which can have the length of such a frame. Zero
+/// bytes after a byte `1` of another field read as a reference to record 0,
+/// which is no placement frame.
 pub(in crate::design) fn parse_scope_sketch_placement(
     bytes: &[u8],
     frame: &[u8],
@@ -1089,7 +1091,7 @@ pub(in crate::design) fn parse_scope_sketch_placement(
             continue;
         };
         let is_sketch = u64::from(record_index) == entity_id.suffix();
-        if !is_sketch && referenced_indices.insert(record_index) {
+        if record_index != 0 && !is_sketch && referenced_indices.insert(record_index) {
             candidates.extend(parse_sketch_placement_candidates(
                 bytes,
                 scope_record_index,
@@ -2775,12 +2777,6 @@ fn read_sketch_text_color(payload: &[u8], cursor: &mut usize) -> Option<Color> {
     Color::new(r, g, b, a)
 }
 
-enum FrameTextPlacement {
-    /// A planar rigid placement: an anchor in millimetres and a rotation.
-    Planar(TextPlacement<FinitePoint2>),
-    Mirrored,
-}
-
 /// Read the row-major 4×4 f64 placement transform a frame-text record stores,
 /// advancing `cursor` past it.
 ///
@@ -2789,7 +2785,7 @@ enum FrameTextPlacement {
 /// 2×2 rotation basis of determinant `+1`, or `(0, 0, -1, 0)` with a 2×2
 /// reflection basis of determinant `-1`. A run failing that is not a
 /// placement, so the record is misframed.
-fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<FrameTextPlacement> {
+fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<TextPlacement<FinitePoint2>> {
     let elements = f64s_at::<16>(payload, *cursor)?;
     *cursor = cursor.checked_add(128)?;
     let at = |row: usize, column: usize| {
@@ -2798,7 +2794,7 @@ fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<FrameTextPl
     };
     let constant = |value: f64, expected: f64| (value - expected).abs() <= TEXT_PLACEMENT_TOLERANCE;
     let normal = at(2, 2)?;
-    let mirrored = constant(normal, -1.0);
+    let turned_over = constant(normal, -1.0);
     let planar = [
         (0, 2, 0.0),
         (1, 2, 0.0),
@@ -2813,20 +2809,18 @@ fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<FrameTextPl
     .into_iter()
     .all(|(row, column, expected)| at(row, column).is_some_and(|value| constant(value, expected)));
     let determinant = at(0, 0)? * at(1, 1)? - at(0, 1)? * at(1, 0)?;
-    (planar && (mirrored || constant(normal, 1.0)) && constant(determinant, normal))
+    (planar && (turned_over || constant(normal, 1.0)) && constant(determinant, normal))
         .then_some(())?;
-    if mirrored {
-        return Some(FrameTextPlacement::Mirrored);
-    }
     let anchor = Point2::new(
         at(0, 3)? * DESIGN_LENGTH_TO_MILLIMETRE,
         at(1, 3)? * DESIGN_LENGTH_TO_MILLIMETRE,
     );
     let anchor = FinitePoint2::new(anchor)?;
-    Some(FrameTextPlacement::Planar(TextPlacement {
+    Some(TextPlacement {
         anchor,
         rotation: Angle::new(at(1, 0)?.atan2(at(0, 0)?))?,
-    }))
+        turned_over,
+    })
 }
 
 fn reference_index<G: AsRef<str>, L>(reference: &Reference<G, L>) -> Option<u32> {
@@ -2846,12 +2840,28 @@ struct SketchTextHead {
     cursor: usize,
 }
 
+/// The mirrors that the flip bytes of a sketch text select.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TextFlips {
+    pub(crate) horizontal: bool,
+    pub(crate) vertical: bool,
+}
+
+fn flip_byte(byte: u8) -> Option<bool> {
+    match byte {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
 struct SketchTextTail {
     layout: SketchTextLayout,
     text: String,
     font_weight: i32,
     owner_reference: u32,
-    neutral_orientation: bool,
+    /// `None` when a flip byte or a flag byte beside it has no known meaning.
+    flips: Option<TextFlips>,
 }
 
 fn read_sketch_text_leading_block(payload: &[u8], cursor: &mut usize) -> Option<()> {
@@ -3028,16 +3038,13 @@ fn decode_sketch_text_members(
 fn textex_class_tail(
     payload: &[u8],
     mut cursor: usize,
-) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
+) -> Option<(Option<TextPlacement<FinitePoint2>>, u32)> {
     let text_type = View::u32_le_at(payload, cursor)?;
     (u32::from(*payload.get(cursor.checked_add(4)?)?) == text_type).then_some(())?;
     cursor = cursor.checked_add(5)?;
-    let (placement, mirrored) = match text_type {
-        0 => match read_text_placement(payload, &mut cursor)? {
-            FrameTextPlacement::Planar(placement) => (Some(placement), false),
-            FrameTextPlacement::Mirrored => (None, true),
-        },
-        1 => (None, false),
+    let placement = match text_type {
+        0 => Some(read_text_placement(payload, &mut cursor)?),
+        1 => None,
         _ => return None,
     };
     cursor = cursor.checked_add(SKETCH_TEXT_TRAILING_RUN)?;
@@ -3046,10 +3053,10 @@ fn textex_class_tail(
         let owner = take_reference(payload, &mut at)?;
         (at == payload.len()).then_some(owner)
     })?;
-    Some((placement, mirrored, reference_index(&owner)?))
+    Some((placement, reference_index(&owner)?))
 }
 
-type ReadClassTail = fn(&[u8], usize) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)>;
+type ReadClassTail = fn(&[u8], usize) -> Option<(Option<TextPlacement<FinitePoint2>>, u32)>;
 
 fn decode_sketch_text_tail(
     payload: &[u8],
@@ -3061,8 +3068,11 @@ fn decode_sketch_text_tail(
 ) -> Option<SketchTextTail> {
     let first_reference = read_text_reference(payload, &mut cursor, first_slot)?;
     let horizontal_alignment = View::u32_le_at(payload, cursor)?;
-    let horizontal_neutral = payload.get(cursor.checked_add(4)?..cursor.checked_add(7)?)? == [0; 3];
-    cursor = cursor.checked_add(7)?;
+    cursor = cursor.checked_add(4)?;
+    let horizontal_flip = match take_at(payload, &mut cursor, 3)? {
+        &[flip, 0, 0] => flip_byte(flip),
+        _ => None,
+    };
     let text_count = usize::try_from(View::u32_le_at(payload, cursor)?).ok()?;
     if text_count == 0 || text_count > 1_048_576 {
         return None;
@@ -3071,10 +3081,10 @@ fn decode_sketch_text_tail(
     cursor = after_text;
     let second_reference = read_text_reference(payload, &mut cursor, second_slot)?;
     let vertical_alignment = View::u32_le_at(payload, cursor)?;
-    let vertical_neutral = payload.get(cursor.checked_add(4)?)? == &0;
+    let vertical_flip = flip_byte(*payload.get(cursor.checked_add(4)?)?);
     let font_weight = View::i32_le_at(payload, cursor.checked_add(5)?)?;
     cursor = cursor.checked_add(9)?;
-    let (placement, mirrored, owner) = class_tail(payload, cursor)?;
+    let (placement, owner) = class_tail(payload, cursor)?;
     Some(SketchTextTail {
         layout: SketchTextLayout::TextexTag {
             width_factor,
@@ -3089,7 +3099,12 @@ fn decode_sketch_text_tail(
         text,
         font_weight,
         owner_reference: owner,
-        neutral_orientation: horizontal_neutral && vertical_neutral && !mirrored,
+        flips: horizontal_flip
+            .zip(vertical_flip)
+            .map(|(horizontal, vertical)| TextFlips {
+                horizontal,
+                vertical,
+            }),
     })
 }
 
@@ -3216,7 +3231,13 @@ fn decode_txt_tag_sketch_text_tail(
     class_version: u32,
     rotation: Angle,
 ) -> Option<SketchTextTail> {
-    let neutral_orientation = take_at(payload, &mut cursor, 2)? == [0; 2];
+    let flips = match take_at(payload, &mut cursor, 2)? {
+        &[flip, 0] => flip_byte(flip).map(|horizontal| TextFlips {
+            horizontal,
+            vertical: false,
+        }),
+        _ => None,
+    };
     let anchor = Point2::new(
         View::f64_le_at(payload, cursor)? * DESIGN_LENGTH_TO_MILLIMETRE,
         View::f64_le_at(payload, cursor.checked_add(8)?)? * DESIGN_LENGTH_TO_MILLIMETRE,
@@ -3254,25 +3275,29 @@ fn decode_txt_tag_sketch_text_tail(
     (cursor == payload.len()).then_some(())?;
     Some(SketchTextTail {
         layout: SketchTextLayout::TxtTag {
-            placement: TextPlacement { anchor, rotation },
+            placement: TextPlacement {
+                anchor,
+                rotation,
+                turned_over: false,
+            },
         },
         text,
         font_weight,
         owner_reference: reference_index(&owner)?,
-        neutral_orientation,
+        flips,
     })
 }
 
 fn indexed_textex_class_tail(
     payload: &[u8],
     cursor: usize,
-) -> Option<(Option<TextPlacement<FinitePoint2>>, bool, u32)> {
+) -> Option<(Option<TextPlacement<FinitePoint2>>, u32)> {
     let text_type = View::u32_le_at(payload, cursor)?;
     let suffix = matches!(text_type, 0 | 1)
         .then(|| indexed_text_suffix(payload, cursor.checked_add(4)?))
         .flatten();
     match (suffix, text_type) {
-        (Some(owner), _) => Some((None, false, owner)),
+        (Some(owner), _) => Some((None, owner)),
         (None, 0) => textex_class_tail(payload, cursor),
         (None, _) => None,
     }
@@ -3328,8 +3353,15 @@ pub(crate) fn sketch_text_neutral_state(text: &SketchText) -> Option<bool> {
     Some(
         head.style & !1 == 0
             && (head.style & 1 == 0 || text.font_weight == 750)
-            && tail.neutral_orientation,
+            && tail.flips.is_some(),
     )
+}
+
+/// The flips of `text`. `None` when a byte that states them has no known
+/// meaning.
+pub(crate) fn sketch_text_flips(text: &SketchText) -> Option<TextFlips> {
+    let (_, tail) = decode_sketch_text_members(&text.raw_bytes, text.class_version)?;
+    tail.flips
 }
 
 pub(crate) fn decode_sketch_text_record(

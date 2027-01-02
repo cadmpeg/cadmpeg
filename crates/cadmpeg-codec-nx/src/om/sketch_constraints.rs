@@ -14,9 +14,10 @@ use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length, NonNegativeLength, Positiv
 use cadmpeg_ir::units::Tolerances;
 
 use super::model_objects::{
-    parse_model_line, project_point, read_compact_u15, read_list_len, read_model_ref,
-    read_om_scalar, ModelObjectTable, ModelRef, PLANARITY_FLOOR,
+    parse_model_line, project_point, read_list_len, read_model_ref, read_om_scalar,
+    ModelObjectTable, ModelRef, PLANARITY_FLOOR,
 };
+use super::number_token::read_short;
 
 mod dim;
 mod mirror;
@@ -441,7 +442,7 @@ fn parse_geo_code(after: &[u8]) -> Option<(u8, u8)> {
     }
     if after.starts_with(&[0x04, 0x00, 0x65]) {
         let mut at = 3_usize;
-        read_compact_u15(after, &mut at)?;
+        read_short(after, &mut at)?;
         if after.get(at..at.checked_add(3)?) == Some(&[0x00, 0x00, 0x01]) {
             let c0 = *after.get(at.checked_add(3)?)?;
             let c1 = *after.get(at.checked_add(4)?)?;
@@ -450,7 +451,7 @@ fn parse_geo_code(after: &[u8]) -> Option<(u8, u8)> {
     }
     if after.starts_with(&[0x04, 0x00, 0x80, 0xd8]) {
         let mut at = 4_usize;
-        read_compact_u15(after, &mut at)?;
+        read_short(after, &mut at)?;
         if after.get(at..at.checked_add(4)?) == Some(&[0x00, 0x00, 0x01, 0x01]) {
             let c0 = *after.get(at.checked_add(4)?)?;
             let c1 = *after.get(at.checked_add(5)?)?;
@@ -482,7 +483,7 @@ fn parse_vertex_pos_3d(bytes: &[u8], length_scale: f64) -> Option<Point3> {
             && tag == Some(0x00)
         {
             let mut at = pos.checked_add(5)?;
-            if read_compact_u15(bytes, &mut at).is_some() && bytes.get(at) == Some(&0x01) {
+            if read_short(bytes, &mut at).is_some() && bytes.get(at) == Some(&0x01) {
                 let mut v_at = at.checked_add(1)?;
                 let triple = (|| {
                     let x = read_om_scalar(bytes, &mut v_at)? * length_scale;

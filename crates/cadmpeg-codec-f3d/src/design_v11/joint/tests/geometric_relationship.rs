@@ -625,7 +625,10 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
                 parameters: &parameters,
                 owners: &owners,
                 scopes,
-                ordinals: crate::design::features::ordinals(scopes, &timelines),
+                ordinals: crate::design::features::ordinals(
+                    scopes,
+                    crate::design::test_support::order_of(&timelines),
+                ),
                 ..Default::default()
             },
             &mut Vec::new(),
