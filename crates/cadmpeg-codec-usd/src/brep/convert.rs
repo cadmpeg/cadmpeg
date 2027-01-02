@@ -106,9 +106,7 @@ fn turn(start: f64, end: f64) -> Result<RationalArc, String> {
 }
 
 fn turn_form(start: f64, end: f64) -> Form {
-    if end > start
-        && cadmpeg_ir::scalar::is_full_turn(end - start, FULL_TURN * std::f64::consts::TAU)
-    {
+    if is_full_turn([start, end]) {
         Form::Closed
     } else {
         Form::Open
@@ -459,6 +457,10 @@ fn loop_span(loop_: &LoopTrace, axis: usize) -> [f64; 2] {
     }
 }
 
+fn is_full_turn(span: [f64; 2]) -> bool {
+    cadmpeg_ir::scalar::is_full_turn(span[1] - span[0], FULL_TURN * std::f64::consts::TAU)
+}
+
 fn full_turn_domain(range: [f64; 2]) -> [f64; 2] {
     let tau = std::f64::consts::TAU;
     let low = if range[1] - range[0] <= tau {
@@ -569,15 +571,9 @@ fn closed_turn_axis(
     if !loops.iter().all(finite) {
         return None;
     }
-    let first_index = loops.iter().position(|loop_| {
-        let span = loop_span(loop_, axis);
-        !loop_.uses.is_empty()
-            && span[1] > span[0]
-            && cadmpeg_ir::scalar::is_full_turn(
-                span[1] - span[0],
-                FULL_TURN * std::f64::consts::TAU,
-            )
-    })?;
+    let first_index = loops
+        .iter()
+        .position(|loop_| !loop_.uses.is_empty() && is_full_turn(loop_span(loop_, axis)))?;
     let domain = full_turn_domain(loop_span(&loops[first_index], axis));
     fit_loops_to_domain(loops, axis, domain, Some(first_index))
 }
@@ -676,9 +672,7 @@ fn span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
 
 fn periodic_span(values: impl Iterator<Item = f64>) -> Option<[f64; 2]> {
     let range = bounds_of(values)?;
-    if range[1] > range[0]
-        && cadmpeg_ir::scalar::is_full_turn(range[1] - range[0], FULL_TURN * std::f64::consts::TAU)
-    {
+    if is_full_turn(range) {
         Some(full_turn_domain(range))
     } else {
         Some(widened(range))
@@ -851,15 +845,9 @@ fn face_box(
     );
     let has_full_turn = |axis: usize| {
         exact_loops.as_ref().is_some_and(|loops| {
-            loops.iter().any(|loop_| {
-                let span = loop_span(loop_, axis);
-                !loop_.uses.is_empty()
-                    && span[1] > span[0]
-                    && cadmpeg_ir::scalar::is_full_turn(
-                        span[1] - span[0],
-                        FULL_TURN * std::f64::consts::TAU,
-                    )
-            })
+            loops
+                .iter()
+                .any(|loop_| !loop_.uses.is_empty() && is_full_turn(loop_span(loop_, axis)))
         })
     };
     let from_pcurves = |axis: usize| {

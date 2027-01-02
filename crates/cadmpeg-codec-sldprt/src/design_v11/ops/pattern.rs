@@ -1130,6 +1130,7 @@ fn is_former_step(whole: f64, step: f64, counts: [u32; 2]) -> bool {
 mod tests {
     use super::is_former_step;
     use std::f64::consts::TAU;
+
     #[test]
     fn a_step_that_does_not_give_the_total_is_a_former_one() {
         for (step, counts, former) in [

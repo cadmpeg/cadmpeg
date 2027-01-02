@@ -456,12 +456,11 @@ fn finish(
     extent: ReadExtent<ReadSide>,
     shape: ShapeFlags,
 ) -> ReadExtrude {
-    let kind = match class {
-        ExtrudeClass::PartExtrusion => "Part::Extrusion",
-        ExtrudeClass::Pocket => "PartDesign::Pocket",
-        ExtrudeClass::Pad => "PartDesign::Pad",
+    let boolean = match class {
+        ExtrudeClass::PartExtrusion => ReadBoolean::NewBody,
+        ExtrudeClass::Pocket => ReadBoolean::Cut,
+        ExtrudeClass::Pad => ReadBoolean::additive(carried.starts_body),
     };
-    let boolean = ReadBoolean::of(kind, carried.starts_body);
     ReadExtrude {
         class,
         profile: carried.profile,

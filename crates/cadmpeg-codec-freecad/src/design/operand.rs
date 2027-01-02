@@ -98,13 +98,9 @@ impl ReadBoolean {
     }
 
     pub(super) fn of(kind: &str, starts_body: bool) -> Self {
-        if matches!(
-            kind,
-            "Part::Extrusion" | "Part::Revolution" | "Part::Loft" | "Part::Sweep"
-        ) {
+        if matches!(kind, "Part::Revolution" | "Part::Loft" | "Part::Sweep") {
             Self::NewBody
-        } else if kind.contains("Groove") || kind.contains("Pocket") || kind.contains("Subtractive")
-        {
+        } else if kind.contains("Groove") || kind.contains("Subtractive") {
             Self::Cut
         } else {
             Self::additive(starts_body)
