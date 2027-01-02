@@ -170,9 +170,7 @@ pub fn page_logical(logical: &[u8]) -> Result<Vec<u8>, CodecError> {
         bytes
             .try_reserve_exact(pad)
             .map_err(|_| CodecError::Malformed("Protein page stream allocation failed".into()))?;
-        for _ in 0..pad {
-            bytes.push(0);
-        }
+        bytes.extend((0..pad).map(|_| 0_u8));
     }
     while rest.len() > CONTINUATION_BODY_LEN {
         let (body, tail) = rest.split_at(CONTINUATION_BODY_LEN);
@@ -203,9 +201,7 @@ pub fn page_logical(logical: &[u8]) -> Result<Vec<u8>, CodecError> {
             bytes.try_reserve_exact(pad).map_err(|_| {
                 CodecError::Malformed("Protein page stream tail allocation failed".into())
             })?;
-            for _ in 0..pad {
-                bytes.push(0);
-            }
+            bytes.extend((0..pad).map(|_| 0_u8));
         }
     }
     Ok(bytes)
