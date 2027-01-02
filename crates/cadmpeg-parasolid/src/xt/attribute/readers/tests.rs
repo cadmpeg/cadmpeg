@@ -148,3 +148,30 @@ fn a_record_that_the_stream_ends_inside_is_refused_with_its_identity() {
         [(first.len(), 0x1_0000)]
     );
 }
+
+#[test]
+fn a_byte_scan_reads_equal_copies_of_a_record_once() {
+    let copy = record(700, 4, 16, &[2, 3, 4, 5, 6, 7, 8], false);
+    let mut bytes = [copy.clone(), copy.clone()].concat();
+    let other = bytes.len();
+    bytes.extend(record(700, 5, 16, &[2, 3, 4, 5, 6, 7, 8], false));
+    bytes.extend([0; 16]);
+
+    let offsets: Vec<_> = entity_51_records(&bytes)
+        .iter()
+        .map(|record| record.offset)
+        .collect();
+    assert_eq!(offsets, [0, other]);
+}
+
+#[test]
+fn a_byte_scan_reads_equal_copies_of_a_name_list_once() {
+    let mut copy = vec![0, 0x63];
+    copy.extend(1_u32.to_be_bytes());
+    crate::pointer::write(&mut copy, 700).expect("test identity");
+    crate::pointer::write(&mut copy, 9).expect("test reference");
+    let mut bytes = [copy.clone(), copy.clone()].concat();
+    bytes.extend([0; 16]);
+
+    assert_eq!(super::field_names_records(&bytes).len(), 1);
+}
