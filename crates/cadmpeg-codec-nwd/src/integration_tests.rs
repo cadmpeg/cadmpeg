@@ -424,7 +424,6 @@ fn enforces_decompression_resource_limit_on_oversized_zlib_payload() {
     fixture.extend_from_slice(&zlib_compress(&huge));
 
     let mut policy = DecodePolicy::service();
-    policy.limits.max_decompressed_bytes_per_expand = 1024;
     policy.limits.max_decompressed_bytes_total = 1024;
     let options = DecodeOptions {
         demand: DecodeDepth::Design.into(),
@@ -433,10 +432,14 @@ fn enforces_decompression_resource_limit_on_oversized_zlib_payload() {
     };
     let err = NwdCodec
         .decode(&mut Cursor::new(&fixture), &options)
-        .expect_err("oversized zlib expansion must hit resource limit");
+        .expect_err("oversized zlib expansion must hit session resource limit");
     assert!(
-        matches!(err, DecodeFailure::Codec(CodecError::ResourceLimit(_))),
-        "expected ResourceLimit, got {err:?}"
+        matches!(
+            err,
+            DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+                if limit.scope == cadmpeg_core::decode::LimitScope::Session
+        ),
+        "expected session-scoped ResourceLimit, got {err:?}"
     );
 }
 
