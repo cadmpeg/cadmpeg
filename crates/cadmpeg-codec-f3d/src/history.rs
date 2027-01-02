@@ -28,7 +28,6 @@ use cadmpeg_f3d_native::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind, AsmHistory,
     AsmHistoryRecord,
 };
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod added_cylinders;
@@ -261,9 +260,7 @@ pub(crate) fn decode_with_budget_from(
         ctx,
         bytes,
         (&scope, stream),
-        width,
-        history_boundary,
-        None,
+        &HistoryFraming::scan(bytes, width, history_boundary),
         &pool,
         budget,
     )
@@ -274,28 +271,15 @@ pub(crate) fn decode_with_budget_from_pool(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     (scope, stream): (&str, &str),
-    width: RefWidth,
-    history_boundary: usize,
-    framing: Option<&HistoryFraming>,
+    framing: &HistoryFraming,
     pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<(AsmHistory, Option<ArchiveKey>)>, HistoryFailure> {
-    let framing = framing.map_or_else(
-        || Cow::Owned(HistoryFraming::scan(bytes, width, history_boundary)),
-        Cow::Borrowed,
-    );
-    decode_framed_in_pool(
-        ctx,
-        bytes,
-        (scope, stream),
-        width,
-        (history_boundary, &framing),
-        pool,
-        budget,
-    )
-    .map_err(|error| HistoryFailure {
-        start: framing.partition_start().unwrap_or(0),
-        error,
+    decode_framed_in_pool(ctx, bytes, (scope, stream), framing, pool, budget).map_err(|error| {
+        HistoryFailure {
+            start: framing.partition_start().unwrap_or(0),
+            error,
+        }
     })
 }
 
@@ -325,11 +309,7 @@ fn decode_framed(
         ctx,
         bytes,
         ("", stream),
-        width,
-        (
-            history_boundary,
-            &HistoryFraming::scan(bytes, width, history_boundary),
-        ),
+        &HistoryFraming::scan(bytes, width, history_boundary),
         &pool,
         budget,
     )
@@ -340,11 +320,12 @@ fn decode_framed_in_pool(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     (scope, stream): (&str, &str),
-    width: RefWidth,
-    (history_boundary, framing): (usize, &HistoryFraming),
+    framing: &HistoryFraming,
     pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<(AsmHistory, Option<ArchiveKey>)>, cadmpeg_core::CodecError> {
+    let width = framing.width();
+    let history_boundary = framing.history_boundary();
     let identity = archive_pool::ArchiveIdentity {
         raw: archive_pool::RawBufferKey::new(scope, stream),
         width,

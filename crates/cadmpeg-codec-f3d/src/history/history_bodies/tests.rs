@@ -74,9 +74,7 @@ fn decode_history(
         ctx,
         bytes,
         ("", "test"),
-        width,
-        0,
-        None,
+        &HistoryFraming::scan(bytes, width, 0),
         pool,
         &mut super::super::BindingBudget {
             retained: &mut allowance,
@@ -134,13 +132,13 @@ fn solid() -> (FeatureId, BodyKind) {
     )
 }
 #[test]
-fn a_history_framed_before_binding_decodes_the_same_states() {
+fn a_history_decodes_the_same_states_when_framed_from_its_boundary() {
     let width = RefWidth::Four;
     let bytes = carrier_bytes(width);
     let history_start = HistoryFraming::scan(&bytes, width, 0)
         .partition_start()
         .expect("history partition");
-    let decode = |boundary: usize, framing: Option<&HistoryFraming>| {
+    let decode = |boundary: usize| {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
@@ -150,9 +148,7 @@ fn a_history_framed_before_binding_decodes_the_same_states() {
             &ctx,
             &bytes,
             ("", "test"),
-            width,
-            boundary,
-            framing,
+            &HistoryFraming::scan(&bytes, width, boundary),
             &Arc::new(HistoryArchivePool::new()),
             &mut super::super::BindingBudget {
                 retained: &mut retained,
@@ -165,15 +161,12 @@ fn a_history_framed_before_binding_decodes_the_same_states() {
         .unwrap();
         history
     };
-    for boundary in [0, history_start] {
-        let framing = HistoryFraming::scan(&bytes, width, boundary);
-        let framed = decode(boundary, Some(&framing));
-        assert!(framed
-            .states()
-            .iter()
-            .any(|state| state.transition.is_some()));
-        assert_eq!(framed, decode(boundary, None));
-    }
+    let framed = decode(history_start);
+    assert!(framed
+        .states()
+        .iter()
+        .any(|state| state.transition.is_some()));
+    assert_eq!(framed, decode(0));
 }
 #[test]
 fn a_body_reads_at_an_earlier_state_and_at_the_last_one() {
@@ -441,9 +434,7 @@ fn t3_fallback_records_single_allowance_use_and_legacy_availability_decodes_base
         &local,
         &bytes,
         ("", "test"),
-        RefWidth::Four,
-        0,
-        None,
+        &HistoryFraming::scan(&bytes, RefWidth::Four, 0),
         &pool,
         &mut super::super::BindingBudget {
             retained: &mut tiny_retained,
