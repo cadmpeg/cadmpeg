@@ -257,6 +257,48 @@ impl DecodeReport {
             transfer_ledger: body.transfer_ledger,
         }
     }
+
+    /// What this report states of its decode, without the classification of
+    /// the source.
+    #[must_use]
+    pub fn into_body(self) -> DecodeBody {
+        let mut body = DecodeBody::new(self.transfer);
+        body.coverage = self.coverage;
+        body.losses = self.losses;
+        body.notes = self.notes;
+        body.transfer_ledger = self.transfer_ledger;
+        body
+    }
+
+    /// Adds the report `body` of the component file `name`, whose records
+    /// [`Decoded::append_to`] moved to the document of this report. Its
+    /// coverage counts are added to those of the same measure. Its losses,
+    /// its notes and the sources of its ledger name the file.
+    ///
+    /// # Errors
+    ///
+    /// [`CodecError::Malformed`] where a coverage count overflows.
+    pub fn append_component(&mut self, name: &str, body: DecodeBody) -> Result<(), CodecError> {
+        self.transfer = DecodeTransfer::at(
+            self.transfer.depth().max(body.transfer.depth()),
+            self.transfer.geometry_transferred() || body.transfer.geometry_transferred(),
+        );
+        self.coverage.add(body.coverage)?;
+        self.losses.extend(body.losses.into_iter().map(|mut loss| {
+            loss.message = format!("component {name}: {}", loss.message);
+            loss
+        }));
+        self.notes.extend(
+            body.notes
+                .into_iter()
+                .map(|note| format!("component {name}: {note}")),
+        );
+        for entry in body.transfer_ledger.entries {
+            self.transfer_ledger
+                .record(format!("{name}: {}", entry.source), entry.outcome);
+        }
+        Ok(())
+    }
 }
 
 impl DecodeBody {
@@ -773,6 +815,19 @@ impl DecodeResult {
 
     pub(crate) const fn unchanged(&self) -> Option<&Unchanged> {
         self.unchanged.as_ref()
+    }
+
+    /// Borrow the report for an addition of the caller, which leaves the
+    /// document as the decode returned it.
+    pub fn report_mut(&mut self) -> &mut DecodeReport {
+        &mut self.report
+    }
+
+    /// Borrow every part for a change, with the effect of [`Self::ir_mut`] on
+    /// what the decode found of the document.
+    pub fn parts_mut(&mut self) -> (&mut CadIr, &mut DecodeReport, &mut SourceFidelity) {
+        self.unchanged = None;
+        (&mut self.ir, &mut self.report, &mut self.source_fidelity)
     }
 
     /// Borrow the transfer report.

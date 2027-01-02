@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    ChannelAddressing, ColorAddressing, MeshColors, MeshProperty, Strip, Strips, Tessellation,
-    TessellationChannel, TessellationError, TessellationMesh, TessellationTextureAssignment,
-    TessellationTriangleGroup, TessellationWire, TextureCoordinateAddressing, TextureCoordinates,
+    fan_indices, strip_indices, ChannelAddressing, ColorAddressing, MeshColors, MeshProperty,
+    Strip, StripSwap, Strips, Tessellation, TessellationChannel, TessellationError,
+    TessellationMesh, TessellationTextureAssignment, TessellationTriangleGroup, TessellationWire,
+    TextureCoordinateAddressing, TextureCoordinates, UsedVertices,
 };
 use crate::ids::TessellationId;
 use crate::math::{Point3, Vector3};
@@ -996,4 +997,29 @@ fn a_tessellation_names_each_property_it_states() {
         let mesh = Tessellation::new(id, rows, Vec::new()).unwrap();
         assert_eq!(mesh.stated_properties().collect::<Vec<_>>(), [property]);
     }
+}
+
+#[test]
+fn a_strip_and_a_fan_keep_one_winding() {
+    let strip = |swap| strip_indices([4, 5, 6, 7], swap).collect::<Vec<_>>();
+    assert_eq!(strip(StripSwap::Leading), [[4, 5, 6], [6, 5, 7]]);
+    assert_eq!(strip(StripSwap::Trailing), [[4, 5, 6], [5, 7, 6]]);
+    let fan = fan_indices([4, 5, 6, 7]).collect::<Vec<_>>();
+    assert_eq!(fan, [[4, 5, 6], [4, 6, 7]]);
+    assert_eq!(strip_indices([4, 5], StripSwap::Leading).next(), None);
+    assert_eq!(fan_indices([4]).next(), None);
+}
+
+#[test]
+fn a_cut_mesh_numbers_only_the_rows_that_it_names() {
+    let mut first_use = UsedVertices::new(8);
+    assert_eq!(first_use.triangle([6, 2, 6]), Some([0, 1, 0]));
+    assert_eq!(first_use.rows(), [6, 2]);
+    assert_eq!(first_use.get(3), None);
+    assert_eq!(first_use.number(8), None);
+
+    let ordered = UsedVertices::in_table_order(8, [6, 2, 6]).expect("rows in the table");
+    assert_eq!(ordered.rows(), [2, 6]);
+    assert_eq!(ordered.get(6), Some(1));
+    assert!(UsedVertices::in_table_order(8, [8]).is_none());
 }

@@ -1632,12 +1632,14 @@ pub(crate) fn project<'a>(
     ir.scope_entry(definition)
         .current
         .push(CurrentState::new(at, EvaluationStatus::Current));
-    crate::sketches::project(ctx, cluster, types, &listed, ir, losses)?;
+    let later = crate::sketches::project(ctx, cluster, types, &listed, ir, losses)?;
     part_copy::project(ctx, snapshot, cluster, types, &listed, ir, losses)?;
     crate::stored_body::project(cluster, types, &listed, &stored.keys, ir, losses);
-    crate::extents::project(cluster, types, &listed, &stored.keys, ir, losses);
+    let mut axes = crate::axis_source::AxisSources::new(ctx, cluster, types, &listed);
+    crate::extents::project(cluster, types, &listed, &stored.keys, &mut axes, ir, losses);
     crate::sweeps::project(cluster, types, &listed, ir, losses);
-    crate::helix::project(cluster, types, &listed, ir, losses);
+    crate::helix::project(cluster, types, &listed, &mut axes, ir, losses);
+    crate::sketches::note_unread_proxies(&later.unused_proxies, axes.proxies(), losses);
     crate::sheet_metal::project_base_tabs(cluster, types, &listed, ir, losses);
     crate::sheet_metal::project_tabs(cluster, types, &listed, ir, losses);
     crate::sheet_metal::project_insert_bends(cluster, types, &listed, ir, losses);
@@ -1659,6 +1661,14 @@ pub(crate) fn project<'a>(
     crate::lofts::project(cluster, types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(cluster, types, &listed, ir, losses);
+    crate::dressup::hole_diameters::charge_unstated(
+        cluster,
+        types,
+        &listed,
+        &later.hole_diameters,
+        ir,
+        losses,
+    );
     crate::thread::project(cluster, types, &listed, ir, losses);
     crate::draft_move::project(cluster, types, &listed, ir, losses);
     crate::construction_features::project(cluster, types, &listed, ir, losses);

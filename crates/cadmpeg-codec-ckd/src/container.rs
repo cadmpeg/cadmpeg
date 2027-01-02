@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compound::ledger::{stream_part, StreamLedger};
 use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot,
@@ -12,6 +13,7 @@ use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use crate::acis::{self, AcisSegment};
 use crate::loss::CkdLossCode;
@@ -264,6 +266,8 @@ pub(crate) struct OpenedCkd {
     pub(crate) payload_bytes: usize,
     pub(crate) scan_capped: bool,
     pub(crate) losses: Vec<LossNote>,
+    /// The compound streams that are read and do not give their bytes.
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 fn path_matches_marker(path: &str, marker: &str) -> bool {
@@ -381,9 +385,9 @@ fn detect_cfb(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confidence, C
 
 /// Opens a `KeyCreator` / CADKEY `.ckd` container and optionally scans streams
 /// and embedded ACIS segments when `!container_only`.
-pub(crate) fn open(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
+pub(crate) fn open<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
     container_only: bool,
 ) -> Result<OpenedCkd, CodecError> {
     let bytes = root.window();
@@ -407,9 +411,9 @@ pub(crate) fn open(
     ))
 }
 
-fn open_cfb(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
+fn open_cfb<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
     container_only: bool,
 ) -> Result<OpenedCkd, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
@@ -430,12 +434,9 @@ fn open_cfb(
         ));
     }
 
-    let mut losses: Vec<LossNote> = snapshot
-        .deviation_notes(|_| false)
-        .map(|note| CkdLossCode::ContainerNoncanonical.note(note))
-        .collect();
-
-    let mut meta = probe_cfb_summary_metadata(ctx, &snapshot, Some(&mut losses))?;
+    let mut losses = Vec::new();
+    let mut ledger = StreamLedger::default();
+    let mut meta = probe_cfb_summary_metadata(ctx, &snapshot, Some((&mut ledger, &mut losses)))?;
     if !has_exclusive && !meta.has_vendor_identity() {
         return Err(CodecError::WrongFormat(
             "Compound File Binary container lacks KeyCreator / CADKEY vendor evidence".to_owned(),
@@ -510,9 +511,7 @@ fn open_cfb(
                         scan_capped = true;
                     }
                 }
-                Err(reason) => {
-                    losses.push(CkdLossCode::StreamUnreadable.note(reason));
-                }
+                Err(reason) => give_up(&mut ledger, &snapshot, stream, reason)?,
             }
         }
 
@@ -527,6 +526,13 @@ fn open_cfb(
         }
     }
 
+    let deviations: Vec<LossNote> = snapshot
+        .deviation_notes(|id| ledger.failure(id).is_some())
+        .map(|note| CkdLossCode::ContainerNoncanonical.note(note))
+        .collect();
+    losses.splice(0..0, deviations);
+    let given_up = ledger.give_ups(ctx, false)?;
+
     Ok(OpenedCkd {
         framing: ContainerFraming::Cfb,
         binary_header: None,
@@ -537,6 +543,7 @@ fn open_cfb(
         payload_bytes: total_stream_bytes,
         scan_capped,
         losses,
+        given_up,
     })
 }
 
@@ -592,13 +599,14 @@ fn open_binary(
         payload_bytes: body.len(),
         scan_capped,
         losses,
+        given_up: Vec::new(),
     })
 }
 
-fn probe_cfb_summary_metadata(
-    ctx: &DecodeContext<'_>,
-    snapshot: &CompoundSnapshot<'_>,
-    mut losses: Option<&mut Vec<LossNote>>,
+fn probe_cfb_summary_metadata<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+    mut reports: Option<(&mut StreamLedger<'a>, &mut Vec<LossNote>)>,
 ) -> Result<CkdMetadata, CodecError> {
     let mut meta = CkdMetadata::default();
     for stream_name in [SUMMARY_INFO_STREAM, DOC_SUMMARY_INFO_STREAM] {
@@ -611,17 +619,33 @@ fn probe_cfb_summary_metadata(
                     stream_name,
                     view,
                     &mut meta,
-                    losses.as_deref_mut(),
+                    reports.as_mut().map(|(_, losses)| &mut **losses),
                 );
             }
             Err(reason) => {
-                if let Some(losses) = losses.as_deref_mut() {
-                    losses.push(CkdLossCode::MetadataUnreadable.note(reason));
+                if let Some((ledger, _)) = reports.as_mut() {
+                    give_up(ledger, snapshot, entry, reason)?;
                 }
             }
         }
     }
     Ok(meta)
+}
+
+/// Gives up the stream `entry`, which does not give its bytes because of `reason`.
+fn give_up<'a>(
+    ledger: &mut StreamLedger<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+    entry: &CompoundStreamEntry,
+    reason: String,
+) -> Result<(), CodecError> {
+    let part = |bytes| stream_part("ckd", cadmpeg_ir::stream_name!("ckd:"), entry, bytes);
+    ledger.inventory(
+        snapshot,
+        entry,
+        part,
+        Some(&CodecError::NotImplemented(reason)),
+    )
 }
 
 /// Parses an explicit CADKEY / `KeyCreator` / Kubotek native binary `.ckd`

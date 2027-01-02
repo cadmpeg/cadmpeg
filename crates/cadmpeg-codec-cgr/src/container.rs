@@ -299,7 +299,7 @@ pub(crate) fn open(
     }
 
     let summary_info = extract_summary_information(ctx, data, dir, &mut losses)?;
-    let preview = extract_preview(ctx, data, dir)?;
+    let preview = extract_preview(ctx, data, dir, &mut losses)?;
 
     Ok(ParsedCgr {
         dir_offset,
@@ -908,12 +908,19 @@ fn extract_preview(
     ctx: &DecodeContext<'_>,
     data: &[u8],
     dir: &StreamDirectory,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<PreviewInfo>, CodecError> {
     let Some(desc) = unique_largest_descriptor(dir, "CATPreview") else {
         return Ok(None);
     };
     let bytes = reconstruct_stream(ctx, data, desc, dir.base)?;
-    Ok(metadata::parse_preview(&bytes))
+    let preview = metadata::parse_preview(&bytes);
+    if preview.is_none() && !metadata::preview_body(&bytes).is_empty() {
+        losses.push(CgrLossCode::PreviewUnreadable.note(
+            "the CATPreview stream holds no complete JPEG; the preview dimensions are not read",
+        ));
+    }
+    Ok(preview)
 }
 
 #[cfg(test)]

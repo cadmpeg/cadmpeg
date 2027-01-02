@@ -1313,7 +1313,7 @@ fn serialize_features(
                 extrude_sketch = Some(sketch);
                 record
             } else if let FeatureOperation::Revolve(revolve) = &item.feature.definition.operation {
-                super::revolve::record(ir, &lowered.lineage, revolve, item.id, item.feature.name.as_deref().unwrap_or("Revolve"), item.suppressed)?
+                super::revolve::record(ir, &lowered.lineage, revolve, &item.feature.id, item.id, item.feature.name.as_deref().unwrap_or("Revolve"), item.suppressed)?
             } else if let FeatureOperation::Sweep(sweep) = &item.feature.definition.operation {
                 super::swept::sweep(ir, &lowered.lineage, item, sweep)?
             } else if let FeatureOperation::Loft(loft) = &item.feature.definition.operation {
@@ -2760,7 +2760,10 @@ fn build_once(
         document["occurrences"] = json!(assembly.occurrence_records);
     }
     if !assembly.hidden_occurrences.is_empty() {
-        document["visibility"] = json!({"hidden_occurrences": assembly.hidden_occurrences});
+        document["visibility"]["hidden_occurrences"] = json!(assembly.hidden_occurrences);
+    }
+    if !appearances.hidden_bodies.is_empty() {
+        document["visibility"]["hidden_bodies"] = json!(appearances.hidden_bodies);
     }
     if !body_components.is_empty() {
         document["body_components"] = json!(body_components);
@@ -4659,6 +4662,7 @@ mod tests {
     mod lowering;
     mod native_unlock;
     mod profile_correctness;
+    mod projected_curves;
     mod record_rules;
     mod several_bodies;
     mod split_face_pattern;

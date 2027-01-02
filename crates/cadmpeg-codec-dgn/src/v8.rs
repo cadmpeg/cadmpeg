@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::{
-    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
+    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
 };
 use cadmpeg_container::compression::{inflate_zlib_exact_owned, ExactZlibError};
 use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
@@ -109,11 +109,14 @@ pub(crate) fn open<'a>(
     Ok(snapshot)
 }
 
+/// The container deviations, less the broken chains of the streams that
+/// `given_up` reports.
 pub(crate) fn deviation_losses<'s>(
     snapshot: &'s CompoundSnapshot<'_>,
+    given_up: impl Fn(CompoundStreamId) -> bool + 's,
 ) -> impl Iterator<Item = LossNote> + 's {
     snapshot
-        .deviation_notes(|_| false)
+        .deviation_notes(given_up)
         .map(|note| DgnLossCode::ContainerNoncanonical.note(note))
 }
 
@@ -122,7 +125,7 @@ pub(crate) fn summary(
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
-    let losses = deviation_losses(&snapshot).collect();
+    let losses = deviation_losses(&snapshot, |_| false).collect();
     Ok(ContainerSummary::new(
         dialect::layers(DgnVersion::V8, std::iter::empty()),
         ContainerKind::Cfb,

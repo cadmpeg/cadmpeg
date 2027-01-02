@@ -64,6 +64,7 @@ mod retention;
 use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::container::configuration_index;
 
+use crate::assembly::ComponentSites;
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::site::{Brep, Stats};
 use crate::brep::xt_host::{decode_bodies, decode_bodies_with_solves};
@@ -72,6 +73,7 @@ use crate::parasolid::StreamHeader;
 use crate::records::{ObjectId, SketchInputEntity};
 use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::resolved_features::stream_votes;
+use crate::sole::unanimous_by;
 use crate::writer::digests::{brep_digest, LocalDigest};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_parasolid::records::PrimaryRecords;
@@ -179,15 +181,15 @@ fn decode_scanned(
         return Ok((decoded, output.read));
     }
     let assembly = crate::assembly::read(ctx, &scan)?;
-    let placed_virtual = assembly
+    let placed = assembly
         .as_ref()
-        .map(crate::assembly::AssemblyProjection::virtual_site_keys)
+        .map(crate::assembly::AssemblyProjection::component_sites)
         .unwrap_or_default();
     let part = assembly
         .as_ref()
         .is_none_or(crate::assembly::AssemblyProjection::keeps_design);
     let is_assembly = assembly.is_some();
-    let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part, is_assembly)?;
+    let (mut decoded, read) = decode_scan(ctx, token, scan, &placed, part, is_assembly)?;
     let without_history = part && !ctx.wants(Product::ModelingHistory);
     // The components below give the root every body that no definition has.
     let part_bodies = without_history
@@ -240,7 +242,7 @@ fn decode_scan(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     scan: ScannedPart<'_, '_>,
-    placed_virtual: &BTreeSet<String>,
+    placed: &ComponentSites,
     part: bool,
     is_assembly: bool,
 ) -> Result<(Decoded, DesignRead), CodecError> {
@@ -248,7 +250,7 @@ fn decode_scan(
         ctx,
         token,
         scan,
-        placed_virtual,
+        placed,
         part,
         is_assembly,
         cadmpeg_core::parallelism(),
@@ -259,7 +261,7 @@ fn decode_scan_with_workers(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     mut scan: ScannedPart<'_, '_>,
-    placed_virtual: &BTreeSet<String>,
+    placed: &ComponentSites,
     part: bool,
     is_assembly: bool,
     max_workers: usize,
@@ -313,7 +315,26 @@ fn decode_scan_with_workers(
 
     let streams = active_body_streams(&scan);
     let mut fallback_losses = Vec::new();
-    let (decoded, overlapped) = if streams.is_empty() && placed_virtual.is_empty() {
+    // The assembly reports the sections whose names it reads where it places components.
+    let cut = scan
+        .sections()
+        .filter(|section| {
+            section.name().is_some_and(|name| {
+                container::is_cut_component_section(name)
+                    && (placed.changed.is_none()
+                        || container::component_body_section(name).is_none())
+            })
+        })
+        .map(container::Section::site_key)
+        .collect::<BTreeSet<_>>()
+        .len();
+    if cut > 0 {
+        fallback_losses.push(SldprtLossCode::AssemblyCutComponentsNotPlaced.note(format!(
+            "features of the assembly change {cut} component(s), and the file does not state \
+             which; each keeps the shape of its part file."
+        )));
+    }
+    let (decoded, overlapped) = if streams.is_empty() && placed.is_empty() {
         (None, None)
     } else {
         ctx.charge_entities(u64_from_index(streams.len()), "admit SLDPRT body streams")?;
@@ -327,7 +348,7 @@ fn decode_scan_with_workers(
                     ctx,
                     &scan,
                     &streams,
-                    placed_virtual,
+                    placed,
                     &classification,
                     &mut fallback_losses,
                     &mut given_up,
@@ -342,7 +363,7 @@ fn decode_scan_with_workers(
                     ctx,
                     &scan,
                     &streams,
-                    placed_virtual,
+                    placed,
                     &classification,
                     &mut fallback_losses,
                     &mut given_up,
@@ -384,20 +405,17 @@ fn decode_scan_with_workers(
     retention.give_up(given_up);
     let mut report = match report {
         Some(report) => report,
-        None => {
-            let mut report = build_container_report(
-                ctx,
-                &scan,
-                &classification,
-                container::notes(&scan),
-                ir.model.tessellations.len(),
-                parasolid_owner_unread,
-                site_given_up,
-            )?;
-            report.losses.append(&mut fallback_losses);
-            report
-        }
+        None => build_container_report(
+            ctx,
+            &scan,
+            &classification,
+            container::notes(&scan),
+            ir.model.tessellations.len(),
+            parasolid_owner_unread,
+            site_given_up,
+        )?,
     };
+    report.losses.append(&mut fallback_losses);
     report.losses.append(&mut pmi_losses);
     append_tessellation_losses(&ir, &mut report);
     append_mesh_body_losses(&ir, &native, &mut report);
@@ -412,6 +430,7 @@ fn decode_scan_with_workers(
     }
     if ctx.wants(Product::ModelingHistory) {
         design_losses(ctx, &ir, &read, &mut report, Some(&native))?;
+        name_timeline_features(&ir, &mut report.losses);
     }
     let decoded = decode_result(
         ctx,
@@ -423,6 +442,20 @@ fn decode_scan_with_workers(
         retention,
     )?;
     Ok((decoded, read))
+}
+
+/// Makes a loss about a history record that the timeline holds as a feature name that feature.
+/// A record without a feature keeps its own id.
+fn name_timeline_features(ir: &CadIr, losses: &mut [cadmpeg_ir::report::loss::LossNote]) {
+    let features = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| Some((feature.native_ref.as_ref()?.as_str(), feature.id.as_str())))
+        .collect::<HashMap<_, _>>();
+    for loss in losses {
+        loss.map_subjects(|id| features.get(id).copied().unwrap_or(id).to_owned());
+    }
 }
 
 struct BuiltIr {
@@ -671,6 +704,11 @@ fn decode_result(
     source_fidelity.attach_native_unknown_records(&mut ir, "sldprt", unknowns, ctx)?;
     if let Some(source_image) = source_image {
         source_fidelity.retain_unknown_records("source", [source_image])?;
+    }
+    if ctx.replaced_text() {
+        body.losses.push(SldprtLossCode::MetadataTextReplaced.note(
+            "a stored string holds a UTF-16 code unit that does not decode; U+FFFD stands for it",
+        ));
     }
     let given_up = retention.take_given_up();
     retention.apply(&mut source_fidelity)?;
@@ -1438,12 +1476,16 @@ fn appearance_assignment_loss_message(
     Some(message)
 }
 
-/// The diagnostic of one face-scope appearance record whose target face stores
-/// no colour (`sldprt.md` §8).
+/// The diagnostic of one face-scope appearance record whose target face is
+/// assumed (`sldprt.md` §8).
 fn assumed_face_target_message(assumed: &crate::appearance::AssumedFaceTarget) -> String {
     format!(
-        "assumed appearance target: owner_class={} identity={} reason=the face it names stores no colour source_offset={} packed_hex={}",
-        assumed.owner_class, assumed.identity, assumed.source_offset, assumed.packed_hex
+        "assumed appearance target: owner_class={} identity={} reason={} source_offset={} packed_hex={}",
+        assumed.owner_class,
+        assumed.identity,
+        assumed.reason,
+        assumed.source_offset,
+        assumed.packed_hex
     )
 }
 
@@ -1460,12 +1502,20 @@ fn annotation_target<'a>(
 }
 
 fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSite<'a>> {
+    body_streams(scan, |name| {
+        container::is_admissible_body_section_for(name, true)
+            && !container::is_embedded_document(name)
+    })
+}
+
+/// The body streams of the sections whose names `admits` accepts.
+fn body_streams<'a>(
+    scan: &'a ContainerScan<'_>,
+    admits: impl Fn(&str) -> bool,
+) -> Vec<ActiveParasolidSite<'a>> {
     let mut streams = Vec::new();
     for section in scan.sections() {
-        let name = section.name().unwrap_or("");
-        if !container::is_admissible_body_section_for(name, true)
-            || crate::container::is_embedded_document(name)
-        {
+        if !admits(section.name().unwrap_or("")) {
             continue;
         }
         for stream in section.ps_streams() {
@@ -1851,7 +1901,7 @@ fn try_decode_brep(
     ctx: &DecodeContext<'_>,
     scan: &ScannedPart<'_, '_>,
     streams: &[ActiveParasolidSite<'_>],
-    placed_virtual: &BTreeSet<String>,
+    placed: &ComponentSites,
     classification: &crate::dialect::LayerClassification,
     fallback_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     given_up: &mut Vec<GivenUpPart>,
@@ -1988,32 +2038,14 @@ fn try_decode_brep(
     }
     let given_up_partitions = partitions_given_up(scan, given_up);
     if decoded_sites.is_empty() {
-        let mut decoded = Brep::default();
-        merge_virtual_component_bodies(ctx, scan, placed_virtual, &mut decoded, given_up)?;
-        given_up.append(&mut decoded.given_up);
-        if decoded.bodies.is_empty() {
-            fallback_losses.extend(decoded.take_losses());
-            return Ok(None);
-        }
-        let report = build_geometry_report(
+        return decode_component_bodies(
             ctx,
             scan,
-            &mut decoded,
+            placed,
             classification,
-            container::notes(scan),
-        )?;
-        return Ok(Some((
-            DecodedBrep {
-                metadata_header: None,
-                brep: decoded,
-                configuration_bodies: Vec::new(),
-                given_up_partitions,
-                bodies_complete: false,
-                no_body_stated: false,
-                solves,
-            },
-            report,
-        )));
+            fallback_losses,
+            given_up,
+        );
     }
     let resolved_active_site = active_site
         .as_ref()
@@ -2068,7 +2100,14 @@ fn try_decode_brep(
                 decoded,
                 given_up,
             )?;
-            return Ok(None);
+            return decode_component_bodies(
+                ctx,
+                scan,
+                placed,
+                classification,
+                fallback_losses,
+                given_up,
+            );
         }
     } else {
         let any_empty_model = decoded_sites
@@ -2087,36 +2126,24 @@ fn try_decode_brep(
                     given_up,
                 )?;
             }
-            return Ok(None);
+            return decode_component_bodies(
+                ctx,
+                scan,
+                placed,
+                classification,
+                fallback_losses,
+                given_up,
+            );
         }
     }
     let active_stream = resolved_active_site.map(|site| decoded_sites[site].1);
     let metadata_header = active_stream
         .map(|index| streams[index].header)
         .or_else(|| {
-            let first = decoded_sites.first()?.1;
-            let first_header = streams[first].header;
-            decoded_sites
-                .iter()
-                .all(|(_, representative, _)| {
-                    let header = streams[*representative].header;
-                    header.schema == first_header.schema
-                        && header.description == first_header.description
-                })
-                .then_some(first_header)
+            let sites = decoded_sites.iter();
+            shared_header(sites.map(|(_, first, _)| streams[*first].header))
         })
-        .map(|header| {
-            let description = header.description.clone();
-            let schema = header.schema.value().to_owned();
-            let schema = cadmpeg_parasolid::OwnedSchemaToken::try_from(schema)
-                .map_err(|_| CodecError::Malformed("invalid admitted Parasolid schema".into()))?;
-            Ok::<_, CodecError>(StreamHeader {
-                description,
-                schema,
-                body_offset: header.body_offset,
-            })
-        })
-        .transpose()?;
+        .cloned();
     let (selected_site_key, selected, mut decoded) = decoded_sites.swap_remove(selected_site);
     if active_stream.is_none() {
         decoded.qualify_ids(ctx, &selected_site_key)?;
@@ -2168,7 +2195,8 @@ fn try_decode_brep(
         &configuration_bodies,
         &given_up_partitions,
     ));
-    merge_virtual_component_bodies(ctx, scan, placed_virtual, &mut decoded, given_up)?;
+    merge_virtual_component_bodies(ctx, scan, &placed.documents, &mut decoded, given_up)?;
+    merge_changed_component_bodies(ctx, scan, placed, &mut decoded, given_up)?;
     given_up.append(&mut decoded.given_up);
     let bodies_complete = given_up.is_empty() && states_each_body(&decoded);
     let no_body_stated = bodies_complete
@@ -2206,6 +2234,52 @@ fn decode_counted_bodies(
     let mut decoded = decode_bodies(ctx, bodies, stream)?;
     append_missing_body_loss(bodies, &mut decoded)?;
     Ok(decoded)
+}
+
+/// The header that all `headers` agree with, by schema and description.
+fn shared_header<'h>(
+    headers: impl IntoIterator<Item = &'h StreamHeader>,
+) -> Option<&'h StreamHeader> {
+    unanimous_by(headers, |header, first| {
+        header.schema == first.schema && header.description == first.description
+    })
+}
+
+/// The bodies that the components of an assembly own, where the document has
+/// no body of its own.
+fn decode_component_bodies(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    placed: &ComponentSites,
+    classification: &crate::dialect::LayerClassification,
+    fallback_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
+) -> Result<Option<(DecodedBrep, DecodeBody)>, CodecError> {
+    let mut decoded = Brep::default();
+    merge_virtual_component_bodies(ctx, scan, &placed.documents, &mut decoded, given_up)?;
+    let changed = merge_changed_component_bodies(ctx, scan, placed, &mut decoded, given_up)?;
+    given_up.append(&mut decoded.given_up);
+    if decoded.bodies.is_empty() {
+        fallback_losses.extend(decoded.take_losses());
+        return Ok(None);
+    }
+    decoded.losses.append(fallback_losses);
+    let report = build_geometry_report(
+        ctx,
+        scan,
+        &mut decoded,
+        classification,
+        container::notes(scan),
+    )?;
+    Ok(Some((
+        DecodedBrep {
+            metadata_header: changed,
+            brep: decoded,
+            given_up_partitions: partitions_given_up(scan, given_up),
+            ..DecodedBrep::default()
+        },
+        report,
+    )))
 }
 
 fn append_missing_body_loss(
@@ -2416,6 +2490,60 @@ fn merge_virtual_component_bodies(
     Ok(())
 }
 
+/// Add the bodies that the assembly changed in its components (spec §11.12),
+/// each qualified by the site key of its section. Returns the header that the
+/// sections agree on.
+fn merge_changed_component_bodies(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    placed: &ComponentSites,
+    decoded: &mut Brep,
+    given_up: &mut Vec<GivenUpPart>,
+) -> Result<Option<StreamHeader>, CodecError> {
+    let Some(changed) = placed.changed.as_ref().filter(|sites| !sites.is_empty()) else {
+        return Ok(None);
+    };
+    let mut streams = body_streams(scan, |name| {
+        container::component_body_section(name).is_some()
+    });
+    streams.retain(|stream| changed.contains(&stream.site_key()));
+    ctx.charge_entities(
+        u64_from_index(streams.len()),
+        "admit SLDPRT component body streams",
+    )?;
+    let mut sites = BTreeMap::<String, Vec<usize>>::new();
+    for (index, stream) in streams.iter().enumerate() {
+        sites.entry(stream.site_key()).or_default().push(index);
+    }
+    let mut headers = Vec::new();
+    for (site, indices) in &sites {
+        let site_streams = indices
+            .iter()
+            .filter_map(|index| streams.get(*index))
+            .collect::<Vec<_>>();
+        let Some(first) = site_streams.first() else {
+            continue;
+        };
+        let bodies = site_streams
+            .iter()
+            .map(|stream| stream.body_stream())
+            .collect::<Vec<_>>();
+        match ctx.run_part(|| decode_counted_bodies(ctx, &bodies, first.source_stream()))? {
+            Ok(mut brep) => {
+                brep.qualify_ids(ctx, site)?;
+                bind_opaque_geometry(&mut brep, &first.section.native_id());
+                merge_brep(decoded, brep)?;
+                headers.push(first.header);
+            }
+            Err(error) => {
+                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                given_up.push(ctx.give_up_part(site_part(&streams, indices), cause, error)?);
+            }
+        }
+    }
+    Ok(shared_header(headers).cloned())
+}
+
 fn copy_body_ids(bodies: &[cadmpeg_ir::topology::Body]) -> Vec<cadmpeg_ir::ids::BodyId> {
     bodies.iter().map(|body| body.id.clone()).collect()
 }
@@ -2566,6 +2694,7 @@ struct DisplayPush {
     persistent_face_bindings: Vec<crate::tessellation::PersistentFaceBinding>,
     face_key_bindings: Vec<crate::tessellation::FaceKeyBinding>,
     matched_feature_sources: BTreeSet<FeatureSourceId>,
+    assumed_states: BTreeSet<String>,
     conflicting_display_references: Vec<String>,
     unresolved: Vec<crate::appearance::UnresolvedAppearanceBinding>,
     feature_appearance_sources: BTreeSet<FeatureSourceId>,
@@ -2707,12 +2836,18 @@ fn push_display_meshes_with_schedule(
         configurations,
     } = target;
     let mut display_appearances = DisplayAppearanceIndex::from_ir(ir);
-    let features = crate::appearance::feature_assignments(ctx, scan, configurations)?;
+    // No feature of a document without a face has a colour to give.
+    let features = if ir.geometry.faces.is_empty() {
+        Vec::new()
+    } else {
+        crate::appearance::feature_assignments(ctx, scan, configurations)?
+    };
     let feature_appearance_sources = features
         .iter()
         .map(|assignment| assignment.feature_source_id)
         .collect::<BTreeSet<_>>();
     let mut matched_feature_sources = BTreeSet::new();
+    let mut assumed_states = BTreeSet::new();
     let mut conflicting_display_references = Vec::new();
     let mut persistent_face_bindings = Vec::new();
     let mut face_key_bindings = Vec::new();
@@ -2762,6 +2897,7 @@ fn push_display_meshes_with_schedule(
         for source in resolved.matched_feature_sources {
             matched_feature_sources.insert(source);
         }
+        assumed_states.extend(resolved.assumed_states);
         unresolved.extend(resolved.unresolved);
         let mut display_links = Vec::new();
         let has_refs = display_faces
@@ -2892,6 +3028,7 @@ fn push_display_meshes_with_schedule(
         persistent_face_bindings,
         face_key_bindings,
         matched_feature_sources,
+        assumed_states,
         conflicting_display_references,
         unresolved,
         feature_appearance_sources,
@@ -3703,6 +3840,7 @@ fn build_ir(
             &mut pmi_losses,
         )?);
     *admitted_entities = brep_entities;
+    let mut sweep_assumptions = crate::resolved_features::sweeps::SweepAssumptions::default();
     if modeling {
         read.sweep_paths = crate::resolved_features::sweeps::sweeps(
             &read.nodes,
@@ -3713,7 +3851,7 @@ fn build_ir(
                 entities: &mut read.sketch_entities,
                 spatial_entities: &mut read.spatial_sketch_entities,
             },
-            &mut pmi_losses,
+            &mut sweep_assumptions,
             &|lane| exact_profiles.known_tags(lane),
         );
     }
@@ -3747,6 +3885,7 @@ fn build_ir(
                     read: &mut read,
                     histories: &histories,
                     exact: &exact_profiles,
+                    sweep_assumptions: &mut sweep_assumptions,
                 },
                 crate::resolved_features::lane_cache::CachedLanes {
                     lanes: &all_lanes,
@@ -3775,6 +3914,7 @@ fn build_ir(
             &mut pmi_losses,
         );
     }
+    pmi_losses.extend(sweep_assumptions.into_notes());
     let face_identities = topology
         .as_ref()
         .map_or(&[][..], |topology| &topology.face_identities);
@@ -3801,7 +3941,7 @@ fn build_ir(
             },
         )?
     } else {
-        crate::appearance::visual_states::Plan::default()
+        crate::appearance::component_colours::unread(ctx, scan, &read.configurations, part)?
     };
     let mut native = crate::native::SldprtNative {
         feature_histories: histories,
@@ -3931,6 +4071,7 @@ fn build_ir(
         binding_ids.insert(binding.id.clone());
     }
     let mut matched_feature_sources = native_appearance_plan.feature_sources.clone();
+    matched_feature_sources.extend(&native_appearance_plan.settled_sources);
     for source in &push.matched_feature_sources {
         matched_feature_sources.insert(*source);
     }
@@ -3981,6 +4122,15 @@ fn build_ir(
         pmi_losses.push(
             SldprtLossCode::AppearanceFaceTargetAssumed.note(assumed_face_target_message(assumed)),
         );
+    }
+    let of_faces = &native_appearance_plan.assumed_states;
+    let of_meshes = push.assumed_states.iter();
+    let of_meshes = of_meshes.filter(|message| !of_faces.contains(message));
+    for message in of_faces.iter().chain(of_meshes) {
+        pmi_losses.push(SldprtLossCode::AppearanceDisplayStateAssumed.note(message.clone()));
+    }
+    for message in &native_appearance_plan.images {
+        pmi_losses.push(SldprtLossCode::AppearanceTextureNotTransferred.note(message.clone()));
     }
     if solid {
         if let Some(message) = appearance_assignment_loss_message(
@@ -4691,7 +4841,7 @@ fn source_meta(
             header.description.clone(),
         );
     }
-    add_preview_metadata(scan, &mut attributes);
+    add_preview_metadata(scan, &mut attributes, losses);
     add_solidworks_xml_metadata(scan, &mut attributes, losses)?;
     Ok(SourceMeta::classified(
         classification.layers().clone(),
@@ -4702,17 +4852,23 @@ fn source_meta(
 fn add_preview_metadata(
     scan: &ContainerScan,
     attributes: &mut BTreeMap<cadmpeg_core::text::NonBlankString, String>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let mut png_index: usize = 0;
     let mut bmp_index: usize = 0;
+    let mut unreadable = |kind: &str| {
+        losses.push(SldprtLossCode::MetadataPreviewUnreadable.note(format!(
+            "A stored {kind} preview header does not read; its dimensions are not stated."
+        )));
+    };
     for section in scan.sections() {
         let payload = section.payload();
         match container::payload_family(payload) {
             container::PayloadFamily::PngPreview => {
-                let Some([width, height]) = cadmpeg_core::image::png_size(payload) else {
-                    continue;
-                };
-                let Some(fields) = payload.get(24..29) else {
+                let (Some([width, height]), Some(fields)) =
+                    (cadmpeg_core::image::png_size(payload), payload.get(24..29))
+                else {
+                    unreadable("PNG");
                     continue;
                 };
                 let key = |field: &str| {
@@ -4733,6 +4889,7 @@ fn add_preview_metadata(
                 let (Some(width), Some(height)) =
                     (View::i32_le_at(payload, 8), View::i32_le_at(payload, 12))
                 else {
+                    unreadable("BMP");
                     continue;
                 };
                 let (Some(planes), Some(bits_per_pixel), Some(compression)) = (
@@ -4740,6 +4897,7 @@ fn add_preview_metadata(
                     View::u16_le_at(payload, 18),
                     View::u32_le_at(payload, 20),
                 ) else {
+                    unreadable("BMP");
                     continue;
                 };
                 let key = |field: &str| {

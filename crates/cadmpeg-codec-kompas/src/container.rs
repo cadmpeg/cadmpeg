@@ -8,6 +8,7 @@ use cadmpeg_container::has_extension;
 use cadmpeg_container::normalize_member_name;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
     CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, MAGIC as CFB_MAGIC,
 };
@@ -17,6 +18,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::dialect::{KompasDialect, KompasDocKind};
@@ -339,15 +341,12 @@ pub(crate) fn open<'a>(
                 "OLE2 compound file does not carry KOMPAS-3D stream or metadata markers".into(),
             ));
         }
-        let mut losses = Vec::new();
-        for note in snapshot.deviation_notes(|_| false) {
-            losses.push(KompasLossCode::ContainerNoncanonical.note(note));
-        }
         return Ok(OpenedContainer {
             source: OpenedSource::Ole2 {
                 snapshot: Box::new(snapshot),
             },
-            losses,
+            // The deviations follow the reads: see `deviation_losses`.
+            losses: Vec::new(),
         });
     }
 
@@ -386,10 +385,21 @@ pub(crate) fn open<'a>(
     })
 }
 
+/// The compound deviations, less the broken chains of the streams that `ledger`
+/// gives up.
+pub(crate) fn deviation_losses<'s>(
+    snapshot: &'s CompoundSnapshot<'_>,
+    ledger: &'s StreamLedger<'_>,
+) -> impl Iterator<Item = LossNote> + 's {
+    snapshot
+        .deviation_notes(|id| ledger.failure(id).is_some())
+        .map(|note| KompasLossCode::ContainerNoncanonical.note(note))
+}
+
 /// Builds a [`ContainerSummary`] for `cadmpeg inspect`.
-pub(crate) fn summary(
-    ctx: &DecodeContext<'_>,
-    root: View<'_>,
+pub(crate) fn summary<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
 ) -> Result<ContainerSummary, CodecError> {
     let mut opened = open(ctx, root)?;
     match &opened.source {
@@ -438,7 +448,12 @@ pub(crate) fn summary(
             ))
         }
         OpenedSource::Ole2 { snapshot } => {
-            let meta = ole2::extract_ole2_metadata(ctx, snapshot, &mut opened.losses)?;
+            let mut ledger = StreamLedger::default();
+            let meta = ole2::extract_ole2_metadata(ctx, snapshot, &mut ledger, &mut opened.losses)?;
+            opened.losses.extend(deviation_losses(snapshot, &ledger));
+            opened
+                .losses
+                .extend(ledger.give_ups(ctx, false)?.iter().map(GivenUpPart::loss));
             let mut declared = Vec::new();
             if let Some(kind) = meta.doc_kind {
                 declared.push((
@@ -553,7 +568,6 @@ pub(crate) fn inventory_ole2(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     probe_streams: bool,
-    losses: &mut Vec<LossNote>,
 ) -> Result<StreamInventory, CodecError> {
     let mut inv = StreamInventory::default();
     for entry in snapshot.entries() {
@@ -581,7 +595,9 @@ pub(crate) fn inventory_ole2(
             let Some(stream) = snapshot.stream(&stream_path) else {
                 continue;
             };
-            if let Some(view) = ole2::read_bounded_stream(ctx, snapshot, stream, losses)? {
+            // A probe only looks for markers; the stream ledger gives up
+            // what does not read.
+            if let Ok(view) = snapshot.open_bounded(ctx, stream, ole2::MAX_OLE_STREAM_BYTES)? {
                 probe_c3d_bytes(probe_head(view.window()), &mut inv.c3d_markers);
             }
         }
@@ -836,10 +852,9 @@ fn is_kompas_cfb_snapshot(
     // Check content-level markers inside `MetaInfo`, `FileHeader`, or `\x05SummaryInformation`.
     // A detection probe has no report, so a stream that does not read states
     // nothing.
-    let mut unread = Vec::new();
     for stream_name in ["MetaInfo", "MetaInfo.xml", "FileHeader"] {
         if let Some(entry) = snapshot.stream(stream_name) {
-            if let Some(view) = ole2::read_bounded_stream(ctx, snapshot, entry, &mut unread)? {
+            if let Ok(view) = snapshot.open_bounded(ctx, entry, ole2::MAX_OLE_STREAM_BYTES)? {
                 if ole2::stream_bytes_mention_kompas(probe_head(view.window())) {
                     return Ok(true);
                 }
@@ -847,7 +862,7 @@ fn is_kompas_cfb_snapshot(
         }
     }
     if let Some(entry) = snapshot.stream(ole2::SUMMARY_INFO_STREAM) {
-        if let Some(view) = ole2::read_bounded_stream(ctx, snapshot, entry, &mut unread)? {
+        if let Ok(view) = snapshot.open_bounded(ctx, entry, ole2::MAX_OLE_STREAM_BYTES)? {
             if ole2::summary_info_mentions_kompas(view) {
                 return Ok(true);
             }

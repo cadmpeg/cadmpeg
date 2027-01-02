@@ -11,6 +11,7 @@
 use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::is_full_turn;
 use crate::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_core::convert::truncate_f64_to_u32;
 
@@ -88,8 +89,8 @@ impl RationalArc {
     /// limits the turns or the spans of its source tests them.
     #[must_use]
     pub fn circular(angles: [f64; 2], domain: [f64; 2]) -> Option<Self> {
-        let turn = ((angles[1] - angles[0]).abs() / std::f64::consts::TAU - 1.0).abs();
-        Self::new(ArcKind::Circular, angles, domain, turn <= TURN_ROUNDING)
+        let closed = is_full_turn(angles[1] - angles[0], TURN_ROUNDING * std::f64::consts::TAU);
+        Self::new(ArcKind::Circular, angles, domain, closed)
     }
 
     /// The arc `(cosh t, sinh t)` from `parameters[0]` to `parameters[1]` over

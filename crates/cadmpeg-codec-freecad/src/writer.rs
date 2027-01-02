@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retained-document serialization: the ZIP repack and the `Document.xml`
-//! patch.
+//! patch. [`target`] writes an unedited document as its source file.
 //!
 //! What to write is decided in [`target`], which is the one resolution gate this
 //! codec has. This module carries out what that gate settled. An edit the patch
@@ -8,8 +8,10 @@
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
 mod brep;
+mod design;
 mod parametric;
 mod raw_member;
+mod reached;
 mod synthesis;
 pub(crate) mod target;
 mod topology;
@@ -214,17 +216,21 @@ fn write_seekable(
         "unsupported retained entries and unedited XML records were preserved".into(),
     ];
     Ok(WriteOutcome {
-        census: cadmpeg_ir::report::export::EntityCensus {
-            counts: resolution.ir().census(),
-            ..cadmpeg_ir::report::export::EntityCensus::new(
-                cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            )
-        },
+        census: census(resolution.ir()),
         losses,
         kept: dropped,
         omitted,
         notes,
     })
+}
+
+fn census(ir: &cadmpeg_ir::CadIr) -> cadmpeg_ir::report::export::EntityCensus {
+    cadmpeg_ir::report::export::EntityCensus {
+        counts: ir.census(),
+        ..cadmpeg_ir::report::export::EntityCensus::new(
+            cadmpeg_ir::report::export::CensusBasis::IrArenas,
+        )
+    }
 }
 
 /// Writes `xml` as `Document.xml` before the other archive entries.

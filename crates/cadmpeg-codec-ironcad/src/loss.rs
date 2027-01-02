@@ -25,6 +25,7 @@ pub(crate) enum IronCadLossCode {
     BodyExtensionsRetained,
     BodyPartitionUnread,
     FeatureShapeRetained,
+    LegacyResultAssumed,
     GeometryFramedWithoutCarriers,
     FaceBoundaryUnstated,
     FacesNotEmitted,
@@ -49,6 +50,8 @@ pub(crate) enum IronCadLossCode {
     AssemblyFlattened,
     AssemblyBoundByOrder,
     PropertyUnread,
+    SketchCurveDegenerate,
+    PaintValueRefused,
     UnitsUnrecognized,
     UnitsScaleConflict,
     SceneStreamsPending,
@@ -118,6 +121,9 @@ impl IronCadLossCode {
                 "body.feature-shape-retained",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::LegacyResultAssumed => {
+                ("body.legacy-result-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::GeometryFramedWithoutCarriers => (
                 "geometry.framed-without-carriers",
                 LossTaxonomy::GeometryNotTransferred,
@@ -204,6 +210,14 @@ impl IronCadLossCode {
             Self::UnitsUnrecognized => ("units.unrecognized", LossTaxonomy::MetadataNotTransferred),
             Self::UnitsScaleConflict => ("units.scale-conflict", LossTaxonomy::DecodeDiagnostic),
             Self::PropertyUnread => ("property.unread", LossTaxonomy::MetadataNotTransferred),
+            Self::PaintValueRefused => (
+                "appearance.paint-value-refused",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
+            Self::SketchCurveDegenerate => (
+                "sketch.curve-degenerate",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
             Self::AssemblyBoundByOrder => {
                 ("assembly.bound-by-order", LossTaxonomy::DecodeDiagnostic)
             }

@@ -4,34 +4,90 @@
 
 pub(crate) mod construction;
 
-const EXTENDED_SHIFT: usize = extended::LEN - compact::LEN;
-
-use crate::layout::{align_scope_extended_prefix as extended, align_scope_prefix as compact};
+use crate::layout::{
+    align_scope_extended_prefix as extended, align_scope_prefix as compact,
+    align_scope_typed_extended_prefix as typed_extended, align_scope_typed_prefix as typed_compact,
+};
 use cadmpeg_core::decode::{u64_from_index, View};
-use cadmpeg_f3d_native::bytes::empty_prologue_end;
-use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, local_reference_target, lp_utf16_bounded};
 use cadmpeg_f3d_native::records::feature::align::{DesignAlignEnvelope, DesignAlignForm};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
+
+/// The field offsets of one Align prefix.
+struct Prefix {
+    form: DesignAlignForm,
+    /// Whether the two references state the type of their record inline.
+    typed: bool,
+    first: usize,
+    source_code: usize,
+    second: usize,
+    identity_length: usize,
+    tail_zero: usize,
+    length: usize,
+}
+
+const PREFIXES: [Prefix; 4] = [
+    Prefix {
+        form: DesignAlignForm::Compact,
+        typed: false,
+        first: compact::FIRST_MARKER,
+        source_code: compact::SOURCE_CODE,
+        second: compact::SECOND_MARKER,
+        identity_length: compact::IDENTITY_LENGTH,
+        tail_zero: compact::TAIL_ZERO,
+        length: compact::LEN,
+    },
+    Prefix {
+        form: DesignAlignForm::Extended,
+        typed: false,
+        first: extended::FIRST_MARKER,
+        source_code: extended::SOURCE_CODE,
+        second: extended::SECOND_MARKER,
+        identity_length: extended::IDENTITY_LENGTH,
+        tail_zero: extended::TAIL_ZERO,
+        length: extended::LEN,
+    },
+    Prefix {
+        form: DesignAlignForm::Compact,
+        typed: true,
+        first: typed_compact::FIRST_REFERENCE,
+        source_code: typed_compact::SOURCE_CODE,
+        second: typed_compact::SECOND_REFERENCE,
+        identity_length: typed_compact::IDENTITY_LENGTH,
+        tail_zero: typed_compact::TAIL_ZERO,
+        length: typed_compact::LEN,
+    },
+    Prefix {
+        form: DesignAlignForm::Extended,
+        typed: true,
+        first: typed_extended::FIRST_REFERENCE,
+        source_code: typed_extended::SOURCE_CODE,
+        second: typed_extended::SECOND_REFERENCE,
+        identity_length: typed_extended::IDENTITY_LENGTH,
+        tail_zero: typed_extended::TAIL_ZERO,
+        length: typed_extended::LEN,
+    },
+];
+
+impl Prefix {
+    fn holds(&self, scope: &DesignParameterScope, envelope: &DesignAlignEnvelope) -> bool {
+        let offset = |at: usize| scope.byte_offset().checked_add(u64_from_index(at));
+        let target = |at: usize| offset(at.checked_add(1)?);
+        envelope.form == self.form
+            && Some(scope.reference_count_offset()) == offset(self.length)
+            && Some(envelope.first_reference.offset) == target(self.first)
+            && Some(envelope.second_reference.offset) == target(self.second)
+            && Some(envelope.source_code.offset) == offset(self.source_code)
+    }
+}
 
 pub(crate) fn align_envelope_links_hold(
     scope: &DesignParameterScope,
     envelope: &DesignAlignEnvelope,
 ) -> bool {
-    let shift = match envelope.form {
-        DesignAlignForm::Compact => 0_usize,
-        DesignAlignForm::Extended => EXTENDED_SHIFT,
-    };
-    let offset = |at: usize| {
-        scope
-            .byte_offset()
-            .checked_add(u64_from_index(at.checked_add(shift)?))
-    };
     scope.kind() == DesignFeatureKind::Align
-        && Some(scope.reference_count_offset()) == offset(compact::LEN)
-        && Some(envelope.first_reference.offset) == offset(compact::FIRST_REFERENCE)
-        && Some(envelope.second_reference.offset) == offset(compact::SECOND_REFERENCE)
-        && Some(envelope.source_code.offset) == offset(compact::SOURCE_CODE)
+        && PREFIXES.iter().any(|prefix| prefix.holds(scope, envelope))
         && scope.reference_members().values().nth(2) == Some(&envelope.first_reference.value)
         && scope.reference_members().values().next() == Some(&envelope.second_reference.value)
         && envelope.motion.as_ref().is_none_or(|motion| {
@@ -56,63 +112,41 @@ pub(crate) fn decode_align_envelope(
             .checked_sub(scope.byte_offset())?,
     )
     .ok()?;
-    let (form, shift) = if length == compact::LEN {
-        (DesignAlignForm::Compact, 0_usize)
-    } else if length == extended::LEN {
-        (DesignAlignForm::Extended, EXTENDED_SHIFT)
-    } else {
-        return None;
-    };
+    let prefix = PREFIXES.iter().find(|prefix| prefix.length == length)?;
     let view = View::over_retained(bytes).child(start, start.checked_add(length)?)?;
-    if empty_prologue_end(view.window(), 0)? != compact::FIRST_MARKER.checked_add(shift)? {
+    let frame = view.window();
+    if empty_prologue_end(frame, 0)? != prefix.first
+        || frame.get(prefix.tail_zero..) != Some(compact::TAIL_ZERO_VALUE.as_slice())
+    {
         return None;
-    }
-    let at = |offset| start.checked_add(offset)?.checked_add(shift);
-    for (offset, expected) in [
-        (compact::FIRST_MARKER, compact::FIRST_MARKER_VALUE),
-        (compact::SECOND_MARKER, compact::SECOND_MARKER_VALUE),
-    ] {
-        if bytes.get(at(offset)?) != Some(&expected) {
-            return None;
-        }
-    }
-    for (offset, expected) in [
-        (
-            compact::FIRST_PADDING,
-            compact::FIRST_PADDING_VALUE.as_slice(),
-        ),
-        (
-            compact::SECOND_PADDING,
-            compact::SECOND_PADDING_VALUE.as_slice(),
-        ),
-        (compact::TAIL_ZERO, compact::TAIL_ZERO_VALUE.as_slice()),
-    ] {
-        let offset = at(offset)?;
-        if bytes.get(offset..offset.checked_add(expected.len())?) != Some(expected) {
-            return None;
-        }
     }
     let identity_length = usize::try_from(compact::IDENTITY_LENGTH_VALUE).ok()?;
     let (identity, end) = lp_utf16_bounded(
-        bytes,
-        at(compact::IDENTITY_LENGTH)?,
+        frame,
+        prefix.identity_length,
         identity_length..=identity_length,
     )?;
-    if identity != "00000000-0000-0000-0000-000000000000" || end != at(compact::TAIL_ZERO)? {
+    if identity != "00000000-0000-0000-0000-000000000000" || end != prefix.tail_zero {
         return None;
     }
-    let read = |offset| {
-        let offset = at(offset)?;
+    let located = |value: u32, at: usize| {
         Some(Located {
-            value: View::u32_le_at(bytes, offset)?,
-            offset: u64_from_index(offset),
+            value,
+            offset: u64_from_index(start.checked_add(at)?),
         })
     };
+    let reference = |at: usize| {
+        let target = local_reference_target(frame, at, prefix.typed)?;
+        located(target, at.checked_add(1)?)
+    };
     let envelope = DesignAlignEnvelope {
-        form,
-        first_reference: read(compact::FIRST_REFERENCE)?,
-        source_code: read(compact::SOURCE_CODE)?,
-        second_reference: read(compact::SECOND_REFERENCE)?,
+        form: prefix.form,
+        first_reference: reference(prefix.first)?,
+        source_code: located(
+            View::u32_le_at(frame, prefix.source_code)?,
+            prefix.source_code,
+        )?,
+        second_reference: reference(prefix.second)?,
         construction: None,
         motion: None,
     };
@@ -138,4 +172,44 @@ pub(super) fn align_native_loss(
         ),
     };
     code.note(format!("Align scope {}: {reason}.", scope.id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{align_envelope_links_hold, decode_align_envelope};
+    use crate::test_support::align::{align_prefix_fixture, typed_align_prefix_fixture};
+    use cadmpeg_f3d_native::records::feature::align::DesignAlignForm;
+
+    #[test]
+    fn a_prefix_with_inline_typed_references_reads_as_a_plain_one() {
+        for (form, first, source_code, second) in [
+            (DesignAlignForm::Compact, 22, 72, 77),
+            (DesignAlignForm::Extended, 26, 76, 81),
+        ] {
+            let (bytes, scope) = align_prefix_fixture(form);
+            let plain = decode_align_envelope(&bytes, &scope).expect("a plain prefix");
+            let (bytes, scope) = typed_align_prefix_fixture(form);
+            let typed = decode_align_envelope(&bytes, &scope).expect("a typed prefix");
+            assert_eq!(typed.form, form);
+            assert_eq!(typed.first_reference.value, plain.first_reference.value);
+            assert_eq!(typed.source_code.value, plain.source_code.value);
+            assert_eq!(typed.second_reference.value, plain.second_reference.value);
+            assert_eq!(typed.first_reference.offset, first);
+            assert_eq!(typed.source_code.offset, source_code);
+            assert_eq!(typed.second_reference.offset, second);
+
+            let mut moved = typed;
+            moved.source_code.offset = plain.source_code.offset;
+            assert!(!align_envelope_links_hold(&scope, &moved));
+        }
+    }
+
+    #[test]
+    fn a_typed_prefix_needs_two_typed_references() {
+        for at in [30, 85] {
+            let (mut bytes, scope) = typed_align_prefix_fixture(DesignAlignForm::Compact);
+            bytes[at] = 35;
+            assert!(decode_align_envelope(&bytes, &scope).is_none(), "{at}");
+        }
+    }
 }

@@ -376,17 +376,15 @@ pub(super) fn append_summary(
                 continue;
             }
         };
-        let mut pid_repeats = BTreeMap::<u32, bool>::new();
+        // `None` is a PID that the section states more than once.
+        let mut pids = BTreeMap::<u32, Option<()>>::new();
         for slot in slots.iter() {
             if is_user_pid(slot.id) {
-                pid_repeats
-                    .entry(slot.id)
-                    .and_modify(|repeated| *repeated = true)
-                    .or_insert(false);
+                cadmpeg_core::decode::insert_unique(&mut pids, slot.id, ());
             }
         }
-        for (&pid, &repeated) in &pid_repeats {
-            if repeated {
+        for (&pid, once) in &pids {
+            if once.is_none() {
                 note_loss(
                     losses,
                     format!("Summary stream {stream_name} repeats PID {pid}."),
@@ -394,7 +392,7 @@ pub(super) fn append_summary(
             }
         }
         for slot in slots.iter() {
-            if !is_user_pid(slot.id) || pid_repeats.get(&slot.id) == Some(&true) {
+            if !is_user_pid(slot.id) || pids.get(&slot.id) == Some(&None) {
                 continue;
             }
             let Some((_, name)) = table.iter().find(|(pid, _)| *pid == slot.id) else {

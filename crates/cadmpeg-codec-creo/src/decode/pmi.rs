@@ -11,10 +11,11 @@ mod references;
 pub(super) mod tags;
 mod targets;
 
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::options::NativeOptions;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
@@ -184,16 +185,9 @@ fn transfer_tolerances(
                 continue;
             }
             let key = (element.owner, element.owner_type);
-            match owners.entry(key) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some((element, name)));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if entry.get().is_some_and(|(existing, _)| existing != element) {
-                        entry.insert(None);
-                    }
-                }
-            }
+            insert_agreeing(&mut owners, key, (element, name), |(held, _), (next, _)| {
+                held == next
+            });
         }
         element_tables.push((name, elements));
     }
@@ -280,15 +274,23 @@ fn transfer_tolerances(
         )?;
         if tolerance.invalid_datums.first() == Some(&true) {
             references = (None, Some(Unstated::Members));
-            losses.push(CreoLossCode::PmiDatumLabelUnresolved.note(format!(
-                "Tolerance {first_key} has a datum label of another attribute type."
-            )));
+            losses.push(
+                CreoLossCode::PmiDatumLabelUnresolved
+                    .note(format!(
+                        "Tolerance {first_key} has a datum label of another attribute type."
+                    ))
+                    .with_entity(pmi_record(&first_key)),
+            );
         }
         if tolerance.invalid_datums.get(1) == Some(&true) {
             second_references = (None, Some(Unstated::Members));
-            losses.push(CreoLossCode::PmiDatumLabelUnresolved.note(format!(
-                "Tolerance {second_key} has a datum label of another attribute type."
-            )));
+            losses.push(
+                CreoLossCode::PmiDatumLabelUnresolved
+                    .note(format!(
+                        "Tolerance {second_key} has a datum label of another attribute type."
+                    ))
+                    .with_entity(pmi_record(&second_key)),
+            );
         }
         let Some(kind) = tolerance.kind.and_then(kind) else {
             unformed.push(pmi_record(&first_key));
@@ -327,9 +329,13 @@ fn transfer_tolerances(
                 )).with_entity(pmi_record(&first_key)));
             }
             if frame.unread || has_unhandled_modifiers {
-                losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
+                losses.push(
+                    CreoLossCode::PmiModifiersUnresolved
+                        .note(format!(
                     "Tolerance {first_key} has unread or conflicting modifier and zone fields."
-                )));
+                ))
+                        .with_entity(pmi_record(&first_key)),
+                );
             }
             let id = push_tolerance(
                 ctx,
@@ -378,7 +384,7 @@ fn transfer_tolerances(
                 }
                 let frame = frame::Frame::read(tolerance.secondary, length_scale, model_unit);
                 if semantics.is_empty() {
-                    losses.push(CreoLossCode::PmiRecordUnresolved.note(format!("Tolerance {second_key} has no transferred first segment for its composite link.")));
+                    losses.push(CreoLossCode::PmiRecordUnresolved.note(format!("Tolerance {second_key} has no transferred first segment for its composite link.")).with_entity(pmi_record(&second_key)));
                 }
                 if frame.has_lengths() {
                     losses.push(CreoLossCode::PmiTextLengthUnitAssumed.note(format!(
@@ -386,9 +392,13 @@ fn transfer_tolerances(
                     )).with_entity(pmi_record(&second_key)));
                 }
                 if frame.unread || has_unhandled_modifiers {
-                    losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
-                        "Tolerance {second_key} has unread modifier and zone text."
-                    )));
+                    losses.push(
+                        CreoLossCode::PmiModifiersUnresolved
+                            .note(format!(
+                                "Tolerance {second_key} has unread modifier and zone text."
+                            ))
+                            .with_entity(pmi_record(&second_key)),
+                    );
                 }
                 let id = push_tolerance(
                     ctx,
@@ -486,7 +496,6 @@ fn transfer_tolerances(
     }
     ir.model.pmi.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     losses.extend(annotation_notes(
-        ir,
         CreoLossCode::PmiRecordUnresolved,
         "Transferred geometric tolerances have an unread value or decoration attribute",
         &unresolved,
@@ -523,7 +532,6 @@ fn transfer_tolerances(
         }
     }
     losses.extend(annotation_notes(
-        ir,
         CreoLossCode::PmiFirstAttributeAssumed,
         "The geometric tolerance uses the first value of conflicting attributes",
         &conflicting,
@@ -567,7 +575,6 @@ fn transfer_tolerances(
         losses.extend(code.notes_about(text, &names));
     }
     losses.extend(annotation_notes(
-        ir,
         CreoLossCode::PmiToleranceTargetInferred,
         "The stacked geometric tolerance uses the targets of the selected frame by assumption",
         &stacked_targets,
@@ -579,7 +586,6 @@ fn transfer_tolerances(
         );
     }
     losses.extend(annotation_notes(
-        ir,
         CreoLossCode::PmiDatumLabelUnresolved,
         "The datum-reference labels of the geometric tolerance could not be decoded",
         &datum_state.unresolved,
@@ -590,24 +596,17 @@ fn transfer_tolerances(
 /// The id of an annotation, and the words that follow it in a note.
 type AnnotationWords = (String, String);
 
-/// One note for each of `annotations`. It names the annotation if `ir` holds it, because the
-/// attributes of a source annotation can form no record.
+/// One note for each of `annotations`.
 fn annotation_notes(
-    ir: &CadIr,
     code: CreoLossCode,
     text: &str,
     annotations: &[AnnotationWords],
 ) -> Vec<LossNote> {
-    let held: BTreeSet<_> = ir.model.pmi.iter().map(|item| item.id.as_str()).collect();
     annotations
         .iter()
         .map(|(id, words)| {
-            let note = code.note(format!("{text}: {id}{words}"));
-            if held.contains(id.as_str()) {
-                note.with_entity(id.as_str())
-            } else {
-                note
-            }
+            code.note(format!("{text}: {id}{words}"))
+                .with_entity(id.as_str())
         })
         .collect()
 }

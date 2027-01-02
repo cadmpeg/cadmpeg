@@ -614,6 +614,8 @@ fn assumed_layout(name: &str) -> Option<&'static str> {
         "Circle Object" => "CLSID_JCircle2d",
         "Arc Object" => "CLSID_JArc2d",
         "Hole2d Object" => "CLSID_JHole2d",
+        "Point Object" => "CLSID_JPoint2d",
+        "BspCurve Object" => "CLSID_JBspCurve2d",
         "KeyPoint Constraint" => "CLSID_JKeyPoint2d",
         "OnElement Constraint" => "CLSID_JPointOn2d",
         "AlignHorizontal Constraint" => "CLSID_JAlignHz2d",

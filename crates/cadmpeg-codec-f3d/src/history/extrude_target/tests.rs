@@ -271,6 +271,7 @@ fn run_steps(
         &own_names,
         std::slice::from_ref(&operand),
     ));
+    assert!(target_losses.iter().all(|loss| loss.is_about(&operand.id)));
     losses.extend(target_losses);
     let face = targets.remove(&scope.id);
     (face, operand.resolved_face_slots, losses)
