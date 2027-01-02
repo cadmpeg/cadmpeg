@@ -1353,8 +1353,8 @@ mod tests {
     fn operations(unit: f64) -> Vec<Operation> {
         use crate::decode::operation::{
             Chamfer, CoordinateFrame, Effect, Extrude, ExtrudeExtent, Faces, Helix, HelixAxis,
-            Hole, HoleForm, HolePlacement, PlaneFrame, Profile, RevolutionAxis, Revolve, Round,
-            Thicken, ThickenSide, Travel,
+            Hole, HoleForm, HolePlacement, MirrorCopy, PlaneFrame, Profile, RevolutionAxis,
+            Revolve, Round, Thicken, ThickenSide, Travel,
         };
         let turn = cadmpeg_ir::scalar::PositiveAngle::FULL_TURN;
         let extrude = |extent| {
@@ -1393,6 +1393,13 @@ mod tests {
         vec![
             Operation::DatumPlane(PlaneFrame::new(at(unit, 0.0, 0.0).get(), z, x)),
             Operation::CoordinateSystem(CoordinateFrame::new(at(unit, 0.0, 0.0).get(), x, y, z)),
+            Operation::MirrorCopy(MirrorCopy {
+                source: cadmpeg_ir::design::ids::FeatureId::mint("creo:test:feature#7".to_owned())
+                    .expect("identity grammar"),
+                plane_feature: None,
+                plane: PlaneFrame::new(at(0.0, 0.0, unit).get(), z, x),
+                profile: Profile::Unread,
+            }),
             extrude(ExtrudeExtent::OneSided(depth(unit))),
             extrude(ExtrudeExtent::Symmetric(depth(unit))),
             extrude(ExtrudeExtent::TwoSided {
