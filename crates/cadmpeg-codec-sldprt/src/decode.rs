@@ -1475,12 +1475,16 @@ fn appearance_assignment_loss_message(
     Some(message)
 }
 
-/// The diagnostic of one face-scope appearance record whose target face stores
-/// no colour (`sldprt.md` §8).
+/// The diagnostic of one face-scope appearance record whose target face is
+/// assumed (`sldprt.md` §8).
 fn assumed_face_target_message(assumed: &crate::appearance::AssumedFaceTarget) -> String {
     format!(
-        "assumed appearance target: owner_class={} identity={} reason=the face it names stores no colour source_offset={} packed_hex={}",
-        assumed.owner_class, assumed.identity, assumed.source_offset, assumed.packed_hex
+        "assumed appearance target: owner_class={} identity={} reason={} source_offset={} packed_hex={}",
+        assumed.owner_class,
+        assumed.identity,
+        assumed.reason,
+        assumed.source_offset,
+        assumed.packed_hex
     )
 }
 
@@ -2688,6 +2692,7 @@ struct DisplayPush {
     persistent_face_bindings: Vec<crate::tessellation::PersistentFaceBinding>,
     face_key_bindings: Vec<crate::tessellation::FaceKeyBinding>,
     matched_feature_sources: BTreeSet<FeatureSourceId>,
+    assumed_states: BTreeSet<String>,
     conflicting_display_references: Vec<String>,
     unresolved: Vec<crate::appearance::UnresolvedAppearanceBinding>,
     feature_appearance_sources: BTreeSet<FeatureSourceId>,
@@ -2829,12 +2834,18 @@ fn push_display_meshes_with_schedule(
         configurations,
     } = target;
     let mut display_appearances = DisplayAppearanceIndex::from_ir(ir);
-    let features = crate::appearance::feature_assignments(ctx, scan, configurations)?;
+    // No feature of a document without a face has a colour to give.
+    let features = if ir.geometry.faces.is_empty() {
+        Vec::new()
+    } else {
+        crate::appearance::feature_assignments(ctx, scan, configurations)?
+    };
     let feature_appearance_sources = features
         .iter()
         .map(|assignment| assignment.feature_source_id)
         .collect::<BTreeSet<_>>();
     let mut matched_feature_sources = BTreeSet::new();
+    let mut assumed_states = BTreeSet::new();
     let mut conflicting_display_references = Vec::new();
     let mut persistent_face_bindings = Vec::new();
     let mut face_key_bindings = Vec::new();
@@ -2884,6 +2895,7 @@ fn push_display_meshes_with_schedule(
         for source in resolved.matched_feature_sources {
             matched_feature_sources.insert(source);
         }
+        assumed_states.extend(resolved.assumed_states);
         unresolved.extend(resolved.unresolved);
         let mut display_links = Vec::new();
         let has_refs = display_faces
@@ -3014,6 +3026,7 @@ fn push_display_meshes_with_schedule(
         persistent_face_bindings,
         face_key_bindings,
         matched_feature_sources,
+        assumed_states,
         conflicting_display_references,
         unresolved,
         feature_appearance_sources,
@@ -3926,7 +3939,7 @@ fn build_ir(
             },
         )?
     } else {
-        crate::appearance::visual_states::Plan::default()
+        crate::appearance::component_colours::unread(ctx, scan, &read.configurations, part)?
     };
     let mut native = crate::native::SldprtNative {
         feature_histories: histories,
@@ -4056,6 +4069,7 @@ fn build_ir(
         binding_ids.insert(binding.id.clone());
     }
     let mut matched_feature_sources = native_appearance_plan.feature_sources.clone();
+    matched_feature_sources.extend(&native_appearance_plan.settled_sources);
     for source in &push.matched_feature_sources {
         matched_feature_sources.insert(*source);
     }
@@ -4106,6 +4120,15 @@ fn build_ir(
         pmi_losses.push(
             SldprtLossCode::AppearanceFaceTargetAssumed.note(assumed_face_target_message(assumed)),
         );
+    }
+    let of_faces = &native_appearance_plan.assumed_states;
+    let of_meshes = push.assumed_states.iter();
+    let of_meshes = of_meshes.filter(|message| !of_faces.contains(message));
+    for message in of_faces.iter().chain(of_meshes) {
+        pmi_losses.push(SldprtLossCode::AppearanceDisplayStateAssumed.note(message.clone()));
+    }
+    for message in &native_appearance_plan.images {
+        pmi_losses.push(SldprtLossCode::AppearanceTextureNotTransferred.note(message.clone()));
     }
     if solid {
         if let Some(message) = appearance_assignment_loss_message(
