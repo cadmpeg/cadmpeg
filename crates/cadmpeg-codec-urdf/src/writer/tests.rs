@@ -82,7 +82,7 @@ fn pair(base: Held, freedoms: Vec<Freedom>) -> Robot {
 
 /// The text of a model and the codes of its losses.
 fn write(robot: &Robot) -> (String, BTreeSet<String>) {
-    let files = files(robot, None);
+    let (files, _) = files(robot, None);
     let mut writer = Writer::new(robot, &files);
     writer.write();
     let losses = writer.losses();
@@ -431,11 +431,14 @@ fn each_mesh_has_a_file_of_its_own_on_any_file_system() {
         meshes: names.into_iter().map(mesh).collect(),
         ..Robot::default()
     };
-    let folder = |stem| files(&robot, Some(stem))[0].clone();
+    let folder = |stem| files(&robot, Some(stem)).0[0].clone();
     assert_eq!(folder("left é-arm.v2"), "left é-arm.v2_meshes/cup.stl");
     assert_eq!(folder("a\u{1}b"), "a_b_meshes/cup.stl");
+    assert!(files(&robot, Some("a\u{1}b")).1);
+    assert!(!files(&robot, Some("arm")).1);
     assert!(folder(&"é".repeat(127)).len() < 255);
-    let files = files(&robot, None);
+    let (files, replaced) = files(&robot, None);
+    assert!(!replaced);
     assert_eq!(files[..2], ["Arm_meshes/cup.stl", "Arm_meshes/cup_2.stl"]);
     assert!(files.iter().all(|file| file.len() < 255));
     assert_eq!(files.iter().collect::<BTreeSet<_>>().len(), files.len());

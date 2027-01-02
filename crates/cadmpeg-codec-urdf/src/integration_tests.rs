@@ -78,3 +78,33 @@ fn a_model_names_the_mesh_files_that_the_plan_writes() {
     assert_eq!(attribute(&decoded, "urdf.link_elements"), Some("1"));
     assert_eq!(attribute(&decoded, "urdf.visual_elements"), Some("2"));
 }
+
+#[test]
+fn stem_with_disallowed_xml_character_reports_replacement() {
+    let ir = two_cubes();
+    let mut input = EncodeInput::new(&ir, None);
+    input.stem = Some("arm\u{0001}one");
+    let plan = Encoder::plan(&UrdfCodec, input).expect("plan");
+    let losses = plan.report().losses.clone();
+    let mut written = Vec::new();
+    plan.write_each(|output, bytes| {
+        written.push((output.name.clone(), bytes.to_vec()));
+        Ok(())
+    })
+    .expect("write");
+    let ((None, model), _) = written.split_last().unwrap() else {
+        panic!("the destination names the model");
+    };
+    let text = std::str::from_utf8(model).unwrap();
+    assert!(
+        text.contains(r#"<mesh filename="arm_one_meshes/"#),
+        "{text}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code.namespace() == "urdf"
+                && loss.code.local_code() == "text.characters-omitted"),
+        "expected text.characters-omitted loss when replacing disallowed XML characters in mesh folder name: {losses:?}"
+    );
+}

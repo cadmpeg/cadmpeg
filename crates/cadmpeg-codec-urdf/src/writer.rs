@@ -56,10 +56,15 @@ pub(crate) fn plan(
     stem: Option<&str>,
 ) -> Result<ExportBody, CodecError> {
     let (robot, mut losses) = Robot::of(ctx, ir)?;
-    let files = files(&robot, stem);
+    let (files, folder_replaced) = files(&robot, stem);
     let mut writer = Writer::new(&robot, &files);
     writer.write();
     losses.extend(writer.losses());
+    if folder_replaced {
+        losses.push(UrdfLossCode::TextCharactersOmitted.note(
+            "characters that XML 1.0 has no form for were replaced with '_' in the mesh folder name",
+        ));
+    }
     let mut body = ExportBody::synthesized(
         writer.out.into_bytes(),
         ir,
@@ -103,16 +108,19 @@ fn short(name: &str) -> &str {
 /// The path of the file of each mesh, from the folder of the model. `stem` is
 /// the file name of the model without its extension. A file system can take
 /// names that differ in case alone for one.
-fn files(robot: &Robot, stem: Option<&str>) -> Vec<String> {
-    let folder = short(stem.unwrap_or(&robot.name)).replace(has_no_form, "_");
+fn files(robot: &Robot, stem: Option<&str>) -> (Vec<String>, bool) {
+    let raw = short(stem.unwrap_or(&robot.name));
+    let replaced = !robot.meshes.is_empty() && raw.contains(has_no_form);
+    let folder = raw.replace(has_no_form, "_");
     let mut names = Names::default();
     let meshes = robot.meshes.iter();
-    meshes
+    let paths = meshes
         .map(|mesh| {
             let name = names.unique(Some(&short(&mesh.name).to_ascii_lowercase()), "mesh");
             format!("{folder}_meshes/{name}.stl")
         })
-        .collect()
+        .collect();
+    (paths, replaced)
 }
 
 /// A binary STL file. `None` for a mesh with more triangles than it can count

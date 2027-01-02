@@ -63,6 +63,7 @@ The writer states a [link model](../simulation.md#link-models). Lengths are in m
 | `urdf/coupling.omitted` | A coordinate follows another, and one of the two joints closes a loop. It moves freely. |
 | `urdf/contact.friction-omitted` | The document states a friction. |
 | `urdf/scene.gravity-omitted` | The gravity of the document is not 9.81 m/s². |
+| `urdf/text.characters-omitted` | Characters that XML 1.0 has no form for were replaced with `_` in the mesh folder name. |
 | `urdf/mesh.external-not-read` | A `<mesh filename="..."/>` asset is external and was not read. |
 | `urdf/texture.external-not-read` | A `<texture filename="..."/>` asset is external and was not read. |
 | `urdf/element.unsupported` | An element or geometry primitive is not lowered to CADIR. |

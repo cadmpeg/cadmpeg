@@ -24,6 +24,8 @@ pub(crate) enum UrdfLossCode {
     ContactFrictionOmitted,
     /// A gravity that a simulator does not assume is left out.
     SceneGravityOmitted,
+    /// Characters without an XML 1.0 form were replaced in the mesh folder name.
+    TextCharactersOmitted,
     /// An external `<mesh filename="..."/>` asset was not read.
     ExternalMeshNotRead,
     /// An external `<texture filename="..."/>` asset was not read.
@@ -49,6 +51,7 @@ impl UrdfLossCode {
             Self::CouplingOmitted => ("coupling.omitted", MetadataNotTransferred),
             Self::ContactFrictionOmitted => ("contact.friction-omitted", MetadataNotTransferred),
             Self::SceneGravityOmitted => ("scene.gravity-omitted", MetadataNotTransferred),
+            Self::TextCharactersOmitted => ("text.characters-omitted", MetadataNotTransferred),
             Self::ExternalMeshNotRead => ("mesh.external-not-read", GeometryNotTransferred),
             Self::ExternalTextureNotRead => ("texture.external-not-read", MetadataNotTransferred),
             Self::UnsupportedElement => ("element.unsupported", DecodeDiagnostic),
@@ -81,6 +84,10 @@ mod tests {
                 "contact.friction-omitted",
             ),
             (UrdfLossCode::SceneGravityOmitted, "scene.gravity-omitted"),
+            (
+                UrdfLossCode::TextCharactersOmitted,
+                "text.characters-omitted",
+            ),
             (UrdfLossCode::ExternalMeshNotRead, "mesh.external-not-read"),
             (
                 UrdfLossCode::ExternalTextureNotRead,
