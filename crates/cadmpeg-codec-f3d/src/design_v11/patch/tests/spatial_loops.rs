@@ -16,7 +16,8 @@ use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, EntityDefinition, SketchEntity, SketchSolve, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked};
-use cadmpeg_ir::geometry::{CircleCurve, InlineCurve};
+use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
