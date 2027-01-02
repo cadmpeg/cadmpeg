@@ -1958,7 +1958,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             Checked::Assumed(assumed) => {
                                 *inferred = true;
                                 transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
-                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; no stored ring contradicts them, and not every stored ring closes with its stored pieces.{lost}"
+                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows, without a region that fills a stored hole, and from its stored rings that close; no stored ring contradicts this profile, and not every stored ring closes with its stored pieces.{lost}"
                                 )).with_entity(feature_id.as_str()));
                                 Some(ProfileRef::Planar(assumed))
                             }
