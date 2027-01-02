@@ -37,8 +37,7 @@ fn truncated_and_bogus_declared_lengths_are_rejected_without_panicking() {
         overstate: false,
     }]);
     for end in 0..level.len() {
-        // discarded-value: checking panic freedom across truncated prefixes
-        let _ = super::parse_level(&level[..end]);
+        drop(super::parse_level(&level[..end]));
     }
     // Overwrite vertex_count in the first mesh header with u32::MAX (level header 4 + face header 4 + 4 + 60 + mesh header 8).
     let vertex_count_at = 4 + 4 + 4 + 60 + 8;

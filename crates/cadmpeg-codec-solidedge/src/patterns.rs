@@ -624,12 +624,16 @@ fn read_profile_pattern(
             {
                 if is_full_turn(counts[0], step.get()) {
                     for index in &mut skipped {
-                        let coordinate = u32::try_from(index.0[0])
+                        let first = index
+                            .0
+                            .first_mut()
+                            .ok_or_else(|| "a skipped index is empty".to_owned())?;
+                        let coordinate = u32::try_from(*first)
                             .map_err(|_| "a skipped index does not fit".to_owned())?;
                         let flipped = counts[0].checked_sub(coordinate).ok_or_else(|| {
                             "a skipped index exceeds the pattern count".to_owned()
                         })?;
-                        index.0[0] = i32::try_from(flipped)
+                        *first = i32::try_from(flipped)
                             .map_err(|_| "a skipped index does not fit".to_owned())?;
                     }
                     skipped.sort_by(|left, right| left.0.cmp(&right.0));

@@ -1474,11 +1474,10 @@ fn angular(
                 &mut notes,
             )?);
         }
-        record.unread_controls = Some(NativeBytes::new(
-            bytes[assembly_angular_three_picks::DIRECTION_FIRST
-                ..assembly_angular_three_picks::ANGLE]
-                .to_vec(),
-        ));
+        let controls = bytes
+            .get(assembly_angular_three_picks::DIRECTION_FIRST..assembly_angular_three_picks::ANGLE)
+            .ok_or_else(|| "the angular relation is too short".to_owned())?;
+        record.unread_controls = Some(NativeBytes::new(controls.to_vec()));
         expect_word(
             bytes,
             assembly_angular_three_picks::ZERO,

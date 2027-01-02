@@ -1864,9 +1864,14 @@ fn annotations(
         sheets.sort();
         sheets.dedup();
         if sheets.is_empty() {
-            let slot = usize::from(class == BALLOON_CLASS);
-            if let Some(next) = unplaced[slot].checked_add(1) {
-                unplaced[slot] = next;
+            let [other, balloon] = &mut unplaced;
+            let count = if class == BALLOON_CLASS {
+                balloon
+            } else {
+                other
+            };
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
             } else {
                 losses.push(loss.note("unplaced annotation count overflows"));
             }

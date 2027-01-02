@@ -349,6 +349,9 @@ pub(super) fn link_feature_inputs(
             .filter(|spec| spec.class_kind == class_kind && spec.function == function)
         {
             let mut resolve_at = |slot_oid: u32, set_index: usize| {
+                let Some(feature) = ir.design.features.get_mut(idx) else {
+                    return;
+                };
                 resolve_feature_slot(
                     slot_oid,
                     by_oid,
@@ -359,7 +362,7 @@ pub(super) fn link_feature_inputs(
                         input_name: spec.input_name,
                         set_index,
                     },
-                    &mut ir.design.features[idx].definition.operation,
+                    &mut feature.definition.operation,
                     losses,
                 );
             };

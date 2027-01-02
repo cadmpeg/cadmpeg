@@ -328,24 +328,24 @@ fn read_f64_array<const N: usize>(seg: &[u8]) -> Option<[f64; N]> {
 }
 
 fn parse_part_phy_props(fields: &[Option<&[u8]>]) -> Option<PartPhyProps> {
-    let [vol, _cov, _area, _tensor, _principal, _axes, _acc0, _rog, computed, density, mass, com, _acc1] =
+    let [vol, cov, area, tensor, principal, axes, acc0, rog, computed, density, mass, com, acc1] =
         fields
     else {
         return None;
     };
     let [vol] = read_f64_array::<1>((*vol)?)?;
-    let _cov = read_f64_array::<3>((*_cov)?)?;
-    let _area = read_f64_array::<1>((*_area)?)?;
-    let _tensor = read_f64_array::<9>((*_tensor)?)?;
-    let _principal = read_f64_array::<3>((*_principal)?)?;
-    let _axes = read_f64_array::<9>((*_axes)?)?;
-    let _acc0 = read_f64_array::<1>((*_acc0)?)?;
-    let _rog = read_f64_array::<3>((*_rog)?)?;
+    read_f64_array::<3>((*cov)?)?;
+    read_f64_array::<1>((*area)?)?;
+    read_f64_array::<9>((*tensor)?)?;
+    read_f64_array::<3>((*principal)?)?;
+    read_f64_array::<9>((*axes)?)?;
+    read_f64_array::<1>((*acc0)?)?;
+    read_f64_array::<3>((*rog)?)?;
     let computed = View::u32_le_at((*computed)?, 0)?;
     let [density] = read_f64_array::<1>((*density)?)?;
     let [mass] = read_f64_array::<1>((*mass)?)?;
     let com = read_f64_array::<3>((*com)?)?;
-    let _acc1 = read_f64_array::<1>((*_acc1)?)?;
+    read_f64_array::<1>((*acc1)?)?;
     if computed != 1 || vol <= 0.0 || density <= 0.0 || mass <= 0.0 {
         return None;
     }

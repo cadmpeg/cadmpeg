@@ -390,7 +390,7 @@ impl<'a> Cluster<'a> {
         items.sort_by_key(|item| item.offset);
         if items
             .windows(2)
-            .any(|pair| pair[0].offset >= pair[1].offset)
+            .any(|pair| matches!(pair, [left, right] if left.offset >= right.offset))
         {
             return None;
         }
