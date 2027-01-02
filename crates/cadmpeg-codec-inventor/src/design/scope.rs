@@ -7,6 +7,9 @@
 //! document model names the `PmBrepSegmentType` segment and the flat-pattern
 //! model names the `MbBrepSegmentType` segment.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{insert_unique, unique_keys, DecodeContext, View};
@@ -259,7 +262,7 @@ pub(crate) fn parse_model_root(
         let mut values = cursor
             .u32_array::<MODEL_ROOT_V10_LEADING_VALUES>("model root values")?
             .to_vec();
-        let mut identifiers = Vec::with_capacity(MODEL_ROOT_V10_IDENTIFIERS);
+        let mut identifiers = Vec::new();
         for _ in 0..MODEL_ROOT_V10_IDENTIFIERS {
             let identifier = cursor.array::<16>("model root value identifier")?;
             identifiers.push(crate::pmdc::type_id_string(identifier));
@@ -270,7 +273,7 @@ pub(crate) fn parse_model_root(
         let mut values = cursor
             .u32_array::<MODEL_ROOT_V10_LEADING_VALUES>("model root values")?
             .to_vec();
-        let mut identifiers = Vec::with_capacity(MODEL_ROOT_V10_IDENTIFIERS);
+        let mut identifiers = Vec::new();
         for _ in 0..MODEL_ROOT_V10_IDENTIFIERS {
             let identifier = cursor.array::<16>("model root value identifier")?;
             identifiers.push(crate::pmdc::type_id_string(identifier));

@@ -2,6 +2,8 @@
 //! Whole circular sections and complete selected path wires.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -558,7 +560,7 @@ fn open_run(edges: &[ProfileEdge]) -> Option<Vec<[Point3; 2]>> {
         let Some(capacity) = run.len().checked_add(1) else {
             return false;
         };
-        let mut visited = Vec::with_capacity(capacity);
+        let mut visited = Vec::new();
         if let Some(first) = run.first() {
             visited.push(first[0]);
         }

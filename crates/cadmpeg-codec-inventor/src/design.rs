@@ -2,6 +2,8 @@
 //! Typed `PmDc` parameters, expression nodes, and unit records.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::pmdc::class_offsets::{
     DEGREE_TYPE, DIMENSIONLESS_TYPE, MILLIMETRE_TYPE, SECOND_DEGREE_TYPE, UNITLESS_TYPE,
@@ -1325,7 +1327,7 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
             cadmpeg_core::decode::u64_from_index(length),
             "retain Inventor parameter expression text",
         )?;
-        let mut text = String::with_capacity(length);
+        let mut text = String::new();
         let mut references = Vec::new();
         let mut targets = HashMap::<u32, ParameterId>::new();
         let mut operands = Vec::new();

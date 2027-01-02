@@ -17,6 +17,8 @@
 //! keeps its constraint records unread.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::pmdc::class_offsets::{PARAMETER_UNIT_TYPE, WORK_AXIS_TYPE};
 use std::collections::HashMap;
@@ -456,7 +458,7 @@ fn parse_node_header<'a>(
     let number = cursor.u32("constraint number")?;
     let bits = cursor.u32("constraint bits")?;
     let suffix = cursor.rest("constraint suffix")?;
-    let mut side_ordinals = Vec::with_capacity(side_refs.len());
+    let mut side_ordinals = Vec::new();
     for reference in side_refs {
         let ordinal = segment.resolve(reference).ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -465,7 +467,7 @@ fn parse_node_header<'a>(
         })?;
         side_ordinals.push(ordinal);
     }
-    let mut holder_ordinals = Vec::with_capacity(holder_refs.len());
+    let mut holder_ordinals = Vec::new();
     for reference in holder_refs {
         let ordinal = segment.resolve(reference).ok_or_else(|| {
             CodecError::malformed(format_args!(
@@ -503,7 +505,7 @@ fn join_node<'a>(
     holders: &mut HashMap<u32, ParameterHolder>,
 ) -> Result<ConstraintNode<'a>, JoinError> {
     let ordinal = partial.record.ordinal;
-    let mut node_sides = Vec::with_capacity(partial.side_ordinals.len());
+    let mut node_sides = Vec::new();
     for side_ordinal in &partial.side_ordinals {
         let side = match sides.get(side_ordinal) {
             Some(side) => side.clone(),
@@ -532,7 +534,7 @@ fn join_node<'a>(
         };
         node_sides.push(side);
     }
-    let mut node_holders = Vec::with_capacity(partial.holder_ordinals.len());
+    let mut node_holders = Vec::new();
     for holder_ordinal in &partial.holder_ordinals {
         let holder = match holders.get(holder_ordinal) {
             Some(holder) => holder.clone(),

@@ -2,6 +2,7 @@
 //! Typed `PmDc` feature records and feature-list terminators.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 use crate::pmdc::class_offsets::{
     AUXILIARY_ENUM_TYPE, BOUNDARY_PATCH_TYPE, CHAMFER_TYPE, EDGE_ITEM_TYPE, END_OF_FEATURES_TYPE,
     EXTENT_TYPE, FACE_ITEM_TYPE, FEATURE_DIMENSIONS_TYPE, FEATURE_LABEL_TYPE,
@@ -2175,7 +2176,7 @@ pub(crate) fn project(
             .len()
             .checked_add(open_entities.len())
             .ok_or_else(|| CodecError::malformed("Inventor sketch entity count overflows"))?;
-        let mut all = Vec::with_capacity(capacity);
+        let mut all = Vec::new();
         all.extend_from_slice(sketch_entities);
         all.extend_from_slice(open_entities);
         all

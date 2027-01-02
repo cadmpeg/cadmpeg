@@ -8,6 +8,7 @@
 //! live naming attributes list it.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -417,7 +418,7 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
             body_keys: live
                 .bodies
                 .iter()
-                .flat_map(|(&key, &count)| std::iter::repeat_n(key, count))
+                .flat_map(|(&key, &count)| std::iter::repeat(key).take(count))
                 .collect(),
         });
     });
@@ -433,7 +434,7 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
     for &source in live.sources.keys() {
         latest.insert(source, last);
     }
-    let mut first = HashMap::with_capacity(latest.len());
+    let mut first = HashMap::new();
     for (source, visit) in latest {
         let Some(ordinal) = last
             .checked_sub(visit)

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact generator joins and complete result-face construction checks.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::feature::history_views::{
     ResultStates, StateLimit, StateModel, LEGACY_CAP_CLASS, LEGACY_SIDE_CLASS,
@@ -88,7 +90,7 @@ fn faces_of_one_solid<'a, T>(
     mut names: HashMap<&str, T>,
 ) -> Option<(Vec<(&'a Face, T)>, &'a BodyId)> {
     let owners = geometry.body_owners();
-    let mut selected = Vec::with_capacity(names.len());
+    let mut selected = Vec::new();
     let mut body = None;
     for face in &geometry.faces {
         let Some(named) = names.remove(face.id.as_str()) else {

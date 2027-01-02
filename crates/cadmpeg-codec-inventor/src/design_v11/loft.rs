@@ -2,6 +2,8 @@
 //! Partial Loft definitions with source selections and parameter bindings.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -78,7 +80,7 @@ pub(super) fn project(
                     options.insert(key, option);
                 }
             }
-            let mut sections = Vec::with_capacity(partial.sections.len());
+            let mut sections = Vec::new();
             let mut unread_sections = 0_usize;
             for (record, condition) in partial.sections.iter().zip(&partial.conditions) {
                 let Some((profile, read)) =
@@ -100,7 +102,7 @@ pub(super) fn project(
             if sections.len() != partial.sections.len() {
                 return Ok(None);
             }
-            let mut guides = Vec::with_capacity(partial.rails.len());
+            let mut guides = Vec::new();
             let mut read_rails = 0_usize;
             for rail in &partial.rails {
                 let Some((path, read)) =
@@ -370,8 +372,8 @@ pub(super) fn loft_sections<'a>(
     {
         return None;
     }
-    let mut sections = Vec::with_capacity(members.len());
-    let mut conditions = Vec::with_capacity(members.len());
+    let mut sections = Vec::new();
+    let mut conditions = Vec::new();
     let mut interior_condition_assumed = false;
     for (index, member) in members.iter().enumerate() {
         let record = operands.record(*member)?;
@@ -388,7 +390,7 @@ pub(super) fn loft_sections<'a>(
         if auxiliary.is_empty() {
             return None;
         }
-        let mut records = Vec::with_capacity(auxiliary.len());
+        let mut records = Vec::new();
         for member in auxiliary {
             let record = operands.record(*member)?;
             section_condition(&operands, record)?;
