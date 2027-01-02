@@ -20,7 +20,7 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, Surfac
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::edge_balance::{
-    body_kind, closes_in_itself, closes_over_points, LoopExtent,
+    body_kind, closes_in_itself, closes_over_points, kind_of_closed_parts, EdgeBalance, LoopExtent,
 };
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceBoundary, Loop, Point, Region, Sense,
@@ -4962,8 +4962,49 @@ impl AsmIncrementalEngine {
             .body_kind_acc
             .get(body_slot)
             .map_or(BodyKind::Wire, |acc| {
-                acc.kind(|| self.open_faces_close_over_points(body_slot))
+                match acc.kind(|| self.open_faces_close_over_points(body_slot)) {
+                    BodyKind::Sheet => self.kind_of_open_body(body_slot),
+                    kind => kind,
+                }
             })
+    }
+
+    /// The kind of a body of faces that does not close as a whole, by the
+    /// shells that close on their own.
+    fn kind_of_open_body(&self, body_slot: i64) -> BodyKind {
+        let state = &self.state;
+        let shells = (state.body_emitted_regions.get(body_slot).into_iter())
+            .flat_map(SmallRevSet::iter)
+            .filter_map(|region| state.region_emitted_shells.get(region))
+            .flat_map(SmallRevSet::iter);
+        let (mut closed, mut parts) = (0_usize, 0_usize);
+        for shell in shells {
+            let mut faces = (state.shell_emitted_faces.get(shell).into_iter())
+                .flat_map(SmallRevSet::iter)
+                .filter_map(|face| {
+                    let (body, open) = *state.face_body_contrib.get(face)?;
+                    (body == body_slot).then_some((face, open))
+                })
+                .peekable();
+            if faces.peek().is_none() {
+                continue;
+            }
+            let mut balance = EdgeBalance::default();
+            let mut open_faces = false;
+            for (face, open) in faces {
+                open_faces |= open && !self.face_closes_over_points(face);
+                (state.face_emitted_loops.get(face).into_iter())
+                    .flat_map(SmallRevSet::iter)
+                    .filter_map(|loop_| state.loop_emitted_coedges.get(loop_))
+                    .flat_map(SmallRevSet::iter)
+                    .filter_map(|coedge| state.coedge_body_contrib.get(coedge))
+                    .filter(|contrib| contrib.active_in_balance)
+                    .for_each(|contrib| balance.add(contrib.edge_slot, contrib.sense));
+            }
+            closed += usize::from(balance.closes().unwrap_or(!open_faces));
+            parts += 1;
+        }
+        kind_of_closed_parts(closed, parts)
     }
 
     /// Whether each face of the body that has a loop is a whole sphere or torus

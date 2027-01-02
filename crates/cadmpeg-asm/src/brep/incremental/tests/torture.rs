@@ -1368,3 +1368,28 @@ fn a_sphere_over_point_edges_keeps_the_kind_of_a_full_decode_through_edits() {
         assert_eq!(step.to_asm_brep().bodies[0].kind, expected, "{label}");
     }
 }
+
+#[test]
+fn a_closed_shell_beside_an_open_one_makes_a_general_body() {
+    let records = vec![
+        body_rec(0, 1, 1, -1, -1),
+        region_rec(1, -1, 2, 0),
+        shell_rec(2, 5, -1, 3, -1, 1),
+        face_rec(3, -1, -1, -1, 2, 4, false),
+        sphere_rec(4, [0.0, 0.0, 0.0], 5.0),
+        shell_rec(5, -1, -1, 6, -1, 1),
+        face_rec(6, -1, -1, -1, 5, 7, false),
+        plane_rec(7, [0.0, 0.0, 9.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ];
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let out = run_step_and_assert_oracle(
+        &mut engine,
+        &records,
+        upserts(&records),
+        &[0; 256],
+        None,
+        "two-shells",
+        "a closed and an open shell",
+    );
+    assert_eq!(out.to_asm_brep().bodies[0].kind, BodyKind::General);
+}

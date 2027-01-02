@@ -8,7 +8,7 @@ use super::owners::{loops_from_faces, BodyOwners};
 use super::{Body, BodyKind, Coedge, Face, Loop, LoopBoundary, Region, Sense, Shell, ShellMember};
 use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::identity_hash::FastBuildHasher;
-use crate::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, SurfaceId};
+use crate::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, ShellId, SurfaceId};
 
 /// The uses of each edge by a set of faces: the forward uses less the
 /// reversed uses.
@@ -210,17 +210,21 @@ struct Boundary<'a> {
 }
 
 impl Boundary<'_> {
+    fn closes(&self) -> bool {
+        self.uses.closes().unwrap_or(!self.open_faces)
+    }
+
     fn kind(&self) -> BodyKind {
-        let closes = self.uses.closes().unwrap_or(!self.open_faces);
-        body_kind(self.faces, self.wires, closes)
+        body_kind(self.faces, self.wires, self.closes())
     }
 }
 
 impl Boundaries<'_> {
     /// The kind of each body by the balance of its edge uses, in the order of
     /// the bodies: a body without a face is a wire, one with faces and wire
-    /// edges or free vertices is general, one whose faces close is a solid, and
-    /// any other is a sheet. A face whose stated boundary has no loop, or only
+    /// edges or free vertices is general, one whose faces close is a solid, one
+    /// of which some shells close and others do not is general, and any other
+    /// is a sheet. A face whose stated boundary has no loop, or only
     /// loops of one vertex, is a whole closed surface, so it closes in itself,
     /// except where `open` holds. A sphere or torus face also closes in itself
     /// where each of its loops is one vertex or runs only over edges for which
@@ -263,23 +267,25 @@ impl Boundaries<'_> {
                 .map(|surface| &surface.id)
                 .collect()
         };
+        let whole = |face: &Face| {
+            let extents = face.loops.stated().map(|loop_| {
+                if vertex_loops.contains(loop_) {
+                    LoopExtent::Vertex
+                } else if point_rings.contains(loop_) {
+                    LoopExtent::Points
+                } else {
+                    LoopExtent::Edges
+                }
+            });
+            let closed_surface = closed_surfaces.contains(&face.surface);
+            closes_in_itself(face.loops.is_partial(), extents, closed_surface)
+        };
         for face in self.faces {
             if let Some(&body) = owners.of_face(face).and_then(|id| ordinals.get(id)) {
                 faces.insert(&face.id, body);
                 let boundary = &mut boundaries[body];
                 boundary.faces = true;
-                let extents = face.loops.stated().map(|loop_| {
-                    if vertex_loops.contains(loop_) {
-                        LoopExtent::Vertex
-                    } else if point_rings.contains(loop_) {
-                        LoopExtent::Points
-                    } else {
-                        LoopExtent::Edges
-                    }
-                });
-                let closed_surface = closed_surfaces.contains(&face.surface);
-                let whole = closes_in_itself(face.loops.is_partial(), extents, closed_surface);
-                boundary.open_faces |= !whole || open(&face.id);
+                boundary.open_faces |= !whole(face) || open(&face.id);
             }
         }
         let loops = loops_from_faces(&faces, self.loops);
@@ -290,7 +296,46 @@ impl Boundaries<'_> {
                 }
             }
         }
-        boundaries.iter().map(Boundary::kind).collect()
+        let mut kinds: Vec<_> = boundaries.iter().map(Boundary::kind).collect();
+
+        // The shells of a body that does not close as a whole can close on
+        // their own.
+        let sheets: HashMap<&FaceId, (usize, &ShellId), FastBuildHasher> = (self.faces.iter())
+            .filter_map(|face| {
+                let body = *faces.get(&face.id)?;
+                (kinds[body] == BodyKind::Sheet).then_some((&face.id, (body, &face.shell)))
+            })
+            .collect();
+        if sheets.is_empty() {
+            return kinds;
+        }
+        let mut shells: HashMap<(usize, &ShellId), Boundary, FastBuildHasher> = HashMap::default();
+        for face in self.faces {
+            if let Some(&shell) = sheets.get(&face.id) {
+                shells.entry(shell).or_default().open_faces |= !whole(face) || open(&face.id);
+            }
+        }
+        let loops = loops_from_faces(&sheets, self.loops);
+        for coedge in self.coedges {
+            if let Some(boundary) = (loops.get(&coedge.owner_loop))
+                .and_then(|shell| shells.get_mut(shell))
+                .filter(|_| !collapsed(&coedge.edge))
+            {
+                boundary.uses.add(&coedge.edge, coedge.sense);
+            }
+        }
+        let mut parts = vec![(0_usize, 0_usize); kinds.len()];
+        for (&(body, _), boundary) in &shells {
+            let (closed, all) = &mut parts[body];
+            *closed += usize::from(boundary.closes());
+            *all += 1;
+        }
+        for (kind, (closed, all)) in kinds.iter_mut().zip(parts) {
+            if all > 0 {
+                *kind = kind_of_closed_parts(closed, all);
+            }
+        }
+        kinds
     }
 
     /// The loops whose edges all collapse to points. A ring with a missing edge
@@ -324,7 +369,7 @@ mod tests {
     use crate::examples::unit_cube;
     use crate::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
     use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use crate::ids::{CoedgeId, EdgeId, FaceId, LoopId, SurfaceId};
+    use crate::ids::{CoedgeId, EdgeId, FaceId, LoopId, ShellId, SurfaceId};
     use crate::math::{Point3, Vector3};
     use crate::topology::Sense::{self, Forward, Reversed};
     use crate::topology::{BodyKind, FaceLoops, LoopBoundary, LoopRing};
@@ -444,6 +489,32 @@ mod tests {
         one.coedges.retain(|coedge| coedge.id == coedge_id);
         one.loops[0].boundary = LoopBoundary::Ring(LoopRing::single(coedge_id));
         one
+    }
+
+    #[test]
+    fn a_closed_shell_beside_an_open_one_makes_a_general_body() {
+        let mut two = unit_cube().expect("the example builds").geometry;
+        let open = face_over_one_edge();
+        let mut shell = two.shells[0].clone();
+        shell.id = ShellId::mint("test:open:shell#0").unwrap();
+        two.regions[0].push_shell(shell.id.clone());
+        let mut face = open.faces[0].clone();
+        face.id = FaceId::mint("test:open:face#0").unwrap();
+        face.shell = shell.id.clone();
+        let mut loop_ = open.loops[0].clone();
+        loop_.id = LoopId::mint("test:open:loop#0").unwrap();
+        loop_.face = face.id.clone();
+        let mut coedge = open.coedges[0].clone();
+        coedge.id = CoedgeId::mint("test:open:coedge#0").unwrap();
+        coedge.edge = EdgeId::mint("test:open:edge#0").unwrap();
+        coedge.owner_loop = loop_.id.clone();
+        loop_.boundary = LoopBoundary::Ring(LoopRing::single(coedge.id.clone()));
+        face.loops = FaceLoops::unspecified(vec![loop_.id.clone()]);
+        two.shells.push(shell);
+        two.faces.push(face);
+        two.loops.push(loop_);
+        two.coedges.push(coedge);
+        assert_eq!(kind(&two, false, ""), BodyKind::General);
     }
 
     #[test]

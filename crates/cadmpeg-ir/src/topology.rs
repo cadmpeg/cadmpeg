@@ -186,7 +186,8 @@ pub enum BodyKind {
     /// A body of loose edges and vertices, which no face uses. A body that
     /// holds points alone is of this kind.
     Wire,
-    /// A body containing mixed-dimensional topology.
+    /// A body containing mixed-dimensional topology, or closed shells beside
+    /// open ones: it is neither a solid nor a sheet.
     General,
 }
 
