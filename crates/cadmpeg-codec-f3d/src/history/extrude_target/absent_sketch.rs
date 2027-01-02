@@ -21,7 +21,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteReal, UnitVector3};
 
 use super::changed_faces;
 use crate::design::decode::operands::sketch_profiles::SketchlessProfile;
@@ -96,8 +96,9 @@ enum Source {
     /// The face that the step moves as a whole.
     Moved {
         is_turned: bool,
-        /// Whether the Extrude stores no distance from its profile plane.
-        to_target: bool,
+        /// The signed distance of the moved face from the profile plane, where
+        /// the Extrude stores no distance.
+        target: Option<FiniteReal>,
     },
 }
 
@@ -204,13 +205,12 @@ pub(crate) fn read(
                 Some((shown, Source::BoundedEnd))
             })
             .or_else(|| {
-                let shown = inputs.moved(selection, extrusion, step)?;
-                let to_target = signed_length(extrusion).is_none();
-                let source = Source::Moved {
-                    is_turned,
-                    to_target,
+                let moved = inputs.moved(selection, extrusion, step)?;
+                let target = match signed_length(extrusion) {
+                    Some(_) => None,
+                    None => Some(FiniteReal::new(moved.end)?),
                 };
-                Some((shown, source))
+                Some((moved.shown, Source::Moved { is_turned, target }))
             });
         let read = shown.and_then(|(shown, source)| {
             Some(CapProfile {
@@ -242,6 +242,15 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], profiles: Vec<CapProfil
 impl CapProfile {
     pub(crate) fn is_of(&self, scope: &DesignParameterScope) -> bool {
         self.scope_id == scope.id
+    }
+
+    /// The signed distance from the profile plane to the face that an Extrude
+    /// to a target moves, along the profile normal.
+    pub(crate) fn moved_end(&self) -> Option<FiniteReal> {
+        match self.source {
+            Source::Moved { target, .. } => target,
+            _ => None,
+        }
     }
 
     /// Whether `loss` says that the profile stays native, because its Sketch
@@ -303,12 +312,9 @@ impl CapProfile {
                 let turned = self.turned(*is_turned, "floor");
                 format!("the floor that it cuts into the body is read as its profile, which can reach farther where the floor leaves the body{turned}")
             }
-            Source::Moved {
-                is_turned,
-                to_target,
-            } => {
+            Source::Moved { is_turned, target } => {
                 let turned = self.turned(*is_turned, "face");
-                let plane = if *to_target {
+                let plane = if target.is_some() {
                     ", and the plane of that face as the plane that it starts in"
                 } else {
                     ""
@@ -829,4 +835,4 @@ fn curve(piece: &PlanarSegment) -> Option<DesignExtrudeCapCurve> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

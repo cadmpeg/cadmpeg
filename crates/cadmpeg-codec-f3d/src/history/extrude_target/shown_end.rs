@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Find the one-sided Extrudes whose termination group selects no face that the
-//! design holds, and take their end from the end face that they make.
+//! design holds, and take their end from the end face that they make or from the
+//! face that they move.
 
 use cadmpeg_core::CodecError;
 
+use super::absent_sketch::CapProfile;
 use super::other_component::LimitFaces;
 use super::{in_group, sole, Targets};
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
@@ -54,6 +56,36 @@ pub(crate) fn read(
             continue;
         };
         if let Some(height) = end_face::height(extrusion, sketch, &inputs.resolution)? {
+            let end = DesignExtrudeShownEnd {
+                group_record_index,
+                record_index,
+                height,
+            };
+            found.push((extrusion.scope.id.clone(), end));
+        }
+    }
+    Ok(found)
+}
+
+/// The ends of the Extrudes whose profile is a face that they move. The made
+/// face shows the target.
+pub(crate) fn of_moved_faces(
+    extrusions: &[Extrusion<'_>],
+    profiles: &[CapProfile],
+    inputs: &Inputs<'_>,
+) -> Result<ShownEnds, CodecError> {
+    let mut found = Vec::new();
+    for profile in profiles {
+        let Some(height) = profile.moved_end() else {
+            continue;
+        };
+        let Some(extrusion) = extrusions
+            .iter()
+            .find(|extrusion| profile.is_of(extrusion.scope))
+        else {
+            continue;
+        };
+        if let Some((group_record_index, record_index)) = inputs.lost_target(extrusion)? {
             let end = DesignExtrudeShownEnd {
                 group_record_index,
                 record_index,

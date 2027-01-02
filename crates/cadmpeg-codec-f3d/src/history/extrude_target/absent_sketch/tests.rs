@@ -229,6 +229,27 @@ fn rings(sizes: &[u64]) -> Vec<DesignProfileRegionGroup> {
     }]
 }
 
+/// The profile of `scope` in the plane of a face that it moves by `end`.
+pub(crate) fn moved_to(scope: &DesignParameterScope, end: f64) -> CapProfile {
+    let shown = Shown {
+        frame: frame(Vector3::new(0.0, 0.0, 1.0), 0.0).unwrap(),
+        regions: Vec::new(),
+        met: false,
+    };
+    CapProfile {
+        scope_id: scope.id.clone(),
+        feature: crate::record_ids::neutral_feature_id(scope),
+        profile: record(&shown).unwrap(),
+        source: Source::Moved {
+            is_turned: false,
+            target: FiniteReal::new(end),
+        },
+        foreign_asset: None,
+        assumed_kind: None,
+        from_cache: false,
+    }
+}
+
 struct Case {
     record: u32,
     operation: DesignExtrudeOperation,
@@ -646,7 +667,7 @@ fn a_face_that_a_step_moves_as_a_whole_shows_the_profile() {
         assert_eq!(corners(&read), (plane, region()), "{operation:?} {length}");
         let Source::Moved {
             is_turned: held,
-            to_target: false,
+            target: None,
         } = read.source
         else {
             panic!("a moved face: {operation:?} {length}")
@@ -686,15 +707,11 @@ fn an_extrude_to_a_target_starts_at_the_face_that_it_moves() {
         };
         let read = one(case(reversed, TravelStart::ProfilePlane), before, after).unwrap();
         assert!((read.profile.origin.z - plane).abs() < 1e-9);
-        assert!(matches!(
-            read.source,
-            Source::Moved {
-                to_target: true,
-                ..
-            }
-        ));
+        let end = if reversed { -2.0 } else { 2.0 };
+        assert!((read.moved_end().unwrap().get() - end).abs() < 1e-9);
         let read = one(case(reversed, TravelStart::Offset(1.0)), before, after).unwrap();
         assert!((read.profile.origin.z - (plane - 1.0)).abs() < 1e-9);
+        assert!((read.moved_end().unwrap().get() - (end + 1.0)).abs() < 1e-9);
         assert!(one(case(!reversed, TravelStart::ProfilePlane), before, after).is_none());
     }
 }

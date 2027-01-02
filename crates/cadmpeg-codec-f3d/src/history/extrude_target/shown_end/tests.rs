@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::super::absent_sketch::tests::moved_to;
 use super::super::other_component::LimitFaces;
 use super::super::tests::fixture;
 use super::super::{Target, Targets};
-use super::{read, state, Inputs};
+use super::{of_moved_faces, read, state, Inputs};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::cap_regions::end_face::tests::{in_step, raised, square, whole};
@@ -112,32 +113,46 @@ impl Case {
     }
 
     fn read(&self) -> Option<DesignExtrudeShownEnd> {
+        self.shown(None)
+    }
+
+    /// The end at the end face, or at the face that the Extrude moves by
+    /// `moved`.
+    fn shown(&self, moved: Option<f64>) -> Option<DesignExtrudeShownEnd> {
         let (sketch, entities) = square();
         let mut scopes = [self.scope()];
+        let profile_work = ProfileGeometryWork::new();
+        let (histories, scope_histories) = ([raised(3.0)], ScopeHistories::default());
+        let operands = Operands::of(std::slice::from_ref(&self.operand));
         let found = {
             let extrusion = extrusion(&scopes[0], whole(&sketch), self.travel());
             crate::test_support::with_decode_context(|ctx| {
-                read(
-                    std::slice::from_ref(&extrusion),
-                    &Inputs {
-                        sketches: std::slice::from_ref(&sketch),
-                        groups: std::slice::from_ref(&self.group),
-                        operands: &Operands::of(std::slice::from_ref(&self.operand)),
-                        targets: &self.targets,
-                        limit_faces: &self.limit_faces,
-                        resolution: ExtrudeProfileResolution {
-                            entities: &entities,
-                            spatial_sketches: &[],
-                            spatial_entities: &[],
-                            histories: &[raised(3.0)],
-                            scope_histories: &ScopeHistories::default(),
-                            linear_tolerance: 1.0e-6,
-                            angular_tolerance: 1.0e-6,
-                            profile_work: &ProfileGeometryWork::new(),
-                            ctx,
-                        },
+                let extrusions = std::slice::from_ref(&extrusion);
+                let inputs = Inputs {
+                    sketches: std::slice::from_ref(&sketch),
+                    groups: std::slice::from_ref(&self.group),
+                    operands: &operands,
+                    targets: &self.targets,
+                    limit_faces: &self.limit_faces,
+                    resolution: ExtrudeProfileResolution {
+                        entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_entities: &[],
+                        histories: &histories,
+                        scope_histories: &scope_histories,
+                        linear_tolerance: 1.0e-6,
+                        angular_tolerance: 1.0e-6,
+                        profile_work: &profile_work,
+                        ctx,
                     },
-                )
+                };
+                match moved {
+                    Some(end) => {
+                        let profile = moved_to(extrusion.scope, end);
+                        of_moved_faces(extrusions, &[profile], &inputs)
+                    }
+                    None => read(extrusions, &inputs),
+                }
             })
             .unwrap()
         };
@@ -153,6 +168,15 @@ fn the_end_face_shows_the_end_at_a_target_without_a_face() {
     assert_eq!(end.group_record_index, case.group.record_index);
     assert_eq!(end.record_index, case.operand.record_index());
     assert!((end.height.get() - 3.0).abs() < 1.0e-9);
+}
+
+#[test]
+fn a_moved_face_shows_the_end_at_a_target_without_a_face() {
+    let case = lost();
+    let end = case.shown(Some(-2.0)).unwrap();
+    assert_eq!(end.group_record_index, case.group.record_index);
+    assert_eq!(end.record_index, case.operand.record_index());
+    assert!((end.height.get() + 2.0).abs() < 1.0e-9);
 }
 
 #[test]
@@ -192,6 +216,7 @@ fn an_end_of_another_form_or_with_a_face_is_not_read_from_the_end_face() {
         let mut case = lost();
         change(&mut case);
         assert_eq!(case.read(), None, "{name}");
+        assert_eq!(case.shown(Some(-2.0)), None, "{name}");
     }
 
     let face = cadmpeg_f3d_native::ids::brep_face_id(3465);

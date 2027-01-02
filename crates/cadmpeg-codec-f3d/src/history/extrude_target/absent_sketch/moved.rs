@@ -12,6 +12,15 @@ use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::math::Vector3;
 
+/// The profile that a moved face shows.
+pub(super) struct Moved {
+    pub(super) shown: Shown,
+    /// The signed distance of the face after the step from the profile plane,
+    /// along the profile normal. For a face that leans within the linear
+    /// tolerance, it is the middle of its heights.
+    pub(super) end: f64,
+}
+
 /// The one face across the profile normal that a state has and the other state
 /// lacks.
 struct Level {
@@ -30,7 +39,7 @@ impl Inputs<'_> {
         selection: &SketchlessProfile,
         extrusion: &Extrusion<'_>,
         step: &Step,
-    ) -> Option<Shown> {
+    ) -> Option<Moved> {
         let travel = &extrusion.travel;
         let gains = match travel.operation {
             DesignExtrudeOperation::Join => 1.0,
@@ -70,7 +79,8 @@ impl Inputs<'_> {
         {
             return None;
         }
-        let frame = frame(normal, start - travel.start_height()?)?;
+        let profile = start - travel.start_height()?;
+        let frame = frame(normal, profile)?;
         let swept = Swept {
             frame,
             regions: &regions,
@@ -84,10 +94,13 @@ impl Inputs<'_> {
                 .point_positions
                 .iter()
                 .any(|row| swept.encloses(row.position));
-        is_whole.then_some(Shown {
-            frame,
-            regions,
-            met: false,
+        is_whole.then_some(Moved {
+            shown: Shown {
+                frame,
+                regions,
+                met: false,
+            },
+            end: to.height - profile,
         })
     }
 
