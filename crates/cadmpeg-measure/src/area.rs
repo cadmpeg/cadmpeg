@@ -319,6 +319,26 @@ fn inner_isoline(
     span_bases: Option<&[Option<SpanBasis>]>,
     mode: AreaMode,
 ) -> Measure<Option<(f64, f64)>> {
+    if !along_u {
+        if let Chart::Procedural(procedural) = chart {
+            if procedural.linear_v {
+                let [from, to] = interval;
+                let span = to - from;
+                let mid = from.midpoint(to);
+                if from.is_finite() && to.is_finite() && span.is_finite() && mid.is_finite() {
+                    if span == 0.0 {
+                        return Ok(Some((0.0, 0.0)));
+                    }
+                    let partials = procedural.partials(eval, coord, mid)?;
+                    let value = partials.du.cross(partials.dv).norm() * span;
+                    let error = 16.0 * f64::EPSILON * value.abs();
+                    if value.is_finite() && error.is_finite() {
+                        return Ok(Some((value, error)));
+                    }
+                }
+            }
+        }
+    }
     let column = Column::with_axis(eval, chart, along_u, coord, span_bases, Some(interval))?;
     isoline_area(
         eval,
@@ -328,6 +348,27 @@ fn inner_isoline(
         scale,
         mode,
     )
+}
+
+#[cfg(test)]
+pub(crate) fn inner_isoline_for_test(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    coord: f64,
+    interval: [f64; 2],
+    scale: f64,
+) -> Measure<f64> {
+    Ok(inner_isoline(
+        eval,
+        chart,
+        (false, coord),
+        interval,
+        scale,
+        None,
+        AreaMode::Full,
+    )?
+    .expect("full inner isoline should converge")
+    .0)
 }
 
 fn generic_loop_integral(

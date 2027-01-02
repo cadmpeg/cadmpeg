@@ -512,6 +512,50 @@ fn outer_sample<const C: usize, const T: usize>(
 /// Exact polynomial inner integral along `v` for `Plane`, `Cylinder`, and
 /// single-nappe `Cone` charts using Gauss-Legendre quadrature (exact to
 /// rounding for the polynomial degree in `v`).
+fn linear_v_inner<const N: usize>(
+    eval: &Eval<'_, '_>,
+    procedural: &crate::canonical::surface::procedural::ProceduralChart<'_>,
+    coord: f64,
+    [from, to]: [f64; 2],
+    origin: Point3,
+    integrand: &impl Fn(&Partials) -> [f64; N],
+) -> Measure<Option<([f64; N], [f64; N])>> {
+    let span = to - from;
+    let mid = from.midpoint(to);
+    if !from.is_finite() || !to.is_finite() || !span.is_finite() || !mid.is_finite() {
+        return Ok(None);
+    }
+    if span == 0.0 {
+        return Ok(Some(([0.0; N], [0.0; N])));
+    }
+    let partials = procedural.partials(eval, coord, mid)?;
+    let values = integrand(&partials);
+    let mut sum = [0.0; N];
+    let mut error = [0.0; N];
+    let normal = partials.du.cross(partials.dv);
+    let n_norm = normal.norm();
+    let base_scale = span.abs() * n_norm;
+    let disp = partials.point.vector_from(origin).norm() + 0.5 * span.abs() * partials.dv.norm();
+    for k in 0..N {
+        let term = span * values[k];
+        if !term.is_finite() {
+            return Ok(None);
+        }
+        sum[k] = term;
+        let bound = if k == 0 {
+            base_scale * disp
+        } else {
+            base_scale
+        };
+        let err = 32.0 * f64::EPSILON * bound.max(term.abs());
+        if !err.is_finite() {
+            return Ok(None);
+        }
+        error[k] = err;
+    }
+    Ok(Some((sum, error)))
+}
+
 fn analytic_inner_polynomial<const K: usize>(
     chart: &Chart<'_>,
     u: f64,
@@ -1057,8 +1101,24 @@ impl FluxFrame<'_, '_> {
         isoline: impl FnOnce(&Column<'_, '_>, (&[f64], f64)) -> Measure<([f64; N], [f64; N])>,
     ) -> Measure<([f64; N], [f64; N])> {
         if !along_u {
+            if orientation_only {
+                if let Chart::Procedural(procedural) = self.chart {
+                    if procedural.linear_v {
+                        if let Some(exact) = linear_v_inner(
+                            eval,
+                            procedural,
+                            coord,
+                            interval,
+                            self.origin,
+                            &integrand,
+                        )? {
+                            return Ok(exact);
+                        }
+                    }
+                }
+            }
             if let Some(exact) =
-                analytic_inner_polynomial(self.chart, coord, interval, orientation_only, integrand)
+                analytic_inner_polynomial(self.chart, coord, interval, orientation_only, &integrand)
             {
                 eval.charge(1)?;
                 return Ok(exact);
@@ -1465,6 +1525,39 @@ impl FluxFrame<'_, '_> {
             }
         }
         Ok(flux)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn inner_flux_for_test(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    coord: f64,
+    interval: [f64; 2],
+    origin: Point3,
+    scale: f64,
+    orientation_only: bool,
+) -> Measure<Vec<f64>> {
+    let frame = FluxFrame {
+        chart,
+        origin,
+        scale,
+        reach: scale,
+        active: if orientation_only {
+            ORIENTATION_COMPONENTS
+        } else {
+            SOLID_COMPONENTS
+        },
+        exact_orientation: false,
+        span_bases: None,
+    };
+    if orientation_only {
+        Ok(frame
+            .inner_orientation(eval, false, coord, interval, None)?
+            .0
+            .to_vec())
+    } else {
+        Ok(frame.inner(eval, false, coord, interval, None)?.0.to_vec())
     }
 }
 
