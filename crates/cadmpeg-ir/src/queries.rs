@@ -58,7 +58,7 @@ pub use effective::{
     Placement, ResolvedOccurrence, Shows,
 };
 pub(crate) use effective::{Held, Holders};
-pub use entities::{ExtentIndex, GlobalRowHandle, TopologyArena};
+pub use entities::{ExtentIndex, GlobalRowHandle, StateClosure, TopologyArena};
 
 /// What drives a parameter whose value cannot be set.
 #[derive(Debug, Clone, PartialEq)]
