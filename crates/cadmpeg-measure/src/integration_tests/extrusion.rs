@@ -934,3 +934,262 @@ fn sweep_orientation_charges_one_eval_along_v_while_moments_use_quadrature() {
         );
     }
 }
+
+#[test]
+fn mapped_extrusion_at_large_carrier_offset_preserves_short_span_and_tangent() {
+    use crate::budget::PassAllowance;
+    use crate::cached_values::Placement;
+    use crate::canonical::surface::Chart;
+    use crate::canonical::Carrier;
+    use crate::context::Eval;
+    use crate::owners::Owners;
+    use crate::test_support::builders::service_context;
+
+    let mut ir = oblique_extrusion(false);
+    let directrix_id = match ir.geometry.procedural_surfaces[0].definition() {
+        ProceduralSurfaceDefinition::Extrusion(extrusion) => extrusion.directrix().clone(),
+        _ => panic!("extrusion"),
+    };
+    let short_span = 1.0e-7;
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == directrix_id)
+        .unwrap()
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 0.5, 0.5 + short_span, 1.0, 1.0, 1.0],
+            NurbsPoles3::from_lanes(
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(1.0, 0.5, 0.0),
+                    Point3::new(2.0, 0.2, 0.5),
+                    Point3::new(3.0, 1.0, 0.2),
+                    Point3::new(4.0, 0.0, 0.0),
+                ],
+                None,
+            )
+            .unwrap(),
+            false,
+        )
+        .unwrap(),
+    ));
+    let stored = &ir.geometry.procedural_surfaces[0];
+    let ProceduralSurfaceDefinition::Extrusion(extrusion) = stored.definition() else {
+        panic!("extrusion");
+    };
+    let carrier_start = 1.0e6;
+    let carrier_width = 1.0e-3;
+    let mapped = ProceduralSurface::new(
+        stored.id.clone(),
+        ProceduralSurfaceDefinition::Extrusion(
+            ExtrusionSurfaceConstruction::try_new(
+                directrix_id,
+                Some([0.0, 1.0]),
+                extrusion.direction().get(),
+                Some(Point3::new(0.0, 0.0, 0.0)),
+                None,
+            )
+            .unwrap(),
+        ),
+        Some(
+            RecordBounds::try_from([
+                Some(carrier_start),
+                Some(carrier_start + carrier_width),
+                None,
+                None,
+            ])
+            .unwrap(),
+        ),
+    );
+    ir.geometry.procedural_surfaces[0] = mapped;
+    ir.finalize();
+
+    let owners = Owners::new(&ir);
+    let side_surface = owners
+        .surface(ir.geometry.faces[0].surface.as_str())
+        .unwrap();
+    let carrier = Carrier::resolve_in(&owners, side_surface, Placement::identity()).unwrap();
+    let Chart::Procedural(chart) = carrier.chart().unwrap() else {
+        panic!("procedural chart");
+    };
+    let sweep = chart.sweep.as_ref().expect("resolved sweep");
+    assert!(sweep.map.is_some(), "expected affine directrix map");
+
+    let ctx = service_context();
+    let pass = PassAllowance::new(1 << 24);
+    let slice = pass.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    for frac in [0.1, 0.5 + 0.5 * short_span, 0.9] {
+        let u = carrier_start + frac * carrier_width;
+        let got = chart.partials(&eval, u, 2.0).unwrap();
+        let expected = eval
+            .work
+            .evaluate(&ctx, |admission| {
+                cadmpeg_ir::eval::model_surface_partials_by_id(
+                    admission,
+                    &owners.index,
+                    chart.surface,
+                    u,
+                    2.0,
+                )
+            })
+            .unwrap();
+        let expected = Placement::identity().partials(expected.point, expected.du, expected.dv);
+        assert!(
+            got.point.distance(expected.point)
+                <= 1.0e-12 * expected.point.distance(Point3::new(0.0, 0.0, 0.0)).max(1.0)
+        );
+        assert!(
+            (got.du - expected.du).norm() <= 1.0e-12 * expected.du.norm().max(1.0),
+            "du mismatch at frac={frac}: {:?} vs {:?}",
+            got.du,
+            expected.du
+        );
+        assert!((got.dv - expected.dv).norm() <= 1.0e-12 * expected.dv.norm().max(1.0));
+    }
+    assert!(chart
+        .swept(&eval, carrier_start - 1.0, 0.0)
+        .unwrap()
+        .is_none());
+    assert!(chart
+        .swept(&eval, carrier_start + carrier_width + 1.0, 0.0)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn sweep_orientation_avoids_sweep_cancellation_and_bounds_operand_error() {
+    use crate::boundary::piece::Piece;
+    use crate::boundary::{LoopKind, ResolvedLoop};
+    use crate::budget::PassAllowance;
+    use crate::cached_values::Placement;
+    use crate::canonical::Carrier;
+    use crate::context::Eval;
+    use crate::flux::{FluxFrame, ORIENTATION_COMPONENTS};
+    use crate::owners::Owners;
+    use crate::test_support::builders::service_context;
+
+    let shift = 1.0e8;
+    let direction = Vector3::new(0.6, 0.0, 0.8);
+    let mut ir = oblique_extrusion(false);
+    let directrix_id = match ir.geometry.procedural_surfaces[0].definition() {
+        ProceduralSurfaceDefinition::Extrusion(extrusion) => extrusion.directrix().clone(),
+        _ => panic!("extrusion"),
+    };
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == directrix_id)
+        .unwrap()
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            NurbsPoles3::from_lanes(
+                vec![
+                    Point3::new(3.0 + shift * direction.x, 0.0, shift * direction.z),
+                    Point3::new(3.0 + shift * direction.x, 1.0, shift * direction.z),
+                ],
+                None,
+            )
+            .unwrap(),
+            false,
+        )
+        .unwrap(),
+    ));
+    let stored = &ir.geometry.procedural_surfaces[0];
+    let ProceduralSurfaceDefinition::Extrusion(extrusion) = stored.definition() else {
+        panic!("extrusion");
+    };
+    let updated = ProceduralSurface::new(
+        stored.id.clone(),
+        ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+            extrusion.directrix().clone(),
+            None,
+            FiniteVector3::new(direction).unwrap(),
+            None,
+            None,
+        )),
+        None,
+    );
+    ir.geometry.procedural_surfaces[0] = updated;
+    ir.finalize();
+
+    let owners = Owners::new(&ir);
+    let surface = owners
+        .surface(ir.geometry.faces[0].surface.as_str())
+        .unwrap();
+    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
+    let chart = carrier.chart().unwrap();
+    let corners = [
+        [0.0, -shift],
+        [1.0, -shift],
+        [1.0, -shift + 2.0],
+        [0.0, -shift + 2.0],
+    ];
+    let resolved = ResolvedLoop {
+        kind: LoopKind::Ring,
+        pieces: (0..4)
+            .map(|i| {
+                Piece::segment(
+                    corners[i],
+                    corners[(i + 1) % 4],
+                    Point3::new(0.0, 0.0, 0.0),
+                    false,
+                )
+            })
+            .collect(),
+        net_shift: [0, 0],
+        max_gap: 0.0,
+        off_surface: 0.0,
+        deviations: Vec::new(),
+        directed: true,
+        pcurve_order: Vec::new(),
+    };
+    let ctx = service_context();
+    let pass = PassAllowance::new(1 << 24);
+    let slice = pass.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    let frame = FluxFrame {
+        chart,
+        origin: Point3::new(0.0, 0.0, 0.0),
+        scale: 2.0,
+        reach: 10.0,
+        active: ORIENTATION_COMPONENTS,
+        exact_orientation: true,
+        span_bases: None,
+    };
+    let flux = frame.loop_flux(&eval, &resolved, -shift, None).unwrap();
+    let expected_volume = 1.6;
+    let expected_closure = [1.6, 0.0, -1.2];
+    let volume_diff = (flux.volume() - expected_volume).abs();
+    assert!(
+        volume_diff <= flux.volume_error(),
+        "volume diff {volume_diff} exceeded reported error {}",
+        flux.volume_error()
+    );
+    assert!(
+        flux.volume_error() >= 1.0e-7,
+        "expected operand-magnitude error bound, got {}",
+        flux.volume_error()
+    );
+    assert!(volume_diff <= 1.0e-6, "volume diff {volume_diff}");
+    let closure_diff: f64 = (0..3)
+        .map(|axis| (flux.closure()[axis] - expected_closure[axis]).abs())
+        .sum();
+    assert!(
+        closure_diff <= flux.closure_error(),
+        "closure diff {closure_diff} exceeded reported error {}",
+        flux.closure_error()
+    );
+}

@@ -986,39 +986,53 @@ fn gk7_first_inner_orientation(
     Ok((value, error))
 }
 
-fn sweep_inner_orientation<const N: usize>(
+fn sweep_inner_orientation(
     eval: &Eval<'_, '_>,
     chart: &crate::canonical::surface::procedural::ProceduralChart<'_>,
     coord: f64,
     [from, to]: [f64; 2],
-    integrand: impl Fn(&Partials) -> [f64; N],
-) -> Measure<Option<([f64; N], [f64; N])>> {
+    origin: Point3,
+) -> Measure<Option<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])>> {
     if chart.sweep.is_none() {
         return Ok(None);
     }
     let length = to - from;
-    let mid = from.midpoint(to);
-    if !length.is_finite() || !mid.is_finite() {
+    if !length.is_finite() {
         return Ok(None);
     }
     if length == 0.0 {
         return Ok((coord.is_finite()
             && chart.clamps[0].is_none_or(|[low, high]| (low..=high).contains(&coord)))
-        .then_some(([0.0; N], [0.0; N])));
+        .then_some(([0.0; ORIENTATION_FLUX], [0.0; ORIENTATION_FLUX])));
     }
-    let Some(partials) = chart.swept(eval, coord, mid)? else {
+    let Some(partials) = chart.swept(eval, coord, 0.0)? else {
         return Ok(None);
     };
-    let values = integrand(&partials);
-    let mut out = [0.0; N];
-    let mut err = [0.0; N];
-    for k in 0..N {
+    let values = orientation_density(&partials, origin);
+    let normal_scale = partials.du.norm() * partials.dv.norm();
+    let p = partials.point;
+    let point_scale =
+        p.x.abs() + p.y.abs() + p.z.abs() + origin.x.abs() + origin.y.abs() + origin.z.abs();
+    let span_scale = length.abs();
+    let endpoint_scale = from.abs() + to.abs();
+    let operand_scales = [
+        point_scale * normal_scale / 3.0,
+        normal_scale,
+        normal_scale,
+        normal_scale,
+    ];
+    let mut out = [0.0; ORIENTATION_FLUX];
+    let mut err = [0.0; ORIENTATION_FLUX];
+    for k in 0..ORIENTATION_FLUX {
         let term = values[k] * length;
-        if !term.is_finite() {
+        let bound = 16.0
+            * f64::EPSILON
+            * (span_scale * operand_scales[k] + endpoint_scale * values[k].abs());
+        if !term.is_finite() || !bound.is_finite() {
             return Ok(None);
         }
         out[k] = term;
-        err[k] = 16.0 * f64::EPSILON * term.abs();
+        err[k] = bound;
     }
     Ok(Some((out, err)))
 }
@@ -1094,16 +1108,6 @@ impl FluxFrame<'_, '_> {
         isoline: impl FnOnce(&Column<'_, '_>, (&[f64], f64)) -> Measure<([f64; N], [f64; N])>,
     ) -> Measure<([f64; N], [f64; N])> {
         if !along_u {
-            if orientation_only {
-                if let Chart::Procedural(chart) = self.chart {
-                    if let Some(exact) =
-                        sweep_inner_orientation(eval, chart, coord, interval, &integrand)?
-                    {
-                        eval.charge(1)?;
-                        return Ok(exact);
-                    }
-                }
-            }
             if let Some(exact) =
                 analytic_inner_polynomial(self.chart, coord, interval, orientation_only, integrand)
             {
@@ -1128,6 +1132,16 @@ impl FluxFrame<'_, '_> {
         interval: [f64; 2],
         span_bases: Option<&[Option<SpanBasis>]>,
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
+        if !along_u {
+            if let Chart::Procedural(chart) = self.chart {
+                if let Some(exact) =
+                    sweep_inner_orientation(eval, chart, coord, interval, self.origin)?
+                {
+                    eval.charge(1)?;
+                    return Ok(exact);
+                }
+            }
+        }
         self.inner_components(
             eval,
             (along_u, coord, interval),

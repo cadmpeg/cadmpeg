@@ -3,7 +3,7 @@
 //! first partials at `(u, v)` in the construction's own coordinates, mapped
 //! by the body placement.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use cadmpeg_ir::eval::foot::{
     definitely_farther, nearest_starts, surface_foot, FastNormFootJet, FootAxis, FootJet,
@@ -31,26 +31,57 @@ const PROCEDURAL_INVERSION_TRIALS: usize = 8;
 // resource-cap: MAX_PROCEDURAL_INVERSION_STARTS = 4
 const MAX_PROCEDURAL_INVERSION_STARTS: usize = 4;
 
-#[derive(Debug)]
-pub(crate) struct Sweep {
-    pub(crate) directrix: NurbsCurve,
-    pub(crate) spans: CurveSpanCache,
-    pub(crate) rate: Vector3,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DirectrixMap {
+    pub(crate) carrier_start: f64,
+    pub(crate) directrix_start: f64,
+    pub(crate) derivative: f64,
+    pub(crate) reversed: bool,
 }
 
-impl Sweep {
+impl DirectrixMap {
+    fn apply(self, u: f64) -> Option<f64> {
+        let raw = (u - self.carrier_start).mul_add(self.derivative, self.directrix_start);
+        let t = if self.reversed { -raw } else { raw };
+        t.is_finite().then_some(t)
+    }
+
+    fn slope(self) -> f64 {
+        if self.reversed {
+            -self.derivative
+        } else {
+            self.derivative
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Sweep<'ir> {
+    pub(crate) directrix: &'ir NurbsCurve,
+    spans: OnceLock<CurveSpanCache>,
+    pub(crate) rate: Vector3,
+    pub(crate) map: Option<DirectrixMap>,
+}
+
+impl<'ir> Sweep<'ir> {
     pub(crate) fn new(
-        directrix: NurbsCurve,
+        directrix: &'ir NurbsCurve,
         direction: Vector3,
         placement: Placement,
+        map: Option<DirectrixMap>,
     ) -> Option<Self> {
         let rate = FiniteVector3::new(placement.vector(direction))?.get();
-        let spans = CurveSpanCache::for_nurbs(&directrix);
         Some(Self {
             directrix,
-            spans,
+            spans: OnceLock::new(),
             rate,
+            map,
         })
+    }
+
+    fn spans(&self) -> &CurveSpanCache {
+        self.spans
+            .get_or_init(|| CurveSpanCache::for_nurbs(self.directrix))
     }
 }
 
@@ -63,7 +94,7 @@ pub(crate) struct ProceduralChart<'ir> {
     pub(crate) seed_counts: [u32; 2],
     pub(crate) clamps: [Option<[f64; 2]>; 2],
     pub(crate) linear_v: bool,
-    pub(crate) sweep: Option<Arc<Sweep>>,
+    pub(crate) sweep: Option<Arc<Sweep<'ir>>>,
 }
 
 pub(super) fn skipped(failure: &MeasureFailure) -> bool {
@@ -89,20 +120,40 @@ impl ProceduralChart<'_> {
                 return Ok(None);
             }
         }
+        let t = match sweep.map {
+            Some(map) => {
+                let Some(t) = map.apply(u) else {
+                    return Ok(None);
+                };
+                t
+            }
+            None => u,
+        };
         let mut local = None;
-        let Some((p, du)) = nurbs_curve_point_and_tangent_cached(
+        let Some((p, mut du)) = nurbs_curve_point_and_tangent_cached(
             eval,
-            &sweep.directrix,
-            u,
+            sweep.directrix,
+            t,
             &self.placement,
-            &sweep.spans,
+            sweep.spans(),
             &mut local,
         )?
         else {
             return Ok(None);
         };
+        if let Some(map) = sweep.map {
+            let slope = map.slope();
+            du = Vector3::new(du.x * slope, du.y * slope, du.z * slope);
+            if !(du.x.is_finite() && du.y.is_finite() && du.z.is_finite()) {
+                return Ok(None);
+            }
+        }
         let rate = sweep.rate;
-        let point = Point3::new(p.x + v * rate.x, p.y + v * rate.y, p.z + v * rate.z);
+        let point = if v == 0.0 {
+            p
+        } else {
+            Point3::new(p.x + v * rate.x, p.y + v * rate.y, p.z + v * rate.z)
+        };
         if !(point.x.is_finite() && point.y.is_finite() && point.z.is_finite()) {
             return Ok(None);
         }

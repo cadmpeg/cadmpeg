@@ -323,10 +323,16 @@ fn inner_isoline(
         let length = interval[1] - interval[0];
         if length.is_finite() {
             if let Some(partials) = chart.swept(eval, coord, 0.0)? {
-                let value = partials.du.cross(partials.dv).norm() * length;
-                if value.is_finite() {
+                let normal = partials.du.cross(partials.dv).norm();
+                let value = normal * length;
+                let normal_scale = partials.du.norm() * partials.dv.norm();
+                let error = 16.0
+                    * f64::EPSILON
+                    * (length.abs() * normal_scale
+                        + (interval[0].abs() + interval[1].abs()) * normal);
+                if value.is_finite() && error.is_finite() {
                     eval.charge(1)?;
-                    return Ok(Some((value, 16.0 * f64::EPSILON * value.abs())));
+                    return Ok(Some((value, error)));
                 }
             }
         }
