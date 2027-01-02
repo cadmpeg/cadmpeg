@@ -498,6 +498,7 @@ fn an_open_group_excludes_a_face_that_no_member_can_select() {
     assert_eq!(excluded(&[1, 2], &[10, 50]), [false; 5]);
     assert_eq!(excluded(&[1], &[10, 30, 50]), [false; 5]);
 }
+
 #[test]
 fn an_offset_that_moves_no_face_consumes_the_one_face_that_it_deletes() {
     let before = input();
