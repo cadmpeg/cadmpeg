@@ -1774,7 +1774,7 @@ fn pattern_rows<V>(
     let payload = record.payload();
     let row_schema_index = NonZeroU8::new(*payload.get(start.checked_add(2)?)?)?;
     let mut keys = BTreeSet::new();
-    let (rows, mut at) = BranchItems::read_with(payload, start, |unread| {
+    let (rows, at) = BranchItems::read_with(payload, start, |unread| {
         let row_start = payload.len().checked_sub(unread.len())?;
         (unread.first() == Some(&row_schema_index.get())).then_some(())?;
         let mut at = row_start.checked_add(1)?;
