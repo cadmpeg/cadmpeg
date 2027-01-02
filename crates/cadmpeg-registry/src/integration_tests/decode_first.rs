@@ -588,17 +588,19 @@ fn exercise_all_entry_points(
     });
 }
 
+struct SessionCheckOutcome {
+    result: Result<cadmpeg_ir::codec::DecodeResult, DecodeFailure>,
+    fused: Option<ResourceLimit>,
+    finished: Result<(), CodecError>,
+}
+
 fn run_decode_with_session_check(
     entry: &CodecEntry<'_>,
     case: &str,
     bytes: &[u8],
     limits: ResourceLimits,
     panics: &mut Vec<PanicFinding>,
-) -> Option<(
-    Result<cadmpeg_ir::codec::DecodeResult, DecodeFailure>,
-    Option<ResourceLimit>,
-    Result<(), CodecError>,
-)> {
+) -> Option<SessionCheckOutcome> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy { limits };
     let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).ok()?;
@@ -609,7 +611,11 @@ fn run_decode_with_session_check(
     })?;
     let fused = ctx.resource_refusal();
     let finished = ctx.finish_session();
-    Some((result, fused, finished))
+    Some(SessionCheckOutcome {
+        result,
+        fused,
+        finished,
+    })
 }
 
 fn record_part_limit_if_present(
@@ -887,8 +893,11 @@ fn session_fuse_and_limit_scope_contract() {
         ];
         for (limit_case, limits, bytes) in cases {
             let full_case = format!("{limit_case}:{primary_name}");
-            if let Some((result, fused, finished)) =
-                run_decode_with_session_check(entry, &full_case, bytes, limits, &mut panics)
+            if let Some(SessionCheckOutcome {
+                result,
+                fused,
+                finished,
+            }) = run_decode_with_session_check(entry, &full_case, bytes, limits, &mut panics)
             {
                 if let Some(limit) = fused {
                     if limit.scope != LimitScope::Session {
@@ -1055,8 +1064,11 @@ fn tight_part_limits_never_panic_and_report_scope() {
         for (limit_case, limits) in part_limits {
             for (input_case, bytes) in &inputs {
                 let full_case = format!("{limit_case}:{input_case}");
-                if let Some((result, fused, _finished)) =
-                    run_decode_with_session_check(entry, &full_case, bytes, limits, &mut panics)
+                if let Some(SessionCheckOutcome {
+                    result,
+                    fused,
+                    finished: _,
+                }) = run_decode_with_session_check(entry, &full_case, bytes, limits, &mut panics)
                 {
                     if let Some(limit) = fused {
                         if limit.scope == LimitScope::Session && result.is_ok() {
