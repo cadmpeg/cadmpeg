@@ -4,7 +4,7 @@
 use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, transfer_typed};
-use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
+use cadmpeg_asm::brep::{decode_with_header_workers, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily, KernelHeader};
 use cadmpeg_asm::{sab, sat};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth};
@@ -107,14 +107,14 @@ fn decode_binary(
             let ext = solved.removed.loss_text();
             let unmarked = solved.end == sab::PartitionEnd::Unmarked;
             let tail = solved.unread_tail_loss();
-            let brep = decode_with_header(
+            let brep = decode_with_header_workers(
                 ctx,
                 &solved.records,
                 bytes,
                 Some(&header.metadata),
                 "stream",
                 cadmpeg_asm::asm_format!("sat"),
-                purpose(ctx),
+                (purpose(ctx), cadmpeg_core::parallelism::parallelism()),
             )?;
             Ok((brep, ext, unmarked, tail))
         })? {
@@ -312,14 +312,14 @@ fn decode_text(
     }
     let payload = match records {
         Some(records) => match ctx.run_part(|| {
-            decode_with_header(
+            decode_with_header_workers(
                 ctx,
                 &records,
                 bytes,
                 Some(&header),
                 "stream",
                 cadmpeg_asm::asm_format!("sat"),
-                purpose(ctx),
+                (purpose(ctx), cadmpeg_core::parallelism::parallelism()),
             )
         })? {
             Ok(brep) => Some(brep),

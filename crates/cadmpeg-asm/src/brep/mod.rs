@@ -673,15 +673,35 @@ pub fn decode_with_header(
     format: IdFormat,
     purpose: DecodePurpose,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_with_header_workers(ctx, records, bytes, header, stream, format, (purpose, 1))
+}
+
+/// [`decode_with_header`] with an inner worker budget for parallel NURBS
+/// carrier pre-decoding and cacheless intersection-curve recovery on large
+/// standalone graphs.
+pub fn decode_with_header_workers(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    stream: &str,
+    format: IdFormat,
+    (purpose, workers): (DecodePurpose, usize),
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let token_table = header_token_table(records, header);
-    decode_with_table(
+    let purpose = match purpose {
+        DecodePurpose::Model => Purpose::Model(bytes),
+        DecodePurpose::Neutral => Purpose::Neutral(bytes),
+        DecodePurpose::History => Purpose::History(bytes),
+    };
+    decode_graph_with_workers(
         ctx,
         records,
-        bytes,
         (header, &token_table),
         stream,
         format,
         purpose,
+        (None, workers),
     )
 }
 
@@ -983,6 +1003,7 @@ fn decode_graph_with_workers(
         &view,
         &mut carriers,
         &mut reach_bits,
+        workers,
     )?;
     let subshell_shells = subshell_ancestor_shells_dense(records, &view);
     let wire = {

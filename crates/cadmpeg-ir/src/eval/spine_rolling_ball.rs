@@ -457,6 +457,13 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
     }
 
     fn closest_foot(&mut self, point: Point3) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+        Ok(self.closest_foot_and_partials(point)?.map(|(foot, _)| foot))
+    }
+
+    fn closest_foot_and_partials(
+        &mut self,
+        point: Point3,
+    ) -> Result<Option<(Point3, Option<[FiniteVector3; 2]>)>, EvaluationFailure<Point3>> {
         if let Some((curve, direction, distance)) = self.sweep {
             let Some((foot, normal, parameter)) = sweep_foot(
                 self.admission,
@@ -476,28 +483,51 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
                 }
             }
             self.parameters = Some([parameter, 0.0]);
-            return Ok(Some(offset(foot, &[(distance, normal)])));
+            return Ok(Some((offset(foot, &[(distance, normal)]), None)));
         }
         if let Some(edge) = self.edge {
-            return Ok(closest_on_edge(edge, point));
+            return Ok(closest_on_edge(edge, point).map(|foot| (foot, None)));
         }
         let geometry = self.geometry.ok_or(EvaluationFailure::NoValue)?;
         match geometry.solved() {
             Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                let found = super::nurbs_projection::foot_with_token(
-                    self.admission,
-                    nurbs,
-                    point,
-                    self.parameters,
-                    &mut self.surface_token,
-                    || closest_nurbs_point(self.admission, geometry, nurbs, point, self.parameters),
-                )?;
-                self.parameters = found.map(|(_, uv)| uv);
-                Ok(found.map(|(foot, _)| foot))
+                if super::nurbs_projection::has_active_store() {
+                    let found = super::nurbs_projection::foot_with_token(
+                        self.admission,
+                        nurbs,
+                        point,
+                        self.parameters,
+                        &mut self.surface_token,
+                        || {
+                            closest_nurbs_foot(
+                                self.admission,
+                                geometry,
+                                nurbs,
+                                point,
+                                self.parameters,
+                            )
+                            .map(|found| found.map(|(p, uv, _)| (p, uv)))
+                        },
+                    )?;
+                    self.parameters = found.map(|(_, uv)| uv);
+                    Ok(found.map(|(foot, _)| (foot, None)))
+                } else {
+                    let found = closest_nurbs_foot(
+                        self.admission,
+                        geometry,
+                        nurbs,
+                        point,
+                        self.parameters,
+                    )?;
+                    self.parameters = found.map(|(_, uv, _)| uv);
+                    Ok(found.map(|(foot, _, partials)| (foot, partials)))
+                }
             }
             Some(solved) => {
                 self.nappe = self.nappe.or_else(|| solved.nappe_at(point));
-                Ok(solved.foot(point, self.nappe).map(FinitePoint3::get))
+                Ok(solved
+                    .foot(point, self.nappe)
+                    .map(|foot| (foot.get(), None)))
             }
             None => Ok(None),
         }
@@ -507,7 +537,7 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
         &mut self,
         point: Point3,
     ) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
-        let Some(foot) = self.closest_foot(point)? else {
+        let Some((foot, partials)) = self.closest_foot_and_partials(point)? else {
             return Ok(None);
         };
         if let Some((curve, direction, _)) = self.sweep {
@@ -522,8 +552,11 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
             return Ok(unit(tangent.cross(direction)).map(|normal| (foot, normal)));
         }
         let geometry = self.geometry.ok_or(EvaluationFailure::NoValue)?;
-        let normal = match (geometry.solved(), self.parameters) {
-            (Some(SolvedSurfaceGeometry::Nurbs(_)), Some([u, v])) => {
+        let normal = match (geometry.solved(), self.parameters, partials) {
+            (Some(SolvedSurfaceGeometry::Nurbs(_)), Some(_), Some([du, dv])) => {
+                unit(du.get().cross(dv.get()))
+            }
+            (Some(SolvedSurfaceGeometry::Nurbs(_)), Some([u, v]), None) => {
                 let [du, dv] = super::decode::Scratch::evaluate_solved(
                     self.admission,
                     geometry.solved(),
@@ -534,8 +567,8 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
                 .map(FiniteVector3::get);
                 unit(du.cross(dv))
             }
-            (Some(solved), _) => solved.normal_at(foot).map(|normal| *normal.as_raw()),
-            (None, _) => None,
+            (Some(solved), _, _) => solved.normal_at(foot).map(|normal| *normal.as_raw()),
+            (None, _, _) => None,
         };
         Ok(normal.map(|normal| (foot, normal)))
     }
@@ -1957,6 +1990,7 @@ fn supported_section<'surface, 'ctx, 'arena>(
 
 /// The closest point on a NURBS surface and its parameters, from `start` or
 /// from the nearest control point.
+#[cfg(test)]
 fn closest_nurbs_point(
     admission: admission::EvaluationAdmission<'_, '_>,
     geometry: &SurfaceGeometry,
@@ -1964,6 +1998,18 @@ fn closest_nurbs_point(
     point: Point3,
     start: Option<[f64; 2]>,
 ) -> Result<Option<(Point3, [f64; 2])>, EvaluationFailure<Point3>> {
+    Ok(closest_nurbs_foot(admission, geometry, nurbs, point, start)?.map(|(p, uv, _)| (p, uv)))
+}
+
+/// The closest point on a NURBS surface, its parameters, and the first partial
+/// derivatives already computed at that point.
+fn closest_nurbs_foot(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    geometry: &SurfaceGeometry,
+    nurbs: &NurbsSurface,
+    point: Point3,
+    start: Option<[f64; 2]>,
+) -> Result<Option<(Point3, [f64; 2], Option<[FiniteVector3; 2]>)>, EvaluationFailure<Point3>> {
     let nearest_pole = || nurbs.nearest_pole_parameters(point).map(|at| [at.u, at.v]);
     let (Some(axes), Some([Some(u), Some(v)])) = (
         FootAxis::over_nurbs(nurbs),
@@ -1996,9 +2042,13 @@ fn closest_nurbs_point(
             noise: 0.0,
         }))
     })?;
-    Ok(foot
-        .filter(|foot| foot.settled)
-        .map(|foot| (foot.point.get(), foot.parameters.map(FiniteReal::get))))
+    Ok(foot.filter(|foot| foot.settled).map(|foot| {
+        (
+            foot.point.get(),
+            foot.parameters.map(FiniteReal::get),
+            foot.partials,
+        )
+    }))
 }
 
 fn present<T>(
@@ -4187,5 +4237,52 @@ mod tests {
         assert!(section.center.is_finite());
         assert!((section.center.z - radius).abs() < 1.0e-9);
         assert!((section.center.x - seed.x).abs() <= radius);
+    }
+
+    #[test]
+    fn foot_and_normal_reuses_surface_foot_partials_without_extra_work() {
+        use cadmpeg_core::decode::WorkBudget;
+
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let [_, wall] = plane_and_nurbs_wall();
+        let point = Point3::new(1.0, 0.2, 0.3);
+        let run = |with_normal: bool| {
+            let budget = WorkBudget::new(100_000);
+            let result =
+                EvaluationAdmission::Decode(&ctx).within_work_slice(&budget, |admission| {
+                    let mut support = Support::new(admission, &wall);
+                    if with_normal {
+                        support
+                            .foot_and_normal(point)
+                            .map(|found| (found, support.parameters))
+                    } else {
+                        support.closest_foot(point).map(|found| {
+                            (
+                                found.map(|p| (p, Vector3::new(0.0, 0.0, 0.0))),
+                                support.parameters,
+                            )
+                        })
+                    }
+                });
+            (result.unwrap(), budget.consumed())
+        };
+        let ((foot_only, uv_only), work_foot_only) = run(false);
+        let ((foot_with_normal, uv_with_normal), work_with_normal) = run(true);
+        let (foot_pt, normal) = foot_with_normal.expect("foot and normal");
+        assert_eq!(Some(foot_pt), foot_only.map(|(p, _)| p));
+        assert_eq!(uv_with_normal, uv_only);
+        assert_eq!(work_with_normal, work_foot_only);
+        let [u, v] = uv_with_normal.expect("surface parameters");
+        let [du, dv] = crate::eval::decode::Scratch::evaluate_solved(
+            EvaluationAdmission::Standard,
+            wall.solved(),
+            |scratch, geometry| crate::eval::surface_first_order_solved(scratch, geometry, u, v),
+        )
+        .unwrap()
+        .first
+        .unwrap()
+        .map(crate::scalar::FiniteVector3::get);
+        let expected = unit(du.cross(dv)).expect("unit normal");
+        assert_eq!(normal, expected);
     }
 }

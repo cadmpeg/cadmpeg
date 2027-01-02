@@ -269,16 +269,34 @@ fn is_ws(b: u8) -> bool {
 
 struct FieldReader<'a> {
     bytes: &'a [u8],
+    text: Option<(&'a str, usize)>,
     pos: usize,
     invalid_utf8: Option<(usize, usize)>,
 }
 
 impl<'a> FieldReader<'a> {
+    fn new(bytes: &'a [u8], pos: usize) -> Self {
+        let text = bytes
+            .get(pos..)
+            .and_then(|tail| std::str::from_utf8(tail).ok())
+            .map(|valid| (valid, pos));
+        Self {
+            bytes,
+            text,
+            pos,
+            invalid_utf8: None,
+        }
+    }
+
     fn skip_ws(&mut self) {
-        while self.bytes.get(self.pos).is_some_and(|byte| is_ws(*byte)) {
-            let Some(next) = self.pos.checked_add(1) else {
-                break;
-            };
+        let Some(rest) = self.bytes.get(self.pos..) else {
+            return;
+        };
+        let count = rest
+            .iter()
+            .position(|byte| !is_ws(*byte))
+            .unwrap_or(rest.len());
+        if let Some(next) = self.pos.checked_add(count) {
             self.pos = next;
         }
     }
@@ -286,25 +304,29 @@ impl<'a> FieldReader<'a> {
     fn next_field(&mut self) -> Option<(usize, Cow<'a, str>)> {
         self.skip_ws();
         let start = self.pos;
-        let &first = self.bytes.get(start)?;
-        if matches!(first, b'#' | b'{' | b'}') {
-            self.pos = self.pos.checked_add(1)?;
+        let rest = self.bytes.get(start..)?;
+        let &first = rest.first()?;
+        let len = if matches!(first, b'#' | b'{' | b'}') {
+            1
         } else {
-            while self
-                .bytes
-                .get(self.pos)
-                .is_some_and(|byte| !is_ws(*byte) && !matches!(byte, b'#' | b'{' | b'}'))
-            {
-                let Some(next) = self.pos.checked_add(1) else {
-                    break;
-                };
-                self.pos = next;
-            }
-        }
+            rest.iter()
+                .position(|byte| is_ws(*byte) || matches!(byte, b'#' | b'{' | b'}'))
+                .unwrap_or(rest.len())
+        };
+        self.pos = start.checked_add(len)?;
         Some((start, self.text(start, self.pos)))
     }
 
     fn text(&mut self, start: usize, end: usize) -> Cow<'a, str> {
+        if let Some((valid, base)) = self.text {
+            if let (Some(rel_start), Some(rel_end)) =
+                (start.checked_sub(base), end.checked_sub(base))
+            {
+                if let Some(slice) = valid.get(rel_start..rel_end) {
+                    return Cow::Borrowed(slice);
+                }
+            }
+        }
         let raw = self.bytes.get(start..end).unwrap_or(&[]);
         match std::str::from_utf8(raw) {
             Ok(text) => Cow::Borrowed(text),
@@ -797,11 +819,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
     let mut record_segments = Vec::new();
     let mut concatenated_streams = false;
 
-    let mut reader = FieldReader {
-        bytes,
-        pos,
-        invalid_utf8: None,
-    };
+    let mut reader = FieldReader::new(bytes, pos);
     let mut records = Vec::new();
     let mut terminator = None;
     let mut framing = Vec::new();
