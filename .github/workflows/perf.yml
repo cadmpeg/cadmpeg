@@ -3,8 +3,10 @@ name: Instruction count
 
 # Builds two commits the same way and compares the instructions that their
 # commands execute (`scripts/perf_gate.py`). A scheduled run compares `main` with
-# the commit that the previous scheduled run read, so each regression fails one
-# run. The builds are too slow to run on each pull request.
+# the head of the last scheduled run whose comparison reached a verdict, which
+# that run records as the `perf-verdict` artifact. A run that could not compare
+# records nothing, so a later run covers its commits again. The builds are too
+# slow to run on each pull request.
 
 on:
   schedule:
@@ -61,9 +63,11 @@ jobs:
           elif [ -n "$HEAD_REF" ]; then
             base="$(commit "$head" '.parents[0].sha')"
           else
-            # The last scheduled run that ended, whether it passed or failed.
-            base="$(gh api "repos/$REPOSITORY/actions/workflows/perf.yml/runs?event=schedule&status=completed&per_page=20" \
-              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][0].head_sha // empty')"
+            # The head of the newest verdict from `main`. The artifacts come
+            # newest first.
+            base="$(gh api "repos/$REPOSITORY/actions/artifacts?name=perf-verdict&per_page=100" \
+              --jq '[.artifacts[].workflow_run
+                | select(.head_branch == "main" and .head_repository_id == .repository_id)][0].head_sha // empty')"
             if [ -z "$base" ]; then
               day_ago="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
               base="$(gh api "repos/$REPOSITORY/commits?sha=$head&until=$day_ago&per_page=1" --jq '.[0].sha')"
@@ -96,9 +100,12 @@ jobs:
         uses: ./.github/actions/cargo-job-count
 
       - name: Build
+        # A step that times out fails the job. A job that times out is only
+        # cancelled, and reports nothing.
+        timeout-minutes: 50
         run: |
           cargo build --release -p cadmpeg --no-default-features \
-            --features catia,creo,f3d,fcstd,iges,inventor,nx,rhino,sat,sldprt,solidedge,step,usd
+            --features catia,creo,f3d,fcstd,iges,inventor,nx,sat,sldprt,step,usd
           cp target/release/cadmpeg "cadmpeg-${{ matrix.side }}"
 
       - uses: actions/upload-artifact@v7
@@ -128,6 +135,8 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -qq -y valgrind
 
       - name: Compare instruction counts
+        id: compare
+        timeout-minutes: 25
         env:
           BASE: ${{ needs.range.outputs.base }}
           HEAD: ${{ needs.range.outputs.head }}
@@ -135,5 +144,46 @@ jobs:
           set -euo pipefail
           chmod +x "$RUNNER_TEMP"/builds/cadmpeg-*
           echo "Commits: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" >> "$GITHUB_STEP_SUMMARY"
+          status=0
           python3 scripts/perf_gate.py \
-            --base "$RUNNER_TEMP/builds/cadmpeg-base" --head "$RUNNER_TEMP/builds/cadmpeg-head"
+            --base "$RUNNER_TEMP/builds/cadmpeg-base" --head "$RUNNER_TEMP/builds/cadmpeg-head" || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "$BASE...$HEAD status $status" > "$RUNNER_TEMP/perf-verdict"
+          exit "$status"
+
+      # Status 0 passed and status 3 failed, and both compared the head build.
+      # Status 2 and a crash did not.
+      - name: Record the verdict
+        if: >-
+          always() && github.event_name == 'schedule' &&
+          (steps.compare.outputs.status == '0' || steps.compare.outputs.status == '3')
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-verdict
+          path: ${{ runner.temp }}/perf-verdict
+          retention-days: 90
+          overwrite: true
+
+  # A later run compares a later range, so a passing run does not close the
+  # issue: this job reports failures only.
+  schedule-alert:
+    name: report a scheduled failure
+    needs: [range, build, instructions]
+    if: always() && github.event_name == 'schedule' && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Open or update the failure issue
+        uses: ./.github/actions/schedule-alert
+        with:
+          result: failure
+          closing: Runs compare different commits, so a maintainer closes this issue.
+          assignee: ${{ vars.SCHEDULE_ALERT_ASSIGNEE }}

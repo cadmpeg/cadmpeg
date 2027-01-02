@@ -13,6 +13,16 @@ times the instructions of the base build, or when doubling a generated input
 multiplies the cost of a command by more than `--growth-limit` and by more than
 it does on the base build. `.github/workflows/perf.yml` runs it on `main`.
 
+The exit status says whether the head build can be the base of a later run:
+
+* 0: all comparisons passed.
+* 3: a command of the head build costs too much, or the base build cannot do
+  what the head build does. The head build ran everything.
+* 2: something was not compared: a missing fixture, or a command that the head
+  build cannot run. The later run must keep the base of this one.
+
+`dump` and `convert` must exit 0. `check` may also exit 1 for findings.
+
 Instructions are counted with `perf stat` where the machine has a hardware
 counter, and with `valgrind --tool=cachegrind` where it does not, which is the
 case on hosted runners. Both run with one thread.
@@ -40,6 +50,9 @@ LIMIT = 1.25
 # A linear command about doubles its cost when its input doubles. The margin
 # covers sorting and hashing.
 GROWTH_LIMIT = 2.3
+# The exit statuses. The worst one of a run is the status of the run.
+OVER_LIMIT = 3
+NOT_COMPARED = 2
 
 
 @dataclass(frozen=True)
@@ -135,12 +148,8 @@ def read_count(counter: str, out: Path) -> int | None:
 class Sample:
     status: int
     instructions: int | None
-    stderr: str
-
-    @property
-    def ok(self) -> bool:
-        # `check` exits 1 when it reports findings.
-        return self.status in (0, 1) and self.instructions is not None
+    ok: bool
+    detail: str
 
 
 def arguments(binary: Path, source: Path, op: str, work: Path) -> list[str]:
@@ -151,7 +160,17 @@ def arguments(binary: Path, source: Path, op: str, work: Path) -> list[str]:
     return [str(binary), verb, str(source), "-o", str(output)]
 
 
-def measure(counter: str, binary: Path, command: list[str], work: Path, timeout: int) -> Sample:
+def json_field(text: bytes, *path: str) -> object:
+    try:
+        value = json.loads(text)
+        for key in path:
+            value = value[key]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return value
+
+
+def measure(counter: str, command: list[str], op: str | None, work: Path, timeout: int) -> Sample:
     counted = work / "count"
     try:
         run = subprocess.run(
@@ -159,46 +178,87 @@ def measure(counter: str, binary: Path, command: list[str], work: Path, timeout:
             cwd=work,
             env={**os.environ, "CADMPEG_THREADS": "1"},
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if op == "check" else subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        return Sample(-1, None, f"no result in {timeout} s")
-    return Sample(run.returncode, read_count(counter, counted), run.stderr.decode(errors="replace")[-400:])
+        return Sample(-1, None, False, f"no result in {timeout} s")
+    instructions = read_count(counter, counted)
+    # A refusal also exits 1, and costs less than the work that it refuses.
+    findings = (op == "check" and run.returncode == 1
+                and json_field(run.stdout, "refusal", "code") == "check_failed")
+    ok = instructions is not None and (run.returncode == 0 or findings)
+    return Sample(run.returncode, instructions, ok,
+                  f"exit {run.returncode} {run.stderr.decode(errors='replace')[-300:]}".strip())
 
 
-def build_inputs(base: Path, jobs: list[Job], directory: Path) -> dict[Fixture | Generated, Path | str]:
-    """The file of each job, or why the base build cannot make it."""
-    inputs: dict[Fixture | Generated, Path | str] = {}
-    for job in jobs:
-        spec = job.input
-        if spec in inputs:
-            continue
-        if isinstance(spec, Fixture):
-            path = ROOT / spec.path
-            inputs[spec] = path if path.is_file() else f"{spec.path} is missing"
-            continue
-        source = directory / f"{spec.maker}-{spec.size}.catpart"
-        if not source.exists():
-            source.write_bytes(getattr(perf_inputs, spec.maker)(spec.size))
-        if spec.suffix == "catpart":
-            inputs[spec] = source
-            continue
-        target = directory / f"{spec.maker}-{spec.size}.{spec.suffix}"
+def decoded_bodies(binary: Path, source: Path, timeout: int) -> int | str:
+    """The number of bodies in `source`, or why there is none."""
+    try:
         run = subprocess.run(
-            [str(base), "convert", str(source), "-o", str(target), "--force"], capture_output=True)
-        inputs[spec] = target if run.returncode == 0 else (
-            f"the base build cannot write {spec.suffix}: {run.stderr.decode(errors='replace')[-300:]}")
-    return inputs
+            [str(binary), "query", "counts", str(source), "--json"],
+            capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"`query counts` gave no result in {timeout} s"
+    bodies = json_field(run.stdout, "payload", "geometry.bodies")
+    if run.returncode != 0 or not isinstance(bodies, int):
+        return f"`query counts` exits {run.returncode} with no body count"
+    return bodies
 
 
-def decoded_bodies(binary: Path, source: Path) -> int | None:
-    run = subprocess.run(
-        [str(binary), "query", "counts", str(source), "--json"], capture_output=True, text=True)
-    if run.returncode != 0:
-        return None
-    return json.loads(run.stdout)["payload"].get("geometry.bodies")
+def generate(binary: Path, spec: Generated, directory: Path, timeout: int) -> Path | str:
+    """The file that `binary` makes for `spec`, or why it cannot."""
+    source = directory / f"{spec.maker}-{spec.size}.catpart"
+    source.write_bytes(getattr(perf_inputs, spec.maker)(spec.size))
+    target = source.with_suffix(f".{spec.suffix}")
+    if target != source:
+        try:
+            run = subprocess.run(
+                [str(binary), "convert", str(source), "-o", str(target), "--force"],
+                capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return f"the conversion to {spec.suffix} gave no result in {timeout} s"
+        if run.returncode != 0:
+            return (f"the conversion to {spec.suffix} exits {run.returncode}: "
+                    f"{run.stderr.decode(errors='replace')[-300:]}")
+    # An input that lost bodies would make every cost look good.
+    bodies = decoded_bodies(binary, target, timeout)
+    if bodies == spec.size:
+        return target
+    return bodies if isinstance(bodies, str) else f"it decodes {bodies} of {spec.size} bodies"
+
+
+def build_inputs(
+    sides: dict[str, Path], jobs: list[Job], directory: Path, timeout: int,
+) -> tuple[dict[Fixture | Generated, Path], list[tuple[int, str]]]:
+    """The file of each job that has one, and why the others have none.
+
+    The base build writes the generated inputs, so that both sides read the
+    same bytes.
+    """
+    inputs: dict[Fixture | Generated, Path] = {}
+    failures: list[tuple[int, str]] = []
+    for side in sides:
+        (directory / side).mkdir()
+    for spec in dict.fromkeys(job.input for job in jobs):
+        if isinstance(spec, Fixture):
+            if (ROOT / spec.path).is_file():
+                inputs[spec] = ROOT / spec.path
+            else:
+                failures.append((NOT_COMPARED, f"the fixture {spec.path} is missing"))
+            continue
+        made = generate(sides["base"], spec, directory / "base", timeout)
+        if isinstance(made, Path):
+            inputs[spec] = made
+            continue
+        name = f"{spec.maker}({spec.size}) as {spec.suffix}"
+        by_head = generate(sides["head"], spec, directory / "head", timeout)
+        if isinstance(by_head, Path):
+            failures.append((OVER_LIMIT, f"{name}: the base build cannot make this input: {made}"))
+        else:
+            failures.append((NOT_COMPARED, f"{name}: no build can make this input: {by_head}"))
+    return inputs, failures
 
 
 def ratio_failure(name: str, base: float, head: float, limit: float) -> str | None:
@@ -245,54 +305,61 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="perf-gate-") as scratch:
         directory = Path(scratch)
-        inputs = build_inputs(sides["base"], jobs, directory)
+        inputs, failures = build_inputs(sides, jobs, directory, args.timeout)
 
         def run(task: tuple[str, Job | None]) -> Sample:
             side, job = task
             work = Path(tempfile.mkdtemp(dir=directory))
             if job is None:
-                command = [str(sides[side]), "--version"]
+                command, op = [str(sides[side]), "--version"], None
             else:
-                command = arguments(sides[side], inputs[job.input], job.op, work)
-            sample = measure(counter, sides[side], command, work, args.timeout)
+                command, op = arguments(sides[side], inputs[job.input], job.op, work), job.op
+            sample = measure(counter, command, op, work, args.timeout)
             shutil.rmtree(work)
             return sample
 
         tasks = [(side, None) for side in sides]
-        tasks += [(side, job) for job in jobs if isinstance(inputs[job.input], Path) for side in sides]
+        tasks += [(side, job) for job in jobs if job.input in inputs for side in sides]
         with ThreadPoolExecutor(args.workers) as pool:
             samples = dict(zip(tasks, pool.map(run, tasks)))
 
-        failures: list[str] = []
         rows = [f"Instructions counted with `{counter}`.", "",
                 "| job | base | head | head / base |", "|---|---:|---:|---:|"]
+        compared: set[str] = set()
         for job in jobs:
-            if not isinstance(inputs[job.input], Path):
-                rows.append(f"| {job.name} | skipped: {inputs[job.input]} | | |")
+            if job.input not in inputs:
+                rows.append(f"| {job.name} | no input | | |")
                 continue
             base, head = samples["base", job], samples["head", job]
-            if not base.ok:
-                rows.append(f"| {job.name} | skipped: the base build exits {base.status} | | |")
-                continue
             if not head.ok:
-                failures.append(f"{job.name}: the head build exits {head.status}: {head.stderr}")
-                rows.append(f"| {job.name} | {base.instructions / 1e6:.1f} M | failed | |")
+                who = "the head build" if base.ok else "neither build"
+                failures.append((NOT_COMPARED, f"{job.name}: {who} cannot run it: {head.detail}"))
+                rows.append(f"| {job.name} | | failed | |")
                 continue
+            if not base.ok:
+                rows.append(f"| {job.name} | cannot run it: exit {base.status} "
+                            f"| {head.instructions / 1e6:.1f} M | |")
+                continue
+            compared.add(job.name.split("/")[0])
             rows.append(f"| {job.name} | {base.instructions / 1e6:.1f} M | {head.instructions / 1e6:.1f} M "
                         f"| {head.instructions / base.instructions:.3f} |")
-            name = job.name.split("@")[0] if "@" in job.name else job.name
+            name = job.name.split("@")[0]
             if failure := ratio_failure(name, base.instructions, head.instructions, args.limit):
-                failures.append(failure)
+                failures.append((OVER_LIMIT, failure))
+        for codec in dict.fromkeys(j.name.split("/")[0] for j in jobs if isinstance(j.input, Fixture)):
+            if codec not in compared:
+                # `NOT_COMPARED` is already here if the head build is the cause.
+                failures.append((OVER_LIMIT, f"{codec}: no command of this codec was compared"))
 
         rows += ["", "| growth | base | head |", "|---|---:|---:|"]
         for entry in growth:
             small, large = entry.at(1), entry.at(2)
             if any(("head", job) not in samples or not samples["head", job].ok for job in (small, large)):
                 continue
-            # A generated input that stops decoding would make every cost look good.
-            bodies = decoded_bodies(sides["head"], inputs[large.input])
+            bodies = decoded_bodies(sides["head"], inputs[large.input], args.timeout)
             if bodies != large.input.size:
-                failures.append(f"{entry.name}: the head build decodes {bodies} of {large.input.size} bodies")
+                failures.append((NOT_COMPARED,
+                                 f"{entry.name}: the head build reads {large.input.size} bodies as: {bodies}"))
                 continue
             factors = {
                 side: growth_factor(samples[side, small], samples[side, large], samples[side, None])
@@ -302,16 +369,16 @@ def main() -> int:
             rows.append(f"| {entry.name} ({entry.size} to {2 * entry.size}) | {before} | {factors['head']:.2f} |")
             if failure := growth_failure(
                     entry.name, factors.get("base"), factors["head"], args.growth_limit):
-                failures.append(failure)
+                failures.append((OVER_LIMIT, failure))
 
-    failures = sorted(set(failures))
-    rows += ["", *([f"- {failure}" for failure in failures] or ["No command costs more than the limits."])]
+    messages = [f"- {message}" for message in sorted({message for _, message in failures})]
+    rows += ["", *(messages or ["No command costs more than the limits."])]
     report = "\n".join(rows)
     print(report)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as out:
             out.write(report + "\n")
-    return 1 if failures else 0
+    return min((status for status, _ in failures), default=0)
 
 
 if __name__ == "__main__":

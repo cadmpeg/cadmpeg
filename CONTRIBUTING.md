@@ -96,7 +96,7 @@ cargo +nightly public-api -p CRATE -sss diff OLD_REF..NEW_REF
 | `main` push ([`ci.yml`](.github/workflows/ci.yml)) | Pushes to `main`; queues behind any active push run and replaces any previously queued push run, widening scope to all commits since the last successful `main` run. | Because `main` can advance before merge, this is the first test of the merged tree. Commits from a cancelled or failed run stay in scope until a run passes; fix a broken `main` with a small forward-fix PR. |
 | Nightly / full gate ([`ci.yml`](.github/workflows/ci.yml)) | Scheduled nightly run and `main` runs selecting the full gate (including release bumps); covers macOS and Windows. | Dispatch on a branch with `gh workflow run ci.yml --ref BRANCH`. |
 | MSRV job ([`ci.yml`](.github/workflows/ci.yml)) | Minimum supported Rust version check inside `ci.yml`. | The only job on an unpinned toolchain; sets `RUSTFLAGS: -A warnings` because lint sets vary across Rust releases. |
-| Instruction count ([`perf.yml`](.github/workflows/perf.yml)) | Every 6 hours on `main`, and manual dispatch. Compares the instructions that `main` executes with those at the previous scheduled run, with [`scripts/perf_gate.py`](scripts/perf_gate.py). | A command that costs more, or that grows faster than its input, fails the run. The job summary names the commit range. It opens no issue. Compare two refs with `gh workflow run perf.yml -f base=REF -f head=REF`. |
+| Instruction count ([`perf.yml`](.github/workflows/perf.yml)) | Every 6 hours on `main`, and manual dispatch. Compares the instructions that `main` executes with those at the head of the last scheduled run that reached a verdict, with [`scripts/perf_gate.py`](scripts/perf_gate.py). | A command that costs more, that grows faster than its input, or that cannot be compared fails the run. The job summary names the commit range. A maintainer closes its `scheduled-failure` issue. Compare two refs with `gh workflow run perf.yml -f base=REF -f head=REF`. |
 | CodeQL ([`codeql.yml`](.github/workflows/codeql.yml)) | Scheduled and manual dispatch; analyzes Rust and Python. | Dispatch on a branch with `gh workflow run codeql.yml --ref BRANCH`. |
 | Fuzz smoke ([`fuzz-smoke.yml`](.github/workflows/fuzz-smoke.yml)) | Scheduled and manual dispatch; checks the seed tree, then builds each fuzz target and runs it for one minute. | Three parallel parts share the targets, because one job would exceed the 6-hour limit. |
 
@@ -104,7 +104,7 @@ Operational notes for CI runs:
 
 - **Ruleset job names:** The `main` branch ruleset identifies required checks by job name, so renaming or adding a gate job requires a matching ruleset update.
 - **Backtraces:** CI builds test binaries without debug info, so CI backtraces omit `file:line`; reproduce failures locally to inspect line numbers.
-- **Scheduled failure alerts:** Any failing scheduled run opens a `scheduled-failure` issue assigned to the login in the `SCHEDULE_ALERT_ASSIGNEE` repository variable, and the next passing run closes it.
+- **Scheduled failure alerts:** Any failing scheduled run opens a `scheduled-failure` issue assigned to the login in the `SCHEDULE_ALERT_ASSIGNEE` repository variable, and the next passing run closes it. A maintainer closes the issue of the Instruction count workflow, because its next run compares later commits.
 
 ## Preflight before a pull request
 
