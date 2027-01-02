@@ -1419,7 +1419,7 @@ fn a_ring_beside_an_ellipse_closes_without_its_lost_curve() {
     else {
         panic!("not one trimmed region");
     };
-    let curves = |ring: &[SketchProfileBoundaryUse]| {
+    let curves = |ring: &[TrimmedBoundaryUse]| {
         ring.iter()
             .map(|use_| use_.entity.clone())
             .collect::<BTreeSet<_>>()

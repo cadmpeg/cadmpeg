@@ -5897,7 +5897,7 @@ pub(super) fn boundary_use_carrier(
 /// its parameter, each off the curve by at most `error`. `work` holds the index
 /// of `entities`.
 pub(super) fn boundary_use_chords(
-    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    use_: &cadmpeg_ir::design::regions::TrimmedBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
     work: &ProfileGeometryWork,
     error: f64,

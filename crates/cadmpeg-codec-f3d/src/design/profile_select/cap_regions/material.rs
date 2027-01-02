@@ -37,6 +37,7 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
@@ -52,7 +53,7 @@ use crate::design::geometry::{atomic_regions_with, boundary_use_chords, ProfileG
 use crate::design::profile_select::ring_names::{Claim, Named, NamedSides, RingNames};
 use crate::design::profile_select::transition_check::OutlineEdits;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
-use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse};
+use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
@@ -1450,7 +1451,7 @@ struct Side<'a> {
 
 impl<'a> Side<'a> {
     fn of(
-        use_: &'a SketchProfileBoundaryUse,
+        use_: &'a TrimmedBoundaryUse,
         entities: &[SketchEntity],
         work: &ProfileGeometryWork,
         tolerance: f64,
