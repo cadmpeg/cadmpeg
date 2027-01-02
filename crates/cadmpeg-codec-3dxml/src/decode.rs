@@ -1014,12 +1014,14 @@ fn build_product_structure(
 
 fn lower_representations(
     ctx: &DecodeContext<'_>,
+    root: View<'_>,
     snapshot: Option<&ArchiveSnapshot<'_>>,
     inventory: &ModelInventory,
     graph: &ProductGraphMaps,
     appearances: &mut AppearanceCache,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<TessellationStats, CodecError> {
     let mut stats = TessellationStats::default();
     let Some(root_def_idx) = graph.root_def_index else {
