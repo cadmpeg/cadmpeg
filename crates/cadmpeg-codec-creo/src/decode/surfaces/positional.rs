@@ -601,7 +601,10 @@ pub(super) struct TabulatedExtrusion<'a> {
     pub(super) directrix_record: CarrierRecord<'a>,
     pub(super) directrix: NurbsCurve,
     pub(super) surface: NurbsSurface,
-    pub(super) sweep: [f64; 3],
+    /// The part of the directrix on which the construction has points.
+    pub(super) parameter_interval: [f64; 2],
+    /// The change of a surface point for one unit of its `v` parameter.
+    pub(super) direction: [f64; 3],
 }
 
 /// Admits the surface, the directrix, and the construction of one row. Returns
@@ -621,7 +624,8 @@ pub(super) fn admit_tabulated_extrusion(
         directrix_record,
         directrix,
         surface,
-        sweep,
+        parameter_interval,
+        direction,
     } = extrusion;
     let curve_id = crate::identity::compose_checked::<CurveId>(
         &crate::identity::VISIBGEOM_TABULATED_DIRECTRIX,
@@ -669,8 +673,8 @@ pub(super) fn admit_tabulated_extrusion(
         &surface_id,
         cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
             curve_id,
-            Some([0.0, 1.0]),
-            Vector3::from(sweep),
+            Some(parameter_interval),
+            Vector3::from(direction),
             None,
             None,
         )
@@ -827,7 +831,8 @@ pub(in super::super) fn transfer_tabulated_cylinder_dum_array_prototypes(
                 },
                 directrix,
                 surface,
-                sweep,
+                parameter_interval: [0.0, 1.0],
+                direction: sweep,
             },
         )?;
         add_transferred(&mut transferred, usize::from(admitted))?;

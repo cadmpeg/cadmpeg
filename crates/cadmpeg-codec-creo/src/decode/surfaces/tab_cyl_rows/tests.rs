@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::{model_surface_point, model_surface_point_by_id};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_test_support::ids::mint;
 
 use super::coordinate_range;
 use crate::loss::CreoLossCode;
@@ -74,7 +79,7 @@ fn named_and_positional_rows_transfer_their_stored_chart() {
         };
         assert_eq!(
             <[f64; 3]>::from(extrusion.direction().get()),
-            [0.0, 7.0, 0.0]
+            [0.0, 1.0, 0.0]
         );
         let directrix = geometry
             .curves
@@ -86,10 +91,72 @@ fn named_and_positional_rows_transfer_their_stored_chart() {
             panic!("cubic directrix");
         };
         for (pole, [x, z]) in directrix.control_points().iter().zip(ARCH) {
-            assert_eq!([pole.x, pole.y, pole.z], [x, 15.0, z]);
+            assert_eq!([pole.x, pole.y, pole.z], [x, 20.0, z]);
         }
     }
     assert_eq!(unverified(&result), 0);
+}
+
+/// The point that the construction of the surface `id` gives, and the point of
+/// its solved geometry.
+fn evaluated(result: &DecodeResult, id: u8, [u, v]: [f64; 2]) -> [[f64; 3]; 2] {
+    let ir = result.ir();
+    let id = mint::<SurfaceId>(&format!("creo:visibgeom:surface#{id}"));
+    let index = ModelIndex::build(ir);
+    let surfaces = &ir.geometry.surfaces;
+    let surface = surfaces.iter().find(|surface| surface.id == id);
+    let geometry = &surface.expect("row surface").geometry;
+    let standard = EvaluationAdmission::Standard;
+    [
+        model_surface_point_by_id(standard, &index, &id, u, v),
+        model_surface_point(standard, &index, geometry, u, v),
+    ]
+    .map(|point| <[f64; 3]>::from(point.expect("surface point").get()))
+}
+
+#[test]
+fn the_construction_and_the_solved_surface_give_one_point() {
+    const EPS_POINT: f64 = 1.0e-12;
+    let arch = |u: f64| {
+        let side = 3.0 * u * u - 2.0 * u * u * u;
+        [10.0 + 8.0 * side, 30.0 - 12.0 * u * (1.0 - u)]
+    };
+    for named in [[true; 2], [false; 2]] {
+        for u_range in [[0.0, 1.0], [0.0, 0.5], [0.25, 1.0], [-1.0e-7, 1.0 + 1.0e-7]] {
+            let [[x_start, z_start], [x_end, z_end]] = u_range.map(arch);
+            for v_range in [[-5.0, 2.0], [0.0, 1.0], [3.0, 10.0], [-9.0, -2.0]] {
+                let [low, high] = v_range.map(|v| 20.0 + v);
+                let corners = [[x_start, low, 27.0], [x_end, high, z_start.max(z_end)]];
+                for corners in [corners, [corners[1], corners[0]]] {
+                    let result = decode(&[(
+                        7,
+                        TabCylRow {
+                            named,
+                            ranges: [u_range[0], v_range[0], u_range[1], v_range[1]],
+                            corners,
+                            ..TabCylRow::default()
+                        },
+                    )]);
+                    assert_eq!(unverified(&result), 0, "{u_range:?} {v_range:?}");
+                    for s in [0.0, 0.25, 0.5, 1.0] {
+                        for t in [0.0, 0.25, 0.5, 1.0] {
+                            let u = u_range[0] + s * (u_range[1] - u_range[0]);
+                            let v = v_range[0] + t * (v_range[1] - v_range[0]);
+                            let [x, z] = arch(u);
+                            for point in evaluated(&result, 7, [u, v]) {
+                                for (value, expected) in point.into_iter().zip([x, 20.0 + v, z]) {
+                                    assert!(
+                                        (value - expected).abs() <= EPS_POINT,
+                                        "{point:?} at {u} {v} of {v_range:?}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

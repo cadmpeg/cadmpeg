@@ -6,7 +6,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::{bezier, NurbsCurve, NurbsSurface};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -20,14 +20,12 @@ use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::loss::CreoLossCode;
 use crate::surface::tab_cyl_rows::{control_point_rows, ControlPointRow};
 use crate::uniqueness::UniqueById;
-use crate::vecmath;
 
 /// How far the stored box of a row can be from the box of its surface, relative
 /// to the larger of one and the two stored coordinates of the axis.
 const EPS_ROW_BOX: f64 = 1.0e-9;
 /// How far a stored directrix interval can pass the ends of its knot domain.
 const EPS_DIRECTRIX_DOMAIN: f64 = 1.0e-6;
-const BEZIER_KNOTS: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
 
 /// Transfers each `tab_cyl` row that states its frame, its directrix, and its
 /// two box corners, when the row has no carrier and the corners bound the surface.
@@ -68,7 +66,7 @@ pub(in super::super) fn transfer_tab_cyl_control_point_rows(
             if source_carriers.holds_surface(&surface_id) {
                 continue;
             }
-            let (directrix, surface, sweep) = match carriers(&stated) {
+            let (directrix, surface) = match carriers(&stated) {
                 Ok(carriers) => carriers,
                 Err(reason) => {
                     CreoLossCode::TabulatedCylinderRowUnverified.push(
@@ -101,7 +99,8 @@ pub(in super::super) fn transfer_tab_cyl_control_point_rows(
                     },
                     directrix,
                     surface,
-                    sweep,
+                    parameter_interval: directrix_domain(&stated),
+                    direction: stated.axis,
                 },
             )?;
             add_transferred(&mut transferred, usize::from(admitted))?;
@@ -110,9 +109,16 @@ pub(in super::super) fn transfer_tab_cyl_control_point_rows(
     Ok(transferred)
 }
 
-/// The directrix at the start of the sweep, the surface, and the sweep. The
-/// surface keeps the stored chart.
-fn carriers(row: &ControlPointRow) -> Result<(NurbsCurve, NurbsSurface, [f64; 3]), String> {
+/// The knot domain of the stored curve, and the stored chart interval where that
+/// passes an end of it. The edges of the row reach the ends of its chart.
+fn directrix_domain(row: &ControlPointRow) -> [f64; 2] {
+    let [start, end] = row.u_range;
+    [start.min(0.0), end.max(1.0)]
+}
+
+/// The directrix at `v = 0` and the surface, which keeps the stored chart. A
+/// point of the surface is the directrix point moved by `v` along the axis.
+fn carriers(row: &ControlPointRow) -> Result<(NurbsCurve, NurbsSurface), String> {
     let ([u_start, u_end], [v_start, v_end]) = (row.u_range, row.v_range);
     if u_start >= u_end || v_start >= v_end {
         return Err("whose chart interval does not increase".to_owned());
@@ -123,25 +129,20 @@ fn carriers(row: &ControlPointRow) -> Result<(NurbsCurve, NurbsSurface, [f64; 3]
     if !corners_bound_surface(row) {
         return Err("whose box differs from its two stored corners".to_owned());
     }
-    let directrix = |controls: [[f64; 3]; 4]| {
-        NurbsCurve::from_lanes(
-            3,
-            BEZIER_KNOTS.to_vec(),
-            controls.map(Point3::from).to_vec(),
-            None,
-            false,
-        )
-        .map_err(|error| format!("whose directrix forms no carrier: {error}"))
-    };
-    let surface = NurbsSurface::extruded(
-        &directrix(row.controls)?,
-        Vector3::from(row.axis),
-        row.v_range,
+    let [start, end] = directrix_domain(row);
+    let [to_end, _] = bezier::split(&row.controls, end);
+    let [_, controls] = bezier::split(&to_end, start / end);
+    let directrix = NurbsCurve::from_lanes(
+        3,
+        vec![start, start, start, start, end, end, end, end],
+        controls.into_iter().map(Point3::from).collect(),
+        None,
+        false,
     )
-    .map_err(|error| format!("that forms no carrier: {error}"))?;
-    let to_start = vecmath::scale(row.axis, v_start);
-    let start = directrix(row.controls.map(|point| vecmath::add(point, to_start)))?;
-    Ok((start, surface, vecmath::scale(row.axis, v_end - v_start)))
+    .map_err(|error| format!("whose directrix forms no carrier: {error}"))?;
+    let surface = NurbsSurface::extruded(&directrix, Vector3::from(row.axis), row.v_range)
+        .map_err(|error| format!("that forms no carrier: {error}"))?;
+    Ok((directrix, surface))
 }
 
 fn corners_bound_surface(row: &ControlPointRow) -> bool {
