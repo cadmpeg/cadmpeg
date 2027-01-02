@@ -69,6 +69,7 @@ jobs:
               --jq '[.artifacts[].workflow_run
                 | select(.head_branch == "main" and .head_repository_id == .repository_id)][0].head_sha // empty')"
             if [ -z "$base" ]; then
+              echo "No verdict record found: the base is the head of 24 hours ago." >> "$GITHUB_STEP_SUMMARY"
               day_ago="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
               base="$(gh api "repos/$REPOSITORY/commits?sha=$head&until=$day_ago&per_page=1" --jq '.[0].sha')"
             fi

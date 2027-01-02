@@ -18,8 +18,9 @@ The exit status says whether the head build can be the base of a later run:
 * 0: all comparisons passed.
 * 3: a command of the head build costs too much, or the base build cannot do
   what the head build does. The head build ran everything.
-* 2: something was not compared: a missing fixture, or a command that the head
-  build cannot run. The later run must keep the base of this one.
+* 2: something was not compared: a missing fixture, a command that the head
+  build cannot run, or a command that the base build did not finish. The later
+  run must keep the base of this one.
 
 `dump` and `convert` must exit 0. `check` may also exit 1 for findings.
 
@@ -150,6 +151,11 @@ class Sample:
     instructions: int | None
     ok: bool
     detail: str
+
+    @property
+    def refused(self) -> bool:
+        """The command ran to its end and said no, with an exit status of the CLI."""
+        return not self.ok and self.instructions is not None and self.status in (1, 2)
 
 
 def arguments(binary: Path, source: Path, op: str, work: Path) -> list[str]:
@@ -337,6 +343,9 @@ def main() -> int:
                 rows.append(f"| {job.name} | | failed | |")
                 continue
             if not base.ok:
+                if not base.refused:
+                    failures.append((NOT_COMPARED,
+                                     f"{job.name}: the base build did not finish it: {base.detail}"))
                 rows.append(f"| {job.name} | cannot run it: exit {base.status} "
                             f"| {head.instructions / 1e6:.1f} M | |")
                 continue
@@ -355,6 +364,9 @@ def main() -> int:
         for entry in growth:
             small, large = entry.at(1), entry.at(2)
             if any(("head", job) not in samples or not samples["head", job].ok for job in (small, large)):
+                continue
+            # Without a base measurement, superlinear growth could be old.
+            if any(not (samples["base", job].ok or samples["base", job].refused) for job in (small, large)):
                 continue
             bodies = decoded_bodies(sides["head"], inputs[large.input], args.timeout)
             if bodies != large.input.size:

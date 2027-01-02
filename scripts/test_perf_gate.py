@@ -79,6 +79,12 @@ class VerdictTests(unittest.TestCase):
     def test_a_command_that_only_the_head_build_runs_is_not_a_failure(self) -> None:
         self.assertEqual(self.run_gate(base=refuse("convert")), 0)
 
+    def test_a_command_that_the_base_build_does_not_finish_is_not_compared(self) -> None:
+        hang = '[ "$1" = --version ] || exec sleep 60'
+        self.assertEqual(self.run_gate(base=hang, head_cost=10000, arguments=("--timeout", "1")), 2)
+        uncounted = '[ "$1" = --version ] || [ -z "$FAKE_LOG" ] || : > "$FAKE_LOG"'
+        self.assertEqual(self.run_gate(base=uncounted), 2)
+
     def test_a_run_that_compares_nothing_of_a_codec_is_not_green(self) -> None:
         self.assertEqual(self.run_gate(base="exit 2"), 3)
         self.assertEqual(self.run_gate(base="exit 2", head="exit 2"), 2)
