@@ -7,6 +7,8 @@
 //!
 //! [`Encoder::plan`]: cadmpeg_ir::codec::write::Encoder::plan
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
@@ -546,7 +548,7 @@ pub(super) fn retained_baseline<'a>(
     }
     let mut names = HashSet::new();
     let mut document_xml = None;
-    let mut entries = Vec::with_capacity(records.len());
+    let mut entries = Vec::new();
     for entry in records {
         if !names.insert(entry.name().to_owned()) {
             omitted.push(super::DUPLICATE_ENTRY, entry.id());
@@ -647,7 +649,7 @@ fn read_entries(
     let checked = Schedule::default().map(read.len(), |at| {
         read[at].1.as_ref().and_then(StoredEntry::check)
     });
-    let mut records = Vec::with_capacity(read.len());
+    let mut records = Vec::new();
     let mut unreadable = Vec::new();
     for ((id, record), crc32) in read.into_iter().zip(checked) {
         match (record, crc32) {

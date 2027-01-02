@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Core ISO 32000 PDF object model and typed dictionary accessors.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 

@@ -34,6 +34,7 @@ pub(crate) enum QifLossCode {
     SignatureNotVerified,
     SharedQpidConflict,
     AppearanceUnreadable,
+    TextCharactersOmitted,
 }
 }
 
@@ -121,6 +122,10 @@ impl QifLossCode {
             Self::SharedQpidConflict => (
                 "document.shared-qpid-conflict",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::TextCharactersOmitted => (
+                "text.characters-omitted",
+                LossTaxonomy::AttributesNotTransferred,
             ),
         }
     }
@@ -213,6 +218,10 @@ mod tests {
                 "document.shared-qpid-conflict",
             ),
             (QifLossCode::AppearanceUnreadable, "appearance.unreadable"),
+            (
+                QifLossCode::TextCharactersOmitted,
+                "text.characters-omitted",
+            ),
         ];
         assert_eq!(QifLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

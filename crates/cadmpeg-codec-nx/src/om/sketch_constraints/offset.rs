@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parser and verifier for `(0x23, 0x26)` sketch offset constraint records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeSet;
@@ -75,7 +76,7 @@ fn read_result_chain(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<Ve
     }
     *at = at.checked_add(1)?;
     let count = read_list_len(bytes, at)?;
-    let mut pairs = Vec::with_capacity(count);
+    let mut pairs = Vec::new();
     for _ in 0..count {
         // Class tag ref, start/end params, result ref, flag, explicit source ref, 3 trailing bytes.
         let _cls = read_model_ref(bytes, at, self_idx)?;
@@ -262,7 +263,7 @@ pub(super) fn decode_offset_constraint(
     {
         return ConstraintOutcome::Unread;
     }
-    let mut out = Vec::with_capacity(2);
+    let mut out = Vec::new();
     if !pos_pairs.is_empty() {
         let Some(len) = Length::new(expected) else {
             return ConstraintOutcome::Unread;

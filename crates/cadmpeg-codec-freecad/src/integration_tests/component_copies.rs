@@ -1575,6 +1575,17 @@ fn a_linked_legacy_support_refuses_an_unplaced_path_sketch() {
 }
 
 #[test]
+fn an_unreadable_support_refuses_an_unplaced_path_sketch() {
+    let result = path_array_on_unplaced_sketch(
+        r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="2"><Link obj="Base" sub=""/></LinkSubList></Property>"#,
+    );
+    assert_eq!(
+        losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated).len(),
+        1
+    );
+}
+
+#[test]
 fn a_path_array_refuses_path_pattern_on_mismatch_align_subelements_or_non_line() {
     let base_brep = located_vertex(&at([0.0, 0.0, 0.0]), [0.0, 0.0, 0.0]);
     let array_brep = line_path_copies_brep(0.0, 6.0, 0.0, false);

@@ -4,6 +4,7 @@
 //! streams.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
@@ -62,7 +63,7 @@ const CONFORMAL_AXIS_TOL: f64 = 1e-6;
 pub(crate) const MM_PER_INCH: f64 = 25.4;
 
 /// Millimeters per XPS/CSS 96-DPI device-independent pixel.
-pub(crate) const XPS_PX_TO_MM: f64 = 25.4 / 96.0;
+pub(crate) const XPS_PX_TO_MM: f64 = cadmpeg_ir::design::units::MM_PER_CSS_PX;
 
 /// Converts a DWF/XPS unit token into millimeters per source unit.
 pub(crate) fn unit_to_mm(name: &str) -> Option<f64> {
@@ -78,7 +79,7 @@ pub(crate) fn unit_to_mm(name: &str) -> Option<f64> {
         "in" | "inch" | "inches" => Some(MM_PER_INCH),
         "ft" | "foot" | "feet" => Some(MM_PER_INCH * 12.0),
         "yd" | "yard" | "yards" => Some(MM_PER_INCH * 36.0),
-        "pt" | "point" | "points" => Some(MM_PER_INCH / 72.0),
+        "pt" | "point" | "points" => Some(cadmpeg_ir::design::units::MM_PER_POINT),
         "px" | "pixel" | "pixels" => Some(XPS_PX_TO_MM),
         _ => None,
     }
@@ -757,12 +758,12 @@ impl PlanarLowerState<'_> {
         let loop_id = LoopId::mint(format!("dwf:geometry:loop#{loop_num}"))
             .map_err(|e| CodecError::malformed(format!("invalid DWF loop id: {e}")))?;
 
-        let mut vert_ids = Vec::with_capacity(ring.len());
+        let mut vert_ids = Vec::new();
         for &p in &ring {
             vert_ids.push(self.emit_vertex(p)?);
         }
 
-        let mut coedge_ids = Vec::with_capacity(ring.len());
+        let mut coedge_ids = Vec::new();
         for i in 0..ring.len() {
             let next_i = i
                 .checked_add(1)
@@ -1377,7 +1378,7 @@ impl PlanarLowerState<'_> {
 }
 
 fn dedupe_closed_ring(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
-    let mut out: Vec<[f64; 2]> = Vec::with_capacity(points.len());
+    let mut out: Vec<[f64; 2]> = Vec::new();
     for &p in points {
         if let Some(&last) = out.last() {
             if (p[0] - last[0]).portable_hypot(p[1] - last[1]) <= MIN_CURVE_EXTENT {

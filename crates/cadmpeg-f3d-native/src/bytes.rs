@@ -8,6 +8,7 @@
 //! parse as strings during heuristic scans. Callers pass their exact policy
 //! through the `bounds` and `allowed` parameters rather than sharing one
 //! unified policy.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::indexing_slicing))]
 
 use cadmpeg_core::text::is_guid_hyphenated;
 use std::ops::RangeInclusive;

@@ -48,7 +48,7 @@ use crate::chunks::{
 use crate::container::{framing_error, give_up_part, V1_RECORD_PART};
 use crate::curves::DecodedGeometry;
 use crate::decode::unplaced::{object_body_ids, push_wire_body, Wire};
-use crate::decode::ObjectDisplay;
+use crate::decode::{push_point_body, ObjectDisplay};
 use crate::decoded_curve::{DecodedCurve, LeafSource};
 use crate::layout::file_header;
 use crate::loss::{Diagnostics, RhinoLossCode};
@@ -641,13 +641,22 @@ impl V1Records<'_, '_> {
         if crate::loss::PartError::is_limit(&error) {
             return Err(error);
         }
+        self.refuse_part(chunk, family, &error)
+    }
+
+    fn refuse_part(
+        &mut self,
+        chunk: &crate::chunks::Chunk,
+        family: &str,
+        error: &CodecError,
+    ) -> Result<(), CodecError> {
         self.diagnostics.push(format!(
             "V1 {family} at offset {}: {error}",
             chunk.header_start
         ));
         self.give_up(
             chunk,
-            Cause::Unreadable.of(&error),
+            Cause::Unreadable.of(error),
             RhinoLossCode::ObjectFamilyNotTransferred,
             format_args!("V1 {family} does not decode: {error}"),
         )
@@ -2669,8 +2678,13 @@ pub(crate) fn decode_v1(
             ir.geometry
                 .vertices
                 .push(Vertex::new(vertex_id.clone(), point_id));
-            ir.geometry
-                .push_wire_body(object_body_ids(&key), Vec::new(), vec![vertex_id]);
+            push_point_body(
+                &mut ir.geometry,
+                &mut annotations,
+                object_body_ids(&key),
+                vec![vertex_id],
+                ObjectDisplay::default(),
+            );
             records.keep_typed(&chunk)?;
             bump_usize(&mut decoded)?;
         } else if matches!(
@@ -2685,18 +2699,20 @@ pub(crate) fn decode_v1(
                 | TCODE_RHINOIO_OBJECT_BREP
         ) && !chunk.short()
         {
-            match v1_direct_record(data, &chunk, scale) {
+            match ctx.run_part(|| v1_direct_record(data, &chunk, scale))? {
                 Ok(record) => {
                     ctx.charge_entities(1, "Rhino V1 direct record")?;
-                    match crate::loss::admit_non_resource(transfer_direct(
-                        expand,
-                        &mut ir,
-                        &mut annotations,
-                        &chunk,
-                        &record,
-                        &format!("legacy-direct-{:06}", direct_records.len()),
-                        scale,
-                    ))? {
+                    match ctx.run_part(|| {
+                        transfer_direct(
+                            expand,
+                            &mut ir,
+                            &mut annotations,
+                            &chunk,
+                            &record,
+                            &format!("legacy-direct-{:06}", direct_records.len()),
+                            scale,
+                        )
+                    })? {
                         Ok(mut losses) => {
                             direct_losses.append(&mut losses);
                         }
@@ -2729,17 +2745,18 @@ pub(crate) fn decode_v1(
                     direct_records.push(record);
                     records.keep_typed(&chunk)?;
                 }
-                Err(error) => records.refuse(&chunk, "direct record", error)?,
+                Err(error) => records.refuse_part(&chunk, "direct record", &error)?,
             }
         } else if chunk.typecode == TCODE_LEGACY_CRV && !chunk.short() {
-            let decoded_curve =
+            let decoded_curve = ctx.run_part(|| {
                 legacy_curve_segments(data, chunk.body().clone(), scale).and_then(|segments| {
                     let ends = segments
                         .iter()
                         .map(|segment| curve_ends(ctx, segment))
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok((segments, ends))
-                });
+                })
+            })?;
             match decoded_curve {
                 Ok((mut segments, ends)) => {
                     let key = format!("legacy-{decoded_curves:06}");
@@ -2774,12 +2791,8 @@ pub(crate) fn decode_v1(
                         let can_join = segments.iter().all(|segment| !segment.periodic())
                             && contiguous.iter().all(|meeting| *meeting);
                         let joined = if can_join {
-                            crate::loss::admit_non_resource(legacy_curve(
-                                data,
-                                chunk.body().clone(),
-                                scale,
-                            ))?
-                            .ok()
+                            ctx.run_part(|| legacy_curve(data, chunk.body().clone(), scale))?
+                                .ok()
                         } else {
                             None
                         };
@@ -2808,39 +2821,43 @@ pub(crate) fn decode_v1(
                     bump_usize(&mut decoded_curves)?;
                     records.keep_typed(&chunk)?;
                 }
-                Err(error) => records.refuse(&chunk, "curve", error)?,
+                Err(error) => records.refuse_part(&chunk, "curve", &error)?,
             }
         } else if matches!(chunk.typecode, TCODE_LEGACY_FAC | TCODE_LEGACY_SHL) && !chunk.short() {
-            let transferred = legacy_brep(ctx, data, &chunk, scale).and_then(|(brep, warnings)| {
-                let losses = transfer_brep(
-                    expand,
-                    &mut ir,
-                    &mut annotations,
-                    &brep,
-                    &format!("legacy-brep-{decoded_breps:06}"),
-                    &v1_record_id(&chunk),
-                )?;
-                Ok(diagnostic_losses(&warnings)
-                    .chain(losses)
-                    .collect::<Vec<_>>())
-            });
+            let transferred = ctx.run_part(|| {
+                legacy_brep(ctx, data, &chunk, scale).and_then(|(brep, warnings)| {
+                    let losses = transfer_brep(
+                        expand,
+                        &mut ir,
+                        &mut annotations,
+                        &brep,
+                        &format!("legacy-brep-{decoded_breps:06}"),
+                        &v1_record_id(&chunk),
+                    )?;
+                    Ok(diagnostic_losses(&warnings)
+                        .chain(losses)
+                        .collect::<Vec<_>>())
+                })
+            })?;
             match transferred {
                 Ok(mut losses) => {
                     brep_losses.append(&mut losses);
                     records.keep_typed(&chunk)?;
                     bump_usize(&mut decoded_breps)?;
                 }
-                Err(error) => records.refuse(&chunk, "Brep", error)?,
+                Err(error) => records.refuse_part(&chunk, "Brep", &error)?,
             }
         } else if chunk.typecode == TCODE_MESH_OBJECT && !chunk.short() {
-            match legacy_mesh(
-                ctx,
-                data,
-                chunk.body().clone(),
-                format!("rhino:object:tessellation#legacy-{decoded_meshes:06}"),
-                scale,
-                &mut records.diagnostics,
-            ) {
+            match ctx.run_part(|| {
+                legacy_mesh(
+                    ctx,
+                    data,
+                    chunk.body().clone(),
+                    format!("rhino:object:tessellation#legacy-{decoded_meshes:06}"),
+                    scale,
+                    &mut records.diagnostics,
+                )
+            })? {
                 Ok(mesh) => {
                     ctx.charge_entities(1, "Rhino V1 mesh")?;
 
@@ -2852,7 +2869,7 @@ pub(crate) fn decode_v1(
                     records.keep_typed(&chunk)?;
                     bump_usize(&mut decoded_meshes)?;
                 }
-                Err(error) => records.refuse(&chunk, "mesh", error)?,
+                Err(error) => records.refuse_part(&chunk, "mesh", &error)?,
             }
         } else {
             count_v1_omission(&mut omitted, chunk.typecode)?;

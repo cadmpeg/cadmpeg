@@ -1653,6 +1653,7 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
             b: Operand::Entity(p1.clone()),
             along: Some(DistanceAxis::Horizontal),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(Length::new(50.0).unwrap()),
         },
     );
@@ -1673,6 +1674,7 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
             b: Operand::Entity(p1),
             along: Some(DistanceAxis::Horizontal),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(Length::new(99.0).unwrap()),
         },
     );
@@ -1810,6 +1812,7 @@ fn mismatched_sketch_dimension_link_emits_parameter_link_mismatch() {
             b: Operand::Entity(p1),
             along: Some(DistanceAxis::Horizontal),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(Length::new(10.0).unwrap()),
         },
     ));

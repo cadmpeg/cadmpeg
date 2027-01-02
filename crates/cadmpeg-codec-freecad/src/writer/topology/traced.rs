@@ -2,6 +2,8 @@
 //! The image of an edge that is no line in the parameters of its surface: a
 //! cubic spline that stays within a distance of the edge.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::ResourceLimit;
@@ -177,7 +179,7 @@ impl OnForm<'_, '_, '_> {
         nodes: &[TraceNode],
         limit: f64,
     ) -> Result<Option<Vec<TraceNode>>, ResourceLimit> {
-        let mut finer = Vec::with_capacity(nodes.len());
+        let mut finer = Vec::new();
         finer.extend(nodes.first());
         for ends in nodes.windows(2) {
             let span = TraceSpan::between(&ends[0], &ends[1]);
@@ -226,7 +228,7 @@ impl OnForm<'_, '_, '_> {
             }
             places.push((t, u, v));
         }
-        let mut nodes = Vec::with_capacity(places.len());
+        let mut nodes = Vec::new();
         for (at, &(t, u, v)) in places.iter().enumerate() {
             let beside = if at == 0 {
                 places.get(1)

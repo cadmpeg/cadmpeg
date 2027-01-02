@@ -472,7 +472,8 @@ pub(super) fn targeted_topology<'a>(
         HashMap::with_hasher(FastBuildHasher::default());
     let mut seed_set: HashSet<&'a str, FastBuildHasher> =
         HashSet::with_hasher(FastBuildHasher::default());
-    let mut queued: Vec<(&'a str, u8)> = Vec::with_capacity(seeds.len());
+    let mut queued: Vec<(&'a str, u8)> = Vec::new();
+    queued.try_reserve_exact(seeds.len()).ok()?;
     for &id in seeds {
         if seed_set.insert(id) {
             queued.push((id, MODE_LEAF));
@@ -772,8 +773,8 @@ struct MatcherCaches<'a> {
 impl MatcherCaches<'_> {
     fn new() -> Self {
         Self {
-            name_indexes: std::cell::RefCell::new(Vec::with_capacity(NAME_INDEX_CACHE_LIMIT)),
-            topologies: std::cell::RefCell::new(Vec::with_capacity(TOPOLOGY_CACHE_LIMIT)),
+            name_indexes: std::cell::RefCell::new(Vec::new()),
+            topologies: std::cell::RefCell::new(Vec::new()),
         }
     }
 }
@@ -1027,7 +1028,8 @@ impl<'a> Matcher<'a> {
     /// The faces that match each of `faces`, fewest first. `None` where one
     /// of them matches no face, so that no entity lies between them all.
     fn sides(&self, faces: &BTreeSet<TopoName>) -> Option<Vec<BTreeSet<&'a str>>> {
-        let mut sides = Vec::with_capacity(faces.len());
+        let mut sides = Vec::new();
+        sides.try_reserve_exact(faces.len()).ok()?;
         for face in faces {
             let side = self.matched(face);
             if side.is_empty() {
@@ -1260,7 +1262,7 @@ impl<'a> Matchers<'a> {
         Self {
             states: StatesRef::Borrowed(states),
             caches: Rc::new(MatcherCaches::new()),
-            built: std::cell::RefCell::new(Vec::with_capacity(MATCHER_CACHE_LIMIT)),
+            built: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -1268,7 +1270,7 @@ impl<'a> Matchers<'a> {
         Self {
             states: StatesRef::Owned(states),
             caches: Rc::new(MatcherCaches::new()),
-            built: std::cell::RefCell::new(Vec::with_capacity(MATCHER_CACHE_LIMIT)),
+            built: std::cell::RefCell::new(Vec::new()),
         }
     }
 

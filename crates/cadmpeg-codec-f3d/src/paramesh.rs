@@ -13,6 +13,7 @@
 //! per vertex followed by corner overrides selected by a delta-coded position
 //! stream.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::bytes::{take_at_checked, RangeError};
@@ -805,7 +806,10 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
             "paramesh name table is not a MessagePack map",
         ));
     }
-    let mut entries = Vec::with_capacity(pairs.len());
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(pairs.len())
+        .map_err(|_| CodecError::malformed("paramesh name table allocation failed"))?;
     for (key, value) in pairs {
         let cadmpeg_container::msgpack::MsgPackValue::Str(name) = key else {
             return Err(CodecError::malformed(
@@ -855,7 +859,10 @@ fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)
             "paramesh stream descriptor is not a MessagePack fixmap",
         ));
     }
-    let mut entries = Vec::with_capacity(pairs.len());
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(pairs.len())
+        .map_err(|_| CodecError::malformed("paramesh stream descriptor allocation failed"))?;
     for (key, value) in pairs {
         let MsgPackValue::Str(key) = key else {
             return Err(CodecError::malformed(

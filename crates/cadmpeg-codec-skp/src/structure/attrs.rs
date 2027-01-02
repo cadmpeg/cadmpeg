@@ -3,6 +3,7 @@
 //! bounded JSON serialization for nested `AttrValue::Array` values.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -551,7 +552,7 @@ impl StructureConverter<'_, '_> {
                         self.serialize_nested_attr_json(value)?,
                     ))]);
                 }
-                let mut out = Vec::with_capacity(items.len());
+                let mut out = Vec::new();
                 for item in items {
                     out.push(self.convert_scalar_attr(item)?);
                 }
@@ -767,7 +768,7 @@ impl JsonWriter<'_> {
 }
 
 fn snake_key(key: &str) -> String {
-    let mut out = String::with_capacity(key.len());
+    let mut out = String::new();
     for (idx, ch) in key.chars().enumerate() {
         if ch.is_ascii_uppercase() {
             if idx > 0 {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::knot_lane::A8KnotLane;
 use crate::families::knot_lane::{surface_limits_resolve, KnotLane, SplineAxis};
@@ -668,7 +669,8 @@ pub(in crate::families) fn parse_u32_guide_curve(
     if view.remaining() != body {
         return None;
     }
-    let mut knots = Vec::with_capacity(count);
+    let mut knots = Vec::new();
+    knots.try_reserve_exact(count).ok()?;
     let mut previous = None;
     for _ in 0..count {
         let knot = FiniteReal::new(view.f64_le()?)?;
@@ -734,9 +736,11 @@ fn guide_from_blocks(
     unit: bool,
 ) -> Option<(A5GuideCurve, GuideLimits)> {
     let count = knots.len();
-    let mut sites = Vec::with_capacity(count);
+    let mut sites = Vec::new();
+    sites.try_reserve_exact(count).ok()?;
     let read_block = |view: &mut View<'_>| -> Option<Vec<[FiniteReal; 6]>> {
-        let mut rows = Vec::with_capacity(count);
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(count).ok()?;
         for _ in 0..count {
             let mut row = [FiniteReal::ZERO; 6];
             for slot in &mut row {
@@ -1373,7 +1377,8 @@ fn uncompressed_a5_curve_layout(data: &[u8], payload: usize, end: usize) -> Opti
     if at >= end {
         return None;
     }
-    let mut knots = Vec::with_capacity(count);
+    let mut knots = Vec::new();
+    knots.try_reserve_exact(count).ok()?;
     for index in 0..count {
         knots.push(f64_le(data, knot_start.checked_add(index.checked_mul(8_usize)?)?)?.get());
     }
@@ -1393,7 +1398,8 @@ fn uncompressed_a5_curve_layout(data: &[u8], payload: usize, end: usize) -> Opti
             if mult_end > end {
                 return None;
             }
-            let mut multiplicities = Vec::with_capacity(count);
+            let mut multiplicities = Vec::new();
+            multiplicities.try_reserve_exact(count).ok()?;
             for index in 0..count {
                 multiplicities.push(View::u32_le_at(
                     data,
@@ -1817,12 +1823,14 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
             Some(start)
         };
         let knot_start = at;
-        let mut knot_values = Vec::with_capacity(count);
+        let mut knot_values = Vec::new();
+        knot_values.try_reserve_exact(count).ok()?;
         for _ in 0..count {
             knot_values.push(f64_le(data, at)?.get());
             at = at.checked_add(8_usize)?;
         }
-        let mut multiplicities = Vec::with_capacity(count);
+        let mut multiplicities = Vec::new();
+        multiplicities.try_reserve_exact(count).ok()?;
         for _ in 0..count {
             multiplicities.push(compact_int(data, &mut at)?);
         }
