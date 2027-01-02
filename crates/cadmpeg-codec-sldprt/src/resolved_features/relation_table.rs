@@ -1040,7 +1040,9 @@ fn geometry_kind(entity: &SketchEntity) -> Option<ArrayKind> {
             Some(ArrayKind::Arc)
         }
         SketchGeometryDefinition::Ellipse { .. } => Some(ArrayKind::Ellipse),
-        SketchGeometryDefinition::Nurbs { .. } => Some(ArrayKind::Spline),
+        SketchGeometryDefinition::Nurbs { .. } | SketchGeometryDefinition::Interpolated { .. } => {
+            Some(ArrayKind::Spline)
+        }
         SketchGeometryDefinition::Native { .. } => None,
     }
 }

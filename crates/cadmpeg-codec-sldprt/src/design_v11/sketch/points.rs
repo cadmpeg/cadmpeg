@@ -7,9 +7,13 @@ use std::borrow::Cow;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::design::curve_points::{AmbiguousPoint, CurvePoints};
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::sketch::{
+    DefiningRole, EntityDefinition, EntityRole, Planar, PlanarCurve,
+};
 use cadmpeg_ir::design::stated_relation::{CurvePoint, Place};
+use cadmpeg_ir::scalar::FinitePoint2;
 
-use crate::design_read::sketches::SketchEntity;
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 
 fn recorded(curve: &SketchEntity, place: CurvePoint, candidate: &SketchEntity) -> bool {
     if candidate.projection_instance() != curve.projection_instance() {
@@ -23,6 +27,42 @@ fn recorded(curve: &SketchEntity, place: CurvePoint, candidate: &SketchEntity) -
         _ => return false,
     };
     candidate.native_ref.as_ref() == Some(record)
+}
+
+/// The fit points of a spline whose curve the file does not store.
+pub(super) fn fit_points(entity: &SketchEntity) -> &[FinitePoint2] {
+    match entity.geometry.definition() {
+        SketchGeometryDefinition::Interpolated { fit } => fit,
+        _ => &[],
+    }
+}
+
+/// Whether a spline ends at its first fit point.
+pub(super) fn closes(fit: &[FinitePoint2]) -> bool {
+    fit.len() > 2 && fit.first() == fit.last()
+}
+
+/// State on the points of the sketch which fit point of a spline each one is. The last fit point of
+/// a closed spline is its first one.
+pub(super) fn name_fit_points(
+    entities: &[&SketchEntity],
+    stated: &mut [cadmpeg_ir::design::ops::sketch::SketchEntity<Planar>],
+) {
+    for spline in entities {
+        let fit = fit_points(spline);
+        let open = fit.split_last().filter(|_| closes(fit));
+        let fit = open.map_or(fit, |(_, before)| before);
+        for (index, place) in (0_u32..).zip(fit) {
+            let stands = |definition: &EntityDefinition<Planar>| matches!(definition, EntityDefinition::Free(PlanarCurve::Point(at)) if at == place);
+            let point = stated.iter_mut().find(|entity| stands(&entity.definition));
+            if let Some(point) = point {
+                point.roles.push(EntityRole {
+                    of: spline.id().clone(),
+                    role: DefiningRole::Fit(index),
+                });
+            }
+        }
+    }
 }
 
 pub(super) fn curve_points<'a>(

@@ -1003,6 +1003,7 @@ pub(super) fn sketch_entity_contains_point(entity: &SketchEntity, point: Point2)
         SketchGeometryDefinition::Ellipse { radii, .. } => radii.major().get(),
         SketchGeometryDefinition::Line { .. }
         | SketchGeometryDefinition::Nurbs { .. }
+        | SketchGeometryDefinition::Interpolated { .. }
         | SketchGeometryDefinition::Native { .. } => 1.0,
     };
     entity

@@ -60,9 +60,9 @@ use cadmpeg_ir::design::ids::{
     SketchConstraintId, SketchEntityId, SketchId, SpatialSketchConstraintId,
 };
 use cadmpeg_ir::design::ops::sketch::{
-    BlockInstance, DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Operand,
-    Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchPlane,
-    SketchRelation, SketchSolve,
+    BlockInstance, DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole,
+    InterpolatedSpline, Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint,
+    SketchEntity, SketchPlane, SketchRelation, SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay};
@@ -99,7 +99,7 @@ pub(super) use helpers::{
     drawn_points, leave_out, name_hole_positions, selector_zero_position_note, BuiltLine, Helpers,
     LeftOut, Repeated,
 };
-use points::curve_points;
+use points::{closes, curve_points, fit_points, name_fit_points};
 use records::{first, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
@@ -927,8 +927,16 @@ fn restate(
         .zip(forms.iter().cloned())
         .zip(readings.iter())
     {
+        let fit = fit_points(entity);
         let definition = match form {
             Some(form) => EntityDefinition::Free(form),
+            None if !fit.is_empty() => EntityDefinition::Defined {
+                form: Box::new(EntityForm::Interpolated(InterpolatedSpline {
+                    closed: closes(fit).then_some(true),
+                    ..InterpolatedSpline::new()
+                })),
+                solved: None,
+            },
             None => {
                 out.native_entities.push(entity.id().clone());
                 EntityDefinition::Defined {
@@ -982,6 +990,7 @@ fn restate(
         })
     }));
     sketch_entities.extend(points.minted(&record.id));
+    name_fit_points(entities, &mut sketch_entities);
     let mut constraints = Vec::new();
     let mut minted = Minted::default();
     let at = match holder {
@@ -1315,6 +1324,7 @@ impl Sketches {
 fn entity_kind(geometry: &sketches::SketchGeometry) -> &str {
     match geometry.definition() {
         Geometry::Native { native_kind } => native_kind.as_str(),
+        Geometry::Interpolated { .. } => "interpolated",
         Geometry::Point { .. } => "point",
         Geometry::Line { .. } => "line",
         Geometry::Circle { .. } => "circle",
