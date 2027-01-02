@@ -153,9 +153,6 @@ struct HeaderWire {
     source_offset: u64,
 }
 
-/// The value, raw bytes, data block and source offset of one index.
-type Column<'a> = (u32, &'a [u8], Option<&'a str>, u64);
-
 impl Serialize for FeatureDatumPlaneHeader {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (declared_count, branch_tag, source_offset, descriptor, objects) =
