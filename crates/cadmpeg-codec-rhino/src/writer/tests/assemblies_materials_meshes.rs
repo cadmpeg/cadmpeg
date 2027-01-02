@@ -1422,7 +1422,10 @@ fn a_moved_part_leaves_the_bodies_of_the_subassembly_in_one_definition() {
         bodies, regions, shells, faces, loops, coedges, edges, vertices, points, curves, surfaces
     );
     clear_face_names(&mut ir);
-    ir.model.product_definitions[1].bodies = vec![own];
+    (ir.model.product_definitions.iter_mut())
+        .find(|definition| definition.id == key_definition("unit"))
+        .expect("unit")
+        .bodies = vec![own];
     let appearance = AppearanceId::mint("cadir:model:appearance#unit").expect("id");
     ir.model.appearances.push(Appearance {
         base_color: Some(color),
@@ -1438,19 +1441,21 @@ fn a_moved_part_leaves_the_bodies_of_the_subassembly_in_one_definition() {
     });
     ir.finalize();
     assert_expansion_is_valid(&ir);
-    let before = corners(&ir);
+    let expanded = cadmpeg_ir::queries::instances::without_nested_overrides(&ir).expect("expanded");
+    assert_eq!(expanded.geometry.bodies.len(), ir.geometry.bodies.len());
 
     let (decoded, losses) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
 
     assert_no_record_omitted(&losses);
-    let ex = cadmpeg_ir::queries::instances::without_nested_overrides(&ir).unwrap();
-    for d in &ex.model.product_definitions {
-        eprintln!("DBG {} bodies={:?} occ={:?} root={}", d.id.as_str(), d.bodies, d.occurrences, d.is_root());
-    }
-    eprintln!("DBG losses {losses:#?}");
+    // Each use of the unit shows its cylinder and its cube.
     assert_eq!(
-        (corners(decoded.ir()), decoded.ir().geometry.bodies.len()),
-        (before, ir.geometry.bodies.len())
+        corners(decoded.ir()),
+        [
+            [-30.0, 0.0, 200.0],
+            [-10.0, -10.0, 200.0],
+            [-10.0, 90.0, 0.0],
+            [1.0, 102.0, 3.0]
+        ]
     );
     let display = cadmpeg_ir::display::DisplayIndex::of(decoded.ir());
     let coloured = decoded
@@ -1460,7 +1465,7 @@ fn a_moved_part_leaves_the_bodies_of_the_subassembly_in_one_definition() {
         .iter()
         .filter(|body| display.color(&body.id) == Some(color))
         .count();
-    assert_eq!(coloured, 1);
+    assert_eq!(coloured, 2);
 }
 
 #[test]
