@@ -71,3 +71,77 @@ fn a_grouped_identity_carrier_reads_under_any_class_tag() {
         assert_eq!(key.offset, 321 + 2 * (role.len() - 36), "class {class_tag}");
     }
 }
+
+/// The relation 11 of the carrier 10 and the 271-byte identity scope 12 that
+/// names it, whose head stores `head` at offset 20.
+fn identity_scope(bytes: &mut Vec<u8>, head: u8) -> usize {
+    use crate::test_support::{indexed_header, push_marked_reference};
+
+    indexed_header(bytes, *b"345", 11);
+    bytes.extend([0; 10]);
+    push_marked_reference(bytes, 10);
+    bytes.extend([0; 2]);
+    push_marked_reference(bytes, 10);
+    bytes.push(0);
+    push_marked_reference(bytes, 12);
+    indexed_header(bytes, *b"258", 11);
+    let start = bytes.len();
+    indexed_header(bytes, *b"426", 12);
+    bytes.extend([0; 9]);
+    bytes.extend([head, 0, 0, 0, 0]);
+    bytes.extend(77_u64.to_le_bytes());
+    bytes.extend([0; 4]);
+    push_marked_reference(bytes, 11);
+    bytes.extend([1, 1]);
+    push_lp_utf16(bytes, "00000000-0000-0000-0000-000000000000");
+    bytes.extend([0; 3]);
+    bytes.extend(1_u32.to_le_bytes());
+    push_marked_reference(bytes, 11);
+    bytes.extend(u32::MAX.to_le_bytes());
+    push_lp_utf16(bytes, "Component Insert");
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.resize(start + 271, 0);
+    indexed_header(bytes, *b"259", 12);
+    start
+}
+
+#[test]
+fn an_identity_insert_with_a_marked_head_names_its_grouped_carrier() {
+    use crate::design::decode::scopes::component_constructions::exact_component_insert_construction;
+    use cadmpeg_core::decode::u64_from_index;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
+
+    for (head, reads) in [(1, true), (2, false)] {
+        let mut bytes = grouped_carrier("303", GUID, 1, true);
+        let start = u64_from_index(identity_scope(&mut bytes, head));
+        let mut scope = DesignParameterScope::try_empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#12",
+            DesignFeatureKind::ComponentInsert,
+            12,
+        )
+        .unwrap();
+        scope
+            .try_edit(|draft| {
+                draft.byte_offset = start;
+                draft.frame_length = 271;
+                draft.paired_byte_offset = start + 271;
+                draft.reference_count_offset = start + 129;
+                draft.reference_members = ReferenceRun::located(vec![Located {
+                    value: 11,
+                    offset: start + 134,
+                }]);
+                draft.kind_offset = start + 152;
+                draft.feature_ordinal_offset = start + 184;
+            })
+            .unwrap();
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+        let read = exact_component_insert_construction(&bytes, &records, &scope).unwrap();
+        assert_eq!(read.is_some(), reads, "head {head}");
+        let Some(read) = read else { continue };
+        assert_eq!(read.carrier_record_index, 10);
+        assert_eq!(read.occurrence_identity, Some(77));
+        assert_eq!(read.neutron_role, GUID);
+        assert!(read.placement.is_none());
+    }
+}

@@ -32,22 +32,22 @@ type Identity = (u64, u64);
 /// The later curves that can stand for each lost curve.
 type Places = BTreeMap<Identity, BTreeSet<Choice>>;
 
-struct LaterCurve {
-    identity: Identity,
-    segment: PlanarSegment,
+pub(super) struct LaterCurve {
+    pub(super) identity: Identity,
+    pub(super) segment: PlanarSegment,
 }
 
 /// The curves that were drawn after every named one and that are no
 /// construction geometry.
-struct LaterCurves {
+pub(super) struct LaterCurves {
     /// The lines, arcs, and circles.
-    curves: Vec<LaterCurve>,
+    pub(super) curves: Vec<LaterCurve>,
     /// Whether there is another curve.
-    has_others: bool,
+    pub(super) has_others: bool,
 }
 
 impl LaterCurves {
-    fn of(
+    pub(super) fn of(
         stored: &StoredProfile<'_>,
         held: &HeldCurves<'_>,
         curves: &[SketchCurveIdentity],
@@ -409,10 +409,16 @@ fn holds_no_curve(
     Ok(true)
 }
 
-/// The loops of `later`. Each curve has a flag that states whether the walk
-/// along the loop runs against it. `None` when an end of a curve meets the ends
-/// of two others.
-fn closed_loops(later: &[LaterCurve], tolerance: f64) -> Option<Vec<Vec<(&LaterCurve, bool)>>> {
+/// The curves that a walk along curves of `later` takes, each with a flag that
+/// states whether the walk runs against it.
+pub(super) type Walk<'a> = Vec<(&'a LaterCurve, bool)>;
+
+/// The position of a curve and whether a walk runs against it.
+type Step = (usize, bool);
+
+/// The step that follows each step of a walk along `later`. `None` when an end
+/// of a curve meets the ends of two others.
+fn following_steps(later: &[LaterCurve], tolerance: f64) -> Option<BTreeMap<Step, Step>> {
     let mut next = BTreeMap::new();
     for (from, curve) in later.iter().enumerate() {
         let (start, end) = curve.segment.ends();
@@ -435,6 +441,35 @@ fn closed_loops(later: &[LaterCurve], tolerance: f64) -> Option<Vec<Vec<(&LaterC
             }
         }
     }
+    Some(next)
+}
+
+/// The open chains of `later`, each in one direction. `None` when an end of a
+/// curve meets the ends of two others.
+pub(super) fn open_chains(later: &[LaterCurve], tolerance: f64) -> Option<Vec<Walk<'_>>> {
+    let next = following_steps(later, tolerance)?;
+    let mut seen = BTreeSet::new();
+    let mut chains = Vec::new();
+    for first in 0..later.len() {
+        for against in [false, true] {
+            if next.contains_key(&(first, !against)) || seen.contains(&first) {
+                continue;
+            }
+            let mut walk = Vec::new();
+            let mut at = Some((first, against));
+            while let Some((index, against)) = at.filter(|(index, _)| seen.insert(*index)) {
+                walk.push((later.get(index)?, against));
+                at = next.get(&(index, against)).copied();
+            }
+            chains.push(walk);
+        }
+    }
+    Some(chains)
+}
+
+/// The loops of `later`, by the rules of [`open_chains`].
+fn closed_loops(later: &[LaterCurve], tolerance: f64) -> Option<Vec<Walk<'_>>> {
+    let next = following_steps(later, tolerance)?;
     let mut seen = BTreeSet::new();
     let mut loops = Vec::new();
     for first in 0..later.len() {

@@ -488,6 +488,46 @@ fn accepts_axis_angle_placement_values() {
     assert_valid_document(result.ir());
 }
 
+/// An elementary function that rounds one of these sines or cosines wrong in
+/// its last place moves the frame, so each platform must round them alike. The
+/// quaternions are the sine and cosine of half the angle, summed as exact
+/// fractions and then rounded once.
+#[test]
+fn an_axis_and_angle_decode_to_the_frame_of_their_exactly_rounded_quaternion() {
+    let rows = |rotation: &str| {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Feature" name="Prototype" id="1"/>
+ <Object type="App::Link" name="Occurrence" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Prototype"><Properties Count="0"/></Object>
+ <Object name="Occurrence"><Properties Count="2">
+  <Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Prototype"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" {rotation}/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#
+        );
+        occurrence_rows(&decode_document(&document).expect("placement"))
+    };
+    for (angle, sine, cosine) in [
+        ("0.1602", "0.08001437374006336", "0.9967937098492272"),
+        ("0.946", "0.45555894824484305", "0.8902056193228912"),
+        (
+            "1.5707963267948966",
+            "0.7071067811865475",
+            "0.7071067811865476",
+        ),
+    ] {
+        assert_eq!(
+            rows(&format!(r#"A="{angle}" Ox="0" Oy="0" Oz="1""#)),
+            rows(&format!(r#"Q0="0" Q1="0" Q2="{sine}" Q3="{cosine}""#)),
+            "{angle}"
+        );
+    }
+}
+
 #[track_caller]
 fn occurrence_rows(result: &cadmpeg_ir::DecodeResult) -> [[f64; 4]; 4] {
     let nodes = native_arena::<crate::native::ProductNodeRecord>(result.ir(), "product_nodes");

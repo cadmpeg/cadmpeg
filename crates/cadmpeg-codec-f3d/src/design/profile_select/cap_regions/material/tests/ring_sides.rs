@@ -65,7 +65,7 @@ fn cut_beside(rings: &[[Member; 4]], square: f64) -> Option<(BTreeSet<BTreeSet<S
     }
     let named = entities
         .iter()
-        .map(|entity| (entity.id().clone(), entity.geometry.segment().unwrap()))
+        .map(|entity| (entity.id().clone(), entity.geometry.clone()))
         .collect();
     let parts = rings.iter().map(|ring| {
         let entries = ring.iter().map(|(name, reversed, piece)| {

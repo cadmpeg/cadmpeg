@@ -83,6 +83,7 @@ mod nurbs;
 mod operation_order;
 mod part_tolerances;
 mod pattern_members;
+mod saved_views;
 mod sketch_frames;
 mod skin_classes;
 mod swp104;

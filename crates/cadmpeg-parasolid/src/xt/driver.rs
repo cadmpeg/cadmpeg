@@ -85,6 +85,7 @@ use crate::xt::carrier::support_uv::{
 };
 use crate::xt::carrier::swept::scale_is_section_radius;
 use crate::xt::emitted::carrier::run_charts_through_vertices;
+use crate::xt::emitted::project::seams::scoped_key;
 use crate::xt::emitted::project::BoundedChart;
 use crate::xt::emitted::replay_solves::lease_from;
 use crate::xt::give_up::{give_up_record, give_up_unread, PartStream, PendingParts};
@@ -3897,7 +3898,10 @@ impl XtDecode {
             ctx,
             &mut self.ir,
             Some(pre_cleared),
-            |_, ordinal| cadmpeg_ir::ids::ProceduralSurfaceId::compose(torus_sheet_ns, ordinal),
+            |surface, _| {
+                let key = scoped_key(surface.as_str(), surface.key());
+                cadmpeg_ir::ids::ProceduralSurfaceId::compose(torus_sheet_ns, key)
+            },
             on_loss,
         )
     }

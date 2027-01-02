@@ -6,7 +6,7 @@ use super::brep_source::{faces_match_source, historical_brep_source, FaceMatch};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -47,6 +47,7 @@ pub(crate) fn inferred_history_losses(
     operands: &[DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
     scopes: &[DesignParameterScope],
+    naming_spaces: &[DesignComponentNamingSpace],
     histories: &[AsmHistory],
 ) -> Vec<(usize, LossNote)> {
     let recipes = recipes_by_id(recipes);
@@ -57,7 +58,7 @@ pub(crate) fn inferred_history_losses(
         .filter_map(|(position, operand)| {
             let ((history, state, previous), inferred) =
                 super::body_recipe_operands::body_recipe_operand_history_pair(
-                    operand, scopes, histories,
+                    operand, scopes, naming_spaces, histories,
                 )?;
             let linked = || {
                 links

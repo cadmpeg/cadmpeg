@@ -1407,7 +1407,7 @@ compare its array shape and instruction boundaries.
 
 **Question.** Which field selects a chamfer's dimension scheme, and which `dim_array` elements state the setbacks of a chamfer with two distances, with a distance and an angle, or with an offset distance (O x O)?
 
-**Known.** `creo_prt.md` §6 defines `dim_type` 9 as a chamfer distance. A chamfer with exactly one such element transfers as an equal setback on both faces. The D x D scheme stores one distance that is the setback on both faces. The 45 x D scheme stores one distance and a 45 degree angle; its setback on the second face equals that distance only when the faces are perpendicular. The O x O scheme also stores one distance, measured as an offset of the adjacent faces; its setback equals that distance only when the faces are perpendicular. The decoder does not read the scheme selector, so a one-distance O x O chamfer transfers as an equal setback and `feature.chamfer-distance-assumed` names that assumption. The decoder reads several bit-identical positive distance elements with the same setback assumption. Unequal distances and another `dim_type` leave the constant size unread.
+**Known.** `creo_prt.md` §6 defines `dim_type` 9 as a chamfer distance. A chamfer with exactly one such element transfers as an equal setback on both faces. The D x D scheme stores one distance that is the setback on both faces. The 45 x D scheme stores one distance and a 45 degree angle; its setback on the second face equals that distance only when the faces are perpendicular. The O x O scheme also stores one distance, measured as an offset of the adjacent faces; its setback equals that distance only when the faces are perpendicular. The decoder does not read the scheme selector, so a one-distance O x O chamfer transfers as an equal setback and `feature.chamfer-distance-assumed` names that assumption. The decoder reads several bit-identical positive distance elements with the same setback assumption. Two unequal distances, and a distance followed by a `dim_type` 21 angle, transfer as a two-value size. The decoder infers the face of the first value from the placed planes and charges `feature.chamfer-reference-inferred`, or leaves the face unread and charges `feature.chamfer-reference-unread`. Other element sets leave the size unread.
 
 **Need.** Save chamfers of each scheme (D x D, 45 x D, O x O, D1 x D2, Angle x D) on perpendicular and non-perpendicular faces. Compare the feature records to find the scheme selector, the element order, the `dim_type` of the angle, and the face of each distance, so an O x O chamfer can be refused or converted.
 
@@ -1536,6 +1536,26 @@ applied assumption reports `feature.section-construction-inferred`.
 line that shares an endpoint with it, and a free point. Toggle construction
 class independently for each entity. Copy the section and compare the type
 wrappers, external identifiers, endpoint records, and reference-line fields.
+
+### SP-4500. Copied features without a readable mirror source
+
+**Question.** Which fields relate a copied feature to its source when the source
+is listed later, when the record names no source, or when the record has labels?
+Which field states that a copy no longer follows the shape of its source?
+
+**Known.** A positional record with a type-20 row can name its source and its
+mirror plane. The members and the header of a copied group can have a type-20 row
+and a null source reference. A record can name a source whose step is later in
+the feature order. Labelled definitions state a type-20 row in `trf_arr`, and
+their source and plane operands are unread. No read field separates a dependent
+copy from an independent one, so the reader assumes that each mirrored copy
+follows its source and keeps its shape, with `creo/feature.mirror-copy-assumed`.
+
+**Need.** Save a part with one mirrored extrusion, one with a translated copy, and
+one with a rotated copy, each as a dependent and as an independent copy. Change one
+dimension of the source, then one of the copy, in separate saves. Mirror a
+pattern and a group about one datum plane. Compare the feature records, the
+source references, and the feature order.
 
 ## 4. Topology and appearance
 
