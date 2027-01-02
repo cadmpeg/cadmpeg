@@ -1672,6 +1672,38 @@ fn an_extrude_up_to_a_vertex_of_an_edge_names_the_edge() {
     }
 }
 
+/// The faces at a vertex can share a name, and the part can lack the feature of one.
+#[test]
+fn an_extrude_up_to_a_vertex_of_few_faces_names_their_edge_or_their_face() {
+    use crate::carchive::reader::WalkedEntity;
+    use cadmpeg_ir::design::names::{Generator, NameKind, TopoName};
+
+    let [one, other, third, lost] =
+        [(8, 3), (8, 4), (8, 5), (999, 1)].map(|(source, index)| vec![74, source, 7, 0, index]);
+    for (faces, expected) in [
+        (vec![&one, &other, &third, &lost], Some(None)),
+        (vec![&one, &other, &one], Some(Some(NameKind::Edge))),
+        (vec![&one, &other, &lost], Some(Some(NameKind::Edge))),
+        (vec![&one], Some(Some(NameKind::Face))),
+        (vec![&lost], None),
+    ] {
+        let vertex = WalkedEntity::Vertex(faces.into_iter().cloned().collect());
+        let named = match up_to(vertex) {
+            PickTarget::Entity(TopoName::Meeting { faces, .. }) => {
+                assert_eq!(faces.len(), 3);
+                Some(None)
+            }
+            PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Vertex,
+                generator: Some(Generator::Entity(on)),
+                ..
+            }) => Some(on.kind()),
+            _ => None,
+        };
+        assert_eq!(named, expected);
+    }
+}
+
 /// The regions of a contour chooser, here one known by its box, are what the extrude takes.
 #[test]
 fn an_extrude_picks_the_contour_that_its_profile_names() {
