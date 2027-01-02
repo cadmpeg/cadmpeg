@@ -3,39 +3,6 @@
 
 use std::convert::Infallible;
 
-/// Checks that the `count` edges of a closed ring are nondegenerate, no
-/// non-adjacent pair meets, and every adjacent pair meets cleanly.
-///
-/// # Errors
-///
-/// Returns `degenerate_err` if `degenerate` is true for any edge,
-/// `intersect_err` if a non-adjacent pair is not separated or an adjacent pair
-/// fails `adjacent_ok`, or the first error from `separated` or `adjacent_ok`.
-pub fn admit_simple_ring<E>(
-    count: usize,
-    mut degenerate: impl FnMut(usize) -> bool,
-    mut separated: impl FnMut(usize, usize) -> Result<bool, E>,
-    mut adjacent_ok: impl FnMut(usize, usize) -> Result<bool, E>,
-    degenerate_err: impl FnOnce() -> E,
-    intersect_err: impl FnOnce() -> E,
-) -> Result<(), E> {
-    for i in 0..count {
-        if degenerate(i) {
-            return Err(degenerate_err());
-        }
-        for j in 0..i {
-            let adjacent = i == j + 1 || (j == 0 && i + 1 == count);
-            if separated(i, j)? {
-                continue;
-            }
-            if !adjacent || !adjacent_ok(i, j)? {
-                return Err(intersect_err());
-            }
-        }
-    }
-    Ok(())
-}
-
 /// The nesting of closed loops, each named by its position.
 ///
 /// A loop is next inside another where no third loop lies between them. Two

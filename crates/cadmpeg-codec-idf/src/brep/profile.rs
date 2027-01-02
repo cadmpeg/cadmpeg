@@ -432,7 +432,7 @@ fn validate_loop_self_intersections(segs: &[Seg2D]) -> Result<(), String> {
 pub(super) fn validate_loop_disjointness(loops: &[Loop2D]) -> Result<(), String> {
     let sides: Vec<_> = loops.iter().map(|lp| sides_of(&lp.segs)).collect();
     for (i, first) in sides.iter().enumerate() {
-        for (j, second) in sides.iter().enumerate().skip(i.saturating_add(1)) {
+        for (j, second) in sides.iter().enumerate().skip(i).skip(1) {
             if loops_meet(first, second, GEOM_TOL_MM) {
                 return Err(format!("loops {i} and {j} intersect or touch"));
             }

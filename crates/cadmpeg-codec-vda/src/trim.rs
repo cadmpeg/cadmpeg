@@ -485,11 +485,7 @@ pub(crate) fn try_lower_trimmed_face(
                 "loop {idx} is not contained inside outer loop {outer_idx}"
             )));
         }
-        for (other, holed) in prepared_loops
-            .iter()
-            .enumerate()
-            .skip(idx.saturating_add(1))
-        {
+        for (other, holed) in prepared_loops.iter().enumerate().skip(idx).skip(1) {
             if other != outer_idx
                 && loops_cross(&sides[idx], &sides[other], lp.contact.max(holed.contact))
             {

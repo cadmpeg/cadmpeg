@@ -501,11 +501,13 @@ impl Swept {
             return Ok(None);
         }
         // Each side is compared with each other one. A circle has two.
-        let sides = self.side_count();
-        ctx.charge_entities(
-            u64_from_index(sides.saturating_mul(sides.saturating_sub(1)) / 2),
-            "IronCAD profile crossings",
-        )?;
+        let sides = u64_from_index(self.side_count());
+        let pairs = sides
+            .checked_mul(sides)
+            .and_then(|square| square.checked_sub(sides))
+            .ok_or_else(|| CodecError::malformed("IronCAD profile side pair count overflow"))?
+            / 2;
+        ctx.charge_entities(pairs, "IronCAD profile crossings")?;
         Ok(self.swept_boundary(solid))
     }
 
@@ -515,13 +517,16 @@ impl Swept {
             Curve::Chain(chain) => chain.segments.len(),
             Curve::Circle { .. } | Curve::Construction { .. } => 1,
         });
-        segments.fold(0, usize::saturating_add)
+        segments.sum()
     }
 
     fn side_count(&self) -> usize {
-        let circles = self.profile.curves.iter();
-        let circles = circles.filter(|curve| matches!(curve, Curve::Circle { .. }));
-        self.segment_count().saturating_add(circles.count())
+        let sides = self.profile.curves.iter().map(|curve| match curve {
+            Curve::Chain(chain) => chain.segments.len(),
+            Curve::Circle { .. } => 2,
+            Curve::Construction { .. } => 0,
+        });
+        sides.sum()
     }
 
     fn swept_boundary(&self, solid: &Topology) -> Option<Boundary> {

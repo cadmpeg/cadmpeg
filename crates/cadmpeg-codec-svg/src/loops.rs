@@ -166,9 +166,8 @@ pub(crate) fn classify_and_orient_loops(
                     let enclosing: i32 = around
                         .iter()
                         .map(|&outer| winding_about(outer, inner))
-                        .fold(0, i32::saturating_add);
-                    let own: i32 = if metric.signed_area >= 0.0 { 1 } else { -1 };
-                    enclosing != 0 && enclosing.saturating_add(own) == 0
+                        .sum();
+                    enclosing == if metric.signed_area >= 0.0 { -1 } else { 1 }
                 }
             };
             if hole {

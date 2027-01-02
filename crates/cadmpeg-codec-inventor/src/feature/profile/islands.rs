@@ -391,9 +391,10 @@ impl ProfileIndex<'_> {
         let selected_loops = selected.iter().copied().collect::<HashSet<_>>();
         // Each curve is compared with each other one. A refused charge stays
         // with the decode context, which refuses the decode.
-        let curve_count = table.iter().map(Vec::len).fold(0, usize::saturating_add);
-        let pairs = u64_from_index(curve_count)
-            .saturating_mul(u64_from_index(curve_count.saturating_sub(1)))
+        let curve_count = u64_from_index(table.iter().map(Vec::len).sum());
+        let pairs = curve_count
+            .checked_mul(curve_count)?
+            .checked_sub(curve_count)?
             / 2;
         if self.charge.is_some_and(|charge| !charge(pairs)) {
             return None;
