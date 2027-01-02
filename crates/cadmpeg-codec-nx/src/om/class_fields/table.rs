@@ -67,4 +67,17 @@ pub(super) const ROWS: &[(&str, &str)] = &[
     ("XFORM_parms", "truth*3"),
     ("XFORM_point_two_dirs_parms", "id*4"),
     ("XformPlaneAxisPointParms", "id*4"),
+    // The operands of an extrude.
+    ("DIRR_plane_parms", "id truth"),
+    ("EXTRUDE", "held[]*5 number*2 truth"),
+    ("LABEL_tag_labels", "number[] id"),
+    ("LABEL_tags_label", "id[] number[] held number?"),
+    ("LIMITS_NON_SYMMETRIC", "held[2]"),
+    ("LIMITS_SYMMETRIC", "held"),
+    ("SNAP_TO", "number*2 byte truth"),
+    ("SNAP_TO_distance", "link number"),
+    ("SNAP_TO_selected", "held link id"),
+    ("SNAP_TO_thru", "link id"),
+    ("TAPER", "number"),
+    ("THICKEN", "held[]*2 number"),
 ];

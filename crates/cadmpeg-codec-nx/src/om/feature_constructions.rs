@@ -312,35 +312,18 @@ pub(crate) fn parse_boolean_component_mode(payload: &[u8]) -> Option<FeatureBool
     }
 }
 
-fn find_anchored_extrude_direction(
+/// The first reference behind the anchor of a direction for which `decode` gives
+/// a value, and the end of the reference.
+pub(super) fn anchored_direction<T>(
     payload: &[u8],
-    ext_links: &ExtLinkTable,
-    model_tables: &[ModelObjectTable<'_>],
-) -> Option<UnitVector3> {
-    const ANCHOR_MIN_LEN: usize = EXTRUDE_DIR_ANCHOR.len() + 2;
-    let mut scan = 0_usize;
-    while scan
-        .checked_add(ANCHOR_MIN_LEN)
-        .is_some_and(|end| end <= payload.len())
-    {
-        let rel = find(&payload[scan..], &EXTRUDE_DIR_ANCHOR)?;
-        let pos = scan.checked_add(rel)?;
-        let ref_at = pos.checked_add(EXTRUDE_DIR_ANCHOR.len())?;
-        if let Some(tok) = PayloadIndexToken::read(payload.get(ref_at..).unwrap_or(&[])) {
-            if let Some(link) = ext_links.get(tok.value()) {
-                if let Some(dir) =
-                    resolve_unique_model(model_tables, link.object_id, |table, idx| {
-                        let (bytes, _) = table.object(idx)?;
-                        parse_direction_vector(bytes)
-                    })
-                {
-                    return Some(dir);
-                }
-            }
-        }
-        scan = pos.checked_add(1)?;
-    }
-    None
+    mut decode: impl FnMut(PayloadIndexToken) -> Option<T>,
+) -> Option<(T, usize)> {
+    super::scan::prefix_matches(payload, &EXTRUDE_DIR_ANCHOR).find_map(|anchor| {
+        let at = anchor.checked_add(EXTRUDE_DIR_ANCHOR.len())?;
+        let token = PayloadIndexToken::read(payload.get(at..)?)?;
+        let end = at.checked_add(token.raw().len())?;
+        Some((decode(token)?, end))
+    })
 }
 
 /// Decodes `EXTRUDE` limits, direction vector, owning sketch link, and Boolean
@@ -400,12 +383,18 @@ pub(crate) fn parse_extrude_construction(
             }
         }
     }
-    out.direction =
-        find_anchored_extrude_direction(payload, ext_links, model_tables).or_else(|| {
-            (directions.len() == 1)
-                .then(|| directions.into_iter().next())
-                .flatten()
-        });
+    let anchored = anchored_direction(payload, |token| {
+        let link = ext_links.get(token.value())?;
+        resolve_unique_model(model_tables, link.object_id, |table, idx| {
+            let (bytes, _) = table.object(idx)?;
+            parse_direction_vector(bytes)
+        })
+    });
+    out.direction = anchored.map(|(direction, _)| direction).or_else(|| {
+        (directions.len() == 1)
+            .then(|| directions.into_iter().next())
+            .flatten()
+    });
     if sketches.len() == 1 {
         out.sketch_label_offset = sketches.into_iter().next();
     }

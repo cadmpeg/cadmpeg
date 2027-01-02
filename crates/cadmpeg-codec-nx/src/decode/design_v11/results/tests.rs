@@ -5,13 +5,13 @@ use cadmpeg_test_support::polyhedron::polyhedron;
 
 use super::super::tests::{operation, project_history};
 use super::*;
-use crate::native::operation::{Definition, Extrude, Operation, ResultMembers};
+use crate::native::operation::{Definition, Operation, ResultMembers};
 
 const A: &str = "nx:feature-history:feature#a";
 const B: &str = "nx:feature-history:feature#b";
 
 fn extrude(key: &str) -> Operation {
-    operation(key, "EXTRUDE", Definition::Extrude(Extrude::default()))
+    operation(key, "EXTRUDE", Definition::Extrude(Box::default()))
 }
 
 fn result(feature: &str, faces: &[&str], edges: &[&str], vertices: &[&str]) -> ResultState {

@@ -824,6 +824,18 @@
           "code": {
             "kind": "namespaced",
             "value": {
+              "code": "feature.extrude-operand-unread",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder does not read all that these NX extrudes state: the limits and the options: the class declarations do not read (1).",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
               "code": "container.offset-store-control-untyped",
               "kind": "record_not_typed",
               "namespace": "nx"

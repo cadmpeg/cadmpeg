@@ -93,6 +93,11 @@ cadmpeg_ir::loss_codes! {
     FeatureFamilyConstructionUnresolved => ("feature.family-construction-unresolved", Warning, FeatureHistoryRetained),
     FeatureOutputLineageIncomplete => ("feature.output-lineage-incomplete", Warning, FeatureHistoryRetained),
     FeatureConstructionIncomplete => ("feature.construction-incomplete", Warning, FeatureHistoryRetained),
+    /// An `EXTRUDE` states an operand or an option that the decoder does not
+    /// read or does not understand.
+    FeatureExtrudeOperandUnread => ("feature.extrude-operand-unread", Warning, FeatureHistoryRetained),
+    /// The decoder takes the length of a version object from the fields behind it.
+    FeatureVersionObjectAssumed => ("feature.version-object-assumed", Warning, DecodeDiagnostic),
     /// A `DATUM_CSYS` or a `DATUM_PLANE` states an input or a value that the
     /// decoder does not read or does not understand.
     FeatureDatumInputUnread => ("feature.datum-input-unread", Warning, FeatureHistoryRetained),
@@ -428,6 +433,8 @@ mod tests {
                 "feature.family-construction-unresolved",
                 "feature.output-lineage-incomplete",
                 "feature.construction-incomplete",
+                "feature.extrude-operand-unread",
+                "feature.version-object-assumed",
                 "feature.datum-input-unread",
                 "feature.combine-tool-disposition-unresolved",
                 "sketch.native-semantics",

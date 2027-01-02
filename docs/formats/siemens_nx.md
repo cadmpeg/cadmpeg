@@ -1046,6 +1046,14 @@ of the section. The child has the value as its own field. The field of
 `UGS::OM::OptPointerValue` is a held object or a link, as the optional field that the member
 names.
 
+**Version objects.** In newer releases the second held object of `UGS::SO_parms` is a version
+object: an object of a class with the base `UGS::System::NativeVersioningService`. Its field
+list is not known. Each field behind it is a single value of a class with a known list
+(**Field lists**), and the last one ends with the record. The decoder takes the one length of
+the version object with which this is so, reads no field of it, and charges
+`nx/feature.version-object-assumed`. Where no length or more than one fits, the record does
+not read. The decoder uses this rule for the direction of an extrude (§7.1).
+
 **Field lists.** The second half of the signature of a class declaration is the XXH32 with
 seed 0 of the own fields of the class. Each field is a run of `u32 LE` words: the number of
 values, the type, the sum of `10000` for a held object and `8000` for an optional field, and,
@@ -1468,6 +1476,111 @@ bounds. The reference of a curve resolves through the external-object link table
 curve that a row of the section chain puts into the profile, and that row gives the sketch
 curve.
 
+**Operands of an extrude.** The payload of an `EXTRUDE` is the parameter object
+`UGS::MSWP_extrude_parms`, whose own fields are not known as a list. Its parts are:
+
+```text
+class  00 00 01 00  tolerance:real[2]  00 03 00
+limits     held UGS::LIMITS
+offsets    held UGS::LIMITS, or 00
+thicken    held UGS::THICKEN, or 00
+02  section:link  01 00 00
+labels     held UGS::EXTRUDE
+00  (taper:held  angle:link)[6]
+boolean    held UGS::ModlUtils::BooleanComponent
+a0 3c 01  direction:link  values  ff[9]
+```
+
+The first tolerance is a length in the unit of the part, and the second one is 0.95 of it. The
+section is a row to the `UGS::SC_section` of the profile. The rows and loops of `UGS::EXTRUDE`
+are those of **Extrude labels**, and its last truth is 1.
+
+The field list of `UGS::ModlUtils::BooleanComponent` is not known. Its bytes are:
+
+```text
+class  tolerance:real  03 00 00 [00]  e0 7f ff ff ff 01
+combines:truth  targets:id[]
+00 00 00 ff ff 00 ff 00 00 00 ff 00 00
+mode  01 00 00 01 00  same:truth  01 00  has_target:truth  [00 [00 [00]]]
+options    held UGS::ModlUtils::CurvyToPSMOptionData, or 00
+```
+
+The tolerance is the first one of the extrude. `has_target` is 1 where the list of the targets
+is not empty. The first `00` behind them is the empty list of the tools (**Combined bodies**).
+`combines` is 0 in all extrudes of a part, or it equals `has_target`. `same` and
+the options are the same in all extrudes of a part. The options are the reals 0.2 mm in the unit
+of the part, 5 or 20, and 0 three times, and the truths 1 1 0 0 0. The bytes in brackets are
+in newer forms of the class. So besides the mode and the targets, the component states no choice
+of the extrude. Another value in it, in the tolerances, or in the constants above charges
+`nx/feature.extrude-operand-unread`. The tolerances do not transfer.
+
+`UGS::LIMITS_NON_SYMMETRIC` holds the limit at the start and the one at the end, and
+`UGS::LIMITS_SYMMETRIC` holds one. The truth of `UGS::SNAP_TO` is 1 in the limit at the start
+and 0 in the other one, and its other fields give the kind with the class:
+
+```text
+class                     number  number  byte
+UGS::SNAP_TO_distance     0       0       0
+UGS::SNAP_TO_thru_all     0       0       0
+UGS::SNAP_TO_thru_next    0       9       0
+UGS::SNAP_TO_selected     0       5       0 | 1
+```
+
+The link of a distance is a row to its expression. The id of a limit through a body is the
+`UGS::BREF` of the target of the Boolean. The id of `UGS::SNAP_TO_selected` is a
+`UGS::FACE_REFERENCE`, which names the face that ends the extrude (**Names of faces and
+edges**).
+
+The link behind `a0 3c 01` is a row to the `UGS::DIRR` of the direction. Without a held object
+the direction is fixed. A held `UGS::DIRR_plane_parms` names a `UGS::SKETCH_new_sketch`, the
+object of one `SKETCH`, or a `UGS::Solid::Face`. The direction is the normal of it, and is
+against the normal where the truth is 1. The normal of a sketch is the product of the two
+rows of its `UGS::MATRIX`, and that of a face is the outward one.
+
+Behind the link stands one value, which is `01`, or three. The first two follow the limits at
+the start and the end, and the third one is `00`, `01`, or `02`:
+
+```text
+start            end              values
+distance         next, selected   01 03
+all              next             03 02
+selected         selected         02 02
+distance, all    distance, all    01 01
+next             distance         01 01
+symmetric                         01 01
+```
+
+Where the extrude makes a thin wall, `offsets` is a `UGS::LIMITS_NON_SYMMETRIC` of two
+distances, the offsets of the wall from the profile, and the fields of `UGS::THICKEN` are
+empty and 0. Where the extrude has a taper, the first pair holds a
+`UGS::TAPER_SIMPLE_FROM_EDGE` and a row to the expression of its angle.
+
+The decoder states a direction on the sketch of the profile as the normal of the profile, and
+one on another sketch or a face by a pick of it. Where the vector is not the normal of the
+sketch that its rule names, the vector transfers without the reference. A wall with one
+offset of 0 has the other one as its thickness, and its side is not stated. The angle of a
+taper transfers as the one toward the end limit. The loss
+`feature.extrude-operand-unread` names each operand that is not read, the side of a wall,
+the start and the sense of a taper, how the face at a limit is extended, and its offset.
+
+The classes above have these own fields, in the form of §3.4 "**Field lists.**":
+
+```text
+class                              signature  own fields
+UGS::DIRR_plane_parms              bbdb51d1   id truth
+UGS::LIMITS_NON_SYMMETRIC          c75e2e48   held[2]
+UGS::LIMITS_SYMMETRIC              a5570547   held
+UGS::SNAP_TO                       36f7c941   number x 2 byte truth
+UGS::SNAP_TO_distance              3ef8cddf   link number
+UGS::SNAP_TO_selected              76bcba38   held link id
+UGS::SNAP_TO_thru                  43e75fd2   link id
+UGS::THICKEN                       67045dd3   held[] x 2 number
+UGS::TAPER                         01ae02d8   number
+UGS::EXTRUDE                       e30c0e0a   held[] x 5 number x 2 truth
+UGS::LABEL_tag_labels              a04c0687   number[] id
+UGS::LABEL_tags_label              c3fc0fb3   id[] number[] held number?
+```
+
 **Owned features.** An operation payload lists the features that the operation owns:
 
 ```text
@@ -1504,7 +1617,8 @@ operation that makes a new body has no targets. The body image of a body-write f
 the same reference: `00..7f` is relative to the object of the operation. The operation
 writes its target again, so the target is the result of the last operation before it that
 writes this body. The decoder states a target by that feature, where the section has one
-chain and the operation writes one body. The role of `(00|01)` is not known.
+chain and the operation writes one body. `(00|01)` is `combines` of **Operands of an
+extrude**.
 
 The first of the `inputs` of a `SKETCH` is the `DATUM_CSYS` on which it lies: the plane of
 the sketch is the frame of this coordinate system. The decoder states it as the input of
@@ -1688,7 +1802,7 @@ Inside `model`-section objects, whose fields have the types of §3.4:
   - A `UGS::PART_family_instance` states that the part was made from a part family. It holds two numbers and two rows. The first row leads to the `UGS::PART_family` of the family part. The section of a row counts the entries of the `EXTREFSTREAM` record whose ID is that of the segment, from 1, and slot zero of the entry names the file (§9.1). The family part transfers as an external product definition from which the root definition is generated. Charges: `part.family-row-not-transferred` for the row of the family (OM-6585C), and `part.family-link-unread` where the link or the file name does not read, or where the header record (§2) has the mark and the section has no link.
 - **Feature construction operands.** Cross-section `ExtLinkTable` joins into `model` and `expressions` project typed operands onto core feature definitions while retaining unprojected selections as `Unread` (scaling raw OM coordinate triples from part length units to millimetres when all declared length expressions use inches; this holds for every position, radius and spline pole of a `model` object, with sketches and datums included):
   - **`UGS::ModlUtils::BooleanComponent`** (`e0 7f ff ff ff 01 ... <mode:u8> 01 00 00 01 00 (00|01) 01 00`) maps mode `01` (without target marker) to `NewBody` and modes `02`, `03`, `04` (with target marker `01 01 02` or `00 01 02`) to `Join`, `Cut`, and `Intersect`.
-  - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, `UGS::SNAP_TO_thru_next`, or `UGS::SNAP_TO_selected` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile. `UGS::SNAP_TO_selected` uses either `<cls> 03 03 00 <side> 00 (ff | <offset_exp_ref>) <compact_u15>` or `<cls> 01 06 (00|01) 00 00 ff <compact_u15>`, mapping to `Limit::ToGeometry` with an unread target and no offset (because the stored offset reference does not distinguish a normal offset from a translation along the extrusion direction).
+  - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, `UGS::SNAP_TO_thru_next`, or `UGS::SNAP_TO_selected` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` that the first reference behind the bytes `a0 3c 01` names (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile. `UGS::SNAP_TO_selected` uses either `<cls> 03 03 00 <side> 00 (ff | <offset_exp_ref>) <compact_u15>` or `<cls> 01 06 (00|01) 00 00 ff <compact_u15>`, mapping to `Limit::ToGeometry` with no offset (because the stored offset reference does not distinguish a normal offset from a translation along the extrusion direction). **Operands of an extrude** states what the direction and the second form of this limit refer to.
   - **`SWP104`** distinguishes revolved features (`(01|81) 00 00 00, start_angle_ref, end_angle_ref, ff ff ff, axis_ref` resolving to a `UGS::AXIS` and angle expressions, plus Boolean mode and owning sketch profile, emitted as `Revolve`) from tube features (`UGS::SWEEP_cable_parms` carrying outer and optional inner diameter expressions plus Boolean mode, emitted as `Sweep` with a generated circular section).
   - **`BLEND`** decodes a unique constant rolling-ball radius expression preceding `ff 01 01 00 00 00 00 00` and a shifted binary64 tolerance, or in the legacy edge-blend form `00 00 01 02 <collector_ref> 01 02 <rad_ref> 00 ff ff 00 01 02 <cls> ff ff 00 01 01 01 00 00 ff 01 03 01 02`.
   - **`CHAMFER`** decodes the three nullable expression slots after `<cls> 00 00 01 00 <tol:8> 01 02 <collector> 01 02 <chain_cls>` or the legacy `<cls> 00 00 01 00 <tol:8> <15 om_scalars> <d1> <d2> <angle> ff` form as symmetric, asymmetric, or offset-and-angle.

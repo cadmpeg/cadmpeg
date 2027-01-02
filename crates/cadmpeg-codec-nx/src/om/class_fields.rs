@@ -190,9 +190,13 @@ pub(super) struct StoredField {
     pub(super) shape: Shape,
 }
 
-/// The fields that an object of a class stores, or the place of the class whose
-/// list is not known.
-type Stored = Result<Vec<StoredField>, usize>;
+/// The fields that an object of a class stores.
+struct Stored {
+    /// The fields up to the first class whose list is not known.
+    fields: Vec<StoredField>,
+    /// The place of that class.
+    unknown: Option<usize>,
+}
 
 struct Class<'a> {
     name: &'a str,
@@ -281,16 +285,39 @@ impl<'a> SectionClasses<'a> {
         self.places.get(name).copied()
     }
 
+    /// Whether `class` is the class `name`, without its `UGS::`, or has it as a
+    /// base.
+    pub(super) fn has_base(&self, class: usize, name: &str) -> bool {
+        let Some(wanted) = self.place(name) else {
+            return false;
+        };
+        std::iter::successors(Some(class), |place| self.classes.get(*place)?.base)
+            .take(MAX_CLASS_DEPTH)
+            .any(|place| place == wanted)
+    }
+
     /// The fields that an object of `class` stores. An error names the class
     /// whose field list is not known.
+    #[cfg(test)]
     pub(super) fn stored(&self, class: usize) -> Result<&[StoredField], &'a str> {
+        match self.known(class) {
+            (fields, None) => Ok(fields),
+            (_, Some(unknown)) => Err(unknown),
+        }
+    }
+
+    /// The fields of an object of `class` up to the first class whose field
+    /// list is not known, and the name of that class.
+    pub(super) fn known(&self, class: usize) -> (&[StoredField], Option<&'a str>) {
         let Some(known) = self.classes.get(class) else {
-            return Ok(&[]);
+            return (&[], None);
         };
         let stored = known.stored.get_or_init(|| self.stored_fields(class));
-        stored
-            .as_deref()
-            .map_err(|unknown| self.name(*unknown).unwrap_or_default())
+        let unknown = stored.unknown;
+        (
+            &stored.fields,
+            unknown.map(|unknown| self.name(unknown).unwrap_or_default()),
+        )
     }
 
     fn stored_fields(&self, class: usize) -> Stored {
@@ -303,14 +330,22 @@ impl<'a> SectionClasses<'a> {
                 .get(place)
                 .filter(|_| bases.len() < MAX_CLASS_DEPTH);
             let Some(base) = base else {
-                return Err(class);
+                return Stored {
+                    fields: Vec::new(),
+                    unknown: Some(class),
+                };
             };
             bases.push((place, base));
             next = base.base;
         }
         let mut stored = Vec::new();
         for (owner, class) in bases.into_iter().rev() {
-            let fields = class.own.ok_or(owner)?;
+            let Some(fields) = class.own else {
+                return Stored {
+                    fields: stored,
+                    unknown: Some(owner),
+                };
+            };
             if class.name != TAGGED {
                 let fields = fields.iter().filter(|field| !field.optional);
                 stored.extend(fields.map(|field| StoredField {
@@ -320,7 +355,10 @@ impl<'a> SectionClasses<'a> {
                 }));
             }
         }
-        Ok(stored)
+        Stored {
+            fields: stored,
+            unknown: None,
+        }
     }
 
     /// Whether the optional field `member` of the section is a link or a held

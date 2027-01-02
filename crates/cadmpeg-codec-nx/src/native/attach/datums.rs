@@ -14,10 +14,10 @@ use crate::om::datum_definitions::{states_inputs, DatumGap, DatumNames, DatumSen
 use crate::om::edge_picks::{EdgeName, FaceName};
 
 /// The features before a datum, for the operations of its history.
-struct EarlierNames<'a> {
-    features: &'a BTreeMap<u64, FeatureId>,
-    operations: &'a [Option<u64>],
-    earlier: Earlier<'a>,
+pub(super) struct EarlierNames<'a> {
+    pub(super) features: &'a BTreeMap<u64, FeatureId>,
+    pub(super) operations: &'a [Option<u64>],
+    pub(super) earlier: Earlier<'a>,
 }
 
 impl DatumNames for EarlierNames<'_> {

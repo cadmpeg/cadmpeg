@@ -17,7 +17,7 @@ const CTC_03: &[u8] =
 #[test]
 fn ctc_03_states_the_signature_of_each_row() {
     let container = scan_bytes(CTC_03).expect("a part");
-    let mut stated = BTreeSet::new();
+    let mut stated = BTreeSet::from(EXTRUDE_CLASSES.map(|(class, _)| class.to_owned()));
     for (_, section) in container.om_sections().expect("sections") {
         let Some(classes) = SectionClasses::read(&section.types, &[]) else {
             continue;
@@ -192,5 +192,44 @@ fn members_that_are_cut_or_miscounted_are_not_used() {
     assert_eq!(read_members(&bytes, 3), None);
     for end in 0..bytes.len() {
         assert_eq!(read_members(&bytes[..end], 2), None, "{end}");
+    }
+}
+
+#[test]
+fn a_class_has_itself_and_its_bases_as_base() {
+    let classes = [
+        ("UGS::CONSTR_PARMS", Some(1)),
+        ("UGS::CONSTR_DIM_PARMS", Some(0)),
+        ("UGS::CONSTR_DIST_PARMS", Some(1)),
+        ("UGS::CM_object", Some(9)),
+    ];
+    with_classes(&classes, &[], &[], |classes| {
+        assert!(classes.has_base(2, "CONSTR_DIST_PARMS"));
+        assert!(classes.has_base(2, "CONSTR_PARMS"));
+        // The first two classes make a ring.
+        assert!(!classes.has_base(0, "CONSTR_DIST_PARMS"));
+        assert!(!classes.has_base(3, "CONSTR_PARMS"));
+        assert!(!classes.has_base(2, "Undeclared"));
+    });
+}
+
+/// The classes of an extrude that `nist_ctc_03_asme1_nx1980_rc.prt` does not
+/// declare, and their signatures by `siemens_nx.md` §7.1.
+const EXTRUDE_CLASSES: [(&str, [u8; 4]); 5] = [
+    ("LIMITS_SYMMETRIC", [0xa5, 0x57, 0x05, 0x47]),
+    ("SNAP_TO_selected", [0x76, 0xbc, 0xba, 0x38]),
+    ("SNAP_TO_thru", [0x43, 0xe7, 0x5f, 0xd2]),
+    ("TAPER", [0x01, 0xae, 0x02, 0xd8]),
+    ("THICKEN", [0x67, 0x04, 0x5d, 0xd3]),
+];
+
+#[test]
+fn the_other_classes_of_an_extrude_have_their_signatures() {
+    for (class, signature) in EXTRUDE_CLASSES {
+        assert_eq!(
+            row_signature(&format!("UGS::{class}")),
+            signature,
+            "{class}"
+        );
     }
 }

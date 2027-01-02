@@ -248,7 +248,7 @@ or assign its semantic role.
 
 **Question.** How is the first half of the eight-byte class signature constructed, what own fields does a class have whose field list is not known, and what semantic domains do class and field storage values represent?
 
-**Known.** `siemens_nx.md` §3.3 "A complete `UGS::` class declaration has one storage token, one base token," and §3.3 "The class reference token is a one-based ordinal into the maximal contiguous" define the complete token grammar, section-local reference join, and independently framed plain-name fields. §3.4 "**Field lists.**" defines the second half of the signature, and the field lists of some classes.
+**Known.** `siemens_nx.md` §3.3 "A complete `UGS::` class declaration has one storage token, one base token," and §3.3 "The class reference token is a one-based ordinal into the maximal contiguous" define the complete token grammar, section-local reference join, and independently framed plain-name fields. §3.4 "**Field lists.**" defines the second half of the signature, and the field lists of some classes. §3.4 "**Version objects.**" gives the length of an object of the class `UGS::Modl::NXParasolidVersioningService`, whose own hash is `2fa066e6`, with the base `UGS::System::NativeVersioningService`, whose own hash is `85c89784`. The list of neither class is known.
 
 **Need.** For a class without a field list, save a part before and after one change to an object of the class, compare the fields of its record, and find the lists that agree with the record and the hash. For the storage values, a controlled class-registration trace or primary schema definition must supply the relations that assign them to type, cardinality, visibility, access, or object-record binding.
 
@@ -814,6 +814,14 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 **Known.** `parasolid.md` §4.2 defines `PMARK` replay and the `GROUP`-creation feature join. `siemens_nx.md` §7.2 gives the marks that add no state to the partition. The NX decoder leaves each other stored mark out of `design.evaluations` and charges `nx/history.stored-state-unread`.
 
 **Need.** Save a part after adding one feature, then roll back one feature and save again. Compare the `PMARK` chain, `GROUP` creation maps, and feature-history journal records to confirm the one-to-one mark-to-feature mapping.
+
+### OM-4065F. Operands of an extrude without a known meaning
+
+**Question.** What do these parts of an `EXTRUDE` state: the two numbers and the byte of a `UGS::SNAP_TO` whose limit is a face, the sides of the two offsets of a thin wall, the start and the sense of a taper, the values behind the direction, and, in the `UGS::ModlUtils::BooleanComponent`, the truth `same` and the `UGS::ModlUtils::CurvyToPSMOptionData`? What are the field lists of `UGS::MSWP_extrude_parms` and `UGS::ModlUtils::BooleanComponent`?
+
+**Known.** `siemens_nx.md` §7.1 "**Operands of an extrude.**" defines the parts of the parameter object, the kinds of the limits, and the objects that give the direction. No field list is known that agrees with the hash of `UGS::MSWP_extrude_parms` or of its base `UGS::MSWP_based_parms`, so the order of the parts comes from their values and the hash does not confirm it. The signatures end `104847c2` and `8d7f4006` for the first class, and `8143cf23` for the second one. The form `8d7f4006` has one value behind the direction, and `104847c2` has three. Most extrudes of one part have the same third value of the three, 0, 1, or 2, and it is 0 only where the Boolean holds no `UGS::ModlUtils::CurvyToPSMOptionData`. The signature of `UGS::ModlUtils::BooleanComponent` ends `d7bf6531`, or `ce3a7e89`, `1663eb4e`, and `9821bc97` in the newer forms. Its truth `same` is 1 where it holds a `UGS::ModlUtils::CurvyToPSMOptionData`. The signature of that class ends `24573f9f`. A limit at a face has the numbers 0 and 5 and the byte 0 or 1. The pair 2 and 2 occurs where the limit names a datum plane. The number of a `UGS::TAPER_SIMPLE_FROM_EDGE` is `1fffff`. The decoder reads no other rule for the direction of an extrude, such as `UGS::DIRR_axis_of_conic_parms`, `UGS::DIRR_on_curve_parms`, or the `UGS::DIRR_line_parms` of a coordinate system.
+
+**Need.** Save an extrude up to a face, and again after each change of the limit to another option for a face and of its offset. Save a thin wall with two different offsets, and with the two exchanged. Save an extrude between two distances with a taper from the start, from the profile, and with the sign of the angle reversed. Save an extrude along an edge, and again with the direction reversed.
 
 ### OM-4065D. Incomplete operand binding for core solid and dress-up features
 

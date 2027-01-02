@@ -14,6 +14,7 @@ use cadmpeg_ir::units::Tolerances;
 use crate::container::{Container, EntryContent};
 use crate::om::class_fields::SectionClasses;
 use crate::om::datum_csys::datum_csys_references;
+use crate::om::datum_definitions::extrudes::{extrude_operands, ExtrudeOperands};
 use crate::om::datum_definitions::{
     datum_definitions, DatumDefinition, DatumSections, ModelSection, ModelSections,
 };
@@ -39,6 +40,14 @@ use super::feature_projection::DatumProjection;
 
 const SHARED_ORIGIN_TOLERANCE: f64 = 1.0e-2;
 
+/// What the operands of an `EXTRUDE` refer to.
+#[derive(Debug, Clone)]
+pub(super) struct ExtrudeSource {
+    pub(super) operands: ExtrudeOperands,
+    /// The label offset of each operation of the history.
+    pub(super) operations: Rc<[Option<u64>]>,
+}
+
 /// What constructs a `DATUM_CSYS` or a `DATUM_PLANE`.
 #[derive(Debug, Clone)]
 pub(super) struct DatumSource {
@@ -59,6 +68,7 @@ pub(super) struct ModelProjection {
     pub(super) datum_points: BTreeMap<u64, FinitePoint3>,
     pub(super) datum_definitions: BTreeMap<u64, DatumSource>,
     pub(super) extrudes: BTreeMap<u64, ResolvedExtrude>,
+    pub(super) extrude_operands: BTreeMap<u64, ExtrudeSource>,
     pub(super) revolves: BTreeMap<u64, ResolvedRevolve>,
     pub(super) tubes: BTreeMap<u64, ResolvedTube>,
     pub(super) blends: BTreeMap<u64, ResolvedBlend>,
@@ -231,6 +241,20 @@ impl ModelProjection {
                     section,
                     entry_offset,
                 ));
+            }
+
+            let history_classes = section_classes.get(&section_file_offset);
+            let models = models_by_entry.get(&entry_offset);
+            if let (Some(history_classes), Some(models)) = (history_classes, models) {
+                let sections = DatumSections {
+                    history: span.bytes,
+                    history_classes,
+                    links: &ext_links,
+                    models,
+                    length_scale,
+                };
+                let sources = extrude_sources(&sections, section, entry_offset);
+                projection.extrude_operands.extend(sources);
             }
 
             // Pass 2: resolve datums and feature constructions.
@@ -655,4 +679,33 @@ fn resolve_datum_csys(
         z_axis: z_axis.direction,
     };
     frame.is_orthonormal(tolerances).then_some(frame)
+}
+
+/// What the operands of each `EXTRUDE` of a feature history refer to, by the
+/// offset of its label.
+fn extrude_sources(
+    sections: &DatumSections<'_, '_>,
+    section: &crate::om::Section<'_>,
+    entry_offset: u64,
+) -> Vec<(u64, ExtrudeSource)> {
+    let (labels, operations): (Vec<_>, Vec<_>) = section
+        .operation_records_with_label_ordinals()
+        .into_iter()
+        .filter_map(|(_, record)| {
+            let header = record.label().header.end_offset();
+            let label = crate::om::checked_relocate(entry_offset, header);
+            let place = header.checked_sub(section.offset)?;
+            Some((label, (place, record.payload_view())))
+        })
+        .unzip();
+    let labels: Rc<[Option<u64>]> = Rc::from(labels);
+    let operands = extrude_operands(sections, &operations);
+    let sources = labels.iter().zip(operands).filter_map(|(label, operands)| {
+        let source = ExtrudeSource {
+            operands: operands?,
+            operations: Rc::clone(&labels),
+        };
+        Some(((*label)?, source))
+    });
+    sources.collect()
 }

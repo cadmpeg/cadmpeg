@@ -259,6 +259,34 @@ pub(super) fn install_expressions(ir: &mut CadIr, rows: &[(&str, &str, &str, Opt
         .unwrap();
 }
 
+/// Gives the part named expressions, each with its key, name, text, and unit.
+pub(super) fn install_measures(ir: &mut CadIr, rows: &[(&str, &str, &str, &str)]) {
+    crate::test_support::with_decode_context(|ctx| {
+        let records = rows
+            .iter()
+            .enumerate()
+            .map(|(offset, (key, name, text, unit))| {
+                let parsed = crate::om::parameter_name::ParameterName::new((*name).to_owned());
+                json!({
+                    "id": format!("nx:om-entry-0:expression#{key}"),
+                    "name": name,
+                    "parameter_index": parsed.index(),
+                    "qualifier": parsed.qualifier(),
+                    "unit": {"native": unit},
+                    "expression": text,
+                    "source_entry": "om",
+                    "source_table": "nx:om-entry-0:expression-table#0",
+                    "source_offset": offset,
+                })
+            })
+            .collect::<Vec<_>>();
+        ir.native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
+            .set_arena(ctx, "expressions", &records)
+            .unwrap();
+    });
+}
+
 pub(super) fn design_findings(ir: &CadIr) -> Vec<String> {
     cadmpeg_check::validate::validate_neutral(ir)
         .expect("validation")

@@ -6,9 +6,9 @@ use crate::native::features::FeatureBooleanKind;
 use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{
     Block, BodyOperand, ChamferRecord, ChamferSize, Counterbore, Cylinder, DatumKind, Definition,
-    DraftRecord, EdgeBlend, Extrude, FaceOperand, Hole, HoleChamfer, HoleExtent, HoleHead,
-    HolePosition, MirrorFeatureRecord, PatternRecord, PrimitiveMode, Revolve, ShellRecord, Sphere,
-    Sweep, SymbolicThread, ThickenSide, WaveSource,
+    DraftRecord, EdgeBlend, FaceOperand, Hole, HoleChamfer, HoleExtent, HoleHead, HolePosition,
+    MirrorFeatureRecord, PatternRecord, PrimitiveMode, Revolve, ShellRecord, Sphere, Sweep,
+    SymbolicThread, ThickenSide, WaveSource,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -908,7 +908,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
             target: BodyOperand::Unread,
             tools: BodyOperand::Unread,
         },
-        "EXTRUDE" => Definition::Extrude(Extrude::default()),
+        "EXTRUDE" => Definition::Extrude(Box::default()),
         "OFFSET" => Definition::Offset {
             faces: FaceOperand::Unread,
             distance: None,
