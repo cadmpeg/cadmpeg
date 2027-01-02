@@ -1233,10 +1233,13 @@ fn truncated_dwg_inputs_never_panic() {
         let len = sample.len();
         for cut in [0, 1, 16, len / 2, len.saturating_sub(1)] {
             let slice = &sample[..cut.min(len)];
-            // discarded-value: verifying truncated inputs return cleanly without panicking
-            let _ = DwgCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
-            // discarded-value: verifying truncated inputs return cleanly without panicking
-            let _ = DwgCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+            if let Err(err) = DwgCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default())
+            {
+                assert!(!err.to_string().is_empty());
+            }
+            if let Err(err) = DwgCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()) {
+                assert!(!err.to_string().is_empty());
+            }
         }
     }
 }
