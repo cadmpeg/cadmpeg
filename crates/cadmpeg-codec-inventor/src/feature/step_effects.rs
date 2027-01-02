@@ -10,13 +10,14 @@
 //! as an option; a step the reader cannot read states no option.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::history::content::{changes_attributes_only, same_content};
 use cadmpeg_asm::history::EntityChange;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 use super::history_states::{Binding, Closed, Cut, FeatureHistoryState, StateReader, Walked};
 use super::PmDcKernelEntityLink;
@@ -131,54 +132,155 @@ fn refresh_part_body(
     versions: &BTreeMap<i64, i64>,
     archive: &HashMap<i64, Record>,
     part_keys: &HashSet<i64>,
-) {
+) -> bool {
     if versions
         .get(&slot)
         .is_some_and(|&revision| is_part_solid_body(revision, archive, part_keys))
     {
-        live.insert(slot);
+        live.insert(slot)
     } else {
-        live.remove(&slot);
+        live.remove(&slot)
     }
 }
 
-fn part_solid_reach_from(
-    roots: &HashSet<i64>,
-    versions: &BTreeMap<i64, i64>,
-    archive: &HashMap<i64, Record>,
-) -> HashSet<i64> {
-    let mut seen: HashSet<i64> = roots.iter().copied().collect();
-    let mut queue: VecDeque<i64> = roots.iter().copied().collect();
-    while let Some(slot) = queue.pop_front() {
-        let Some(&revision) = versions.get(&slot) else {
-            continue;
-        };
-        let Some(record) = archive.get(&revision) else {
-            continue;
-        };
-        for token in record.chunks().skip(1) {
-            if let Token::Ref(reference) = token {
-                if *reference >= 0 && versions.contains_key(reference) && seen.insert(*reference) {
-                    queue.push_back(*reference);
+struct PartReach {
+    dense_mark: Vec<u32>,
+    generation: u32,
+    overflow: HashSet<i64, FastBuildHasher>,
+    dangling: HashSet<i64, FastBuildHasher>,
+    stack: Vec<i64>,
+    len: usize,
+    valid: bool,
+}
+
+impl PartReach {
+    fn new(dense_len: usize) -> Self {
+        Self {
+            dense_mark: vec![0; dense_len],
+            generation: 0,
+            overflow: HashSet::default(),
+            dangling: HashSet::default(),
+            stack: Vec::new(),
+            len: 0,
+            valid: false,
+        }
+    }
+
+    #[inline]
+    fn contains(&self, slot: i64) -> bool {
+        if let Ok(index) = usize::try_from(slot) {
+            if let Some(&mark) = self.dense_mark.get(index) {
+                return mark == self.generation;
+            }
+        }
+        self.overflow.contains(&slot)
+    }
+
+    #[inline]
+    fn insert(&mut self, slot: i64) -> bool {
+        let inserted = if let Ok(index) = usize::try_from(slot) {
+            if let Some(mark) = self.dense_mark.get_mut(index) {
+                if *mark == self.generation {
+                    false
+                } else {
+                    *mark = self.generation;
+                    true
                 }
+            } else {
+                self.overflow.insert(slot)
+            }
+        } else {
+            self.overflow.insert(slot)
+        };
+        if inserted {
+            self.len = self.len.saturating_add(1);
+        }
+        inserted
+    }
+
+    fn invalidate_for_undo(&mut self, changes: &[EntityChange], roots_changed: bool) {
+        if !self.valid {
+            return;
+        }
+        if roots_changed {
+            self.valid = false;
+            return;
+        }
+        for &change in changes {
+            let dirty = match change {
+                EntityChange::Insert { new } | EntityChange::Update { new, .. } => {
+                    self.contains(new)
+                }
+                EntityChange::Delete { old } => self.dangling.contains(&old),
+            };
+            if dirty {
+                self.valid = false;
+                return;
             }
         }
     }
-    seen
+
+    fn rebuild(
+        &mut self,
+        roots: &HashSet<i64>,
+        versions: &BTreeMap<i64, i64>,
+        archive: &HashMap<i64, Record>,
+    ) {
+        match self.generation.checked_add(1) {
+            Some(next) => self.generation = next,
+            None => {
+                self.dense_mark.fill(0);
+                self.generation = 1;
+            }
+        }
+        self.overflow.clear();
+        self.dangling.clear();
+        self.stack.clear();
+        self.len = 0;
+        for &root in roots {
+            if self.insert(root) {
+                self.stack.push(root);
+            }
+        }
+        while let Some(slot) = self.stack.pop() {
+            let Some(&revision) = versions.get(&slot) else {
+                continue;
+            };
+            let Some(record) = archive.get(&revision) else {
+                continue;
+            };
+            for token in record.chunks().skip(1) {
+                if let Token::Ref(reference) = token {
+                    let target = *reference;
+                    if target < 0 {
+                        continue;
+                    }
+                    if versions.contains_key(&target) {
+                        if self.insert(target) {
+                            self.stack.push(target);
+                        }
+                    } else {
+                        self.dangling.insert(target);
+                    }
+                }
+            }
+        }
+        self.valid = true;
+    }
 }
 
-fn step_touches_after(steps: &[StepChange], reach_after: &HashSet<i64>) -> bool {
+fn step_touches_after(steps: &[StepChange], in_reach: impl Fn(i64) -> bool) -> bool {
     steps.iter().any(|step| match step.change {
-        EntityChange::Insert { .. } => reach_after.contains(&step.slot),
-        EntityChange::Update { .. } => step.changes_payload() && reach_after.contains(&step.slot),
+        EntityChange::Insert { .. } => in_reach(step.slot),
+        EntityChange::Update { .. } => step.changes_payload() && in_reach(step.slot),
         EntityChange::Delete { .. } => false,
     })
 }
 
-fn step_deletes_before(steps: &[StepChange], reach_before: &HashSet<i64>) -> bool {
-    steps.iter().any(|step| {
-        matches!(step.change, EntityChange::Delete { .. }) && reach_before.contains(&step.slot)
-    })
+fn step_deletes_before(steps: &[StepChange], in_reach: impl Fn(i64) -> bool) -> bool {
+    steps
+        .iter()
+        .any(|step| matches!(step.change, EntityChange::Delete { .. }) && in_reach(step.slot))
 }
 
 #[cfg(test)]
@@ -187,7 +289,9 @@ fn decide_with_reach(
     reach_after: &HashSet<i64>,
     reach_before: &HashSet<i64>,
 ) -> StepEffect {
-    if !step_touches_after(steps, reach_after) && !step_deletes_before(steps, reach_before) {
+    if !step_touches_after(steps, |slot| reach_after.contains(&slot))
+        && !step_deletes_before(steps, |slot| reach_before.contains(&slot))
+    {
         StepEffect::NoPartSolidTouched
     } else {
         StepEffect::ChangesSolid
@@ -319,6 +423,7 @@ pub(crate) fn classify(
     let mut decided: Vec<bool> = (0..residual.len()).map(|_| false).collect();
     let mut live_part_bodies: Option<HashSet<i64>> = None;
     let mut previous_changes: Option<&[EntityChange]> = None;
+    let mut reach = PartReach::new(usize::try_from(closed.active_count).unwrap_or(0));
 
     let walked = closed.walk_back_to(oldest, |state| {
         let roots = match (&mut live_part_bodies, previous_changes) {
@@ -332,15 +437,19 @@ pub(crate) fn classify(
                     .filter(|(_, &revision)| is_part_solid_body(revision, archive, part_keys))
                     .map(|(&slot, _)| slot)
                     .collect();
+                reach.valid = false;
                 live_part_bodies.insert(initial)
             }
             (Some(live), Some(changes)) => {
                 if !work.charge_by(work_units(changes.len())) {
                     return Err(Cut::Bounded);
                 }
+                let mut roots_changed = false;
                 for change in changes {
-                    refresh_part_body(change.slot(), live, state.versions, archive, part_keys);
+                    roots_changed |=
+                        refresh_part_body(change.slot(), live, state.versions, archive, part_keys);
                 }
+                reach.invalidate_for_undo(changes, roots_changed);
                 live
             }
             (Some(live), None) => live,
@@ -353,6 +462,7 @@ pub(crate) fn classify(
             return Ok(());
         }
         if roots.is_empty() {
+            reach.valid = false;
             return Ok(());
         }
 
@@ -360,20 +470,20 @@ pub(crate) fn classify(
             || before_list
                 .iter()
                 .any(|&pos| after_touched[pos] == Some(false) && has_delete[pos]);
-        let reach = if need_reach {
-            let reached = part_solid_reach_from(roots, state.versions, archive);
-            if !work.charge_by(work_units(reached.len())) {
+        if need_reach {
+            if !reach.valid {
+                reach.rebuild(roots, state.versions, archive);
+            }
+            if !work.charge_by(work_units(reach.len)) {
                 return Err(Cut::Bounded);
             }
-            Some(reached)
-        } else {
-            None
-        };
+        }
 
         for &pos in after_list {
-            let touched = match reach.as_ref().filter(|_| has_after_candidate[pos]) {
-                Some(reached) => step_touches_after(&residual[pos].2, reached),
-                None => false,
+            let touched = if need_reach && has_after_candidate[pos] {
+                step_touches_after(&residual[pos].2, |slot| reach.contains(slot))
+            } else {
+                false
             };
             after_touched[pos] = Some(touched);
         }
@@ -384,8 +494,8 @@ pub(crate) fn classify(
             };
             let effect = if touched {
                 StepEffect::ChangesSolid
-            } else if let Some(reached) = reach.as_ref().filter(|_| has_delete[pos]) {
-                if step_deletes_before(&residual[pos].2, reached) {
+            } else if need_reach && has_delete[pos] {
+                if step_deletes_before(&residual[pos].2, |slot| reach.contains(slot)) {
                     StepEffect::ChangesSolid
                 } else {
                     StepEffect::NoPartSolidTouched
