@@ -384,14 +384,10 @@ fn instance_places(payload: &[u8]) -> Option<BTreeMap<u32, [u32; 2]>> {
 fn instance_number(payload: &[u8], holder: usize) -> Option<u32> {
     let at = &mut 1;
     literal(payload, at, &HEADER)?;
-    for _ in 0..5 {
-        read_model_ref(payload, at, holder)?;
-    }
+    read_refs(payload, at, holder, 5, |_| Some(()))?;
     if literal(payload, at, &[0x00]).is_none() {
         *at = at.checked_add(1_usize)?;
-        for _ in 0..2 {
-            read_model_ref(payload, at, holder)?;
-        }
+        read_refs(payload, at, holder, 2, |_| Some(()))?;
     }
     literal(payload, at, &[0x01])?;
     let len = read_list_len(payload, at)?;

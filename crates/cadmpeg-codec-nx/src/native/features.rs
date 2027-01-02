@@ -2848,11 +2848,11 @@ pub(super) struct FeatureOperationBodyMember {
 }
 
 #[derive(Serialize, Deserialize)]
-struct FeatureOperationBodyMemberWire {
+struct FeatureOperationBodyMemberWire<S = String, B = NativeBytes<Vec<u8>>> {
     /// Globally unique member identity.
-    id: String,
+    id: S,
     /// Owning operation label.
-    operation_label: String,
+    operation_label: S,
     /// Zero-based body-reference occurrence order.
     body_reference_ordinal: u32,
     /// Serialized body object index.
@@ -2862,9 +2862,25 @@ struct FeatureOperationBodyMemberWire {
     /// Decoded compact index.
     member_index: u32,
     /// Exact compact-index token.
-    raw_member_index: NativeBytes<Vec<u8>>,
+    raw_member_index: B,
     /// Absolute file offset of the compact-index marker.
     source_offset: u64,
+}
+
+impl Serialize for FeatureOperationBodyMember {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        FeatureOperationBodyMemberWire {
+            id: self.id.as_str(),
+            operation_label: self.operation_label.as_str(),
+            body_reference_ordinal: self.body_reference_ordinal,
+            body_object_index: self.body_object_index,
+            ordinal: self.ordinal,
+            member_index: self.member.atom.value(),
+            raw_member_index: NativeBytes::<&[u8]>::from(self.member.atom.raw()),
+            source_offset: self.member.offset,
+        }
+        .serialize(serializer)
+    }
 }
 
 #[cfg(test)]

@@ -77,26 +77,13 @@ impl Serialize for EntryIds {
     }
 }
 
-#[derive(Serialize)]
-struct SavedToggleEntryRef<'a> {
-    id: &'a str,
-    ordinal: u32,
-    toggle_id: &'a ToggleId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stable_identity: Option<&'a str>,
-    state: SavedToggleState,
-    raw_byte_len: NativeBytes<[u8; 2]>,
-    source_offset: u64,
-    value_source_offset: u64,
-}
-
 impl Serialize for SavedToggleEntry {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let value_source_offset = self.source_offset.checked_add(2).ok_or_else(|| {
             serde::ser::Error::custom("SavedToggleEntry.value_source_offset overflows u64")
         })?;
-        SavedToggleEntryRef {
-            id: &self.id,
+        SavedToggleEntryWire {
+            id: self.id.as_str(),
             ordinal: self.ordinal,
             toggle_id: &self.toggle_id,
             stable_identity: self.stable_identity.as_deref(),
@@ -109,18 +96,18 @@ impl Serialize for SavedToggleEntry {
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct SavedToggleEntryWire {
-    id: String,
+#[derive(Serialize, Deserialize)]
+#[serde(bound(deserialize = "S: serde::Deserialize<'de>, T: serde::Deserialize<'de>"))]
+struct SavedToggleEntryWire<S = String, T = ToggleId> {
+    id: S,
     ordinal: u32,
-    toggle_id: ToggleId,
+    toggle_id: T,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_stable_identity"
     )]
-    stable_identity: Option<String>,
+    stable_identity: Option<S>,
     state: SavedToggleState,
     raw_byte_len: NativeBytes<[u8; 2]>,
     source_offset: u64,
@@ -183,20 +170,9 @@ pub(super) struct SavedToggleStream {
     trailer_source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct SavedToggleStreamRef {
-    id: &'static str,
-    version: u8,
-    raw_count: NativeBytes<[u8; 4]>,
-    entries: EntryIds,
-    trailer: NativeBytes<[u8; 4]>,
-    source_offset: u64,
-    trailer_source_offset: u64,
-}
-
 impl Serialize for SavedToggleStream {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SavedToggleStreamRef {
+        SavedToggleStreamWire {
             id: Self::id(),
             version: 1,
             raw_count: (self.entry_count.to_le_bytes()).into(),
@@ -215,13 +191,12 @@ impl SavedToggleStream {
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct SavedToggleStreamWire {
-    id: String,
+#[derive(Serialize, Deserialize)]
+struct SavedToggleStreamWire<S = String, E = Vec<String>> {
+    id: S,
     version: u8,
     raw_count: NativeBytes<[u8; 4]>,
-    entries: Vec<String>,
+    entries: E,
     trailer: NativeBytes<[u8; 4]>,
     source_offset: u64,
     trailer_source_offset: u64,
@@ -599,4 +574,4 @@ mod tests {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
+cadmpeg_core::named_optional_field!(deserialize_stable_identity<T>, T, "stable_identity");

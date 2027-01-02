@@ -186,40 +186,35 @@ pub(in crate::native) struct OmRollForwardStateTable {
     groups: Vec<OmRollForwardStateGroup>,
 }
 
-#[derive(Serialize)]
-struct RollForwardTableRef<'a> {
-    section_link: &'a str,
-    source_entry: &'a str,
-    table_trailing_bytes: NativeBytes<&'static [u8]>,
-    table_end_offset: u64,
-    groups: &'a [OmRollForwardStateGroup],
-}
-
 impl Serialize for OmRollForwardStateTable {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        RollForwardTableRef {
-            section_link: &self.section_link,
-            source_entry: &self.source_entry,
-            table_trailing_bytes: (self.table_footer.bytes()).into(),
+        OmRollForwardStateTableWire {
+            section_link: self.section_link.as_str(),
+            source_entry: self.source_entry.as_str(),
+            table_trailing_bytes: NativeBytes::<&[u8]>::from(self.table_footer.bytes()),
             table_end_offset: self.table_end_offset,
-            groups: &self.groups,
+            groups: self.groups.as_slice(),
         }
         .serialize(serializer)
     }
 }
 
 #[derive(Serialize, Deserialize)]
-struct OmRollForwardStateTableWire {
+struct OmRollForwardStateTableWire<
+    S = String,
+    B = NativeBytes<Vec<u8>>,
+    G = Vec<OmRollForwardStateGroup>,
+> {
     /// Owning feature-history section link.
-    section_link: String,
+    section_link: S,
     /// Directory entry containing the feature-history section.
-    source_entry: String,
+    source_entry: S,
     /// Exact bytes between the final group and the counter-map boundary.
-    table_trailing_bytes: NativeBytes<Vec<u8>>,
+    table_trailing_bytes: B,
     /// Absolute file offset of the counter-map boundary.
     table_end_offset: u64,
     /// Ordered groups of the table.
-    groups: Vec<OmRollForwardStateGroup>,
+    groups: G,
 }
 
 impl OmRollForwardStateTable {

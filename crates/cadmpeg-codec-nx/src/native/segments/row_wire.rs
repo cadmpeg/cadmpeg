@@ -2,11 +2,10 @@ use super::{SegmentIndexSlot, SegmentStreamLink};
 use crate::parasolid::StreamKind;
 use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-pub(super) struct Wire {
-    id: String,
-    row: String,
+#[derive(Serialize, Deserialize)]
+pub(super) struct Wire<S = String, R = String> {
+    id: S,
+    row: R,
     slot: SegmentIndexSlot,
     stream_ordinal: u32,
     stream_kind: StreamKind,
@@ -28,21 +27,10 @@ impl Serialize for RowId {
     }
 }
 
-#[derive(Serialize)]
-struct WireRef<'a> {
-    id: &'a str,
-    row: RowId,
-    slot: SegmentIndexSlot,
-    stream_ordinal: u32,
-    stream_kind: StreamKind,
-    wrapper_byte_len: u32,
-    source_offset: u64,
-}
-
 impl Serialize for SegmentStreamLink {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        WireRef {
-            id: &self.id,
+        Wire {
+            id: self.id.as_str(),
             row: RowId(self.row),
             slot: self.slot,
             stream_ordinal: self.stream_ordinal,

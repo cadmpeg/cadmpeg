@@ -2,34 +2,25 @@
 //! Transmit headers always start at inflated offset zero.
 
 use super::ParasolidDeltasTransmitHeader;
+use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_parasolid::records::deltas::transmit_state::TransmitState;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Deserialize)]
-pub(super) struct TransmitHeaderWire {
-    id: String,
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct TransmitHeaderWire<S = String, T = TransmitState, H = Sha256Digest> {
+    id: S,
     stream_ordinal: u32,
     #[serde(flatten)]
-    state: TransmitState,
+    state: T,
     byte_len: u64,
-    sha256: cadmpeg_ir::hash::digest::Sha256Digest,
+    sha256: H,
     inflated_offset: u64,
 }
 
 impl Serialize for ParasolidDeltasTransmitHeader {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct View<'a> {
-            id: &'a str,
-            stream_ordinal: u32,
-            #[serde(flatten)]
-            state: &'a TransmitState,
-            byte_len: u64,
-            sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
-            inflated_offset: u64,
-        }
-        View {
-            id: &self.id,
+        TransmitHeaderWire {
+            id: self.id.as_str(),
             stream_ordinal: self.stream_ordinal,
             state: &self.state,
             byte_len: self.byte_len,

@@ -10,10 +10,10 @@ use super::{
     ColumnIndexRowKind, FeatureBlockConstruction, FeatureBlockDimensions, FeatureBooleanOperation,
     FeatureDatumCsysConstruction, FeatureDatumCsysDescriptor, FeatureExtrudeConstructionProfile,
     FeatureExtrudePayloadHeader, FeatureInputBlockIdentityGroup, FeatureInputColumnTarget,
-    FeatureInputColumnTargetRow, FeatureOperationBodyMember, FeatureOperationBodyOperand,
-    FeatureOperationObjectReference, FeatureParameterUse, FeaturePayloadScalar,
-    FeatureScalarPayload, FeatureSketchConstructionInputs, FeatureSketchPayloadScalarLane,
-    FeatureSketchPointUse, OffsetStoreNamedPoint,
+    FeatureInputColumnTargetRow, FeatureOperationBodyOperand, FeatureOperationObjectReference,
+    FeatureParameterUse, FeaturePayloadScalar, FeatureScalarPayload,
+    FeatureSketchConstructionInputs, FeatureSketchPayloadScalarLane, FeatureSketchPointUse,
+    OffsetStoreNamedPoint,
 };
 use crate::om::compact::CompactIndexAtom;
 use crate::om::reference_index::PayloadIndexToken;
@@ -576,24 +576,6 @@ impl Serialize for FeatureExtrudePayloadHeader {
             &self.scalars.map(|scalar| NativeBytes::from(scalar.raw())),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.end()
-    }
-}
-
-impl Serialize for FeatureOperationBodyMember {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut wire = serializer.serialize_map(None)?;
-        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
-        wire.serialize_entry("body_reference_ordinal", &self.body_reference_ordinal)?;
-        wire.serialize_entry("body_object_index", &self.body_object_index)?;
-        wire.serialize_entry("ordinal", &self.ordinal)?;
-        serialize_compact_index(
-            &mut wire,
-            "member_index",
-            "raw_member_index",
-            self.member.atom,
-        )?;
-        wire.serialize_entry("source_offset", &self.member.offset)?;
         wire.end()
     }
 }
