@@ -906,6 +906,7 @@ mod tests {
                 b: Operand::Entity(entity_id(b)),
                 along: None,
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(Length::new(100.0).unwrap()),
             },
             ..bare("distance", &[])

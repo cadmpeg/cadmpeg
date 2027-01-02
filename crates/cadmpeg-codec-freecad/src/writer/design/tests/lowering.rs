@@ -1033,6 +1033,7 @@ fn distance(
         b: side(b),
         along: None,
         doubled: None,
+        sides: None,
         value,
     }
 }
