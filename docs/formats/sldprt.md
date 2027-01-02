@@ -4143,14 +4143,14 @@ sequence, and through the hops a consuming feature's face reference stores
 | 36 | `moSurfaceIdRep_c` | none: the feature's set of faces | `Generated`, no role |
 | 49 | `moWzdHoleSurfIdRep_c` | two integers | `Generated`, role `Other("sldprt:49")` |
 | 46 | `moSweepSideSurfIdRep_c` | two integers | role `Other("sldprt:46")` |
-| 77 | `moSimpleSurfIdRep_c` | one integer | role `Other("sldprt:77")` |
-| 78 | `moThinOffsetSurfIdRep_c` | one integer | role `Other("sldprt:78")` |
+| 77 | `moSimpleSurfIdRep_c` | one integer | role `Other("sldprt:77")`, `index` the integer |
+| 78 | `moThinOffsetSurfIdRep_c` | one integer | role `Other("sldprt:78")`, `index` the integer |
 | 39 | `moBendEndSurfIdRep_c` | two integers | role `Other("sldprt:39")` |
 | 44 | `moRadiateSurfIdRep_c` | two integers | role `Other("sldprt:44")` |
 | 47 | `moThinClosingSurfIdRep_c` | two integers | role `Other("sldprt:47")` |
 | 48 | `moUnBendSurfIdRep_c` | two integers | role `Other("sldprt:48")` |
-| 70 | `moDraftSurfIdRep_c` | one integer | role `Other("sldprt:70")` |
-| 71 | `moFaceBlendSurfIdRep_c` | one integer | role `Other("sldprt:71")` |
+| 70 | `moDraftSurfIdRep_c` | one integer | role `Other("sldprt:70")`, `index` the integer |
+| 71 | `moFaceBlendSurfIdRep_c` | one integer | role `Other("sldprt:71")`, `index` the integer |
 | 82 | `moSideFace3IntSurfIdRep_c` | three integers | role `Other("sldprt:82")` |
 | 86 | `moMoldPartingGeomSurfIdRep_c` | two integers | role `Other("sldprt:86")` |
 | 100 | `moNetSideSurfIdRep_c` | two integers | role `Other("sldprt:100")` |
