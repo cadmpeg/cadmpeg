@@ -246,7 +246,7 @@ fn load_with_resolved(
         ResolvedSource::Cadir => {}
         ResolvedSource::Unrecognized => {
             let max_bytes = options.policy.limits.max_input_bytes;
-            if cadmpeg_core::decode::u64_from_index(prefix.len()) == max_bytes {
+            if cadmpeg_core::decode::u64_from_index(prefix.len()) >= max_bytes {
                 ctx.complete_input(&mut file, &mut prefix)
                     .map_err(|error| artifact_store::read_error(path, error))?;
             }
