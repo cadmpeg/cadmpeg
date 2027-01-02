@@ -126,6 +126,12 @@ impl<'a> OfKey<'a> {
     }
 }
 
+#[derive(Clone)]
+struct SpannedEntry<'a> {
+    definitions: Arc<BTreeSet<&'a str>>,
+    marked: bool,
+}
+
 #[derive(Default)]
 struct ScopeEvaluations<'a> {
     start: FastMap<&'a str, Vec<&'a str>>,
@@ -159,8 +165,10 @@ pub struct DesignRecords<'a> {
     several_scopes: OnceLock<FastSet<&'a str>>,
     placed: OnceLock<BTreeSet<&'a str>>,
     all_placed: OnceLock<FastSet<&'a str>>,
-    spanned: Mutex<FastMap<&'a str, Arc<BTreeSet<&'a str>>>>,
+    spanned: Mutex<FastMap<&'a str, SpannedEntry<'a>>>,
     empty_spanned: Arc<BTreeSet<&'a str>>,
+    #[cfg(test)]
+    marked_definition_visits: std::sync::atomic::AtomicUsize,
     moved: OnceLock<BTreeSet<&'a str>>,
     replaced: OnceLock<BTreeSet<&'a str>>,
     transformed_bodies: OnceLock<FastSet<&'a str>>,
@@ -268,6 +276,8 @@ impl<'a> DesignRecords<'a> {
             all_placed: OnceLock::new(),
             spanned: Mutex::new(FastMap::default()),
             empty_spanned: Arc::new(BTreeSet::new()),
+            #[cfg(test)]
+            marked_definition_visits: std::sync::atomic::AtomicUsize::new(0),
             moved: OnceLock::new(),
             replaced: OnceLock::new(),
             transformed_bodies: OnceLock::new(),
@@ -538,18 +548,32 @@ impl<'a> DesignRecords<'a> {
 
     /// The scope's definition and the definitions it spans (§5.1).
     pub fn spanned_definitions(&self, scope: &str) -> Arc<BTreeSet<&'a str>> {
+        self.spanned_entry(scope).definitions
+    }
+
+    fn spanned_entry(&self, scope: &str) -> SpannedEntry<'a> {
         if let Some(cached) = self
             .spanned
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(scope)
         {
-            return Arc::clone(cached);
+            return cached.clone();
         }
         let Some((&scope, root)) = self.definitions.get_key_value(scope) else {
-            return Arc::clone(&self.empty_spanned);
+            return SpannedEntry {
+                definitions: Arc::clone(&self.empty_spanned),
+                marked: false,
+            };
+        };
+        let is_marked = |definition: &ProductDefinition| {
+            #[cfg(test)]
+            self.marked_definition_visits
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            definition.unstated.is_some()
         };
         let mut spanned = BTreeSet::from([scope]);
+        let mut marked = is_marked(root);
         let several = self.holds_several_definitions(scope);
         let mut pending = vec![scope];
         if matches!(root.storage, Storage::File { .. }) {
@@ -566,6 +590,9 @@ impl<'a> DesignRecords<'a> {
                     && !placed.contains(id)
                     && spanned.insert(id)
                 {
+                    if !marked && is_marked(definition) {
+                        marked = true;
+                    }
                     pending.push(id);
                 }
             }
@@ -587,21 +614,32 @@ impl<'a> DesignRecords<'a> {
                     && !self.scopes.contains_key(prototype)
                     && spanned.insert(prototype)
                 {
+                    if !marked && is_marked(placed) {
+                        marked = true;
+                    }
                     pending.push(prototype);
                 }
             }
         }
-        let spanned = Arc::new(spanned);
+        let entry = SpannedEntry {
+            definitions: Arc::new(spanned),
+            marked,
+        };
         let mut guard = self.spanned.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = guard.entry(scope).or_insert(spanned);
-        Arc::clone(entry)
+        guard.entry(scope).or_insert(entry).clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn marked_definition_visits(&self) -> usize {
+        self.marked_definition_visits
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether the document lets the scope span `definition` (§5.1): it spans
     /// it, or spans a marked definition, which may place it.
     pub fn may_span(&self, scope: &str, definition: &str) -> bool {
-        let spanned = self.spanned_definitions(scope);
-        spanned.contains(definition) || self.spans_marked(&spanned)
+        let spanned = self.spanned_entry(scope);
+        spanned.definitions.contains(definition) || spanned.marked
     }
 
     /// The bodies of the definitions `scope` spans that neither a current
@@ -636,11 +674,9 @@ impl<'a> DesignRecords<'a> {
         (definitions.into_iter()).flat_map(ProductDefinition::listed_bodies)
     }
 
-    pub fn spans_marked(&self, spanned: &BTreeSet<&str>) -> bool {
-        spanned
-            .iter()
-            .filter_map(|definition| self.definitions.get(definition))
-            .any(|definition| definition.unstated.is_some())
+    /// Whether any definition that `scope` spans is marked `unstated` (§5.1).
+    pub fn spans_marked(&self, scope: &str) -> bool {
+        self.spanned_entry(scope).marked
     }
 
     pub fn moved_occurrences(&self) -> &BTreeSet<&'a str> {

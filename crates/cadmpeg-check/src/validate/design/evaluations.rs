@@ -533,7 +533,7 @@ pub(super) fn check_current_geometry(
     for scope in &ir.design.scopes {
         let entity = scope.definition.as_str();
         let spanned = index.spanned_definitions(entity);
-        let marked = index.spans_marked(&spanned);
+        let marked = index.spans_marked(entity);
         let spanned: Vec<&ProductDefinition> = spanned
             .iter()
             .filter_map(|definition| index.definitions.get(definition).copied())

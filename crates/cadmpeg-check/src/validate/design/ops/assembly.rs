@@ -1042,8 +1042,7 @@ pub(super) fn check_component(
         return;
     };
     let spanned = index.spanned_definitions(scope);
-    if !index.spans_marked(&spanned) && (spanned.len() < 2 || !spanned.contains(component.as_str()))
-    {
+    if (spanned.len() < 2 || !spanned.contains(component.as_str())) && !index.spans_marked(scope) {
         missing_record(
             findings,
             feature.id.as_str(),
@@ -1294,7 +1293,7 @@ fn check_own_occurrence(
             && occurrence.prototype.as_str() == prototype
             && owner(index, id).is_some_and(|owner| spanned.contains(owner))
     });
-    if !own && !index.spans_marked(&spanned) {
+    if !own && !index.spans_marked(scope) {
         error(
             findings,
             site.entity,

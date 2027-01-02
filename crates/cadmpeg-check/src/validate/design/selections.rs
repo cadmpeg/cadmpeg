@@ -15,7 +15,6 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::design::anchored::AnchoredStates;
-use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::names::TopoName;
@@ -31,7 +30,7 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
 use super::configurations::check_configuration_ref;
-use super::evaluations::{check_resulting_position, is_stateless};
+use super::evaluations::check_resulting_position;
 use super::index::{DesignIndex, StateAt};
 use super::matching::{Matcher, Matchers, StateKey};
 use super::ops::sketches::check_region_pick;
@@ -948,11 +947,9 @@ impl<'x, 'a: 'x> AnchoredStates<'x> for SiteStates<'x, 'a> {
     }
 
     fn rollback_position(&self, position: PositionKey<'x>) -> Option<PositionKey<'x>> {
-        match self.index.records.container_after(position) {
-            Some(container @ Container::Ordered { .. }) => {
-                DesignRecords::rollback_position(container)
-            }
-            _ => Some(position),
+        match self.index.canonical_position(position) {
+            Some(canonical) => self.index.rollback_position(canonical),
+            None => Some(position),
         }
     }
 
@@ -961,12 +958,19 @@ impl<'x, 'a: 'x> AnchoredStates<'x> for SiteStates<'x, 'a> {
         position: &PositionKey<'x>,
         configuration: Option<&'a str>,
     ) -> Option<PositionKey<'x>> {
-        let PositionKey::After(MemberKey::Feature(id)) = *position else {
-            return None;
-        };
-        let records = &self.index.records;
-        let feature = records.features.get(id)?;
-        is_stateless(records, feature, configuration)?.then(|| self.index.entering(id))?
+        let canonical = self.index.canonical_position(*position)?;
+        self.index.before_stateless(canonical, configuration)
+    }
+
+    fn effective_position(
+        &self,
+        position: PositionKey<'x>,
+        configuration: Option<&'a str>,
+    ) -> Option<PositionKey<'x>> {
+        match self.index.canonical_position(position) {
+            Some(canonical) => self.index.effective_position(canonical, configuration),
+            None => Some(position),
+        }
     }
 
     fn configurations(&self) -> impl Iterator<Item = Option<&'a str>> {

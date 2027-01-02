@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cadmpeg_core::graph::keyed_cycles;
+use cadmpeg_ir::design::anchored::EffectivePositionCache;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity, Spatial};
@@ -71,6 +72,9 @@ impl ContainerTimeline {
     }
 }
 
+type EffectivePositions<'a> =
+    EffectivePositionCache<PositionKey<'a>, Option<&'a str>, FastBuildHasher>;
+
 pub(in crate::validate) struct DesignIndex<'a> {
     pub(super) records: Arc<DesignRecords<'a>>,
     places: BTreeMap<MemberKey<'a>, (&'a Container, usize)>,
@@ -81,6 +85,9 @@ pub(in crate::validate) struct DesignIndex<'a> {
     dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
     dense: OnceCell<DenseFeatures<'a>>,
     timelines: RefCell<HashMap<&'a str, Option<Rc<ContainerTimeline>>, FastBuildHasher>>,
+    effective_positions: RefCell<EffectivePositions<'a>>,
+    #[cfg(test)]
+    stateless_steps: std::cell::Cell<usize>,
     state_cache: RefCell<HashMap<StateKey<'a>, Option<Rc<HashSet<&'a str>>>>>,
     current_cache: RefCell<HashMap<&'a str, Option<Rc<HashSet<&'a str>>>>>,
 }
@@ -118,6 +125,9 @@ impl<'a> DesignIndex<'a> {
             dependencies: BTreeMap::new(),
             dense: OnceCell::new(),
             timelines: RefCell::new(HashMap::with_hasher(FastBuildHasher::default())),
+            effective_positions: RefCell::new(HashMap::with_hasher(FastBuildHasher::default())),
+            #[cfg(test)]
+            stateless_steps: std::cell::Cell::new(0),
             state_cache: RefCell::new(HashMap::new()),
             current_cache: RefCell::new(HashMap::new()),
         }
@@ -126,6 +136,7 @@ impl<'a> DesignIndex<'a> {
     pub(super) fn add_dependencies(&mut self, held: &[Held<'a>]) {
         self.dense = OnceCell::new();
         self.timelines.borrow_mut().clear();
+        self.effective_positions.borrow_mut().clear();
         self.state_cache.borrow_mut().clear();
         self.current_cache.borrow_mut().clear();
         for feature in &self.records.ir.design.features {
@@ -529,6 +540,71 @@ impl<'a> DesignIndex<'a> {
             return None;
         };
         Some(entering_at(id.as_str(), members.get(..index)?))
+    }
+
+    pub(super) fn canonical_position(&self, position: PositionKey<'_>) -> Option<PositionKey<'a>> {
+        match position {
+            PositionKey::Start(id) => self
+                .records
+                .containers
+                .get_key_value(id)
+                .map(|(&key, _)| PositionKey::Start(key)),
+            PositionKey::After(MemberKey::Feature(id)) => self
+                .records
+                .features
+                .get_key_value(id)
+                .map(|(&key, _)| PositionKey::After(MemberKey::Feature(key))),
+            PositionKey::After(MemberKey::Container(id)) => self
+                .records
+                .containers
+                .get_key_value(id)
+                .map(|(&key, _)| PositionKey::After(MemberKey::Container(key))),
+        }
+    }
+
+    pub(super) fn rollback_position(&self, position: PositionKey<'a>) -> Option<PositionKey<'a>> {
+        match self.records.container_after(position) {
+            Some(container @ Container::Ordered { .. }) => {
+                DesignRecords::rollback_position(container)
+            }
+            _ => Some(position),
+        }
+    }
+
+    pub(super) fn before_stateless(
+        &self,
+        position: PositionKey<'a>,
+        configuration: Option<&'a str>,
+    ) -> Option<PositionKey<'a>> {
+        #[cfg(test)]
+        self.stateless_steps.set(self.stateless_steps.get() + 1);
+        let PositionKey::After(MemberKey::Feature(id)) = position else {
+            return None;
+        };
+        let records = &self.records;
+        let feature = records.features.get(id)?;
+        super::evaluations::is_stateless(records, feature, configuration)?
+            .then(|| self.entering(id))?
+    }
+
+    pub(super) fn effective_position(
+        &self,
+        position: PositionKey<'a>,
+        configuration: Option<&'a str>,
+    ) -> Option<PositionKey<'a>> {
+        let mut cache = self.effective_positions.borrow_mut();
+        cadmpeg_ir::design::anchored::memoized_effective_position(
+            position,
+            configuration,
+            &mut cache,
+            |pos| self.rollback_position(pos),
+            |pos, config| self.before_stateless(*pos, config),
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn stateless_steps(&self) -> usize {
+        self.stateless_steps.get()
     }
 
     pub(super) fn current_features(&self, scope: &'a str) -> Option<Rc<HashSet<&'a str>>> {

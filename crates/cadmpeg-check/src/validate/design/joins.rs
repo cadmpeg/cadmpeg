@@ -15,6 +15,7 @@ use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::feature::{BooleanField, FeatureOperation};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
 use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::report::check::Finding;
 use cadmpeg_ir::topology::BodyKind;
@@ -42,8 +43,12 @@ pub(super) fn check<'a>(
     let mut eval_memo: FastMap<&'a str, Option<(bool, bool)>> =
         FastMap::with_hasher(FastBuildHasher::default());
     let mut emptied_memo: FastMap<&'a str, bool> = FastMap::with_hasher(FastBuildHasher::default());
+    let join_overrides = join_override_features(ir);
     for feature in &ir.design.features {
         let id = feature.id.as_str();
+        if !is_join(&feature.definition.operation) && !join_overrides.contains(id) {
+            continue;
+        }
         let site = Site {
             holder: Holder::Definition(feature),
             anchor: &INPUT,
@@ -56,14 +61,7 @@ pub(super) fn check<'a>(
                 continue;
             };
             let operation = &definition.operation;
-            let joins = matches!(
-                operation.boolean(),
-                BooleanField::Stated(Boolean::Apply {
-                    op: BooleanOp::Join,
-                    ..
-                })
-            );
-            if !joins {
+            if !is_join(operation) {
                 continue;
             }
             let Some((has_any, has_solid)) =
@@ -271,6 +269,32 @@ fn has_unfilled_marked_body<'a>(
     bodies
         .iter()
         .any(|(id, &stated)| stated && !filled.contains(id))
+}
+
+fn is_join(operation: &FeatureOperation) -> bool {
+    matches!(
+        operation.boolean(),
+        BooleanField::Stated(Boolean::Apply {
+            op: BooleanOp::Join,
+            ..
+        })
+    )
+}
+
+fn join_override_features(ir: &CadIr) -> FastSet<&str> {
+    let mut joined: FastSet<&str> = FastSet::with_hasher(FastBuildHasher::default());
+    for configuration in &ir.design.configurations {
+        for (feature_id, state) in &configuration.overrides.features {
+            if state
+                .definition
+                .as_ref()
+                .is_some_and(|definition| is_join(&definition.operation))
+            {
+                joined.insert(feature_id.as_str());
+            }
+        }
+    }
+    joined
 }
 
 fn builds_solid(operation: &FeatureOperation) -> bool {
