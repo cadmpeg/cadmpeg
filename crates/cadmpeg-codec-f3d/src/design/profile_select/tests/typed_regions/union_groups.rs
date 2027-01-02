@@ -55,6 +55,10 @@ pub(in crate::design::profile_select) fn grouped_selection(
     let mut cursor = 576_u64;
     selection.groups = groups;
     for group in &mut selection.groups {
+        if group.lone_ordinal == Some(0) {
+            cursor += 8;
+        }
+        let is_lone = group.lone_ordinal.is_some();
         for (position, region) in std::iter::once(&mut group.region)
             .chain(group.further.iter_mut())
             .enumerate()
@@ -68,7 +72,7 @@ pub(in crate::design::profile_select) fn grouped_selection(
                 }
                 cursor += 1;
             }
-            if position == 0 {
+            if position == 0 && !is_lone {
                 cursor += 4;
             }
         }
@@ -155,5 +159,39 @@ fn first_whole_loop_region_that_its_further_regions_do_not_compose_is_kept() {
             SketchProfileRegion::loops(0, vec![1]).unwrap(),
             SketchProfileRegion::loops(2, vec![]).unwrap(),
         ]))
+    );
+}
+
+/// The outline of a group and the parts of a group without a first region in one
+/// selection.
+#[test]
+fn an_outline_that_the_parts_of_all_groups_compose_adds_no_region() {
+    let outline = || DesignProfileRegionGroup {
+        region: stored_region(11, &[]),
+        further: vec![stored_region(11, &[12]), stored_region(12, &[13])],
+        ..DesignProfileRegionGroup::default()
+    };
+    let lone = |region| DesignProfileRegionGroup {
+        region,
+        lone_ordinal: Some(0),
+        ..DesignProfileRegionGroup::default()
+    };
+    let whole = SketchProfileRegion::loops(0, vec![]).unwrap();
+    let ring = SketchProfileRegion::loops(0, vec![1]).unwrap();
+    let inner = SketchProfileRegion::loops(1, vec![2]).unwrap();
+    let disc = SketchProfileRegion::loops(2, vec![]).unwrap();
+    let read = |groups| resolve_groups(&[grouped_selection(10, 0, groups)]);
+    assert_eq!(
+        read(vec![outline(), lone(stored_region(13, &[]))]),
+        Some(regions(vec![ring.clone(), inner.clone(), disc.clone()]))
+    );
+    assert_eq!(
+        read(vec![outline(), lone(stored_region(12, &[13]))]),
+        Some(regions(vec![whole.clone(), ring.clone(), inner.clone()])),
+        "the parts leave the disc open"
+    );
+    assert_eq!(
+        read(vec![outline(), group_of(stored_region(13, &[]))]),
+        Some(regions(vec![whole, ring, inner, disc]))
     );
 }
