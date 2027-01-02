@@ -290,8 +290,9 @@ pub(crate) fn decode_part<'a>(
         ctx,
         token,
         classification,
-        (kernel.as_ref(), brep),
         (
+            kernel.as_ref(),
+            brep,
             sab.as_ref().map(|view| view.window()),
             &sab_stream,
             &mut given_up,
@@ -413,8 +414,9 @@ fn from_kernel(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     classification: Classification,
-    (kernel, brep): (Option<&KernelStream>, Option<AsmBrep>),
-    (sab_bytes, sab_stream, given_up): (
+    (kernel, brep, sab_bytes, sab_stream, given_up): (
+        Option<&KernelStream>,
+        Option<AsmBrep>,
         Option<&[u8]>,
         &cadmpeg_ir::StreamName,
         &mut Vec<GivenUpPart>,
