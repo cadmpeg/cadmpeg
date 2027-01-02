@@ -4,9 +4,13 @@
 use super::legacy_cache::{CacheContract, ProceduralGeometryError};
 use super::revision_forms::RevisionSurfaceForm;
 use crate::scalar::FiniteReal;
+use crate::schema::rewrite::typed::{IdentityMap, ReferenceKind, RewriteIdentities};
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// A non-negative native subtype-table index.
 #[derive(
@@ -137,6 +141,52 @@ impl InlineTSplineSubtransform {
     }
 }
 
+impl crate::one_zero::OneZero for Arc<InlineTSplineSubtransform> {
+    fn one_zero(&mut self) {}
+}
+
+impl RewriteIdentities for Arc<InlineTSplineSubtransform> {
+    fn visit_identity_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        self.as_ref().visit_identity_references(ctx, visitor)
+    }
+
+    fn visit_typed_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(&str, ReferenceKind) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        self.as_ref().visit_typed_references(ctx, visitor)
+    }
+
+    fn visit_local_members(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        self.as_ref().visit_local_members(ctx, visitor)
+    }
+
+    /// Keeps the program shared unless the map changes its text.
+    fn rewrite_identities(
+        self,
+        ctx: &DecodeContext<'_>,
+        map: &mut IdentityMap<'_>,
+    ) -> Result<Self, CodecError> {
+        if map.replaces_text(self.program.as_str()) || map.replaces_text(self.values.as_str()) {
+            return Arc::unwrap_or_clone(self)
+                .rewrite_identities(ctx, map)
+                .map(Arc::new);
+        }
+        let _depth = ctx.enter_nested("typed rewrite record")?;
+        map.finish()?;
+        Ok(self)
+    }
+}
+
 /// Native T-spline subtransform storage form.
 #[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -149,8 +199,9 @@ pub enum TSplineSubtransform {
     Resolved {
         /// Native subtype-table index.
         index: SubtypeTableIndex,
-        /// Resolved shared program.
-        transform: Box<InlineTSplineSubtransform>,
+        /// Program that every reference to the entry shares. The wire writes
+        /// it in full at each reference.
+        transform: Arc<InlineTSplineSubtransform>,
     },
 }
 
@@ -189,7 +240,7 @@ impl TryFrom<TSplineSubtransformWire> for TSplineSubtransform {
             } => InlineTSplineSubtransform::try_new(program, separator, values).map(Self::Inline),
             TSplineSubtransformWire::Reference { index, resolved } => Ok(Self::Resolved {
                 index,
-                transform: resolved,
+                transform: resolved.into(),
             }),
         }
     }

@@ -20,7 +20,9 @@ use crate::nurbs::reader::{checked_knot_layout, BsplineMarker, KnotLayout, Nulla
 use crate::sab::{lex_payload, Token};
 use crate::units::LEN_TO_MM;
 use cadmpeg_core::decode::bounded_len;
+use cadmpeg_ir::geometry::tsplines::InlineTSplineSubtransform;
 use std::ops::{ControlFlow, Range};
+use std::sync::{Arc, OnceLock};
 
 pub(crate) struct LexedPayload {
     tokens: Vec<Token>,
@@ -1122,6 +1124,7 @@ struct SubtypeDef {
     tokens: crate::sab::TokenSlice,
     start: usize,
     end: usize,
+    t_spline: OnceLock<Arc<InlineTSplineSubtransform>>,
 }
 
 /// The name of the subtype definition that opens at token `at`. A definition
@@ -1261,6 +1264,7 @@ impl SubtypeTable {
                             tokens: record.tokens.clone(),
                             start: pos,
                             end: 0,
+                            t_spline: OnceLock::new(),
                         });
                         idx
                     });
@@ -1288,6 +1292,7 @@ impl SubtypeTable {
                     tokens,
                     start,
                     end: 0,
+                    t_spline: OnceLock::new(),
                 })
                 .collect(),
             save_format_version: None,
@@ -1313,6 +1318,25 @@ impl SubtypeTable {
             });
         }
         subtype_span(&def.tokens, def.start)
+    }
+
+    /// The T-spline program of entry `index`, once a reference has read it.
+    pub(super) fn t_spline(&self, index: usize) -> Option<&Arc<InlineTSplineSubtransform>> {
+        self.defs.get(index)?.t_spline.get()
+    }
+
+    /// Holds `program` as the program of entry `index`, and returns the one
+    /// that every reference to the entry shares.
+    pub(super) fn share_t_spline(
+        &self,
+        index: usize,
+        program: InlineTSplineSubtransform,
+    ) -> Arc<InlineTSplineSubtransform> {
+        let program = Arc::new(program);
+        match self.defs.get(index) {
+            Some(def) => Arc::clone(def.t_spline.get_or_init(|| program)),
+            None => program,
+        }
     }
 }
 

@@ -13,6 +13,7 @@ use serde::{ser::SerializeStruct, Deserialize, Deserializer, Serialize, Serializ
 use crate::arenas::home::{
     declare_home_arenas, declare_home_merge, declare_home_rewrite, declare_home_zero, sorted_rows,
 };
+use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
     ProceduralSurfaceRow, Surface, SurfaceGeometry,
@@ -194,6 +195,10 @@ impl Serialize for CurveWire<'_> {
 }
 
 pub(crate) trait ProceduralWireCarrier: procedural::ProceduralCarrier {
+    /// The [`crate::arena_records::RecordWeight`] of one construction.
+    fn row_weight(_procedural: &Self::Construction) -> usize {
+        1
+    }
     fn serialize_row<S: Serializer>(
         owner: Self::Id,
         procedural: &Self::Construction,
@@ -201,7 +206,22 @@ pub(crate) trait ProceduralWireCarrier: procedural::ProceduralCarrier {
     ) -> Result<S::Ok, S::Error>;
 }
 
+/// Program text in one unit of record weight.
+const PROGRAM_BYTES_PER_WEIGHT: usize = 128;
+
 impl ProceduralWireCarrier for Surface {
+    /// A T-spline row writes its whole program, so rows that hold large ones
+    /// go to chunks of their own, and a chunk's text stays bounded.
+    fn row_weight(procedural: &ProceduralSurface) -> usize {
+        match procedural.definition() {
+            ProceduralSurfaceDefinition::TSpline { construction } => {
+                let program = construction.subtransform().inline();
+                1 + (program.program.as_str().len() + program.values.as_str().len())
+                    / PROGRAM_BYTES_PER_WEIGHT
+            }
+            _ => 1,
+        }
+    }
     fn serialize_row<S: Serializer>(
         owner: SurfaceId,
         procedural: &ProceduralSurface,
@@ -228,6 +248,10 @@ pub(crate) struct ProceduralWire<'a, C: ProceduralWireCarrier> {
 
 impl<C: ProceduralWireCarrier> crate::arena_records::RecordWeight for ProceduralWire<'_, C> {
     const HEAVY: bool = false;
+
+    fn weight(&self) -> usize {
+        C::row_weight(self.procedural)
+    }
 }
 
 impl<C: ProceduralWireCarrier> Serialize for ProceduralWire<'_, C> {

@@ -7,7 +7,9 @@
 //! (`StrSink`) without per-container `Box<ConcreteCompound>` allocations or
 //! whole-buffer `String::from_utf8` re-validation.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::ser::{self, Error as _, Serialize, Serializer as _};
 
@@ -135,6 +137,55 @@ fn write_json_str_utf8_escaped(out: &mut String, value: &str) {
         out.push_str(&value[start..]);
     }
     out.push('"');
+}
+
+/// A string of at least this many bytes that needs escapes is escaped once
+/// per [`EscapedTexts`].
+const KEPT_TEXT_BYTES: usize = 64 * 1024;
+
+/// The strings and escaped literals one [`EscapedTexts`] holds, in bytes.
+const KEPT_BYTES: usize = 64 << 20;
+
+/// The JSON string literals of the long strings a walk has escaped, so that a
+/// value it writes many times is escaped once. Each is found by the text of
+/// the string, and one walk's threads share them.
+#[derive(Default)]
+pub struct EscapedTexts(Mutex<Kept>);
+
+#[derive(Default)]
+struct Kept {
+    // Ordered, so that a lookup reads the text only as far as it must.
+    literals: BTreeMap<Box<str>, Arc<String>>,
+    bytes: usize,
+}
+
+impl EscapedTexts {
+    /// The literal of `value`, where this holds it or has room for its
+    /// longest form.
+    fn literal(&self, value: &str) -> Option<Arc<String>> {
+        {
+            let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(literal) = kept.literals.get(value) {
+                return Some(Arc::clone(literal));
+            }
+            // Every byte can take an escape of six, and the text is held too.
+            if value.len().checked_mul(7)? > KEPT_BYTES.checked_sub(kept.bytes)? {
+                return None;
+            }
+        }
+        let mut literal = String::with_capacity(value.len() + value.len() / 8);
+        write_json_str_utf8_escaped(&mut literal, value);
+        literal.shrink_to_fit();
+        let bytes = value.len() + literal.capacity();
+        let literal = Arc::new(literal);
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = kept.bytes + bytes;
+        if held <= KEPT_BYTES && !kept.literals.contains_key(value) {
+            kept.literals.insert(value.into(), Arc::clone(&literal));
+            kept.bytes = held;
+        }
+        Some(literal)
+    }
 }
 
 pub(crate) trait PrettySink {
@@ -311,6 +362,7 @@ pub(crate) struct PrettyRenderer<S, H = ()> {
     state_stack: Vec<CompoundState>,
     raw_value: bool,
     scratch: Vec<u8>,
+    pub(crate) texts: Option<Arc<EscapedTexts>>,
 }
 
 pub(crate) type PrettyVecRenderer = PrettyRenderer<Vec<u8>, ()>;
@@ -329,6 +381,7 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
             state_stack: Vec::new(),
             raw_value: false,
             scratch: Vec::new(),
+            texts: None,
         }
     }
 
@@ -542,6 +595,11 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
 
     #[inline]
     fn write_json_str_checked(&mut self, value: &str) -> Result<(), SerError> {
+        if value.len() >= KEPT_TEXT_BYTES && needs_json_escape(value.as_bytes()) {
+            if let Some(text) = self.texts.as_ref().and_then(|texts| texts.literal(value)) {
+                return self.write_sink(|sink| sink.push_str(&text));
+            }
+        }
         self.write_sink(|sink| sink.write_json_str(value))
     }
 
@@ -797,6 +855,7 @@ impl PrettyVecRenderer {
         );
         renderer.state_stack = std::mem::take(&mut self.state_stack);
         renderer.state_stack.clear();
+        renderer.texts.clone_from(&self.texts);
         let outcome = value.serialize(PrettyDirectSerializer::new(&mut renderer));
         let result = renderer.finish_result(outcome);
         self.state_stack = renderer.state_stack;
@@ -1343,5 +1402,46 @@ impl<S: PrettySink, H: PrettyHooks> ser::Serializer for PrettyMapKeySerializer<'
     }
     fn is_human_readable(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{EscapedTexts, KEPT_BYTES, KEPT_TEXT_BYTES};
+
+    #[test]
+    fn equal_strings_take_one_literal_and_a_string_past_the_bound_takes_none() {
+        let texts = EscapedTexts::default();
+        let value = "a\n".repeat(1 << 16);
+        let first = texts.literal(&value).expect("below the bound");
+
+        assert!(Arc::ptr_eq(
+            &first,
+            &texts.literal(&value.clone()).expect("held")
+        ));
+        assert!(texts.literal(&"\n".repeat(KEPT_BYTES / 7 + 1)).is_none());
+    }
+
+    #[test]
+    fn many_distinct_long_strings_stay_inside_the_bound() {
+        let texts = EscapedTexts::default();
+        let tail = "\n".repeat(KEPT_TEXT_BYTES / 2);
+        let count = KEPT_BYTES / KEPT_TEXT_BYTES;
+        let taken = (0..count)
+            .filter(|index| texts.literal(&format!("{index}{tail}")).is_some())
+            .count();
+
+        let kept = texts.0.lock().expect("no test thread panicked");
+        let bytes = kept
+            .literals
+            .iter()
+            .map(|(value, literal)| value.len() + literal.capacity())
+            .sum::<usize>();
+        assert_eq!(kept.bytes, bytes);
+        assert!(bytes <= KEPT_BYTES);
+        assert_eq!(kept.literals.len(), taken);
+        assert!(taken < count);
     }
 }
