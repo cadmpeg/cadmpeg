@@ -14129,7 +14129,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The class-452 form paired with class 266 uses the same compact count field"
 size = 11
-note = "Offsets are relative to the byte after the two parallel 15-byte body-entry runs. The class-420 and class-452 compact forms use repeat marker 1; the class-444 form uses repeat marker 0."
+note = "Offsets are relative to the byte after the two parallel 15-byte body-entry runs. The class-420 and class-452 compact forms use repeat marker 1; the class-444 form uses repeat marker 0. These forms store 0 in the null-reference flag. A class pair without its own envelope row stores 0 or 1 there; flag 1 occurs with repeat marker 0."
 
 [[record.field]]
 name = "count_marker"
@@ -14139,11 +14139,18 @@ source = "spec"
 anchor = "stores `0x01`, five zero bytes, `0x01`, and u32 `N` in the eleven-byte count field"
 
 [[record.field]]
-name = "zero_run_5"
+name = "zero_run_4"
 offset = 1
-type = "bytes[5]"
+type = "bytes[4]"
 source = "spec"
-anchor = "five zero bytes"
+anchor = "four zero bytes, a flag byte `1`, a zero byte, and u32 `N` selects the same envelope"
+
+[[record.field]]
+name = "null_reference_flag"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "four zero bytes, a flag byte `1`, a zero byte, and u32 `N` selects the same envelope"
 
 [[record.field]]
 name = "repeat_marker"

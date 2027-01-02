@@ -3684,15 +3684,17 @@ pub(crate) mod base_feature_suffix_result_body {
 /// Spec §3.1. Record length 11 B.
 ///
 /// ```text
-/// Offsets are relative to the byte after the two parallel 15-byte body-entry runs. The class-420 and class-452 compact forms use repeat marker 1; the class-444 form uses repeat marker 0.
+/// Offsets are relative to the byte after the two parallel 15-byte body-entry runs. The class-420 and class-452 compact forms use repeat marker 1; the class-444 form uses repeat marker 0. These forms store 0 in the null-reference flag. A class pair without its own envelope row stores 0 or 1 there; flag 1 occurs with repeat marker 0.
 /// ```
 pub(crate) mod base_feature_compact_result_body_count {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 11;
     /// Offset of `count_marker` (`u8`). Spec §3.1.
     pub(crate) const COUNT_MARKER: usize = 0;
-    /// Offset of `zero_run_5` (`bytes[5]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_5: usize = 1;
+    /// Offset of `zero_run_4` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_4: usize = 1;
+    /// Offset of `null_reference_flag` (`u8`). Spec §3.1.
+    pub(crate) const NULL_REFERENCE_FLAG: usize = 5;
     /// Offset of `repeat_marker` (`u8`). Spec §3.1.
     pub(crate) const REPEAT_MARKER: usize = 6;
     /// Offset of `body_count` (`u32`, little-endian). Spec §3.1.
