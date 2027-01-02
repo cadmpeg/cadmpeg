@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The thin-wall block of a current reference-aware Extrude (§3.1).
 
-use super::super::prologue_fields::flag_byte_at;
-use super::super::shared_frames::MARKED_REFERENCE_LEN;
+use super::super::prologue_fields::{flag_byte_at, nullable_member};
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
-use super::super::shared_frames::marked_record_reference;
 use super::side_controls::end_of_second_fields;
 use crate::layout::current_extrude_face_target_payload as target_payload;
 use crate::layout::current_extrude_non_target_extent_pair as extrude_extent_pair;
@@ -20,22 +18,9 @@ use cadmpeg_f3d_native::records::feature::scope::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 
-fn nullable_slot(bytes: &[u8], at: usize, members: &[u32]) -> Option<(Option<u32>, usize)> {
-    match bytes.get(at)? {
-        0 => Some((None, at.checked_add(1)?)),
-        1 => {
-            let record = marked_record_reference(bytes, at)?;
-            members
-                .contains(&record)
-                .then_some((Some(record), at.checked_add(MARKED_REFERENCE_LEN)?))
-        }
-        _ => None,
-    }
-}
-
 fn wall_at(bytes: &[u8], at: usize, members: &[u32]) -> Option<(DesignExtrudeWall, usize)> {
     let location = DesignExtrudeWallLocation::from_raw(View::u32_le_at(bytes, at)?)?;
-    let (owner, end) = nullable_slot(bytes, at.checked_add(4)?, members)?;
+    let (owner, end) = nullable_member(bytes, at.checked_add(4)?, false, members)?;
     Some((
         DesignExtrudeWall {
             location,
@@ -55,7 +40,7 @@ fn second_side_extent(
 ) -> Option<usize> {
     if first_side == 2 {
         let offset = first_at.checked_add(target_payload::FIRST_SIDE_OFFSET_REFERENCE)?;
-        let (Some(_), _) = nullable_slot(bytes, offset, members)? else {
+        let (Some(_), _) = nullable_member(bytes, offset, false, members)? else {
             return None;
         };
         let at = first_at.checked_add(target_payload::SECOND_SIDE_EXTENT)?;
@@ -117,7 +102,7 @@ pub(crate) fn exact_extrude_walls(
         members,
     )?;
     let taper_slot = end_of_second_fields(bytes, second_at)?;
-    let (_, flag_at) = nullable_slot(bytes, taper_slot, members)?;
+    let (_, flag_at) = nullable_member(bytes, taper_slot, false, members)?;
     let flagged = flag_byte_at(bytes, flag_at)?;
     let block = flag_at.checked_add(1)?;
     DesignExtrudeMeasurement::from_raw(View::u32_le_at(

@@ -1313,7 +1313,7 @@ pub fn parse_jt9_late_loaded_property_atom_body(body: &[u8]) -> Option<ParsedLat
     }
     let state_flags = View::u32_le_at(body, 2)?;
     let property_version = View::u16_le_at(body, 6)?;
-    let segment_id = <[u8; 16]>::try_from(&body[8..24]).ok()?;
+    let segment_id = <[u8; 16]>::try_from(body.get(8..24)?).ok()?;
     let segment_type = View::u32_le_at(body, 24)?;
     let payload_object_id = View::u32_le_at(body, 28)?;
     let reserved_value = View::u32_le_at(body, 32).filter(|value| *value != 0)?;
@@ -1334,7 +1334,7 @@ pub fn parse_jt8_late_loaded_property_atom_body(body: &[u8]) -> Option<ParsedLat
         return None;
     }
     let state_flags = View::u32_le_at(body, 0)?;
-    let segment_id = <[u8; 16]>::try_from(&body[4..20]).ok()?;
+    let segment_id = <[u8; 16]>::try_from(body.get(4..20)?).ok()?;
     let segment_type = View::u32_le_at(body, 20)?;
     let payload_object_id = View::u32_le_at(body, 24)?;
     let reserved_value = if body.len() == 32 {
@@ -1387,7 +1387,10 @@ pub fn parse_property_table(
     let Some(counted) = table_view.counted(u64::from(table_count), 8) else {
         return Ok(None);
     };
-    let mut entries = Vec::with_capacity(counted.get());
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(counted.get())
+        .map_err(|_| CodecError::malformed("JT property table allocation failed"))?;
     for _ in 0..counted.get() {
         let Some(element_object_id) = table_view.u32_le() else {
             return Ok(None);
@@ -1537,7 +1540,9 @@ fn matches_vertex_records_header(
     let Some(bindings) = View::u64_le_at(envelope, 4) else {
         return false;
     };
-    let quantization = &envelope[12..16];
+    let Some(&[q0, q1, q2, q3]) = envelope.get(12..16) else {
+        return false;
+    };
     let Some(topological_vertex_count) = View::u32_le_at(envelope, 16) else {
         return false;
     };
@@ -1550,10 +1555,10 @@ fn matches_vertex_records_header(
         count
     };
     bindings == expected_vertex_bindings
-        && quantization[0] <= 24
-        && quantization[1] <= 13
-        && quantization[2] <= 24
-        && quantization[3] <= 24
+        && q0 <= 24
+        && q1 <= 13
+        && q2 <= 24
+        && q3 <= 24
         && i32::try_from(topological_vertex_count).is_ok()
         && i32::try_from(vertex_attribute_count).is_ok()
 }

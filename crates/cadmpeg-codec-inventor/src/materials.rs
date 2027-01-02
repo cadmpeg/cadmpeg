@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Protein appearance catalog projection without inferred topology bindings.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -53,7 +55,7 @@ pub(crate) fn project_catalog(
             }
         }
     }
-    let mut physical = Vec::with_capacity(phys_defs.len());
+    let mut physical = Vec::new();
     for (guid, def) in phys_defs {
         admit_entity(ctx, admitted_entities, "Inventor neutral physical material")?;
         let id = physical_material_id(&guid);

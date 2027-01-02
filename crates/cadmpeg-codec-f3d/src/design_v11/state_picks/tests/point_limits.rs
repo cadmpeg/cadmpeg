@@ -3,6 +3,7 @@
 
 use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::ids::VertexId;
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::loft_sections::cube_topology_with_slots;
 use super::*;
@@ -10,10 +11,21 @@ use crate::test_support::extrusion::prologue;
 use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeShownEnd;
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayloadMut};
 
 fn resolved_end(limit: &str, slot: Option<i64>) -> (serde_json::Value, Vec<String>) {
+    resolved_end_with(limit, slot, None)
+}
+
+/// As [`resolved_end`], where the end face of the Extrude shows the target that
+/// the record `shown` names.
+fn resolved_end_with(
+    limit: &str,
+    slot: Option<i64>,
+    shown: Option<u32>,
+) -> (serde_json::Value, Vec<String>) {
     let base = feature(
         "f3d:model:feature#base",
         None,
@@ -28,6 +40,11 @@ fn resolved_end(limit: &str, slot: Option<i64>) -> (serde_json::Value, Vec<Strin
             DesignExtrudeExtent::OneSidedToFace,
             DesignExtrudeStart::ProfilePlane,
         )),
+        extrude_shown_end: shown.map(|record_index| DesignExtrudeShownEnd {
+            group_record_index: 200,
+            record_index,
+            height: FiniteReal::new(5.0).unwrap(),
+        }),
         ..DesignExtrudeScope::default()
     });
     scope.datum_inputs = vec![DesignDatumInput {
@@ -50,7 +67,9 @@ fn resolved_end(limit: &str, slot: Option<i64>) -> (serde_json::Value, Vec<Strin
             "native": {"codec": "f3d", "value": {"kind": "integers", "value": [201]}}
         }]}
     });
-    let value = if limit == "to_point" {
+    let value = if limit == "to_geometry" {
+        cadmpeg_core::json!({"target": picks})
+    } else {
         cadmpeg_core::json!({
             "inputs": [{
                 "role": {"subject": "whole", "relation": {"kind": "coincident"}},
@@ -59,8 +78,6 @@ fn resolved_end(limit: &str, slot: Option<i64>) -> (serde_json::Value, Vec<Strin
             "after": [],
             "resolved_in": {}
         })
-    } else {
-        cadmpeg_core::json!({"target": picks})
     };
     let extrude = feature(
         "f3d:model:feature#extrude",
@@ -142,5 +159,21 @@ fn an_unresolved_vertex_target_names_its_reason() {
             )),
             "{message}"
         );
+    }
+}
+
+/// The plane of the end face stands for the target, and the pick of the target
+/// stays lost.
+#[test]
+fn a_target_that_the_end_face_shows_is_charged_as_unresolved() {
+    for (shown, charged) in [(Some(201), 1), (Some(202), 0), (None, 0)] {
+        let (_, losses) = resolved_end_with("to_plane", None, shown);
+        assert_eq!(losses.len(), charged, "{shown:?} {losses:?}");
+        for message in losses {
+            assert!(
+                message.contains("its span end pick 201 keeps its native identity"),
+                "{message}"
+            );
+        }
     }
 }

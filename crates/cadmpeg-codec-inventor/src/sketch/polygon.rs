@@ -9,6 +9,7 @@
 //! sides already meet at those points. Any other polygon record stays native.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -196,8 +197,8 @@ fn regular_sides(
         .collect::<Vec<_>>();
     let count = ordered.len();
     let radius = radii[0];
-    let mut edges = Vec::with_capacity(count);
-    let mut steps = Vec::with_capacity(count);
+    let mut edges = Vec::new();
+    let mut steps = Vec::new();
     let sides = u32::try_from(count).ok()?;
     let turn = std::f64::consts::TAU / f64::from(sides);
     for index in 0..count {

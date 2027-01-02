@@ -360,3 +360,76 @@ fn container_only_skips_topology_transfer_and_non_brep_returns_wrong_format() {
     assert_eq!(codec.detect(&ctx, root).expect("detect"), Confidence::High);
     ctx.finish_session().expect("session");
 }
+
+#[test]
+fn corrupt_payload_preserves_header_metadata_and_gives_up_part() {
+    let corrupt = b"CASCADE Topology V3, (c) Open Cascade\nLocations 5\ngarbage\n";
+    let decoded = BrepCodec
+        .decode(&mut Cursor::new(corrupt), &DecodeOptions::default())
+        .expect("corrupt payload after valid header degrades cleanly");
+    let attrs = &decoded
+        .ir()
+        .source
+        .as_ref()
+        .expect("source meta")
+        .attributes;
+    assert_eq!(attrs.get("brep.form").map(String::as_str), Some("text"));
+    assert_eq!(
+        attrs.get("brep.topology_version").map(String::as_str),
+        Some("3")
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()));
+}
+
+#[test]
+fn session_scoped_limit_propagates_out_of_brep_decode() {
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: cadmpeg_core::decode::ResourceLimits {
+                max_input_bytes: 0,
+                ..cadmpeg_core::decode::ResourceLimits::default()
+            },
+        },
+        ..DecodeOptions::default()
+    };
+    let err = BrepCodec
+        .decode(&mut Cursor::new(TEXT_V3_PLANAR_FACE), &options)
+        .expect_err("Session-scoped limit must propagate");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == cadmpeg_core::decode::LimitScope::Session
+    ));
+}
+
+#[test]
+fn part_scoped_recursion_limit_does_not_fuse_brep_decode() {
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: cadmpeg_core::decode::ResourceLimits {
+                max_recursion_depth: 0,
+                ..cadmpeg_core::decode::ResourceLimits::default()
+            },
+        },
+        ..DecodeOptions::default()
+    };
+    let decoded = BrepCodec
+        .decode(&mut Cursor::new(TEXT_V3_PLANAR_FACE), &options)
+        .expect("Part-scoped recursion limit degrades to undecoded part");
+    let attrs = &decoded
+        .ir()
+        .source
+        .as_ref()
+        .expect("source meta")
+        .attributes;
+    assert_eq!(attrs.get("brep.form").map(String::as_str), Some("text"));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()));
+}

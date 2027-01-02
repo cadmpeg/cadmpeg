@@ -3,6 +3,7 @@
 //! `Brep Data` tree (`ironcad.md` §§5, 6).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::HashMap;
 
@@ -61,12 +62,12 @@ pub(crate) fn bind(
             .push(at);
         index.by_id.entry(object.id).or_default().push(at);
     }
-    let mut used = vec![false; scene.len()];
+    let mut used: Vec<bool> = scene.iter().map(|_| false).collect();
     let mut cursor = None;
     let mut binding = Binding {
-        places: vec![None; records.len()],
-        repeats: vec![false; records.len()],
-        unmatched_paths: vec![false; records.len()],
+        places: records.iter().map(|_| None).collect(),
+        repeats: records.iter().map(|_| false).collect(),
+        unmatched_paths: records.iter().map(|_| false).collect(),
         structural: false,
     };
     let mut ending = HashMap::<_, Vec<usize>>::new();
@@ -79,7 +80,7 @@ pub(crate) fn bind(
                 .push(object.id);
         }
     }
-    let mut ids = Vec::with_capacity(assemblies.len());
+    let mut ids = Vec::new();
     for (at, tree) in assemblies.iter().enumerate() {
         let end = u64_from_index(tree.end);
         let bucket = ending.entry(end).or_default();
@@ -171,9 +172,9 @@ fn bind_structural(
     {
         return None;
     }
-    let mut used_scene = vec![false; scene.len()];
-    let mut used_assembly = vec![false; assemblies.len()];
-    let mut places = Vec::with_capacity(records.len());
+    let mut used_scene: Vec<bool> = scene.iter().map(|_| false).collect();
+    let mut used_assembly: Vec<bool> = assemblies.iter().map(|_| false).collect();
+    let mut places = Vec::new();
     for record in records {
         let path = record.tree_path.as_deref()?;
         let (&id, ancestors) = path.split_last()?;
@@ -227,8 +228,8 @@ fn bind_structural(
     }
     Some(Binding {
         places,
-        repeats: vec![false; records.len()],
-        unmatched_paths: vec![false; records.len()],
+        repeats: records.iter().map(|_| false).collect(),
+        unmatched_paths: records.iter().map(|_| false).collect(),
         structural: true,
     })
 }

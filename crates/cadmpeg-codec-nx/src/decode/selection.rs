@@ -58,7 +58,7 @@ pub(super) fn part_states_no_body(container: &Container<'_>) -> bool {
 }
 
 /// The ordinal of each body stream, and its offset from `start`.
-fn body_stream_offsets(start: u64, streams: &[Stream]) -> Option<Vec<(usize, usize)>> {
+pub(super) fn body_stream_offsets(start: u64, streams: &[Stream]) -> Option<Vec<(usize, usize)>> {
     let start = usize::try_from(start).ok()?;
     Some(
         streams

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that carry an edited sketch entity curve.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 
@@ -211,7 +213,7 @@ impl Patcher<'_> {
         sources: &HashMap<S::Entity, usize>,
         read: &Entities<'_, S>,
     ) -> Result<(), Unwritable> {
-        let mut changes = Vec::with_capacity(curves.len());
+        let mut changes = Vec::new();
         for (id, curve) in curves {
             let Some(&at) = sources.get(*id) else {
                 if S::follows(id, curve, read) {

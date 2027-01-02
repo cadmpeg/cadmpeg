@@ -36,7 +36,8 @@ pub(crate) fn project(listed: &[Listed], ir: &mut CadIr, losses: &mut Vec<LossNo
         .filter_map(|entry| {
             let targets = features
                 .get(&feature_id(entry.object))
-                .and_then(|&index| targets_of(&mut ir.design.features[index].definition.operation))
+                .and_then(|&index| ir.design.features.get_mut(index))
+                .and_then(|feature| targets_of(&mut feature.definition.operation))
                 .filter(|targets| targets.as_ref().is_none_or(unread))?;
             *targets = Some(Targets::All);
             Some(())

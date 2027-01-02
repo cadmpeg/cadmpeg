@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-4 construction from a fully resolved design history.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 pub(super) mod edits;
 mod features;
 mod parameters;
@@ -234,7 +236,7 @@ fn write(
     let stored = base.as_ref().map_or(0, |base| base.boundary.end());
     let plan = plan::lower(ctx, ir, stored, &mut losses).map_err(|refused| refused.error)?;
     let mut builder = FcstdDocumentBuilder::new("Model");
-    let mut objects = Vec::with_capacity(ir.design.features.len());
+    let mut objects = Vec::new();
     plan.parameters.emit(&mut builder)?;
     if let Some(sheet) = plan.sheet {
         if let Some(text) = &sheet.name {
