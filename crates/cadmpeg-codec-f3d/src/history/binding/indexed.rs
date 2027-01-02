@@ -222,12 +222,10 @@ fn group<T>(
     let iter = rows.into_iter();
     let (hint, _) = iter.size_hint();
     let mut map = FamilyMap::default();
-    if hint > 0 {
-        if !slots.interner.has_overflow() {
-            let len = slots.families.len();
-            if map.index.try_reserve_exact(len).is_ok() {
-                map.index.extend((0..len).map(|_| u32::MAX));
-            }
+    if hint > 0 && !slots.interner.has_overflow() {
+        let len = slots.families.len();
+        if map.index.try_reserve_exact(len).is_ok() {
+            map.index.extend((0..len).map(|_| u32::MAX));
         }
     }
     for row in iter {
