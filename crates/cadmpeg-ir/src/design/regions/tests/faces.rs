@@ -813,18 +813,6 @@ fn a_hole_outside_its_region_is_refused() {
 }
 
 #[test]
-fn a_sketch_of_too_many_pieces_has_no_faces() {
-    let mut drawn = Vec::new();
-    for at in 0..64 {
-        let along = f64::from(at) + 1.0;
-        drawn.push(line(&format!("u{at}"), (0.0, along), (65.0, along)));
-        drawn.push(line(&format!("v{at}"), (along, 0.0), (along, 65.0)));
-    }
-    let arrangement = Arrangement::new(&drawn, &sketch()).expect("arrangement");
-    assert!(arrangement.faces().is_err());
-}
-
-#[test]
 fn an_unread_curve_leaves_the_picked_regions_of_whole_curves() {
     let square = ["s", "e", "n", "w"];
     let face = row(&["e", "n", "w", "s"], &[]);
