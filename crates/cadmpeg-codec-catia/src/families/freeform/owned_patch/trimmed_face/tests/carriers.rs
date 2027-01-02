@@ -1061,6 +1061,9 @@ fn a_circle_swept_between_other_limit_ordinals_is_reported() {
 #[test]
 fn a_guide_and_the_ruled_record_over_it_are_ruled_surfaces_on_the_sheet_route() {
     let mut bytes = crate::test_support::test_a5a8::a5_guide_curve_stream();
+    // The last six numbers are the parameter, profile and guide limits.
+    let limits = bytes.len() - 48;
+    bytes[limits..].copy_from_slice(&numbers(&[0.0, 1.0, 0.0, 1.0, 0.0, 1.0]));
     // Guide and profile lie one and two records back; the lanes are empty.
     frame(&mut bytes, 0x18, &[0]);
     let mut ruled = vec![0x82, 0x09, 0x05, 0x05];

@@ -210,7 +210,7 @@ pub(crate) fn a5_surface_stream() -> Vec<u8> {
     ])
 }
 
-pub(super) fn a5_surface_stream_with_poles(poles: [[f64; 3]; 4]) -> Vec<u8> {
+pub(crate) fn a5_surface_stream_with_poles(poles: [[f64; 3]; 4]) -> Vec<u8> {
     a5_surface_record_with_tail(poles, &a5_surface_tail())
 }
 

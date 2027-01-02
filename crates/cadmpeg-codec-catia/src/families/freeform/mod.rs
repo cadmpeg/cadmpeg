@@ -5057,12 +5057,10 @@ mod tests {
         ));
     }
 
-    /// One standard edge between the face of a cylinder and a face on the
-    /// surface that `partner` makes from the two edge ends, with the edge block
-    /// whose first parameter curve lies on that cylinder.
-    fn two_face_edge(
-        partner: impl FnOnce([Point3; 2]) -> SurfaceGeometry,
-    ) -> (CadIr, Vec<u8>, CurveId, [SurfaceId; 2]) {
+    /// One standard edge, from the second point to the first, between the face
+    /// of a cylinder and a face on an unread surface, with the edge block whose
+    /// first parameter curve lies on that cylinder.
+    fn two_face_edge() -> (CadIr, Vec<u8>, CurveId, [SurfaceId; 2], [Point3; 2]) {
         let mut ir = CadIr::empty();
         let points = [
             Point3::new(1.0, 4.0, 3.0),
@@ -5136,9 +5134,10 @@ mod tests {
         ir.geometry
             .surfaces
             .push(Surface::new(support_ids[0].clone(), cylinder));
-        ir.geometry
-            .surfaces
-            .push(Surface::new(support_ids[1].clone(), partner(points)));
+        ir.geometry.surfaces.push(Surface::new(
+            support_ids[1].clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
         for (side, support_id) in support_ids.iter().enumerate() {
             let face_id =
                 FaceId::mint(format!("catia:test:face#face%23{side}")).expect("identity grammar");
@@ -5196,14 +5195,12 @@ mod tests {
                 },
             ),
         );
-        (ir, bytes, curve_id, support_ids)
+        (ir, bytes, curve_id, support_ids, points)
     }
 
     #[test]
     fn consolidated_surface_curve_reuses_one_matching_unresolved_edge_and_keeps_both_faces() {
-        let (mut ir, bytes, curve_id, support_ids) = two_face_edge(|_| {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
-        });
+        let (mut ir, bytes, curve_id, support_ids, _) = two_face_edge();
 
         let attached = with_admission(|admission| {
             append_resolved_consolidated_surface_curves(
@@ -5271,38 +5268,37 @@ mod tests {
 
     #[test]
     fn a_block_that_binds_a_cylinder_and_a_carrier_writes_both_face_pcurves() {
-        let mut carriers = Vec::new();
-        let (mut ir, bytes, _, support_ids) = two_face_edge(|points| {
-            // The second parameter curve runs from (10, 20) to (11, 21) on this
-            // carrier, through the two points that the first one has on the cylinder.
-            let carrier = cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![10.0, 10.0, 11.0, 11.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![20.0, 20.0, 21.0, 21.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                    vec![
-                        vec![points[0], Point3::new(1.0, 8.0, 3.0)],
-                        vec![Point3::new(6.0, 4.0, 3.0), points[1]],
-                    ],
-                    None,
-                ),
-                false,
+        let (mut ir, mut bytes, _, support_ids, points) = two_face_edge();
+        // The second parameter curve runs from (0, 1) to (1, 0), through the
+        // two edge ends on a bilinear carrier and off the cylinder.
+        let second = crate::test_support::test_a5a8::a5_pcurve_stream().len();
+        let run = bytes.len()
+            - crate::test_support::test_a5_bound::a5_native_edge_run_stream(6, 139, 142).len();
+        for (offset, value) in [0.0f64, 1.0, 1.0, 0.0].into_iter().enumerate() {
+            let start = run + second + 33 + 8 * offset;
+            bytes[start..start + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        let [first_end, last_end] = points.map(|point| [point.x, point.y, point.z]);
+        bytes.extend_from_slice(
+            &crate::test_support::test_a5a8::a5_surface_stream_with_poles([
+                [1.0, 8.0, 3.0],
+                first_end,
+                last_end,
+                [6.0, 4.0, 3.0],
+            ]),
+        );
+        let carriers = crate::test_support::with_service_context(|ctx| {
+            crate::families::a5a8::records::a5_surfaces_from_records(
+                ctx,
+                &bytes,
+                &crate::wire::records::consolidated_records(&bytes),
+                crate::families::a5a8::records::A5SurfaceScope::Standard,
+                &mut crate::nurbs::LaneRefusals::new(),
             )
-            .expect("a bilinear carrier");
-            carriers.push(crate::families::a5a8::records::FreeformSurface {
-                pos: 0,
-                identity: None,
-                geometry: carrier.clone(),
-            });
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(carrier))
-        });
+        })
+        .expect("the carrier reads");
+        ir.geometry.surfaces[1].geometry =
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(carriers[0].geometry.clone()));
 
         let attached = with_admission(|admission| {
             append_resolved_consolidated_surface_curves(
