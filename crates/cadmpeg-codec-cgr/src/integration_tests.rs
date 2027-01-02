@@ -413,8 +413,8 @@ fn truncated_prefixes_never_panic_and_zero_input_limit_refuses_session() {
     let bytes = simple_cgr(b"opaque-scene-graph");
     for len in [0usize, 1, 8, 16, 64, bytes.len() / 2, bytes.len() - 1] {
         let slice = bytes.get(..len).unwrap_or(&bytes);
-        let _ = CgrCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
-        let _ = CgrCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+        drop(CgrCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        drop(CgrCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
     }
 
     let mut policy = DecodePolicy::default();

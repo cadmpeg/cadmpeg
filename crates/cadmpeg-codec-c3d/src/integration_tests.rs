@@ -450,8 +450,8 @@ fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_metadata() {
     let bytes = synthetic_binary_le_model();
     for len in [0usize, 1, 4, 16, bytes.len() / 2, bytes.len() - 1] {
         let slice = bytes.get(..len).unwrap_or(&bytes);
-        let _ = C3dCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
-        let _ = C3dCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+        drop(C3dCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        drop(C3dCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
     }
 
     let mut part_policy = DecodePolicy::default();

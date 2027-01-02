@@ -489,8 +489,8 @@ fn truncated_prefixes_never_panic_and_part_limit_preserves_valid_objects() {
     let v5 = sample_v5_scene();
     for len in [0usize, 1, 8, 16, v5.len() / 2, v5.len() - 1] {
         let slice = v5.get(..len).unwrap_or(&v5);
-        let _ = BrlcadCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
-        let _ = BrlcadCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+        drop(BrlcadCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        drop(BrlcadCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
     }
 
     let mut with_bad_gzip = v5_header_object();

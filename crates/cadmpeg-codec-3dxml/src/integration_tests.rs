@@ -895,8 +895,8 @@ fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_root_metadata() 
     let bytes = standard_archive();
     for len in [0usize, 1, 16, 64, bytes.len() / 2, bytes.len() - 1] {
         let slice = bytes.get(..len).unwrap_or(&bytes);
-        let _ = ThreeDxmlCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
-        let _ = ThreeDxmlCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+        drop(ThreeDxmlCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        drop(ThreeDxmlCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
     }
 
     let deflated_rep = deflate_stored_block(MINIMAL_REP_XML);
