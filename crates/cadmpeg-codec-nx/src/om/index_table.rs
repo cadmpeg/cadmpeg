@@ -354,9 +354,7 @@ impl<'a> FixedObjectTable<'a> {
         }
         let (count, offs_start, run, ids_start) = best?;
         let offsets_end = offs_start.checked_add(run.checked_mul(4)?)?;
-        if run.checked_add(usize::from(run == count)).is_none() {
-            return None;
-        }
+        run.checked_add(usize::from(run == count))?;
         let mut offsets = Vec::new();
         for word in section.get(offs_start..offsets_end)?.chunks_exact(4) {
             offsets.push(View::u32_le_at(word, 0)?);
