@@ -31,7 +31,8 @@ use cadmpeg_measure::reason::UnavailableReason;
 use cadmpeg_measure::report::BodyMeasures;
 use cadmpeg_measure::value::{Quantity, Reading};
 use cadmpeg_measure::{
-    state_document, MeasureError, MeasureInput, MeasureOptions, Measurer, Selection, WorkProfile,
+    open_shells, state_document, MeasureError, MeasureInput, MeasureOptions, Measurer, Selection,
+    WorkProfile,
 };
 use cadmpeg_tessellate::{Options as TessellateOptions, Tessellator};
 
@@ -107,19 +108,23 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
         Ok(ctx) => ctx,
         Err(error) => return undecided(&error),
     };
-    let measured = measure_shells(ir, &ctx, regions.iter().flat_map(|(_, shells)| *shells));
+    let shells = || regions.iter().map(|(_, shells)| *shells);
+    let open: BTreeSet<&ShellId> = match open_shells(&ctx, ir, shells().flatten()) {
+        Ok(open) => open.into_iter().collect(),
+        Err(error) => return undecided(&error),
+    };
     let mut meshes = ShellMeshes::new(ir, &ctx);
+    let measure = |pass, shells| measure_shells(ir, &ctx, pass, shells);
+    let roles = match region_roles(&mut meshes, &open, shells(), measure) {
+        Ok(roles) => roles,
+        Err(error) => return undecided(&error),
+    };
     let results: Vec<_> = regions
         .iter()
-        .map(|(region, shells)| {
-            let roles = match &measured {
-                Ok(measured) => roles(shells, measured, &mut meshes),
-                Err(error) => Err(format!("the shells were not measured: {error}")),
-            };
-            RegionShells {
-                region: region.id.clone(),
-                roles: roles.unwrap_or_else(ShellRoles::Undecided),
-            }
+        .zip(roles)
+        .map(|((region, _), roles)| RegionShells {
+            region: region.id.clone(),
+            roles: roles.unwrap_or_else(ShellRoles::Undecided),
         })
         .collect();
     drop(meshes);
@@ -127,6 +132,57 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
         Ok(()) => results,
         Err(error) => undecided(&error),
     }
+}
+
+/// The measurement that gives shells their signs and boxes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// [`Measurer::measure_shell_roles`].
+    Solid,
+    /// [`Measurer::measure`], for a shell that the solid pass leaves without a
+    /// certain sign.
+    Full,
+}
+
+type Measured<'ir> = BTreeMap<&'ir ShellId, Result<MeasuredShell, UncertainShell>>;
+
+const OPEN_SHELL: &str = "a shell of the body is open";
+
+/// The roles of the shells of each of `regions`, in order.
+///
+/// A region with an open shell has no roles, and its reason names the first
+/// shell in stated order without a certain sign, so no shell after its first
+/// open one is measured. A shell gets the full pass only where the roles of
+/// its region do not follow from the solid pass.
+fn region_roles<'ir>(
+    meshes: &mut ShellMeshes<'_, '_>,
+    open: &BTreeSet<&ShellId>,
+    regions: impl Iterator<Item = &'ir [ShellId]> + Clone,
+    mut measure: impl FnMut(Pass, Vec<&'ir ShellId>) -> Result<Measured<'ir>, MeasureError>,
+) -> Result<Vec<Result<ShellRoles, String>>, MeasureError> {
+    let read = |shells: &'ir [ShellId]| shells.iter().take_while(|id| !open.contains(id));
+    let mut measured = measure(Pass::Solid, regions.clone().flat_map(read).collect())?;
+    for id in regions.clone().flatten().filter(|id| open.contains(id)) {
+        measured.insert(id, Err(OPEN_SHELL.to_owned().into()));
+    }
+    let results: Vec<_> = regions
+        .clone()
+        .map(|shells| roles(shells, &measured, meshes))
+        .collect();
+    let unsettled: Vec<&ShellId> = regions
+        .clone()
+        .zip(&results)
+        .filter(|(_, result)| result.is_err())
+        .flat_map(|(shells, _)| read(shells))
+        .filter(|id| matches!(measured.get(id), Some(Err(_))))
+        .collect();
+    if unsettled.is_empty() {
+        return Ok(results);
+    }
+    measured.extend(measure(Pass::Full, unsettled)?);
+    Ok(regions
+        .map(|shells| roles(shells, &measured, meshes))
+        .collect())
 }
 
 const CHORD_RATIO: f64 = 1e-2;
@@ -704,15 +760,17 @@ fn extract_shell_subset<'ir>(
     })
 }
 
-fn measure_shells<'ir>(
+/// The measurement document of `shells`, each as a solid body of its own,
+/// and the body of each shell.
+fn shell_bodies<'ir>(
     ir: &CadIr,
     ctx: &DecodeContext<'_>,
     shells: impl Iterator<Item = &'ir ShellId>,
-) -> Result<BTreeMap<&'ir ShellId, Result<MeasuredShell, UncertainShell>>, MeasureError> {
+) -> Result<(CadIr, BTreeMap<&'ir ShellId, BodyId>), MeasureError> {
     let shell_list: Vec<&'ir ShellId> = shells.collect();
     let target_shells: FastSet<&'ir str> = shell_list.iter().map(|s| s.as_str()).collect();
     let mut records = extract_shell_subset(ctx, &ir.geometry, &target_shells)?;
-    let mut owners = BTreeMap::new();
+    let mut bodies = BTreeMap::new();
     for (index, shell) in shell_list.into_iter().enumerate() {
         let body = BodyId::compose(
             &cadmpeg_ir::identity_namespace!("cadir", "shell-roles", "body"),
@@ -730,14 +788,30 @@ fn measure_shells<'ir>(
         records
             .bodies
             .push(Body::new(body.clone(), BodyKind::Solid));
-        owners.insert(shell, (body, region));
+        bodies.insert(shell, (body, region));
     }
     for shell in &mut records.shells {
-        if let Some((_, region)) = owners.get(&shell.id) {
+        if let Some((_, region)) = bodies.get(&shell.id) {
             shell.region = region.clone();
         }
     }
-    let document = state_document(ir, records);
+    let bodies = bodies
+        .into_iter()
+        .map(|(shell, (body, _))| (shell, body))
+        .collect();
+    Ok((state_document(ir, records), bodies))
+}
+
+fn measure_shells<'ir>(
+    ir: &CadIr,
+    ctx: &DecodeContext<'_>,
+    pass: Pass,
+    shells: Vec<&'ir ShellId>,
+) -> Result<Measured<'ir>, MeasureError> {
+    if shells.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let (document, bodies) = shell_bodies(ir, ctx, shells.into_iter())?;
     let input = MeasureInput {
         ir: &document,
         fidelity: None,
@@ -748,50 +822,25 @@ fn measure_shells<'ir>(
         ..MeasureOptions::default()
     };
     let measurer = Measurer::new(input, options);
-    let report = measurer.measure_shell_roles(ctx, &Selection::default())?;
+    let selection = Selection::default();
+    let report = match pass {
+        Pass::Solid => measurer.measure_shell_roles(ctx, &selection)?,
+        Pass::Full => measurer.measure(ctx, &selection)?,
+    };
     let rows: BTreeMap<&str, &BodyMeasures> = report
         .bodies()
         .iter()
         .map(|row| (row.body().as_str(), row))
         .collect();
-    let mut results: BTreeMap<&'ir ShellId, Result<MeasuredShell, UncertainShell>> = owners
+    Ok(bodies
         .iter()
-        .filter_map(|(&shell, (body, _))| {
-            Some((shell, MeasuredShell::of(rows.get(body.as_str())?)))
-        })
-        .collect();
-    let uncertain_bodies: Vec<BodyId> = owners
-        .iter()
-        .filter(|(&shell, _)| matches!(results.get(shell), Some(Err(_))))
-        .map(|(_, (body, _))| body.clone())
-        .collect();
-    if !uncertain_bodies.is_empty() {
-        let fallback = measurer.measure(
-            ctx,
-            &Selection {
-                bodies: uncertain_bodies,
-                ..Selection::default()
-            },
-        )?;
-        let fallback_rows: BTreeMap<&str, &BodyMeasures> = fallback
-            .bodies()
-            .iter()
-            .map(|row| (row.body().as_str(), row))
-            .collect();
-        for (&shell, (body, _)) in &owners {
-            if matches!(results.get(shell), Some(Err(_))) {
-                if let Some(row) = fallback_rows.get(body.as_str()) {
-                    results.insert(shell, MeasuredShell::of(row));
-                }
-            }
-        }
-    }
-    Ok(results)
+        .filter_map(|(&shell, body)| Some((shell, MeasuredShell::of(rows.get(body.as_str())?))))
+        .collect())
 }
 
 fn roles(
     shells: &[ShellId],
-    measured: &BTreeMap<&ShellId, Result<MeasuredShell, UncertainShell>>,
+    measured: &Measured<'_>,
     meshes: &mut ShellMeshes<'_, '_>,
 ) -> Result<ShellRoles, String> {
     if let Some(solid) = around_every_void(shells, measured) {
@@ -864,10 +913,7 @@ fn roles(
     })
 }
 
-fn around_every_void(
-    shells: &[ShellId],
-    measured: &BTreeMap<&ShellId, Result<MeasuredShell, UncertainShell>>,
-) -> Option<Vec<ShellId>> {
+fn around_every_void(shells: &[ShellId], measured: &Measured<'_>) -> Option<Vec<ShellId>> {
     let mut around = None;
     let mut voids = Vec::new();
     for id in shells {

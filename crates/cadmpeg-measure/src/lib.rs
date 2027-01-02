@@ -106,7 +106,9 @@ pub use declared::{
     SignedDelta, ValidationComparison,
 };
 pub use select::{FaceFilter, RadiusRange, Selection, SurfaceKind};
-pub use session::{body_boxes, findings, MeasureError, MeasureInput, MeasureOptions, Measurer};
+pub use session::{
+    body_boxes, findings, open_shells, MeasureError, MeasureInput, MeasureOptions, Measurer,
+};
 pub use state::{state_body_boxes, state_document};
 
 /// Distinct bodies placed by active, non-suppressed root assembly instances.

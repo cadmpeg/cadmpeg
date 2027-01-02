@@ -9,7 +9,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::polyhedron::{solids_of_shells, ShellShape};
 
-use super::{region_shells, MeasuredShell, UncertainShell};
+use super::{region_shells, MeasuredShell, Pass, UncertainShell};
 use crate::{build_encoder, Format};
 
 const fn cube(low: f64, high: f64, cavity: bool) -> ShellShape {
@@ -493,4 +493,113 @@ fn a_spent_decode_budget_leaves_shell_roles_undecided() {
         err.contains("resource limit"),
         "expected resource limit reason, got: {err}"
     );
+}
+
+/// The stated positions of the shells that each measurement pass got.
+fn measured_shells(ir: &CadIr) -> Vec<(Pass, Vec<usize>)> {
+    let shells: Vec<ShellId> = ir.geometry.regions[0].stated_shells().cloned().collect();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input(
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        0,
+    )
+    .expect("service context");
+    let open = cadmpeg_measure::open_shells(&ctx, ir, &shells)
+        .expect("edges measured")
+        .into_iter()
+        .collect();
+    let mut passes = Vec::new();
+    let mut meshes = super::ShellMeshes::new(ir, &ctx);
+    super::region_roles(
+        &mut meshes,
+        &open,
+        std::iter::once(shells.as_slice()),
+        |pass, measured| {
+            let positions: Vec<usize> = measured
+                .iter()
+                .filter_map(|id| shells.iter().position(|shell| shell == *id))
+                .collect();
+            passes.push((pass, positions));
+            super::measure_shells(ir, &ctx, pass, measured)
+        },
+    )
+    .expect("measured");
+    drop(meshes);
+    ctx.finish_session().expect("session");
+    passes
+}
+
+/// `ir` without one face of the shell stated at `position`.
+fn opened(mut ir: CadIr, position: usize) -> CadIr {
+    let shell = ir.geometry.regions[0]
+        .stated_shells()
+        .nth(position)
+        .cloned();
+    let face = ir
+        .geometry
+        .faces
+        .iter()
+        .position(|face| Some(&face.shell) == shell.as_ref())
+        .expect("a face of the shell");
+    ir.geometry.faces.remove(face);
+    ir
+}
+
+#[test]
+fn a_decided_region_is_measured_once() {
+    assert_eq!(
+        measured_shells(&region_of(&[CAVITY, ROUND_CAVITY, MAIN])),
+        vec![(Pass::Solid, vec![0, 1, 2])]
+    );
+}
+
+#[test]
+fn only_an_undecided_shell_gets_the_full_pass() {
+    let mut ir = region_of(&[MAIN, CAVITY]);
+    let cavity = ir.geometry.regions[0].stated_shells().nth(1).cloned();
+    let loops: Vec<_> = ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|face| Some(&face.shell) == cavity.as_ref())
+        .flat_map(|face| face.loops.stated().cloned())
+        .collect();
+    let edges: Vec<_> = ir
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| loops.contains(&coedge.owner_loop))
+        .map(|coedge| coedge.edge.clone())
+        .collect();
+    for edge in &mut ir.geometry.edges {
+        if edges.contains(&edge.id) {
+            edge.tolerance = PositiveLength::new(1.0);
+        }
+    }
+    assert_eq!(
+        measured_shells(&ir),
+        vec![(Pass::Solid, vec![0, 1]), (Pass::Full, vec![1])]
+    );
+    let reason = roles(&ir).expect_err("the cavity volume is within its error");
+    assert!(reason.contains("is within its error"), "{reason}");
+}
+
+#[test]
+fn no_shell_from_the_first_open_one_is_measured() {
+    for (position, read) in [(0, vec![]), (1, vec![0]), (2, vec![0, 1])] {
+        let ir = opened(
+            region_of(&[MAIN, CAVITY, cube(20.0, 23.0, false)]),
+            position,
+        );
+        assert_eq!(measured_shells(&ir), vec![(Pass::Solid, read)]);
+        let shell = ir.geometry.regions[0].stated_shells().nth(position);
+        assert_eq!(
+            roles(&ir),
+            Err(format!(
+                "shell {} has no certain sign: a shell of the body is open",
+                shell.expect("a stated shell")
+            ))
+        );
+    }
 }
