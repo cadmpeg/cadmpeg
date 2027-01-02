@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    group_selection, moved_face_selection, recipe_face_selection, selected_in_topologies,
-    selection_among, FaceChanges, GroupFit,
+    consumed_among, group_selection, moved_face_selection, recipe_face_selection,
+    selected_in_topologies, selection_among, FaceChanges, GroupFit,
 };
 use crate::history::face_motion::FaceMotion;
 use cadmpeg_f3d_native::history_records::{
@@ -497,6 +497,32 @@ fn an_open_group_excludes_a_face_that_no_member_can_select() {
     );
     assert_eq!(excluded(&[1, 2], &[10, 50]), [false; 5]);
     assert_eq!(excluded(&[1], &[10, 30, 50]), [false; 5]);
+}
+
+#[test]
+fn an_offset_that_moves_no_face_consumes_the_one_face_that_it_deletes() {
+    let before = input();
+    let after = |faces: &[i64], lift: f64| {
+        let mut state = input();
+        state.faces.retain(|face| faces.contains(face));
+        state.surface_planes[0] = plane(100, lift);
+        state
+    };
+    let read = |motion: &FaceMotion, faces: &[i64], lift: f64, inserted: &[i64]| {
+        let deleted = [10, 20, 30]
+            .into_iter()
+            .filter(|face| !faces.contains(face))
+            .collect::<Vec<_>>();
+        let changes = changes(&[10], &deleted, inserted);
+        consumed_among(motion, &changes, &before, &after(faces, lift))
+    };
+    assert_eq!(read(&offset(2.0), &[10, 30], 0.0, &[]), Some(20));
+    // Another motion, a second deleted face, a face that is moved, and a new
+    // face.
+    assert_eq!(read(&translate(0.0, 0.0, 2.0), &[10, 30], 0.0, &[]), None);
+    assert_eq!(read(&offset(2.0), &[10], 0.0, &[]), None);
+    assert_eq!(read(&offset(2.0), &[10, 30], 1.0, &[]), None);
+    assert_eq!(read(&offset(2.0), &[10, 30], 0.0, &[40]), None);
 }
 /// [`stepped_shaft`] with a second plane, face 70, that rises with the first.
 fn tangent_shaft() -> (AsmHistoricalTopology, AsmHistoricalTopology) {

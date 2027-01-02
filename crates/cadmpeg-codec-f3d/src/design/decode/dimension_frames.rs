@@ -276,6 +276,11 @@ pub(super) struct AdjacentRecipes {
     len: usize,
 }
 
+/// The counted reference runs at the start of the prefix of a selected face.
+///
+/// The second run lists the recipes of the adjacent faces, and the first run is
+/// empty or repeats it. Or the first run lists recipes of the edges of the face,
+/// and the second run is empty.
 pub(super) fn adjacent_recipes(prefix: &[u8]) -> Option<AdjacentRecipes> {
     const RUNS_AT: usize = 10;
     if !zeros_in(prefix, 0..RUNS_AT) {
@@ -283,9 +288,16 @@ pub(super) fn adjacent_recipes(prefix: &[u8]) -> Option<AdjacentRecipes> {
     }
     let (repeated, repeated_first, at) = consecutive_reference_run(prefix, RUNS_AT)?;
     let (count, first_record_index, end) = consecutive_reference_run(prefix, at)?;
-    if count == 0 || (repeated != 0 && (repeated, repeated_first) != (count, first_record_index)) {
+    let (count, first_record_index) = if count == 0 {
+        if repeated == 0 || is_headed_recipe_prefix(prefix) {
+            return None;
+        }
+        (repeated, repeated_first)
+    } else if repeated != 0 && (repeated, repeated_first) != (count, first_record_index) {
         return None;
-    }
+    } else {
+        (count, first_record_index)
+    };
     Some(AdjacentRecipes {
         first_record_index,
         count,
@@ -617,15 +629,19 @@ pub(crate) fn is_standard_recipe_reference_frame(prefix: &[u8]) -> bool {
     ) && !fills_groups(prefix)
 }
 
+/// Whether the header of the recipe operands follows the zero run of `prefix`.
+fn is_headed_recipe_prefix(prefix: &[u8]) -> bool {
+    View::u32_le_at(prefix, 10) == Some(1)
+        && View::u32_le_at(prefix, 18).is_some_and(|value| value != 0)
+}
+
 fn recipe_prefix_body(prefix: &[u8]) -> Option<(&[u8], usize, u32)> {
     if !zeros_in(prefix, 0..10) {
         return None;
     }
     let runs = adjacent_recipes(prefix).map_or(0, |adjacent| adjacent.len);
     let body = prefix.get(runs..)?;
-    let headed = View::u32_le_at(body, 10) == Some(1)
-        && View::u32_le_at(body, 18).is_some_and(|value| value != 0);
-    headed
+    is_headed_recipe_prefix(body)
         .then(|| View::u32_le_at(body, grouped_recipe::GROUP_COUNT))
         .flatten()
         .map(|groups| (body, runs, groups))

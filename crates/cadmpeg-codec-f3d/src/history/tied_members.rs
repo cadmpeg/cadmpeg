@@ -89,7 +89,12 @@ impl ReplacedEdges {
 #[derive(Clone, Copy)]
 enum Strip {
     Blend(BlendSpine),
-    Bevel { origin: Point3, normal: Vector3 },
+    Bevel {
+        origin: Point3,
+        normal: Vector3,
+    },
+    /// The bevel of a circular edge: a cone about the axis of the edge.
+    ConeBevel(BlendSpine),
 }
 
 /// The rows of both states that locate the edge along a new face.
@@ -102,16 +107,20 @@ struct StripRows<'a> {
 
 impl StripRows<'_> {
     /// The edges of `shared` along `strip`, or `None` where an edge has no
-    /// usable axis row or tangent.
+    /// usable axis row or tangent. The tangent alone can show that an edge does
+    /// not run along a cone.
     fn along(&self, strip: Strip, shared: &BTreeSet<i64>) -> Option<Vec<i64>> {
         let mut along = Vec::new();
         for &edge in shared {
             let geometry = self.edges.geometry(edge);
+            if matches!(strip, Strip::ConeBevel(spine) if spine.rules_out(geometry)) {
+                continue;
+            }
             if !geometry.is_classified() {
                 return None;
             }
             let runs = match strip {
-                Strip::Blend(spine) => spine.admits(geometry),
+                Strip::Blend(spine) | Strip::ConeBevel(spine) => spine.admits(geometry),
                 Strip::Bevel { normal, .. } => {
                     let tangent = geometry.tangent()?.unit()?;
                     normal.unit()?.dot(tangent).abs() <= CHAMFER_ALONG_TOLERANCE
@@ -299,6 +308,23 @@ fn edges_beside<'a>(
     Some(beside)
 }
 
+/// The circle about the axis of each cone of `output`, as a spine.
+fn cone_spines(output: &AsmHistoricalTopology) -> FastMap<i64, BlendSpine> {
+    unique_rows(
+        output
+            .surface_cones
+            .iter()
+            .map(|row| (row.surface, (row.apex, row.axis))),
+    )
+    .into_iter()
+    .filter_map(|(surface, row)| {
+        let (origin, axis) = row?;
+        let direction = axis.unit()?;
+        Some((surface, BlendSpine::Circle { origin, direction }))
+    })
+    .collect()
+}
+
 /// Read the edges that the new faces of a transition replace.
 ///
 /// A blend or a bevel replaces the deleted edge that two of its supports share
@@ -309,8 +335,9 @@ fn edges_beside<'a>(
 /// Another deleted edge on the line of the replaced edge, between the same two
 /// surfaces, is a further piece of it: the new face replaces the piece too
 /// where it runs beside its whole length and each face of the piece is a
-/// support or absent from the output. An edge beside a new face that the rows
-/// do not read is neither replaced nor passed.
+/// support or absent from the output. A cone replaces the one circular edge of
+/// its supports about its axis, and is not read without such an edge. An edge
+/// beside a new face that the rows do not read is neither replaced nor passed.
 /// `None` where a face beside a new face is not read.
 pub(super) fn replaced_edges(
     transition: &AsmHistoricalTransition,
@@ -322,6 +349,7 @@ pub(super) fn replaced_edges(
     let spines = blend_spines(output);
     let axes = cylinder_axes(output);
     let planes = plane_rows(output);
+    let cones = cone_spines(output);
     let radii = unique_rows(
         output
             .surface_radii
@@ -411,12 +439,20 @@ pub(super) fn replaced_edges(
         let mut supports = removed_supports;
         supports.extend(kept_supports);
         let shared = deleted_between(&supports.into_iter().collect::<Vec<_>>());
-        let strip = spines.get(carrier).copied().map(Strip::Blend).or_else(|| {
-            let (origin, normal) = planes.get(carrier).copied().flatten()?;
-            Some(Strip::Bevel { origin, normal })
-        });
+        let strip = spines
+            .get(carrier)
+            .copied()
+            .map(Strip::Blend)
+            .or_else(|| {
+                let (origin, normal) = planes.get(carrier).copied().flatten()?;
+                Some(Strip::Bevel { origin, normal })
+            })
+            .or_else(|| cones.get(carrier).copied().map(Strip::ConeBevel));
         let read = strip.and_then(|strip| {
             let along = rows.along(strip, &shared)?;
+            if matches!(strip, Strip::ConeBevel(_)) && along.len() != 1 {
+                return None;
+            }
             if along.is_empty() || (along.len() == 1 && !replaces_face) {
                 return Some((along.clone(), along));
             }
@@ -425,7 +461,7 @@ pub(super) fn replaced_edges(
                     let axis = axes.get(carrier)?;
                     rows.longest(&along, boundary, |point| axis.distance(point))?
                 }
-                Strip::Blend(BlendSpine::Circle { .. }) => return None,
+                Strip::Blend(BlendSpine::Circle { .. }) | Strip::ConeBevel(_) => return None,
                 Strip::Bevel { origin, normal } => {
                     let normal = normal.unit()?;
                     rows.longest(&along, boundary, |point| {

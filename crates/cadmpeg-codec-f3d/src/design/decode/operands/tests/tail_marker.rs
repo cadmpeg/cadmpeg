@@ -5,6 +5,7 @@ use crate::design::decode::operands::face_operand_frames::{parse_face_operand, F
 use crate::design::decode::operands::recipe_operands::parse_edge_operand;
 use crate::design::decode::operands::sketch_profiles::bind_sketch_profiles;
 use crate::design::test_support::{indexed_record_offsets_for_test, with_test_decode_context};
+use crate::test_support::recipe_prefix::{recipe_prefix, Name};
 use crate::test_support::{indexed_header, lp_utf16, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
@@ -319,4 +320,88 @@ fn a_curve_member_with_a_separate_status_record_takes_no_later_recipe() {
         });
         assert_eq!(edge, None, "edge recipe after record {next_index}");
     }
+}
+
+/// A face member with three edge recipes before its own recipe. The own record
+/// lists them in the first of its two runs, and the second run is empty.
+#[test]
+fn a_face_member_with_recipes_of_its_edges_reads_the_recipe_that_follows_them() {
+    let names: &[Name<'_>] = &[("4", &[501, -502, 503]), ("4", &[504, 505])];
+    let parse = |first: u32| {
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"311", MEMBER);
+        bytes.extend_from_slice(&[0; 12]);
+        push_marked_reference(&mut bytes, MEMBER + 6);
+        close_member(&mut bytes, MEMBER, MEMBER + 2);
+        indexed_header(&mut bytes, *b"273", MEMBER + 2);
+        bytes.extend_from_slice(&[0; 18]);
+        let edge = [-1, -1, 2, 0, -1, 1, -1, 7];
+        let mut recipes = (3..6)
+            .map(|delta| {
+                recipe_record(
+                    &mut bytes,
+                    MEMBER + delta,
+                    ConstructionRecipeKind::Edge,
+                    &edge,
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut prefix = recipe_prefix(&[names], &[&[("", &[601])]]);
+        let mut runs = 3u32.to_le_bytes().to_vec();
+        for delta in 0..3 {
+            push_marked_reference(&mut runs, first + delta);
+        }
+        runs.extend_from_slice(&0u32.to_le_bytes());
+        prefix.splice(10..10, runs);
+        indexed_header(&mut bytes, *b"354", MEMBER + 6);
+        bytes.extend_from_slice(&prefix);
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        let name_at = bytes.len();
+        bytes.extend_from_slice(b"face_recipe_data");
+        bytes.extend_from_slice(&[0; 8]);
+        recipes.push(ConstructionRecipe {
+            id: format!("{STREAM}:construction-recipe#{name_at}"),
+            byte_offset: u64_from_index(name_at),
+            kind: ConstructionRecipeKind::Face,
+            design: None,
+            recipe_index: 3,
+            record_index: None,
+        });
+        indexed_header(&mut bytes, *b"276", MEMBER + 7);
+        let scope = DesignParameterScope::try_empty(
+            &format!("{STREAM}:design-parameter-scope#60"),
+            DesignFeatureKind::SurfaceDeleteFace,
+            SCOPE,
+        )
+        .unwrap();
+        with_test_decode_context(|ctx| {
+            parse_face_operand(
+                ctx,
+                &bytes,
+                &indexed_record_offsets_for_test(&bytes),
+                FaceOperandFrame {
+                    scope: &scope,
+                    scope_reference_ordinal: 0,
+                    group_ownership: Some((99, 0)),
+                    next_byte_offset: None,
+                    registered_frame: None,
+                    header: &header(),
+                },
+                &recipes,
+            )
+            .map(|operand| operand.expect("recipe allocation admitted"))
+        })
+    };
+    let operand = parse(MEMBER + 3).expect("face operand after the recipes of its edges");
+    assert_eq!(operand.recipe_record_index(), MEMBER + 6);
+    assert_eq!(operand.next_record_index, MEMBER + 7);
+    assert_eq!(operand.recipe_kind, ConstructionRecipeKind::Face);
+    let references = operand
+        .recipe_references
+        .iter()
+        .map(|reference| reference.design_reference)
+        .collect::<Vec<_>>();
+    assert_eq!(references, [501, -502, 503, 504, 505]);
+    // The run names other records than those before the own recipe.
+    assert_eq!(parse(MEMBER + 30), None);
 }
