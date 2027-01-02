@@ -2705,10 +2705,10 @@ mod tests {
         let huge_string = inch_stream("body $-1 -1 $-1 @999999999999 hi #\n");
         assert!(matches!(
             parse(&huge_string),
-            Err(super::StreamFailure::Parse(super::StreamError {
+            Err(super::StreamError {
                 format: super::StreamFormat::Text,
                 ..
-            }))
+            })
         ));
 
         let huge_float_array = inch_stream(
@@ -2716,7 +2716,7 @@ mod tests {
              0 0 0 1 0 0 0 null_surface null_surface nullbs nullbs I I 999999999 0 0 0 \
              I I } I I #\n",
         );
-        let _ = parse(&huge_float_array);
+        drop(parse(&huge_float_array));
 
         let huge_knots = inch_stream(
             "spline $-1 -1 $-1 forward { exact_spl_sur full nubs 3 3 open open none none \
@@ -2724,16 +2724,16 @@ mod tests {
         );
         assert!(matches!(
             parse(&huge_knots),
-            Err(super::StreamFailure::Malformed(super::StreamError {
+            Err(super::StreamError {
                 format: super::StreamFormat::Text,
                 ..
-            }))
+            })
         ));
 
         let full = inch_stream("point $-1 -1 $-1 1 2 3 #\n");
         for len in 0..full.len() {
-            let _ = parse(&full[..len]);
-            let _ = super::parse_container(&full[..len]);
+            drop(parse(&full[..len]));
+            drop(super::parse_container(&full[..len]));
             let _ = super::has_text_magic(&full[..len]);
         }
     }
