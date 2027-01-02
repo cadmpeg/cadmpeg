@@ -11,6 +11,7 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
@@ -1152,8 +1153,6 @@ fn refused_mesh_does_not_charge_normal_precision_loss() {
 
 #[test]
 fn precedence_library_id_and_unplaced_occurrence_charge_accurate_losses() {
-    use cadmpeg_ir::design::configuration::AppearancePrecedence;
-
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
     clear_face_names(&mut ir);
     let body_id = ir.geometry.bodies[0].id.clone();

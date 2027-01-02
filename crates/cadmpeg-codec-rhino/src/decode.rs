@@ -3529,12 +3529,6 @@ pub(crate) trait ExactnessTarget {
     );
 }
 
-impl ExactnessTarget for ModelDraft<DraftAccounting> {
-    fn set(&mut self, key: cadmpeg_ir::annotations::AnnotationKey, exactness: Exactness) {
-        self.exactness(key, exactness);
-    }
-}
-
 impl ExactnessTarget for cadmpeg_ir::Annotations {
     fn set(&mut self, key: cadmpeg_ir::annotations::AnnotationKey, exactness: Exactness) {
         let mut builder = AnnotationBuilder::resume(std::mem::take(self));
