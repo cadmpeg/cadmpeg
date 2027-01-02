@@ -54,11 +54,7 @@ pub(super) fn outward_plane(sample: &AsmHistoricalFaceSample) -> Option<(Point3,
 
 /// The normal `normal` of the surface of a face, turned out of the body.
 pub(super) fn outward(sample: &AsmHistoricalFaceSample, normal: UnitVector3) -> UnitVector3 {
-    if sample.reversed {
-        normal.reversed()
-    } else {
-        normal
-    }
+    cadmpeg_ir::topology::Sense::from_reversed(sample.reversed).orient(normal)
 }
 
 pub(super) fn plane_of_face(

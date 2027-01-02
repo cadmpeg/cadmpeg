@@ -1,7 +1,7 @@
 //! The object walk: resource limits, overflow guards, snapshots, ambiguity
 //! and short reads.
 
-use super::super::reader::{Reader, Stop};
+use super::super::reader::{Ptr, Reader, Stop};
 use super::super::Status;
 use super::{known, stream, walk_with, walk_with_known};
 use crate::test_support::carchive::read_with;
@@ -473,4 +473,29 @@ fn a_two_plane_mirror_pattern_identity_hop_walks_with_one_own_word() {
     let framed = stream(2, &bytes);
     let walk = walk_with_known(&framed, &known(), 17_000);
     assert_eq!(walk.status, Status::End, "{:?}", walk.stop_description());
+}
+
+#[test]
+fn a_reference_to_an_object_of_the_earlier_stream_names_its_string() {
+    const CLASS: &str = "moCStringHandle_c";
+    let text = "Base.SLDPRT";
+    let mut object = vec![0xff, 0xff, 0x01, 0x00];
+    object.extend(u16::try_from(CLASS.len()).unwrap().to_le_bytes());
+    object.extend(CLASS.as_bytes());
+    object.extend([0xff, 0xfe, 0xff, u8::try_from(text.len()).unwrap()]);
+    object.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::desktop();
+    let (ctx, _root) = DecodeContext::from_root_bytes(&object, &arena, &policy).unwrap();
+    let mut earlier = Reader::new(&ctx, &object, 0, HashMap::new(), 7, Some(17_000));
+    earlier.ptr(Some(&[CLASS])).unwrap();
+    let strings = earlier.strings_by_index();
+    assert_eq!(strings, BTreeMap::from([(8, text.to_owned())]));
+
+    let mut later = Reader::new(&ctx, &[], 0, HashMap::new(), 9, Some(17_000));
+    let pointer = |index| Ptr::Ref { index, class: None };
+    assert_eq!(later.pointed_string(&pointer(8)), None);
+    later.carry_strings(&strings);
+    assert_eq!(later.pointed_string(&pointer(8)).as_deref(), Some(text));
+    assert_eq!(later.pointed_string(&pointer(7)), None);
 }

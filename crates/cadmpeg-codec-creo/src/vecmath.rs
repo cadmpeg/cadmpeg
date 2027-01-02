@@ -5,6 +5,9 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
 
+/// The relative difference within which two statements of one radius agree.
+pub(crate) const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
+
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 
 pub(crate) fn local_system_lanes(slots: [f64; 12]) -> [[f64; 3]; 4] {

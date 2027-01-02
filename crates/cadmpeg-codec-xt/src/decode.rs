@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode of standalone transmit files through the shared XT driver.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -153,7 +155,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 stop.reason,
             ));
         }
-        (&bare_stream.binary[..], &bare_stream.binary[..])
+        (bare_stream.binary.as_slice(), bare_stream.binary.as_slice())
     } else {
         (stored, stored)
     };
@@ -197,7 +199,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     )?;
                     normalized_pre11004 = normalized.binary;
                     normalized_stream = true;
-                    &normalized_pre11004[..]
+                    normalized_pre11004.as_slice()
                 } else {
                     stream
                 }

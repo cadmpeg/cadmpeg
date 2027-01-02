@@ -219,6 +219,7 @@ fn constraints_state_the_stored_form_of_each_freecad_relation() {
             b: point("1:end"),
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value: bound(&ir, 1),
         }
     );
@@ -229,6 +230,7 @@ fn constraints_state_the_stored_form_of_each_freecad_relation() {
             b: point("1:end"),
             along: Some(DistanceAxis::Horizontal),
             doubled: None,
+            sides: None,
             value: bound(&ir, 2),
         }
     );
@@ -1558,6 +1560,7 @@ fn a_distance_of_a_point_and_a_line_is_aligned() {
         b: Operand::Entity(entity_id("1")),
         along: Some(DistanceAxis::Aligned),
         doubled: None,
+        sides: None,
         value: bound(&ir, 8),
     };
     assert_eq!(*relations(&ir)[7], aligned);

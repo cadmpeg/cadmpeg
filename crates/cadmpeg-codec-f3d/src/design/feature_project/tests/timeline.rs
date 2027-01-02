@@ -148,24 +148,24 @@ fn a_position_without_references_keeps_the_order_of_a_stream_without_a_timeline(
         scope(2, DesignFeatureKind::Sketch, 1, vec![7]),
     ];
     let order = |scopes: &[DesignParameterScope]| {
-        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
-            scopes,
-            crate::design::test_support::order_of(&[]),
-        )
-        .map(|order| {
-            let mut order = order
-                .into_iter()
-                .map(|((_, record), ordinal)| (record, ordinal))
-                .collect::<Vec<_>>();
-            order.sort_unstable();
-            order
-        })
+        let order =
+            crate::design::features::ordinals(scopes, crate::design::test_support::order_of(&[]));
+        let mut positions = order
+            .positions
+            .into_iter()
+            .map(|((_, record), ordinal)| (record, ordinal))
+            .collect::<Vec<_>>();
+        positions.sort_unstable();
+        (positions, order.unread_streams.len())
     };
     let [first, second] = &sketches;
     assert_eq!(
-        order(&[position(Vec::new()), first.clone(), second.clone()]).unwrap(),
-        [(1, 1), (2, 0)]
+        order(&[position(Vec::new()), first.clone(), second.clone()]),
+        (vec![(1, 1), (2, 0)], 0)
     );
-    assert_eq!(order(&[position(Vec::new())]).unwrap(), []);
-    assert!(order(&[position(vec![7]), first.clone(), second.clone()]).is_err());
+    assert_eq!(order(&[position(Vec::new())]), (Vec::new(), 0));
+    assert_eq!(
+        order(&[position(vec![7]), first.clone(), second.clone()]),
+        (Vec::new(), 1)
+    );
 }

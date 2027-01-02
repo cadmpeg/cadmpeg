@@ -146,6 +146,7 @@ fn dimensioned(plane: PrincipalEntity, x: [f64; 3], y: [f64; 3]) -> CadIr {
         b: source.operand(b),
         along: Some(along),
         doubled: None,
+        sides: None,
         value: bound(key),
     };
     let relations = [
@@ -691,6 +692,7 @@ fn a_referenced_parameter_stays_a_user_parameter() {
                 b: operand("l4"),
                 along: Some(DistanceAxis::Aligned),
                 doubled: None,
+                sides: None,
                 value: bound("twice"),
             },
         ));
@@ -834,6 +836,7 @@ fn add_gap_dimension(ir: &mut CadIr, key: &str, bound_to: &str) {
                 b: operand("l3"),
                 along: Some(DistanceAxis::Aligned),
                 doubled: None,
+                sides: None,
                 value: bound(bound_to),
             },
         ));

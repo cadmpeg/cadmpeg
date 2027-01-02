@@ -862,6 +862,7 @@ fn line_line_distance(
         b,
         along,
         doubled,
+        sides: None,
         value,
     } = relation
     else {
@@ -1334,11 +1335,15 @@ fn constraint(
         SketchRelation::Symmetric { a, b, about } => {
             json!({"type":"symmetric","p":point(a)?,"q":point(b)?,"l":curve(about)?})
         }
+        SketchRelation::Distance { sides: Some(_), .. } => {
+            return Err(refuse("has a distance to a stated side of a circle"));
+        }
         SketchRelation::Distance {
             a,
             b,
             along,
             doubled,
+            sides: None,
             value,
         } => {
             let (record, binding) = distance_record(
@@ -2806,6 +2811,7 @@ mod tests {
                     b: of("Sketch-1"),
                     along: None,
                     doubled: None,
+                    sides: None,
                     value: Dimension::Literal(cadmpeg_ir::scalar::Length::new(value).unwrap()),
                 },
             );
@@ -3127,6 +3133,7 @@ mod tests {
                 b: Operand::Entity(design::entity_id("end")),
                 along: Some(DistanceAxis::Horizontal),
                 doubled: None,
+                sides: None,
                 value: Dimension::Parameter(width.clone()),
             },
         );
@@ -3799,6 +3806,7 @@ mod tests {
                 b: line("Sketch-1"),
                 along: None,
                 doubled: None,
+                sides: None,
                 value: length(),
             },
         );
@@ -3821,6 +3829,7 @@ mod tests {
                 b: line("Sketch-1"),
                 along: None,
                 doubled: Some(true),
+                sides: None,
                 value: length(),
             },
         );
@@ -3841,6 +3850,7 @@ mod tests {
                 b: line("Sketch-0"),
                 along: Some(DistanceAxis::Horizontal),
                 doubled: None,
+                sides: None,
                 value: length(),
             },
         );
@@ -3861,6 +3871,7 @@ mod tests {
                 b: line("Sketch-0"),
                 along: None,
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(Length::new(10.0).unwrap()),
             },
         );
@@ -3906,6 +3917,7 @@ mod tests {
                 b: Operand::Entity(design::entity_id("p")),
                 along: None,
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(Length::new(1.0).unwrap()),
             },
         ] {
@@ -4115,6 +4127,7 @@ mod tests {
             b: Operand::Entity(design::entity_id(b)),
             along,
             doubled: None,
+            sides: None,
             value: Dimension::Literal(Length::new(value).unwrap()),
         }
     }

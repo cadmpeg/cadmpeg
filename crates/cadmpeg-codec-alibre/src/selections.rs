@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{
-    GenerationRole, Generator, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
+    GenerationRole, Generator, NameEntry, NameKind, NativeName, TopoName,
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
@@ -128,10 +128,10 @@ pub(crate) fn split_records(ir: &CadIr) -> BTreeSet<u32> {
 }
 
 fn native(text: &str) -> Option<NativeName> {
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("alibre"),
-        value: NativeNameValue::Text(NonBlankString::new(text)?),
-    })
+    Some(NativeName::text(
+        cadmpeg_ir::codec_id!("alibre"),
+        NonBlankString::new(text)?,
+    ))
 }
 
 fn role(record: &FaceRecord, operation: &Operation) -> GenerationRole {

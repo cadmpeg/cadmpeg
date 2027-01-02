@@ -41,8 +41,7 @@ pub(crate) fn decode_hidden_occurrences(
         let stream_types = stream_types_by_entity(types, &entry.name);
         let of_type = |type_guid: &str| {
             stream_types
-                .iter()
-                .filter(|(_, (guid, _))| guid.eq_ignore_ascii_case(type_guid))
+                .of_type(type_guid)
                 .filter_map(|(entity, _)| u32::try_from(entity).ok())
                 .collect::<BTreeSet<_>>()
         };
@@ -119,13 +118,9 @@ fn decode_stream_with_records(
     let mut out = Vec::new();
     for &entity in entities {
         let id = format!("{stream}:design-hidden-occurrence#{entity}");
-        let read = records.offsets(entity).first().and_then(|&start| {
-            let end = start
-                .checked_add(1)
-                .and_then(|next| records.next_offset(next))
-                .unwrap_or(bytes.len());
-            hidden_path(&bytes[start..end], occurrences, definitions)
-        });
+        let read = records
+            .open_frame(bytes, entity)
+            .and_then(|(start, end)| hidden_path(&bytes[start..end], occurrences, definitions));
         let Some((target, ancestors, part)) = read else {
             unread.push(id);
             continue;

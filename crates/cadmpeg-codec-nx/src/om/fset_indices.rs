@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prefix-anchored FSET compact-index lanes, without a target namespace.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::compact::{CountedIndexMembers, LocatedCompactIndex};
 use super::core_reader::Reader;
@@ -116,7 +118,7 @@ impl FsetIndexLane {
             bytes,
             at: INDEX_START,
         };
-        let mut members = Vec::with_capacity(usize::from(member_count));
+        let mut members = Vec::new();
         for _ in 0..member_count {
             let at = r.at;
             let Some(atom) = r.compact() else {

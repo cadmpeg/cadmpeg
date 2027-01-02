@@ -3,6 +3,7 @@
 //! orientation for decoded IGES trimmed and bounded surfaces.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::super::geometry::BoundaryVertexDerivation;
 use crate::directory::DirectoryEntry;
@@ -48,7 +49,6 @@ use track::{
 const CORNER_PARAMETER_RATIO: f64 = 1.0e-6;
 const MIN_SEW_TOLERANCE_MM: f64 = 1.0e-6;
 const EDGE_SAMPLES: usize = 12;
-const EDGE_SAMPLE_POINTS: usize = EDGE_SAMPLES + 1;
 const EDGE_SAMPLES_F64: f64 = 12.0;
 const KINK_ANGLE_COS_THRESHOLD: f64 = 0.999_999; // ~0.08 deg turn marks a C0 corner.
 const MIN_SOLID_VOLUME_MM3: f64 = 1.0e-12 / 6.0;
@@ -263,7 +263,7 @@ impl<'entry> SewingWorkspace<'entry> {
         let mut coedges = BTreeMap::new();
         let mut loops = BTreeMap::new();
         let mut faces = BTreeMap::new();
-        let mut face_slots = Vec::with_capacity(group.len());
+        let mut face_slots = Vec::new();
         let mut coedge_by_edge = HashMap::new();
         let mut face_by_loop = HashMap::new();
 
@@ -375,7 +375,7 @@ impl<'entry> SewingWorkspace<'entry> {
         let Some(carrier) = self.face_carrier(carrier_index, face_idx) else {
             return Ok(None);
         };
-        let mut parts = Vec::with_capacity(coedge.pcurves.len());
+        let mut parts = Vec::new();
         for (index, pcurve_use) in coedge.pcurves.iter().enumerate() {
             let Some(pcurve) = self.pcurves.get(&pcurve_use.pcurve) else {
                 return Ok(None);
@@ -761,10 +761,12 @@ impl EdgeSplit {
             slices.reverse();
         }
         let mut slices = slices.into_iter();
-        let part_cap = last
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("edge split part count overflows usize"))?;
-        let mut parts = Vec::with_capacity(part_cap);
+        if last.checked_add(1).is_none() {
+            return Err(CodecError::malformed(
+                "edge split part count overflows usize",
+            ));
+        }
+        let mut parts = Vec::new();
         for (index, vertices) in break_vertices.windows(2).enumerate() {
             let stem = stem.slot(index);
             let edge_id = crate::ids::edge(&stem);
@@ -810,11 +812,10 @@ impl EdgeSplit {
 
         if let Some(lp) = ws.loops.get_mut(&coedge.owner_loop) {
             if let LoopBoundary::Ring(ring) = &lp.boundary {
-                let updated_cap =
-                    ring.coedges().len().checked_add(last).ok_or_else(|| {
-                        CodecError::malformed("loop coedge count overflows usize")
-                    })?;
-                let mut updated = Vec::with_capacity(updated_cap);
+                if ring.coedges().len().checked_add(last).is_none() {
+                    return Err(CodecError::malformed("loop coedge count overflows usize"));
+                }
+                let mut updated = Vec::new();
                 for existing in ring.coedges() {
                     if *existing == coedge.id {
                         updated.extend(parts.iter().cloned());
@@ -874,7 +875,7 @@ fn partition_pcurves(
     stops: &[SplitStop],
     tol: f64,
 ) -> Result<Option<PcurvePartition>, CodecError> {
-    let mut segments = Vec::with_capacity(uses.len());
+    let mut segments = Vec::new();
     for pcurve_use in uses {
         let Some(pcurve) = ws.pcurves.get(&pcurve_use.pcurve) else {
             return Ok(None);
@@ -902,12 +903,11 @@ fn partition_pcurves(
         .ok_or_else(|| CodecError::malformed("pcurve segment list is empty"))?;
     let end = (last_segment, last.range[1]);
     let mut previous = (0, first.range[0]);
-    let mut placed = Vec::with_capacity(stops.len());
-    let slice_cap = stops
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| CodecError::malformed("pcurve slice count overflows usize"))?;
-    let mut slices = Vec::with_capacity(slice_cap);
+    let mut placed = Vec::new();
+    if stops.len().checked_add(1).is_none() {
+        return Err(CodecError::malformed("pcurve slice count overflows usize"));
+    }
+    let mut slices = Vec::new();
     for stop in stops {
         let place =
             place_on_pcurves(carrier, ctx, &segments, previous, stop, tol)?.filter(|&place| {
@@ -1073,7 +1073,7 @@ fn sample_edge_descriptor(
     else {
         return Ok(None);
     };
-    let mut samples = Vec::with_capacity(EDGE_SAMPLE_POINTS);
+    let mut samples = Vec::new();
     for step in 0..=EDGE_SAMPLES {
         let fraction = count_to_f64(step)? / EDGE_SAMPLES_F64;
         let Some(point) = track.point(ctx, track.parameter(fraction))? else {
@@ -1163,7 +1163,7 @@ fn match_and_merge_edges(
         Ok::<_, CodecError>(matches)
     })?;
 
-    let mut adj: Vec<Vec<(usize, bool)>> = vec![Vec::new(); descs.len()];
+    let mut adj: Vec<Vec<(usize, bool)>> = descs.iter().map(|_| Vec::new()).collect();
     for (i, matches) in matches.enumerate() {
         for (j, opposite) in matches {
             adj[i].push((j, opposite));
@@ -1171,7 +1171,7 @@ fn match_and_merge_edges(
         }
     }
 
-    let mut matched = vec![false; descs.len()];
+    let mut matched: Vec<bool> = descs.iter().map(|_| false).collect();
     let mut accepted = Vec::<(usize, usize, bool)>::new();
 
     for i in 0..descs.len() {
@@ -1227,7 +1227,7 @@ fn match_and_merge_edges(
         v_idx_map.insert(id.clone(), idx);
     }
     let mut v_parent: Vec<usize> = (0..v_ids.len()).collect();
-    let mut merges = Vec::with_capacity(accepted.len());
+    let mut merges = Vec::new();
 
     for (i, j, opp) in accepted {
         // Rounding decides the order of the descriptors, so the identity of the
@@ -1265,7 +1265,7 @@ fn match_and_merge_edges(
         if members.len() <= 1 {
             continue;
         }
-        let mut positions = Vec::with_capacity(members.len());
+        let mut positions = Vec::new();
         let mut max_tol = 0.0_f64;
         for &m in members {
             let vid = &v_ids[m];
@@ -1584,10 +1584,10 @@ fn build_multi_group<'entry>(
     )?;
     let sheet_fallback = is_solid;
 
-    let mut faces = Vec::with_capacity(component.len());
+    let mut faces = Vec::new();
     let mut derivations_by_vertex: BTreeMap<VertexId, BoundaryVertexDerivation> = BTreeMap::new();
     let mut dependencies = Vec::new();
-    let mut fallback_singles = Vec::with_capacity(component.len());
+    let mut fallback_singles = Vec::new();
     for &idx in component {
         faces.push(ws.face_slots[idx].entry);
         for deriv in &ws.face_slots[idx].derivations {
@@ -1675,7 +1675,7 @@ fn orient_component(
                 .map(|(face, coedge)| (place[face], ws.coedges[coedge].sense == Sense::Reversed)),
         )
     });
-    let flips = disjoint_set::flips(&vec![None; component.len()], pairs);
+    let flips = disjoint_set::flips(&component.iter().map(|_| None).collect::<Vec<_>>(), pairs);
     for (&face, flipped) in component.iter().zip(flips.flipped) {
         if flipped {
             flip_face_orientation(ws, face);

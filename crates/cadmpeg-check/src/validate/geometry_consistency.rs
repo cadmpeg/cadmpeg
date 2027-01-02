@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::ModelEvaluationPass;
 use cadmpeg_ir::eval::carrier_ends::{
-    compared_chunks, construction_witness, curve_owners, magnitude, measured_point,
-    pcurve_image_comparisons, procedural_support_allowance, support_contract_parameters,
-    visit_support_failures, worse_mismatch, ConstructionWitness, CurveEndComparisons, MeasuredEnds,
-    PassEvaluator, SideAllowance, SupportEndpointContract,
+    compared_chunks, construction_witness, curve_end_allowance, curve_owners, magnitude,
+    measured_point, pcurve_image_comparisons, procedural_support_allowance,
+    support_contract_parameters, visit_support_failures, worse_mismatch, ConstructionWitness,
+    CurveEndComparisons, MeasuredEnds, PassEvaluator, SideAllowance, SupportEndpointContract,
 };
 use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::EvaluationFailure;
@@ -22,7 +22,7 @@ use cadmpeg_ir::report::Severity;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::units::{binding_allowance, coincidence_allowance, tolerance_in_force};
+use cadmpeg_ir::units::coincidence_allowance;
 
 use cadmpeg_ir::index::identities::BorrowedIdentities;
 use cadmpeg_ir::index::StandardIndex;
@@ -386,20 +386,13 @@ pub(super) fn vertexless_edge_on_open_carrier(
     if edge.param_range().is_some() {
         return Ok(false);
     }
-    let in_force = tolerance_in_force(
-        linear,
-        &[edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get)],
-    );
-    let fit = cache_fit_tolerance.map(FitTolerance::get);
-    let binding = binding_allowance(
-        linear,
-        &[
-            edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
-            fit,
-        ],
-    );
     carrier_is_open(ctx, index, curve, |ends| {
-        coincidence_allowance(in_force, &[fit], magnitude(&ends)).max(binding)
+        curve_end_allowance(
+            linear,
+            &[edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get)],
+            cache_fit_tolerance.map(FitTolerance::get),
+            &ends,
+        )
     })
 }
 

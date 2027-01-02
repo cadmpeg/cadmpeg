@@ -519,3 +519,74 @@ fn rejects_mismatched_schema_edition_checksum_and_resource_limits() {
         Part26Hdf5Error::InvalidSignature
     );
 }
+
+#[test]
+fn rejects_bogus_declared_counts_and_truncated_containers() {
+    let profile = Part26Hdf5Profile::ap242_ed3();
+    let limits = Part26Hdf5Limits::default();
+
+    // Bogus partial count larger than remaining dataset bytes.
+    let mut bogus_partials = Vec::new();
+    bogus_partials.extend_from_slice(&1_u64.to_le_bytes()); // entity_id
+    bogus_partials.extend_from_slice(&9_999_u32.to_le_bytes()); // partial_count
+    let h5_partials =
+        build_single_dataset_hdf5(&profile, "CARTESIAN_POINT", &bogus_partials, 1, None, None);
+    assert!(matches!(
+        decode_part26_hdf5(&h5_partials, &profile, &limits).unwrap_err(),
+        Part26Hdf5Error::InvalidValue { entity_id: 1, .. }
+    ));
+
+    // Bogus arg count larger than remaining dataset bytes after bitmap.
+    let mut bogus_args = Vec::new();
+    bogus_args.extend_from_slice(&2_u64.to_le_bytes()); // entity_id
+    bogus_args.extend_from_slice(&1_u32.to_le_bytes()); // partial_count
+    let name = b"CARTESIAN_POINT";
+    bogus_args.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+    bogus_args.extend_from_slice(name);
+    bogus_args.extend_from_slice(&512_u32.to_le_bytes()); // arg_count
+    bogus_args.extend_from_slice(&[0_u8; 64]); // bitmap only, no arg tags
+    let h5_args =
+        build_single_dataset_hdf5(&profile, "CARTESIAN_POINT", &bogus_args, 1, None, None);
+    assert!(matches!(
+        decode_part26_hdf5(&h5_args, &profile, &limits).unwrap_err(),
+        Part26Hdf5Error::InvalidValue { entity_id: 2, .. }
+    ));
+
+    // Bogus TAG_LIST length larger than remaining dataset bytes.
+    let mut bogus_list = Vec::new();
+    bogus_list.extend_from_slice(&3_u64.to_le_bytes()); // entity_id
+    bogus_list.extend_from_slice(&1_u32.to_le_bytes()); // partial_count
+    bogus_list.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+    bogus_list.extend_from_slice(name);
+    bogus_list.extend_from_slice(&1_u32.to_le_bytes()); // arg_count
+    bogus_list.push(0x01); // bitmap: arg 0 present
+    bogus_list.push(super::TAG_LIST);
+    bogus_list.extend_from_slice(&9_999_u32.to_le_bytes()); // list count
+    let h5_list =
+        build_single_dataset_hdf5(&profile, "CARTESIAN_POINT", &bogus_list, 1, None, None);
+    assert!(matches!(
+        decode_part26_hdf5(&h5_list, &profile, &limits).unwrap_err(),
+        Part26Hdf5Error::InvalidValue { entity_id: 3, .. }
+    ));
+
+    // Truncated prefixes of a valid HDF5 container never panic.
+    let valid = write_part26_hdf5(
+        &two_occurrence_assembly_ir(),
+        &profile,
+        &StepWriteOptions::default(),
+    )
+    .expect("write h5");
+    for prefix_len in [0, 1, 8, 9, 10, 43, 47, 48, valid.len() / 2, valid.len() - 1] {
+        let err = decode_part26_hdf5(&valid[..prefix_len], &profile, &limits)
+            .expect_err("truncated container must fail");
+        assert!(
+            matches!(
+                err,
+                Part26Hdf5Error::InvalidSignature
+                    | Part26Hdf5Error::MalformedContainer { .. }
+                    | Part26Hdf5Error::InvalidChecksum { .. }
+            ),
+            "prefix_len={prefix_len}: unexpected error {err:?}"
+        );
+    }
+}

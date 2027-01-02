@@ -8,6 +8,7 @@
 //! Parameter Data owners.  The original Binary image remains the source image
 //! passed to the reader, so normalization does not replace source fidelity.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::card::write::{CardWriter, PARAMETER_DATA_WIDTH};
 use crate::directory::{self, DirectoryFieldSlot};
@@ -999,8 +1000,8 @@ fn normalize_directory_and_parameters(
     for (index, record) in normalized.iter().enumerate() {
         parameter_by_offset.insert(record.offset, index);
     }
-    let mut parameter_starts = vec![0_u32; directory.len()];
-    let mut parameter_counts = vec![0_u32; directory.len()];
+    let mut parameter_starts: Vec<u32> = directory.iter().map(|_| 0_u32).collect();
+    let mut parameter_counts: Vec<u32> = directory.iter().map(|_| 0_u32).collect();
     for (directory_index, directory_record) in directory.iter().enumerate() {
         let pointer = directory_record.parameter_pointer();
         if pointer == 0 {

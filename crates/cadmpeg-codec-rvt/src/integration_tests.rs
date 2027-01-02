@@ -887,3 +887,69 @@ fn a_stream_with_a_broken_chain_is_given_up_and_reported_once() {
         .iter()
         .any(|note| RvtLossCode::ContainerNoncanonical.matches(note)));
 }
+
+#[test]
+fn truncated_rvt_inputs_never_panic() {
+    let preview = build_revit_preview_stream(&minimal_png(8, 8));
+    let sample = build_cfb(&[
+        CfbNode::stream("BasicFileInfo", b"abc"),
+        CfbNode::stream("RevitPreview4.0", &preview),
+        CfbNode::storage("Partitions", vec![CfbNode::stream("0", b"abc")]),
+    ]);
+    let len = sample.len();
+    for cut in [0, 1, 16, len / 2, len.saturating_sub(1)] {
+        let slice = &sample[..cut.min(len)];
+        if let Err(err) = RvtCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()) {
+            assert!(!err.to_string().is_empty());
+        }
+        if let Err(err) = RvtCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()) {
+            assert!(!err.to_string().is_empty());
+        }
+    }
+}
+
+#[test]
+fn part_scoped_expand_refusal_keeps_rvt_metadata_and_session_alive() {
+    let bfi = crate::test_support::build_basic_file_info_v10(
+        "Autodesk Revit 2018 (Build: 20170223_1515(x64))",
+        "C:\\work\\cap.rvt",
+        "ENU",
+        "5062665a-0adc-4989-9c79-ce906cd5b5d7",
+        "1",
+    );
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 0;
+    let doc = build_cfb(&[
+        CfbNode::stream("BasicFileInfo", &bfi),
+        CfbNode::storage(
+            "Formats",
+            vec![CfbNode::stream(
+                "Latest",
+                &[
+                    0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            )],
+        ),
+        CfbNode::storage(
+            "Partitions",
+            vec![CfbNode::stream("0", &[8, 0, 0, 0, 0, 0, 0, 0])],
+        ),
+    ]);
+    let options = DecodeOptions {
+        policy,
+        ..DecodeOptions::default()
+    };
+    let decoded = RvtCodec
+        .decode(&mut Cursor::new(&doc), &options)
+        .expect("zero per-expand cap must not abort RVT metadata decode");
+    let attrs = &decoded
+        .ir()
+        .source
+        .as_ref()
+        .expect("source meta")
+        .attributes;
+    assert_eq!(
+        attrs.get("rvt.format_version").map(String::as_str),
+        Some("2018")
+    );
+}

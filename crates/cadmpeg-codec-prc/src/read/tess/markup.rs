@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reader and typed command decoder for `PRC_TYPE_TESS_Markup` (`176`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::read::common::expect_tag;
 use cadmpeg_ir::report::loss::LossNote;
@@ -289,7 +291,10 @@ pub(crate) fn decode_markup_tess(
                 if opens_block {
                     let origin = if dbls >= 3 || et == ENTITY_FRAME_DRAW_MODE {
                         let s = take_doubles(coords, &mut di, 3)?;
-                        Some([s[0], s[1], s[2]])
+                        let &[ox, oy, oz] = s else {
+                            return Err(BitError::invalid(0, "markup origin expected 3 doubles"));
+                        };
+                        Some([ox, oy, oz])
                     } else {
                         None
                     };
@@ -368,15 +373,15 @@ pub(crate) fn decode_markup_tess(
                 let inner_codes = take_codes(codes, &mut ci, inner)?;
                 let pattern_index = inner_codes.first().copied().unwrap_or(0);
                 let raw = take_doubles(coords, &mut di, dbls)?;
-                if raw.len() != 3 {
+                let &[px, py, pz] = raw else {
                     return Err(BitError::invalid(
                         0,
                         format!("markup symbol expected 3 doubles, got {}", raw.len()),
                     ));
-                }
+                };
                 commands.push(MarkupCommand::Symbol {
                     pattern_index,
-                    point: [raw[0], raw[1], raw[2]],
+                    point: [px, py, pz],
                     transform: cur_matrix,
                     mode: cur_mode,
                 });
@@ -386,14 +391,14 @@ pub(crate) fn decode_markup_tess(
                 // discarded-value: cylinder entities carry no defined inner codes
                 let _ = inner_codes;
                 let raw = take_doubles(coords, &mut di, dbls)?;
-                if raw.len() != 3 {
+                let &[c0, c1, c2] = raw else {
                     return Err(BitError::invalid(
                         0,
                         format!("markup cylinder expected 3 doubles, got {}", raw.len()),
                     ));
-                }
+                };
                 commands.push(MarkupCommand::Cylinder {
-                    params: [raw[0], raw[1], raw[2]],
+                    params: [c0, c1, c2],
                     transform: cur_matrix,
                     mode: cur_mode,
                 });
@@ -443,20 +448,20 @@ pub(crate) fn decode_markup_tess(
                 let inner_codes = take_codes(codes, &mut ci, inner)?;
                 let string_index = inner_codes.first().copied().unwrap_or(0);
                 let raw = take_doubles(coords, &mut di, dbls)?;
-                if raw.len() != 2 {
+                let &[width, height] = raw else {
                     return Err(BitError::invalid(
                         0,
                         format!("markup text expected 2 doubles, got {}", raw.len()),
                     ));
-                }
+                };
                 let text = usize::try_from(string_index)
                     .ok()
                     .and_then(|idx| markup.text_strings.get(idx).cloned());
                 commands.push(MarkupCommand::Text {
                     string_index,
                     text,
-                    width: raw[0],
-                    height: raw[1],
+                    width,
+                    height,
                     origin: cur_origin,
                     transform: cur_matrix,
                     mode: cur_mode,
@@ -558,7 +563,9 @@ fn take_points(coords: &[f64], cur: &mut usize, doubles: usize) -> Result<Vec<[f
         ));
     }
     let raw = take_doubles(coords, cur, doubles)?;
-    let mut pts = Vec::with_capacity(doubles / 3);
+    let mut pts = Vec::new();
+    pts.try_reserve_exact(doubles / 3)
+        .map_err(|_| BitError::invalid(0, "markup points allocation failed"))?;
     for chunk in raw.chunks_exact(3) {
         if let [x, y, z] = chunk {
             pts.push([*x, *y, *z]);

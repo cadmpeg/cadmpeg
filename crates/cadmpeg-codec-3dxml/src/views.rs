@@ -3,6 +3,8 @@
 //! viewpoints (`<Viewpoint>`, `<Camera>`, `<View>`) into [`SavedView`].
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeSet;
 
@@ -222,7 +224,8 @@ pub(crate) fn lower_viewpoints(
 
 fn build_camera(vp: &ViewpointRecord) -> Option<ViewCamera> {
     let eye_arr = vp.eye?;
-    let eye = FinitePoint3::new(Point3::new(eye_arr[0], eye_arr[1], eye_arr[2]))?;
+    let [ex, ey, ez] = eye_arr;
+    let eye = FinitePoint3::new(Point3::new(ex, ey, ez))?;
 
     let target_arr = match (vp.target, vp.sight) {
         (Some(tgt), _) => tgt,
@@ -235,30 +238,25 @@ fn build_camera(vp: &ViewpointRecord) -> Option<ViewCamera> {
                 .target_distance
                 .filter(|d| d.is_finite() && *d > MIN_DIR_LEN)
                 .unwrap_or(DEFAULT_TARGET_DISTANCE);
+            let [sx, sy, sz] = sight;
             [
-                eye_arr[0] + (sight[0] / slen) * dist,
-                eye_arr[1] + (sight[1] / slen) * dist,
-                eye_arr[2] + (sight[2] / slen) * dist,
+                ex + (sx / slen) * dist,
+                ey + (sy / slen) * dist,
+                ez + (sz / slen) * dist,
             ]
         }
         (None, None) => return None,
     };
 
-    let target = FinitePoint3::new(Point3::new(target_arr[0], target_arr[1], target_arr[2]))?;
-    let raw_sight = [
-        target_arr[0] - eye_arr[0],
-        target_arr[1] - eye_arr[1],
-        target_arr[2] - eye_arr[2],
-    ];
+    let [tx, ty, tz] = target_arr;
+    let target = FinitePoint3::new(Point3::new(tx, ty, tz))?;
+    let raw_sight = [tx - ex, ty - ey, tz - ez];
     let sight_len = vec_len(raw_sight);
     if !sight_len.is_finite() || sight_len <= MIN_DIR_LEN {
         return None;
     }
-    let sight_dir = [
-        raw_sight[0] / sight_len,
-        raw_sight[1] / sight_len,
-        raw_sight[2] / sight_len,
-    ];
+    let [rsx, rsy, rsz] = raw_sight;
+    let sight_dir = [rsx / sight_len, rsy / sight_len, rsz / sight_len];
 
     let up_seed = match vp.up {
         Some(u) => u,
@@ -272,15 +270,18 @@ fn build_camera(vp: &ViewpointRecord) -> Option<ViewCamera> {
         }
     };
     let proj_len = dot(up_seed, sight_dir);
+    let [ux, uy, uz] = up_seed;
+    let [sdx, sdy, sdz] = sight_dir;
     let up_ortho = [
-        up_seed[0] - proj_len * sight_dir[0],
-        up_seed[1] - proj_len * sight_dir[1],
-        up_seed[2] - proj_len * sight_dir[2],
+        ux - proj_len * sdx,
+        uy - proj_len * sdy,
+        uz - proj_len * sdz,
     ];
     if vec_len(up_ortho) <= MIN_UP_PERP_LEN {
         return None;
     }
-    let up = UnitVector3::normalized(Vector3::new(up_ortho[0], up_ortho[1], up_ortho[2]))?;
+    let [ox, oy, oz] = up_ortho;
+    let up = UnitVector3::normalized(Vector3::new(ox, oy, oz))?;
 
     let proj_kind = vp.projection.unwrap_or_else(|| {
         if vp.ortho_height.is_some()
@@ -373,7 +374,9 @@ fn parse_scalar_node(node: Node<'_, '_>) -> Option<f64> {
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    let [ax, ay, az] = a;
+    let [bx, by, bz] = b;
+    ax * bx + ay * by + az * bz
 }
 
 fn vec_len(v: [f64; 3]) -> f64 {

@@ -276,6 +276,7 @@ fn decodes_regions_units_transforms_multilump_wires_and_ownership_once() {
 
     let mut ir = base_ir();
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
     let stats = map_solids(
         &ctx,
         &mut ir,
@@ -283,6 +284,7 @@ fn decodes_regions_units_transforms_multilump_wires_and_ownership_once() {
         None,
         &std::collections::BTreeSet::new(),
         &mut losses,
+        &mut given_up,
     )
     .unwrap();
 
@@ -803,8 +805,18 @@ End-of-ACIS-data\n"
 
     let mut ir = base_ir();
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
     let display_only = BTreeSet::new();
-    let stats = map_solids(&ctx, &mut ir, &db, None, &display_only, &mut losses).unwrap();
+    let stats = map_solids(
+        &ctx,
+        &mut ir,
+        &db,
+        None,
+        &display_only,
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap();
     assert_eq!(stats.bodies_emitted, 1);
     assert_eq!(ir.geometry.edges.len(), 4);
     assert_eq!(ir.geometry.curves.len(), 4);
@@ -893,8 +905,18 @@ End-of-ACIS-data\n"
 
     let mut ir = base_ir();
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
     let display_only = BTreeSet::new();
-    let stats = map_solids(&ctx, &mut ir, &db, None, &display_only, &mut losses).unwrap();
+    let stats = map_solids(
+        &ctx,
+        &mut ir,
+        &db,
+        None,
+        &display_only,
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap();
     assert_eq!(stats.bodies_emitted, 1);
     assert_eq!(ir.geometry.pcurves.len(), 1);
     assert_eq!(
@@ -962,8 +984,18 @@ sphere-surface $-1 0 0 0 5 1 0 0 0 0 1 forward_v I I I I #\n"
 
     let mut ir = base_ir();
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
     let display_only = BTreeSet::new();
-    let stats = map_solids(&ctx, &mut ir, &db, None, &display_only, &mut losses).unwrap();
+    let stats = map_solids(
+        &ctx,
+        &mut ir,
+        &db,
+        None,
+        &display_only,
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap();
     assert_eq!(stats.bodies_emitted, 1);
     assert!(
         losses

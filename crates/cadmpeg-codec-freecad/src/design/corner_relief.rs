@@ -5,9 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
@@ -57,15 +55,11 @@ pub(super) fn is_corner_relief(object: &ObjectRecord, properties: &[&PropertyRec
     )
 }
 
-pub(super) fn read(
-    ctx: &DecodeContext<'_>,
-    owned: &[&PropertyRecord],
-    links: &Links<'_>,
-) -> Result<ReadCornerRelief, CodecError> {
-    Ok(ReadCornerRelief {
-        parameters: super::native_parameters(ctx, owned)?,
+pub(super) fn read(owned: &[&PropertyRecord], links: &Links<'_>) -> ReadCornerRelief {
+    ReadCornerRelief {
+        parameters: super::native_parameters(owned),
         cut: read_cut(owned, links),
-    })
+    }
 }
 
 fn read_cut(owned: &[&PropertyRecord], links: &Links<'_>) -> Result<ReadCut, &'static str> {

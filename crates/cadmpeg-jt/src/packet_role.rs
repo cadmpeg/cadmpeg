@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic roles of compressed JT topology packets.
 
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};

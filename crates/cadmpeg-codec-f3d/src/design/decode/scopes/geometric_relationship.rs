@@ -118,24 +118,16 @@ struct Side {
 
 impl<'a> Reader<'a, '_> {
     fn has_type(&self, index: u32, guid: &str, version: u32) -> bool {
-        self.types
-            .get(u64::from(index))
-            .is_some_and(|(saved_guid, saved_version)| {
-                saved_guid.eq_ignore_ascii_case(guid) && saved_version == version
-            })
+        self.types.version_of(index, guid) == Some(version)
     }
 
     fn frame(&self, index: u32) -> Option<&'a [u8]> {
-        let (start, paired) = self.records.frames(index).next()?;
+        let (start, paired) = self.records.sole_frame(self.source.window(), index)?;
         Some(self.source.child(start, paired)?.window())
     }
 
     fn open_frame(&self, index: u32) -> Option<&'a [u8]> {
-        let start = *self.records.offsets(index).first()?;
-        let end = self
-            .records
-            .next_offset(start.checked_add(1)?)
-            .unwrap_or(self.source.window().len());
+        let (start, end) = self.records.open_frame(self.source.window(), index)?;
         Some(self.source.child(start, end)?.window())
     }
 
@@ -517,6 +509,7 @@ pub(super) fn bind_numbered_paths(
     types: &crate::design::decode::meta::StreamTypes<'_>,
     scan: &ContainerScan<'_>,
     scopes: &mut [DesignParameterScope],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     if !scopes.iter().any(|scope| {
         matches!(
@@ -540,6 +533,7 @@ pub(super) fn bind_numbered_paths(
         .iter_mut()
         .filter(|scope| scope.kind() == DesignFeatureKind::GeometricRelationship)
     {
+        let id = scope.id.clone();
         let DesignScopePayloadMut::GeometricRelationship(Some(relationship)) = scope.payload_mut()
         else {
             continue;
@@ -552,7 +546,15 @@ pub(super) fn bind_numbered_paths(
             let Some(history) = reader.history(operand.table) else {
                 continue;
             };
-            operand.occurrence_path = numbered_path(&history, &numbers).unwrap_or_default();
+            match numbered_path(&history, &numbers) {
+                Some(path) => operand.occurrence_path = path,
+                None => losses.push(crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved.note(
+                    format!(
+                        "{id}: an occurrence number of the operation table {} of an operand names no occurrence, so the connector states no occurrence context.",
+                        operand.table,
+                    ),
+                )),
+            }
         }
     }
     Ok(())
@@ -584,6 +586,16 @@ pub(super) fn pose_losses(
     };
     let mut losses = Vec::new();
     for (lane, operand) in relationship.operands.iter().enumerate() {
+        if operand.occurrence_path.is_empty()
+            && !reader
+                .open_frame(operand.table)
+                .is_some_and(crate::xref::operation_pose::table_header_reads)
+        {
+            losses.push(crate::loss::F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
+                "{}: the operation table {} of an operand is not read, so the connector states no occurrence context.",
+                scope.id, operand.table,
+            )));
+        }
         let before = reader
             .history(operand.table)
             .map(|history| poses_before(&history, scope.record_index));

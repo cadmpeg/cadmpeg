@@ -4,7 +4,14 @@
 //! The reader frames the transmit header, the partition prefix, and each section
 //! of nodes, maps, and PMARK packets in stream order.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use super::instance::{read_status_instance, StatusInstance};
 use super::{
@@ -643,9 +650,22 @@ impl<'s> DeltasRecords<'s> {
                                         "Parasolid Deltas schema table overflow".into(),
                                     )
                                 })?;
-                                established.resize(new_len, None);
+                                let grow =
+                                    new_len.checked_sub(established.len()).ok_or_else(|| {
+                                        CodecError::Malformed(
+                                            "Parasolid Deltas schema table overflow".into(),
+                                        )
+                                    })?;
+                                established.try_reserve_exact(grow).map_err(|_| {
+                                    CodecError::Malformed(
+                                        "Parasolid Deltas schema table allocation failed".into(),
+                                    )
+                                })?;
+                                established.extend(std::iter::repeat_with(|| None).take(grow));
                             }
-                            established[idx] = Some(Rc::clone(definition));
+                            if let Some(slot) = established.get_mut(idx) {
+                                *slot = Some(Rc::clone(definition));
+                            }
                         }
                         result.definitions.append(&mut section.definitions);
                         result.events.append(&mut section.events);
@@ -760,10 +780,18 @@ impl<'s> DeltasRecords<'s> {
             let new_len = idx.checked_add(1).ok_or_else(|| {
                 CodecError::Malformed("Parasolid Deltas schema table overflow".into())
             })?;
-            established.resize(new_len, None);
+            let grow = new_len.checked_sub(established.len()).ok_or_else(|| {
+                CodecError::Malformed("Parasolid Deltas schema table overflow".into())
+            })?;
+            established.try_reserve_exact(grow).map_err(|_| {
+                CodecError::Malformed("Parasolid Deltas schema table allocation failed".into())
+            })?;
+            established.extend(std::iter::repeat_with(|| None).take(grow));
         }
         let definition = Rc::new(definition);
-        established[idx] = Some(Rc::clone(&definition));
+        if let Some(slot) = established.get_mut(idx) {
+            *slot = Some(Rc::clone(&definition));
+        }
         self.definitions.push(definition);
         Ok(())
     }

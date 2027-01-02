@@ -2,6 +2,8 @@
 //! Compressed NURBS surface decoding, evaluation, projection, and isocurve
 //! extraction for ISO 14739-1 compressed B-rep faces.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::space::{cross as vec_cross, vec_add, vec_len, vec_scale, vec_sub};
 use cadmpeg_core::convert::f64_from_index;
@@ -137,10 +139,7 @@ fn read_control_points(
         ));
     }
 
-    let mut pts = Vec::new();
-    pts.try_reserve_exact(total)
-        .map_err(|_| BitError::invalid(start, "control point allocation failed"))?;
-    pts.resize(total, [0.0; 3]);
+    let mut pts = ctx.alloc_filled(total, [0.0; 3], "PRC compressed NURBS control net")?;
 
     let p00 = reader.read_vec3()?;
     if let Some(slot) = pts.get_mut(0) {
@@ -154,9 +153,9 @@ fn read_control_points(
         let prev_j = j
             .checked_sub(1)
             .ok_or_else(|| BitError::invalid(start, "control net v index underflow"))?;
-        let prev = pts.get(prev_j).copied().unwrap_or([0.0; 3]);
+        let [px, py, pz] = pts.get(prev_j).copied().unwrap_or([0.0; 3]);
         if let Some(slot) = pts.get_mut(j) {
-            *slot = [prev[0] + dx, prev[1] + dy, prev[2] + dz];
+            *slot = [px + dx, py + dy, pz + dz];
         }
     }
 
@@ -173,9 +172,9 @@ fn read_control_points(
         let dx = f64::from(reader.read_i32_varbits(iso_width)?) * nurbs_tolerance;
         let dy = f64::from(reader.read_i32_varbits(iso_width)?) * nurbs_tolerance;
         let dz = f64::from(reader.read_i32_varbits(iso_width)?) * nurbs_tolerance;
-        let prev = pts.get(prev_idx).copied().unwrap_or([0.0; 3]);
+        let [px, py, pz] = pts.get(prev_idx).copied().unwrap_or([0.0; 3]);
         if let Some(slot) = pts.get_mut(curr_idx) {
-            *slot = [prev[0] + dx, prev[1] + dy, prev[2] + dz];
+            *slot = [px + dx, py + dy, pz + dz];
         }
     }
 
@@ -251,7 +250,8 @@ fn read_control_points(
                 );
                 vec_add(predicted, delta)
             };
-            if !point[0].is_finite() || !point[1].is_finite() || !point[2].is_finite() {
+            let [px, py, pz] = point;
+            if !px.is_finite() || !py.is_finite() || !pz.is_finite() {
                 return Err(BitError::invalid(
                     reader.bit_pos(),
                     "decompressed NURBS control point is not finite",
@@ -291,17 +291,18 @@ fn reconstruct_pseudo_uniform(raw: [f64; 2], distinct: usize) -> Vec<f64> {
     }
     // Each negative stored value encodes `ratio - 1.0` relative to the uniform
     // interior span width; a zero second value encodes ratio 1.0.
-    let r0 = if raw[0] < 0.0 {
-        1.0 + raw[0]
-    } else if raw[0] > 0.0 {
-        raw[0]
+    let [raw0, raw1] = raw;
+    let r0 = if raw0 < 0.0 {
+        1.0 + raw0
+    } else if raw0 > 0.0 {
+        raw0
     } else {
         1.0
     };
-    let r1 = if raw[1] < 0.0 {
-        1.0 + raw[1]
-    } else if raw[1] > 0.0 {
-        raw[1]
+    let r1 = if raw1 < 0.0 {
+        1.0 + raw1
+    } else if raw1 > 0.0 {
+        raw1
     } else {
         1.0
     };
@@ -320,7 +321,7 @@ fn reconstruct_pseudo_uniform(raw: [f64; 2], distinct: usize) -> Vec<f64> {
             .filter_map(|k| Some(f64_from_index(k)? / span_count))
             .collect();
     }
-    let mut vals = Vec::with_capacity(distinct);
+    let mut vals = Vec::new();
     vals.push(0.0);
     let mut acc = r0 / total;
     vals.push(acc);
@@ -418,7 +419,7 @@ fn read_knot_vector(
             let vals = reconstruct_pseudo_uniform(pair, distinct);
             (vals, KnotForm::PseudoUniform { raw: pair })
         } else {
-            let mut vals = Vec::with_capacity(distinct);
+            let mut vals = Vec::new();
             vals.push(0.0);
             let mut acc = 0.0;
             for &delta in &raw {
@@ -679,10 +680,14 @@ pub(crate) fn eval_surface(
             let blend = n_u * n_v * wt;
             let blend_u = dn_u * n_v * wt;
             let blend_v = n_u * dn_v * wt;
-            for c in 0..3 {
-                sum[c] += pole[c] * blend;
-                sum_u[c] += pole[c] * blend_u;
-                sum_v[c] += pole[c] * blend_v;
+            for ((s, su), (sv_acc, p)) in sum
+                .iter_mut()
+                .zip(sum_u.iter_mut())
+                .zip(sum_v.iter_mut().zip(pole))
+            {
+                *s += p * blend;
+                *su += p * blend_u;
+                *sv_acc += p * blend_v;
             }
             weight += blend;
             weight_u += blend_u;
@@ -692,16 +697,20 @@ pub(crate) fn eval_surface(
     if !nurbs_weight_holds(weight, largest, pu, pv) {
         return None;
     }
-    let point = [sum[0] / weight, sum[1] / weight, sum[2] / weight];
+    let [sx, sy, sz] = sum;
+    let [sux, suy, suz] = sum_u;
+    let [svx, svy, svz] = sum_v;
+    let point = [sx / weight, sy / weight, sz / weight];
+    let [ptx, pty, ptz] = point;
     let du = [
-        (sum_u[0] - point[0] * weight_u) / weight,
-        (sum_u[1] - point[1] * weight_u) / weight,
-        (sum_u[2] - point[2] * weight_u) / weight,
+        (sux - ptx * weight_u) / weight,
+        (suy - pty * weight_u) / weight,
+        (suz - ptz * weight_u) / weight,
     ];
     let dv = [
-        (sum_v[0] - point[0] * weight_v) / weight,
-        (sum_v[1] - point[1] * weight_v) / weight,
-        (sum_v[2] - point[2] * weight_v) / weight,
+        (svx - ptx * weight_v) / weight,
+        (svy - pty * weight_v) / weight,
+        (svz - ptz * weight_v) / weight,
     ];
     Some((point, du, dv))
 }
@@ -756,11 +765,8 @@ pub(crate) fn extract_boundary_curve(
 ) -> Option<BoundaryCurve> {
     let (degree, knots, poles, weights) = match side {
         0 => {
-            let mut poles = Vec::with_capacity(surf.count_v);
-            let mut ws = surf
-                .weights
-                .as_ref()
-                .map(|_| Vec::with_capacity(surf.count_v));
+            let mut poles = Vec::new();
+            let mut ws = surf.weights.as_ref().map(|_| Vec::new());
             for j in 0..surf.count_v {
                 poles.push(*surf.control_points.get(j)?);
                 if let (Some(dst), Some(src)) = (ws.as_mut(), surf.weights.as_ref()) {
@@ -771,11 +777,8 @@ pub(crate) fn extract_boundary_curve(
         }
         2 => {
             let row = surf.count_u.checked_sub(1)?.checked_mul(surf.count_v)?;
-            let mut poles = Vec::with_capacity(surf.count_v);
-            let mut ws = surf
-                .weights
-                .as_ref()
-                .map(|_| Vec::with_capacity(surf.count_v));
+            let mut poles = Vec::new();
+            let mut ws = surf.weights.as_ref().map(|_| Vec::new());
             for j in 0..surf.count_v {
                 let idx = row.checked_add(j)?;
                 poles.push(*surf.control_points.get(idx)?);
@@ -786,11 +789,8 @@ pub(crate) fn extract_boundary_curve(
             (surf.degree_v, surf.knots_v.clone(), poles, ws)
         }
         1 => {
-            let mut poles = Vec::with_capacity(surf.count_u);
-            let mut ws = surf
-                .weights
-                .as_ref()
-                .map(|_| Vec::with_capacity(surf.count_u));
+            let mut poles = Vec::new();
+            let mut ws = surf.weights.as_ref().map(|_| Vec::new());
             for i in 0..surf.count_u {
                 let idx = i.checked_mul(surf.count_v)?;
                 poles.push(*surf.control_points.get(idx)?);
@@ -802,11 +802,8 @@ pub(crate) fn extract_boundary_curve(
         }
         3 => {
             let last_v = surf.count_v.checked_sub(1)?;
-            let mut poles = Vec::with_capacity(surf.count_u);
-            let mut ws = surf
-                .weights
-                .as_ref()
-                .map(|_| Vec::with_capacity(surf.count_u));
+            let mut poles = Vec::new();
+            let mut ws = surf.weights.as_ref().map(|_| Vec::new());
             for i in 0..surf.count_u {
                 let idx = i.checked_mul(surf.count_v)?.checked_add(last_v)?;
                 poles.push(*surf.control_points.get(idx)?);

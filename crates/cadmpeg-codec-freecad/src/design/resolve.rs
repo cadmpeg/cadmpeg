@@ -693,10 +693,9 @@ fn feature_owners(ir: &CadIr) -> HashMap<FeatureId, String> {
 /// The kind and the number of the edge or the face that the sub-element name
 /// `name` ends with, after the last `.` of a mapped name.
 fn indexed(name: &str) -> Option<(&'static str, usize)> {
-    let indexed = name.rsplit('.').next()?;
     ["Edge", "Face"]
         .into_iter()
-        .find_map(|kind| Some((kind, indexed.strip_prefix(kind)?.parse().ok()?)))
+        .find_map(|kind| Some((kind, crate::native::element_index(name, kind)?)))
 }
 
 /// The unique topology record mapped to `(property, kind, index)`.
@@ -800,7 +799,8 @@ mod tests {
     };
     use cadmpeg_ir::CadIr;
 
-    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml, ValueRecord};
+    use crate::native::{PropertyBody, PropertyRecord, RetainedXml, ValueRecord};
+    use crate::property_type::PropertyFamily;
     use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
     #[test]

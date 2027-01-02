@@ -3,6 +3,8 @@
 //! SAT and external binary SAB streams through `cadmpeg-asm` into `CadIr`.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::HashMap;
 
@@ -59,7 +61,7 @@ impl<'a> AcdsBinder<'a> {
         Self {
             records,
             by_handle,
-            used: vec![false; records.len()],
+            used: records.iter().map(|_| false).collect(),
             non_empty_indices,
             external_entity_count,
         }
@@ -77,13 +79,13 @@ impl<'a> AcdsBinder<'a> {
         let ent_h = entity_handle.and_then(acis::parse_hex_handle);
         if let Some(h) = ent_h {
             if let Some(idx) = self.take_matching_handle(h) {
-                return Some(self.records[idx].asm_data.as_slice());
+                return self.records.get(idx).map(|rec| rec.asm_data.as_slice());
             }
         }
         let hist_h = history_handle.and_then(acis::parse_hex_handle);
         if let Some(h) = hist_h {
             if let Some(idx) = self.take_matching_handle(h) {
-                return Some(self.records[idx].asm_data.as_slice());
+                return self.records.get(idx).map(|rec| rec.asm_data.as_slice());
             }
         }
         if self.external_entity_count == 1 {
@@ -91,16 +93,18 @@ impl<'a> AcdsBinder<'a> {
                 .non_empty_indices
                 .iter()
                 .copied()
-                .filter(|&i| !self.used[i]);
+                .filter(|&i| !self.used.get(i).copied().unwrap_or(true));
             if let (Some(idx), None) = (unused.next(), unused.next()) {
-                let rec = &self.records[idx];
+                let rec = self.records.get(idx)?;
                 let rec_h = rec
                     .entity_handle
                     .as_deref()
                     .and_then(acis::parse_hex_handle);
                 let handles_conflict = ent_h.is_some() && rec_h.is_some();
                 if !handles_conflict {
-                    self.used[idx] = true;
+                    if let Some(slot) = self.used.get_mut(idx) {
+                        *slot = true;
+                    }
                     return Some(rec.asm_data.as_slice());
                 }
             }
@@ -113,7 +117,7 @@ impl<'a> AcdsBinder<'a> {
     pub(crate) fn report_unmatched(&self, losses: &mut Vec<LossNote>) {
         let mut unmatched = 0_usize;
         for &idx in &self.non_empty_indices {
-            if !self.used[idx] {
+            if !self.used.get(idx).copied().unwrap_or(true) {
                 unmatched = unmatched.checked_add(1).unwrap_or(unmatched);
             }
         }
@@ -127,9 +131,11 @@ impl<'a> AcdsBinder<'a> {
     fn take_matching_handle(&mut self, handle: u64) -> Option<usize> {
         let indices = self.by_handle.get(&handle)?;
         for &idx in indices {
-            if !self.used[idx] {
-                self.used[idx] = true;
-                return Some(idx);
+            if let Some(slot) = self.used.get_mut(idx) {
+                if !*slot {
+                    *slot = true;
+                    return Some(idx);
+                }
             }
         }
         None
@@ -171,10 +177,24 @@ pub(crate) fn decode_acis_stream(
         return Ok(Vec::new());
     }
 
-    let (mut brep, scale_factor) = if is_binary {
-        decode_sab_bytes(ctx, kind, label, bytes, drawing_scale, losses)?
-    } else {
-        decode_sat_bytes(ctx, kind, label, bytes, drawing_scale, losses)?
+    let mut part_losses = Vec::new();
+    let outcome = ctx.run_part(|| {
+        if is_binary {
+            decode_sab_bytes(ctx, kind, label, bytes, drawing_scale, &mut part_losses)
+        } else {
+            decode_sat_bytes(ctx, kind, label, bytes, drawing_scale, &mut part_losses)
+        }
+    })?;
+    losses.extend(part_losses);
+    let (mut brep, scale_factor) = match outcome {
+        Ok(pair) => pair,
+        Err(err) => {
+            losses.push(
+                DxfLossCode::AcisDecodeFailed
+                    .note(format!("{} {label} failed to decode: {err}", kind.label())),
+            );
+            return Ok(Vec::new());
+        }
     };
 
     let Some(mut brep) = brep.take() else {

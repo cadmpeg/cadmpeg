@@ -1318,3 +1318,22 @@ fn a_pcurve_that_leaves_the_edge_is_refused_where_its_knot_width_overflows() {
     };
     assert!(!on_edge(&surface, &pcurve, &curve, [0.0, 1.0], EXACT, None));
 }
+
+#[test]
+fn a_cylinder_face_without_pcurves_derives_them_from_its_edges() {
+    let tau = std::f64::consts::TAU;
+    let mut brep = open_face(unit_cylinder(), vec![loop_of(vec![0]), loop_of(vec![1])]);
+    brep.vertices = vec![[1.0, 0.0, 0.0], [1.0, 0.0, 1.0]];
+    brep.nurbs_curves = vec![ring(1.0, 0.0), ring(1.0, 1.0)];
+    brep.edges = vec![edge([0, 0], 0, [0.0, tau]), edge([1, 1], 1, [0.0, tau])];
+    brep.oriented_edges = [(0, true), (1, false)]
+        .map(|(edge, orientation)| OrientedEdgeRecord {
+            edge,
+            orientation,
+            pcurve: None,
+        })
+        .to_vec();
+    let converted = nurbs_only(&brep).expect("convert");
+    assert_pcurves_within(&converted.brep, 1, [0.0, 1.0], 1e-6);
+    assert_eq!(converted.brep.nurbs_pcurves.len(), 2);
+}

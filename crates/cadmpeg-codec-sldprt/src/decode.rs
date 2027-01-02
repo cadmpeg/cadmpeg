@@ -3455,7 +3455,11 @@ fn build_ir(
     }
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
-        ctx, &histories, &mut lanes, linear,
+        ctx,
+        &histories,
+        &mut lanes,
+        linear,
+        &|lane, at| exact_profiles.reads_dimension(lane, at),
     )?);
     crate::resolved_features::assembly::tag_mark_references(&mut lanes, &mark_spans);
     crate::resolved_features::bindings::bind_scalar_operands_beside(
@@ -3464,6 +3468,7 @@ fn build_ir(
         &mut supplemental_config_lanes,
         &lanes,
         linear,
+        &|lane, at| exact_profiles.reads_dimension(lane, at),
     )?;
     crate::resolved_features::bindings::bind_shared_sketch_objects(
         &histories,
@@ -3582,6 +3587,7 @@ fn build_ir(
                 &mut supplemental_config_lanes,
                 &lanes,
                 linear,
+                &|lane, at| exact_profiles.reads_dimension(lane, at),
             )?,
         );
         crate::resolved_features::bindings::bind_shared_sketch_objects(

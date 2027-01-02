@@ -2,6 +2,7 @@
 //! Versioned `native.iges` physical cards and entity records.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -2379,7 +2380,7 @@ pub(crate) fn store(
     let native_schedule =
         Schedule::at_once(cadmpeg_core::parallelism()).when(directory.len() >= 1024);
     let built = native_schedule.map_chunks(directory, NATIVE_ITEM_CHUNK, build_entity);
-    let mut entities = Vec::with_capacity(directory.len());
+    let mut entities = Vec::new();
     for item in built {
         let (entity, entry_edges) = item?;
         parameter_resolver.push_edges(entity.directory_sequence, entry_edges);
@@ -2543,7 +2544,7 @@ pub(crate) fn store(
             "color",
         ),
     };
-    let mut display_attributes = Vec::with_capacity(directory.len());
+    let mut display_attributes = Vec::new();
     display_attributes.extend(native_schedule.map_chunks(
         directory,
         NATIVE_ITEM_CHUNK,
