@@ -641,3 +641,129 @@ fn a_join_envelope_cap_names_its_selections_across_forks() {
         F3dLossCode::FeatureProfileJoinEnvelopeCapped.kind()
     );
 }
+
+#[test]
+fn arrangement_faces_cache_nurbs_spans_lazily_within_the_byte_limit() {
+    let (sketch, entities) = spline_triangle_sketch(QUADRATIC.to_vec(), false);
+    let spline_index = entities
+        .iter()
+        .position(|entity| matches!(entity.geometry.curve(), Some(PlanarCurve::Nurbs(_))))
+        .expect("spline entity");
+    let PlanarCurve::Nurbs(curve) = entities[spline_index].geometry.curve().unwrap() else {
+        unreachable!();
+    };
+    let work = super::local_profile_work();
+    let interior = [Point2::new(2.0, 1.0)];
+    let on_spline = Point2::new(3.0, 1.0);
+
+    crate::test_support::with_decode_context(|ctx| {
+        let faces = super::super::sketch_arrangement_faces(
+            &sketch,
+            &entities,
+            EPS_DENSIFICATION_REGION,
+            &work,
+            ctx,
+        )
+        .unwrap()
+        .expect("faces");
+
+        let bounded = super::super::ArrangementFaces::new(faces, &entities, 0);
+        assert!(bounded.nurbs_spans.slots.is_empty());
+        assert!(bounded.faces[0].on_ring(
+            on_spline,
+            &entities,
+            &bounded.nurbs_spans,
+            EPS_DENSIFICATION_REGION
+        ));
+        assert!(!bounded.faces[0].on_ring(
+            interior[0],
+            &entities,
+            &bounded.nurbs_spans,
+            EPS_DENSIFICATION_REGION
+        ));
+
+        let cached = super::super::ArrangementFaces::new(
+            bounded.faces,
+            &entities,
+            MAX_CACHED_ARRANGEMENT_SPAN_BYTES,
+        );
+        let slot = cached.nurbs_spans.slots.get(&spline_index).expect("slot");
+        assert!(slot.get().is_none(), "spans must stay lazy until queried");
+
+        let mut first_ptr = None;
+        for _ in 0..2 {
+            let hit = cached.nurbs_spans.with_spans(spline_index, curve, |spans| {
+                let ptr = std::ptr::from_ref(spans);
+                match first_ptr {
+                    None => first_ptr = Some(ptr),
+                    Some(prev) => assert_eq!(ptr, prev, "spans rebuilt instead of reused"),
+                }
+                spans.passes([0.0, 1.0], on_spline, EPS_DENSIFICATION_REGION)
+            });
+            assert!(hit);
+        }
+        assert!(slot.get().is_some());
+
+        let work_shared = super::local_profile_work();
+        let work_plain = super::local_profile_work();
+        let expected = arrangement_region_containing_points(
+            &sketch,
+            &entities,
+            &interior,
+            EPS_DENSIFICATION_REGION,
+            &work_plain,
+            ctx,
+        )
+        .unwrap()
+        .map(|found| found.region);
+        let shared =
+            work_shared.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
+                (0..3)
+                    .map(|_| {
+                        work_shared.reusing_arrangement(
+                            &sketch,
+                            &entities,
+                            EPS_DENSIFICATION_REGION,
+                            || {
+                                arrangement_region_containing_points(
+                                    &sketch,
+                                    &entities,
+                                    &interior,
+                                    EPS_DENSIFICATION_REGION,
+                                    &work_shared,
+                                    ctx,
+                                )
+                                .unwrap()
+                                .map(|found| found.region)
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            });
+        assert!(expected.is_some());
+        assert_eq!(shared, vec![expected.clone(), expected.clone(), expected]);
+        assert_eq!(
+            work_shared.arrangement.consumed(),
+            work_plain.arrangement.consumed()
+        );
+    });
+
+    let (square, square_entities) = square_sketch();
+    crate::test_support::with_decode_context(|ctx| {
+        let faces = super::super::sketch_arrangement_faces(
+            &square,
+            &square_entities,
+            EPS_SHARED_ARRANGEMENT,
+            &super::local_profile_work(),
+            ctx,
+        )
+        .unwrap()
+        .expect("square faces");
+        let arranged = super::super::ArrangementFaces::new(
+            faces,
+            &square_entities,
+            MAX_CACHED_ARRANGEMENT_SPAN_BYTES,
+        );
+        assert!(arranged.nurbs_spans.slots.is_empty());
+    });
+}
