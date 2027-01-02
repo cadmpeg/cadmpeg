@@ -595,6 +595,7 @@ fn walk_feature_in_scope(
         assumed_tail: std::cell::Cell::new(false),
         assumed_body: std::cell::Cell::new(false),
         assumed_node: std::cell::Cell::new(false),
+        assumed_chain: std::cell::Cell::new(false),
         target_bodies: Vec::new(),
         prefix: &env.prefix,
         brep_source,
@@ -710,6 +711,12 @@ fn walk_feature_in_scope(
     if walker.assumed_node.get() {
         losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
             "feature {}: the recipe of a Combine tool of another component names no body of that component; the tool is assumed to be the current body that its body browser node names (DR-5449)",
+            feature.id
+        )).with_entity(feature.id.as_str()));
+    }
+    if walker.assumed_chain.get() {
+        losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
+            "feature {}: the last Design link in the recipe of a body tool of another component names no single body of that component; the tool is assumed to be the body whose links agree best with all links of the recipe (DR-5449)",
             feature.id
         )).with_entity(feature.id.as_str()));
     }
@@ -1761,7 +1768,7 @@ impl<'a> OperandSlots<'a> {
         }
 
         for scope in &records.design_parameter_scopes {
-            if let (Some(stream), Some((record, placed))) = (
+            if let (Some(stream), Some((record, slot, evidence))) = (
                 native_stream(&scope.id),
                 crate::history::input_states::direct_hole_start_face(
                     scope,
@@ -1770,10 +1777,7 @@ impl<'a> OperandSlots<'a> {
             ) {
                 faces
                     .entry((stream, scope.record_index, record))
-                    .or_insert(Some((
-                        vec![placed.slot],
-                        placed.evidence() != StartFaceEvidence::Stated,
-                    )));
+                    .or_insert(Some((vec![slot], evidence != StartFaceEvidence::Stated)));
             }
         }
 
@@ -3453,6 +3457,7 @@ struct FeatureWalker<'a, 'b> {
     assumed_tail: std::cell::Cell<bool>,
     assumed_body: std::cell::Cell<bool>,
     assumed_node: std::cell::Cell<bool>,
+    assumed_chain: std::cell::Cell<bool>,
     target_bodies: Vec<EntityRef>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
@@ -3975,6 +3980,10 @@ impl FeatureWalker<'_, '_> {
                     .filter(|body| entity_brep_source(body.id()) == Some(source))?;
                 if component.named_by_node {
                     self.assumed_node.set(true);
+                    return Some((vec![body], Exactness::Inferred));
+                }
+                if component.named_by_chain {
+                    self.assumed_chain.set(true);
                     return Some((vec![body], Exactness::Inferred));
                 }
                 return Some((vec![body], Exactness::Derived));

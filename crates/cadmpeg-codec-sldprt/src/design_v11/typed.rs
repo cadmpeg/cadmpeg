@@ -876,8 +876,8 @@ impl SketchNotes {
             notes.push(SldprtLossCode::DesignSketchDimensionUnstated.note(format!(
                 "{} dimensions of sketch objects have no relation in the design, or an offset that \
                  states its distance without them: the geometry does not have the stored value, \
-                 the design does not name an operand or the parameter, or the class has no known \
-                 relation: {}",
+                 the design does not name an operand or the parameter, the dimension measures the \
+                 size of a curve outside the sketch, or the class has no known relation: {}",
                 self.unstated_dimensions.len(),
                 NamedCount::of(self.unstated_dimensions),
             )));

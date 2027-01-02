@@ -830,6 +830,8 @@ pub(crate) mod sketch_dim_compact_operand {
 pub(crate) mod sketch_dim_short_operand {
     /// Record length in bytes. Spec §5.5.
     pub(crate) const LEN: usize = 22;
+    /// Offset of `point_index` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const POINT_INDEX: usize = 18;
 }
 
 /// Byte offsets for the `sketch_dim_after_operands` record.

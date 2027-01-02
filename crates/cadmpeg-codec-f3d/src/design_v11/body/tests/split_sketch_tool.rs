@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn with_sketch_lines(mut document: Document) -> Document {
+pub(super) fn with_sketch_lines(mut document: Document) -> Document {
     use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};

@@ -30,6 +30,26 @@ pub(crate) fn align_prefix_fixture(form: DesignAlignForm) -> (Vec<u8>, DesignPar
     let mut identity = Vec::new();
     super::lp_utf16(&mut identity, "00000000-0000-0000-0000-000000000000");
     bytes[compact::IDENTITY_LENGTH + shift..compact::TAIL_ZERO + shift].copy_from_slice(&identity);
+    let scope = align_scope(length);
+    (bytes, scope)
+}
+
+/// The prefix of [`align_prefix_fixture`] with the type of each referenced
+/// record inline.
+pub(crate) fn typed_align_prefix_fixture(form: DesignAlignForm) -> (Vec<u8>, DesignParameterScope) {
+    let (plain, _) = align_prefix_fixture(form);
+    let shift = plain.len() - compact::LEN;
+    let mut bytes = plain[..compact::FIRST_MARKER + shift].to_vec();
+    super::typed_local_reference(&mut bytes, 806, "00000000-0000-0000-0000-000000000001");
+    bytes.extend_from_slice(&plain[compact::SOURCE_CODE + shift..compact::SECOND_MARKER + shift]);
+    super::typed_local_reference(&mut bytes, 802, "00000000-0000-0000-0000-000000000002");
+    bytes.extend_from_slice(&plain[compact::IDENTITY_LENGTH + shift..]);
+    let scope = align_scope(bytes.len());
+    (bytes, scope)
+}
+
+/// An Align scope whose prefix has `length` bytes.
+fn align_scope(length: usize) -> DesignParameterScope {
     let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#800",
         DesignFeatureKind::Align,
@@ -46,7 +66,7 @@ pub(crate) fn align_prefix_fixture(form: DesignAlignForm) -> (Vec<u8>, DesignPar
             draft.layout_fixture_tail();
         })
         .unwrap();
-    (bytes, scope)
+    scope
 }
 
 pub(crate) fn align_archive(

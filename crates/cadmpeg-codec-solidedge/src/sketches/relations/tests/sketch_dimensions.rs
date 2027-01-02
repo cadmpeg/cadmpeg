@@ -572,6 +572,11 @@ fn shorter_two_operand_dimensions_refuse_operands_without_a_point() {
         put_u32(&mut dimension, base, 2);
         put_u32(&mut dimension, base + 4, 200);
         put_u32(&mut dimension, base + 4 + width, 201);
+        if width == 22 {
+            for entry in [base + 4, base + 4 + width] {
+                put_u32(&mut dimension, entry + 18, 9);
+            }
+        }
         put_f64(&mut dimension, base + 20 + 2 * width, 0.01);
         let result = dimension_doc(dimension, false, vec![]);
         assert!(charges(&result, SolidEdgeLossCode::SketchRelationsUnread));
