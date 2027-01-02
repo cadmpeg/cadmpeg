@@ -593,6 +593,7 @@ fn a_long_coil_in_a_reflected_support_frame_has_no_placement() {
 
 #[test]
 fn a_coil_that_no_support_places_is_charged_as_unbound() {
+    use cadmpeg_f3d_native::records::feature::coil::DesignCoilExtent;
     const DESIGN: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
     let (bytes, scope, mut header, _) = fixture();
     let mut scope = version_twelve(scope, 578, vec![100, 300, 301, 302, 41, 303, 304, 305]);
