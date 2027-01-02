@@ -92,7 +92,7 @@ impl ParameterTable {
     /// is `0`.
     pub(crate) fn real(&self, index: u32) -> Option<f64> {
         match self.reals(index)?.as_slice() {
-            [value] => Some(value),
+            [value] => Some(*value),
             _ => None,
         }
     }
