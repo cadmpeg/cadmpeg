@@ -662,7 +662,7 @@ impl<'a> Parser<'a> {
             self.tick_node()?;
             match child.tag_name().name() {
                 "material" => self.parse_material(child),
-                "mesh" => self.parse_mesh(child)?,
+                "mesh" => self.parse_mesh(child),
                 "include" => {
                     let file = child.attribute("file").unwrap_or("<unnamed>");
                     self.model.losses.push(
@@ -704,7 +704,7 @@ impl<'a> Parser<'a> {
         );
     }
 
-    fn parse_mesh(&mut self, node: Node<'a, 'a>) -> Result<(), CodecError> {
+    fn parse_mesh(&mut self, node: Node<'a, 'a>) {
         let attrs = self.resolve_attrs(node, "mesh", "");
         let scale = attrs
             .get("scale")
@@ -734,7 +734,7 @@ impl<'a> Parser<'a> {
                     faces: Vec::new(),
                 },
             );
-            return Ok(());
+            return;
         }
 
         let mut vertices = Vec::new();
@@ -750,7 +750,7 @@ impl<'a> Parser<'a> {
                     .push(MjcfLossCode::UnsupportedGeom.note(format!(
                         "MJCF mesh \"{name}\" exceeds maximum vertex count of {MAX_MESH_VERTICES}"
                     )));
-                return Ok(());
+                return;
             }
             let [sx, sy, sz] = scale;
             for chunk in nums.chunks_exact(3) {
@@ -773,7 +773,7 @@ impl<'a> Parser<'a> {
                     .push(MjcfLossCode::UnsupportedGeom.note(format!(
                         "MJCF mesh \"{name}\" exceeds maximum face count of {MAX_MESH_FACES}"
                     )));
-                return Ok(());
+                return;
             }
             for chunk in idxs.chunks_exact(3) {
                 if let &[a, b, c] = chunk {
@@ -783,7 +783,6 @@ impl<'a> Parser<'a> {
         }
 
         self.model.meshes.insert(name, MjcfMesh { vertices, faces });
-        Ok(())
     }
 
     fn parse_worldbody(&mut self, world: Node<'a, 'a>) -> Result<(), CodecError> {
