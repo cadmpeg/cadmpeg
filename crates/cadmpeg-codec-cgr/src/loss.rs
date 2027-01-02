@@ -77,6 +77,7 @@ mod tests {
         let expected = [
             (CgrLossCode::ContainerNoncanonical, "container.noncanonical"),
             (CgrLossCode::DirectoryUnreadable, "directory.unreadable"),
+            (CgrLossCode::StreamOutOfFile, "stream.out-of-file"),
             (CgrLossCode::MetadataUnreadable, "metadata.unreadable"),
             (
                 CgrLossCode::MetadataHeaderControlsOmitted,
