@@ -30,6 +30,7 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -4592,19 +4593,10 @@ fn stage_brep_carriers(
             }
         }
     }
-    let geometry = staged.draft.geometry_mut();
-    for source in geometry
-        .surfaces
-        .iter_mut()
-        .filter_map(|surface| surface.source_object.as_mut())
-        .chain(
-            geometry
-                .curves
-                .iter_mut()
-                .filter_map(|curve| curve.source_object.as_mut()),
-        )
-    {
-        source.geometry_role = Some(cadmpeg_ir::SourceGeometryRole::Support);
+    for (_, source) in CarrierRef::all_mut(staged.draft.geometry_mut()) {
+        if let Some(source) = source {
+            source.geometry_role = Some(cadmpeg_ir::SourceGeometryRole::Support);
+        }
     }
     Ok(BrepCarrierDraft {
         staged,

@@ -1610,7 +1610,12 @@ impl<'ir> Writer<'ir> {
         let turn = self
             .turn
             .filter(|_| self.stack.len() == 1 || placed.is_some());
-        let (schemas, properties) = self.physics.occurrence(&occurrence.id, above, turn);
+        let (schemas, properties) = self.physics.occurrence(
+            &occurrence.id,
+            above,
+            turn,
+            &mut self.unwritten.physics_properties,
+        );
         let mut placement = Placement {
             resets: placed.is_some(),
             turn,

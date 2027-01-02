@@ -674,3 +674,51 @@ fn an_annotation_plane_lists_an_occurrence_in_a_select_wrapper() {
         ([10., 20., 35.], Some([3., 4.]))
     );
 }
+
+#[test]
+fn a_list_in_a_select_wrapper_reads_as_the_list() {
+    let read = |records: &str| {
+        let result = decode_inline(records);
+        let losses = result.report().losses.iter();
+        (
+            cadmpeg_core::serde_erase::json::to_value(&result.ir().model).expect("model"),
+            cadmpeg_core::serde_erase::json::to_value(&result.ir().geometry).expect("geometry"),
+            losses.map(|loss| loss.message.clone()).collect::<Vec<_>>(),
+        )
+    };
+    let datums = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#6=SHAPE_ASPECT('face','',#5,.T.);
+#7=DATUM('',$,#5,.F.,'A');
+#11=(LENGTH_MEASURE_WITH_UNIT() MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(LENGTH_MEASURE(1.5),#1) REPRESENTATION_ITEM(''));
+#20=DATUM_REFERENCE(1,#7);
+#31=PERPENDICULARITY_TOLERANCE('common','',#11,#6,(#20));
+#99=UNRESOLVED_PRODUCT();";
+    let strokes = "#50=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(2.,0.,0.)));
+#51=TESSELLATED_CURVE_SET('',#50,((1,2),(2,3)));
+#52=TESSELLATED_GEOMETRIC_SET('',(#51));
+#53=TESSELLATED_ANNOTATION_OCCURRENCE('',(),#52);";
+    let items = "#50=DRAUGHTING_CALLOUT('size',(#21,#42));
+#51=ANNOTATION_PLANE('',(),#30,(#50));
+#52=DRAUGHTING_MODEL('',(#50,#51),#2);
+#53=DRAUGHTING_MODEL_ITEM_ASSOCIATION('','',#10,#52,#50);";
+    let set = MODEL.replace("#7,#4,#11)", "#7,#4,#60)") + "#60=GEOMETRIC_SET('',(#11));";
+    for (source, list) in [
+        (datums.to_owned(), "(#20)"),
+        (format!("{MODEL}{strokes}"), "(#51)"),
+        (format!("{MODEL}{items}"), "(#21,#42)"),
+        (format!("{MODEL}{items}"), "(#50))"),
+        (format!("{MODEL}{items}"), "(#50,#51)"),
+        (set, "(#11));"),
+    ] {
+        assert!(source.contains(list), "{list}");
+        let end = list.trim_end_matches([')', ';']);
+        let inner = format!("{end})");
+        let wrapped = source.replace(
+            list,
+            &list.replacen(&inner, &format!("SELECT_WRAPPER({inner})"), 1),
+        );
+        assert_ne!(wrapped, source);
+        assert_eq!(read(&wrapped), read(&source), "{list}");
+    }
+}

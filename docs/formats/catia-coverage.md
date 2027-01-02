@@ -364,9 +364,11 @@ current levels require those matrices and representative fixtures.
   `catia:range` (for a `Range` whose length is not four), and
   `history.parameter-domains-native` counts these parameters. A finite
   `Tolerance` pair `[lower, upper]` with `lower < upper` on a quantity parameter
-  transfers as neutral `Tolerance::Deviations` in canonical units; any other
-  nonempty `Tolerance` stays native under `catia:tolerance` and
-  `history.parameter-tolerance-native` counts these parameters.
+  transfers as neutral `Tolerance::Deviations` in canonical units. A reversed or
+  equal nonzero pair of that kind stays native under `catia:lower_deviation` and
+  `catia:upper_deviation`, any other nonempty `Tolerance` stays native under
+  `catia:tolerance`, and `history.parameter-tolerance-native` counts all these
+  parameters.
 - An active rule or law transfers as a parameter program, and each output that
   only it drives is assigned by that program. The program holds neutral
   statements where every construct has a neutral form and every output is a

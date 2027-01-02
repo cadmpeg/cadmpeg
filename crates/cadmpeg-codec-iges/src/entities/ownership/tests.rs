@@ -89,3 +89,23 @@ fn visit_fixed_items_rejects_zero_stride_without_panicking() {
     super::visit_fixed_items(&record, 1, 2, 1, &mut |index, _| visited.push(index));
     assert_eq!(visited, [2, 3]);
 }
+
+#[test]
+fn unreadable_owner_flag_keeps_its_readable_support_pointer() {
+    for claim in ["1E999", "bad", "3Hbad"] {
+        let result = decode(owned_test_file(&[
+            OwnedTestEntity::new(108, 0, "PLANE", "00000000", "108,0,0,1,0,0,0,0,0,0;"),
+            OwnedTestEntity::new(144, 0, "OWNER", "00000000", format!("144,1,{claim},0;")),
+        ]));
+        assert_eq!(result.ir().geometry.surfaces.len(), 1);
+        // The entry of the plane states it independent.
+        assert_eq!(
+            result.ir().geometry.surfaces[0]
+                .source_object
+                .as_ref()
+                .expect("source object")
+                .geometry_role,
+            Some(SourceGeometryRole::Independent)
+        );
+    }
+}

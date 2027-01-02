@@ -418,7 +418,7 @@ fn parse_datum_reference_frames(node: Node<'_, '_>, doc: &mut QifExchangeDocumen
         let id = parse_u64_attr(child, "id").unwrap_or(0);
         let mut datums = Vec::new();
         if let Some(dlist) = child_node(child, "Datums") {
-            for (idx, dnode) in dlist.children().filter(Node::is_element).enumerate() {
+            for dnode in dlist.children().filter(Node::is_element) {
                 let precedence = child_text(dnode, "Precedence")
                     .and_then(|s| s.parse::<u32>().ok())
                     .or_else(|| {
@@ -430,11 +430,7 @@ fn parse_datum_reference_frames(node: Node<'_, '_>, doc: &mut QifExchangeDocumen
                                 "TERTIARY" => Some(3),
                                 _ => None,
                             })
-                    })
-                    .or_else(|| u32::try_from(idx).ok().and_then(|v| v.checked_add(1)));
-                let Some(precedence) = precedence else {
-                    continue;
-                };
+                    });
                 let datum_id = child_node(dnode, "SimpleDatum")
                     .and_then(|sd| child_node(sd, "DatumDefinitionId").and_then(parse_id_ref))
                     .or_else(|| child_node(dnode, "DatumDefinitionId").and_then(parse_id_ref))

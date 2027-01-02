@@ -625,7 +625,9 @@ fn write_datums(out: &mut String, doc: &QifExchangeDocument) {
                 putln!(out, "      <Datums n=\"{}\">", ordered.len());
                 for d in &ordered {
                     out.push_str("        <Datum>\n");
-                    putln!(out, "          <Precedence>{}</Precedence>", d.precedence);
+                    if let Some(precedence) = d.precedence {
+                        putln!(out, "          <Precedence>{precedence}</Precedence>");
+                    }
                     putln!(
                         out,
                         "          <SimpleDatum><DatumDefinitionId><Id>{}</Id></DatumDefinitionId>",

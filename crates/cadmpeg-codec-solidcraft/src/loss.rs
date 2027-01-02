@@ -90,6 +90,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterPresentationFeatureOmitted,
     WriterAssemblyMarkerOmitted,
     WriterProductMarkerOmitted,
+    /// A second top assembly is written as a component of the root component, because the document states one root.
+    WriterTopAssemblyNested,
     WriterPositionHistoryBaked,
     WriterMirrorPlaneBaked,
     /// A sketch keeps its stored plane, because the frame of the datum plane that it names is not the frame of the sketch, the writer did not write that datum plane, or the plane or face that it names only turns or moves it.
@@ -195,6 +197,7 @@ impl SolidcraftLossCode {
         Self::WriterPresentationFeatureOmitted,
         Self::WriterAssemblyMarkerOmitted,
         Self::WriterProductMarkerOmitted,
+        Self::WriterTopAssemblyNested,
         Self::WriterPositionHistoryBaked,
         Self::WriterMirrorPlaneBaked,
         Self::WriterSketchPlaneBaked,
@@ -290,6 +293,7 @@ impl SolidcraftLossCode {
             Self::WriterPresentationFeatureOmitted => "writer.presentation-feature-omitted",
             Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
+            Self::WriterTopAssemblyNested => "writer.top-assembly-nested",
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
             Self::WriterMirrorPlaneBaked => "writer.mirror-plane-baked",
             Self::WriterSketchPlaneBaked => "writer.sketch-plane-baked",
@@ -410,7 +414,8 @@ impl SolidcraftLossCode {
             | Self::HistoryPatternCountRounded
             | Self::HistoryUnitParamAssumed
             | Self::HistoryPowerSignAssumed
-            | Self::HistoryRevolveSideAssumed => Severity::Warning,
+            | Self::HistoryRevolveSideAssumed
+            | Self::WriterTopAssemblyNested => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
     }
@@ -461,6 +466,7 @@ impl SolidcraftLossCode {
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
+            | Self::WriterTopAssemblyNested
             | Self::WriterHiddenOccurrenceOmitted => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::AssemblyLinksUndecoded
             | Self::PendingChangeUnread

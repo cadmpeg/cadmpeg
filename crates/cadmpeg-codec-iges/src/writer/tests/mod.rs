@@ -524,6 +524,38 @@ fn generated_global_uses_emitted_coordinate_bound() {
 }
 
 #[test]
+fn a_moved_type_108_plane_counts_in_the_coordinate_bound() {
+    let mut ir = CadIr::empty();
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#far-plane")
+                .expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 500.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("valid PlaneSurface fixture"),
+            )),
+            None,
+        ));
+
+    let (_, written) = write_at(&ir, IgesVersion::V5_0);
+    let scan = crate::card::scan(&written).expect("generated IGES cards scan");
+    let global = scan
+        .section(crate::card::Section::Global)
+        .map(|(_, line)| line)
+        .flat_map(|line| line.payload.iter().take(72).copied())
+        .collect::<Vec<_>>();
+    let global = String::from_utf8(global)
+        .expect("generated Global record is ASCII")
+        .replace(' ', "");
+    assert!(global.contains(",5.0000000000000000D2,"), "{global}");
+}
+
+#[test]
 fn generated_global_matches_the_4_0_and_5_0_field_contracts() {
     for (version, name, timestamp, tail) in [
         (IgesVersion::V4_0, "4.0", "260714.000000", ",6,0;"),
@@ -658,6 +690,7 @@ fn target_profiles_cover_every_emitted_entity_form() {
         label: "TEST",
         status: super::EntityStatus::Independent,
         parameter_body: Vec::new(),
+        extent: Vec::new(),
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -711,6 +744,7 @@ fn target_profiles_cover_every_emitted_entity_form() {
         label: "TEST",
         status: super::EntityStatus::Independent,
         parameter_body: b"1,@R0@;".to_vec(),
+        extent: Vec::new(),
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -1115,6 +1149,7 @@ fn generated_parameter_layout_uses_its_own_input_allowance() {
         label: "TEST",
         status: super::EntityStatus::Independent,
         parameter_body,
+        extent: Vec::new(),
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -1384,6 +1419,7 @@ fn field_20_covers_the_lists_of_transformed_point_entities() {
         label: "POINT",
         status: super::EntityStatus::Independent,
         parameter_body: b"2500.,1.,1.,0;".to_vec(),
+        extent: Vec::new(),
         transform: Some(placement),
         restates: Vec::new(),
         spline_claims: None,

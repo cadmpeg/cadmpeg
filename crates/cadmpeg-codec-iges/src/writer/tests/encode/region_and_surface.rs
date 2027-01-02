@@ -759,6 +759,7 @@ fn surface_entity(body: &str, surface: Option<NurbsSurface>) -> crate::writer::E
         label: "NURBSSRF",
         status: crate::writer::EntityStatus::Independent,
         parameter_body: body.as_bytes().to_vec(),
+        extent: Vec::new(),
         transform: None,
         restates: Vec::new(),
         spline_claims: surface.map(|surface| crate::writer::SplineClaims::Surface {

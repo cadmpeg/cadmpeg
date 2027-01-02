@@ -592,6 +592,10 @@ impl Emitter {
                 return;
             }
         }
+        if let Some(mark) = items.iter().find_map(|value| format.mark(*value)) {
+            self.line(&format!("{head} = {mark}{tail}"));
+            return;
+        }
         let item = |line: &mut String, value: T| format.text(line, value);
         let joined = |line: &mut String, chunk: &[T]| {
             for (at, value) in chunk.iter().enumerate() {
@@ -643,7 +647,7 @@ impl Emitter {
             self.line(&format!("]{tail}"));
             return;
         }
-        let checked = format.may_mark() || self.skipping;
+        let checked = self.skipping;
         let indent = self.depth * INDENT;
         let workers = cadmpeg_core::parallelism().min(FORMAT_WINDOW);
         if workers > 1 && items.len() >= FORMAT_WINDOW * VALUES_PER_CHUNK {
@@ -714,8 +718,9 @@ pub(crate) trait Format<T>: Sync {
     fn width(&self) -> usize {
         1
     }
-    fn may_mark(&self) -> bool {
-        false
+    /// The mark that stands for `value` where the literal cannot state it.
+    fn mark(&self, _value: T) -> Option<&'static str> {
+        None
     }
     fn repeated_token(&self) -> Option<&'static str> {
         None
@@ -824,6 +829,10 @@ impl Format<f64> for Reals {
         push_real(out, normalize_zero(value));
     }
 
+    fn mark(&self, value: f64) -> Option<&'static str> {
+        (!value.is_finite()).then_some(PAST_RANGE_VALUE)
+    }
+
     fn pack(&self, items: &[f64]) -> Option<Numbers> {
         items
             .iter()
@@ -836,6 +845,10 @@ impl Format<f64> for Reals {
 impl<const N: usize> Format<[f64; N]> for Reals {
     fn text(&self, out: &mut String, value: [f64; N]) {
         push_tuple(out, &value.map(normalize_zero));
+    }
+
+    fn mark(&self, value: [f64; N]) -> Option<&'static str> {
+        value.iter().find_map(|value| self.mark(*value))
     }
 
     fn width(&self) -> usize {
@@ -907,8 +920,11 @@ impl<const N: usize> Format<[f64; N]> for Binary32 {
         push_binary32_tuple(out, &value, self.0);
     }
 
-    fn may_mark(&self) -> bool {
-        true
+    fn mark(&self, value: [f64; N]) -> Option<&'static str> {
+        value
+            .iter()
+            .any(|value| past_binary32(*value))
+            .then_some(self.0)
     }
     fn width(&self) -> usize {
         N
@@ -1162,16 +1178,6 @@ impl Names {
     }
 }
 
-fn non_finite(value: f64) -> &'static str {
-    if value.is_nan() {
-        "nan"
-    } else if value.is_sign_negative() {
-        "-inf"
-    } else {
-        "inf"
-    }
-}
-
 /// The literal of `value`, or, where it is not finite, the mark that leaves the
 /// attribute out and records it.
 pub(super) fn real(value: f64) -> String {
@@ -1215,7 +1221,7 @@ const LARGEST_ZMIJ_F32: f64 = 8_388_608.0;
 fn push_float<F: FloatFormat>(out: &mut String, value: F) {
     let wide = value.to_f64();
     if !wide.is_finite() {
-        out.push_str(non_finite(wide));
+        out.push_str(PAST_RANGE_VALUE);
         return;
     }
     if wide == 0.0 {
@@ -1445,7 +1451,7 @@ mod format_parity_tests {
 
     fn ref_push_real(out: &mut String, value: f64) {
         if !value.is_finite() {
-            out.push_str(super::non_finite(value));
+            out.push_str(super::PAST_RANGE_VALUE);
             return;
         }
         let magnitude = value.abs();
@@ -1458,7 +1464,7 @@ mod format_parity_tests {
 
     fn ref_push_real32(out: &mut String, value: f32) {
         if !value.is_finite() {
-            out.push_str(super::non_finite(f64::from(value)));
+            out.push_str(super::PAST_RANGE_VALUE);
             return;
         }
         let magnitude = f64::from(value.abs());

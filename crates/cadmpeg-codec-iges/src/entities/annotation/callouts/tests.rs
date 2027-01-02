@@ -615,3 +615,30 @@ fn geometry_that_is_not_finite_in_millimetres_is_charged() {
     );
     assert_eq!(lost(&measured), 1);
 }
+
+#[test]
+fn equal_and_reversed_deviations_stay_in_the_options() {
+    for (deviations, charged) in [
+        ("406,8,0,2,2,0.1,0.1,0,0,2;", 0),
+        ("406,8,0,2,2,-0.05,0.1,0,0,2;", 1),
+    ] {
+        let mut entities = linear(0, "20", 20.0, ",0,1,13");
+        entities.push(entity(406, 29, PROPERTY, deviations));
+        let result = decoded(&entities);
+        let pmi = annotation(&result, &Stem::directory(11));
+        assert!(dimension(&result, 11).tolerance.is_none(), "{deviations}");
+        assert_eq!(
+            pmi.native_options
+                .keys()
+                .filter(|name| name.as_str().ends_with("_deviation"))
+                .count(),
+            2,
+            "{deviations}"
+        );
+        assert_eq!(
+            count(&result, IgesLossCode::DimensionPropertyNotStated),
+            charged,
+            "{deviations}"
+        );
+    }
+}

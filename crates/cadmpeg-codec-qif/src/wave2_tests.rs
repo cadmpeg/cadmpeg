@@ -634,3 +634,51 @@ fn lowers_viewset_saved_views_and_extended_pmi_characteristics() {
     let reparsed: CadIr = json::from_slice(first_json.as_bytes()).expect("reparse");
     assert_clean_neutral(&reparsed);
 }
+
+#[test]
+fn a_datum_frame_with_a_missing_doubled_or_skipped_precedence_states_no_datum_system() {
+    let datum = |id: u32, precedence: &str| {
+        format!(
+            "<Datum><SimpleDatum><DatumDefinitionId>{id}</DatumDefinitionId></SimpleDatum>{precedence}</Datum>"
+        )
+    };
+    let at = |place: u32| format!("<Precedence>{place}</Precedence>");
+    for second in [
+        String::new(),
+        at(1),
+        at(3),
+        "<Precedence>x</Precedence>".to_owned(),
+    ] {
+        let document = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<QIFDocument xmlns="http://qifstandards.org/xsd/qif3" versionQIF="3.0.0">
+  <DatumDefinitions n="2">
+    <DatumDefinition id="1"><DatumLabel>A</DatumLabel></DatumDefinition>
+    <DatumDefinition id="2"><DatumLabel>B</DatumLabel></DatumDefinition>
+  </DatumDefinitions>
+  <DatumReferenceFrames n="1">
+    <DatumReferenceFrame id="10"><Datums>{}{}</Datums></DatumReferenceFrame>
+  </DatumReferenceFrames>
+</QIFDocument>"#,
+            datum(1, &at(1)),
+            datum(2, &second),
+        );
+        let decoded = decode_bytes(document.as_bytes());
+        assert!(
+            !decoded.ir().model.pmi.iter().any(|annotation| matches!(
+                annotation.definition,
+                PmiDefinition::DatumSystem { .. }
+            )),
+            "{second}"
+        );
+        assert!(
+            decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("DatumReferenceFrame id=10")),
+            "{second}: {:?}",
+            decoded.report().losses
+        );
+    }
+}

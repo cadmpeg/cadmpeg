@@ -580,7 +580,10 @@ impl Lowering<'_, '_> {
                 semantics.push(id);
                 states_data = true;
             }
-            Some(ParsedSemantic::Dimension(dimension)) => {
+            Some(ParsedSemantic::Dimension {
+                dimension,
+                native_options,
+            }) => {
                 let id = self.id(owner, "dim", item)?;
                 if dimension.dimension != PmiDimensionKind::Angular {
                     add(&mut self.tally.lengths_omitted, 1);
@@ -592,6 +595,9 @@ impl Lowering<'_, '_> {
                     PmiDefinition::Dimension(*dimension),
                     ir,
                 )?;
+                if let Some(annotation) = ir.model.pmi.last_mut() {
+                    annotation.native_options = native_options;
+                }
                 self.dimensions.insert(key, id.clone());
                 semantics.push(id);
                 states_data = true;

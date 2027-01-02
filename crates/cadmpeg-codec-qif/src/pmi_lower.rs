@@ -7,7 +7,6 @@
 #![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU32;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -119,15 +118,14 @@ pub(crate) fn parse_drf_extras(node: Node<'_, '_>, extras: &mut QifPmiExtras) {
             continue;
         };
         if let Some(dlist) = child_node(drf, "Datums") {
-            for (idx, dnode) in dlist.children().filter(Node::is_element).enumerate() {
+            for dnode in dlist.children().filter(Node::is_element) {
                 let precedence = child_text_or_enum(dnode, "Precedence", "PrecedenceEnum")
                     .and_then(|s| match s.as_str() {
                         "PRIMARY" => Some(1),
                         "SECONDARY" => Some(2),
                         "TERTIARY" => Some(3),
                         other => other.parse::<u32>().ok(),
-                    })
-                    .or_else(|| u32::try_from(idx).ok().and_then(|v| v.checked_add(1)));
+                    });
                 let Some(precedence) = precedence else {
                     continue;
                 };
@@ -369,7 +367,7 @@ pub(crate) fn lower_pmi(
             ));
             continue;
         }
-        let mut refs = Vec::new();
+        let mut cells = BTreeMap::new();
         let mut complete = true;
         for dref in &drf.datums {
             let Some(datum_pmi_id) = datum_map.get(&dref.datum_id) else {
@@ -380,7 +378,11 @@ pub(crate) fn lower_pmi(
                 complete = false;
                 continue;
             };
-            let Some(precedence) = NonZeroU32::new(dref.precedence) else {
+            let Some(precedence) = dref.precedence.filter(|&precedence| precedence > 0) else {
+                result.unlowered_reasons.push(format!(
+                    "DatumReferenceFrame id={} states no precedence for Datum id={}",
+                    drf.id, dref.datum_id
+                ));
                 complete = false;
                 continue;
             };
@@ -388,7 +390,7 @@ pub(crate) fn lower_pmi(
             let raw_mat = dref.material_condition.as_deref().or_else(|| {
                 extras
                     .drf_datum_modifiers
-                    .get(&(drf.id, dref.precedence))
+                    .get(&(drf.id, precedence))
                     .map(String::as_str)
             });
             if let Some(m) = raw_mat.and_then(map_datum_modifier) {
@@ -399,13 +401,32 @@ pub(crate) fn lower_pmi(
                     modifiers.push(m);
                 }
             }
-            let mut datum_ref = DatumReference::new(datum_pmi_id.clone(), precedence);
-            datum_ref.modifiers = modifiers;
-            refs.push(datum_ref);
+            if cells
+                .insert(precedence, [(datum_pmi_id.clone(), modifiers)])
+                .is_some()
+            {
+                result.unlowered_reasons.push(format!(
+                    "DatumReferenceFrame id={} states precedence {precedence} for two datums",
+                    drf.id
+                ));
+                complete = false;
+            }
         }
-        if !complete || refs.is_empty() {
+        if !complete {
             continue;
         }
+        let last = cells
+            .last_key_value()
+            .map_or(0, |(precedence, _)| *precedence);
+        let Some(refs) =
+            DatumReference::compartments((1..=last).map(|precedence| cells.remove(&precedence)))
+        else {
+            result.unlowered_reasons.push(format!(
+                "DatumReferenceFrame id={} states no datum at one of its precedences",
+                drf.id
+            ));
+            continue;
+        };
         let pmi_id = ids::pmi_drf(drf.id);
         let mut ann = PmiAnnotation::new(
             pmi_id.clone(),

@@ -276,7 +276,7 @@ pub(crate) struct QifDatumTarget {
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct QifDrfDatumRef {
     /// 1-based datum precedence order (`primary = 1`, `secondary = 2`, `tertiary = 3`).
-    pub(crate) precedence: u32,
+    pub(crate) precedence: Option<u32>,
     pub(crate) datum_id: u64,
     pub(crate) material_condition: Option<String>,
     pub(crate) modifiers: Vec<String>,

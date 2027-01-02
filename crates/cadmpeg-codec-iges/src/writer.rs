@@ -574,6 +574,7 @@ fn append_color_definitions(
                         label: "COLOR",
                         status: EntityStatus::Definition,
                         parameter_body: parameters.clone().into_bytes(),
+                        extent: NO_COORDINATES,
                         transform: None,
                         restates: restates.iter().cloned().collect(),
                         spline_claims: None,
@@ -655,6 +656,7 @@ fn append_name_properties(
             label: "NAME",
             status: EntityStatus::PhysicallyDependent,
             parameter_body: format!("1,{}H{name};", name.len()).into_bytes(),
+            extent: NO_COORDINATES,
             transform: None,
             restates,
             spline_claims: None,
@@ -2799,6 +2801,7 @@ fn brep_entities<'ir>(
                 .map(|(index, vertex)| (vertex.as_str(), index))
                 .collect::<BTreeMap<_, _>>();
             let mut parameters = body_vertex_ids.len().to_string();
+            let mut vertex_points = Vec::new();
             for vertex_id in &body_vertex_ids {
                 let vertex = required(
                     |id| index.records.vertices(id),
@@ -2806,10 +2809,12 @@ fn brep_entities<'ir>(
                     *vertex_id,
                     "B-rep",
                 )?;
-                for value in point_position(index, &vertex.point)?.coordinates() {
+                let coordinates = point_position(index, &vertex.point)?.coordinates();
+                for value in coordinates {
                     parameters.push(',');
                     parameters.push_str(&number(value));
                 }
+                vertex_points.push(coordinates.map(FiniteReal::get));
             }
             parameters.push(';');
             let vertex_list_index = entities.len();
@@ -2819,6 +2824,7 @@ fn brep_entities<'ir>(
                 label: "VERTICES",
                 status: EntityStatus::PhysicallyDependent,
                 parameter_body: parameters.into_bytes(),
+                extent: vertex_points,
                 transform: None,
                 restates: body_vertex_ids
                     .iter()
@@ -2864,6 +2870,7 @@ fn brep_entities<'ir>(
                     label: "EDGES",
                     status: EntityStatus::PhysicallyDependentEdgeList,
                     parameter_body: parameters.into_bytes(),
+                    extent: NO_COORDINATES,
                     transform: None,
                     restates: edge_ids.clone(),
                     spline_claims: None,
@@ -2997,6 +3004,7 @@ fn brep_entities<'ir>(
                     label: "LOOP",
                     status: EntityStatus::PhysicallyDependent,
                     parameter_body: parameters.into_bytes(),
+                    extent: NO_COORDINATES,
                     transform: None,
                     restates: vec![loop_id.as_str().to_owned()],
                     spline_claims: None,
@@ -3033,6 +3041,7 @@ fn brep_entities<'ir>(
                     label: "FACE",
                     status: EntityStatus::PhysicallyDependent,
                     parameter_body: parameters.into_bytes(),
+                    extent: NO_COORDINATES,
                     transform: None,
                     restates: vec![face_id.as_str().to_owned()],
                     spline_claims: None,
@@ -3100,6 +3109,7 @@ fn brep_entities<'ir>(
                         EntityStatus::Independent
                     },
                     parameter_body: parameters.into_bytes(),
+                    extent: NO_COORDINATES,
                     transform: None,
                     restates: restated
                         .iter()
@@ -3153,6 +3163,7 @@ fn brep_entities<'ir>(
                     label: "SOLID",
                     status: EntityStatus::Independent,
                     parameter_body: parameters.into_bytes(),
+                    extent: NO_COORDINATES,
                     transform,
                     restates: vec![body.id.as_str().to_owned()],
                     spline_claims: None,
@@ -3901,6 +3912,7 @@ fn topology_entities<'ir>(
                 label: if bounded { "BOUNDED" } else { "TRIMMED" },
                 status: EntityStatus::Independent,
                 parameter_body: parameters.into_bytes(),
+                extent: NO_COORDINATES,
                 transform: None,
                 restates: vec![face.id.as_str().to_owned()],
                 spline_claims: None,
@@ -4491,6 +4503,7 @@ fn boundary_entity(
         label: "BOUNDARY",
         status: EntityStatus::PhysicallyDependent,
         parameter_body: parameters.into_bytes(),
+        extent: NO_COORDINATES,
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -4637,6 +4650,7 @@ fn curve_on_surface_entity(
             reference_marker(model_curve)
         )
         .into_bytes(),
+        extent: NO_COORDINATES,
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -4681,6 +4695,7 @@ fn push_composite_entity_with_reference_offset(
         label,
         status,
         parameter_body: parameters.into_bytes(),
+        extent: NO_COORDINATES,
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -5871,6 +5886,7 @@ fn point_entity_with_status(position: FinitePoint3, status: EntityStatus) -> Ent
         label: "POINT",
         status,
         parameter_body: format!("{},{},{};", number(x), number(y), number(z)).into_bytes(),
+        extent: vec![[x.get(), y.get(), z.get()]],
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -5889,6 +5905,7 @@ fn direction_entity(direction: Vector3) -> Result<Entity, CodecError> {
         label: "DIRECTN",
         status: EntityStatus::PhysicallyDependent,
         parameter_body: format!("{},{},{};", number(x), number(y), number(z)).into_bytes(),
+        extent: NO_COORDINATES,
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -6245,6 +6262,7 @@ fn extrusion_surface_entities(
             number(target_z)
         )
         .into_bytes(),
+        extent: vec![[target_x.get(), target_y.get(), target_z.get()]],
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -6370,7 +6388,7 @@ fn revolution_surface_entities(
     ))
     .then(|| {
         revolution_axis_curve(
-            &lookup.construction.support_curves,
+            &lookup.construction.lines,
             axis_origin.get(),
             *axis_direction.as_raw(),
             None,
@@ -6424,6 +6442,7 @@ fn revolution_surface_entities(
             number(finite(terminate_angle, "Type 120 terminate angle")?)
         )
         .into_bytes(),
+        extent: NO_COORDINATES,
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -6455,6 +6474,7 @@ fn surface_entities(
                     label: "PLANE",
                     status: EntityStatus::Independent,
                     parameter_body: b"0,0,1,0,0,0,0,0,0;".to_vec(),
+                    extent: vec![[0.0; 3]],
                     transform: Some(placement(origin, u_axis, v_axis)?),
                     restates: Vec::new(),
                     spline_claims: None,
@@ -6476,6 +6496,7 @@ fn surface_entities(
                     reference_marker(reference)
                 )
                 .into_bytes(),
+                extent: NO_COORDINATES,
                 transform: None,
                 restates: Vec::new(),
                 spline_claims: None,
@@ -6505,6 +6526,7 @@ fn surface_entities(
                     reference_marker(reference)
                 )
                 .into_bytes(),
+                extent: NO_COORDINATES,
                 transform: None,
                 restates: Vec::new(),
                 spline_claims: None,
@@ -6547,6 +6569,7 @@ fn surface_entities(
                     reference_marker(reference)
                 )
                 .into_bytes(),
+                extent: NO_COORDINATES,
                 transform: None,
                 restates: Vec::new(),
                 spline_claims: None,
@@ -6581,6 +6604,7 @@ fn surface_entities(
                     reference_marker(reference)
                 )
                 .into_bytes(),
+                extent: NO_COORDINATES,
                 transform: None,
                 restates: Vec::new(),
                 spline_claims: None,
@@ -6619,6 +6643,7 @@ fn surface_entities(
                     reference_marker(reference)
                 )
                 .into_bytes(),
+                extent: NO_COORDINATES,
                 transform: None,
                 restates: Vec::new(),
                 spline_claims: None,
@@ -6751,6 +6776,12 @@ fn encode_nurbs_surface(
         label: "NURBS",
         status: EntityStatus::Independent,
         parameter_body: parameters.into_bytes(),
+        extent: nurbs
+            .control_grid()
+            .iter()
+            .flatten()
+            .map(|point| point.coordinates().map(FiniteReal::get))
+            .collect(),
         transform: None,
         restates: Vec::new(),
         spline_claims: Some(SplineClaims::Surface {
@@ -7304,18 +7335,54 @@ fn curve_reference_span_inner(
 }
 
 struct ConstructionCurveIndex<'ir> {
-    support_curves: Vec<&'ir cadmpeg_ir::geometry::Curve>,
+    /// The support curves, each under the key of its geometry.
+    by_geometry: BTreeMap<String, Vec<&'ir cadmpeg_ir::geometry::Curve>>,
+    /// The support curves that flatten to a line, with that line.
+    lines: Vec<(
+        &'ir cadmpeg_ir::geometry::Curve,
+        cadmpeg_ir::geometry::analytic::LineCurve,
+    )>,
+}
+
+/// A key that equal geometries share. Zero has one sign in it.
+fn geometry_key(geometry: &SolvedCurveGeometry) -> String {
+    fn one_zero(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Number(number) => {
+                if number.as_f64() == Some(0.0) {
+                    *number = 0.into();
+                }
+            }
+            serde_json::Value::Array(values) => values.iter_mut().for_each(one_zero),
+            serde_json::Value::Object(fields) => fields.values_mut().for_each(one_zero),
+            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::String(_) => {
+            }
+        }
+    }
+    let mut value = cadmpeg_core::serde_erase::json::to_value(geometry).unwrap_or_default();
+    one_zero(&mut value);
+    value.to_string()
 }
 
 impl<'ir> ConstructionCurveIndex<'ir> {
     fn build(ir: &'ir CadIr) -> Self {
-        let support_curves = ir
-            .geometry
-            .curves
-            .iter()
-            .filter(|curve| is_support_curve(curve))
-            .collect();
-        Self { support_curves }
+        let mut by_geometry = BTreeMap::<_, Vec<_>>::new();
+        let mut lines = Vec::new();
+        for curve in ir.geometry.curves.iter().filter(|c| is_support_curve(c)) {
+            let Some(solved) = curve.geometry.solved() else {
+                continue;
+            };
+            by_geometry
+                .entry(geometry_key(solved))
+                .or_default()
+                .push(curve);
+            if let Ok(CurveGeometry::Solved(SolvedCurveGeometry::Line(line))) =
+                flatten_curve(solved)
+            {
+                lines.push((curve, line));
+            }
+        }
+        Self { by_geometry, lines }
     }
 
     fn mark_curves(
@@ -7352,8 +7419,10 @@ impl<'ir> ConstructionCurveIndex<'ir> {
         let mut curves = vec![directrix];
         if let Some(placed) = placement {
             curves.extend(
-                self.support_curves
-                    .iter()
+                self.by_geometry
+                    .get(&geometry_key(placed.basis()))
+                    .into_iter()
+                    .flatten()
                     .filter(|curve| curve.geometry.solved() == Some(placed.basis()))
                     .map(|curve| &curve.id),
             );
@@ -7361,7 +7430,7 @@ impl<'ir> ConstructionCurveIndex<'ir> {
         if let ProceduralSurfaceDefinition::Revolution(definition_payload) = procedural.definition()
         {
             if let Some(axis) = revolution_axis_curve(
-                &self.support_curves,
+                &self.lines,
                 definition_payload.axis_origin().get(),
                 *definition_payload.axis_direction().as_raw(),
                 placement.map(cadmpeg_ir::geometry::PlacedCurve::transform),
@@ -7415,7 +7484,10 @@ fn is_support_curve(curve: &cadmpeg_ir::geometry::Curve) -> bool {
 /// of a revolution and runs along its axis direction. That line is the axis
 /// of revolution of the source Type 120 entity.
 fn revolution_axis_curve<'ir>(
-    support_curves: &[&'ir cadmpeg_ir::geometry::Curve],
+    support_lines: &[(
+        &'ir cadmpeg_ir::geometry::Curve,
+        cadmpeg_ir::geometry::analytic::LineCurve,
+    )],
     origin: Point3,
     direction: Vector3,
     placement: Option<&cadmpeg_ir::transform::Transform>,
@@ -7431,24 +7503,16 @@ fn revolution_axis_curve<'ir>(
             )),
         }
     };
-    let mut lines = support_curves.iter().copied().filter(|curve| {
-        curve
-            .geometry
-            .solved()
-            .and_then(|solved| flatten_curve(solved).ok())
-            .is_some_and(|geometry| match geometry {
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => placed_axis(&line)
-                    .is_some_and(|(line_origin, line_direction)| {
-                        same_point(line_origin, origin, 0.0)
-                            && same_float(line_direction.x, direction.x)
-                            && same_float(line_direction.y, direction.y)
-                            && same_float(line_direction.z, direction.z)
-                    }),
-                _ => false,
-            })
+    let mut lines = support_lines.iter().filter(|(_, line)| {
+        placed_axis(line).is_some_and(|(line_origin, line_direction)| {
+            same_point(line_origin, origin, 0.0)
+                && same_float(line_direction.x, direction.x)
+                && same_float(line_direction.y, direction.y)
+                && same_float(line_direction.z, direction.z)
+        })
     });
-    let line = lines.next()?;
-    lines.next().is_none().then_some(line)
+    let (curve, _) = lines.next()?;
+    lines.next().is_none().then_some(*curve)
 }
 
 #[derive(Clone, Copy)]
@@ -7658,6 +7722,10 @@ fn append_unbounded_line(
             number(end_z)
         )
         .into_bytes(),
+        extent: vec![
+            [start_x.get(), start_y.get(), start_z.get()],
+            [end_x.get(), end_y.get(), end_z.get()],
+        ],
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -7885,6 +7953,7 @@ fn central_conic_entity(
     [start, end]: [[FiniteReal; 2]; 2],
     transform: Placement,
 ) -> Entity {
+    let constant_value = constant;
     let constant = if constant.get() == -1.0 {
         "-1".to_owned()
     } else {
@@ -7905,6 +7974,10 @@ fn central_conic_entity(
             number(end[1])
         )
         .into_bytes(),
+        extent: conic_extent(
+            [xx, yy, constant_value].map(FiniteReal::get),
+            [start, end].map(|point| point.map(FiniteReal::get)),
+        ),
         transform: Some(transform),
         restates: Vec::new(),
         spline_claims: None,
@@ -7948,6 +8021,10 @@ fn curve_entity(
                     number(end_z)
                 )
                 .into_bytes(),
+                extent: vec![
+                    [start_x.get(), start_y.get(), start_z.get()],
+                    [end_x.get(), end_y.get(), end_z.get()],
+                ],
                 transform: None,
                 restates: Vec::new(),
                 spline_claims: None,
@@ -7984,6 +8061,7 @@ fn curve_entity(
                     number(end_xy[1])
                 )
                 .into_bytes(),
+                extent: arc_extent(start_xy.map(FiniteReal::get)),
                 transform: Some(placement(center, reference, y_axis)?),
                 restates: Vec::new(),
                 spline_claims: None,
@@ -8045,6 +8123,10 @@ fn curve_entity(
                     number(end_xy[1])
                 )
                 .into_bytes(),
+                extent: conic_extent(
+                    [1.0, 0.0, 0.0],
+                    [start_xy, end_xy].map(|point| point.map(FiniteReal::get)),
+                ),
                 transform: Some(placement(vertex, x_axis, major)?),
                 restates: Vec::new(),
                 spline_claims: None,
@@ -8163,6 +8245,10 @@ fn encode_nurbs(
         label,
         status,
         parameter_body: parameters.into_bytes(),
+        extent: nurbs
+            .control_points()
+            .map(|point| point.coordinates().map(FiniteReal::get))
+            .collect(),
         transform: None,
         restates: Vec::new(),
         spline_claims: Some(SplineClaims::Curve {
@@ -8511,6 +8597,10 @@ fn non_finite_point(label: &str) -> CodecError {
     ))
 }
 
+/// The extent of an entity whose parameters are pointers, flags, counts,
+/// names, colours, directions, angles, radii or matrix terms only.
+const NO_COORDINATES: Vec<[f64; 3]> = Vec::new();
+
 #[derive(Clone)]
 struct Entity {
     type_code: u32,
@@ -8518,6 +8608,10 @@ struct Entity {
     label: &'static str,
     status: EntityStatus,
     parameter_body: Vec<u8>,
+    /// Points in the definition space of the entity whose hull holds it, for
+    /// the Global maximum coordinate. [`NO_COORDINATES`] for an entity that
+    /// states none.
+    extent: Vec<[f64; 3]>,
     transform: Option<Placement>,
     restates: Vec<String>,
     /// What the planarity and closure claims of a Type 126 or Type 128
@@ -8607,6 +8701,7 @@ fn transform_entity(placement: Placement) -> Entity {
         label: "XFORM",
         status: EntityStatus::Independent,
         parameter_body: format!("{parameters};").into_bytes(),
+        extent: NO_COORDINATES,
         transform: None,
         restates: Vec::new(),
         spline_claims: None,
@@ -8789,93 +8884,53 @@ fn generated_global(
 fn generated_maximum_coordinate(entities: &[Entity]) -> f64 {
     entities
         .iter()
-        .filter_map(generated_entity_coordinate_bound)
-        .fold(0.0_f64, f64::max)
-}
-
-fn generated_entity_coordinate_bound(entity: &Entity) -> Option<f64> {
-    let tokens = entity
-        .parameter_body
-        .split(|byte| matches!(byte, b',' | b';'))
-        .filter(|token| !token.is_empty())
-        .map(|token| std::str::from_utf8(token).ok())
-        .collect::<Option<Vec<_>>>()?;
-    let values = tokens
-        .iter()
-        .map(|token| token.replace(['D', 'd'], "E").parse::<f64>().ok())
-        .collect::<Option<Vec<_>>>()?;
-    let count = |field: usize| tokens.get(field)?.parse::<usize>().ok()?.checked_add(1);
-    // The `length` values that stand before the last `after` values.
-    let poles = |after: usize, length: usize| {
-        let end = values.len().checked_sub(after)?;
-        values.get(end.checked_sub(length)?..end)
-    };
-    // Points in the definition space of the entity whose hull holds it.
-    let points: Vec<[f64; 3]> = match entity.type_code {
-        100 => match *values.as_slice() {
-            [depth, x, y, start_x, start_y, ..] => {
-                let radius = (start_x - x).hypot(start_y - y);
-                box_corners([x - radius, x + radius], [y - radius, y + radius], depth)
-            }
-            _ => return None,
-        },
-        104 => match *values.as_slice() {
-            [a, _, c, _, _, f, depth, x1, y1, x2, y2] => {
-                // Each coordinate of an arc is largest at an end, at the
-                // origin or, for an ellipse, at a semi-axis.
-                let [width, height] = if a * c > 0.0 {
-                    [(-f / a).sqrt(), (-f / c).sqrt()]
-                } else {
-                    [0.0, 0.0]
-                };
-                let across = [x1, x2, width, -width, 0.0];
-                let up = [y1, y2, height, -height, 0.0];
-                let range = |of: [f64; 5]| {
-                    [
-                        of.into_iter().fold(0.0, f64::min),
-                        of.into_iter().fold(0.0, f64::max),
-                    ]
-                };
-                box_corners(range(across), range(up), depth)
-            }
-            _ => return None,
-        },
-        110 => triples(values.get(0..6)?),
-        116 => triples(values.get(0..3)?),
-        122 => triples(values.get(1..4)?),
-        126 => triples(poles(5, count(0)?.checked_mul(3)?)?),
-        128 => triples(poles(4, count(0)?.checked_mul(count(1)?)?.checked_mul(3)?)?),
-        502 => triples(values.get(1..)?),
-        120 | 123 | 141 | 142 | 143 | 144 | 186 | 190 | 192 | 194 | 196 | 198 | 314 | 406 | 504
-        | 508 | 510 | 514 => Vec::new(),
-        _ => return None,
-    };
-    points
-        .iter()
-        .flat_map(|point| {
-            entity.transform.map_or(*point, |placement| {
-                placement.rows.map(|row| {
-                    row[0].get() * point[0]
-                        + row[1].get() * point[1]
-                        + row[2].get() * point[2]
-                        + row[3].get()
+        .flat_map(|entity| {
+            entity.extent.iter().flat_map(|point| {
+                entity.transform.map_or(*point, |placement| {
+                    placement.rows.map(|row| {
+                        row[0].get() * point[0]
+                            + row[1].get() * point[1]
+                            + row[2].get() * point[2]
+                            + row[3].get()
+                    })
                 })
             })
         })
         .map(f64::abs)
         .filter(|value| value.is_finite())
-        .max_by(f64::total_cmp)
-        .or(Some(0.0))
+        .fold(0.0_f64, f64::max)
 }
 
-fn triples(values: &[f64]) -> Vec<[f64; 3]> {
-    values.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+/// The box of the circle of an arc about the origin of its definition space.
+fn arc_extent([x, y]: [f64; 2]) -> Vec<[f64; 3]> {
+    let radius = x.hypot(y);
+    box_corners([-radius, radius], [-radius, radius])
 }
 
-fn box_corners(across: [f64; 2], up: [f64; 2], depth: f64) -> Vec<[f64; 3]> {
+/// The box of a conic arc. Each coordinate is largest at an end, at the origin
+/// or, for an ellipse, at a semi-axis.
+fn conic_extent([a, c, f]: [f64; 3], [[x1, y1], [x2, y2]]: [[f64; 2]; 2]) -> Vec<[f64; 3]> {
+    let [width, height] = if a * c > 0.0 {
+        [(-f / a).sqrt(), (-f / c).sqrt()]
+    } else {
+        [0.0, 0.0]
+    };
+    let range = |of: [f64; 5]| {
+        [
+            of.into_iter().fold(0.0, f64::min),
+            of.into_iter().fold(0.0, f64::max),
+        ]
+    };
+    box_corners(
+        range([x1, x2, width, -width, 0.0]),
+        range([y1, y2, height, -height, 0.0]),
+    )
+}
+
+fn box_corners(across: [f64; 2], up: [f64; 2]) -> Vec<[f64; 3]> {
     across
         .into_iter()
-        .flat_map(|x| up.map(|y| [x, y, depth]))
+        .flat_map(|x| up.map(|y| [x, y, 0.0]))
         .collect()
 }
 

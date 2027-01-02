@@ -326,7 +326,8 @@ fn density<'a>(
             }
         }
         (table, _) => {
-            if !stored.name.is_empty() {
+            // A stored zero states no density.
+            if !stored.name.is_empty() || table.is_some_and(|value| value != 0.0) {
                 let reason = match table {
                     Some(value) => format!("the variable table stores the density {value}"),
                     None => "the document stores no density variable".to_owned(),

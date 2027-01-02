@@ -282,61 +282,49 @@ pub(crate) fn index_material_properties(
             let Some(raw_num) = nominal.as_number() else {
                 continue;
             };
-            if !raw_num.is_finite() {
-                continue;
-            }
             let unit_ref = prop.ref_arg(3);
             let key = prop_name.to_ascii_lowercase().replace(['_', ' '], "");
-            match key.as_str() {
-                "massdensity" | "density" => {
-                    let scale = unit_ref
-                        .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
-                        .unwrap_or(default_density_scale);
-                    let val = raw_num * scale;
-                    if val.is_finite() && val > 0.0 {
-                        entry.density_kg_m3 = Some(val);
-                    }
-                }
+            // The slot of the property, the scale of a value without a unit,
+            // and the factor to the document units.
+            let (slot, default_scale, to_document) = match key.as_str() {
+                "massdensity" | "density" => (
+                    &mut entry.density_kg_m3,
+                    default_density_scale,
+                    KG_PER_M3_TO_KG_PER_MM3,
+                ),
                 "youngmodulus" | "youngsmodulus" | "elasticmodulus" => {
-                    let scale = unit_ref
-                        .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
-                        .unwrap_or(default_pressure_scale);
-                    let val = raw_num * scale;
-                    if val.is_finite() && val > 0.0 {
-                        entry.young_modulus_pa = Some(val);
-                    }
+                    (&mut entry.young_modulus_pa, default_pressure_scale, 1.0)
                 }
                 "poissonratio" | "poissonsratio" => {
-                    entry.poisson_ratio = Some(raw_num);
-                }
-                "shearmodulus" => {
-                    let scale = unit_ref
-                        .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
-                        .unwrap_or(default_pressure_scale);
-                    let val = raw_num * scale;
-                    if val.is_finite() && val > 0.0 {
-                        entry.shear_modulus_pa = Some(val);
+                    if raw_num.is_finite() {
+                        entry.poisson_ratio = Some(raw_num);
+                    } else {
+                        losses.push(IfcLossCode::MaterialUnsupported.note(format!(
+                            "the {prop_name} of material #{mat_id} is not a finite number; it is \
+                             not transferred"
+                        )));
                     }
+                    continue;
                 }
-                "thermalconductivity" => {
-                    let scale = unit_ref
-                        .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
-                        .unwrap_or(1.0);
-                    let val = raw_num * scale;
-                    if val.is_finite() && val > 0.0 {
-                        entry.thermal_conductivity_w_mk = Some(val);
-                    }
-                }
+                "shearmodulus" => (&mut entry.shear_modulus_pa, default_pressure_scale, 1.0),
+                "thermalconductivity" => (&mut entry.thermal_conductivity_w_mk, 1.0, 1.0),
                 "specificheatcapacity" | "specificheat" => {
-                    let scale = unit_ref
-                        .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
-                        .unwrap_or(1.0);
-                    let val = raw_num * scale;
-                    if val.is_finite() && val > 0.0 {
-                        entry.specific_heat_j_kgk = Some(val);
-                    }
+                    (&mut entry.specific_heat_j_kgk, 1.0, 1.0)
                 }
-                _ => {}
+                _ => continue,
+            };
+            let scale = unit_ref
+                .and_then(|uid| derived_unit_to_si_scale(graph, uid, direct))
+                .unwrap_or(default_scale);
+            let value = raw_num * scale;
+            if value.is_finite() && value * to_document > 0.0 {
+                *slot = Some(value);
+            } else if raw_num != 0.0 {
+                // A stored zero states no value.
+                losses.push(IfcLossCode::MaterialUnsupported.note(format!(
+                    "the {prop_name} of material #{mat_id} is {raw_num}, which is not a positive \
+                     finite number in the document units; it is not transferred"
+                )));
             }
         }
     }

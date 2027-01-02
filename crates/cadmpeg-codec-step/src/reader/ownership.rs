@@ -28,7 +28,7 @@ pub(super) fn mark_supports(
                     })?;
                 }
             } else if independent_items(&partial.name) {
-                for items in partial.parameters.iter().filter_map(ValueExt::list) {
+                for items in partial.parameters.iter().filter_map(super::reference::list) {
                     for id in items.iter().filter_map(ValueExt::reference) {
                         roots.insert(id);
                     }

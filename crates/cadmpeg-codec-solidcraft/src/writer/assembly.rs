@@ -59,6 +59,8 @@ pub(super) struct AssemblyPlan {
     /// Components that only suppressed occurrences reach. Each keeps its id in
     /// `components`.
     pub omitted_components: BTreeSet<ProductDefinitionId>,
+    /// Top assemblies other than the one that the document states as its root.
+    nested_tops: Vec<ProductDefinitionId>,
 }
 
 fn refuse_configured_suppression(ir: &CadIr) -> Result<(), CodecError> {
@@ -164,7 +166,9 @@ fn hidden_occurrence_paths(
 
 impl AssemblyPlan {
     pub(super) fn build(ir: &CadIr) -> Result<Self, CodecError> {
-        let root = top_definitions(&ir.model)
+        let tops = top_definitions(&ir.model);
+        let nested_tops = tops.iter().skip(1).map(|top| top.id.clone()).collect();
+        let root = tops
             .first()
             .map(|product| &product.id)
             .or_else(|| ir.design.scopes.first().map(|scope| &scope.definition))
@@ -337,6 +341,7 @@ impl AssemblyPlan {
             unplaced_occurrences,
             omitted_occurrences,
             omitted_components,
+            nested_tops,
         })
     }
 
@@ -420,6 +425,12 @@ impl AssemblyPlan {
                 )),
             );
         }
+        losses.extend(self.nested_tops.iter().map(|id| {
+            SolidcraftLossCode::WriterTopAssemblyNested.note(format!(
+                "The document states one root component. The writer writes top assembly {id} as a component of the root component, without an occurrence."
+            ))
+            .with_entity(id.as_str())
+        }));
         losses.extend(self.unwritten_hides.iter().map(|id| {
             SolidcraftLossCode::WriterHiddenOccurrenceOmitted.note(format!(
                 "The document does not state a hidden state that occurrence {id} gives. A step of its path has no record or is not resolved."
@@ -987,6 +998,27 @@ mod tests {
             .push(placed.id.clone());
         external.model.occurrences.push(placed);
         assert!(!is_part(&external));
+    }
+
+    #[test]
+    fn a_second_top_assembly_is_reported_as_nested() {
+        let mut ir = assembly_ir();
+        let second = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|product| !product.is_root())
+            .unwrap();
+        second.storage = Storage::File {
+            source: None,
+            document: ExternalDocument::default(),
+        };
+        let second = second.id.clone();
+        let losses = AssemblyPlan::build(&ir).unwrap().omission_losses(&ir, &[]);
+        assert!(losses.iter().any(|loss| {
+            loss.code == SolidcraftLossCode::WriterTopAssemblyNested.kind()
+                && loss.message.contains(second.as_str())
+        }));
     }
 
     #[test]

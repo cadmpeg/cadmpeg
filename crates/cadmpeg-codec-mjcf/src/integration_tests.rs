@@ -134,3 +134,23 @@ fn survives_truncation_invalid_attrs_and_propagates_session_limit() {
             if limit.scope == LimitScope::Session
     ));
 }
+
+#[test]
+fn a_negative_gain_is_charged() {
+    let decoded = decode(
+        br#"<mujoco><worldbody><body name="a"><body name="b"><joint name="j" type="hinge"/>
+        <geom size="1"/></body></body></worldbody>
+        <actuator><position joint="j" kp="-1"/></actuator></mujoco>"#,
+    )
+    .expect("decode");
+    let charged = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "attribute.invalid")
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(charged[..], [loss] if loss.message.contains("is negative")),
+        "{charged:?}"
+    );
+}

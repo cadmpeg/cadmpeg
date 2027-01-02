@@ -25,7 +25,7 @@ pub(super) fn listed(
 ) -> Option<(Vec<DatumReference>, Vec<u64>)> {
     let mut compartments = BTreeMap::new();
     let mut records = Vec::new();
-    for value in listed.list()? {
+    for value in super::super::reference::list(listed)? {
         let id = value.reference()?;
         let record = exchange.records().get(id)?;
         let precedence = attribute(record, 0)?.integer()?;

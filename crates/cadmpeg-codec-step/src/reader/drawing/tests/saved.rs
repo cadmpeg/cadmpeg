@@ -288,3 +288,20 @@ fn a_stated_number_of_views_is_checked() {
         assert_eq!(count(&result, StepLossCode::ViewCountDiffers), charged);
     }
 }
+
+#[test]
+fn the_elements_of_an_annotation_plane_in_a_select_wrapper_are_shown() {
+    let records = |elements: &str| {
+        format!(
+            "#60=DRAUGHTING_CALLOUT('first',());
+#50=ANNOTATION_PLANE('',(),#11,{elements});
+#40=DRAUGHTING_MODEL('',(#14,#50),#903);"
+        )
+    };
+    let plain = saved(&records("(#60)"));
+    let wrapped = saved(&records("SELECT_WRAPPER((#60))"));
+
+    assert_eq!(only(&wrapped), only(&plain));
+    assert_eq!(unstated(&wrapped), Vec::<&str>::new());
+    assert_eq!(count(&wrapped, StepLossCode::ViewAnnotationsUnnamed), 1);
+}

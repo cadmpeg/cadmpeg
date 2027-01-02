@@ -28,7 +28,7 @@ fn reals_read_back_to_their_value() {
     for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         assert_eq!(real(value), PAST_RANGE_VALUE);
     }
-    assert_eq!(real32(f32::INFINITY), "inf");
+    assert_eq!(real32(f32::INFINITY), PAST_RANGE_VALUE);
     assert_eq!(float(f64::NEG_INFINITY), PAST_RANGE_VALUE);
     assert_eq!(float(0.1), "0.1");
     assert_eq!(real32(0.1), "0.1");

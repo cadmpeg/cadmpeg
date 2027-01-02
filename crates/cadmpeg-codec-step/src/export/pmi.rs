@@ -9,6 +9,7 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::{
     DatumReference, DatumTargetForm, Movable, PmiAnnotation, PmiDefinition, PmiQuantity, PmiValue,
 };
+use cadmpeg_ir::queries::placed::top_definitions;
 use cadmpeg_ir::scalar::NonzeroVector;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
@@ -170,7 +171,8 @@ impl<'a> Builder<'a> {
             .filter(|(definition, _)| !definition.bodies.is_empty());
         let only = whole.next().filter(|_| whole.next().is_none());
         let mut written = written;
-        let root = written.find(|(definition, _)| definition.is_root());
+        let tops = top_definitions(&ir.model);
+        let root = written.find(|(definition, _)| tops.iter().any(|top| top.id == definition.id));
         let assumed = only.or(root).map_or(shape, |(_, shape)| shape);
         let mut surfaces = HashMap::<_, Vec<_>>::new();
         for face in &ir.geometry.faces {

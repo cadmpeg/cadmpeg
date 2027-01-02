@@ -7,6 +7,11 @@ use super::{
     annotation, charged, cube, face, faces, id, is, parse, read, references, round_trips, write,
     PmiAnnotation, PmiDefinition, StepLossCode, StepSchema, Value,
 };
+use crate::test_support::two_cubes::append_second_cube;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::transform::Transform;
 
 fn note(key: &str, targets: &Value, text: &str) -> PmiAnnotation {
     annotation(
@@ -154,4 +159,72 @@ fn a_schema_without_semantic_text_charges_each_note() {
             assert_eq!(named.count(), 1, "{schema:?} {key}: {charged:#?}");
         }
     }
+}
+
+/// Two parts hold a body each, and no definition is marked as the root.
+#[test]
+fn a_document_without_a_marked_root_keeps_its_drawing_and_its_pmi() {
+    let mut ir = assembly(vec![note("general", &faces(&[]), "DEBURR")]);
+    append_second_cube(&mut ir);
+    let part_id = ProductDefinitionId::mint("test:model:definition#second").expect("identity");
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.label = Some("second".into());
+    part.bodies = vec![ir.geometry.bodies[1].id.clone()];
+    let occurrence = Occurrence::new(
+        "test:model:occurrence#third".try_into().expect("identity"),
+        part_id,
+        Some(Transform::identity()),
+    );
+    let root = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.is_root())
+        .expect("assembly root");
+    root.storage = Storage::Embedded;
+    root.occurrences.push(occurrence.id.clone());
+    ir.model.product_definitions.push(part);
+    ir.model
+        .product_definitions
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    ir.model.occurrences.push(occurrence);
+    ir.model
+        .occurrences
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    ir.model.drawings = vec![json::from_value(cadmpeg_core::json!({
+        "id": "test:model:drawing#top",
+        "name": "Top",
+        "definition": {"kind": "view", "shows": [], "direction": [0.0, 0.0, 1.0],
+            "x_direction": [1.0, 0.0, 0.0], "edge_classes": {}, "curves": [
+                {"geometry": {"kind": "line", "start": [-5.0, 0.0], "end": [5.0, 1.0]}}]},
+        "assets": [],
+        "native_options": {},
+        "source_settings": {},
+    }))
+    .expect("drawing")];
+
+    let (text, _) = write(&ir, StepSchema::Ap242Edition3);
+    let back = read(&text);
+    let names: Vec<_> = back
+        .model
+        .drawings
+        .iter()
+        .map(|d| d.name.as_deref())
+        .collect();
+    assert_eq!(names, [Some("Top")], "{text}");
+    let [note] = &back.model.pmi[..] else {
+        panic!("{:#?}", back.model.pmi);
+    };
+    let root = back
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.label.as_deref() == Some("root"))
+        .expect("root definition");
+    let targets = json::to_value(&note.targets).expect("targets serialize");
+    assert_eq!(
+        targets[0]["entity"]["product"],
+        root.id.as_str(),
+        "{targets}"
+    );
 }

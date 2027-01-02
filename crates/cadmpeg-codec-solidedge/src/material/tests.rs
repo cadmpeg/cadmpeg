@@ -208,6 +208,13 @@ fn a_named_material_without_a_density_adds_a_loss() {
 }
 
 #[test]
+fn a_negative_density_without_a_material_name_adds_a_loss() {
+    let result = decode(&[("CustomPropertyVariableInfo", table(-1.0))]);
+    assert_valid(&result);
+    assert_eq!(material_losses(&result), ["material.density-unread"]);
+}
+
+#[test]
 fn a_property_set_that_does_not_read_keeps_the_density() {
     let good = property_set(&[(3, text("Synthetic Steel"))]);
     let mut other_format = good.clone();

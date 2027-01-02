@@ -779,3 +779,18 @@ fn rank_binding_charges_each_copy_record_that_it_leaves_unplaced() {
     assert!(places[1].is_none());
     assert_eq!(count(&losses, IronCadLossCode::PlacementUnbound), 1);
 }
+
+#[test]
+fn a_negative_part_density_adds_a_loss() {
+    use crate::placement::PropertyValue::Real;
+
+    let mut record = scene_record("part", true, 0.0);
+    record.properties = vec![("MassDensity".to_owned(), Real(-1.0))];
+    let definition = "test:model:definition#part".try_into().unwrap();
+    let mut losses = Vec::new();
+    assert!(super::mass_properties(&record, &definition, 0, &mut losses).is_none());
+    let [loss] = losses.as_slice() else {
+        panic!("{losses:?}");
+    };
+    assert_eq!(loss.code, IronCadLossCode::PropertyUnread.kind());
+}

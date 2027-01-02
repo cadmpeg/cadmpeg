@@ -875,10 +875,16 @@ impl Plan {
         id: &OccurrenceId,
         above: Option<Transform>,
         turn: Option<f64>,
+        unwritten_properties: &mut usize,
     ) -> PrimPhysics {
         let mut physics = self.occurrences.get(id).cloned().unwrap_or_default();
         if let Some(velocity) = self.occurrence_velocities.get(id) {
-            let velocity = above.map_or(*velocity, |above| velocity.placed(above));
+            let placed = above.map_or(*velocity, |above| velocity.placed(above));
+            // A placement that is no similarity turns no angular velocity.
+            if velocity.angular.is_some() && placed.angular.is_none() {
+                *unwritten_properties += 1;
+            }
+            let velocity = placed;
             physics.1.extend(velocity.lines(turn));
         }
         physics

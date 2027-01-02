@@ -1102,7 +1102,10 @@ fn tolerance(value: &Value, scale: f64) -> Tolerance {
                 kept = Some((lower, upper));
                 Some(None)
             }
-            DeviationPair::Reversed(_) => None,
+            DeviationPair::Reversed(_) => {
+                kept = Some((lower, upper));
+                None
+            }
         }
     };
     let tolerance = match value.tolerance {

@@ -7,6 +7,24 @@ use cadmpeg_core::CodecError;
 use crate::parse::reference::{references_with, StepRef};
 use crate::parse::Value;
 
+/// `value` out of the select wrappers that hold it.
+pub(super) fn unwrapped(mut value: &Value) -> &Value {
+    while let Value::Typed(_, inner) = value {
+        value = inner;
+    }
+    value
+}
+
+/// The members of a list, also where select wrappers hold it. [`entities`]
+/// passes over a member that is no reference, which a reader that refuses such
+/// a list has to see.
+pub(super) fn list(value: &Value) -> Option<&[Value]> {
+    match unwrapped(value) {
+        Value::List(values) => Some(values),
+        _ => None,
+    }
+}
+
 pub(super) fn references<'a, 'ctx, 'arena, 'out>(
     value: &'a Value,
     ctx: &'ctx DecodeContext<'arena>,

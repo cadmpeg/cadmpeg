@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Annotation synthesis from semantic values and planar displays.
 
-use super::{reference_marker, with_references, DirectoryColor, Entity, EntityStatus, Placement};
+use super::{
+    reference_marker, with_references, DirectoryColor, Entity, EntityStatus, Placement,
+    NO_COORDINATES,
+};
 use crate::{loss::IgesLossCode, IgesVersion};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -114,13 +117,20 @@ fn placement(plane: Transform) -> Result<Option<Placement>, &'static str> {
     }))
 }
 
-fn entity(kind: u32, form: i64, body: String, annotation: &PmiAnnotation) -> Entity {
+fn entity(
+    kind: u32,
+    form: i64,
+    body: String,
+    extent: Vec<[f64; 3]>,
+    annotation: &PmiAnnotation,
+) -> Entity {
     Entity {
         type_code: kind,
         form,
         label: "PMI",
         status: EntityStatus::Annotation,
         parameter_body: body.into_bytes(),
+        extent,
         transform: None,
         restates: vec![annotation.id.to_string()],
         spline_claims: None,
@@ -388,6 +398,7 @@ fn note(
         );
     }
     let mut strings = Vec::new();
+    let mut starts = Vec::new();
     for (line, text) in lines.iter().enumerate() {
         if text.is_empty() {
             continue;
@@ -407,6 +418,7 @@ fn note(
         if start.iter().any(|value| !value.is_finite()) {
             return Err("text line overflows in file units");
         }
+        starts.push([start[0], start[1], 0.0]);
         strings.push(format!(
             "{},{},{},{},{},{},{},{},{},{},0,{}H{}",
             text.len(),
@@ -424,7 +436,7 @@ fn note(
         ));
     }
     let body = format!("{},{};", strings.len(), strings.join(","));
-    let mut written = entity(212, 0, body, annotation);
+    let mut written = entity(212, 0, body, starts, annotation);
     written.transform = placement(transform)?;
     fields_lost(annotation, NOTE_OPTIONS, losses);
     Ok(written)
@@ -487,7 +499,8 @@ fn leader(
         }
     }
     body.push(';');
-    let mut written = entity(214, form, body, annotation);
+    let points = path.iter().map(|[x, y]| [*x, *y, 0.0]).collect();
+    let mut written = entity(214, form, body, points, annotation);
     written.transform = placement(transform)?;
     fields_lost(annotation, LEADER_OPTIONS, losses);
     if presentation.text.is_some()
@@ -516,7 +529,8 @@ fn witness(annotation: &PmiAnnotation, points: &[[f64; 2]]) -> Result<Entity, &'
         }
     }
     body.push(';');
-    Ok(entity(106, 40, body, annotation))
+    let points = points.iter().map(|[x, y]| [*x, *y, 0.0]).collect();
+    Ok(entity(106, 40, body, points, annotation))
 }
 
 fn witnesses(
@@ -621,8 +635,9 @@ fn property(
     annotation: &PmiAnnotation,
     form: i64,
     body: String,
+    extent: Vec<[f64; 3]>,
 ) -> usize {
-    let mut property = entity(406, form, body, annotation);
+    let mut property = entity(406, form, body, extent, annotation);
     property.status = EntityStatus::PhysicallyDependent;
     let index = entities.len();
     entities.push(property);
@@ -1052,6 +1067,7 @@ fn dimension(
                     usize::from
                 )
             ),
+            NO_COORDINATES,
         ));
         match &dimension.tolerance {
             Some(Tolerance::Basic) => {
@@ -1079,13 +1095,16 @@ fn dimension(
                     .sin_cos();
                 let [x, y] = at.get();
                 let mut body = String::from("8");
+                let mut corners = Vec::new();
                 for [horizontal, vertical] in
                     [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]]
                 {
-                    for value in [
+                    let corner = [
                         x + horizontal * cosine - vertical * sine,
                         y + horizontal * sine + vertical * cosine,
-                    ] {
+                    ];
+                    corners.push([corner[0], corner[1], 0.0]);
+                    for value in corner {
                         if !value.is_finite() {
                             return Err("basic dimension box overflows in file units");
                         }
@@ -1094,7 +1113,7 @@ fn dimension(
                     }
                 }
                 body.push(';');
-                properties.push(property(entities, annotation, 31, body));
+                properties.push(property(entities, annotation, 31, body, corners));
             }
             Some(Tolerance::Deviations(deviations)) => {
                 let upper = deviations.upper.get() / unit;
@@ -1115,6 +1134,7 @@ fn dimension(
                         number(lower),
                         decimals.unwrap_or(0)
                     ),
+                    NO_COORDINATES,
                 ));
             }
             Some(_) => loss(
@@ -1136,8 +1156,15 @@ fn dimension(
             annotation,
             15,
             format!("1,{}H{};", name.len(), name),
+            NO_COORDINATES,
         ));
     }
+    let components: Vec<usize> = [note_index]
+        .into_iter()
+        .chain(leader_indexes.iter().copied())
+        .chain(witness_indexes.iter().copied())
+        .chain(properties.iter().copied())
+        .collect();
     let mut body = body;
     if !properties.is_empty() {
         body.push_str(",0,");
@@ -1148,7 +1175,18 @@ fn dimension(
         }
     }
     body.push(';');
-    let mut parent = entity(kind, form, body, annotation);
+    let mut extent = match (kind, centre) {
+        (202, Some([x, y])) => {
+            let radius = length(parts.display, "iges:leader_arc_radius").unwrap_or(0.0);
+            vec![[x - radius, y - radius, 0.0], [x + radius, y + radius, 0.0]]
+        }
+        (206 | 222, Some([x, y])) => vec![[x, y, 0.0]],
+        _ => NO_COORDINATES,
+    };
+    for index in components {
+        extent.append(&mut entities[index].extent);
+    }
+    let mut parent = entity(kind, form, body, extent, annotation);
     parent.transform = placement(plane(parts.presentation)?)?;
     entities.push(parent);
     fields_lost(annotation, &[], losses);

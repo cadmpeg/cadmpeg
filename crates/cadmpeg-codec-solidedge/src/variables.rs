@@ -525,7 +525,7 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
         58 => (Some(ValueKind::Quantity(Quantity::REAL)), raw),
         _ => (None, raw),
     };
-    Some(ReadValue {
+    value.is_finite().then_some(ReadValue {
         kind,
         value,
         comment: None,

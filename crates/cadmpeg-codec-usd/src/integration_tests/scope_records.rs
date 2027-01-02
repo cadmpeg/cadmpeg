@@ -481,3 +481,67 @@ fn a_camera_that_no_record_takes_is_not_read() {
         decoded.report().losses
     );
 }
+
+#[test]
+fn a_guide_curve_point_past_a_number_is_left_out_of_the_guide() {
+    let (mut ir, [scope, ..]) = part();
+    ir.design.cable_routes = vec![from_value(json!({
+        "id": "test:design:cable-route#1", "scope": scope,
+        "section": { "kind": "round", "diameter": 12.0 },
+        "anchors": [
+            { "path": [], "point": [0.0, 0.0, 0.0], "rounded": false, "sliding": false, "native_options": {} },
+            { "path": [], "point": [50.0, 0.0, 0.0], "rounded": false, "sliding": false, "native_options": {} },
+        ],
+        "span_lengths": [60.0],
+        "installed": {
+            "spans": [{ "length": 60.0, "points": [[0.0, 0.0, 0.0], [1e305, 0.0, 0.0]] }],
+            "anchors": [[0.0, 0.0, 0.0], [50.0, 0.0, 0.0]],
+            "directions": [null, null],
+        },
+        "native_options": {},
+    }))
+    .expect("a cable route")];
+    let (text, report) = crate::test_support::encode_with(
+        &ir,
+        cadmpeg_ir::codec::write::SceneOptions {
+            meters_per_unit: Some(
+                cadmpeg_ir::scalar::PositiveReal::new(1e-9).expect("a positive unit"),
+            ),
+            ..cadmpeg_ir::codec::write::SceneOptions::DEFAULT
+        },
+    );
+    assert!(text.contains("def BasisCurves"), "{text}");
+    assert!(!text.contains("point3f[] points = [(0, 0, 0), ("), "{text}");
+    assert!(!text.contains("inf"), "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "export/value.unwritable"),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn no_operation_order_names_a_sketch_transform_that_is_left_out() {
+    let (mut ir, _) = part();
+    let mut sketch =
+        cadmpeg_core::serde_erase::json::to_value(&ir.design.sketches[0]).expect("sketch value");
+    sketch["plane"] = json!({ "kind": "placed", "inputs": [], "resolved": {
+        "origin": [1e305, 0.0, 0.0], "x_axis": [1.0, 0.0, 0.0],
+        "y_axis": [0.0, 1.0, 0.0], "z_axis": [0.0, 0.0, 1.0],
+    } });
+    ir.design.sketches[0] = from_value(sketch).expect("a placed sketch");
+    let (text, _) = crate::test_support::encode_with(
+        &ir,
+        cadmpeg_ir::codec::write::SceneOptions {
+            meters_per_unit: Some(
+                cadmpeg_ir::scalar::PositiveReal::new(1e-9).expect("a positive unit"),
+            ),
+            ..cadmpeg_ir::codec::write::SceneOptions::DEFAULT
+        },
+    );
+    assert!(text.contains("def CadmpegSketch"), "{text}");
+    assert!(!text.contains("xformOpOrder"), "{text}");
+}

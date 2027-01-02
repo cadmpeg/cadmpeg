@@ -1716,3 +1716,49 @@ fn ed5_pmi_invalid_datum_precedence_reports_unresolved_without_inferred_order() 
         ]
     );
 }
+
+#[test]
+fn ed5_pmi_missing_or_doubled_datum_precedence_states_no_datum_system() {
+    let plate = plate_with_bore_and_anchors_p21();
+    for order in [
+        r#"<DatumReference precedence="1"><Datum uidRef="dat-a"/></DatumReference>
+           <DatumReference><Datum uidRef="dat-b"/></DatumReference>"#,
+        r#"<DatumReference precedence="1"><Datum uidRef="dat-a"/></DatumReference>
+           <DatumReference precedence="1"><Datum uidRef="dat-b"/></DatumReference>"#,
+        r#"<DatumReference precedence="1"><Datum uidRef="dat-a"/></DatumReference>
+           <DatumReference precedence="3"><Datum uidRef="dat-b"/></DatumReference>"#,
+    ] {
+        let xml = dm_ed5_plate_pmi_xml(PmiFixture {
+            plate_path: "parts/plate.stp",
+            bore_target: "#154",
+            datum_order_xml: order,
+            unit_prefix: "<Prefix><ClassString>milli</ClassString></Prefix>",
+            unit_name: "metre",
+            nom: "10.0",
+            plus_minus: "0.05",
+            pos_mag: "0.20",
+        });
+        let package = zip_of(&[
+            ("assembly.stpx", xml.as_bytes()),
+            ("parts/plate.stp", plate.as_bytes()),
+        ]);
+        let decoded = StepCodec::default()
+            .decode_root(
+                &mut Cursor::new(&package),
+                "assembly.stpx",
+                &DecodeOptions::default(),
+            )
+            .expect("decode");
+        let losses = &decoded.report().losses;
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code == StepLossCode::PmiDatumSystemUnresolved.kind()),
+            "{order}: {losses:?}"
+        );
+        assert!(!decoded.ir().model.pmi.iter().any(|annotation| matches!(
+            annotation.definition,
+            cadmpeg_ir::pmi::PmiDefinition::DatumSystem { .. }
+        )));
+    }
+}

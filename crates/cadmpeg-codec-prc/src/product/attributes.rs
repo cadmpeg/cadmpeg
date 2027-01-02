@@ -162,7 +162,7 @@ pub(super) fn lower_attributes<'a>(
         let outer = format_title(&entry.title);
         let pairs = entry.pairs.iter().map(|pair| {
             let key = format_nested_title(&entry.title, &pair.title);
-            observe_semantic(&key, &outer, &pair.value, props);
+            observe_semantic(&key, &outer, &pair.value, props, losses);
             let value = convert_value(&pair.value, &key, losses);
             (key, value)
         });
@@ -373,18 +373,12 @@ fn value_as_nonblank_text(value: &PrcAttrValue) -> Option<String> {
     }
 }
 
-fn value_as_positive_f64(value: &PrcAttrValue) -> Option<f64> {
-    match value {
-        PrcAttrValue::Double(v) if v.is_finite() && *v > 0.0 => Some(*v),
-        _ => None,
-    }
-}
-
 fn observe_semantic(
     full_key: &str,
     outer_key: &str,
     value: &PrcAttrValue,
     props: &mut SemanticProductProps,
+    losses: &mut Vec<LossNote>,
 ) {
     if outer_key == INTERNAL_VERSION_ATTR {
         if let PrcAttrValue::Int(v) = value {
@@ -394,7 +388,23 @@ fn observe_semantic(
     }
 
     let text = || value_as_nonblank_text(value);
-    let number = |factor: f64| value_as_positive_f64(value).map(|v| v * factor);
+    // A stored zero states no value.
+    let mut number = |factor: f64| {
+        let PrcAttrValue::Double(stated) = value else {
+            return None;
+        };
+        let converted = stated * factor;
+        if converted.is_finite() && converted > 0.0 {
+            return Some(converted);
+        }
+        if *stated != 0.0 {
+            losses.push(PrcLossCode::TreeAttributeUnsupported.note(format!(
+                "PRC attribute '{full_key}' states {stated}, which is not a positive finite \
+                 number in the document units; it is not transferred"
+            )));
+        }
+        None
+    };
     let property = |props: &mut SemanticProductProps, key: NonBlankString| {
         if let Some(text) = text() {
             props.bom_properties.entry(key).or_insert(text);
@@ -574,5 +584,37 @@ mod tests {
         assert_eq!(props.material_name.as_deref(), Some("Steel"));
         assert_eq!(props.volume_mm3, Some(1000.0));
         assert_eq!(ir.model.attributes[2].values, vec![None]);
+    }
+
+    #[test]
+    fn a_negative_mass_adds_a_loss() {
+        let entries = [AttributeEntry {
+            title: AttributeTitle::Text("NX_Mass".into()),
+            pairs: vec![AttributePair {
+                title: AttributeTitle::Text(String::new()),
+                value: PrcAttrValue::Double(-2.0),
+            }],
+        }];
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        let mut props = SemanticProductProps::default();
+        let arena = DecodeArena::new();
+        let ctx =
+            DecodeContext::for_loaded_input(&arena, &DecodePolicy::default(), 0).expect("context");
+        lower_attributes(
+            &ctx,
+            &entries,
+            &AttributeTarget::Document,
+            "test",
+            &mut ir,
+            &mut props,
+            &mut losses,
+        )
+        .expect("attributes lower");
+        assert_eq!(props.mass_kg, None);
+        let [loss] = losses.as_slice() else {
+            panic!("{losses:?}");
+        };
+        assert_eq!(loss.code, PrcLossCode::TreeAttributeUnsupported.kind());
     }
 }

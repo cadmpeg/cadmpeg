@@ -15,7 +15,18 @@ use serde::Serialize;
 /// depth requests one [`ContentScope`](super::ContentScope), and the decoded
 /// document records the scope it holds.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, DeserializeName,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Default,
+    Serialize,
+    DeserializeName,
+    cadmpeg_derive::VariantName,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -30,18 +41,6 @@ pub enum DecodeDepth {
     /// The model, its design, and its manufacturing process.
     #[default]
     Design,
-}
-
-impl DecodeDepth {
-    /// The wire name of this depth.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Container => "container",
-            Self::Geometry => "geometry",
-            Self::Design => "design",
-        }
-    }
 }
 
 impl fmt::Display for DecodeDepth {

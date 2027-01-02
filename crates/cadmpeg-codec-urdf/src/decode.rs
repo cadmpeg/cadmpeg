@@ -1017,7 +1017,12 @@ fn build_joint_spec(
     };
 
     if let (Some(axis), Some(dyn_params)) = (drive_axis, j.dynamics) {
-        if dyn_params.damping > 0.0 {
+        if dyn_params.damping < 0.0 {
+            losses.push(UrdfLossCode::InvalidAttribute.note(format!(
+                "the damping of joint `{}` is negative and is not transferred as a drive",
+                j.name
+            )));
+        } else if dyn_params.damping > 0.0 {
             // Exact inverse of cadmpeg-mechanism/src/robot/joint.rs `Drive::of`.
             let scale = if is_rotation { KG_MM2_PER_KG_M2 } else { 1.0 };
             if let Some(damping) = held(

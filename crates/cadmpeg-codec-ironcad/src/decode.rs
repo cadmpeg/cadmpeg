@@ -1479,7 +1479,7 @@ fn place(
         definition.source_name = Some(record.name.clone());
         let rank = u64_from_index(results.len() + tree);
         part_properties(ctx, ir, record, &mut definition, rank)?;
-        if let Some(mass) = mass_properties(record, &definition.id, rank) {
+        if let Some(mass) = mass_properties(record, &definition.id, rank, losses) {
             ir.model.mass_properties.push(mass);
         }
         assemblies[tree] = Some(definition);
@@ -1576,7 +1576,7 @@ fn part_definition(
     embedded_set(ir, body_positions, record, bodies, losses);
     definition.bodies = bodies.to_vec();
     part_properties(ctx, ir, record, &mut definition, key)?;
-    if let Some(mass) = mass_properties(record, &definition_id, key) {
+    if let Some(mass) = mass_properties(record, &definition_id, key, losses) {
         ir.model.mass_properties.push(mass);
     }
     ir.model.product_definitions.push(definition);
@@ -1636,15 +1636,26 @@ fn mass_properties(
     part: &SceneRecord,
     definition: &ProductDefinitionId,
     rank: u64,
+    losses: &mut Vec<LossNote>,
 ) -> Option<MassProperties> {
     let real = |name: &str| match part.property(name) {
         Some(PropertyValue::Real(value)) => Some(*value),
         _ => None,
     };
-    let mass = real("PartMass").and_then(PositiveReal::new);
-    let density = real("MassDensity")
-        .map(|value| value * KG_PER_M3_TO_KG_PER_MM3)
-        .and_then(PositiveReal::new);
+    // A stored zero states no value.
+    let mut positive = |name: &str, factor: f64| {
+        let stated = real(name)?;
+        let value = PositiveReal::new(stated * factor);
+        if value.is_none() && stated != 0.0 {
+            losses.push(IronCadLossCode::PropertyUnread.note(format!(
+                "the {name} {stated} of {definition} is not a positive finite number in the \
+                 document units; it is not transferred"
+            )));
+        }
+        value
+    };
+    let mass = positive("PartMass", 1.0);
+    let density = positive("MassDensity", KG_PER_M3_TO_KG_PER_MM3);
     if mass.is_none() && density.is_none() {
         return None;
     }

@@ -1484,3 +1484,57 @@ fn a_selected_representation_of_a_nested_instance_keeps_its_loss() {
         loss.code.local_code() == "writer.value-omitted" && loss.message.contains("#high")
     }));
 }
+
+#[test]
+fn a_kept_representation_of_a_moved_part_names_the_copy_of_that_part() {
+    let mut ir = placed_unit(&["low", "high"], &moved_cube());
+    (ir.model.occurrences.iter_mut())
+        .find(|occurrence| occurrence.id == key_occurrence("high"))
+        .expect("high")
+        .overrides[0]
+        .representation = Some(cadmpeg_ir::design::nested_override::RepresentationRef::Full);
+    assert_expansion_is_valid(&ir);
+}
+
+#[test]
+fn a_binding_with_a_path_into_a_moved_part_names_the_copy_of_that_part() {
+    let mut ir = placed_unit(&["low", "high"], &moved_cube());
+    let appearance = AppearanceId::mint("cadir:model:appearance#placed").expect("id");
+    ir.model
+        .appearances
+        .push(Appearance::new(appearance.clone()));
+    let mut binding = AppearanceBinding::new(
+        AppearanceBindingId::mint("cadir:model:binding#placed").expect("id"),
+        AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()),
+        appearance,
+    );
+    binding.target.path = Some(OccurrencePath(
+        ["high", "cube"]
+            .map(|key| PathStep::new(StepRef::Occurrence(key_occurrence(key))))
+            .to_vec(),
+    ));
+    ir.model.appearance_bindings.push(binding);
+    ir.finalize();
+
+    let expanded = cadmpeg_ir::queries::instances::without_nested_overrides(&ir).expect("expanded");
+
+    let path = expanded.model.appearance_bindings[0]
+        .target
+        .path
+        .as_ref()
+        .expect("path");
+    let mut definition = key_definition("root");
+    for step in &path.0 {
+        let id = step.occurrence.occurrence_id().expect("occurrence");
+        let holder = (expanded.model.product_definitions.iter())
+            .find(|candidate| candidate.id == definition)
+            .expect("definition");
+        assert!(holder.occurrences.contains(id), "{path:?}");
+        definition = (expanded.model.occurrences.iter())
+            .find(|occurrence| occurrence.id == *id)
+            .expect("occurrence")
+            .prototype
+            .clone();
+    }
+    assert_eq!(definition, key_definition("part"));
+}

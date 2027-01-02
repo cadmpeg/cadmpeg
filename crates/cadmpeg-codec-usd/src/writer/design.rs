@@ -161,6 +161,29 @@ const LISTED: usize = 8;
 
 /// Width in millimetres of a guide curve whose record states none.
 const GUIDE_WIDTH: f64 = 0.5;
+
+/// The transform of a prim with the rows `rows`, the last one the origin, and
+/// the operation order that names it. No order names a transform that a value
+/// past the range leaves out.
+fn transform_lines(rows: [[f64; 3]; 4]) -> impl Iterator<Item = String> {
+    let row = |[a, b, c]: [f64; 3], last: f64| {
+        format!("({}, {}, {}, {})", real(a), real(b), real(c), real(last))
+    };
+    let [x, y, z, origin] = rows;
+    let transform = format!(
+        "matrix4d xformOp:transform = ({}, {}, {}, {})",
+        row(x, 0.0),
+        row(y, 0.0),
+        row(z, 0.0),
+        row(origin, 1.0),
+    );
+    let order = rows
+        .as_flattened()
+        .iter()
+        .all(|value| value.is_finite())
+        .then(|| "uniform token[] xformOpOrder = [\"xformOp:transform\"]".to_owned());
+    std::iter::once(transform).chain(order)
+}
 /// Width of the image of a camera for one unit of its height.
 const IMAGE_ASPECT: f64 = 1.5;
 /// Near and far clipping distances for one unit of the focus distance.
@@ -1172,45 +1195,34 @@ impl Builder {
         let Some(camera) = view::Camera::of(record, self.millimetres) else {
             return;
         };
-        let row = |[a, b, c]: [f64; 3], last: f64| {
-            format!("({}, {}, {}, {})", real(a), real(b), real(c), real(last))
-        };
-        let [right, up, back, eye] = camera.rows;
         prim.lines.extend(
-            [
-                format!(
-                    "matrix4d xformOp:transform = ({}, {}, {}, {})",
-                    row(right, 0.0),
-                    row(up, 0.0),
-                    row(back, 0.0),
-                    row(eye, 1.0)
-                ),
-                "uniform token[] xformOpOrder = [\"xformOp:transform\"]".to_owned(),
-                format!(
-                    "token projection = \"{}\"",
-                    if camera.perspective {
-                        "perspective"
-                    } else {
-                        "orthographic"
-                    }
-                ),
-                format!("float focalLength = {}", float(camera.focal_length)),
-                format!("float focusDistance = {}", float(camera.focus_distance)),
-                format!(
-                    "float horizontalAperture = {}",
-                    float(camera.vertical_aperture * IMAGE_ASPECT)
-                ),
-                format!(
-                    "float verticalAperture = {}",
-                    float(camera.vertical_aperture)
-                ),
-                format!(
-                    "float2 clippingRange = ({}, {})",
-                    float(camera.focus_distance * CLIPPING[0]),
-                    float(camera.focus_distance * CLIPPING[1])
-                ),
-            ]
-            .map(Line::Text),
+            transform_lines(camera.rows)
+                .chain([
+                    format!(
+                        "token projection = \"{}\"",
+                        if camera.perspective {
+                            "perspective"
+                        } else {
+                            "orthographic"
+                        }
+                    ),
+                    format!("float focalLength = {}", float(camera.focal_length)),
+                    format!("float focusDistance = {}", float(camera.focus_distance)),
+                    format!(
+                        "float horizontalAperture = {}",
+                        float(camera.vertical_aperture * IMAGE_ASPECT)
+                    ),
+                    format!(
+                        "float verticalAperture = {}",
+                        float(camera.vertical_aperture)
+                    ),
+                    format!(
+                        "float2 clippingRange = ({}, {})",
+                        float(camera.focus_distance * CLIPPING[0]),
+                        float(camera.focus_distance * CLIPPING[1])
+                    ),
+                ])
+                .map(Line::Text),
         );
         *record = Value::Object(Map::new());
     }
@@ -1572,19 +1584,9 @@ impl Builder {
         ) else {
             return;
         };
-        let row = |[a, b, c]: [f64; 3], last: f64| {
-            format!("({}, {}, {}, {})", real(a), real(b), real(c), real(last))
-        };
-        prim.lines.push(Line::Text(format!(
-            "matrix4d xformOp:transform = ({}, {}, {}, {})",
-            row(x, 0.0),
-            row(y, 0.0),
-            row(z, 0.0),
-            row(origin.map(|value| value / self.millimetres), 1.0),
-        )));
-        prim.lines.push(Line::Text(
-            "uniform token[] xformOpOrder = [\"xformOp:transform\"]".to_owned(),
-        ));
+        let origin = origin.map(|value| value / self.millimetres);
+        prim.lines
+            .extend(transform_lines([x, y, z, origin]).map(Line::Text));
         table::take(record, "plane/resolved");
     }
 

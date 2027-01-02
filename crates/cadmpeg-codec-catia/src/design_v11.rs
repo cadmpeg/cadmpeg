@@ -213,7 +213,9 @@ pub(crate) fn project<'n>(
                 .note(format!(
                     "{native_tolerances} parameter(s) hold a Tolerance property that cannot be \
                      stated as neutral lower-below-upper deviations on a quantity parameter, so \
-                     it stays native under catia:tolerance (DI-18)."
+                     it stays native (DI-18): a pair of two numbers under \
+                     catia:lower_deviation and catia:upper_deviation, any other under \
+                     catia:tolerance."
                 ))
                 .with_count(cadmpeg_core::decode::u64_from_index(native_tolerances)),
         );

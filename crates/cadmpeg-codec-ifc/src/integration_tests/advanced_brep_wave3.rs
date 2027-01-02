@@ -768,3 +768,22 @@ fn projects_material_properties_to_physical_material_with_unit_conversion() {
         .expect("mass properties binding on ConcreteWall");
     assert_eq!(mp.material.as_ref(), Some(&mat.id));
 }
+
+#[test]
+fn a_negative_material_density_adds_a_loss() {
+    let body = "\
+        #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+        #9=IFCUNITASSIGNMENT((#1));\n\
+        #10=IFCPROJECT('p',$,'MatProj',$,$,$,$,$,#9);\n\
+        #20=IFCMATERIAL('Concrete',$,'Concrete');\n\
+        #21=IFCPROPERTYSINGLEVALUE('MassDensity',$,IFCMASSDENSITYMEASURE(-2400.),$);\n\
+        #27=IFCMATERIALPROPERTIES('Pset_MaterialCommon',$,(#21),#20);\n\
+        #30=IFCWALL('w1',$,'ConcreteWall',$,$,$,$,$,$);\n\
+        #31=IFCRELASSOCIATESMATERIAL('rm1',$,$,$,(#30),#20);\n";
+    let (_, losses) = decode_checked(&synthetic_ifc("IFC4", "2;1", body));
+    let charged = losses
+        .iter()
+        .filter(|loss| IfcLossCode::MaterialUnsupported.matches(loss))
+        .filter(|loss| loss.message.contains("MassDensity"));
+    assert_eq!(charged.count(), 1, "{losses:?}");
+}

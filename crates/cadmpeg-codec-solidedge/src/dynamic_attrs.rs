@@ -20,12 +20,14 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::physics::{PhysicsTarget, KG_PER_M3_TO_KG_PER_MM3};
 use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveReal};
 use cadmpeg_ir::CadIr;
 
 use crate::assembly::occurrence_id;
 use crate::container::DocStreams;
 use crate::feature_list::{feature_id, sketch_id};
+use crate::loss::SolidEdgeLossCode;
 use crate::psm::{cluster_entries, space_map_stream, Cluster, SpaceMap, TypeTable};
 use crate::units::MM_PER_M;
 
@@ -540,6 +542,7 @@ fn apply_names(
     extracted: &Extracted,
     design_bodies: &[BodyId],
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) {
     let mut profile_names: BTreeMap<u32, String> = BTreeMap::new();
     if let Some((cluster, types)) = root_psm {
@@ -631,6 +634,19 @@ fn apply_names(
             body: sole_body.clone(),
         });
         let stored_density = props.density_kg_m3 * KG_PER_M3_TO_KG_PER_MM3;
+        let mass = PositiveReal::new(props.mass_kg);
+        let center_of_mass = FinitePoint3::new(Point3 {
+            x: props.com_m[0] * MM_PER_M,
+            y: props.com_m[1] * MM_PER_M,
+            z: props.com_m[2] * MM_PER_M,
+        });
+        if mass.is_none() || center_of_mass.is_none() || PositiveReal::new(stored_density).is_none()
+        {
+            losses.push(SolidEdgeLossCode::MaterialPropertyUnread.note(
+                "the part mass properties state a density, a mass or a centre of mass that is not \
+                 a positive finite number in the document units; it is not transferred",
+            ));
+        }
         if let Some(mp) = ir
             .model
             .mass_properties
@@ -642,14 +658,10 @@ fn apply_names(
                 .is_none_or(|d| (d.get() - stored_density).abs() / stored_density <= REL_EPS);
             if density_ok {
                 if mp.mass.is_none() {
-                    mp.mass = PositiveReal::new(props.mass_kg);
+                    mp.mass = mass;
                 }
                 if mp.center_of_mass.is_none() {
-                    mp.center_of_mass = FinitePoint3::new(Point3 {
-                        x: props.com_m[0] * MM_PER_M,
-                        y: props.com_m[1] * MM_PER_M,
-                        z: props.com_m[2] * MM_PER_M,
-                    });
+                    mp.center_of_mass = center_of_mass;
                 }
             }
         }
@@ -664,6 +676,7 @@ pub(crate) fn project<'a>(
     root_psm: Option<(&Cluster<'_>, &TypeTable)>,
     design_bodies: &[BodyId],
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let Some((_, types)) = root_psm else {
         return Ok(());
@@ -713,7 +726,7 @@ pub(crate) fn project<'a>(
             loaded.account_for(member);
         }
     }
-    apply_names(root_psm, &extracted, design_bodies, ir);
+    apply_names(root_psm, &extracted, design_bodies, ir, losses);
     Ok(())
 }
 

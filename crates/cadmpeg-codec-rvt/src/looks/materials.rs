@@ -221,13 +221,13 @@ pub(crate) fn handle_property_set(
                         continue;
                     };
                     match pid {
-                        -1_152_313 if raw > 0.0 => {
+                        -1_152_313 if raw != 0.0 => {
                             entry.density_kg_m3 = Some(units::density_kg_per_m3(raw));
                         }
-                        -1_152_312 if raw > 0.0 => {
+                        -1_152_312 if raw != 0.0 => {
                             entry.specific_heat_j_kgk = Some(units::specific_heat_j_per_kgk(raw));
                         }
-                        -1_152_308 if raw > 0.0 => {
+                        -1_152_308 if raw != 0.0 => {
                             entry.thermal_conductivity_w_mk =
                                 Some(units::thermal_conductivity_w_per_mk(raw));
                         }
@@ -236,12 +236,12 @@ pub(crate) fn handle_property_set(
                                 entry.thermal_expansion_per_k = Some(raw);
                             }
                         }
-                        -1_152_302 | -1_140_302 if raw > 0.0 => {
+                        -1_152_302 | -1_140_302 if raw != 0.0 => {
                             if entry.young_modulus_pa.is_none() {
                                 entry.young_modulus_pa = Some(units::pressure_pa(raw));
                             }
                         }
-                        -1_152_305 | -1_140_308 if raw > 0.0 => {
+                        -1_152_305 | -1_140_308 if raw != 0.0 => {
                             if entry.shear_modulus_pa.is_none() {
                                 entry.shear_modulus_pa = Some(units::pressure_pa(raw));
                             }
@@ -261,13 +261,13 @@ pub(crate) fn handle_property_set(
                         // strength (`-1140319`), and concrete compressive strength
                         // (`-1140314`). Gated below by `StructuralAssetClass`
                         // (`-1150464`) because non-matching classes carry defaults.
-                        -1_140_318 if raw > 0.0 => {
+                        -1_140_318 if raw != 0.0 => {
                             metal_yield_pa = Some(units::pressure_pa(raw));
                         }
-                        -1_140_319 if raw > 0.0 => {
+                        -1_140_319 if raw != 0.0 => {
                             metal_tensile_pa = Some(units::pressure_pa(raw));
                         }
-                        -1_140_314 if raw > 0.0 => {
+                        -1_140_314 if raw != 0.0 => {
                             concrete_comp_pa = Some(units::pressure_pa(raw));
                         }
                         _ => {}

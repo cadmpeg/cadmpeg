@@ -1404,27 +1404,26 @@ fn render_domain_model_pmi(
             .ok();
         }
         writeln!(emitter.out, r"      <Constituents>").ok();
-        for (prec, dat_uid, modifiers) in emitted_refs {
+        // One element for each compartment; a common datum lists its datums,
+        // each with its own modifiers.
+        for compartment in emitted_refs.chunk_by(|a, b| a.0 == b.0) {
+            let Some(&(prec, ..)) = compartment.first() else {
+                continue;
+            };
             writeln!(
                 emitter.out,
                 r#"        <DatumReference precedence="{prec}">"#
             )
             .ok();
-            writeln!(emitter.out, r#"          <Datum uidRef="{dat_uid}"/>"#).ok();
-            if !modifiers.is_empty() {
-                writeln!(emitter.out, r"          <Modifiers>").ok();
-                for modifier in modifiers {
-                    let word = datum_modifier_word(modifier, &ann.id, emitter.losses);
-                    if let Some(w) = word {
-                        writeln!(
-                            emitter.out,
-                            r"            <Modifier>{}</Modifier>",
-                            escape_xml_text(w)
-                        )
-                        .ok();
-                    }
+            if let [(_, dat_uid, modifiers)] = compartment {
+                writeln!(emitter.out, r#"          <Datum uidRef="{dat_uid}"/>"#).ok();
+                write_datum_modifiers(emitter, "          ", modifiers, &ann.id);
+            } else {
+                for (_, dat_uid, modifiers) in compartment {
+                    writeln!(emitter.out, r#"          <Datum uidRef="{dat_uid}">"#).ok();
+                    write_datum_modifiers(emitter, "            ", modifiers, &ann.id);
+                    writeln!(emitter.out, r"          </Datum>").ok();
                 }
-                writeln!(emitter.out, r"          </Modifiers>").ok();
             }
             writeln!(emitter.out, r"        </DatumReference>").ok();
         }
@@ -2030,6 +2029,29 @@ fn fmt_num(value: f64) -> String {
         s.push_str(".0");
     }
     s
+}
+
+fn write_datum_modifiers(
+    emitter: &mut PmiEmitter<'_>,
+    indent: &str,
+    modifiers: &[DatumModifier],
+    annotation: &PmiId,
+) {
+    if modifiers.is_empty() {
+        return;
+    }
+    writeln!(emitter.out, "{indent}<Modifiers>").ok();
+    for modifier in modifiers {
+        if let Some(word) = datum_modifier_word(modifier, annotation, emitter.losses) {
+            writeln!(
+                emitter.out,
+                "{indent}  <Modifier>{}</Modifier>",
+                escape_xml_text(word)
+            )
+            .ok();
+        }
+    }
+    writeln!(emitter.out, "{indent}</Modifiers>").ok();
 }
 
 fn escape_xml_text(raw: &str) -> String {

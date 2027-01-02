@@ -28,6 +28,7 @@ use cadmpeg_ir::transform::Transform;
 use super::super::geometry::placement_transform;
 use super::super::pmi::{is_supported_invisibility_target as is_annotation, pmi_id};
 use super::super::product::{mapped_item_definition, mapped_item_transform};
+use super::super::reference;
 use super::{
     area, drawing_id, named_parameter, representation, Projection, Reader, RecordExt, ValueExt,
     ORIGIN_ASSUMED,
@@ -364,7 +365,7 @@ impl<'a> Reader<'a> {
                     Some(_) => record.parameter(3),
                     None => named_parameter(record, "ANNOTATION_PLANE", 0),
                 };
-                elements.and_then(ValueExt::list).map(|elements| {
+                elements.and_then(reference::list).map(|elements| {
                     let elements = elements.iter().filter_map(ValueExt::reference);
                     let elements =
                         elements.filter(|element| self.record(*element).is_some_and(is_annotation));

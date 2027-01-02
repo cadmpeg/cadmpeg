@@ -1238,6 +1238,17 @@ fn populate_joint_native_options(options: &mut NativeOptions, j: &MjcfJoint) {
     }
 }
 
+/// The gain that an actuator states. A drive holds no negative gain: one is
+/// charged and read as zero.
+fn gain(losses: &mut Vec<LossNote>, value: f64, field: &str) -> f64 {
+    if value < 0.0 {
+        losses.push(MjcfLossCode::InvalidAttribute.note(format!(
+            "the {field} of an actuator of a joint is negative and is not transferred"
+        )));
+    }
+    value.max(0.0)
+}
+
 fn actuator_to_drive(
     act: &MjcfActuator,
     axis: DriveAxis,
@@ -1247,8 +1258,8 @@ fn actuator_to_drive(
     let (stiffness_mj, damping_mj, target_pos_mj, target_vel_mj) = match act.kind {
         MjcfActuatorKind::General => {
             if act.biastype == "affine" {
-                let k = (-act.biasprm[1]).max(0.0);
-                let d = (-act.biasprm[2]).max(0.0);
+                let k = gain(losses, -act.biasprm[1], "stiffness");
+                let d = gain(losses, -act.biasprm[2], "damping");
                 if k > 0.0 {
                     let pos = act.initial_ctrl.unwrap_or(0.0);
                     let vel = if d > 0.0 { act.biasprm[0] / d } else { 0.0 };
@@ -1259,19 +1270,19 @@ fn actuator_to_drive(
                     (0.0, 0.0, 0.0, 0.0)
                 }
             } else {
-                let k = act.gainprm0.unwrap_or(0.0).max(0.0);
+                let k = gain(losses, act.gainprm0.unwrap_or(0.0), "stiffness");
                 (k, 0.0, act.initial_ctrl.unwrap_or(0.0), 0.0)
             }
         }
         MjcfActuatorKind::Position => (
-            act.kp.unwrap_or(1.0).max(0.0),
-            act.kv.unwrap_or(0.0).max(0.0),
+            gain(losses, act.kp.unwrap_or(1.0), "stiffness"),
+            gain(losses, act.kv.unwrap_or(0.0), "damping"),
             act.initial_ctrl.unwrap_or(0.0),
             0.0,
         ),
         MjcfActuatorKind::Velocity => (
             0.0,
-            act.kv.unwrap_or(1.0).max(0.0),
+            gain(losses, act.kv.unwrap_or(1.0), "damping"),
             0.0,
             act.initial_ctrl.unwrap_or(0.0),
         ),

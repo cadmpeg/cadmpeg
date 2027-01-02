@@ -4,7 +4,7 @@
 use super::{
     append_part, degrade, joined_parts, named_presentation, number, reference_marker,
     rigid_placement, with_references, writable_name, DirectoryColor, Entity, EntityStatus,
-    Placement, Synthesis, WrittenPart,
+    Placement, Synthesis, WrittenPart, NO_COORDINATES,
 };
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
@@ -270,6 +270,7 @@ pub(super) fn synthesize(
             label: "SUBFIG",
             status: EntityStatus::Definition,
             parameter_body: parameters.into_bytes(),
+            extent: NO_COORDINATES,
             transform: None,
             restates: vec![id.as_str().to_owned()],
             spline_claims: None,
@@ -462,6 +463,7 @@ impl<'a> AssemblyWriter<'a, '_> {
                 number(scale)
             )
             .into_bytes(),
+            extent: vec![translation.map(FiniteReal::get)],
             transform: Some(rotation),
             restates: vec![occurrence.id.as_str().to_owned()],
             spline_claims: None,

@@ -9,12 +9,13 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::{
     GeometricToleranceKind, PmiDimension, PmiDimensionKind, PmiQuantity, PmiValue,
 };
-use cadmpeg_ir::scalar::FiniteReal;
 
 use super::kinds::{MarkupKind, MarkupSubtype};
 
@@ -31,9 +32,15 @@ pub(crate) struct ParsedGdtSegment {
 /// Semantic PMI proven directly from markup type/subtype and text tokens.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ParsedSemantic {
-    Datum { identification: NonBlankString },
+    Datum {
+        identification: NonBlankString,
+    },
     GeometricTolerance(Vec<ParsedGdtSegment>),
-    Dimension(Box<PmiDimension>),
+    Dimension {
+        dimension: Box<PmiDimension>,
+        /// The stated values that no member of the dimension holds.
+        native_options: NativeOptions,
+    },
 }
 
 /// Attempts to parse proven semantic PMI from a markup's kind, subtype, and
@@ -248,14 +255,8 @@ fn parse_dimension(subtype: MarkupSubtype, tokens: &[&str]) -> Option<ParsedSema
             PmiQuantity::Length
         };
         let nominal_val = PmiValue::new(nominal_scalar * unit_scale, quantity)?;
-        let tol = parse_sym_value(glued_tol, is_angle, unit_scale)?;
-        let mut dim = PmiDimension::new(dim_kind.clone());
-        dim.nominal = Some(Dimension::Literal(nominal_val));
-        dim.tolerance = Some(tol);
-        if !is_angle {
-            dim = PmiDimension::new(dim_kind.clone());
-        }
-        return Some(ParsedSemantic::Dimension(Box::new(dim)));
+        let tolerance = parse_sym_value(glued_tol, is_angle, unit_scale, quantity)?;
+        return Some(dimension(dim_kind, is_angle, nominal_val, Some(tolerance)));
     }
     let (nom_raw, saw_deg) = strip_degree(nom_tok);
     if is_angle && !saw_deg {
@@ -279,31 +280,43 @@ fn parse_dimension(subtype: MarkupSubtype, tokens: &[&str]) -> Option<ParsedSema
     idx = idx.checked_add(1)?;
 
     let rest = &tokens[idx..];
-    let tolerance = match parse_dimension_tolerance(rest, is_angle, unit_scale)? {
-        StatedTolerance::Nothing => None,
-        StatedTolerance::Bounds(tolerance) => Some(tolerance),
-    };
+    let tolerance = parse_dimension_tolerance(rest, is_angle, unit_scale, quantity)?;
+    Some(dimension(dim_kind, is_angle, nominal_val, tolerance))
+}
 
-    let mut dim = PmiDimension::new(dim_kind.clone());
-    dim.nominal = Some(Dimension::Literal(nominal_val));
-    dim.tolerance = tolerance;
-    if !is_angle {
-        dim = PmiDimension::new(dim_kind.clone());
+/// The record of a dimension of `kind`. Only an angle states the unit of its
+/// numbers, so a length keeps neither its value nor its tolerance.
+fn dimension(
+    kind: &PmiDimensionKind,
+    is_angle: bool,
+    nominal: PmiValue,
+    stated: Option<StatedTolerance>,
+) -> ParsedSemantic {
+    let mut dimension = PmiDimension::new(kind.clone());
+    let mut native_options = NativeOptions::new();
+    if is_angle {
+        dimension.nominal = Some(Dimension::Literal(nominal));
+        if let Some(stated) = stated {
+            dimension.tolerance = stated.deviations(Some(nominal)).map(Tolerance::Deviations);
+            if dimension.tolerance.is_none() {
+                native_options.extend(stated.options(&cadmpeg_ir::codec_id!("prc")));
+            }
+        }
     }
-    Some(ParsedSemantic::Dimension(Box::new(dim)))
+    ParsedSemantic::Dimension {
+        dimension: Box::new(dimension),
+        native_options,
+    }
 }
 
-/// What the text after a nominal value states.
-enum StatedTolerance {
-    Nothing,
-    Bounds(Tolerance),
-}
-
+/// What the text after a nominal value states. `None` for a text that is no
+/// tolerance, and `Some(None)` where nothing follows.
 fn parse_dimension_tolerance(
     rest: &[&str],
     is_angle: bool,
     unit_scale: f64,
-) -> Option<StatedTolerance> {
+    quantity: PmiQuantity,
+) -> Option<Option<StatedTolerance>> {
     // Strip trailing simple repeat qualifiers only; keep fits (e.g. H9) out of
     // semantic lowering so they stay intact as presentation text.
     let mut core = rest;
@@ -313,47 +326,39 @@ fn parse_dimension_tolerance(
         }
         core = head;
     }
-    if core.is_empty() {
-        return Some(StatedTolerance::Nothing);
-    }
-    if core.len() == 1 {
-        let t = core[0];
-        // Handle tokens like "+/-0.001 2PL" or "±.005" or "+/-.001".
-        let parts: Vec<&str> = t.split_whitespace().collect();
-        if parts.len() == 2 && is_place_count(parts[1]) {
-            return parse_sym_tolerance(parts[0], is_angle, unit_scale)
-                .map(StatedTolerance::Bounds);
+    match *core {
+        [] => Some(None),
+        [token] => {
+            // Handle tokens like "+/-0.001 2PL" or "±.005" or "+/-.001".
+            let parts: Vec<&str> = token.split_whitespace().collect();
+            let token = match parts[..] {
+                [value, count] if is_place_count(count) => value,
+                _ => token,
+            };
+            let value = token
+                .strip_prefix('±')
+                .or_else(|| token.strip_prefix("+/-"))?;
+            parse_sym_value(value, is_angle, unit_scale, quantity).map(Some)
         }
-        return parse_sym_tolerance(t, is_angle, unit_scale).map(StatedTolerance::Bounds);
-    }
-    if core.len() == 2 {
-        if matches!(core[0], "±" | "+/-") {
-            return parse_sym_value(core[1], is_angle, unit_scale).map(StatedTolerance::Bounds);
+        ["±" | "+/-", value] => parse_sym_value(value, is_angle, unit_scale, quantity).map(Some),
+        [first, second] => {
+            let value =
+                |token| PmiValue::new(parse_signed_value(token, is_angle, unit_scale)?, quantity);
+            Some(Some(StatedTolerance::Deviations {
+                lower: value(first)?,
+                upper: value(second)?,
+            }))
         }
-        let first = parse_signed_value(core[0], is_angle, unit_scale)?;
-        let second = parse_signed_value(core[1], is_angle, unit_scale)?;
-        let (lo, hi) = if first <= second {
-            (first, second)
-        } else {
-            (second, first)
-        };
-        let lower = FiniteReal::new(lo)?;
-        let upper = FiniteReal::new(hi)?;
-        let dev = Deviations { lower, upper };
-        if !dev.is_ordered() {
-            return None;
-        }
-        return Some(StatedTolerance::Bounds(Tolerance::Deviations(dev)));
+        _ => None,
     }
-    None
 }
 
-fn parse_sym_tolerance(tok: &str, is_angle: bool, unit_scale: f64) -> Option<Tolerance> {
-    let val_str = tok.strip_prefix('±').or_else(|| tok.strip_prefix("+/-"))?;
-    parse_sym_value(val_str, is_angle, unit_scale)
-}
-
-fn parse_sym_value(tok: &str, is_angle: bool, unit_scale: f64) -> Option<Tolerance> {
+fn parse_sym_value(
+    tok: &str,
+    is_angle: bool,
+    unit_scale: f64,
+    quantity: PmiQuantity,
+) -> Option<StatedTolerance> {
     let (clean, saw_deg) = strip_degree(tok);
     if is_angle && !saw_deg {
         return None;
@@ -363,9 +368,10 @@ fn parse_sym_value(tok: &str, is_angle: bool, unit_scale: f64) -> Option<Toleran
         return None;
     }
     let scaled = mag * unit_scale;
-    let lower = FiniteReal::new(-scaled)?;
-    let upper = FiniteReal::new(scaled)?;
-    Some(Tolerance::Deviations(Deviations { lower, upper }))
+    Some(StatedTolerance::Deviations {
+        lower: PmiValue::new(-scaled, quantity)?,
+        upper: PmiValue::new(scaled, quantity)?,
+    })
 }
 
 fn parse_signed_value(tok: &str, is_angle: bool, unit_scale: f64) -> Option<f64> {
@@ -482,7 +488,7 @@ mod tests {
             MarkupSubtype::DimensionDiameter,
             &s(&["⌀", ".125", "±.005", " 6X"]),
         );
-        let Some(ParsedSemantic::Dimension(dim)) = dim else {
+        let Some(ParsedSemantic::Dimension { dimension: dim, .. }) = dim else {
             panic!("expected dimension");
         };
         assert_eq!(dim.dimension, PmiDimensionKind::Diameter);
@@ -494,7 +500,11 @@ mod tests {
             MarkupSubtype::DimensionLength,
             &s(&["    7.25±0.010    "]),
         );
-        let Some(ParsedSemantic::Dimension(glued_lin)) = glued_lin else {
+        let Some(ParsedSemantic::Dimension {
+            dimension: glued_lin,
+            ..
+        }) = glued_lin
+        else {
             panic!("expected glued linear dimension");
         };
         assert!(glued_lin.literal_nominal().is_none());
@@ -504,7 +514,11 @@ mod tests {
             MarkupSubtype::DimensionAngle,
             &s(&["    89°±0.250°    "]),
         );
-        let Some(ParsedSemantic::Dimension(glued_ang)) = glued_ang else {
+        let Some(ParsedSemantic::Dimension {
+            dimension: glued_ang,
+            ..
+        }) = glued_ang
+        else {
             panic!("expected glued angular dimension");
         };
         assert_eq!(glued_ang.dimension, PmiDimensionKind::Angular);
@@ -513,6 +527,30 @@ mod tests {
                 - 89.0 * std::f64::consts::PI / 180.0)
                 .abs()
                 < 1e-12
+        );
+    }
+
+    #[test]
+    fn a_pair_of_equal_deviations_stays_in_the_native_options() {
+        let parsed = parse_semantic(
+            MarkupKind::Dimension,
+            MarkupSubtype::DimensionAngle,
+            &s(&["89°", "+0.5°", "+0.5°"]),
+        );
+        let Some(ParsedSemantic::Dimension {
+            dimension,
+            native_options,
+        }) = parsed
+        else {
+            panic!("expected an angular dimension");
+        };
+        assert!(dimension.tolerance.is_none());
+        assert_eq!(
+            native_options
+                .keys()
+                .map(|name| name.as_str())
+                .collect::<Vec<_>>(),
+            ["prc:lower_deviation", "prc:upper_deviation"]
         );
     }
 

@@ -829,78 +829,84 @@ fn decode_datum_system(
         }
     }
 
-    let mut entries: Vec<(u32, usize, DatumReference)> = Vec::new();
+    // One entry for each compartment: its stated precedence and its datums.
+    let mut entries: Vec<(Option<NonZeroU32>, DatumCompartment)> = Vec::new();
     let mut any_unresolved = false;
+    let name = ds_uid.unwrap_or("<unnamed>");
 
-    for (order_idx, ref_node) in ref_nodes.into_iter().enumerate() {
-        let datum_uid = xml::child(ref_node, "Datum")
-            .or_else(|| xml::child(ref_node, "ReferencedDatum"))
-            .or_else(|| xml::child(ref_node, "DatumFeature"))
-            .and_then(xml::uid_ref)
-            .or_else(|| xml::uid_ref(ref_node));
-
-        let Some(datum_uid) = datum_uid else {
-            any_unresolved = true;
-            losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
-                "AP242 XML DatumSystem '{}' contains a datum reference with no uidRef",
-                ds_uid.unwrap_or("<unnamed>")
-            )));
-            continue;
+    for ref_node in ref_nodes {
+        let listed = ref_node
+            .children()
+            .filter(|child| child.is_element() && child.tag_name().name() == "Datum")
+            .collect::<Vec<_>>();
+        // A compartment of a common datum lists each of its datums.
+        let datum_nodes = if listed.len() > 1 {
+            listed
+                .into_iter()
+                .map(|datum| (xml::uid_ref(datum), Some(datum)))
+                .collect::<Vec<_>>()
+        } else {
+            let uid = xml::child(ref_node, "Datum")
+                .or_else(|| xml::child(ref_node, "ReferencedDatum"))
+                .or_else(|| xml::child(ref_node, "DatumFeature"))
+                .and_then(xml::uid_ref)
+                .or_else(|| xml::uid_ref(ref_node));
+            vec![(uid, None)]
         };
 
-        let Some(datum_id) = datum_id_by_uid.get(datum_uid).cloned() else {
-            any_unresolved = true;
-            if is_duplicate_uid(pctx, datum_uid) {
+        let mut datums = Vec::new();
+        for (datum_uid, element) in datum_nodes {
+            let Some(datum_uid) = datum_uid else {
+                any_unresolved = true;
                 losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
-                    "AP242 XML DatumSystem '{}' references ambiguous datum '{datum_uid}': {}",
-                    ds_uid.unwrap_or("<unnamed>"),
-                    duplicate_uid_description(pctx, datum_uid)
+                    "AP242 XML DatumSystem '{name}' contains a datum reference with no uidRef"
                 )));
-            } else {
-                losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
-                    "AP242 XML DatumSystem '{}' references unknown datum '{datum_uid}'",
-                    ds_uid.unwrap_or("<unnamed>")
-                )));
-            }
+                continue;
+            };
+            let Some(datum_id) = datum_id_by_uid.get(datum_uid).cloned() else {
+                any_unresolved = true;
+                if is_duplicate_uid(pctx, datum_uid) {
+                    losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
+                        "AP242 XML DatumSystem '{name}' references ambiguous datum '{datum_uid}': {}",
+                        duplicate_uid_description(pctx, datum_uid)
+                    )));
+                } else {
+                    losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
+                        "AP242 XML DatumSystem '{name}' references unknown datum '{datum_uid}'"
+                    )));
+                }
+                continue;
+            };
+            datums.push((datum_uid, datum_id, element));
+        }
+        let Some(&(datum_uid, ..)) = datums.first() else {
             continue;
         };
 
         let precedence = match parse_precedence(ref_node) {
-            Precedence::Explicit(p) => p,
+            Precedence::Explicit(p) => Some(p),
+            Precedence::Omitted => None,
             Precedence::Invalid(raw) => {
                 any_unresolved = true;
                 losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
-                    "AP242 XML DatumSystem '{}' has invalid precedence '{raw}' for datum '{datum_uid}'",
-                    ds_uid.unwrap_or("<unnamed>")
+                    "AP242 XML DatumSystem '{name}' has invalid precedence '{raw}' for datum '{datum_uid}'"
                 )));
                 continue;
             }
-            Precedence::Omitted => match order_idx
-                .checked_add(1)
-                .and_then(|n| u32::try_from(n).ok())
-                .and_then(NonZeroU32::new)
-            {
-                Some(p) => p,
-                None => {
-                    any_unresolved = true;
-                    losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
-                        "AP242 XML DatumSystem '{}' exceeds supported precedence range for datum '{datum_uid}'",
-                        ds_uid.unwrap_or("<unnamed>")
-                    )));
-                    continue;
-                }
-            },
         };
 
         let modifiers = read_datum_modifiers(ref_node, losses);
-        entries.push((
-            precedence.get(),
-            order_idx,
-            DatumReference {
-                modifiers,
-                ..DatumReference::new(datum_id, precedence)
-            },
-        ));
+        let compartment = datums
+            .into_iter()
+            .map(|(_, datum_id, element)| {
+                let mut modifiers = modifiers.clone();
+                if let Some(element) = element {
+                    modifiers.extend(read_datum_modifiers(element, losses));
+                }
+                (datum_id, modifiers)
+            })
+            .collect();
+        entries.push((precedence, compartment));
     }
 
     if any_unresolved {
@@ -908,14 +914,20 @@ fn decode_datum_system(
     }
     if entries.is_empty() {
         losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
-            "AP242 XML DatumSystem '{}' declares no datum references",
-            ds_uid.unwrap_or("<unnamed>")
+            "AP242 XML DatumSystem '{name}' declares no datum references"
         )));
         return None;
     }
-
-    entries.sort_by_key(|(prec, order_idx, _)| (*prec, *order_idx));
-    let references: Vec<DatumReference> = entries.into_iter().map(|(_, _, r)| r).collect();
+    let references = match datum_compartments(entries) {
+        Ok(references) => references,
+        Err(why) => {
+            losses.push(
+                StepLossCode::PmiDatumSystemUnresolved
+                    .note(format!("AP242 XML DatumSystem '{name}' {why}")),
+            );
+            return None;
+        }
+    };
 
     let id = next_pmi_id(ds_uid, "stpx-ds");
     let mut annotation = PmiAnnotation::new(
@@ -928,6 +940,33 @@ fn decode_datum_system(
         .or_else(|| xml::read_id(ds_el).map(str::to_owned));
     ir.model.pmi.push(annotation);
     Some(id)
+}
+
+/// The datums of one compartment, each with its modifiers.
+type DatumCompartment = Vec<(PmiId, Vec<DatumModifier>)>;
+
+/// The references of the compartments `entries`. Where no compartment states a
+/// precedence, the place of each in the list is its precedence.
+fn datum_compartments(
+    entries: Vec<(Option<NonZeroU32>, DatumCompartment)>,
+) -> Result<Vec<DatumReference>, &'static str> {
+    let gap = "states no compartment at one of its precedences";
+    if entries.iter().all(|(precedence, _)| precedence.is_none()) {
+        let cells = entries.into_iter().map(|(_, cell)| Some(cell));
+        return DatumReference::compartments(cells).ok_or(gap);
+    }
+    let mut cells = BTreeMap::new();
+    for (precedence, cell) in entries {
+        let precedence =
+            precedence.ok_or("states a precedence for some compartments and not for others")?;
+        if cells.insert(precedence.get(), cell).is_some() {
+            return Err("states one precedence for two compartments");
+        }
+    }
+    let last = cells
+        .last_key_value()
+        .map_or(0, |(precedence, _)| *precedence);
+    DatumReference::compartments((1..=last).map(|precedence| cells.remove(&precedence))).ok_or(gap)
 }
 
 /// Tri-state datum precedence rank distinguishing omitted input from invalid

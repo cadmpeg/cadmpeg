@@ -41,7 +41,7 @@ pub(super) fn item_values(record: &RawRecord) -> Option<&[Value]> {
         if !is_representation_name(&partial.name) {
             return None;
         }
-        partial.parameters.get(1).and_then(ValueExt::list)
+        partial.parameters.get(1).and_then(super::reference::list)
     })
 }
 

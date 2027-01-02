@@ -235,3 +235,36 @@ fn overflowed_angular_velocity_and_collider_sizes_are_not_written_as_inf() {
     let (text, _) = crate::test_support::encode_with(&ir, scene);
     assert!(!text.contains("inf"), "wrote literal inf:\n{text}");
 }
+
+#[test]
+fn an_angular_velocity_that_a_placement_turns_into_no_vector_is_counted_as_unwritten() {
+    let source = crate::test_support::decode(
+        "#usda 1.0\n\
+         def Xform \"A\" (\n    prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n)\n{\n    \
+         def Xform \"B\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n        \
+         vector3f physics:angularVelocity = (10, 0, 0)\n        \
+         uniform token[] xformOpOrder = [\"!resetXformStack!\"]\n        def Cube \"C\" {}\n    }\n    \
+         def Cube \"D\" {}\n}\n",
+    );
+    let mut ir = source.ir().clone();
+    let outer = (ir.model.occurrences.iter_mut())
+        .find(|occurrence| occurrence.name.as_deref() == Some("A"))
+        .expect("outer occurrence");
+    outer.transform = cadmpeg_ir::transform::Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    let (text, report) =
+        crate::test_support::encode_with(&ir, cadmpeg_ir::codec::write::SceneOptions::DEFAULT);
+
+    assert!(!text.contains("physics:angularVelocity"), "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::UsdLossCode::ExportPhysicsNotWritten.kind()),
+        "{:?}",
+        report.losses
+    );
+}

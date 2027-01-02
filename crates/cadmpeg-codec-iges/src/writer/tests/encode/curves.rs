@@ -166,6 +166,7 @@ fn spline_entity(body: &str, claims: Option<Vec<Point3>>) -> crate::writer::Enti
         label: "NURBS",
         status: crate::writer::EntityStatus::Independent,
         parameter_body: body.as_bytes().to_vec(),
+        extent: Vec::new(),
         transform: None,
         restates: Vec::new(),
         spline_claims: claims.map(|control_points| crate::writer::SplineClaims::Curve {

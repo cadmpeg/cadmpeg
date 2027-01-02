@@ -395,7 +395,14 @@ pub(crate) fn decode(
             .as_ref()
             .ok()
             .map(|(parsed, types, _)| (parsed, *types));
-        crate::dynamic_attrs::project(ctx, &member, root_psm, &design_bodies, &mut ir)?;
+        crate::dynamic_attrs::project(
+            ctx,
+            &member,
+            root_psm,
+            &design_bodies,
+            &mut ir,
+            &mut body.losses,
+        )?;
         if places_occurrences {
             body.losses.push(
                 SolidEdgeLossCode::AttributesPending

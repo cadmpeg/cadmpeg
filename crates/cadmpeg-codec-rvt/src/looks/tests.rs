@@ -433,3 +433,35 @@ fn a_surface_value_outside_the_unit_range_is_reported() {
         .iter()
         .any(|note| RvtLossCode::MaterialValueClamped.matches(note)));
 }
+
+#[test]
+fn a_negative_density_adds_a_loss() {
+    let arena = DecodeArena::new();
+    let ctx = test_ctx(&arena);
+    let mut ir = CadIr::empty();
+    let mut model = RvtModel::default();
+    model.property_sets.insert(
+        10,
+        PropertySetEntry {
+            id: 10,
+            pset_type: Some(1),
+            density_kg_m3: Some(-1.0),
+            ..PropertySetEntry::default()
+        },
+    );
+    model.materials.insert(
+        30,
+        MaterialEntry {
+            id: 30,
+            structural_pset_id: Some(10),
+            ..MaterialEntry::default()
+        },
+    );
+    let mut losses = Vec::new();
+    // discarded-value: native records are not under test
+    let _ = emit_looks_ir(&ctx, &model, &mut ir, &mut losses).expect("emit looks");
+    let charged = losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::RvtLossCode::MaterialUnreadable.kind());
+    assert_eq!(charged.count(), 1, "{losses:?}");
+}

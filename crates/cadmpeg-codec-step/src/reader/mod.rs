@@ -2138,9 +2138,8 @@ impl ValueExt for Value {
         }
     }
     fn reference(&self) -> Option<u64> {
-        match self {
+        match reference::unwrapped(self) {
             Value::Reference(id) => Some(*id),
-            Value::Typed(_, value) => value.reference(),
             _ => None,
         }
     }

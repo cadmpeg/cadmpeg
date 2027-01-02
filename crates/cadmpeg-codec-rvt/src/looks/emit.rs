@@ -179,7 +179,7 @@ pub(crate) fn emit_looks_ir(
         }
         ir.model.appearances.push(app);
 
-        if let Some(pm) = build_physical_material(model, mat) {
+        if let Some(pm) = build_physical_material(model, mat, losses) {
             ir.model.physical_materials.push(pm);
         }
 
@@ -224,7 +224,11 @@ pub(crate) fn emit_looks_ir(
     Ok((mat_records, pset_records, asset_records))
 }
 
-fn build_physical_material(model: &RvtModel, mat: &MaterialEntry) -> Option<PhysicalMaterial> {
+fn build_physical_material(
+    model: &RvtModel,
+    mat: &MaterialEntry,
+    losses: &mut Vec<LossNote>,
+) -> Option<PhysicalMaterial> {
     let struct_ps = mat
         .structural_pset_id
         .and_then(|id| model.property_sets.get(&id));
@@ -251,6 +255,17 @@ fn build_physical_material(model: &RvtModel, mat: &MaterialEntry) -> Option<Phys
         ..MaterialData::default()
     };
 
+    let mut positive = |name: &str, value: f64| {
+        let converted = PositiveReal::new(value);
+        if converted.is_none() {
+            losses.push(RvtLossCode::MaterialUnreadable.note(format!(
+                "the {name} of material {} is not a positive finite number in the document units; \
+                 it is not transferred",
+                mat.id
+            )));
+        }
+        converted
+    };
     let mut density_mm3: Option<PositiveReal> = None;
     let mut has_elasticity = false;
     let mut has_shear = false;
@@ -266,7 +281,7 @@ fn build_physical_material(model: &RvtModel, mat: &MaterialEntry) -> Option<Phys
 
     for ps in [struct_ps, thermal_ps].into_iter().flatten() {
         if let Some(d_m3) = ps.density_kg_m3 {
-            if let Some(d_mm3) = PositiveReal::new(d_m3 * KG_PER_M3_TO_KG_PER_MM3) {
+            if let Some(d_mm3) = positive("density", d_m3 * KG_PER_M3_TO_KG_PER_MM3) {
                 if density_mm3.is_none() {
                     density_mm3 = Some(d_mm3);
                     push_prop_val(
@@ -278,7 +293,8 @@ fn build_physical_material(model: &RvtModel, mat: &MaterialEntry) -> Option<Phys
         }
         if !has_elasticity {
             if let (Some(e), Some(nu)) = (
-                ps.young_modulus_pa.and_then(PositiveReal::new),
+                ps.young_modulus_pa
+                    .and_then(|value| positive("Young's modulus", value)),
                 ps.poisson_ratio.and_then(FiniteReal::new),
             ) {
                 has_elasticity = true;
@@ -294,7 +310,10 @@ fn build_physical_material(model: &RvtModel, mat: &MaterialEntry) -> Option<Phys
             }
         }
         if !has_shear {
-            if let Some(g) = ps.shear_modulus_pa.and_then(PositiveReal::new) {
+            if let Some(g) = ps
+                .shear_modulus_pa
+                .and_then(|value| positive("shear modulus", value))
+            {
                 has_shear = true;
                 push_prop_val(
                     &mut data.properties,
@@ -303,7 +322,10 @@ fn build_physical_material(model: &RvtModel, mat: &MaterialEntry) -> Option<Phys
             }
         }
         if !has_yield {
-            if let Some(fy) = ps.yield_strength_pa.and_then(PositiveReal::new) {
+            if let Some(fy) = ps
+                .yield_strength_pa
+                .and_then(|value| positive("yield strength", value))
+            {
                 has_yield = true;
                 push_prop_val(
                     &mut data.properties,
@@ -312,7 +334,10 @@ fn build_physical_material(model: &RvtModel, mat: &MaterialEntry) -> Option<Phys
             }
         }
         if !has_tensile {
-            if let Some(ft) = ps.tensile_strength_pa.and_then(PositiveReal::new) {
+            if let Some(ft) = ps
+                .tensile_strength_pa
+                .and_then(|value| positive("tensile strength", value))
+            {
                 has_tensile = true;
                 push_prop_val(
                     &mut data.properties,
@@ -321,7 +346,10 @@ fn build_physical_material(model: &RvtModel, mat: &MaterialEntry) -> Option<Phys
             }
         }
         if !has_compressive {
-            if let Some(fc) = ps.compressive_strength_pa.and_then(PositiveReal::new) {
+            if let Some(fc) = ps
+                .compressive_strength_pa
+                .and_then(|value| positive("compressive strength", value))
+            {
                 has_compressive = true;
                 push_prop_val(
                     &mut data.properties,
@@ -334,7 +362,10 @@ fn build_physical_material(model: &RvtModel, mat: &MaterialEntry) -> Option<Phys
     // Prefer the dedicated thermal asset over structural fallback values.
     for ps in [thermal_ps, struct_ps].into_iter().flatten() {
         if !has_conductivity {
-            if let Some(k) = ps.thermal_conductivity_w_mk.and_then(PositiveReal::new) {
+            if let Some(k) = ps
+                .thermal_conductivity_w_mk
+                .and_then(|value| positive("thermal conductivity", value))
+            {
                 has_conductivity = true;
                 push_prop_val(
                     &mut data.properties,
@@ -346,7 +377,10 @@ fn build_physical_material(model: &RvtModel, mat: &MaterialEntry) -> Option<Phys
             }
         }
         if !has_specific_heat {
-            if let Some(cp) = ps.specific_heat_j_kgk.and_then(PositiveReal::new) {
+            if let Some(cp) = ps
+                .specific_heat_j_kgk
+                .and_then(|value| positive("specific heat", value))
+            {
                 has_specific_heat = true;
                 push_prop_val(
                     &mut data.properties,

@@ -15,11 +15,12 @@ use cadmpeg_ir::codec_name;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
+use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::display::NumberFormat;
+use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::{
     DimensionDisplay, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
     PmiValue, Presentation, PresentationForm,
@@ -842,7 +843,8 @@ impl Callout<'_> {
         };
         let mut dimension = PmiDimension::new(kind);
         dimension.nominal = nominal.map(Dimension::Literal);
-        dimension.tolerance = self.tolerance(properties, unit, losses);
+        let (tolerance, unheld) = self.tolerance(properties, unit, quantity, losses);
+        dimension.tolerance = tolerance;
         let mut annotation = PmiAnnotation::new(
             annotation_id(self.entry.sequence),
             Vec::new(),
@@ -862,6 +864,11 @@ impl Callout<'_> {
                     ),
                 );
             }
+        }
+        if let Some(unheld) = unheld {
+            annotation
+                .native_options
+                .extend(unheld.options(&cadmpeg_ir::codec_id!("iges")));
         }
         let mut stated = PendingNote::new(self.entry, annotation, "the dimension".to_owned());
         if let Some(measured) = self.measured {
@@ -920,33 +927,37 @@ impl Callout<'_> {
     }
 
     /// The tolerance that the Type 406 Form 29 and Form 31 properties state,
-    /// in canonical units of the written unit `unit`.
+    /// in canonical units of the written unit `unit`, and the two deviations
+    /// where they state no tolerance.
     fn tolerance(
         &self,
         properties: &Properties,
         unit: Option<f64>,
+        quantity: PmiQuantity,
         losses: &mut Vec<LossNote>,
-    ) -> Option<Tolerance> {
+    ) -> (Option<Tolerance>, Option<StatedTolerance>) {
         if properties.basic {
-            return Some(Tolerance::Basic);
+            return (Some(Tolerance::Basic), None);
         }
-        let (format, upper, lower) = properties.tolerance?;
+        let Some((format, upper, lower)) = properties.tolerance else {
+            return (None, None);
+        };
         // Format 1 is the bilateral one, whose one value is `UTOL`.
         let (lower, upper) = if format == 1 {
             (-upper.abs(), upper.abs())
         } else {
             (lower, upper)
         };
-        let deviations = unit
-            .filter(|_| lower <= upper)
-            .and_then(|unit| {
-                Some(Deviations {
-                    lower: FiniteReal::new(lower * unit)?,
-                    upper: FiniteReal::new(upper * unit)?,
-                })
+        let stated = unit.and_then(|unit| {
+            Some(StatedTolerance::Deviations {
+                lower: PmiValue::new(lower * unit, quantity)?,
+                upper: PmiValue::new(upper * unit, quantity)?,
             })
-            .map(Tolerance::Deviations);
-        if deviations.is_none() {
+        });
+        let deviations = stated
+            .filter(|_| lower <= upper)
+            .and_then(|stated| stated.deviations(None));
+        if stated.is_none() || lower > upper {
             self.loss(
                 losses,
                 IgesLossCode::DimensionPropertyNotStated,
@@ -956,7 +967,10 @@ impl Callout<'_> {
                 ),
             );
         }
-        deviations
+        match deviations {
+            Some(deviations) => (Some(Tolerance::Deviations(deviations)), None),
+            None => (None, stated),
+        }
     }
 
     /// States what the callout draws besides its note and leaders, and

@@ -123,3 +123,22 @@ fn truncations_and_session_limits_never_panic() {
         DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
     ));
 }
+
+#[test]
+fn a_negative_gain_is_charged() {
+    let decoded = decode(
+        br#"<robot name="r"><link name="a"/><link name="b"/>
+        <joint name="j" type="continuous"><parent link="a"/><child link="b"/><dynamics damping="-1"/></joint></robot>"#,
+    )
+    .expect("decode");
+    let charged = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "attribute.invalid")
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(charged[..], [loss] if loss.message.contains("is negative")),
+        "{charged:?}"
+    );
+}

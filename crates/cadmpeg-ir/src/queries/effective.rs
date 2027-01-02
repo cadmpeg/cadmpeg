@@ -1700,7 +1700,7 @@ impl<'a> PathResolver<'a> {
 
 /// The body that holds `entity` in `topology`: of an edge or a vertex that
 /// several bodies hold, the first of its [`EntityOwners`].
-fn holding_body(topology: &Topology, entity: &AppearanceTarget) -> Option<BodyId> {
+pub(super) fn holding_body(topology: &Topology, entity: &AppearanceTarget) -> Option<BodyId> {
     let (edge, vertex) = match entity {
         AppearanceTarget::Body(body) => return Some(body.clone()),
         AppearanceTarget::Face(id) => {

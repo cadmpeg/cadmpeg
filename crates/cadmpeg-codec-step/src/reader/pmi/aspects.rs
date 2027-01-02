@@ -581,7 +581,7 @@ impl<'a> Aspects<'a> {
         }
         let members = self.exchange.records().get(item).and_then(|record| {
             let set = entity_type(record, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"])?;
-            named_parameter(record, set, 1)?.list()
+            super::super::reference::list(named_parameter(record, set, 1)?)
         });
         let mut entities = Vec::new();
         for member in members.into_iter().flatten() {

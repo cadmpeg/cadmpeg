@@ -16,6 +16,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::products::ProductDefinition;
+use cadmpeg_ir::queries::placed::top_definitions;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::{Angle, PositiveReal};
 use cadmpeg_ir::CadIr;
@@ -462,11 +463,7 @@ impl<'a> Builder<'a> {
             areas: HashMap::new(),
             cameras: BTreeMap::new(),
             extents: Extents::new(graph),
-            root: graph
-                .definitions
-                .iter()
-                .map(|definition| &**definition)
-                .find(|definition| definition.is_root()),
+            root: top_definitions(&ir.model).first().copied(),
             owners: owners(&ir.model.product_definitions),
             states: states(ir),
             parts: HashMap::new(),

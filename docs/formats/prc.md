@@ -313,7 +313,7 @@ Each markup gives one `PmiAnnotation` with a `Presentation`: the text of its tex
 
 Strokes and triangles inside a `FaceViewMode`, `FrameDrawMode`, or `FixedSizeMode` block have no position in model space and are not transferred. Text in such a block keeps its characters and takes the block origin as its placement.
 
-A `Datum`, `Dimension`, or `GeometricTolerance` record accompanies the presentation only when the markup type, its subtype, and the text have a fixed form. The format does not state the unit of a number in markup text, and that unit can differ from the model unit. An angle carries its degree sign and lowers with its value. A length stays in the text: the dimension or tolerance record states its kind, datums, modifiers, and targets without the value, and the decoder reports `prc:pmi.value-unit-unstated`.
+A `Datum`, `Dimension`, or `GeometricTolerance` record accompanies the presentation only when the markup type, its subtype, and the text have a fixed form. The format does not state the unit of a number in markup text, and that unit can differ from the model unit. An angle carries its degree sign and lowers with its value. A length stays in the text: the dimension or tolerance record states its kind, datums, modifiers, and targets without the value, and the decoder reports `prc:pmi.value-unit-unstated`. Two equal deviations of an angle state no tolerance and stay in the annotation options `prc:lower_deviation` and `prc:upper_deviation`.
 
 A link to a part definition or product occurrence gives a `Product` target. A face link into an exact body takes the face index as the position of the face in the body and reports `prc:pmi.face-order-assumed`. Every other link keeps its identity in an `Unresolved` target.
 

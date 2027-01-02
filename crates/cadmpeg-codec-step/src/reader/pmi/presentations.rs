@@ -895,7 +895,7 @@ impl Reader<'_, '_> {
             .get(item)
             .and_then(|set| set.partial("TESSELLATED_GEOMETRIC_SET"))
             .and_then(|partial| partial.parameters.last())
-            .and_then(ValueExt::list);
+            .and_then(super::super::reference::list);
         if let Some(children) = children {
             let mut read = self.holds_set_name(item, walk.name);
             let placement = exchange
@@ -1198,7 +1198,7 @@ fn contents(record: &RawRecord) -> Vec<u64> {
         .or_else(|| record.simple_name().and_then(|name| record.partial(name)));
     let contents = partial
         .and_then(|partial| partial.parameters.last())
-        .and_then(ValueExt::list);
+        .and_then(super::super::reference::list);
     let mut ids = Vec::new();
     for id in contents
         .unwrap_or_default()

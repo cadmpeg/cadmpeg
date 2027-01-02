@@ -244,7 +244,7 @@ fn minimal_round_trip_preserves_occurrence_associations_under_reorder_and_renumb
             .iter()
             .map(|d| (d.precedence, d.datum_id))
             .collect::<Vec<_>>(),
-        vec![(1, 1), (2, 2), (3, 3)]
+        vec![(Some(1), 1), (Some(2), 2), (Some(3), 3)]
     );
     assert_eq!(orig.datums.targets.len(), 1);
     assert_eq!(orig.datums.targets[0].label.as_deref(), Some("A1"));

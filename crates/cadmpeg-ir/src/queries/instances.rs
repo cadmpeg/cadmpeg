@@ -9,13 +9,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::appearance::AppearanceTarget;
 use crate::design::nested_override::NestedOverride;
-use crate::design::selection::{OccurrencePath, StepRef};
-use crate::ids::{AppearanceBindingId, BodyId, OccurrenceId, ProductDefinitionId};
+use crate::design::selection::{OccurrencePath, PathStep, StepRef};
+use crate::ids::{AppearanceBindingId, BodyId, OccurrenceId, ProductDefinitionId, TessellationId};
 use crate::pmi::PmiTarget;
 use crate::presentation::PresentationItem;
 use crate::products::{first_listing, Occurrence, ProductDefinition, Storage};
+use crate::queries::effective::holding_body;
 use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
+use crate::topology::Topology;
 use crate::transform::Transform;
 use crate::CadIr;
 use cadmpeg_core::graph::{dependency_order, Descent};
@@ -357,34 +359,150 @@ fn keep_unshown_bodies(
     }
 }
 
-/// The copies of each definition and occurrence of the source.
-struct Copies {
+/// The copies of each definition and occurrence of the source, and what the
+/// definitions of the expanded document place and show.
+struct Copies<'a> {
     definitions: HashMap<ProductDefinitionId, Vec<ProductDefinitionId>>,
     occurrences: HashMap<OccurrenceId, Vec<OccurrenceId>>,
+    /// The occurrence of the source that each copied occurrence stands for.
+    origins: &'a HashMap<OccurrenceId, OccurrenceId>,
+    /// The occurrences that each definition places.
+    places: HashMap<ProductDefinitionId, Vec<OccurrenceId>>,
+    /// The definition that each occurrence places.
+    prototypes: HashMap<OccurrenceId, ProductDefinitionId>,
+    /// The bodies that each definition shows.
+    bodies: HashMap<ProductDefinitionId, HashSet<BodyId>>,
+    /// The definition of each definition mesh.
+    meshes: HashMap<TessellationId, ProductDefinitionId>,
+    topology: &'a Topology,
 }
 
-impl Copies {
-    /// What stands for `target` in the expanded document.
+impl Copies<'_> {
+    /// `steps` as they lead from `definition` in the expanded document, and
+    /// the definition they reach. `None` where a step names nothing there.
+    fn walk(
+        &self,
+        definition: &ProductDefinitionId,
+        steps: &[PathStep],
+    ) -> Option<(Vec<PathStep>, ProductDefinitionId)> {
+        let mut current = definition.clone();
+        let mut walked = Vec::new();
+        for step in steps {
+            let StepRef::Occurrence(named) = &step.occurrence else {
+                walked.extend_from_slice(&steps[walked.len()..]);
+                break;
+            };
+            let id = (self.places.get(&current)?.iter())
+                .find(|id| self.origins.get(*id).unwrap_or(id) == named)?;
+            current = self.prototypes.get(id)?.clone();
+            walked.push(PathStep {
+                occurrence: StepRef::Occurrence(id.clone()),
+                ..step.clone()
+            });
+        }
+        Some((walked, current))
+    }
+
+    /// Each path of the expanded document that `path` stands for, and the
+    /// definition it reaches.
+    fn paths(&self, path: &OccurrencePath) -> Vec<(Vec<PathStep>, ProductDefinitionId)> {
+        let Some((first, rest)) = path.0.split_first() else {
+            return Vec::new();
+        };
+        let StepRef::Occurrence(named) = &first.occurrence else {
+            return Vec::new();
+        };
+        (self.occurrences.get(named).into_iter().flatten())
+            .filter_map(|id| {
+                let (mut walked, reached) = self.walk(self.prototypes.get(id)?, rest)?;
+                let first = PathStep {
+                    occurrence: StepRef::Occurrence(id.clone()),
+                    ..first.clone()
+                };
+                walked.insert(0, first);
+                Some((walked, reached))
+            })
+            .collect()
+    }
+
+    /// The step from `definition` to the shared shape that holds `carrier`,
+    /// where `definition` does not hold it itself.
+    fn shape_step(
+        &self,
+        definition: &ProductDefinitionId,
+        carrier: &AppearanceTarget,
+    ) -> Option<PathStep> {
+        let body = holding_body(self.topology, carrier);
+        let mesh = match carrier {
+            AppearanceTarget::Tessellation(id)
+            | AppearanceTarget::TriangleGroup {
+                tessellation: id, ..
+            } => self.meshes.get(id),
+            _ => None,
+        };
+        let holds = |definition: &ProductDefinitionId| {
+            mesh == Some(definition)
+                || body.as_ref().is_some_and(|body| {
+                    (self.bodies.get(definition)).is_some_and(|bodies| bodies.contains(body))
+                })
+        };
+        if holds(definition) {
+            return None;
+        }
+        (self.places.get(definition)?.iter())
+            .filter(|id| !self.origins.contains_key(*id))
+            .find(|id| self.prototypes.get(*id).is_some_and(holds))
+            .map(|id| PathStep::new(StepRef::Occurrence(id.clone())))
+    }
+
+    /// What stands for `target` in the expanded document. `carrier` names the
+    /// geometry that an entity is.
     fn of<E: Clone>(
         &self,
         target: &InstanceTarget<E>,
         entities: impl Fn(&Self, &E) -> Option<Vec<E>>,
+        carrier: impl Fn(&E) -> Option<AppearanceTarget>,
     ) -> Vec<InstanceTarget<E>> {
-        let copies = target
-            .path
-            .is_none()
-            .then(|| entities(self, &target.entity))
-            .flatten();
-        let Some(copies) = copies else {
-            return vec![target.clone()];
+        let Some(path) = &target.path else {
+            let Some(copies) = entities(self, &target.entity) else {
+                return vec![target.clone()];
+            };
+            return copies
+                .into_iter()
+                .map(|entity| InstanceTarget {
+                    entity,
+                    ..target.clone()
+                })
+                .collect();
         };
-        copies
-            .into_iter()
-            .map(|entity| InstanceTarget {
+        let mut found = Vec::new();
+        for (mut steps, reached) in self.paths(path) {
+            if let Some(step) =
+                carrier(&target.entity).and_then(|carrier| self.shape_step(&reached, &carrier))
+            {
+                steps.push(step);
+            }
+            // The copy of a targeted occurrence is the one that the reached
+            // definition places.
+            let mut entities: Vec<E> = (entities(self, &target.entity).into_iter().flatten())
+                .filter(|entity| {
+                    matches!(carrier(entity), Some(AppearanceTarget::Occurrence(id))
+                        if self.places.get(&reached).is_some_and(|ids| ids.contains(&id)))
+                })
+                .collect();
+            if entities.is_empty() {
+                entities.push(target.entity.clone());
+            }
+            found.extend(entities.into_iter().map(|entity| InstanceTarget {
                 entity,
+                path: Some(OccurrencePath(steps.clone())),
                 ..target.clone()
-            })
-            .collect()
+            }));
+        }
+        if found.is_empty() {
+            found.push(target.clone());
+        }
+        found
     }
 
     fn appearance(&self, target: &AppearanceTarget) -> Option<Vec<AppearanceTarget>> {
@@ -436,6 +554,30 @@ impl Copies {
     }
 }
 
+fn item_carrier(item: &PresentationItem) -> Option<AppearanceTarget> {
+    Some(match item {
+        PresentationItem::Body { body } => AppearanceTarget::Body(body.clone()),
+        PresentationItem::Face { face } => AppearanceTarget::Face(face.clone()),
+        PresentationItem::Edge { edge } => AppearanceTarget::Edge(edge.clone()),
+        PresentationItem::Vertex { vertex } => AppearanceTarget::Vertex(vertex.clone()),
+        PresentationItem::Occurrence { occurrence } => {
+            AppearanceTarget::Occurrence(occurrence.clone())
+        }
+        _ => return None,
+    })
+}
+
+fn annotated_carrier(target: &PmiTarget) -> Option<AppearanceTarget> {
+    Some(match target {
+        PmiTarget::Body { body } => AppearanceTarget::Body(body.clone()),
+        PmiTarget::Face { face } => AppearanceTarget::Face(face.clone()),
+        PmiTarget::Edge { edge } => AppearanceTarget::Edge(edge.clone()),
+        PmiTarget::Vertex { vertex } => AppearanceTarget::Vertex(vertex.clone()),
+        PmiTarget::Occurrence { occurrence } => AppearanceTarget::Occurrence(occurrence.clone()),
+        _ => return None,
+    })
+}
+
 /// Name in each appearance binding, layer and annotation the copies that
 /// stand for a definition or an occurrence.
 fn name_copies(
@@ -443,9 +585,32 @@ fn name_copies(
     origins: &HashMap<OccurrenceId, OccurrenceId>,
     products: &HashMap<ProductDefinitionId, ProductDefinitionId>,
 ) -> Option<()> {
+    let model = &ir.model;
     let mut copies = Copies {
         definitions: HashMap::new(),
         occurrences: HashMap::new(),
+        origins,
+        places: (model.product_definitions.iter())
+            .map(|definition| (definition.id.clone(), definition.occurrences.clone()))
+            .collect(),
+        prototypes: (model.occurrences.iter())
+            .map(|occurrence| (occurrence.id.clone(), occurrence.prototype.clone()))
+            .collect(),
+        bodies: (model.product_definitions.iter())
+            .map(|definition| {
+                let bodies = definition.bodies.iter().cloned().collect();
+                (definition.id.clone(), bodies)
+            })
+            .collect(),
+        meshes: (model.tessellations.iter())
+            .filter_map(|mesh| match &mesh.of {
+                Meshed::Definition { definition, .. } => {
+                    Some((mesh.id.clone(), definition.clone()))
+                }
+                _ => None,
+            })
+            .collect(),
+        topology: &ir.geometry,
     };
     for definition in &ir.model.product_definitions {
         let origin = products.get(&definition.id).unwrap_or(&definition.id);
@@ -464,7 +629,9 @@ fn name_copies(
         .collect();
     let mut bindings = Vec::with_capacity(ir.model.appearance_bindings.len());
     for binding in std::mem::take(&mut ir.model.appearance_bindings) {
-        let targets = copies.of(&binding.target, Copies::appearance);
+        let targets = copies.of(&binding.target, Copies::appearance, |target| {
+            Some(target.clone())
+        });
         for (ordinal, target) in targets.into_iter().enumerate() {
             let mut copy = binding.clone();
             if let AppearanceTarget::Definition(id) = &target.entity {
@@ -483,13 +650,21 @@ fn name_copies(
     ir.model.appearance_bindings = bindings;
     for layer in &mut ir.model.presentation_layers {
         layer.items = (layer.items.iter())
-            .flat_map(|item| copies.of(item, Copies::item))
+            .flat_map(|item| copies.of(item, Copies::item, item_carrier))
             .collect();
     }
     for annotation in &mut ir.model.pmi {
         annotation.targets = (annotation.targets.iter())
-            .flat_map(|target| copies.of(target, Copies::annotated))
+            .flat_map(|target| copies.of(target, Copies::annotated, annotated_carrier))
             .collect();
+    }
+    // The path of a kept override leads from the definition of its occurrence.
+    for occurrence in &mut ir.model.occurrences {
+        for nested in &mut occurrence.overrides {
+            if let Some((steps, _)) = copies.walk(&occurrence.prototype, &nested.path.0) {
+                nested.path = OccurrencePath(steps);
+            }
+        }
     }
     Some(())
 }
