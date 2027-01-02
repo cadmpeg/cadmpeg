@@ -5,7 +5,7 @@ use std::fmt::Display;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{ContainerId, ParameterId};
-use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityError};
+use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityError, UnknownId};
 
 pub(crate) fn scoped_id<T>(
     scope: &str,
@@ -43,4 +43,11 @@ pub(crate) fn neutral_parameter_id(native_id: &str) -> Result<ParameterId, Codec
 pub(crate) fn neutral_container_id(native_id: &str) -> Result<ContainerId, CodecError> {
     neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
         .map(ContainerId::from)
+}
+
+pub(crate) fn source_image_id() -> UnknownId {
+    UnknownId::compose(
+        &cadmpeg_ir::identity_namespace!("catia", "native", "source-image"),
+        cadmpeg_ir::identity_key!("0"),
+    )
 }

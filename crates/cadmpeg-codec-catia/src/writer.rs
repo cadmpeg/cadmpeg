@@ -1,30 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Unchanged `CATPart` replay. No container streams are rewritten.
+//! Retained `CATPart` replay and in-place dimension edits.
+
+mod patch;
+#[cfg(test)]
+mod patch_tests;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     kept_source::KeptSource,
-    target::{ReplayOnly, ResolvedWrite},
+    target::{ResolvedWrite, SourceOnly},
     ArenaCoverage, EditSupport, EncodeInput, EncoderBackend, ExportBody, NativeDispositions,
     WritePath,
 };
 use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::{FormatId, UnknownId};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 
 use crate::variant::Variant;
 use crate::{CatiaCodec, V5DocumentKind};
-
-pub(crate) fn source_image_id() -> UnknownId {
-    UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("catia", "native", "source-image"),
-        cadmpeg_ir::identity_key!("0"),
-    )
-}
 
 const fn row(variant: Variant) -> TargetDescriptor {
     TargetDescriptor {
@@ -49,30 +46,26 @@ impl EncoderBackend for CatiaCodec {
     const NAME: &'static str = "CATIA";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
-    const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
-    type Target = ReplayOnly;
-    const TARGET: ReplayOnly = ReplayOnly(cadmpeg_ir::write_catalog!(PART_ROWS, None));
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
+    type Target = SourceOnly;
+    const TARGET: SourceOnly = SourceOnly(cadmpeg_ir::write_catalog!(PART_ROWS, None));
 
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
-        _token: NativeToken,
+        token: NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        let image = match input.kept_source(ctx, source_image_id().as_str())? {
-            KeptSource::Unavailable => {
-                return Err(target.unavailable("a retained CATPart is required"))
-            }
-            KeptSource::Edited(_) => {
-                return Err(target.unavailable("CATPart replay cannot apply edits"))
-            }
-            KeptSource::Unedited(image) => image,
-        };
-        ctx.charge_input(
-            cadmpeg_core::decode::u64_from_index(image.len()),
-            "read retained CATPart",
-        )?;
+        let (image, edited) =
+            match input.kept_source(ctx, crate::ids::source_image_id().as_str())? {
+                KeptSource::Unavailable => {
+                    return Err(target.unavailable("a retained CATPart is required"))
+                }
+                KeptSource::Edited(image) => (image, true),
+                KeptSource::Unedited(image) => (image, false),
+            };
+        let root = ctx.open_input(image, "read retained CATPart")?;
         if input
             .fidelity()
             .is_none_or(|f| f.decode_digest != Sha256Digest::digest(image))
@@ -80,16 +73,34 @@ impl EncoderBackend for CatiaCodec {
         {
             return Err(target.unavailable("the retained image is not the original CATPart"));
         }
-        Ok(ExportBody::new(
-            image.to_vec(),
+        let (bytes, path) = if edited {
+            let bytes = patch::apply(ctx, token, input.ir(), root)?.ok_or_else(|| {
+                target.unavailable("only supported literal CATPart dimensions can be patched")
+            })?;
+            (
+                bytes,
+                WritePath::Patched {
+                    consumption: cadmpeg_ir::codec::write::PatchConsumption::Replayed,
+                },
+            )
+        } else {
+            (image.to_vec(), WritePath::VerbatimReplay)
+        };
+        let mut body = ExportBody::new(
+            bytes,
             EntityCensus {
                 counts: input.ir().census(),
                 ..EntityCensus::new(CensusBasis::IrArenas)
             },
-            WritePath::VerbatimReplay,
+            path,
             ArenaCoverage::Complete,
             NativeDispositions::written(),
-        ))
+        );
+        if edited {
+            body.notes
+                .push("Update the part in CATIA to rebuild the modified dimensions.".to_owned());
+        }
+        Ok(body)
     }
 }
 
@@ -103,13 +114,13 @@ mod tests {
     use crate::test_support::test_container::{outer_package_catpart, standard_catpart};
     use crate::CatiaCodec;
 
-    fn decode(bytes: &[u8]) -> DecodeResult {
+    pub(super) fn decode(bytes: &[u8]) -> DecodeResult {
         CatiaCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode")
     }
 
-    fn refused(input: EncodeInput<'_>) {
+    pub(super) fn refused(input: EncodeInput<'_>) {
         assert!(matches!(
             CatiaCodec.plan(input),
             Err(cadmpeg_ir::codec::write::EncodeError::UnsupportedTarget(_))

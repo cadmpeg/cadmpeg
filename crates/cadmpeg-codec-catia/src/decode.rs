@@ -1782,7 +1782,7 @@ fn decode_result(
         source_fidelity.retain_unknown_records(
             "catia",
             [UnknownRecord::retained(
-                crate::writer::source_image_id(),
+                crate::ids::source_image_id(),
                 0,
                 image,
                 Vec::new(),

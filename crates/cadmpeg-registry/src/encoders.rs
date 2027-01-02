@@ -65,8 +65,8 @@ mod tests {
                 "step" | "iges" | "rhino" | "xt" | "usd" | "brep" | "qif" | "mjcf" | "urdf" => {
                     EditSupport::EvaluatedOnly
                 }
-                "catia" | "f3d" | "sldprt" | "fcstd" => EditSupport::UnverifiedHistory,
-                "cadir" | "solidcraft" => EditSupport::VerifiedHistory,
+                "f3d" | "sldprt" | "fcstd" => EditSupport::UnverifiedHistory,
+                "cadir" | "catia" | "solidcraft" => EditSupport::VerifiedHistory,
                 other => panic!("{other}: no pinned edit support"),
             };
             assert_eq!(encoder.edit_support(), expected, "{}", encoder.id());

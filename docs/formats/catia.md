@@ -4271,4 +4271,8 @@ A geometry-depth decode, which the STEP, IGES, and Rhino writers request, reads 
 
 A design-depth decode of a document classified as a CATPart retains the complete file at offset zero in the source fidelity record `catia:native:source-image#0`. A geometry-depth decode omits this record.
 
-The CATPart writer replays the file only when the document is unchanged, the retained bytes match the source digest and classify as a CATPart, and the target dialect matches the source. It refuses other requests before writing any bytes.
+The CATPart writer requires a retained image that matches the source digest and classifies as a CATPart. The target dialect must match the source. The writer replays an unchanged file byte for byte.
+
+For an edit, the writer reads that image again. It accepts only changes that it can reproduce in full by applying the edited parameter expressions to the original document. Both values must be positive millimetre literals. The compact `LENGTH` record must have lead `02` and suffix `84 96 82 <class> E6 <old:f64le> 81 <trailer>`. Only the eight bytes of the old value change in this record.
+
+For a pad or pocket, the parameter must drive an amount in the extrusion span. For a sketch, it must drive one radius constraint. The writer sets the update bit (§7.3.2) on the ordered body and on the pad, pocket, or sketch and its constraint. The writer keeps the stored geometry. CATIA recomputes it on Update.

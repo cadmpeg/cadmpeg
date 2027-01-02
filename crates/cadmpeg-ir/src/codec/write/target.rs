@@ -439,7 +439,7 @@ mod domain_sealed {
     pub trait Sealed {}
     impl Sealed for super::DialectFree {}
     impl Sealed for super::Catalog {}
-    impl Sealed for super::ReplayOnly {}
+    impl Sealed for super::SourceOnly {}
 }
 
 mod resolution_sealed {
@@ -490,7 +490,7 @@ impl TargetResolution for ResolvedWrite<'_> {
 /// Where an encoder's targets come from, and what a resolved request looks
 /// like for that encoder.
 ///
-/// Implemented only by [`DialectFree`], [`ReplayOnly`] and [`Catalog`]. A backend names one
+/// Implemented only by [`DialectFree`], [`SourceOnly`] and [`Catalog`]. A backend names one
 /// of them as its [`super::EncoderBackend::Target`], and `plan_resolved` receives that
 /// domain's resolution type and nothing else.
 pub trait TargetDomain: domain_sealed::Sealed {
@@ -605,12 +605,12 @@ impl TargetDomain for Catalog {
     }
 }
 
-/// A native writer that can only return an unchanged source. Its catalog
+/// A native writer that can only replay or patch its source dialect. Its catalog
 /// recognizes explicit requests but lists no synthesizable targets.
 #[derive(Debug, Clone, Copy)]
-pub struct ReplayOnly(pub Catalog);
+pub struct SourceOnly(pub Catalog);
 
-impl TargetDomain for ReplayOnly {
+impl TargetDomain for SourceOnly {
     type Resolved<'a> = ResolvedWrite<'a>;
 
     fn targets(&self, format: FormatId) -> TargetCatalog {

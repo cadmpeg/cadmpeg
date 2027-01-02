@@ -1,6 +1,6 @@
 # cadmpeg-codec-catia
 
-`cadmpeg-codec-catia` decodes CATIA V5 `.CATPart` files into [`cadmpeg-ir`][ir]. A design-depth decode retains the original CATPart for byte-for-byte replay. The writer refuses edits, missing source bytes, and conversion from other formats.
+`cadmpeg-codec-catia` decodes CATIA V5 `.CATPart` files into [`cadmpeg-ir`][ir]. A design-depth decode retains the original CATPart for byte-for-byte replay. The writer can also patch selected dimensions in retained parts. It cannot create a part from another format.
 
 Recognizes the `V5_CFV2` container layouts used by `.CATPart` documents and decodes supported analytic and NURBS geometry, B-rep topology, scalar formula parameters, design records, and presentation attributes.
 
@@ -23,6 +23,18 @@ cadmpeg convert part.CATPart -o copy.CATPart
 ```
 
 For a round trip through CADIR, keep the `.cadir.fidelity.json` sidecar beside the unchanged `.cadir` file. The sidecar contains the complete original file. Geometry-only decodes do not retain the replay image.
+
+## Edit a dimension
+
+Use `cadmpeg query params part.CATPart` to find the parameter. For a pad with a driving parameter named `Length`, run
+
+```sh
+cadmpeg edit part.CATPart --set Length=35mm -o edited.CATPart
+```
+
+Open the output in CATIA and run **Update** before measuring or exporting it. The saved body can still show the old geometry until CATIA rebuilds it.
+
+The writer accepts positive millimetre literals in supported pad and pocket limits and circle radius constraints. It refuses other edits, including changes to the feature tree or suppression state.
 
 ## Decode
 

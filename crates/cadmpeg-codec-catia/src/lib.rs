@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! CATIA V5 decoder and verbatim replay of unchanged `.CATPart` files.
+//! CATIA V5 decoder, replay, and dimension edits for retained `.CATPart` files.
 //!
 //! [`CatiaCodec`] implements [`cadmpeg_ir::codec::Codec`]: it detects the
 //! `V5_CFV2` container signature, lists catalogued logical streams, classifies
