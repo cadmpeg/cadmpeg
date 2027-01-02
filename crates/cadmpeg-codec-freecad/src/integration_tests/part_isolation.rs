@@ -1,33 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{archive, archive_entries, FcstdCodec};
-use cadmpeg_core::decode::{
-    DecodePolicy, LimitScope, ResourceDimension, ResourceFailure, ResourceLimit,
-};
+use cadmpeg_core::decode::{DecodePolicy, LimitScope, ResourceDimension, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use std::io::Cursor;
 
 #[test]
 fn brep_pipeline_isolates_part_limits_but_propagates_session_limits_and_io() {
-    let part_limit = CodecError::ResourceLimit(ResourceLimit {
-        scope: LimitScope::Part,
-        dimension: ResourceDimension::DecompressedBytes,
-        reason: ResourceFailure::BudgetExceeded,
-        limit: 16,
-        used: 0,
-        additional: 32,
-        operation: "test shape",
-    });
-    let session_limit = CodecError::ResourceLimit(ResourceLimit {
-        scope: LimitScope::Session,
-        dimension: ResourceDimension::DecompressedBytes,
-        reason: ResourceFailure::BudgetExceeded,
-        limit: 16,
-        used: 0,
-        additional: 32,
-        operation: "test session",
-    });
+    let part_limit = CodecError::ResourceLimit(
+        ResourceLimit::budget_exceeded(
+            ResourceDimension::DecompressedBytes,
+            16,
+            0,
+            32,
+            "test shape",
+        )
+        .with_scope(LimitScope::Part),
+    );
+    let session_limit = CodecError::ResourceLimit(
+        ResourceLimit::budget_exceeded(
+            ResourceDimension::DecompressedBytes,
+            16,
+            0,
+            32,
+            "test session",
+        )
+        .with_scope(LimitScope::Session),
+    );
     let io_error = CodecError::Io(std::io::ErrorKind::UnexpectedEof.into());
 
     assert!(crate::brep::pipeline::costs_one_shape(&part_limit));
