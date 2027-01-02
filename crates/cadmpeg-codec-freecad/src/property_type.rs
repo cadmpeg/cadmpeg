@@ -1,7 +1,144 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The property types of `FreeCAD` that the reader knows.
 
-use crate::native::PropertyFamily;
+use cadmpeg_ir::design::units::Quantity;
+use serde::{Deserialize, Serialize};
+
+/// Format-level property value families.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PropertyFamily {
+    /// Boolean, integer, or floating scalar.
+    Scalar,
+    /// Unit-bearing quantity.
+    Quantity,
+    /// Enumeration value and option table.
+    Enumeration,
+    /// Two-, three-, or four-component vector.
+    Vector,
+    /// Matrix value.
+    Matrix,
+    /// Placement or transform value.
+    Placement,
+    /// Text, path, UUID, or byte-string value.
+    String,
+    /// Key/value map.
+    Map,
+    /// Ordered list.
+    List,
+    /// Object, subobject, or external link.
+    Link,
+    /// Expression bindings.
+    Expression,
+    /// Embedded or external file reference.
+    File,
+    /// Exact geometry, mesh, or point carrier.
+    Geometry,
+    /// Inert serialized Python value.
+    PythonObject,
+    /// Type without a settled family mapping.
+    Unknown,
+}
+
+/// The elements that hold the value of a property, as [`property_type`] gives
+/// them, for a reader that states the type or takes the element of any type.
+pub(crate) const BOOL_TAG: &str = "Bool";
+pub(crate) const INTEGER_TAG: &str = "Integer";
+pub(crate) const FLOAT_TAG: &str = "Float";
+pub(crate) const STRING_TAG: &str = "String";
+pub(crate) const VECTOR_TAG: &str = "PropertyVector";
+pub(crate) const VECTOR_LIST_TAG: &str = "VectorList";
+pub(crate) const FLOAT_LIST_TAG: &str = "FloatList";
+pub(crate) const PLACEMENT_TAG: &str = "PropertyPlacement";
+pub(crate) const PLACEMENT_LIST_TAG: &str = "PlacementList";
+pub(crate) const GEOMETRY_LIST_TAG: &str = "GeometryList";
+pub(crate) const CONSTRAINT_LIST_TAG: &str = "ConstraintList";
+/// The element of a `Part::PropertyPartShape`, which other elements may follow.
+pub(crate) const PART_SHAPE_TAG: &str = "Part";
+pub(crate) const POINTS_TAG: &str = "Points";
+pub(crate) const BOOL_LIST_TAG: &str = "BoolList";
+pub(crate) const COLOR_LIST_TAG: &str = "ColorList";
+pub(crate) const MATERIAL_TAG: &str = "PropertyMaterial";
+pub(crate) const MATERIAL_LIST_TAG: &str = "MaterialList";
+
+/// The value that a property of a runtime type holds in its root element.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoredKind {
+    Boolean,
+    Integer,
+    Enumeration,
+    /// A finite number that states no dimension.
+    Number,
+    /// A finite number in the internal units of `FreeCAD`. The dimension is
+    /// absent where the decoder has none for the type.
+    Quantity(Option<Quantity>),
+    Text,
+    PersistentObject,
+    FileIncluded,
+    Vector,
+    /// A list that a side entry holds.
+    SideList,
+    BoolList,
+    IntegerList,
+    IntegerSet,
+    StringList,
+    Map,
+    Matrix,
+    Placement,
+    Rotation,
+    Color,
+    Material,
+    MaterialList,
+    PythonObject,
+    /// Links, geometry and the types that have no one value.
+    Other,
+}
+
+/// The dimension of the quantity type `App::Property<name>`.
+fn dimension(name: &str) -> Option<Quantity> {
+    Some(match name {
+        "Quantity" | "QuantityConstraint" => Quantity::REAL,
+        "Length" | "Distance" => Quantity::LENGTH,
+        "Angle" => Quantity::ANGLE,
+        "Area" => Quantity::of(2, 0, 0, 0),
+        "Volume" => Quantity::of(3, 0, 0, 0),
+        "Mass" => Quantity::of(0, 1, 0, 0),
+        "Time" => Quantity::of(0, 0, 0, 1),
+        "Frequency" => Quantity::of(0, 0, 0, -1),
+        "Force" => Quantity::of(1, 1, 0, -2),
+        "Pressure"
+        | "Stress"
+        | "ShearModulus"
+        | "YoungsModulus"
+        | "YieldStrength"
+        | "UltimateTensileStrength"
+        | "CompressiveStrength" => Quantity::of(-1, 1, 0, -2),
+        "Speed" | "Velocity" => Quantity::of(1, 0, 0, -1),
+        "Acceleration" => Quantity::of(1, 0, 0, -2),
+        "Power" => Quantity::of(2, 1, 0, -3),
+        "Work" | "Moment" => Quantity::of(2, 1, 0, -2),
+        "Density" => Quantity::of(-3, 1, 0, 0),
+        "InverseLength" => Quantity::of(-1, 0, 0, 0),
+        "InverseArea" => Quantity::of(-2, 0, 0, 0),
+        "InverseVolume" => Quantity::of(-3, 0, 0, 0),
+        "VolumeFlowRate" => Quantity::of(3, 0, 0, -1),
+        "KinematicViscosity" => Quantity::of(2, 0, 0, -1),
+        "DynamicViscosity" => Quantity::of(-1, 1, 0, -1),
+        "SpecificEnergy" => Quantity::of(2, 0, 0, -2),
+        "DissipationRate" => Quantity::of(2, 0, 0, -3),
+        _ => return None,
+    })
+}
+
+/// The dimension of the number that a property of the type holds, where it
+/// holds a number whose dimension is read.
+pub(crate) fn property_quantity(type_name: &str) -> Option<Quantity> {
+    match property_type(type_name)?.value {
+        StoredKind::Quantity(dimension) => dimension,
+        StoredKind::Number | StoredKind::Integer => Some(Quantity::REAL),
+        _ => None,
+    }
+}
 
 /// The form of the links that a link property stores.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +196,7 @@ pub(crate) struct PropertyType {
     /// The one element that holds the value, where a value has such a form.
     pub(crate) root: Option<&'static str>,
     pub(crate) link: Option<LinkForm>,
+    pub(crate) value: StoredKind,
 }
 
 pub(crate) fn is_vector_type(type_name: &str) -> bool {
@@ -67,20 +205,25 @@ pub(crate) fn is_vector_type(type_name: &str) -> bool {
 
 pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
     use PropertyFamily as Family;
+    use StoredKind as Value;
     if let Some(link) = LinkForm::of(type_name) {
         return Some(PropertyType {
             family: Family::Link,
             root: Some(link.root()),
             link: Some(link),
+            value: Value::Other,
         });
     }
-    let (family, root) = match type_name {
-        "App::PropertyBool" => (Family::Scalar, "Bool"),
+    let (family, root, value) = match type_name {
+        "App::PropertyBool" => (Family::Scalar, BOOL_TAG, Value::Boolean),
         "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
-            (Family::Scalar, "Integer")
+            (Family::Scalar, INTEGER_TAG, Value::Integer)
         }
-        "App::PropertyFloat" | "App::PropertyFloatConstraint" => (Family::Scalar, "Float"),
-        "App::PropertyEnumeration" => (Family::Enumeration, "Integer"),
+        "App::PropertyFloat" | "App::PropertyFloatConstraint" => {
+            (Family::Scalar, FLOAT_TAG, Value::Number)
+        }
+        "App::PropertyPrecision" => (Family::Unknown, FLOAT_TAG, Value::Number),
+        "App::PropertyEnumeration" => (Family::Enumeration, INTEGER_TAG, Value::Enumeration),
         "App::PropertyAcceleration"
         | "App::PropertyAngle"
         | "App::PropertyArea"
@@ -91,7 +234,11 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         | "App::PropertyQuantity"
         | "App::PropertyQuantityConstraint"
         | "App::PropertySpeed"
-        | "App::PropertyVolume" => (Family::Quantity, "Float"),
+        | "App::PropertyVolume" => (
+            Family::Quantity,
+            FLOAT_TAG,
+            Value::Quantity(type_name.strip_prefix("App::Property").and_then(dimension)),
+        ),
         "App::PropertyAmountOfSubstance"
         | "App::PropertyCompressiveStrength"
         | "App::PropertyCurrentDensity"
@@ -121,7 +268,6 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         | "App::PropertyMass"
         | "App::PropertyMoment"
         | "App::PropertyPower"
-        | "App::PropertyPrecision"
         | "App::PropertyShearModulus"
         | "App::PropertySpecificEnergy"
         | "App::PropertySpecificHeat"
@@ -142,58 +288,63 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         | "App::PropertyVolumetricThermalExpansionCoefficient"
         | "App::PropertyWork"
         | "App::PropertyYieldStrength"
-        | "App::PropertyYoungsModulus" => (Family::Unknown, "Float"),
-        "App::PropertyString" => (Family::String, "String"),
-        "App::PropertyPath" => (Family::String, "Path"),
-        "App::PropertyUUID" => (Family::String, "Uuid"),
-        "App::PropertyFont" | "App::PropertyPersistentObject" => (Family::Unknown, "String"),
-        "App::PropertyFile" => (Family::File, "String"),
-        "App::PropertyFileIncluded" => (Family::File, "FileIncluded"),
-        "App::PropertyVector" => (Family::Vector, "PropertyVector"),
+        | "App::PropertyYoungsModulus" => (
+            Family::Unknown,
+            FLOAT_TAG,
+            Value::Quantity(type_name.strip_prefix("App::Property").and_then(dimension)),
+        ),
+        "App::PropertyString" => (Family::String, STRING_TAG, Value::Text),
+        "App::PropertyPath" => (Family::String, "Path", Value::Text),
+        "App::PropertyUUID" => (Family::String, "Uuid", Value::Text),
+        "App::PropertyFont" => (Family::Unknown, STRING_TAG, Value::Text),
+        "App::PropertyPersistentObject" => (Family::Unknown, STRING_TAG, Value::PersistentObject),
+        "App::PropertyFile" => (Family::File, STRING_TAG, Value::Text),
+        "App::PropertyFileIncluded" => (Family::File, "FileIncluded", Value::FileIncluded),
+        "App::PropertyVector" => (Family::Vector, VECTOR_TAG, Value::Vector),
         "App::PropertyVectorDistance" | "App::PropertyPosition" | "App::PropertyDirection" => {
-            (Family::Unknown, "PropertyVector")
+            (Family::Unknown, VECTOR_TAG, Value::Vector)
         }
-        "App::PropertyVectorList" => (Family::Vector, "VectorList"),
-        "App::PropertyMatrix" => (Family::Matrix, "PropertyMatrix"),
-        "App::PropertyPlacement" => (Family::Placement, "PropertyPlacement"),
-        "App::PropertyPlacementList" => (Family::Placement, "PlacementList"),
-        "App::PropertyRotation" => (Family::Unknown, "PropertyRotation"),
-        "App::PropertyBoolList" => (Family::List, "BoolList"),
-        "App::PropertyFloatList" => (Family::List, "FloatList"),
-        "App::PropertyIntegerList" => (Family::List, "IntegerList"),
-        "App::PropertyIntegerSet" => (Family::List, "IntegerSet"),
-        "App::PropertyStringList" => (Family::List, "StringList"),
-        "App::PropertyMap" => (Family::Map, "Map"),
-        "App::PropertyPythonObject" => (Family::PythonObject, "Python"),
-        "App::PropertyColor" => (Family::Unknown, "PropertyColor"),
-        "App::PropertyColorList" => (Family::Unknown, "ColorList"),
+        "App::PropertyVectorList" => (Family::Vector, VECTOR_LIST_TAG, Value::SideList),
+        "App::PropertyMatrix" => (Family::Matrix, "PropertyMatrix", Value::Matrix),
+        "App::PropertyPlacement" => (Family::Placement, PLACEMENT_TAG, Value::Placement),
+        "App::PropertyPlacementList" => (Family::Placement, PLACEMENT_LIST_TAG, Value::SideList),
+        "App::PropertyRotation" => (Family::Unknown, "PropertyRotation", Value::Rotation),
+        "App::PropertyBoolList" => (Family::List, BOOL_LIST_TAG, Value::BoolList),
+        "App::PropertyFloatList" => (Family::List, FLOAT_LIST_TAG, Value::SideList),
+        "App::PropertyIntegerList" => (Family::List, "IntegerList", Value::IntegerList),
+        "App::PropertyIntegerSet" => (Family::List, "IntegerSet", Value::IntegerSet),
+        "App::PropertyStringList" => (Family::List, "StringList", Value::StringList),
+        "App::PropertyMap" => (Family::Map, "Map", Value::Map),
+        "App::PropertyPythonObject" => (Family::PythonObject, "Python", Value::PythonObject),
+        "App::PropertyColor" => (Family::Unknown, "PropertyColor", Value::Color),
+        "App::PropertyColorList" => (Family::Unknown, COLOR_LIST_TAG, Value::SideList),
         "App::PropertyMaterial" | "Materials::PropertyMaterial" => {
-            (Family::Unknown, "PropertyMaterial")
+            (Family::Unknown, MATERIAL_TAG, Value::Material)
         }
-        "App::PropertyMaterialList" => (Family::Unknown, "MaterialList"),
+        "App::PropertyMaterialList" => (Family::Unknown, MATERIAL_LIST_TAG, Value::MaterialList),
+        "Part::PropertyGeometryList" => (Family::Geometry, GEOMETRY_LIST_TAG, Value::Other),
+        "Mesh::PropertyMeshKernel" => (Family::Geometry, "Mesh", Value::Other),
+        "Points::PropertyPointKernel" => (Family::Geometry, POINTS_TAG, Value::Other),
+        "Part::PropertyTopoShapeList" => (Family::List, "ShapeList", Value::Other),
+        "Sketcher::PropertyConstraintList" => (Family::List, CONSTRAINT_LIST_TAG, Value::Other),
+        "Part::PropertyFilletEdges" => (Family::Unknown, "FilletEdges", Value::Other),
         _ => {
             let family = match type_name {
                 "App::PropertyExpression" | "App::PropertyExpressionEngine" => Family::Expression,
-                "Part::PropertyPartShape"
-                | "Part::PropertyGeometryList"
-                | "Mesh::PropertyMeshKernel"
-                | "Points::PropertyPointKernel" => Family::Geometry,
-                "Part::PropertyTopoShapeList"
-                | "Sketcher::PropertyConstraintList"
-                | "TechDraw::PropertyCenterLineList"
+                "Part::PropertyPartShape" => Family::Geometry,
+                "TechDraw::PropertyCenterLineList"
                 | "TechDraw::PropertyCosmeticEdgeList"
                 | "TechDraw::PropertyCosmeticVertexList"
                 | "TechDraw::PropertyGeomFormatList" => Family::List,
                 "Path::PropertyPath" => Family::String,
-                "Part::PropertyShapeHistory"
-                | "Part::PropertyFilletEdges"
-                | "Part::PropertyShapeCache" => Family::Unknown,
+                "Part::PropertyShapeHistory" | "Part::PropertyShapeCache" => Family::Unknown,
                 _ => return None,
             };
             return Some(PropertyType {
                 family,
                 root: None,
                 link: None,
+                value: Value::Other,
             });
         }
     };
@@ -201,6 +352,7 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         family,
         root: Some(root),
         link: None,
+        value,
     })
 }
 
@@ -217,4 +369,13 @@ pub(crate) fn is_xlink_type(type_name: &str) -> bool {
         link_form(type_name),
         Some(LinkForm::XLink | LinkForm::XLinkSubList)
     )
+}
+
+/// Whether the value of a property of the type is one link to subelements.
+pub(crate) fn is_single_sub_link(type_name: &str) -> bool {
+    matches!(link_form(type_name), Some(LinkForm::LinkSub))
+        || matches!(
+            type_name,
+            "App::PropertyXLinkSub" | "App::PropertyXLinkSubHidden"
+        )
 }

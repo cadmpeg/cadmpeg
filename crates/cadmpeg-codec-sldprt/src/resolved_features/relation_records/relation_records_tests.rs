@@ -13,6 +13,7 @@ use crate::records::FeatureInputScalarRole;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
+use crate::resolved_features::relation_records::NO_DIMENSION;
 use crate::sole::sole;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
@@ -557,10 +558,12 @@ fn ambiguous_relation_declarations_leave_scalar_unbound() {
         vec![scalar(30, FeatureInputScalarRole::Driving)],
     );
 
-    assert!(relation_instances(&sketch_history(), &lane, linear())
-        .unwrap()
-        .instances
-        .is_empty());
+    assert!(
+        relation_instances(&sketch_history(), &lane, linear(), NO_DIMENSION)
+            .unwrap()
+            .instances
+            .is_empty()
+    );
 }
 
 fn first_and_second_sketch_history() -> Vec<FeatureHistory> {
@@ -590,7 +593,7 @@ fn relation_declarations_do_not_cross_feature_intervals() {
         },
     ];
 
-    assert!(relation_instances(&history, &lane, linear())
+    assert!(relation_instances(&history, &lane, linear(), NO_DIMENSION)
         .unwrap()
         .instances
         .is_empty());
@@ -620,7 +623,7 @@ fn circle_dimension_keeps_ambiguous_handle_drivers_unbound() {
         })
         .collect();
 
-    let instances = relation_instances(&sketch_history(), &lane, linear())
+    let instances = relation_instances(&sketch_history(), &lane, linear(), NO_DIMENSION)
         .unwrap()
         .instances;
     let [relation] = instances.as_slice() else {

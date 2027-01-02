@@ -136,6 +136,7 @@ impl FaceFamilies {
         self.families.clear();
         self.copied.clear();
         self.bodies.clear();
+        self.selected_sheets.clear();
     }
 
     pub(crate) fn record_standard(&mut self, id: FaceId, ordinal: usize) -> Result<(), CodecError> {
@@ -224,6 +225,7 @@ impl FaceFamilies {
         self.families.extend(other.families);
         self.copied.extend(other.copied);
         self.bodies.extend(other.bodies);
+        self.selected_sheets.extend(other.selected_sheets);
     }
 }
 

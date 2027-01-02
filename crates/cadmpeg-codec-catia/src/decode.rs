@@ -165,8 +165,22 @@ fn decode_over_routes(
     let mut fell_through = Vec::new();
     for (index, route) in applicable.iter().enumerate() {
         let stated = refusal.note_count();
-        let mut output =
-            (route.decode)(ctx, &scan, crate::compact_mesh::stored_positions, refusal)?;
+        let mut output = match ctx.run_part(|| {
+            (route.decode)(ctx, &scan, crate::compact_mesh::stored_positions, refusal)
+        })? {
+            Ok(output) => output,
+            Err(error) => {
+                let next = index
+                    .checked_add(1)
+                    .and_then(|next| applicable.get(next))
+                    .map_or("the metadata fallback", |next| next.name);
+                fell_through.push(CatiaLossCode::SourceRouteFellThrough.note(format!(
+                    "{} failed ({error}); the decode continued to {next}",
+                    route.name
+                )));
+                continue;
+            }
+        };
         let mut standard_face_population = route.standard_face_population;
         if let Some(standard) = output.take_if(|out| {
             route.standard_face_population
@@ -175,13 +189,21 @@ fn decode_over_routes(
                 && out.ir.geometry.surfaces.is_empty()
         }) {
             let mut fallback_refusal = refusal.clone();
-            output = match families::try_decode_wire_fallback(ctx, &scan, &mut fallback_refusal)? {
-                Some(fallback) if !fallback.ir.geometry.edges.is_empty() => {
+            output = match ctx.run_part(|| {
+                families::try_decode_wire_fallback(ctx, &scan, &mut fallback_refusal)
+            })? {
+                Ok(Some(fallback)) if !fallback.ir.geometry.edges.is_empty() => {
                     *refusal = fallback_refusal;
                     standard_face_population = false;
                     Some(merge_standard_with_wire(ctx, standard, fallback)?)
                 }
-                _ => Some(standard),
+                Ok(_) => Some(standard),
+                Err(error) => {
+                    fell_through.push(CatiaLossCode::SourceRouteFellThrough.note(format!(
+                        "the wire fallback failed ({error}); kept the standard route result"
+                    )));
+                    Some(standard)
+                }
             };
         }
         if let Some(mut out) = output {
@@ -289,9 +311,18 @@ fn nested_spine_after_incomplete_e5(
     };
     let original = std::mem::replace(&mut scan.variant, nested_variant);
     let mut nested_refusal = refusal.clone();
-    let decoded = families::try_decode_standard(ctx, scan, &mut nested_refusal)?;
+    let decoded = ctx.run_part(|| families::try_decode_standard(ctx, scan, &mut nested_refusal))?;
     scan.variant = original;
-    let Some(mut nested) = decoded else {
+    let Some(mut nested) = (match decoded {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            refusal.push_note(
+                CatiaLossCode::SourceRouteFellThrough,
+                format!("the nested spine fallback failed ({error}); kept the E5 result"),
+            );
+            return Ok(None);
+        }
+    }) else {
         return Ok(None);
     };
     let faces = nested.ir.geometry.faces.len();
@@ -614,8 +645,14 @@ fn finish_decode(
         modeling_graph_scope(scan.has_outer_container_declarations, &native.object_graphs)
     };
     let named = NamedRecords::new(design.bytes(), &native);
-    let mut design_feature_transfer =
-        design_feature::transfer_design_features(ctx, &native, &named, &modeling_graph_scope)?;
+    let features = isolate_section(
+        ctx,
+        &mut report.losses,
+        "catia design features are not read",
+        || design_feature::transfer_design_features(ctx, &native, &named, &modeling_graph_scope),
+    )?;
+    let read_features = features.is_some();
+    let mut design_feature_transfer = features.unwrap_or_default();
     if design_feature_transfer.unpaired_compact_count != 0 {
         let count = u64_from_index(design_feature_transfer.unpaired_compact_count);
         report.losses.push(
@@ -627,24 +664,52 @@ fn finish_decode(
                 .with_count(count),
         );
     }
-    sketch::transfer(
-        ctx,
-        &native,
-        &named,
-        &mut design_feature_transfer,
-        &modeling_graph_scope,
-    )?;
+    if read_features {
+        isolate_section(
+            ctx,
+            &mut report.losses,
+            "catia sketch relations are not read",
+            || {
+                sketch::transfer(
+                    ctx,
+                    &native,
+                    &named,
+                    &mut design_feature_transfer,
+                    &modeling_graph_scope,
+                )
+            },
+        )?;
+    }
     let displays = BlockDisplay::all(&native);
-    let structure =
-        crate::product::read(ctx, scan.document_kind, design.bytes(), &named, &displays)?;
-    let drawing = crate::drawing::read(ctx, scan.document_kind, &named)?;
-    let formula_transfer = formula::transfer_parameters(
+    let structure = isolate_section(
         ctx,
-        &named,
-        &native,
-        &modeling_graph_scope,
-        structure.as_ref(),
-    )?;
+        &mut report.losses,
+        "catia product structure is not read",
+        || crate::product::read(ctx, scan.document_kind, design.bytes(), &named, &displays),
+    )?
+    .flatten();
+    let drawing = isolate_section(
+        ctx,
+        &mut report.losses,
+        "catia drawing structure is not read",
+        || crate::drawing::read(ctx, scan.document_kind, &named),
+    )?
+    .flatten();
+    let formula_transfer = isolate_section(
+        ctx,
+        &mut report.losses,
+        "catia parameters and formulas are not read",
+        || {
+            formula::transfer_parameters(
+                ctx,
+                &named,
+                &native,
+                &modeling_graph_scope,
+                structure.as_ref(),
+            )
+        },
+    )?
+    .unwrap_or_default();
     let face_rows = if standard_face_population {
         scan.main_data_stream().or(scan.brep.as_deref())
     } else if scan.variant == crate::variant::Variant::E5Stream {
@@ -655,19 +720,59 @@ fn finish_decode(
     let mut appearances = Appearances::default();
     let mut row_colors = match face_rows {
         Some(rows) => {
-            crate::appearance::bind_faces(ctx, &mut ir, &mut appearances, &face_families, rows)?
+            let app_len = ir.model.appearances.len();
+            let bind_len = ir.model.appearance_bindings.len();
+            match isolate_section(
+                ctx,
+                &mut report.losses,
+                "catia face appearances are not read",
+                || {
+                    crate::appearance::bind_faces(
+                        ctx,
+                        &mut ir,
+                        &mut appearances,
+                        &face_families,
+                        rows,
+                    )
+                },
+            )? {
+                Some(colors) => colors,
+                None => {
+                    ir.model.appearances.truncate(app_len);
+                    ir.model.appearance_bindings.truncate(bind_len);
+                    appearances = Appearances::default();
+                    crate::appearance::RowColors::default()
+                }
+            }
         }
         None => crate::appearance::RowColors::default(),
     };
     if row_colors.bound == 0 && scan.variant == crate::variant::Variant::E5Stream {
         let stores = scan.main_data_streams(ctx)?;
-        let of_other = crate::appearance::bind_faces_of_one_store(
+        let app_len = ir.model.appearances.len();
+        let bind_len = ir.model.appearance_bindings.len();
+        let of_other = match isolate_section(
             ctx,
-            &mut ir,
-            &mut appearances,
-            &face_families,
-            &stores,
-        )?;
+            &mut report.losses,
+            "catia face appearances are not read",
+            || {
+                crate::appearance::bind_faces_of_one_store(
+                    ctx,
+                    &mut ir,
+                    &mut appearances,
+                    &face_families,
+                    &stores,
+                )
+            },
+        )? {
+            Some(of_other) => of_other,
+            None => {
+                ir.model.appearances.truncate(app_len);
+                ir.model.appearance_bindings.truncate(bind_len);
+                appearances = Appearances::default();
+                None
+            }
+        };
         row_colors = of_other.unwrap_or(row_colors);
     }
     if row_colors.unbound != 0 {
@@ -1689,6 +1794,25 @@ fn decode_result(
         body,
         source_fidelity,
     })
+}
+
+fn isolate_section<T>(
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    label: &str,
+    read: impl FnOnce() -> Result<T, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    match ctx.run_part(read)? {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => {
+            losses.push(
+                cadmpeg_ir::unknown::part::Cause::Unreadable
+                    .of(&error)
+                    .note(format!("{label}: {error}")),
+            );
+            Ok(None)
+        }
+    }
 }
 
 fn state_root<'i>(

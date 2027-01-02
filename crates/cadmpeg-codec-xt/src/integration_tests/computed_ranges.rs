@@ -10,6 +10,7 @@ use cadmpeg_ir::Exactness;
 use cadmpeg_parasolid::test_support::{transmit::transmit_prefix, xt_nodes::XtNodes};
 
 use super::decode;
+use crate::loss::XtLossCode;
 use crate::test_support::transmit_file;
 
 type Range = (Option<[f64; 2]>, Option<Exactness>);
@@ -144,12 +145,7 @@ fn sheet(triangles: &[Triangle]) -> DecodeResult {
 
 /// The range of an EDGE from the origin to the right on a B-curve.
 fn spline_side(side: fn(&mut XtNodes, u16)) -> Range {
-    let decoded = sheet(&[Triangle {
-        base: 200,
-        corners: [ORIGIN, RIGHT, TOP],
-        side,
-    }]);
-    edge_range(&decoded, "#220")
+    edge_range(&triangle(side), "#220")
 }
 
 const FORWARD: [[f64; 3]; 2] = [[0.0; 3], [1.0, 0.0, 0.0]];
@@ -175,6 +171,71 @@ fn a_range_from_the_domain_of_a_curve_is_derived_unless_a_trim_states_it() {
         nodes.trimmed_curve(75, 70, BACKWARD, [0.0, 1.0]);
     });
     assert_eq!(trimmed, (Some([0.0, 1.0]), None));
+}
+
+fn charged(decoded: &DecodeResult, code: XtLossCode) -> bool {
+    let losses = &decoded.report().losses;
+    losses.iter().any(|loss| loss.code == code.kind())
+}
+
+/// A triangle whose first EDGE runs from the origin to the right.
+fn triangle(side: fn(&mut XtNodes, u16)) -> DecodeResult {
+    sheet(&[Triangle {
+        base: 200,
+        corners: [ORIGIN, RIGHT, TOP],
+        side,
+    }])
+}
+
+/// A tolerance that equals the distance that it covers is rounded apart from
+/// the coordinates, here in the 15th digit.
+#[test]
+fn a_trim_within_the_rounding_of_its_edge_tolerance_keeps_its_range() {
+    let covered = triangle(|nodes, fin| {
+        let poles = [[0.0, 0.0, 3.000_000_000_000_01e-5], [1.0, 0.0, 0.0]];
+        nodes.edge_within(220, fin, 75, 3.0e-5);
+        spline(nodes, poles);
+        nodes.trimmed_curve(75, 70, poles, [0.0, 1.0]);
+    });
+    assert_eq!(edge_range(&covered, "#220"), (Some([0.0, 1.0]), None));
+    assert!(!charged(&covered, XtLossCode::TopologyEdgeIntervalDropped));
+
+    let missed = triangle(|nodes, fin| {
+        let poles = [[0.0, 0.0, 3.000_001e-5], [1.0, 0.0, 0.0]];
+        nodes.edge_within(220, fin, 75, 3.0e-5);
+        spline(nodes, poles);
+        nodes.trimmed_curve(75, 70, poles, [0.0, 1.0]);
+    });
+    assert_eq!(edge_range(&missed, "#220"), (None, None));
+    assert!(charged(&missed, XtLossCode::TopologyEdgeIntervalDropped));
+}
+
+/// The trim ends at a corner of the curve that is no vertex. The curve passes
+/// the start vertex twice within the allowance, so the vertices give no range.
+/// The ends of the whole curve meet them.
+#[test]
+fn an_edge_whose_trim_misses_takes_the_whole_curve_that_meets_its_vertices() {
+    let decoded = triangle(|nodes, fin| {
+        let poles = [
+            [0.0, 0.0, 2.0e-6],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, -2.0e-6],
+            [1.0, 0.0, 0.0],
+        ];
+        nodes
+            .edge(220, fin, 75)
+            .nurbs_curve(70, 71, 1, &poles, &[0.0, 1.0, 2.0, 3.0], &[2, 1, 1, 2])
+            .trimmed_curve(75, 70, [poles[0], poles[1]], [0.0, 1.0]);
+    });
+    assert_eq!(
+        edge_range(&decoded, "#220"),
+        (Some([0.0, 3.0]), Some(Exactness::Derived))
+    );
+    assert!(charged(
+        &decoded,
+        XtLossCode::TopologyEdgeIntervalReanchored
+    ));
+    assert!(!charged(&decoded, XtLossCode::TopologyEdgeIntervalDropped));
 }
 
 fn spline(nodes: &mut XtNodes, poles: [[f64; 3]; 2]) {

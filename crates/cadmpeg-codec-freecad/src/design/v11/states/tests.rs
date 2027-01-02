@@ -1053,7 +1053,7 @@ fn touched_member_with_empty_shape_emits_stale_empty_evaluation() {
         owner: "fcstd:native:object#Pocket".to_owned(),
         name: "BaseFeature".to_owned(),
         type_name: "App::PropertyLink".to_owned(),
-        family: crate::native::PropertyFamily::Unknown,
+        family: crate::property_type::PropertyFamily::Unknown,
         status: None,
         order: 0,
         body: crate::native::PropertyBody::Persisted {

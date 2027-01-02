@@ -14,25 +14,14 @@ use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::source::Graph;
 use super::stock::Workpieces;
+use crate::facts::native_pick;
 use crate::native::ObjectRecord;
-
-fn pick(target: PickTarget, native: Option<NonBlankString>) -> Picked {
-    Picked {
-        native: native.map(|name| {
-            crate::facts::native_name_from(cadmpeg_ir::design::names::NativeNameValue::Text(name))
-        }),
-        ..Picked::new(target)
-    }
-}
 
 pub(super) fn object_pick(graph: &Graph<'_>, object: &ObjectRecord) -> Option<Picked> {
     Some(match graph.design(object) {
-        Some(NativeOwner::Feature(id)) => pick(PickTarget::FeatureResult(id.clone()), None),
-        Some(NativeOwner::Container(id)) => pick(PickTarget::ContainerResult(id.clone()), None),
-        _ => pick(
-            PickTarget::Native { within: None },
-            Some(NonBlankString::new(object.name().as_str())?),
-        ),
+        Some(NativeOwner::Feature(id)) => Picked::new(PickTarget::FeatureResult(id.clone())),
+        Some(NativeOwner::Container(id)) => Picked::new(PickTarget::ContainerResult(id.clone())),
+        _ => native_pick(None, object.name().as_str())?,
     })
 }
 
@@ -52,8 +41,8 @@ pub(super) fn entry(
                 None => graph.design(object).cloned(),
             };
             match graph.frame_part(within.as_ref(), sub.as_str()) {
-                Some(part) => pick(part, None),
-                None => pick(PickTarget::Native { within }, Some(sub)),
+                Some(part) => Picked::new(part),
+                None => native_pick(within, sub.as_str())?,
             }
         }
     };

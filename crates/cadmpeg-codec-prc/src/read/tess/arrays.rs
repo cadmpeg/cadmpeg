@@ -2,6 +2,8 @@
 //! Unsigned and signed Huffman-coded arrays, compressed integer arrays, and
 //! delta-encoded index arrays for ISO 14739-1 tessellation streams.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 
@@ -369,16 +371,24 @@ pub(crate) fn decode_huffman_u16(
         ));
     }
     charge(ctx, element_count, "PRC Huffman output array")?;
-    let mut out = Vec::new();
-    out.try_reserve_exact(element_count)
-        .map_err(|_| BitError::invalid(br.bit_pos, "Huffman output allocation failed"))?;
     if let Some(leaf) = sole_leaf {
         let &sym = symbols
             .get(leaf)
             .ok_or_else(|| BitError::invalid(br.bit_pos, "Huffman sole leaf missing"))?;
-        out.resize(element_count, sym);
+        if let Some(decode_ctx) = ctx {
+            return decode_ctx
+                .alloc_filled(element_count, sym, "PRC Huffman output array")
+                .map_err(BitError::Limit);
+        }
+        let mut out = Vec::new();
+        out.try_reserve_exact(element_count)
+            .map_err(|_| BitError::invalid(br.bit_pos, "Huffman output allocation failed"))?;
+        out.extend((0..element_count).map(|_| sym));
         return Ok(out);
     }
+    let mut out = Vec::new();
+    out.try_reserve_exact(element_count)
+        .map_err(|_| BitError::invalid(br.bit_pos, "Huffman output allocation failed"))?;
 
     for _ in 0..element_count {
         let mut node: usize = 0;

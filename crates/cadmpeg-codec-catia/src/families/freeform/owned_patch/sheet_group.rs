@@ -1649,7 +1649,13 @@ pub(super) fn patches(
                 });
             passes.read_face(face, position, member, rectangle, refusal);
         }
-        sheets.patches.extend(passes.run(refusal)?);
+        let mut fitted = passes.run(refusal)?;
+        if scope.governing().is_some() {
+            for patch in &mut fitted {
+                patch.sense_inferred = true;
+            }
+        }
+        sheets.patches.extend(fitted);
         let referenced = trim_source.referenced_tensors.take();
         sheets.referenced_tensors.extend(referenced);
         alloc.report_readings(source, &readings, refusal);

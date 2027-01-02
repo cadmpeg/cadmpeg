@@ -171,7 +171,7 @@ impl ConfigurationBindings {
                         return None;
                     }
                     let reference = row.model.as_deref().filter(|s| !s.is_empty())?;
-                    let model = (*models[document].get(reference)?)?;
+                    let model = (*models.get(document)?.get(reference)?)?;
                     if model.name.as_deref() != Some(name)
                         || model.index.as_deref() != row.index.as_deref()
                     {

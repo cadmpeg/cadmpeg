@@ -2,6 +2,7 @@
 //! OCCT B-rep parser and geometry transfer unit tests.
 
 mod nesting;
+mod root_compat;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;

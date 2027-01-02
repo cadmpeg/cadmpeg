@@ -4,11 +4,12 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::AttributeId;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::records::PrimaryRecords;
 
@@ -27,9 +28,10 @@ pub(crate) fn state(
     meshes: Vec<UnownedMesh>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
     let owners = if meshes.iter().any(|mesh| mesh.owner.is_some()) {
-        partition_bodies(ctx, member, partitions)?
+        partition_bodies(ctx, member, partitions, given_up)?
     } else {
         BTreeMap::new()
     };
@@ -75,20 +77,57 @@ fn partition_bodies<'s>(
     ctx: &DecodeContext<'_>,
     member: &DocStreams<'_, '_>,
     partitions: &[&'s str],
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<BTreeMap<u32, Option<&'s str>>, CodecError> {
     let mut found = BTreeMap::new();
     for &path in partitions {
         let Some(entry) = member.stream(path) else {
             continue;
         };
-        let identifiers = ctx.run_part(|| {
-            let payload = partition::payload(member.open(ctx, entry)?)?;
+        let stream_name = cadmpeg_ir::stream_name!("solidedge:").with_suffix(path);
+        let view = match member.open_part(ctx, entry)? {
+            Ok(view) => view,
+            Err(error) => {
+                let part = Part::at("solidedge", "partition-owners", 0, &[], [ArenaClass::Model])
+                    .in_stream(stream_name)
+                    .digest_only();
+                given_up.push(cadmpeg_ir::unknown::part::DecodeParts::give_up_part(
+                    ctx,
+                    part,
+                    Cause::Unreadable.of(&error),
+                    error,
+                )?);
+                continue;
+            }
+        };
+        let identifiers = match ctx.run_part(|| {
+            let payload = partition::payload(view)?;
             let Some(records) = PrimaryRecords::read(payload.window())? else {
                 return Ok(Vec::new());
             };
             Ok(brep::body_identifiers(&brep::index_nodes(&records)?))
-        })?;
-        for identifier in identifiers.unwrap_or_default() {
+        })? {
+            Ok(identifiers) => identifiers,
+            Err(error) => {
+                let part = Part::at(
+                    "solidedge",
+                    "partition-owners",
+                    0,
+                    view.window(),
+                    [ArenaClass::Model],
+                )
+                .in_stream(stream_name)
+                .digest_only();
+                given_up.push(cadmpeg_ir::unknown::part::DecodeParts::give_up_part(
+                    ctx,
+                    part,
+                    Cause::Unreadable.of(&error),
+                    error,
+                )?);
+                continue;
+            }
+        };
+        for identifier in identifiers {
             cadmpeg_core::decode::insert_unique(&mut found, identifier, path);
         }
     }

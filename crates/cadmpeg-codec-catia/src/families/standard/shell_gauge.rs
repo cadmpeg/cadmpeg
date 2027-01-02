@@ -189,11 +189,8 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
         else {
             continue;
         };
-        let normal = plane.frame().axis().as_raw();
-        let normal = match face.sense {
-            Sense::Forward => [normal.x, normal.y, normal.z],
-            Sense::Reversed => [-normal.x, -normal.y, -normal.z],
-        };
+        let normal = face.sense.orient(*plane.frame().axis());
+        let normal: [f64; 3] = (*normal.as_raw()).into();
         let mut rings = Vec::new();
         for loop_id in face.loops.stated() {
             let Some(ring) = index

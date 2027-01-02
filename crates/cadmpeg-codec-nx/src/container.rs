@@ -16,7 +16,9 @@ use cadmpeg_core::container::ContainerRole;
 mod extref_entries;
 pub(crate) mod extref_handles;
 pub(crate) mod extref_slot;
+pub(crate) mod part_header;
 use extref_handles::ExtrefHandles;
+use part_header::PartHeader;
 pub(crate) mod entry_ref;
 pub(crate) mod membership;
 use entry_ref::EntryRef;
@@ -82,6 +84,8 @@ pub(crate) enum EntryContent {
     SaveToggleInfo,
     PreviewImage,
     ModelViewImage,
+    /// A picture that was put into the part.
+    PartImage,
     MaterialTexture,
     Arrangements,
     PartAttributes,
@@ -101,7 +105,7 @@ impl EntryContent {
             Self::ExternalReferences => ContainerRole::ExternalReferences,
             Self::SaveToggleInfo => ContainerRole::SaveToggleInfo,
             Self::PreviewImage => ContainerRole::PreviewImage,
-            Self::ModelViewImage => ContainerRole::Image,
+            Self::ModelViewImage | Self::PartImage => ContainerRole::Image,
             Self::MaterialTexture => ContainerRole::MaterialTexture,
             Self::Arrangements => ContainerRole::Arrangements,
             Self::PartAttributes => ContainerRole::PartAttributes,
@@ -111,7 +115,8 @@ impl EntryContent {
     }
 
     pub(crate) fn retains_opaque_payload_at(self, container_only: bool) -> bool {
-        self.retains_opaque_payload() || (container_only && self == Self::ModelViewImage)
+        self.retains_opaque_payload()
+            || (container_only && matches!(self, Self::ModelViewImage | Self::PartImage))
     }
 
     pub(crate) fn retains_opaque_payload(self) -> bool {
@@ -160,6 +165,7 @@ impl DirEntry {
                 name if name.ends_with("/ExternalReferences") => EntryContent::ExternalReferences,
                 name if name.starts_with("/Root/materialsTif/") => EntryContent::MaterialTexture,
                 name if model_view_name(name).is_some() => EntryContent::ModelViewImage,
+                name if part_image_name(name).is_some() => EntryContent::PartImage,
                 _ => EntryContent::NamedOpaqueStream,
             },
         }
@@ -169,6 +175,11 @@ impl DirEntry {
 pub(crate) fn model_view_name(path: &str) -> Option<&str> {
     path.strip_prefix("/Root/images/model_views/")
         .filter(|view| !view.is_empty() && !view.contains('/'))
+}
+
+pub(crate) fn part_image_name(path: &str) -> Option<&str> {
+    path.strip_prefix("/Root/display/images/")
+        .filter(|name| !name.is_empty() && !name.contains('/'))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -778,6 +789,40 @@ impl<'a> Container<'a> {
                 .into_iter()
                 .map(move |record| (entry, record))
         })
+    }
+
+    /// What the counted record behind the HEADER directory states. `None` for a
+    /// file without that record.
+    pub(crate) fn part_header(&self) -> Option<PartHeader> {
+        let ContainerLayout::Modern {
+            header_checksum: Some(_),
+            ..
+        } = self.layout
+        else {
+            return None;
+        };
+        let (_, start) = header_directory(&self.data).ok()?;
+        PartHeader::read(self.data.get(start..)?)
+    }
+
+    /// The name of the other part to whose section a link row of the segment
+    /// `segment` leads. Rows count the sections from one.
+    pub(crate) fn linked_part(&self, segment: u32, section: u8) -> Option<String> {
+        let (_, payload) = crate::om::unique_candidate(
+            self.external_reference_payloads()
+                .into_iter()
+                .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES),
+        )?;
+        let (_, strings) = parse_extref_string_table(payload)?;
+        let record = parse_extref_record_index(payload)?
+            .into_iter()
+            .find(|record| record.record_id == segment)?;
+        let end = record.offset.checked_add(record.byte_len)?;
+        let entries = extref_entries::record_entries(payload.get(record.offset..end)?)?;
+        let [name, ..] = *entries.get(usize::from(section).checked_sub(1_usize)?)?;
+        let name = usize::try_from(name).ok().filter(|name| *name != 0)?;
+        let (_, name) = strings.into_iter().nth(name)?;
+        is_part_name(&name).then_some(name)
     }
 
     /// Whether the external references name a part other than the part that
