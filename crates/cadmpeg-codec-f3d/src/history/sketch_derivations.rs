@@ -3085,7 +3085,7 @@ mod tests {
             body_state_with_inserted("f3d:Breps/BREP.body.smbh:asm-history#0", 5, vec![1]);
 
         let derivation =
-            resolved_derivation(&archive, &[BODY_SCOPE, SKETCH], &[history], None, None);
+            resolved_derivation(&archive, &[BODY_SCOPE, SKETCH], &[history], None, None).0;
 
         assert!(derivation.resolved_source.is_none());
         assert!(derivation.recipe_search_exhausted);
@@ -3113,7 +3113,7 @@ mod tests {
             body_state_with_inserted("f3d:Breps/BREP.body.smbh:asm-history#0", 5, vec![1]);
 
         let derivation =
-            resolved_derivation(&archive, &[BODY_SCOPE, SKETCH], &[history], None, None);
+            resolved_derivation(&archive, &[BODY_SCOPE, SKETCH], &[history], None, None).0;
 
         assert!(derivation.resolved_source.is_none());
         assert!(derivation.recipe_search_exhausted);

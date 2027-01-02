@@ -139,7 +139,8 @@ impl<'a> Reader<'a> {
         (self.types.get(wrapper)?.1 == PATH_WRAPPER_VERSION).then_some(())?;
         let path = self.read(wrapper, PATH_WRAPPER_TYPE_GUID, parse_wrapper_path)?;
         (self.types.get(u64::from(path))?.1 == TYPED_OCCURRENCE_PATH_VERSION).then_some(())?;
-        self.registered(u64::from(path), TYPED_OCCURRENCE_PATH_TYPE_GUID)
+        self.types
+            .is(u64::from(path), TYPED_OCCURRENCE_PATH_TYPE_GUID)
             .then(|| {
                 self.read(u64::from(path), TYPED_OCCURRENCE_PATH_TYPE_GUID, |frame| {
                     parse_path_keys(frame).map(|(keys, _)| keys)
