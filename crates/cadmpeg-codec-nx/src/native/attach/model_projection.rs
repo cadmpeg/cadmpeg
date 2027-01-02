@@ -4,6 +4,7 @@
 
 use cadmpeg_core::collections::insert_consistent;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::math::Vector3;
@@ -11,7 +12,11 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::units::Tolerances;
 
 use crate::container::{Container, EntryContent};
+use crate::om::class_fields::SectionClasses;
 use crate::om::datum_csys::datum_csys_references;
+use crate::om::datum_definitions::{
+    datum_definitions, DatumDefinition, DatumSections, ModelSection, ModelSections,
+};
 use crate::om::feature_constructions::{
     parse_blend_construction, parse_block_construction, parse_chamfer_construction,
     parse_cylinder_construction, parse_draft_construction, parse_extrude_construction,
@@ -34,6 +39,14 @@ use super::feature_projection::DatumProjection;
 
 const SHARED_ORIGIN_TOLERANCE: f64 = 1.0e-2;
 
+/// What constructs a `DATUM_CSYS`.
+#[derive(Debug, Clone)]
+pub(super) struct DatumSource {
+    pub(super) definition: DatumDefinition,
+    /// The label offset of each operation of the history.
+    pub(super) operations: Rc<[Option<u64>]>,
+}
+
 /// Resolved cross-section OM geometry and feature constructions keyed by the
 /// `feature_history` operation label's absolute source offset
 /// (`FeatureOperationLabel.source_offset`).
@@ -44,6 +57,7 @@ pub(super) struct ModelProjection {
     pub(super) datum_planes: BTreeMap<u64, PlaneValue>,
     pub(super) datum_axes: BTreeMap<u64, AxisValue>,
     pub(super) datum_points: BTreeMap<u64, FinitePoint3>,
+    pub(super) datum_definitions: BTreeMap<u64, DatumSource>,
     pub(super) extrudes: BTreeMap<u64, ResolvedExtrude>,
     pub(super) revolves: BTreeMap<u64, ResolvedRevolve>,
     pub(super) tubes: BTreeMap<u64, ResolvedTube>,
@@ -114,7 +128,22 @@ impl ModelProjection {
             }
         }
 
-        for (entry, section) in om_sections {
+        let spans = spans_by_entry.values().flatten();
+        let section_bytes = spans
+            .map(|span| (span.file_offset, span.bytes))
+            .collect::<BTreeMap<_, _>>();
+        let section_classes = om_sections
+            .iter()
+            .filter_map(|(entry, section)| {
+                let (entry_offset, _) = entry.file_span()?;
+                let place = crate::om::checked_relocate(entry_offset, section.offset)?;
+                let bytes = section_bytes.get(&place)?;
+                Some((place, SectionClasses::of(section, bytes)?))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut models_by_entry = BTreeMap::new();
+
+        for (entry, section) in &om_sections {
             let Some((entry_offset, _)) = entry.file_span() else {
                 continue;
             };
@@ -177,6 +206,32 @@ impl ModelProjection {
                 .into_iter()
                 .filter_map(|(oid, owner)| owner.map(|offset| (oid, offset)))
                 .collect::<BTreeMap<_, _>>();
+
+            if let Some(history_classes) = section_classes.get(&section_file_offset) {
+                let models = models_by_entry.entry(entry_offset).or_insert_with(|| {
+                    let models = tables.iter().filter_map(|table| {
+                        let place = table.section_file_offset();
+                        Some(ModelSection {
+                            table,
+                            classes: section_classes.get(&place)?,
+                            links: ExtLinkTable::parse(section_bytes.get(&place)?),
+                        })
+                    });
+                    ModelSections::new(models.collect(), exp_tables)
+                });
+                let sections = DatumSections {
+                    history: span.bytes,
+                    history_classes,
+                    links: &ext_links,
+                    models,
+                    length_scale,
+                };
+                projection.datum_definitions.extend(datum_sources(
+                    &sections,
+                    section,
+                    entry_offset,
+                ));
+            }
 
             // Pass 2: resolve datums and feature constructions.
             for (_ordinal, record) in records {
@@ -409,6 +464,36 @@ impl ModelProjection {
             frame: self.datum_frames.get(&label_offset).cloned(),
         }
     }
+}
+
+/// What constructs each datum of a feature history, by the offset of its label.
+fn datum_sources(
+    sections: &DatumSections<'_, '_>,
+    section: &crate::om::Section<'_>,
+    entry_offset: u64,
+) -> Vec<(u64, DatumSource)> {
+    let operations = section
+        .operation_records_with_label_ordinals()
+        .into_iter()
+        .filter_map(|(_, record)| {
+            let header = record.label().header.end_offset();
+            let label = crate::om::checked_relocate(entry_offset, header);
+            let place = header.checked_sub(section.offset)?;
+            Some((label, (place, record.payload_view())))
+        });
+    let (labels, operations): (Vec<_>, Vec<_>) = operations.unzip();
+    let labels: Rc<[Option<u64>]> = Rc::from(labels);
+    datum_definitions(sections, &operations)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(place, definition)| {
+            let source = DatumSource {
+                definition: definition?,
+                operations: Rc::clone(&labels),
+            };
+            Some(((*labels.get(place)?)?, source))
+        })
+        .collect()
 }
 
 fn resolve_linked<T>(

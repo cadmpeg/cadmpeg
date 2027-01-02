@@ -69,6 +69,7 @@ use crate::om::feature_constructions::{
 };
 
 mod body;
+mod datum;
 mod hole;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -334,6 +335,7 @@ pub(super) fn state(
                 }
             }))))
         }
+        Definition::ConstructedDatum(value) => datum::state(value, operation, parameters),
         Definition::BridgeCurve => Stated::partly_read(curve(CurveDefinition::Bridge {
             ends: [bridge_end(), bridge_end()],
         })),

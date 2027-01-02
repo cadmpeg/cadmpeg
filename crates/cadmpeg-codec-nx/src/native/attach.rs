@@ -32,6 +32,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 mod assembly_occurrences;
 mod body_results;
 pub(super) mod body_selection;
+mod datums;
 pub(super) mod expressions;
 pub(super) mod feature_projection;
 mod lineage;
@@ -1753,6 +1754,14 @@ fn attach_feature_operations(
             .or_default()
             .push(&relation.sketch_operation_label);
     }
+    let features_by_offset = labels
+        .iter()
+        .filter_map(|label| {
+            let feature = feature_ids_by_operation.get(label.id.as_str())?;
+            Some((label.source_offset, feature.clone()))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut datum_gaps = datums::DatumGaps::default();
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
     let mut sketch_curves = BTreeMap::<u32, Option<SketchEntityId>>::new();
     let unique_terminals = cadmpeg_core::decode::unique_keys(
@@ -2618,6 +2627,14 @@ fn attach_feature_operations(
                 )
             }
         };
+        let definition = datums::constructed(
+            definition,
+            &label.value,
+            model_projection.datum_definitions.get(&label.source_offset),
+            &features_by_offset,
+            earlier,
+            &mut datum_gaps,
+        );
         annotations.note(&id, &stream, label.source_offset, Some("FEATURE_OPERATION"));
         annotations.exactness(&id, Exactness::Derived);
         let native_output = (!deletes_body).then_some(native_primary_body).flatten();
@@ -2688,6 +2705,7 @@ fn attach_feature_operations(
             }
         }
     }
+    datum_gaps.charge(losses);
     let writers_by_operation = build_writers_by_operation(
         &history.operations,
         &hole_packages.internal_operations,
