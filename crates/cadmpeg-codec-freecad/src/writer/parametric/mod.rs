@@ -25,7 +25,7 @@ use cadmpeg_lower::freeze::{Boundary, Effect, Step, Timeline};
 use cadmpeg_lower::lowering::lowering_report;
 
 use self::features::STORED_BODY;
-use self::plan::Refused;
+pub(in crate::writer) use self::plan::Refused;
 use super::synthesis::{
     dropped, group, label, note_shortened_texts, numbered, omitted_coverage, origin, value,
 };
@@ -106,8 +106,9 @@ fn xy_plane() -> Transform {
     Transform::identity()
 }
 
-/// Writes the complete design history.
-pub(super) fn plan(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<ExportBody, CodecError> {
+/// Writes the complete design history. A refusal names the place of the
+/// feature that has no `FreeCAD` form, where one feature has none.
+pub(super) fn plan(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<ExportBody, Refused> {
     write(ctx, ir, None)
 }
 
@@ -131,35 +132,36 @@ pub(super) fn plan_over_stored(
         .collect();
     let timeline = Timeline::new(ir, &scope.definition, None, steps);
     let limits = ctx.policy().limits;
-    for candidate in timeline.boundaries(refused, &limits) {
-        let (boundary, stored) = candidate.map_err(CodecError::ResourceLimit)?;
-        let Some(shape) = stored_shape(ctx, ir, stored.topology()) else {
+    for boundary in timeline.positions(refused) {
+        // The features behind a boundary need only its place. Its stored state
+        // is loaded and its shape written only where they have a form.
+        if let Err(Refused {
+            error: CodecError::NotImplemented(_),
+            ..
+        }) = plan::lower(ctx, ir, boundary.end(), &mut Vec::new())
+        {
             continue;
-        };
-        let base = StoredBase {
-            boundary,
-            shape,
-            reason,
-        };
-        match write(ctx, ir, Some(base)) {
-            Ok(body) => return Ok(Some(body)),
-            Err(CodecError::NotImplemented(_)) => {}
-            Err(error) => return Err(error),
+        }
+        for stored in timeline
+            .stored(&boundary, &limits)
+            .map_err(CodecError::ResourceLimit)?
+        {
+            let Some(shape) = stored_shape(ctx, ir, stored.topology()) else {
+                continue;
+            };
+            let base = StoredBase {
+                boundary: boundary.clone(),
+                shape,
+                reason,
+            };
+            match write(ctx, ir, Some(base)).map_err(|refused| refused.error) {
+                Ok(body) => return Ok(Some(body)),
+                Err(CodecError::NotImplemented(_)) => {}
+                Err(error) => return Err(error),
+            }
         }
     }
     Ok(None)
-}
-
-/// The place of the feature for which the complete history has no `FreeCAD`
-/// form, with the reason.
-pub(super) fn refusal(ctx: &DecodeContext<'_>, ir: &CadIr) -> Option<(usize, String)> {
-    match plan::lower(ctx, ir, 0, &mut Vec::new()) {
-        Err(Refused {
-            at: Some(at),
-            error: CodecError::NotImplemented(reason),
-        }) => Some((at, reason)),
-        _ => None,
-    }
 }
 
 /// Stored geometry on which the `PartDesign` Body builds its first feature.
@@ -222,10 +224,20 @@ fn write(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     base: Option<StoredBase<'_>>,
-) -> Result<ExportBody, CodecError> {
+) -> Result<ExportBody, Refused> {
     let mut losses = Vec::new();
     let stored = base.as_ref().map_or(0, |base| base.boundary.end());
-    let plan = plan::lower(ctx, ir, stored, &mut losses).map_err(|refused| refused.error)?;
+    let plan = plan::lower(ctx, ir, stored, &mut losses)?;
+    emit(ir, &plan, losses, base).map_err(|error| Refused { at: None, error })
+}
+
+/// The document that holds `plan` over `base`.
+fn emit(
+    ir: &CadIr,
+    plan: &plan::Plan<'_>,
+    mut losses: Vec<LossNote>,
+    base: Option<StoredBase<'_>>,
+) -> Result<ExportBody, CodecError> {
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut objects = Vec::with_capacity(ir.design.features.len());
     plan.parameters.emit(&mut builder)?;

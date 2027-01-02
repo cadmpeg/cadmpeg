@@ -140,29 +140,52 @@ impl<'a> Timeline<'a> {
         self.boundary(refused, end)
     }
 
-    /// The boundaries at which the document stores the geometry that every
-    /// feature before them makes, from the smallest that holds the feature at
-    /// `refused`. A writer takes the first one behind which it can write the
-    /// rest of the timeline.
+    /// The places at which a freeze can hold the feature at `refused`, from
+    /// the smallest. Reading them loads no stored state: a writer asks
+    /// [`Self::stored`] only for a place behind which it can write the rest of
+    /// the timeline.
+    pub fn positions(&self, refused: usize) -> impl Iterator<Item = Boundary> + '_ {
+        (refused..self.steps.len())
+            .take_while(|&at| self.steps[at].effect != Effect::RolledBack)
+            .filter_map(move |at| self.boundary(Some(refused), at.checked_add(1)?))
+    }
+
+    /// The geometry that the document stores for `boundary`, which
+    /// [`Self::positions`] gave: the state after its last feature or after one
+    /// that follows and changes no body, then the current geometry where that
+    /// shows the same result.
     ///
     /// # Errors
     ///
     /// Yields the refusal of a chain of states past
     /// [`ResourceLimits::max_state_chain_depth`].
+    pub fn stored(
+        &self,
+        boundary: &Boundary,
+        limits: &ResourceLimits,
+    ) -> Result<Vec<Stored<'a>>, ResourceLimit> {
+        match boundary.end.checked_sub(1) {
+            Some(at) => self.stored_after(at, limits),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Each of [`Self::positions`] with each geometry that
+    /// [`Self::stored`] gives for it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::stored`].
     pub fn boundaries<'s>(
         &'s self,
         refused: usize,
         limits: &'s ResourceLimits,
     ) -> impl Iterator<Item = Result<(Boundary, Stored<'a>), ResourceLimit>> + 's {
-        (refused..self.steps.len())
-            .take_while(|&at| self.steps[at].effect != Effect::RolledBack)
-            .flat_map(move |at| match self.stored_after(at, limits) {
+        self.positions(refused)
+            .flat_map(move |boundary| match self.stored(&boundary, limits) {
                 Ok(stored) => stored
                     .into_iter()
-                    .filter_map(|stored| {
-                        let end = at.checked_add(1)?;
-                        Some(Ok((self.boundary(Some(refused), end)?, stored)))
-                    })
+                    .map(|stored| Ok((boundary.clone(), stored)))
                     .collect(),
                 Err(limit) => vec![Err(limit)],
             })
