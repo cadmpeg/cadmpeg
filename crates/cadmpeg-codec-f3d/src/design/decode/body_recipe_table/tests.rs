@@ -122,3 +122,28 @@ fn a_table_that_does_not_end_at_the_family_name_names_no_entry() {
     bytes[name_at - 8] = 1;
     assert!(super::last_entry(&bytes, 0, name_at).is_none());
 }
+
+#[test]
+fn the_entries_before_the_last_one_give_the_earlier_links() {
+    let item: &[Entry<'_>] = &[("1009", 9, &[])];
+    let entries: [Entry<'_>; 3] = [("1001", 1, &[]), ("1002", 2, &[]), ("1003", 3, &[])];
+    let cases: [(usize, usize, &[&[Entry<'_>]]); 4] =
+        [(3, 2, &[item]), (3, 2, &[]), (1, 0, &[item]), (0, 0, &[])];
+    for (count, earlier, items) in cases {
+        let bytes = recipe(&entries[..count], items);
+        let name_at = bytes
+            .windows(16)
+            .position(|window| window == b"body_recipe_data")
+            .unwrap();
+        let links = super::earlier_links(&bytes, 0, name_at);
+        let expected = [("1001", 1), ("1002", 2)];
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| (link.design_id.as_str(), link.design_reference))
+                .collect::<Vec<_>>(),
+            expected[..earlier]
+        );
+        assert!(super::earlier_links(&bytes, 12, name_at).is_empty());
+    }
+}

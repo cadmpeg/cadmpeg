@@ -58,6 +58,14 @@ impl serde::Serialize for Archived<'_> {
 }
 
 impl<'a> Archived<'a> {
+    /// The bytes that the record states, as the archive stores them.
+    pub(crate) fn stored(&self) -> &[u8] {
+        self.record
+            .deflated
+            .as_ref()
+            .map_or_else(|| self.record.data(), |stream| stream.as_ref())
+    }
+
     pub(crate) fn add_reference(&mut self, owner: &str) -> Result<(), cadmpeg_core::CodecError> {
         self.record.add_reference(owner)
     }

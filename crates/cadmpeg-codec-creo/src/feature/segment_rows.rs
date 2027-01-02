@@ -131,6 +131,11 @@ impl SegmentRows {
         self.rows.get((*self.identities.get(&id)?)?)
     }
 
+    /// The row at a zero-based position of the table.
+    pub(crate) fn at(&self, ordinal: usize) -> Option<&SegmentRow> {
+        self.rows.get(ordinal)
+    }
+
     pub(crate) fn excludes_profile(&self, id: u32) -> bool {
         match self.get(id) {
             Some(SegmentRow::ReferenceLine(_) | SegmentRow::CenteredLine(_)) => true,

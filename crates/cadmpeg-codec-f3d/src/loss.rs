@@ -429,6 +429,9 @@ pub(crate) enum F3dLossCode {
     /// The status record of a selection names a lost reference, and its pick
     /// stays native.
     FeatureSelectionReferenceLost => ("feature.selection-reference-lost", Warning, FeatureHistoryRetained),
+    /// The status record of a feature stores the word `3`, which is read as a
+    /// failed computation.
+    FeatureComputationFailed => ("feature.computation-failed", Warning, FeatureHistoryRetained),
     FeatureDeriveSourceVersionAssumed => ("feature.derive-source-version-assumed", Warning, FeatureHistoryRetained),
     FeatureBodyTailUnbound => ("feature.body-tail-unbound", Warning, FeatureHistoryRetained),
     /// An operand group selects a set that differs from what its members state
@@ -479,6 +482,9 @@ pub(crate) enum F3dLossCode {
     HoleTerminationUnresolved => ("feature.hole-termination-unresolved", Warning, FeatureHistoryRetained),
     HoleStartFaceAssumed => ("feature.hole-start-face-assumed", Warning, FeatureHistoryRetained),
     HoleEdgeFractionAssumed => ("feature.hole-edge-fraction-assumed", Warning, FeatureHistoryRetained),
+    /// The carrier point of a Hole does not have the distances to its two
+    /// reference edges, and the distances give the position.
+    HolePositionFromDistancesAssumed => ("feature.hole-position-from-distances-assumed", Warning, FeatureHistoryRetained),
     /// Direction control `1` of a Hole of type version 3 or 4 is read as in the
     /// later versions, as travel along the carrier normal.
     HoleDirectionControlAssumed => ("feature.hole-direction-control-assumed", Warning, FeatureHistoryRetained),
@@ -496,6 +502,8 @@ pub(crate) enum F3dLossCode {
     FeatureFilletFullRoundFieldsOpen => ("feature.fillet-full-round-fields-open", Warning, FeatureHistoryRetained),
     /// A construction group that the prefix of a full-round Fillet does not list is read as a superseded pick.
     FeatureFilletFullRoundGroupUnlistedAssumed => ("feature.fillet-full-round-group-unlisted-assumed", Warning, FeatureHistoryRetained),
+    /// A construction group that the set list of a Fillet does not name is read as a superseded pick.
+    FeatureFilletGroupUnlistedAssumed => ("feature.fillet-group-unlisted-assumed", Warning, FeatureHistoryRetained),
     /// The center face of a full-round Fillet is the deleted face that holds the stored center point.
     FeatureFilletFullRoundCenterPointAssumed => ("feature.fillet-full-round-center-point-assumed", Warning, FeatureHistoryRetained),
     FeatureFilletMidpointOrderAssumed => ("feature.fillet-midpoint-order-assumed", Warning, FeatureHistoryRetained),
@@ -503,6 +511,7 @@ pub(crate) enum F3dLossCode {
     FeatureFilletSetFlagAssumed => ("feature.fillet-set-flag-assumed", Warning, FeatureHistoryRetained),
     FeatureFilletMemberEdgeOrderAssumed => ("feature.fillet-member-edge-order-assumed", Warning, FeatureHistoryRetained),
     FeatureFilletSetInputUnresolved => ("feature.fillet-set-input-unresolved", Warning, FeatureHistoryRetained),
+    FeatureFilletTangentChainAssumed => ("feature.fillet-tangent-chain-assumed", Warning, FeatureHistoryRetained),
     HoleStandardSizingAssumed => ("feature.hole-standard-sizing-assumed", Warning, FeatureHistoryRetained),
     AlignOperandsUnresolved => ("feature.align-operands-unresolved", Warning, FeatureHistoryRetained),
     AlignEnvelopeUnparsed => ("feature.align-envelope-unparsed", Warning, FeatureHistoryRetained),
@@ -550,6 +559,8 @@ pub(crate) enum F3dLossCode {
     MaterialTextureAmbiguous => ("material.texture-ambiguous", Warning, MaterialNotTransferred),
     MaterialGuidAmbiguous => ("material.guid-ambiguous", Warning, MaterialNotTransferred),
     MaterialTransparencyInvalid => ("material.transparency-invalid", Warning, MaterialNotTransferred),
+    /// A stored colour alpha is outside 0 to 1; the colour is kept opaque.
+    MaterialAlphaRefused => ("material.alpha-refused", Warning, MaterialNotTransferred),
     FaceAppearanceAmbiguous => ("material.face-appearance-ambiguous", Warning, AppearanceReduced),
     FaceAppearanceUnresolved => ("material.face-appearance-unresolved", Warning, AppearanceReduced),
     FaceAppearanceUnread => ("material.face-appearance-unread", Warning, AppearanceReduced),
@@ -662,6 +673,8 @@ pub(crate) enum F3dLossCode {
     SketchSurfaceUnprojected => ("sketch.surface-unprojected", Warning, FeatureHistoryRetained),
     SketchTextUnprojected => ("sketch.text-unprojected", Warning, FeatureHistoryRetained),
     SketchTextStyleUnprojected => ("sketch.text-style-unprojected", Warning, FeatureHistoryRetained),
+    /// The side that a mirrored text is aligned to is read from the mirror.
+    SketchTextAlignmentAssumed => ("sketch.text-alignment-assumed", Warning, FeatureHistoryRetained),
     SketchRelationUnprojected => ("sketch.relation-unprojected", Warning, FeatureHistoryRetained),
     SketchPatternStateUnprojected => ("sketch.pattern-state-unprojected", Warning, FeatureHistoryRetained),
     SketchGeometryFlagUnprojected => ("sketch.geometry-flag-unprojected", Warning, FeatureHistoryRetained),
@@ -706,6 +719,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeShapeTargetOrdinalAssumed => ("feature.extrude-shape-target-ordinal-assumed", Warning, FeatureHistoryRetained),
     FeatureExtrudeOpaqueDistanceWordAssumed => ("feature.extrude-opaque-distance-word-assumed", Warning, FeatureHistoryRetained),
     FeatureExtrudeStartFaceAbsentAssumed => ("feature.extrude-start-face-absent-assumed", Warning, FeatureHistoryRetained),
+    /// The first of two sides that end at faces names no target group (DR-360).
+    FeatureExtrudeFirstTargetAbsentAssumed => ("feature.extrude-first-target-absent-assumed", Warning, FeatureHistoryRetained),
     /// An Extrude starts in the plane through the vertex or the sketch point
     /// that its start group selects (DR-480).
     FeatureExtrudeStartPointAssumed => ("feature.extrude-start-point-assumed", Warning, FeatureHistoryRetained),
@@ -723,6 +738,8 @@ pub(crate) enum F3dLossCode {
     /// The taper and the wall of each side of an Extrude whose two targets lie on
     /// one side of its start run to the target of that side (DR-4564).
     FeatureExtrudeSameSideShapeAssumed => ("feature.extrude-same-side-shape-assumed", Warning, FeatureHistoryRetained),
+    /// The one taper of an early two-sided Extrude tapers its first side alone (DR-6414).
+    FeatureExtrudeSecondSideTaperAssumed => ("feature.extrude-second-side-taper-assumed", Warning, FeatureHistoryRetained),
     FeatureExtrudeZeroSideTaperIgnored => ("feature.extrude-zero-side-taper-ignored", Warning, FeatureHistoryRetained),
     FeatureExtrudeToolTaperAssumed => ("feature.extrude-tool-taper-assumed", Warning, FeatureHistoryRetained),
     /// A member of an Extrude profile group beside a Sketch-profile operand is
@@ -920,6 +937,9 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved => ("feature.split-tool-face-unresolved", Warning, FeatureHistoryRetained),
     FeatureSplitSketchNormalAssumed => ("feature.split-sketch-normal-assumed", Warning, FeatureHistoryRetained),
     FeatureSelectionSketchOrBodyAssumed => ("feature.selection-sketch-or-body-assumed", Warning, FeatureHistoryRetained),
+    /// A source-pair scope is read as no part of the derive operation of its
+    /// owner, although no stored record settles it.
+    FeatureDerivedBaseGroupAssumed => ("feature.derived-base-group-assumed", Warning, FeatureHistoryRetained),
     /// A derive record that a feature links is read in the form that the
     /// version of its type, or of its base type, is assumed to select. The
     /// document that it names is read as the source of its derive, and a body
@@ -1062,6 +1082,7 @@ pub(crate) enum F3dLossCode {
     WriterParameterToleranceOmitted => ("writer.parameter-tolerance-omitted", Warning, ParametricRecordOmitted),
     WriterSketchContentOmitted => ("writer.sketch-content-omitted", Warning, ParametricRecordOmitted),
     WriterSketchSupportSubstituted => ("writer.sketch-support-substituted", Warning, ParametricRecordOmitted),
+    WriterRevolveAxisSubstituted => ("writer.revolve-axis-substituted", Warning, ParametricRecordOmitted),
     WriterConfigurationOmitted => ("writer.configuration-omitted", Warning, ParametricRecordOmitted),
     WriterConfigurationReadBackUnread => ("writer.configuration-read-back-unread", Warning, DecodeDiagnostic),
     WriterTessellationOmitted => ("writer.tessellation-omitted", Warning, TessellationOmitted),
@@ -1543,6 +1564,7 @@ mod tests {
                 "feature.parameter-value-unbound",
                 "feature.design-operand-native",
                 "feature.selection-reference-lost",
+                "feature.computation-failed",
                 "feature.derive-source-version-assumed",
                 "feature.body-tail-unbound",
                 "feature.operand-set-incomplete",
@@ -1587,6 +1609,7 @@ mod tests {
                 "feature.hole-termination-unresolved",
                 "feature.hole-start-face-assumed",
                 "feature.hole-edge-fraction-assumed",
+                "feature.hole-position-from-distances-assumed",
                 "feature.hole-direction-control-assumed",
                 "feature.hole-tapped-diameter-stored",
                 "feature.hole-thread-minor-diameter-assumed",
@@ -1599,12 +1622,14 @@ mod tests {
                 "feature.fillet-run-flag-unread",
                 "feature.fillet-full-round-fields-open",
                 "feature.fillet-full-round-group-unlisted-assumed",
+                "feature.fillet-group-unlisted-assumed",
                 "feature.fillet-full-round-center-point-assumed",
                 "feature.fillet-midpoint-order-assumed",
                 "feature.fillet-offset-side-assumed",
                 "feature.fillet-set-flag-assumed",
                 "feature.fillet-member-edge-order-assumed",
                 "feature.fillet-set-input-unresolved",
+                "feature.fillet-tangent-chain-assumed",
                 "feature.hole-standard-sizing-assumed",
                 "feature.align-operands-unresolved",
                 "feature.align-envelope-unparsed",
@@ -1647,6 +1672,7 @@ mod tests {
                 "material.texture-ambiguous",
                 "material.guid-ambiguous",
                 "material.transparency-invalid",
+                "material.alpha-refused",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",
@@ -1748,6 +1774,7 @@ mod tests {
                 "sketch.surface-unprojected",
                 "sketch.text-unprojected",
                 "sketch.text-style-unprojected",
+                "sketch.text-alignment-assumed",
                 "sketch.relation-unprojected",
                 "sketch.pattern-state-unprojected",
                 "sketch.geometry-flag-unprojected",
@@ -1778,6 +1805,7 @@ mod tests {
                 "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
+                "feature.extrude-first-target-absent-assumed",
                 "feature.extrude-start-point-assumed",
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-direction-by-caps-assumed",
@@ -1785,6 +1813,7 @@ mod tests {
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-target-direction-assumed",
                 "feature.extrude-same-side-shape-assumed",
+                "feature.extrude-second-side-taper-assumed",
                 "feature.extrude-zero-side-taper-ignored",
                 "feature.extrude-tool-taper-assumed",
                 "feature.extrude-profile-member-assumed",
@@ -1961,6 +1990,7 @@ mod tests {
                 "feature.split-tool-face-unresolved",
                 "feature.split-sketch-normal-assumed",
                 "feature.selection-sketch-or-body-assumed",
+                "feature.derived-base-group-assumed",
                 "feature.derived-source-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
@@ -2096,6 +2126,7 @@ mod tests {
                 "writer.parameter-tolerance-omitted",
                 "writer.sketch-content-omitted",
                 "writer.sketch-support-substituted",
+                "writer.revolve-axis-substituted",
                 "writer.configuration-omitted",
                 "writer.configuration-read-back-unread",
                 "writer.tessellation-omitted",

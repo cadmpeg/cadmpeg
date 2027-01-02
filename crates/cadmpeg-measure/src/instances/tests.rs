@@ -4,6 +4,7 @@ use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::placed::Place;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::ExternalDocument;
@@ -66,9 +67,9 @@ fn enumerates_nested_instances_in_source_order_with_overrides_and_suppression() 
     let instances = enumerate_instances(&ir).unwrap();
     assert_eq!(instances.len(), 2);
     assert_eq!(instances[0].chain, vec![&occ("owner_a"), &occ("insert")]);
-    assert_eq!(instances[0].placement, shift(15.0, 0.0, 0.0));
+    assert_eq!(instances[0].placement, Place::At(shift(15.0, 0.0, 0.0)));
     assert_eq!(instances[1].chain, vec![&occ("owner_b"), &occ("insert")]);
-    assert_eq!(instances[1].placement, shift(125.0, 0.0, 0.0));
+    assert_eq!(instances[1].placement, Place::At(shift(125.0, 0.0, 0.0)));
 
     ir.model
         .occurrences

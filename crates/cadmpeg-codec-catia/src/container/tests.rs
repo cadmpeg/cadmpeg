@@ -876,7 +876,7 @@ fn outer_catpreview_extracts_exact_jpeg_and_ignores_finjpl_or_invalid_streams() 
 }
 
 #[test]
-fn outer_catpropertysets_prefers_summary_over_larger_container_set_and_rejects_conflict() {
+fn outer_catpropertysets_keeps_the_first_stated_summary_values() {
     let summary_bytes = summary_property_sets(true);
     let large_payload = vec![0xaa; summary_bytes.len() + 64];
     let mut list = Vec::new();
@@ -921,19 +921,23 @@ fn outer_catpropertysets_prefers_summary_over_larger_container_set_and_rejects_c
         ("CATPropertySets", &summary_bytes),
         ("CATPropertySets", &other_bytes),
     ]);
-    assert!(crate::test_support::scan_service(conflicting.clone())
-        .summary
-        .is_none());
-    let decoded_conflict = crate::test_support::decode_catpart(conflicting);
-    assert!(
-        decoded_conflict.report().losses.iter().any(|loss| loss
-            .code
-            .local_code()
-            .contains("ambiguous")
-            || loss.code.local_code().contains("summary")),
-        "expected a summary ambiguity loss, got {:?}",
-        decoded_conflict.report().losses
+    let scan = crate::test_support::scan_service(conflicting.clone());
+    let summary = scan.summary.as_ref().expect("the first stated values stay");
+    assert_eq!(
+        summary
+            .last_save_version
+            .as_ref()
+            .map(super::property_sets::SaveVersion::summary)
+            .as_deref(),
+        Some("V5R27 SP2 HF0")
     );
+    assert!(summary.disagreeing.contains("last_save_version"));
+    let decoded_conflict = crate::test_support::decode_catpart(conflicting);
+    assert!(decoded_conflict
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceSummaryAmbiguous.kind()));
 }
 
 #[test]
@@ -1528,6 +1532,36 @@ fn outer_stream_view_reads_named_and_declared_streams() {
         see_view.declared_class_stream("CATPrtCont").as_deref(),
         Some(b"part-body-payload".as_slice())
     );
+}
+
+#[test]
+fn outer_stream_view_reads_the_document_identities_and_the_save_time() {
+    // A declaration of another base class names no document, also when it is
+    // the first one of the file.
+    let data = framed_declaration_payload(&[
+        ("CATPrtCont", "CATProdCont", [1, 0, 0, 1]),
+        ("CATProdCont", "CATFeatCont", [0x0102_0304, 0, 0, 2]),
+        ("CGMGeom", "CATFeatCont", [3, 0, 0, 3]),
+    ]);
+    let props = summary_property_sets(true);
+    let file = synthetic_outer_v5(&[("Data", &data), ("CATPropertySets", &props)]);
+    let view = crate::V5OuterStreamView::parse(&file).expect("valid V5_CFV2 view");
+    let identity = |first: [u8; 4], last: u8| {
+        let mut identity = [0; 16];
+        identity[..4].copy_from_slice(&first);
+        identity[15] = last;
+        identity
+    };
+    assert_eq!(
+        view.document_identities(),
+        [identity([1, 2, 3, 4], 2), identity([0, 0, 0, 3], 3)]
+    );
+    assert_eq!(view.saved_unix_seconds(), Some(1_500_000_000));
+
+    let file = synthetic_outer_v5(&[("Data", b"CATFeatCont\0")]);
+    let view = crate::V5OuterStreamView::parse(&file).expect("valid V5_CFV2 view");
+    assert!(view.document_identities().is_empty());
+    assert_eq!(view.saved_unix_seconds(), None);
 }
 
 #[test]

@@ -22,6 +22,7 @@ const SECTION_INDEX: &str = "section_index";
 const SECTION_STRUCTURE: &str = "section_structure";
 const SECTION_PROPERTIES: &str = "section_properties";
 const COMPONENT: &str = "component";
+const ILLUSTRATION_SOURCE: &str = "illustration3d_source";
 const SHAPE_SOURCE: &str = "shape_source";
 const COMPONENT_INSTANCE: &str = "component_instance";
 const PROPERTY_COMPONENT_REF: &str = "property_component_ref";
@@ -102,17 +103,7 @@ pub(super) fn read(
             other => residue.xml_element(other)?,
         }
     }
-    let count = definitions.len();
-    if let Some(occurrence) = definitions
-        .iter()
-        .flat_map(|definition| &definition.occurrences)
-        .find(|occurrence| occurrence.definition >= count)
-    {
-        return Err(CodecError::malformed(format_args!(
-            "XML component_instance places component {} of {count}",
-            occurrence.definition
-        )));
-    }
+    super::check_occurrences(&definitions)?;
     let mut given_up = Vec::new();
     for section in property_sections {
         let stored = document.source_range(section.range());
@@ -219,7 +210,12 @@ fn component_definition(
                     feature_id: child.attribute("id").unwrap_or_default().into(),
                 });
             }
-            other => residue.xml_element(other)?,
+            other => {
+                if other == ILLUSTRATION_SOURCE {
+                    definition.role = DefinitionRole::IllustrationRoot;
+                }
+                residue.xml_element(other)?;
+            }
         }
     }
     Ok(definition)
@@ -245,7 +241,6 @@ fn reals<const N: usize>(text: &str, attribute: &str) -> Result<[f64; N], CodecE
         *value = parts
             .next()
             .and_then(|part| part.trim().parse::<f64>().ok())
-            .filter(|value| value.is_finite())
             .ok_or_else(invalid)?;
     }
     if parts.next().is_some() {

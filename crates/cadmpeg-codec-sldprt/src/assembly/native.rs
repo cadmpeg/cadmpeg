@@ -39,20 +39,29 @@ pub(super) struct NativeAssembly {
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
     root_instances: Vec<super::mirror::RootInstance>,
-    /// The part instances that have a shape of their own.
+    /// The part instances that can have a shape of their own. Only those that
+    /// have one are left after [`Self::retain_flexible_parts`].
     flexible_parts: Vec<FlexibleInstance>,
-    /// Whether a part instance of any model has a shape of its own. Such an
-    /// instance can be suppressed, or belong to another configuration.
+    /// Whether a part instance of any model has a shape of its own, as the
+    /// component tree states or a shape record names. Such an instance can be
+    /// suppressed, or belong to another configuration.
     states_own_shape: bool,
+    user_components: Vec<super::component_bodies::UserComponent>,
+    /// Whether the document names a shape that no instance is found for.
+    unplaced_shape: bool,
+    /// The names of the instances that the document's own models place.
+    instance_names: std::collections::BTreeSet<String>,
 }
 
-/// A part instance that has a shape of its own in the assembly.
+/// A part instance that can have a shape of its own in the assembly.
 #[derive(Debug)]
-struct FlexibleInstance {
-    occurrence: OccurrenceId,
-    name: String,
+pub(super) struct FlexibleInstance {
+    pub(super) occurrence: OccurrenceId,
+    pub(super) name: String,
     /// Whether the root model places the instance.
-    root: bool,
+    pub(super) root: bool,
+    /// Whether the component tree states the shape.
+    pub(super) own_shape: bool,
 }
 
 /// The document and configuration of a sub-assembly definition, which
@@ -121,23 +130,44 @@ impl NativeAssembly {
         self.losses.push(loss);
     }
 
-    pub(super) fn push_flexible_part(
+    pub(super) fn push_part_instance(&mut self, instance: FlexibleInstance) {
+        self.flexible_parts.push(instance);
+    }
+
+    /// Keeps the part instances that have a shape of their own: those whose
+    /// shape the component tree states, and those of the root model that
+    /// `shaped` names.
+    ///
+    /// A record can name an instance that places nothing here: one that is
+    /// suppressed or that only another configuration places. That instance
+    /// has a shape of its own all the same. A shape whose instance the
+    /// document's own models do not place leaves a flexible part unknown,
+    /// which [`Self::report_flexible_parts`] reports.
+    pub(super) fn retain_flexible_parts(
         &mut self,
-        occurrence: OccurrenceId,
-        name: String,
-        root: bool,
+        shaped: &super::flexible_shape::ShapedInstances,
     ) {
-        self.flexible_parts.push(FlexibleInstance {
-            occurrence,
-            name,
-            root,
-        });
+        self.flexible_parts
+            .retain(|part| part.own_shape || part.root && shaped.names.contains(&part.name));
+        self.states_own_shape |= !shaped.names.is_disjoint(&self.instance_names);
+        self.unplaced_shape = shaped.unnamed || !shaped.names.is_subset(&self.instance_names);
+    }
+
+    pub(super) fn set_instance_names(&mut self, names: std::collections::BTreeSet<String>) {
+        self.instance_names = names;
     }
 
     /// States that an instance in the component tree has a shape of its own,
     /// in the active configuration or in another one, suppressed or not.
     pub(super) fn state_own_shape(&mut self) {
         self.states_own_shape = true;
+    }
+
+    pub(super) fn set_user_components(
+        &mut self,
+        components: Vec<super::component_bodies::UserComponent>,
+    ) {
+        self.user_components = components;
     }
 
     /// The flexible parts that the root model places, with their names.
@@ -152,7 +182,7 @@ impl NativeAssembly {
     /// Reports the flexible parts: one loss for each occurrence with a shape of
     /// its own, or one loss without an occurrence where the document holds
     /// flexible part references and no instance in the whole component tree
-    /// names such a shape.
+    /// names such a shape, or a shape that no instance is found for.
     pub(super) fn report_flexible_parts(&mut self, references: bool) {
         let code = SldprtLossCode::AssemblyFlexiblePartShapeNotTransferred;
         if references && !self.states_own_shape && self.flexible_parts.is_empty() {
@@ -160,6 +190,12 @@ impl NativeAssembly {
                 "The assembly holds the references of a flexible part, and no component instance \
                  names a shape of its own. The shape is not transferred; the occurrence keeps the \
                  shape of the part document.",
+            ));
+        } else if self.unplaced_shape {
+            self.losses.push(code.note(
+                "The assembly names the shape of a flexible part, and no component instance is \
+                 found for it. The shape is not transferred; the occurrence keeps the shape of \
+                 the part document.",
             ));
         }
         for FlexibleInstance {
@@ -266,6 +302,8 @@ impl NativeAssembly {
             root_instances: self.root_instances,
             mirrors: Vec::new(),
             keeps_design: false,
+            user_components: self.user_components,
+            changed_components: Vec::new(),
         }
     }
 

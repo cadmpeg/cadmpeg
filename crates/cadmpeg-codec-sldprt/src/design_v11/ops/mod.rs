@@ -46,9 +46,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::break_corner;
 use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
+use crate::carchive::reader::WalkedEntity;
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
+use crate::resolved_features::hems::Hem;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::sheet_classes::EDGE_FLANGE_CLASS;
 pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
@@ -62,6 +64,9 @@ pub(super) struct Foreign {
 
 #[derive(Default)]
 pub(super) struct Out {
+    /// The sketches that refer to a silhouette edge or vertex whose place the reference does not
+    /// hold.
+    silhouettes: Vec<FeatureId>,
     /// The deforms and the freeforms.
     deformations: Vec<FeatureId>,
     /// The sketches of the circular patterns whose center handle names no point at the center.
@@ -330,9 +335,9 @@ impl Out {
         ));
         notes.extend(SldprtLossCode::DesignHelixFrameAssumed.notes_about(
             &self.helix_frames,
-            "the helix has no curve in the solid. Its turn words and its circle give the axis, the \
-             radius and the hand. Assumed: the start angle turns from the x axis of the sketch \
-             about its normal",
+            "the decoder took the frame of the helix from no stored curve. Its turn words and its circle give the \
+             axis, the radius and the hand. Assumed: the start angle turns from the x axis of the \
+             sketch about its normal",
         ));
         notes.extend(SldprtLossCode::DesignThickenWordsAssumed.notes_about(
             &self.thicken_words,
@@ -535,8 +540,14 @@ impl Out {
         notes.extend(SldprtLossCode::DesignInContextCopyUnread.notes_about(
             &self.foreign.picked,
             "an operand is an entity of another document of the assembly that the part is edited \
-             in; of the geometry that the part backs up with the reference, only the plane of a \
-             flat face that an extrude ends at is read; the rest stays in the native stream",
+             in; the geometry that the part backs up with the reference is not read and stays in \
+             the native stream",
+        ));
+        notes.extend(SldprtLossCode::DesignSketchSilhouetteUnplaced.notes_about(
+            &self.silhouettes,
+            "the sketch refers to a silhouette of a face and keeps no copy of its geometry; the \
+             pick names the face, and its native name alone keeps the surface parameters that \
+             tell which silhouette of the face the reference means",
         ));
         notes.extend(SldprtLossCode::DesignInContextConfigurationAssumed.notes_about(
             &self.foreign.configured,
@@ -923,17 +934,43 @@ pub(super) fn flange_edges(
     context: &Context<'_>,
     out: &mut Out,
 ) -> BTreeMap<FeatureId, Vec<Picked>> {
+    stored_edges(features, context, out, |record| {
+        if record.input_class.as_deref() != Some(EDGE_FLANGE_CLASS) {
+            return None;
+        }
+        context.read.named(record, ExactProfiles::flange_edges)
+    })
+}
+
+/// The edges that the walked chain of each of `hems` names, for the hems whose edges all have
+/// names in the design.
+pub(super) fn hem_edges(
+    features: &[Feature],
+    context: &Context<'_>,
+    hems: &[Hem],
+    out: &mut Out,
+) -> BTreeMap<FeatureId, Vec<Picked>> {
+    stored_edges(features, context, out, |record| {
+        let hem = hems.iter().find(|hem| hem.feature == record.id)?;
+        hem.edges.walked()
+    })
+}
+
+/// The picks of the edges that `stored` gives for the record of each of `features`, where all of
+/// them have names in the design.
+fn stored_edges<'e>(
+    features: &[Feature],
+    context: &Context<'_>,
+    out: &mut Out,
+    stored: impl Fn(&records::Feature) -> Option<Vec<&'e WalkedEntity>>,
+) -> BTreeMap<FeatureId, Vec<Picked>> {
     let geometry_hole_profiles = std::collections::HashMap::new();
     let mut edges = BTreeMap::new();
     for feature in features {
-        let Some(record) = context
-            .read
-            .record(feature)
-            .filter(|record| record.input_class.as_deref() == Some(EDGE_FLANGE_CLASS))
-        else {
+        let Some(record) = context.read.record(feature) else {
             continue;
         };
-        let Some(stored) = context.read.named(record, ExactProfiles::flange_edges) else {
+        let Some(stored) = stored(record) else {
             continue;
         };
         let reader = Reader {

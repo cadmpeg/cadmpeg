@@ -12,7 +12,9 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use std::collections::HashSet;
 use std::fmt::Display;
+use std::hash::Hash;
 
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
@@ -44,6 +46,10 @@ pub(crate) enum SldprtLossCode {
     MetadataDefaultValueUnsupported => ("metadata.default-value-unsupported", Warning, AttributesNotTransferred),
     MetadataSummaryUnsupported => ("metadata.summary-unsupported", Warning, AttributesNotTransferred),
     MetadataMassPropertiesNotCompared => ("metadata.mass-properties-not-compared", Warning, AttributesNotTransferred),
+    /// A stored preview image has a header that does not read.
+    MetadataPreviewUnreadable => ("metadata.preview-unreadable", Warning, AttributesNotTransferred),
+    /// A stored string holds a code unit that does not decode.
+    MetadataTextReplaced => ("metadata.text-replaced", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyOwnerAmbiguous => ("metadata.configuration-property-owner-ambiguous", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyCarrierUnsupported => ("metadata.configuration-property-carrier-unsupported", Warning, AttributesNotTransferred),
     MetadataConfigurationPropertyAliasAmbiguous => ("metadata.configuration-property-alias-ambiguous", Warning, AttributesNotTransferred),
@@ -196,6 +202,10 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk reads a length, angle, scaler or integer parameter
     /// that the scan of the named scalars does not take.
     FeatureInputParameterWithoutScalar => ("feature.input-parameter-without-scalar", Warning, FeatureHistoryRetained),
+    /// The archive walk reads a parameter that belongs to no feature: the
+    /// unnamed second size of a circle that another dimension of its sketch
+    /// sizes.
+    FeatureInputParameterUnowned => ("feature.input-parameter-unowned", Info, DecodeDiagnostic),
     FeatureInputClassMapUnreconciled => ("feature.input-class-map-unreconciled", Warning, FeatureHistoryRetained),
     FeatureInputMapCountUnstated => ("feature.input-map-count-unstated", Warning, FeatureHistoryRetained),
     /// The file states no `swVersion` that selects the object layouts of a
@@ -308,6 +318,8 @@ pub(crate) enum SldprtLossCode {
     AppearanceAssignmentUnresolved => ("appearance.assignment-unresolved", Warning, MaterialNotTransferred),
     NativeAppearanceScopeUnresolved => ("appearance.native-scope-unresolved", Warning, MaterialNotTransferred),
     AppearanceFaceTargetAssumed => ("appearance.face-target-assumed", Warning, MaterialNotTransferred),
+    AppearanceDisplayStateAssumed => ("appearance.display-state-assumed", Warning, MaterialNotTransferred),
+    AppearanceTextureNotTransferred => ("appearance.texture-not-transferred", Warning, MaterialNotTransferred),
     TessellationFaceOwnershipUnresolved => ("tessellation.face-ownership-unresolved", Warning, ReferenceGraphNotClosed),
     TessellationOwnerWorkCapped => ("tessellation.owner-work-capped", Warning, ReferenceGraphNotClosed),
     TessellationReusedTagAmbiguous => ("tessellation.reused-tag-ambiguous", Warning, ReferenceGraphNotClosed),
@@ -413,6 +425,9 @@ pub(crate) enum SldprtLossCode {
     AssemblyMateValueUnread => ("assembly.mate-value-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentsExternal => ("assembly.components-external", Info, AssemblyComponentsExternal),
     AssemblyVirtualComponentsNotTransferred => ("assembly.virtual-components-not-transferred", Warning, AssemblyComponentsExternal),
+    /// The bodies of a component after the cuts of the assembly are stored in
+    /// a section that is not joined to one placed component.
+    AssemblyCutComponentsNotPlaced => ("assembly.cut-components-not-placed", Warning, AssemblyComponentsExternal),
     AssemblyPlacementUnresolved => ("assembly.placement-unresolved", Error, AssemblyPlacementsNotTransferred),
     AssemblyComponentStateUnread => ("assembly.component-state-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentDocumentUnread => ("assembly.component-document-unread", Error, AssemblyPlacementsNotTransferred),
@@ -422,6 +437,9 @@ pub(crate) enum SldprtLossCode {
     /// The assembly gives a flexible part a shape of its own, which is not
     /// transferred; the occurrence keeps the shape of the part document.
     AssemblyFlexiblePartShapeNotTransferred => ("assembly.flexible-part-shape-not-transferred", Error, AssemblyPlacementsNotTransferred),
+    /// A component shows the solids that the assembly changed, and an unchanged
+    /// solid or a surface body of its part is not stated for it.
+    AssemblyComponentSurfaceBodiesUnstated => ("assembly.component-surface-bodies-unstated", Warning, GeometryNotTransferred),
     /// The assembly hides or shows a component inside a sub-assembly, and the
     /// record of that choice is not resolved.
     AssemblyNestedVisibilityNotTransferred => ("assembly.nested-visibility-not-transferred", Warning, AssemblyPlacementsNotTransferred),
@@ -642,6 +660,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationSinglePoint => ("design.sketch-relation-single-point", Warning, DecodeDiagnostic),
     /// A relation-table row of row flag `1`, which the design leaves out.
     DesignSketchRelationNotApplied => ("design.sketch-relation-not-applied", Warning, DecodeDiagnostic),
+    /// A sketch refers to a silhouette of a face that has more than one.
+    DesignSketchSilhouetteUnplaced => ("design.sketch-silhouette-unplaced", Warning, DecodeDiagnostic),
     /// A relation to an entity outside its sketch that the design does not name.
     DesignSketchReferenceUnnamed => ("design.sketch-reference-unnamed", Warning, DecodeDiagnostic),
     /// A point or a tangent that a relation holds on an ellipse, past the ends of the arc.
@@ -698,6 +718,8 @@ pub(crate) enum SldprtLossCode {
     DrawingModelsExternal => ("drawing.models-external", Info, AssemblyComponentsExternal),
     /// A `.slddrw` drawing sheet states no readable width and height.
     DrawingSheetSizeUnread => ("drawing.sheet-size-unread", Warning, DecodeDiagnostic),
+    /// A sheet preview image section holds no PNG.
+    DrawingSheetImageUnreadable => ("drawing.sheet-image-unreadable", Warning, DecodeDiagnostic),
 }
 }
 
@@ -733,14 +755,16 @@ impl SldprtLossCode {
         self.note(format!("{record}: {text}")).with_entity(record)
     }
 
-    /// One note about each of `records`.
-    pub(crate) fn notes_about<'a, R: Display + 'a, I: IntoIterator<Item = &'a R>>(
+    /// One note about each of `records`, however often `records` holds it.
+    pub(crate) fn notes_about<'a, R: Display + Eq + Hash + 'a, I: IntoIterator<Item = &'a R>>(
         self,
         records: I,
         text: &'a str,
     ) -> impl Iterator<Item = LossNote> + use<'a, R, I> {
+        let mut noted = HashSet::new();
         records
             .into_iter()
+            .filter(move |record| noted.insert(*record))
             .map(move |record| self.note_about(record, text))
     }
 }
@@ -763,6 +787,15 @@ mod tests {
     use cadmpeg_ir::report::Severity;
 
     use super::SldprtLossCode;
+
+    #[test]
+    fn a_record_that_a_list_holds_twice_gets_one_note() {
+        let entities: Vec<_> = SldprtLossCode::DesignInContextCopyUnread
+            .notes_about(&["a", "b", "a"], "text")
+            .map(|note| note.entity)
+            .collect();
+        assert_eq!(entities, [Some("a".to_owned()), Some("b".to_owned())]);
+    }
 
     #[test]
     fn code_strings_are_pinned() {
@@ -790,6 +823,8 @@ mod tests {
                 "metadata.default-value-unsupported",
                 "metadata.summary-unsupported",
                 "metadata.mass-properties-not-compared",
+                "metadata.preview-unreadable",
+                "metadata.text-replaced",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
                 "metadata.configuration-property-alias-ambiguous",
@@ -904,6 +939,7 @@ mod tests {
                 "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.input-parameter-without-scalar",
+                "feature.input-parameter-unowned",
                 "feature.input-class-map-unreconciled",
                 "feature.input-map-count-unstated",
                 "feature.input-archive-version-unstated",
@@ -986,6 +1022,8 @@ mod tests {
                 "appearance.assignment-unresolved",
                 "appearance.native-scope-unresolved",
                 "appearance.face-target-assumed",
+                "appearance.display-state-assumed",
+                "appearance.texture-not-transferred",
                 "tessellation.face-ownership-unresolved",
                 "tessellation.owner-work-capped",
                 "tessellation.reused-tag-ambiguous",
@@ -1077,6 +1115,7 @@ mod tests {
                 "assembly.mate-value-unread",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
+                "assembly.cut-components-not-placed",
                 "assembly.placement-unresolved",
                 "assembly.component-state-unread",
                 "assembly.component-document-unread",
@@ -1084,6 +1123,7 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
                 "assembly.flexible-part-shape-not-transferred",
+                "assembly.component-surface-bodies-unstated",
                 "assembly.nested-visibility-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.mirror-not-typed",
@@ -1218,6 +1258,7 @@ mod tests {
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
+                "design.sketch-silhouette-unplaced",
                 "design.sketch-reference-unnamed",
                 "design.sketch-relation-past-arc-assumed",
                 "design.sketch-dimension-unstated",
@@ -1250,6 +1291,7 @@ mod tests {
                 "drawing.views-not-transferred",
                 "drawing.models-external",
                 "drawing.sheet-size-unread",
+                "drawing.sheet-image-unreadable",
             ]
         );
     }

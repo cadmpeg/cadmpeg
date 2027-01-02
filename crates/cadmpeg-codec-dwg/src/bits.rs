@@ -167,6 +167,7 @@ pub(crate) struct BitReader<'a> {
     bit_end: usize,
     version: DwgVersion,
     codepage: u16,
+    replaced_text: bool,
 }
 
 fn checked_bit_len(byte_len: usize) -> Result<usize, BitError> {
@@ -187,6 +188,7 @@ impl<'a> BitReader<'a> {
             bit_end,
             version,
             codepage,
+            replaced_text: false,
         })
     }
 
@@ -208,6 +210,7 @@ impl<'a> BitReader<'a> {
             bit_end,
             version,
             codepage,
+            replaced_text: false,
         })
     }
 
@@ -690,6 +693,12 @@ impl<'a> BitReader<'a> {
         Ok(decode_codepage_bytes(&raw, self.codepage))
     }
 
+    /// Whether a string read so far held an unpaired surrogate, which its
+    /// text states as U+FFFD.
+    pub(crate) const fn replaced_text(&self) -> bool {
+        self.replaced_text
+    }
+
     /// Reads a UTF-16LE string (`TU`).
     pub(crate) fn read_tu(&mut self) -> Result<String, BitError> {
         let units = usize::from(self.read_bs()?);
@@ -698,7 +707,17 @@ impl<'a> BitReader<'a> {
         }
         let byte_len = units.checked_mul(2).ok_or(BitError::LengthOverflow)?;
         let raw = self.read_bytes(byte_len)?;
-        cadmpeg_core::decode::utf16le_lossy_text(&raw, units, true)
+        self.utf16_text(&raw, units)
+    }
+
+    /// The UTF-16LE text of `units` code units of `raw`, up to the first NUL.
+    /// An unpaired surrogate reads as U+FFFD and marks the reader.
+    pub(crate) fn utf16_text(&mut self, raw: &[u8], units: usize) -> Result<String, BitError> {
+        if let Ok(text) = cadmpeg_core::decode::utf16le_text(raw, units, true) {
+            return Ok(text);
+        }
+        self.replaced_text = true;
+        cadmpeg_core::decode::utf16le_lossy_text(raw, units, true)
             .map_err(|_| BitError::InvalidLength)
     }
 
@@ -1287,5 +1306,15 @@ mod tests {
             Err(BitError::LengthOverflow)
         );
         assert_eq!(checked_bit_len(usize::MAX), Err(BitError::LengthOverflow));
+    }
+
+    #[test]
+    fn a_string_with_an_unpaired_surrogate_is_recorded_as_replaced() {
+        // A bit short of one unit, then the lone high surrogate D800.
+        let bytes = [0x40, 0x40, 0x36, 0x00];
+        let mut reader = BitReader::new(&bytes, DwgVersion::Ac1032, 30).unwrap();
+        assert!(!reader.replaced_text());
+        assert_eq!(reader.read_tu().unwrap(), "\u{fffd}");
+        assert!(reader.replaced_text());
     }
 }

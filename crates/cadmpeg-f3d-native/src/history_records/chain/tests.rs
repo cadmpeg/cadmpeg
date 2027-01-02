@@ -1822,12 +1822,14 @@ fn memberships_apply_rejects_invalid_body_design_links() {
             design_id: "d2".to_owned(),
             design_reference: 20,
             length_assumed: false,
+            earlier: Vec::new(),
         },
         AsmHistoricalBodyDesignLink {
             body: 1,
             design_id: "d1".to_owned(),
             design_reference: 10,
             length_assumed: false,
+            earlier: Vec::new(),
         },
     ];
     let mut topo = AsmHistoricalTopology::default();

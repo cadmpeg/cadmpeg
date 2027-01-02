@@ -371,9 +371,14 @@ fn tagged_value<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     rest.get(..end)
 }
 
+/// The bytes of a `CATPreview` logical stream behind its optional zero prefix.
+pub(crate) fn preview_body(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(&PREVIEW_PREFIX).unwrap_or(bytes)
+}
+
 /// Validates a `CATPreview` logical stream and returns its JPEG dimensions.
 pub(crate) fn parse_preview(bytes: &[u8]) -> Option<PreviewInfo> {
-    let body = bytes.strip_prefix(&PREVIEW_PREFIX).unwrap_or(bytes);
+    let body = preview_body(bytes);
     let (byte_len, frame) = jpeg_extent(body)?;
     Some(PreviewInfo {
         width: frame.width,

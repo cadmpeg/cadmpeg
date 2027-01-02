@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Entry-relative `RMFastLoad` physical storage and opaque terminal triples.
+//! The physical storage and the link rows of `RMFastLoad`, an OM section
+//! (`siemens_nx.md` §3.4), measured from the start of the entry.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
@@ -7,7 +8,7 @@ use cadmpeg_core::text::hex_byte;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{rmfastload_header as header, rmfastload_prefix as prefix};
+use crate::layout::{om_section_prefix as prefix, om_section_words as header};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AtomBytes {
@@ -121,7 +122,7 @@ impl<'a> Storage<'a> {
             if bytes.get(..8)? != prefix::SIGNATURE_VALUE
                 || bytes.get(prefix::MARKER..prefix::MARKER.checked_add(4)?)?
                     != prefix::MARKER_VALUE
-                || index_from_u32(View::u32_be_at(bytes, prefix::PAYLOAD_LEN)?).checked_add(12)?
+                || index_from_u32(View::u32_be_at(bytes, prefix::PAYLOAD_SIZE)?).checked_add(12)?
                     != bytes.len()
             {
                 return None;

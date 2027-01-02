@@ -26,6 +26,7 @@ use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::ids::Identity;
 
 use crate::assembly;
 use crate::compress::{expand_lzw_section, SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
@@ -538,6 +539,7 @@ pub(crate) struct FeatureScan {
     pub(crate) legacy_rounds: Vec<crate::legacy_feature::LegacyRoundFeature>,
     pub(crate) dimensions: Vec<ModelDimension>,
     pub(crate) hole_places: Vec<crate::feature::hole_places::HolePlace>,
+    pub(crate) copies: Vec<crate::feature::definitions::copies::FeatureCopy>,
 }
 
 /// Whether a byte prefix is a Creo PSB `.prt`: `#UGC:1` and `#UGC:2` are
@@ -1645,6 +1647,12 @@ pub(crate) fn charge_packed_row_readings(
                     reading.replaced
                 ))
             }
+            surface::KeptRowReading::RowStarts => {
+                crate::loss::CreoLossCode::SurfaceRowStartReading.note(format!(
+                    "{place} has more row headers than its count; it keeps those at row starts, which its edges name, and reads {} as bytes of row bodies",
+                    reading.replaced
+                ))
+            }
             surface::KeptRowReading::Overfull { declared } => {
                 crate::loss::CreoLossCode::SurfaceArrayOverfull.note(format!(
                     "{place} holds {} candidate rows, more than its declared count {declared}; all rows of the frame are withheld",
@@ -1765,6 +1773,35 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
         .as_mut_slice()
         .sort_by_key(|contour| contour.offset);
     Ok((per_section, all_records))
+}
+
+/// Charges each ruled rail whose end bound is assumed. `holder` gives the record that holds rail 1
+/// or 2 of a row, which depends on the table of `records`.
+fn charge_assumed_arc_bounds(
+    records: &[SurfaceParameterRecord],
+    holder: impl Fn(u32, usize) -> Result<Identity, CodecError>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    for record in records {
+        let Some(frame) = record.ruled_arc_z_frame() else {
+            continue;
+        };
+        for (rail, index) in [frame.first, frame.second].iter().zip([1, 2]) {
+            if rail.arc_z().is_some_and(|arc| arc.end_bound_assumed) {
+                let id = holder(record.surface_id, index)?;
+                losses.push(
+                    crate::loss::CreoLossCode::RuledArcEndBoundAssumed
+                        .note(format!(
+                            "Rail {index} of surface {} assumes t1 = t0 + pi from opposite \
+                             endpoints and token 11: {id}",
+                            record.surface_id
+                        ))
+                        .with_entity(id.as_str()),
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn loop_array_scan(sections: &[ScannedSection<'_>]) -> LoopArrayScan {
@@ -3276,6 +3313,13 @@ pub(crate) fn scan_bytes<'a>(
             &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    charge_assumed_arc_bounds(
+        &nonvisible_surface_parameters,
+        |surface_id, _| {
+            crate::identity::compose_checked(&crate::identity::NOVISGEOM_SURFACE, surface_id)
+        },
+        &mut local_work_cap_losses,
+    )?;
     let mut surface_contours = Vec::new();
     let (model_params_per_section, surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3287,6 +3331,11 @@ pub(crate) fn scan_bytes<'a>(
             &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    charge_assumed_arc_bounds(
+        &surface_parameters,
+        |surface_id, rail| Ok(crate::identity::ruled_rail(surface_id, rail)?.into()),
+        &mut local_work_cap_losses,
+    )?;
     let mut cross_section_surface_contours = Vec::new();
     let (cross_params_per_section, cross_section_surface_parameters) =
         surface_parameters_and_contours_for_section_rows(
@@ -3298,6 +3347,16 @@ pub(crate) fn scan_bytes<'a>(
             &mut unresolved_contour_chains,
             &mut local_work_cap_losses,
         )?;
+    charge_assumed_arc_bounds(
+        &cross_section_surface_parameters,
+        |surface_id, _| {
+            crate::identity::compose_checked(
+                &cadmpeg_ir::identity_namespace!("creo", "cross_section_geometry", "surface_row"),
+                surface_id,
+            )
+        },
+        &mut local_work_cap_losses,
+    )?;
     unresolved_contour_chains.finish(&mut local_work_cap_losses);
     let tabulated_cylinder_curve_replays = collect_section_records(
         model_geometry_sections.iter(),
@@ -3804,6 +3863,13 @@ pub(crate) fn scan_bytes<'a>(
     )
     .map(|section| crate::feature::hole_places::hole_places(section.region))
     .unwrap_or_default();
+    let copies = sections
+        .iter()
+        .filter(|section| section.section.name() == "FeatDefs")
+        .flat_map(|section| {
+            crate::feature::definitions::copies::copies(section.region, section.scalars())
+        })
+        .collect();
 
     let mut retained_sections = Vec::new();
     for section in all_sections {
@@ -3940,6 +4006,7 @@ pub(crate) fn scan_bytes<'a>(
             legacy_rounds: legacy_rounds.rounds,
             dimensions: model_dimensions,
             hole_places,
+            copies,
         },
         plane_candidates: crate::plane::PlaneCandidateMemo::default(),
         surface_arrays: crate::surface::SurfaceArrayMemo::default(),

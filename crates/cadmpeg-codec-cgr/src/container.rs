@@ -936,11 +936,10 @@ fn extract_preview(
     };
     let bytes = reconstruct_stream(ctx, data, desc, dir.base)?;
     let preview = metadata::parse_preview(&bytes);
-    // A stream of the reserved prefix alone states that there is no image.
-    if preview.is_none() && *bytes != metadata::PREVIEW_PREFIX {
-        losses.push(
-            CgrLossCode::MetadataUnreadable.note("outer CATPreview stream holds no readable JPEG"),
-        );
+    if preview.is_none() && !metadata::preview_body(&bytes).is_empty() {
+        losses.push(CgrLossCode::PreviewUnreadable.note(
+            "the CATPreview stream holds no complete JPEG; the preview dimensions are not read",
+        ));
     }
     Ok(preview)
 }

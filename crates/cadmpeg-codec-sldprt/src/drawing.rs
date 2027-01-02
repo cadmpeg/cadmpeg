@@ -333,7 +333,10 @@ fn collect_model_paths(bytes: &[u8]) -> Vec<String> {
     out
 }
 
-fn collect_sheet_images<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<usize, &'a [u8]> {
+fn collect_sheet_images<'a>(
+    scan: &'a ContainerScan<'_>,
+    losses: &mut Vec<LossNote>,
+) -> BTreeMap<usize, &'a [u8]> {
     let mut images = BTreeMap::new();
     for section in scan.sections() {
         let Some(name) = section.name() else {
@@ -349,6 +352,10 @@ fn collect_sheet_images<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<usize, &'a 
         let payload = section.payload();
         if payload.starts_with(&PNG_MAGIC) {
             images.insert(index, payload);
+        } else {
+            losses.push(SldprtLossCode::DrawingSheetImageUnreadable.note(format!(
+                "the preview image section {name} holds no PNG; the sheet has no preview"
+            )));
         }
     }
     images
@@ -477,7 +484,7 @@ pub(crate) fn decode(
         .map(|section| scan_definition_summary(section.payload()))
         .unwrap_or_default();
     let fallback_size = extract_format_size_from_custom_xml(ctx, scan, &mut losses)?;
-    let sheet_images = collect_sheet_images(scan);
+    let sheet_images = collect_sheet_images(scan, &mut losses);
     let model_paths = referenced_model_paths(scan);
 
     let sheet_count = sheet_names
@@ -779,6 +786,22 @@ mod tests {
             Some((215.9, 279.4))
         );
         assert_eq!(parse_format_size_mm("invalid"), None);
+    }
+
+    #[test]
+    fn a_sheet_image_that_is_not_a_png_is_reported() {
+        let mut bytes = synthetic_slddrw();
+        bytes.extend(make_block(0x01, "Images/Sheet_1", b"not a png"));
+        let decoded = crate::SldprtCodec
+            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("slddrw decodes");
+        let found = decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "drawing.sheet-image-unreadable")
+            .count();
+        assert_eq!(found, 1);
     }
 
     #[test]

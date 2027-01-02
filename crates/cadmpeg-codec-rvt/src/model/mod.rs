@@ -245,13 +245,17 @@ pub(crate) struct AppearanceTextureEntry {
     pub(crate) slot: String,
     pub(crate) schema: String,
     pub(crate) paths: Vec<String>,
-    pub(crate) scale_mm: Option<(f64, f64)>,
-    pub(crate) offset_mm: Option<(f64, f64)>,
+    /// The `(x, y)` real-world scale. Each axis is stated on its own.
+    pub(crate) scale_mm: (Option<f64>, Option<f64>),
+    /// The `(x, y)` real-world offset. Each axis is stated on its own.
+    pub(crate) offset_mm: (Option<f64>, Option<f64>),
     pub(crate) rotation_deg: Option<f64>,
     pub(crate) repeat_uv: Option<(bool, bool)>,
     pub(crate) is_bump: bool,
     pub(crate) bump_depth_mm: Option<f64>,
     pub(crate) bump_amount: Option<f64>,
+    /// The distances whose unit is not known.
+    pub(crate) unread_distances: usize,
 }
 
 /// One decoded appearance asset (`AppearanceAssetElem`).
