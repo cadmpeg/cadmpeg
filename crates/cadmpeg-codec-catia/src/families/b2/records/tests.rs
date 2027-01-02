@@ -81,6 +81,31 @@ fn fixed_owner_backward_identities_resolve_in_the_local_allocation_sequence() {
 }
 
 #[test]
+fn fixed_owner_backward_identities_count_allocation_addresses() {
+    let (mut bytes, target_positions, owner_pos) = b2_width_coded_owner_with_allocation_stream();
+    // A record of another class takes an address between the targets and the owner.
+    let side = crate::test_support::test_b2::b2_frame_advancing(0x18, 1, &[0]);
+    let owner_pos_after = owner_pos + side.len();
+    bytes.splice(owner_pos..owner_pos, side);
+    let records = crate::wire::records::consolidated_records(&bytes);
+
+    let targets = super::b2_owner_identity_targets_from_records(&bytes, &records);
+
+    assert_eq!(
+        targets
+            .iter()
+            .map(|target| (target.owner_pos, target.slot, target.target_pos))
+            .collect::<Vec<_>>(),
+        [
+            (owner_pos_after, 2, target_positions[2]),
+            (owner_pos_after, 4, target_positions[4]),
+            (owner_pos_after, 6, target_positions[3]),
+            (owner_pos_after, 8, target_positions[1]),
+        ]
+    );
+}
+
+#[test]
 fn fixed_owner_backward_identities_do_not_cross_group_separator() {
     let (mut bytes, _target_positions, owner_pos) = b2_width_coded_owner_with_allocation_stream();
     bytes.splice(owner_pos..owner_pos, b2_class60_reference_stream());

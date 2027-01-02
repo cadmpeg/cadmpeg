@@ -847,10 +847,10 @@ pub(crate) fn b2_owner_packet_from_frame(
     candidates.next().is_none().then_some(packet)
 }
 
-/// Resolve backward-distance identities in fixed-nine owner packets within
-/// one contiguous record source and its local class-`0x5d`/`0x5e` allocation
-/// sequence. The explicit class-`0x65` group separator starts a new
-/// allocation sequence even when its frame is physically contiguous.
+/// Resolve the backward-distance identities of fixed-nine owner packets by
+/// allocation address. The class-`0x65` group separator starts a new
+/// allocation sequence even when its frame is physically contiguous. Only
+/// class-`0x5d` and class-`0x5e` targets are identities.
 pub(crate) fn b2_owner_identity_targets_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
@@ -859,26 +859,9 @@ pub(crate) fn b2_owner_identity_targets_from_records(
     for packet in b2_owner_packets_from_records(data, records) {
         packets.insert((packet.source_index, packet.pos), packet);
     }
-    let mut allocation = Vec::<usize>::new();
+    let journal = AllocationJournal::with_sources(data, &[], records);
     let mut targets = Vec::new();
     for (index, record) in records.iter().enumerate() {
-        if index > 0
-            && !index
-                .checked_sub(1_usize)
-                .and_then(|prev| records.get(prev..=index))
-                .is_some_and(crate::wire::records::records_are_contiguous)
-        {
-            allocation.clear();
-        }
-        if ends_allocation_group(data, record) {
-            allocation.clear();
-            continue;
-        }
-        if record.family() == crate::wire::records::ConsolidatedFamily::B
-            && matches!(record.class(), 0x5d | 0x5e)
-        {
-            allocation.push(index);
-        }
         let Some(packet) = packets.get(&(record.source_index(), record.byte_offset())) else {
             continue;
         };
@@ -896,11 +879,18 @@ pub(crate) fn b2_owner_identity_targets_from_records(
             {
                 continue;
             }
-            let Some(target_index) = usize::try_from(distance)
-                .ok()
-                .and_then(|distance| allocation.len().checked_sub(distance))
-                .and_then(|ordinal| allocation.get(ordinal))
-                .copied()
+            let reference = AllocationReference {
+                encoding: AllocationReferenceEncoding::BackwardDistance,
+                value: distance,
+            };
+            let Some(target_index) =
+                journal
+                    .resolve_index(index, reference)
+                    .filter(|&target_index| {
+                        !records[target_index..index]
+                            .iter()
+                            .any(|record| ends_allocation_group(data, record))
+                    })
             else {
                 continue;
             };
