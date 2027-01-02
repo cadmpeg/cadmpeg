@@ -42,7 +42,7 @@ pub(crate) struct FeatureInputRename {
 
 const SAME_VALUE: f64 = 1.0e-9;
 /// The size in SI units below which two numbers differ by rounding alone.
-const SAME_VALUE_FLOOR: f64 = 1.0e-3;
+pub(super) const SAME_VALUE_FLOOR: f64 = 1.0e-3;
 
 /// For each stream, the places of the scalars that state each parameter.
 pub(super) type StatingScalars = Vec<HashMap<ParameterId, Vec<usize>>>;
@@ -621,6 +621,7 @@ pub(super) fn feature_input_renames(
     };
     let mut matches = Vec::<(usize, usize)>::new();
     for (lane_index, lane) in native.feature_input_lanes.iter().enumerate() {
+        let before = matches.len();
         for class in lane
             .classes
             .iter()
@@ -642,20 +643,12 @@ pub(super) fn feature_input_renames(
                 matches.push((lane_index, name_index));
             }
         }
-    }
-    if matches.is_empty() {
-        matches = native
-            .feature_input_lanes
-            .iter()
-            .enumerate()
-            .flat_map(|(lane_index, lane)| {
-                lane.names
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, name)| name.value == record.name)
-                    .map(move |(name_index, _)| (lane_index, name_index))
-            })
-            .collect();
+        // A stream declares a class at its first object only.
+        if matches.len() == before {
+            let named = lane.names.iter().enumerate();
+            let named = named.filter(|(_, name)| name.value == record.name);
+            matches.extend(named.map(|(name_index, _)| (lane_index, name_index)));
+        }
     }
     if matches.is_empty() || matches.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(format!(
