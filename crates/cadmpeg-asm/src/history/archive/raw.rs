@@ -14,6 +14,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -330,9 +331,33 @@ impl RawSabArchive {
         width: RefWidth,
         history_boundary: usize,
     ) -> Result<ArchiveOutcome, CodecError> {
+        Self::build_at(ctx, key, bytes, (width, history_boundary), None)
+    }
+
+    /// [`Self::build_from_boundary`] for a caller that already has the
+    /// [`delta_state_offsets`] of the stream from that boundary, relative to
+    /// byte `0`.
+    pub fn build_from_offsets(
+        ctx: &DecodeContext<'_>,
+        key: ArchiveKey,
+        bytes: &[u8],
+        width: RefWidth,
+        history_boundary: usize,
+        offsets: &[usize],
+    ) -> Result<ArchiveOutcome, CodecError> {
+        Self::build_at(ctx, key, bytes, (width, history_boundary), Some(offsets))
+    }
+
+    fn build_at(
+        ctx: &DecodeContext<'_>,
+        key: ArchiveKey,
+        bytes: &[u8],
+        (width, history_boundary): (RefWidth, usize),
+        offsets: Option<&[usize]>,
+    ) -> Result<ArchiveOutcome, CodecError> {
         let arena = DecodeArena::new();
         let local = ctx.checkpoint().resume(&arena);
-        let result = Builder::new(&local, bytes, width, history_boundary).run();
+        let result = Builder::new(&local, bytes, width, history_boundary).run(offsets);
         let trace = local.take_trace();
         match result {
             Ok(Some(parts)) if !trace.is_refused() => Ok(ArchiveOutcome::Built(Box::new(
@@ -1675,19 +1700,25 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         ))
     }
 
-    fn run(mut self) -> Result<Option<Parts>, StreamFailure> {
+    fn run(mut self, offsets: Option<&[usize]>) -> Result<Option<Parts>, StreamFailure> {
         let bytes = self.bytes;
         let width = self.width;
         let scan_start = self
             .history_boundary
             .checked_sub(1)
             .map_or(0, |boundary| boundary.min(bytes.len()));
-        let Some(offsets): Option<Vec<usize>> = delta_state_offsets(&bytes[scan_start..], width)
-            .into_iter()
-            .map(|offset| scan_start.checked_add(offset))
-            .collect()
-        else {
-            return Ok(None);
+        let offsets = match offsets {
+            Some(offsets) => Cow::Borrowed(offsets),
+            None => {
+                let Some(found) = delta_state_offsets(&bytes[scan_start..], width)
+                    .into_iter()
+                    .map(|offset| scan_start.checked_add(offset))
+                    .collect()
+                else {
+                    return Ok(None);
+                };
+                Cow::Owned(found)
+            }
         };
         let avail = cadmpeg_core::parallelism::available_helpers();
         let (delta_parts, census) = if offsets.len() >= PARALLEL_DELTA_MIN_STATES

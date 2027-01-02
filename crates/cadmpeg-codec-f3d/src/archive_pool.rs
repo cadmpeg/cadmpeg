@@ -967,6 +967,36 @@ impl HistoryArchivePool {
         bytes: &'b [u8],
         authority: ExecutionAuthority,
     ) -> Result<PooledArchiveOutcome<'b>, CodecError> {
+        self.get_or_build_at(ctx, identity, bytes, None, authority)
+    }
+
+    /// [`Self::get_or_build`] for a stream that `framing` already frames at
+    /// the boundary of `identity`.
+    pub(crate) fn get_or_build_framed<'b>(
+        self: &Arc<Self>,
+        ctx: &DecodeContext<'_>,
+        identity: &ArchiveIdentity,
+        bytes: &'b [u8],
+        framing: &HistoryFraming,
+        authority: ExecutionAuthority,
+    ) -> Result<PooledArchiveOutcome<'b>, CodecError> {
+        self.get_or_build_at(
+            ctx,
+            identity,
+            bytes,
+            Some(&framing.delta_offsets),
+            authority,
+        )
+    }
+
+    fn get_or_build_at<'b>(
+        self: &Arc<Self>,
+        ctx: &DecodeContext<'_>,
+        identity: &ArchiveIdentity,
+        bytes: &'b [u8],
+        delta_offsets: Option<&[usize]>,
+        authority: ExecutionAuthority,
+    ) -> Result<PooledArchiveOutcome<'b>, CodecError> {
         let lookup = {
             let inner = self.read();
             if let Some(&key) = inner.identities.get(identity) {
@@ -1025,13 +1055,23 @@ impl HistoryArchivePool {
             }
         };
 
-        let outcome = RawSabArchive::build_from_boundary(
-            ctx,
-            key,
-            bytes,
-            identity.width,
-            identity.history_boundary,
-        )?;
+        let outcome = match delta_offsets {
+            Some(offsets) => RawSabArchive::build_from_offsets(
+                ctx,
+                key,
+                bytes,
+                identity.width,
+                identity.history_boundary,
+                offsets,
+            ),
+            None => RawSabArchive::build_from_boundary(
+                ctx,
+                key,
+                bytes,
+                identity.width,
+                identity.history_boundary,
+            ),
+        }?;
         Ok(self.install_built(
             key,
             was_evicted,

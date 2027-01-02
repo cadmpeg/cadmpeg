@@ -1524,7 +1524,7 @@ fn try_decode_text_model(
                 }),
                 sha256: Some(cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes)),
                 history_boundary: None,
-                cached_history_header: None,
+                scanned_history: None,
                 lazy: false,
             },
             decoded,

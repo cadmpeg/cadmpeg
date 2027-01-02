@@ -237,11 +237,11 @@ fn decode_history_index(
     let breps = container::history_breps(scan).collect::<Vec<_>>();
     let headers = Schedule::default().map(breps.len(), |at| {
         let brep = &breps[at];
-        if let Some(cached) = &brep.cached_history_header {
-            return Ok(match cached {
-                container::CachedHistoryHeader::Decoded(index) => Some(index.history(&brep.name)),
-                container::CachedHistoryHeader::Absent => None,
-            });
+        if let Some(scanned) = &brep.scanned_history {
+            return Ok(scanned
+                .index
+                .as_ref()
+                .map(|index| index.history(&brep.name)));
         }
         scan.with_entry_bytes(&brep.name, |bytes| {
             Ok(

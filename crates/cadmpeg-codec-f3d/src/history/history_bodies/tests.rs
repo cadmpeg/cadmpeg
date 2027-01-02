@@ -5,6 +5,7 @@ use cadmpeg_asm::test_support::carrier::{
     put_header, put_plain, put_sphere_solid, put_state, put_surface, INT, REF,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_f3d_native::history_records::framing::HistoryFraming;
 fn carrier_bytes(width: RefWidth) -> Vec<u8> {
     let mut out = Vec::new();
     put_header(&mut out, width);
@@ -75,6 +76,7 @@ fn decode_history(
         ("", "test"),
         width,
         0,
+        None,
         pool,
         &mut super::super::BindingBudget {
             retained: &mut allowance,
@@ -130,6 +132,42 @@ fn solid() -> (FeatureId, BodyKind) {
         FeatureId::mint("f3d:model:feature#base").unwrap(),
         BodyKind::Solid,
     )
+}
+#[test]
+fn a_history_framed_before_binding_decodes_the_same_states() {
+    let width = RefWidth::Four;
+    let bytes = carrier_bytes(width);
+    let decode = |framing: Option<&HistoryFraming>| {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(1 << 20);
+        let mut retained = u64::MAX;
+        let (history, _) = super::super::decode_with_budget_from_pool(
+            &ctx,
+            &bytes,
+            ("", "test"),
+            width,
+            0,
+            framing,
+            &Arc::new(HistoryArchivePool::new()),
+            &mut super::super::BindingBudget {
+                retained: &mut retained,
+                work: &work,
+                pool: None,
+                workers: 1,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        history
+    };
+    let framed = decode(Some(&HistoryFraming::scan(&bytes, width, 0)));
+    assert!(framed
+        .states()
+        .iter()
+        .any(|state| state.transition.is_some()));
+    assert_eq!(framed, decode(None));
 }
 #[test]
 fn a_body_reads_at_an_earlier_state_and_at_the_last_one() {
@@ -399,6 +437,7 @@ fn t3_fallback_records_single_allowance_use_and_legacy_availability_decodes_base
         ("", "test"),
         RefWidth::Four,
         0,
+        None,
         &pool,
         &mut super::super::BindingBudget {
             retained: &mut tiny_retained,
