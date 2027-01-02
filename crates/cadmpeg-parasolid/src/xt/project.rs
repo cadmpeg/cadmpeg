@@ -180,6 +180,7 @@ pub(crate) struct TopologyProjection {
     pub(crate) chart_edges: BTreeMap<EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
 }
 
+#[derive(Debug, PartialEq)]
 enum NoRangeReason {
     NoCurve {
         trim_stated: bool,
@@ -192,6 +193,7 @@ enum NoRangeReason {
     UnboundedCurve,
 }
 
+#[derive(Debug, PartialEq)]
 enum EdgeRangeAnswer {
     Stated([f64; 2]),
     OffChart {
@@ -253,6 +255,68 @@ impl EdgeRangeAnswer {
             Self::Absent(
                 NoRangeReason::NoCurve { trim_stated: false } | NoRangeReason::UnboundedCurve,
             ) => None,
+        }
+    }
+}
+
+fn classify_no_curve(has_param_range: bool, trim_node_stated: bool) -> EdgeRangeAnswer {
+    EdgeRangeAnswer::Absent(NoRangeReason::NoCurve {
+        trim_stated: has_param_range || trim_node_stated,
+    })
+}
+
+enum OrientedRangeOutcome {
+    Resolved(EdgeRangeAnswer),
+    /// Wait for the vertex-range pass; keep `domain_fallback` when a stated
+    /// trim failed and the domain met the vertices in the forward direction.
+    PendingDomain {
+        trim_failed: Option<TrimFailure>,
+        domain_fallback: Option<(TrimFailure, [f64; 2])>,
+    },
+}
+
+fn classify_oriented_range(
+    oriented: [f64; 2],
+    reverse_edge: bool,
+    reading: EdgeRangeReading,
+    trim_stated: bool,
+) -> OrientedRangeOutcome {
+    match reading {
+        EdgeRangeReading::Stated => {
+            OrientedRangeOutcome::Resolved(EdgeRangeAnswer::Stated(oriented))
+        }
+        EdgeRangeReading::OffChart(gap) => {
+            OrientedRangeOutcome::Resolved(EdgeRangeAnswer::OffChart {
+                range: oriented,
+                gap,
+            })
+        }
+        EdgeRangeReading::Vertices => OrientedRangeOutcome::Resolved(if trim_stated {
+            EdgeRangeAnswer::Reanchored {
+                range: oriented,
+                trim: TrimFailure::Missed,
+                source: EdgeRangeSource::Vertices,
+            }
+        } else {
+            EdgeRangeAnswer::Derived(oriented)
+        }),
+        EdgeRangeReading::Domain => {
+            let trim = trim_stated.then_some(TrimFailure::Missed);
+            if reverse_edge {
+                OrientedRangeOutcome::Resolved(match trim {
+                    Some(trim) => EdgeRangeAnswer::Reanchored {
+                        range: oriented,
+                        trim,
+                        source: EdgeRangeSource::Domain,
+                    },
+                    None => EdgeRangeAnswer::Derived(oriented),
+                })
+            } else {
+                OrientedRangeOutcome::PendingDomain {
+                    trim_failed: trim,
+                    domain_fallback: trim.map(|trim| (trim, oriented)),
+                }
+            }
         }
     }
 }
@@ -1014,9 +1078,9 @@ pub(crate) fn emit_topology(
                 RingTrimPoints::new(trim, original_miss)
             });
         let mut procedural_start = None;
-        let trim_unbound = curve.is_some()
-            && param_range.is_none()
-            && curve_xmt.is_some_and(|xmt| graph.get(NodeKind::TrimmedCurve, xmt).is_some());
+        let trim_node_stated =
+            curve_xmt.is_some_and(|xmt| graph.get(NodeKind::TrimmedCurve, xmt).is_some());
+        let trim_unbound = curve.is_some() && param_range.is_none() && trim_node_stated;
         let (pole, lifted) = if curve.is_none() {
             let lifted = (|| -> Result<Option<_>, CodecError> {
                 let Some(xmt) = curve_xmt else {
@@ -1147,6 +1211,7 @@ pub(crate) fn emit_topology(
             closed_edge,
             (procedural_start, trim_points),
             trim_unbound,
+            trim_node_stated,
             pole,
             lifted,
             lifted_sense,
@@ -1164,6 +1229,7 @@ pub(crate) fn emit_topology(
         closed_edge,
         (procedural_start, trim_points),
         trim_unbound,
+        trim_node_stated,
         pole,
         lifted,
         lifted_sense,
@@ -1462,9 +1528,7 @@ pub(crate) fn emit_topology(
         let mut trim_failed = None;
         let mut domain_fallback = None;
         if curve.is_none() || curve_is_unknown {
-            resolved = Some(EdgeRangeAnswer::Absent(NoRangeReason::NoCurve {
-                trim_stated: trim_unbound,
-            }));
+            resolved = Some(classify_no_curve(param_range.is_some(), trim_node_stated));
         } else if let (Some(carrier), Some(range)) = (&curve, param_range.or(domain_range)) {
             let oriented = if let Some((curve_index, start, end)) = curve_index
                 .zip(vertex_positions.get(&start).copied())
@@ -1508,47 +1572,21 @@ pub(crate) fn emit_topology(
             };
             match oriented {
                 Some(((oriented, reverse_edge), reading)) => {
-                    match reading {
-                        EdgeRangeReading::Stated => {
-                            resolved = Some(EdgeRangeAnswer::Stated(oriented));
+                    if let EdgeRangeReading::OffChart(gap) = reading {
+                        let bound = gap * (1.0 + OFF_CHART_TOLERANCE_MARGIN);
+                        if edge_tolerance.is_none_or(|stated| stated.get() < bound) {
+                            edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(bound);
+                            annotations.derived(&id, "tolerance")?;
                         }
-                        EdgeRangeReading::OffChart(gap) => {
-                            let bound = gap * (1.0 + OFF_CHART_TOLERANCE_MARGIN);
-                            if edge_tolerance.is_none_or(|stated| stated.get() < bound) {
-                                edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(bound);
-                                annotations.derived(&id, "tolerance")?;
-                            }
-                            resolved = Some(EdgeRangeAnswer::OffChart {
-                                range: oriented,
-                                gap,
-                            });
-                        }
-                        EdgeRangeReading::Vertices => {
-                            resolved = Some(if trim_stated {
-                                EdgeRangeAnswer::Reanchored {
-                                    range: oriented,
-                                    trim: TrimFailure::Missed,
-                                    source: EdgeRangeSource::Vertices,
-                                }
-                            } else {
-                                EdgeRangeAnswer::Derived(oriented)
-                            });
-                        }
-                        EdgeRangeReading::Domain => {
-                            let trim = trim_stated.then_some(TrimFailure::Missed);
-                            if reverse_edge {
-                                resolved = Some(match trim {
-                                    Some(trim) => EdgeRangeAnswer::Reanchored {
-                                        range: oriented,
-                                        trim,
-                                        source: EdgeRangeSource::Domain,
-                                    },
-                                    None => EdgeRangeAnswer::Derived(oriented),
-                                });
-                            } else {
-                                trim_failed = trim;
-                                domain_fallback = trim.map(|trim| (trim, oriented));
-                            }
+                    }
+                    match classify_oriented_range(oriented, reverse_edge, reading, trim_stated) {
+                        OrientedRangeOutcome::Resolved(answer) => resolved = Some(answer),
+                        OrientedRangeOutcome::PendingDomain {
+                            trim_failed: trim,
+                            domain_fallback: fallback,
+                        } => {
+                            trim_failed = trim;
+                            domain_fallback = fallback;
                         }
                     }
                     if reverse_edge {
