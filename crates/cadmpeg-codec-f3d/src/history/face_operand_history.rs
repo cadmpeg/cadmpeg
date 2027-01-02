@@ -216,15 +216,27 @@ fn select_removed_face(
         let ordinals = cadmpeg_f3d_native::records::topology::face::prefix_operand_ordinals(
             &operand.recipe_references,
         );
-        let named = operand
+        let lanes = operand
             .recipe_references
             .iter()
             .zip(ordinals.into_iter().flatten())
             .filter(|(reference, ordinal)| *ordinal == 0 && reference.design_reference >= 0)
-            .flat_map(|(reference, _)| effective_faces(reference))
-            .filter_map(|face| stable_ref(face.as_str()))
-            .filter(removed)
+            .map(|(reference, _)| {
+                effective_faces(reference)
+                    .iter()
+                    .filter_map(|face| stable_ref(face.as_str()))
+                    .filter(removed)
+                    .collect::<std::collections::BTreeSet<_>>()
+            })
+            .collect::<Vec<_>>();
+        let mut named = lanes
+            .iter()
+            .flatten()
+            .copied()
             .collect::<std::collections::BTreeSet<_>>();
+        if named.len() > 1 {
+            named.retain(|face| lanes.iter().all(|lane| lane.contains(face)));
+        }
         operand.resolved_face_slots = if named.len() == 1 {
             withdrawals.losses.push(
                 crate::loss::F3dLossCode::FeatureSurfaceDeleteFaceFirstOperandAssumed.note(format!(
