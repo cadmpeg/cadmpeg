@@ -5325,7 +5325,7 @@ mod tests {
         });
         // The second parameter curve runs from (10, 20) to (11, 21) on this
         // carrier, through the two points that the first one has on the cylinder.
-        let carrier = cadmpeg_ir::geometry::NurbsSurface::from_lanes(
+        let carrier = cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
             cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                 1,
                 vec![10.0, 10.0, 11.0, 11.0],
@@ -5444,7 +5444,6 @@ mod tests {
         assert_eq!(ir.geometry.coedges[1].pcurves.len(), 1);
     }
 
-    #[test]
     #[test]
     fn consolidated_pcurve_uses_unique_canonical_surface_alias_tag() {
         let bytes = crate::test_support::test_a5_bound::a5_native_edge_run_stream_with_support(

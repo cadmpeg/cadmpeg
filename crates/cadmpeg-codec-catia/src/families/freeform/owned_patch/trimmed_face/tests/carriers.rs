@@ -2,7 +2,6 @@
 
 use super::super::*;
 use super::by_address;
-use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
 fn frame(bytes: &mut Vec<u8>, class: u8, payload: &[u8]) {

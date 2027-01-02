@@ -255,9 +255,13 @@ mod tests {
 
         let unread = crate::loss::CatiaLossCode::GeometryA5ChartUnread.kind();
         assert!(
-            decoded.report.losses.iter().any(|note| note.code == unread),
+            decoded
+                .report()
+                .losses
+                .iter()
+                .any(|note| note.code == unread),
             "{:?}",
-            decoded.report.losses
+            decoded.report().losses
         );
     }
 

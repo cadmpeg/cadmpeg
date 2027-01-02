@@ -2768,10 +2768,9 @@ fn parse_profile(record: &B5Record) -> Option<B5Profile> {
         }
         0x0f => {
             let circle = SpatialCircle::read(record.payload.strip_prefix(&[0x80])?)?;
-            let [direction_x, direction_y] = unit_and_orthogonal_directions(
-                [circle.x, circle.y]
-                    .map(|direction| <[f64; 3]>::from(*UnitVector3::from(direction).as_raw())),
-            )?;
+            let [x, y] = [circle.x, circle.y]
+                .map(|direction| <[f64; 3]>::from(*UnitVector3::from(direction).as_raw()));
+            let [direction_x, direction_y] = unit_and_orthogonal_directions(x, y)?;
             let radius = PositiveReal::new(circle.radius)?;
             let scaled = |value: f64| value / radius.get();
             periodic_angular_range_is_valid(

@@ -4,8 +4,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set::{flips, opposed_pair};

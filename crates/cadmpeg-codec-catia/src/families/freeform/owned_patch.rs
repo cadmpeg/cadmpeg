@@ -44,7 +44,7 @@ use crate::wire::records::{
 };
 
 use super::interval_parameter;
-use super::standard_carriers::{bridge_radius, near, CHART_TOLERANCE};
+use super::standard_carriers::{bridge_radius, near};
 use roster::{Member, RecordKey};
 
 const GAP_MM: f64 = 0.001;
