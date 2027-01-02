@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid Edge compound directory access.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;

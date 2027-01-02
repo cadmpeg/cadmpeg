@@ -104,6 +104,7 @@ fn rectangle(
                 b: l3,
                 along: Some(DistanceAxis::Aligned),
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(Length::new(10.0).expect("a length")),
             },
         );

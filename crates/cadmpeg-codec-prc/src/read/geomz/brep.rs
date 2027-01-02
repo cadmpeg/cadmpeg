@@ -2,6 +2,8 @@
 //! Readers for `PRC_TYPE_TOPO_BrepDataCompress` (`156`) and
 //! `PRC_TYPE_TOPO_SingleWireBodyCompress` (`155`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 
@@ -45,10 +47,10 @@ const HCG_ANA_CONE: u8 = 12;
 const HCG_ANA_NURBS: u8 = 13;
 const HCG_ANA_GENERIC_FACE: u8 = 14;
 
-fn point_distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let dx = a[0] - b[0];
-    let dy = a[1] - b[1];
-    let dz = a[2] - b[2];
+fn point_distance([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> f64 {
+    let dx = ax - bx;
+    let dy = ay - by;
+    let dz = az - bz;
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
@@ -651,7 +653,10 @@ fn read_shell(
     });
     let mut next_iso = first;
     let mut next_ana = iso_end;
-    let mut restored = Vec::with_capacity(count);
+    let mut restored = Vec::new();
+    restored
+        .try_reserve_exact(count)
+        .map_err(|_| BitError::invalid(start, "restored iso index allocation failed"))?;
     for &is_iso in &is_iso_flags {
         if is_iso {
             restored.push(next_iso);

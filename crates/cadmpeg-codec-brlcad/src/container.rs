@@ -3,6 +3,8 @@
 //! summary.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -12,6 +14,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::dialect::{self, BrlcadDialect};
@@ -31,6 +34,7 @@ pub(crate) enum OpenedBrlcad {
     V5 {
         parsed: ParsedV5,
         losses: Vec<LossNote>,
+        given_up: Vec<GivenUpPart>,
     },
     V4 {
         parsed: ParsedV4,
@@ -58,9 +62,14 @@ pub(crate) fn open(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<OpenedBrlc
     let bytes = root.window();
     if v5::looks_like_v5_header(bytes) {
         let mut losses = Vec::new();
+        let mut given_up = Vec::new();
         let budget = WorkBudget::new(MAX_V5_SCAN_WORK);
-        let parsed = v5::parse_v5(ctx, root, &budget, &mut losses)?;
-        return Ok(OpenedBrlcad::V5 { parsed, losses });
+        let parsed = v5::parse_v5(ctx, root, &budget, &mut losses, &mut given_up)?;
+        return Ok(OpenedBrlcad::V5 {
+            parsed,
+            losses,
+            given_up,
+        });
     }
     if v4::looks_like_v4_header(bytes) {
         let mut losses = Vec::new();
@@ -80,7 +89,7 @@ pub(crate) fn summary(
 ) -> Result<ContainerSummary, CodecError> {
     let opened = open(ctx, root)?;
     match opened {
-        OpenedBrlcad::V5 { parsed, losses } => Ok(summary_v5(&parsed, losses)),
+        OpenedBrlcad::V5 { parsed, losses, .. } => Ok(summary_v5(&parsed, losses)),
         OpenedBrlcad::V4 { parsed, losses } => summary_v4(&parsed, losses),
     }
 }

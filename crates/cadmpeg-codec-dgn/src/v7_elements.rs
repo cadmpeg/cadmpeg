@@ -2,6 +2,7 @@
 //! Bentley `MicroStation` DGN V7 (ISFF) graphic element and color-table parser.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::BTreeSet;
 
@@ -1436,7 +1437,10 @@ fn parse_vertex_list(
     if elem.len() < needed {
         return None;
     }
-    let mut vertices_uor = Vec::with_capacity(num_verts);
+    let mut vertices_uor = Vec::new();
+    if vertices_uor.try_reserve_exact(num_verts).is_err() {
+        return None;
+    }
     let mut off = data_start;
     for _ in 0..num_verts {
         vertices_uor.push(read_me_point(elem, off, is_3d)?);
@@ -1599,7 +1603,10 @@ fn parse_bspline_poles_bounded(
     if elem.len() < end {
         return None;
     }
-    let mut poles = Vec::with_capacity(count);
+    let mut poles = Vec::new();
+    if poles.try_reserve_exact(count).is_err() {
+        return None;
+    }
     let mut off = start;
     for _ in 0..count {
         poles.push(read_me_point(elem, off, is_3d)?);
@@ -1617,7 +1624,10 @@ fn parse_bspline_knots(elem: &[u8], expected: usize) -> Option<Vec<f64>> {
     if elem.len() < end {
         return None;
     }
-    let mut knots = Vec::with_capacity(expected);
+    let mut knots = Vec::new();
+    if knots.try_reserve_exact(expected).is_err() {
+        return None;
+    }
     let mut off = start;
     for _ in 0..expected {
         let raw = read_me_i32(elem, off)?;
@@ -1640,7 +1650,10 @@ fn parse_bspline_weights(elem: &[u8], expected: usize) -> Option<Vec<f64>> {
     if elem.len() < end {
         return None;
     }
-    let mut weights = Vec::with_capacity(expected);
+    let mut weights = Vec::new();
+    if weights.try_reserve_exact(expected).is_err() {
+        return None;
+    }
     let mut off = start;
     for _ in 0..expected {
         let raw = read_me_u32(elem, off)?;

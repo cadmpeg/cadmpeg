@@ -2,6 +2,8 @@
 //! Bounded CADIR v11 lowering for BRL-CAD v4 and v5 (`.g`) databases.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +20,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3};
 use cadmpeg_ir::tessellation::{Meshed, ShadedTriangle, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 
 use crate::container::{self, insert_attribute, OpenedBrlcad};
@@ -40,7 +43,11 @@ const MAX_EXPOSED_GLOBAL_ATTRS: usize = 64;
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let opened = container::open(ctx, root)?;
     match opened {
-        OpenedBrlcad::V5 { parsed, losses } => decode_v5(ctx, root, &parsed, losses),
+        OpenedBrlcad::V5 {
+            parsed,
+            losses,
+            given_up,
+        } => decode_v5(ctx, root, &parsed, losses, given_up),
         OpenedBrlcad::V4 { parsed, losses } => decode_v4(ctx, root, &parsed, losses),
     }
 }
@@ -50,6 +57,7 @@ fn decode_v5(
     root: View<'_>,
     parsed: &ParsedV5,
     mut losses: Vec<LossNote>,
+    given_up: Vec<GivenUpPart>,
 ) -> Result<Decoded, CodecError> {
     let mut attributes = BTreeMap::new();
     let mut declared = vec![
@@ -260,6 +268,8 @@ fn decode_v5(
         dialect::layers(BrlcadDialect::V5, declared),
         attributes,
     ));
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     ir.finalize();
 
     let mut body = DecodeBody::new(DecodeTransfer::at(
@@ -274,7 +284,7 @@ fn decode_v5(
     Ok(Decoded {
         ir,
         body,
-        source_fidelity: SourceFidelity::for_root(root),
+        source_fidelity,
     })
 }
 
@@ -301,7 +311,12 @@ fn lower_v5_model(
     root_def.units = unit_system.cloned();
 
     let mut index_by_name: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut object_defs: Vec<ProductDefinition> = Vec::with_capacity(parsed.objects.len());
+    let mut object_defs: Vec<ProductDefinition> = Vec::new();
+    if object_defs.try_reserve_exact(parsed.objects.len()).is_err() {
+        return Err(CodecError::malformed(
+            "BRL-CAD v5 product definition allocation failed",
+        ));
+    }
 
     for (obj_idx, obj) in parsed.objects.iter().enumerate() {
         if !obj.name.is_empty() {
@@ -518,7 +533,10 @@ fn emit_point_cloud(
     if pnts.positions.is_empty() {
         return Ok(false);
     }
-    let mut positions = Vec::with_capacity(pnts.positions.len());
+    let mut positions = Vec::new();
+    if positions.try_reserve_exact(pnts.positions.len()).is_err() {
+        return Ok(false);
+    }
     for &[x, y, z] in &pnts.positions {
         let Some(fp) = FinitePoint3::new(Point3::new(x, y, z)) else {
             return Ok(false);
@@ -529,7 +547,10 @@ fn emit_point_cloud(
         if raw_normals.len() != positions.len() {
             return Ok(false);
         }
-        let mut out = Vec::with_capacity(raw_normals.len());
+        let mut out = Vec::new();
+        if out.try_reserve_exact(raw_normals.len()).is_err() {
+            return Ok(false);
+        }
         for &[nx, ny, nz] in raw_normals {
             let Some(fv) = FiniteVector3::new(Vector3::new(nx, ny, nz)) else {
                 return Ok(false);
@@ -554,7 +575,10 @@ fn emit_point_cloud(
     let mut channels = Vec::new();
     if let Some(ref raw_scales) = pnts.scales {
         if raw_scales.len() == positions.len() {
-            let mut vals = Vec::with_capacity(raw_scales.len());
+            let mut vals = Vec::new();
+            if vals.try_reserve_exact(raw_scales.len()).is_err() {
+                return Ok(false);
+            }
             let mut all_ok = true;
             for &s in raw_scales {
                 if let Some(fv) = FiniteReal::new(s) {
@@ -637,7 +661,10 @@ fn emit_bot_mesh(
         return Ok(());
     }
 
-    let mut vertices = Vec::with_capacity(bot.vertices.len());
+    let mut vertices = Vec::new();
+    if vertices.try_reserve_exact(bot.vertices.len()).is_err() {
+        return Ok(());
+    }
     for &[x, y, z] in &bot.vertices {
         let Some(pt) = FinitePoint3::new(Point3::new(x, y, z)) else {
             losses.push(BrlcadLossCode::BotUnreadable.note(format!(
@@ -656,8 +683,13 @@ fn emit_bot_mesh(
         ))
     })?;
 
-    let mut valid_faces = Vec::with_capacity(bot.faces.len());
-    let mut valid_indices = Vec::with_capacity(bot.faces.len());
+    let mut valid_faces = Vec::new();
+    let mut valid_indices = Vec::new();
+    if valid_faces.try_reserve_exact(bot.faces.len()).is_err()
+        || valid_indices.try_reserve_exact(bot.faces.len()).is_err()
+    {
+        return Ok(());
+    }
     let mut dropped_faces = 0_usize;
 
     for (face_idx, &[a, b, c]) in bot.faces.iter().enumerate() {
@@ -689,7 +721,10 @@ fn emit_bot_mesh(
 
     let mesh = if let Some(ref raw_cn) = bot.corner_normals {
         if raw_cn.len() == bot.faces.len() {
-            let mut shaded = Vec::with_capacity(valid_faces.len());
+            let mut shaded = Vec::new();
+            if shaded.try_reserve_exact(valid_faces.len()).is_err() {
+                return Ok(());
+            }
             let mut all_finite = true;
             for (&corners, &orig_idx) in valid_faces.iter().zip(valid_indices.iter()) {
                 let Some(&tri_normals) = raw_cn.get(orig_idx) else {
