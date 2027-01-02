@@ -23,7 +23,7 @@ const EPS_KNOT_DOMAIN: f64 = 1.0e-9;
 
 pub(super) struct LinearSweep<'ir> {
     spline: Option<&'ir NurbsCurve>,
-    pub(super) direction: Vector3,
+    direction: Vector3,
     carrier: Carrier,
 }
 

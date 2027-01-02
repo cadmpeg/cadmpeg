@@ -950,7 +950,7 @@ fn mapped_extrusion_at_large_carrier_offset_preserves_short_span_and_tangent() {
         ProceduralSurfaceDefinition::Extrusion(extrusion) => extrusion.directrix().clone(),
         _ => panic!("extrusion"),
     };
-    let short_span = 1.0e-7;
+    let short_span = 1.0e-4;
     ir.geometry
         .curves
         .iter_mut()

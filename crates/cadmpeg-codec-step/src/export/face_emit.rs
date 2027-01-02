@@ -2556,7 +2556,7 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
             let directrix = if is_neutral_extrusion(payload) {
                 emit_directrix(s, directrix_id)?
             } else {
-                let (moved, _direction) =
+                let moved =
                     approximation::linear_sweep_directrix(&s.tables().model_index, source?)?;
                 let stored = s.tables().curves.get(directrix_id).copied()?;
                 if matches!(
