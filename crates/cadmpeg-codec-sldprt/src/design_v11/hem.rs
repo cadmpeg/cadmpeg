@@ -26,9 +26,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     Hem as HemOperation, HemForm, HemLengthBasis, HemSide, SheetMetalKind,
 };
 use cadmpeg_ir::design::parameter::DesignParameter;
-use cadmpeg_ir::design::selection::{
-    Anchor, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
-};
+use cadmpeg_ir::design::selection::{Anchor, NativeOwner, OrderedSelection, Picked, Picks};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
