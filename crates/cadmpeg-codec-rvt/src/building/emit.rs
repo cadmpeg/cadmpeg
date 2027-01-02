@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::annotations::{AnnotationBuilder, AnnotationKey};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
@@ -1337,8 +1337,8 @@ pub(crate) fn emit_ir(
             built.bodies.len()
         )));
     }
-    for id in built.identities() {
-        annotations.exactness(id, Exactness::Derived);
+    for key in built_keys(&built) {
+        annotations.exactness(key, Exactness::Derived);
     }
     ir.geometry.append(built);
     for (class_name, count) in missing_geom_by_class {
@@ -1606,6 +1606,32 @@ fn push_compound_attrs(ir: &mut CadIr, type_id: u64, cs: &CompoundStructureData,
             vec![Some(AttributeValue::Integer(cap))],
         );
     }
+}
+
+/// The key of each record in the arenas that the body builders fill.
+fn built_keys(built: &Topology) -> impl Iterator<Item = AnnotationKey> + '_ {
+    let bodies = built.bodies.iter().map(|record| (&record.id).into());
+    let regions = built.regions.iter().map(|record| (&record.id).into());
+    let shells = built.shells.iter().map(|record| (&record.id).into());
+    let faces = built.faces.iter().map(|record| (&record.id).into());
+    let loops = built.loops.iter().map(|record| (&record.id).into());
+    let coedges = built.coedges.iter().map(|record| (&record.id).into());
+    let edges = built.edges.iter().map(|record| (&record.id).into());
+    let vertices = built.vertices.iter().map(|record| (&record.id).into());
+    let points = built.points.iter().map(|record| (&record.id).into());
+    let curves = built.curves.iter().map(|record| (&record.id).into());
+    let surfaces = built.surfaces.iter().map(|record| (&record.id).into());
+    bodies
+        .chain(regions)
+        .chain(shells)
+        .chain(faces)
+        .chain(loops)
+        .chain(coedges)
+        .chain(edges)
+        .chain(vertices)
+        .chain(points)
+        .chain(curves)
+        .chain(surfaces)
 }
 
 fn try_derive_wall_body(
