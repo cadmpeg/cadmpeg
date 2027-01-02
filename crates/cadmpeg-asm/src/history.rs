@@ -1219,7 +1219,9 @@ fn resolve_revisions(
             .and_then(|idx| idx.checked_add(1))?;
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
-            handles.try_reserve_exact(workers).ok()?;
+            if handles.try_reserve_exact(workers).is_err() {
+                return false;
+            }
             for (index, chunk) in records.chunks_mut(chunk_len).enumerate() {
                 handles.push(scope.spawn(move || {
                     index

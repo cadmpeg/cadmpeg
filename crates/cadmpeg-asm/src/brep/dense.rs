@@ -762,14 +762,16 @@ impl IdCache {
 
     #[inline]
     pub(super) fn for_pos(&mut self, canon_pos: usize, index: i64) -> Identity {
-        let Some(slot) = self.by_pos.get_mut(canon_pos) else {
+        if canon_pos >= self.by_pos.len() {
             return self.for_raw_index(index);
-        };
-        if let Some(existing) = slot {
+        }
+        if let Some(Some(existing)) = self.by_pos.get(canon_pos) {
             return existing.clone();
         }
         let minted = self.mint(index);
-        *slot = Some(minted.clone());
+        if let Some(slot) = self.by_pos.get_mut(canon_pos) {
+            *slot = Some(minted.clone());
+        }
         minted
     }
 
