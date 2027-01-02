@@ -548,8 +548,13 @@ where
         } else {
             (directrix_idx, directrix_rec, None)
         };
-        let lane = match curve_rec.class() {
-            class @ (0x16 | 0x20 | 0x21) => {
+        let jet = (curve_rec.class() == 0x20)
+            .then(|| owned_pcurve_from_record(self.bytes, curve_rec))
+            .flatten()
+            .filter(|jet| jet.tail.starts_with(&[0x07]));
+        let lane = match (jet, curve_rec.class()) {
+            (Some(jet), _) => KnotLane::of_jet(&jet),
+            (None, class @ (0x16 | 0x20 | 0x21)) => {
                 KnotLane::read_curve(payload(self.bytes, curve_rec)?, class)
             }
             _ => None,
@@ -561,8 +566,17 @@ where
                 wrapper_range.is_some(),
             );
         }
-        let span = limits.or(wrapper_range)?;
-        let part = |curve: NurbsCurve| curve.restricted(span, DOMAIN_TOLERANCE).ok();
+        // A spline is the span that its ordinals name. A curve without knots
+        // keeps the range that it states itself.
+        let span = match (limits, &lane) {
+            (Some(limits), Some(_)) => Some(limits),
+            (Some(_), None) => wrapper_range,
+            (None, _) => Some(wrapper_range?),
+        };
+        let part = |curve: NurbsCurve| match span {
+            Some(span) => curve.restricted(span, DOMAIN_TOLERANCE).ok(),
+            None => Some(curve),
+        };
         if curve_rec.class() == 0x16 {
             let raw = payload(self.bytes, curve_rec)?;
             let spline = space_spline(raw)?.ok()?;
@@ -633,7 +647,7 @@ where
             | RawPcurve::Spline(pcurve, range)
             | RawPcurve::Jet(_, pcurve, range) => (pcurve, range),
         };
-        let range = span;
+        let range = span.unwrap_or(pcurve_range);
         let curve_parameter = |t: f64| match &pcurve {
             PcurveGeometry::Line(_) => (t - pcurve_range[0]) / (pcurve_range[1] - pcurve_range[0]),
             _ => t,

@@ -2154,15 +2154,7 @@ impl<'a> CarrierResolver<'a> {
             (index, record) = (next_index, next_record);
         }
         let lane = match (self.compact_jets.get(&record.byte_offset()), record.class()) {
-            (Some(jet), _) => {
-                let Ok(first_active) = usize::try_from(jet.extrapolation_sites) else {
-                    return Ok(None);
-                };
-                Some(KnotLane {
-                    knots: jet.sites.iter().map(|site| site.knot.get()).collect(),
-                    first_active,
-                })
-            }
+            (Some(jet), _) => KnotLane::of_jet(jet),
             (None, class @ (0x16 | 0x20 | 0x21)) => record
                 .payload_bytes_charged(self.ctx, self.data, self.sources, "catia_carrier_payload")?
                 .and_then(|payload| KnotLane::read_curve(&payload, class)),

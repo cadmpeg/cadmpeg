@@ -91,6 +91,17 @@ pub(in crate::families) fn swept_span(
 }
 
 impl KnotLane {
+    /// The knot lane of a compact class-`20` jet, whose extrapolation sites
+    /// come before the first arc.
+    pub(in crate::families) fn of_jet(
+        jet: &crate::wire::records::ConsolidatedPcurve,
+    ) -> Option<Self> {
+        Some(Self {
+            knots: jet.sites.iter().map(|site| site.knot.get()).collect(),
+            first_active: usize::try_from(jet.extrapolation_sites).ok()?,
+        })
+    }
+
     pub(in crate::families) fn limits(
         &self,
         ordinals: [u32; 2],
