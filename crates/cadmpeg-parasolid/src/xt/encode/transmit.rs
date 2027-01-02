@@ -24,6 +24,7 @@ use self::links::{Attachment, Neighbours};
 use super::carrier::{curve_fields, surface_fields, surface_reference};
 use super::construction::{NoConeRecord, NoRecord, SurfaceCurveRecord, SurfaceRecord};
 use super::parts::PartStructure;
+use super::refusal::{RecordRefusal, Refused};
 use super::{describe, EmitterProfile};
 use crate::pointer;
 use crate::records::node_type as kind;
@@ -56,7 +57,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::topology::owners::{curves_of_edges, surfaces_of_loops};
-use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
+use cadmpeg_ir::topology::{BodyKind, Coedge, Color, Face, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_lower::use_intervals::UseIntervals;
 
 pub(super) const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
@@ -310,10 +311,7 @@ fn edge_positions(
     Some([position(&ends.start)?, position(&ends.end)?])
 }
 
-fn fin_positions(
-    index: &ModelIndex<'_>,
-    coedge: &cadmpeg_ir::topology::Coedge,
-) -> Option<[Point3; 2]> {
+fn fin_positions(index: &ModelIndex<'_>, coedge: &Coedge) -> Option<[Point3; 2]> {
     let edge = index.edges(coedge.edge.as_str(), StandardIndex)?;
     Some(coedge.sense.along(edge_positions(index, edge)?))
 }
@@ -337,6 +335,8 @@ struct Sources<'a> {
     mesh_normals: BTreeMap<SurfaceId, Vec<[f64; 3]>>,
     found: &'a FoundSteps,
     links: links::Links,
+    /// The records with no transmit record that planning has met.
+    refused: Vec<RecordRefusal>,
 }
 
 struct Owners<'a> {
@@ -375,6 +375,25 @@ impl<'a> Owners<'a> {
 impl Sources<'_> {
     fn take(&mut self) -> Result<u32, CodecError> {
         take(&mut self.indices.next)
+    }
+
+    /// Keep the refusal of `record` so that planning meets the rest of them.
+    /// Any other error ends the write.
+    fn refuse(
+        &mut self,
+        record: &impl ToString,
+        combined: bool,
+        error: CodecError,
+    ) -> Result<(), CodecError> {
+        if !matches!(error, CodecError::NotImplemented(_)) {
+            return Err(error);
+        }
+        self.refused.push(RecordRefusal {
+            record: record.to_string(),
+            combined,
+            error,
+        });
+        Ok(())
     }
 }
 
@@ -553,13 +572,13 @@ pub fn write_transmit_stream_with(
         }
     };
     let found = FoundSteps::default();
-    write_stream(
+    Ok(write_stream(
         ir,
         profile,
         parts,
         description.unwrap_or(TRANSMIT_DESCRIPTION),
         &found,
-    )
+    )?)
 }
 
 pub(super) fn write_stream(
@@ -568,18 +587,7 @@ pub(super) fn write_stream(
     parts: &PartStructure,
     description: &str,
     found: &FoundSteps,
-) -> Result<Vec<u8>, CodecError> {
-    if let Some(body) = ir
-        .geometry
-        .bodies
-        .iter()
-        .find(|body| profile.refused_body_kinds.contains(&body.kind))
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "{} cannot write {:?} body {} as a solid lump",
-            profile.product_label, body.kind, body.id
-        )));
-    }
+) -> Result<Vec<u8>, Refused> {
     let mut sources = Sources {
         ir,
         indices: Indices::default(),
@@ -599,10 +607,28 @@ pub(super) fn write_stream(
         mesh_normals: mesh::shading(ir),
         found,
         links: links::Links::default(),
+        refused: Vec::new(),
     };
     sources.indices.next = 2;
-    allocate_indices(&mut sources)?;
-    allocate_fins(&mut sources)?;
+    for body in &ir.geometry.bodies {
+        if profile.refused_body_kinds.contains(&body.kind) {
+            let error = CodecError::NotImplemented(format!(
+                "{} cannot write {:?} body {} as a solid lump",
+                profile.product_label, body.kind, body.id
+            ));
+            sources.refuse(&body.id, false, error)?;
+        }
+    }
+    let planned = allocate_indices(&mut sources).and_then(|unnamed| {
+        allocate_fins(&mut sources)?;
+        Ok(unnamed)
+    });
+    match planned {
+        Err(CodecError::ResourceLimit(limit)) => return Err(limit.into()),
+        _ if !sources.refused.is_empty() => return Err(Refused::Records(sources.refused)),
+        Err(error) | Ok(Some(error)) => return Err(error.into()),
+        Ok(None) => {}
+    }
     assembly::allocate(&mut sources)?;
     links::allocate(&mut sources)?;
     let meshes = sources
@@ -686,7 +712,154 @@ pub fn write_transmit_header(
     Ok(out)
 }
 
-fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
+fn surface_plan(
+    sources: &mut Sources<'_>,
+    surface: &cadmpeg_ir::geometry::Surface,
+) -> Result<SurfacePlan, CodecError> {
+    Ok(match &surface.geometry {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => {
+            SurfacePlan::Analytic { kind: kind::PLANE }
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => SurfacePlan::Analytic {
+            kind: kind::CYLINDER,
+        },
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
+            if let Some(reason) = NoConeRecord::of(cone) {
+                return Err(CodecError::NotImplemented(match reason {
+                    NoConeRecord::Elliptical => format!(
+                        "{} cannot write the elliptical cone carrier of surface {} \
+                             as a reference circular cone",
+                        sources.profile.product_label, surface.id
+                    ),
+                    NoConeRecord::HalfAngle => format!(
+                        "{} cannot write the cone carrier of surface {} as a reference \
+                             cone with an acute positive half-angle",
+                        sources.profile.product_label, surface.id
+                    ),
+                }));
+            }
+            SurfacePlan::Analytic { kind: kind::CONE }
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => {
+            SurfacePlan::Analytic { kind: kind::SPHERE }
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
+            SurfacePlan::Analytic { kind: kind::TORUS }
+        }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => SurfacePlan::Nurbs(NurbsIds {
+            descriptor: sources.take()?,
+            data: sources.take()?,
+            vertices: sources.take()?,
+            arrays: [
+                sources.take()?,
+                sources.take()?,
+                sources.take()?,
+                sources.take()?,
+            ],
+        }),
+        SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        } => procedural_surface_plan(sources, surface, construction)?,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(polygonal)) => {
+            SurfacePlan::Mesh(mesh::plan(sources, &surface.id, polygonal)?)
+        }
+        _ => {
+            return Err(CodecError::NotImplemented(format!(
+                "{} cannot write the {} XT surface carrier of surface {}",
+                sources.profile.product_label,
+                describe::surface_kind(
+                    &TopologyRecords::new(&sources.ir.geometry),
+                    &surface.geometry
+                ),
+                surface.id
+            )));
+        }
+    })
+}
+
+fn curve_plan(
+    sources: &mut Sources<'_>,
+    curve: &cadmpeg_ir::geometry::Curve,
+    (chart_index, context, lane_budget): (
+        &intersection::ChartIndex<'_>,
+        &DecodeContext<'_>,
+        &GeometryWorkBudget<'_>,
+    ),
+    unattached: &BTreeSet<(&CurveId, &SurfaceId)>,
+) -> Result<CurvePlan, CodecError> {
+    Ok(match &curve.geometry {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
+            CurvePlan::Analytic { kind: kind::LINE }
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) => {
+            CurvePlan::Analytic { kind: kind::CIRCLE }
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(_)) => CurvePlan::Analytic {
+            kind: kind::ELLIPSE,
+        },
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_)) => CurvePlan::Nurbs(NurbsIds {
+            descriptor: sources.take()?,
+            data: sources.take()?,
+            vertices: sources.take()?,
+            arrays: [sources.take()?, sources.take()?, 0, 0],
+        }),
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(geometry)) => {
+            polyline::base_parameter(geometry)?;
+            CurvePlan::Polyline(polyline::PolylinePlan {
+                data: sources.take()?,
+                values: sources.take()?,
+            })
+        }
+        geometry @ CurveGeometry::Procedural { cache: Some(_), .. } => {
+            let chart = intersection::chart(chart_index, geometry, context)?.ok_or_else(|| {
+                CodecError::NotImplemented(format!(
+                    "{} cannot write the {} XT curve carrier of curve {}",
+                    sources.profile.product_label,
+                    describe::curve_kind(
+                        &TopologyRecords::new(&sources.ir.geometry),
+                        &curve.geometry
+                    ),
+                    curve.id
+                ))
+            })?;
+            let chart_xmt = sources.take()?;
+            let limits = [sources.take()?, sources.take()?];
+            let lanes = chart.transferred_lanes(chart_index.model(), lane_budget, |surface| {
+                !unattached.contains(&(&curve.id, surface))
+            })?;
+            let data = match support_lane_values(sources, &chart, lanes) {
+                Some(values) => Some(intersection::SupportData::new(sources.take()?, values)),
+                None => None,
+            };
+            CurvePlan::Intersection(intersection::IntersectionPlan {
+                chart,
+                chart_xmt,
+                limits,
+                data,
+            })
+        }
+        geometry => {
+            if let Some(plan) = surface_curve_plan(sources, chart_index.model(), geometry)? {
+                plan
+            } else {
+                return Err(CodecError::NotImplemented(format!(
+                    "{} cannot write the {} XT curve carrier of curve {}",
+                    sources.profile.product_label,
+                    describe::curve_kind(
+                        &TopologyRecords::new(&sources.ir.geometry),
+                        &curve.geometry
+                    ),
+                    curve.id
+                )));
+            }
+        }
+    })
+}
+
+/// Plan the records of the bodies, surfaces, curves, and their uses. Returns
+/// the refusal that names no record, if planning met one.
+fn allocate_indices(sources: &mut Sources<'_>) -> Result<Option<CodecError>, CodecError> {
     if sources.ir.geometry.bodies.len() > 1 && sources.parts.assemblies.is_empty() {
         sources.indices.body_list = Some(sources.take()?);
     }
@@ -754,74 +927,17 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         )?;
     }
     for surface in &sources.ir.geometry.surfaces {
-        let plan = match &surface.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => {
-                SurfacePlan::Analytic { kind: kind::PLANE }
+        match surface_plan(sources, surface) {
+            Ok(plan) => {
+                allocate(
+                    &mut sources.indices.surfaces,
+                    surface.id.clone(),
+                    &mut sources.indices.next,
+                )?;
+                sources.surface_plans.insert(surface.id.clone(), plan);
             }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => SurfacePlan::Analytic {
-                kind: kind::CYLINDER,
-            },
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-                if let Some(reason) = NoConeRecord::of(cone) {
-                    return Err(CodecError::NotImplemented(match reason {
-                        NoConeRecord::Elliptical => format!(
-                            "{} cannot write the elliptical cone carrier of surface {} \
-                             as a reference circular cone",
-                            sources.profile.product_label, surface.id
-                        ),
-                        NoConeRecord::HalfAngle => format!(
-                            "{} cannot write the cone carrier of surface {} as a reference \
-                             cone with an acute positive half-angle",
-                            sources.profile.product_label, surface.id
-                        ),
-                    }));
-                }
-                SurfacePlan::Analytic { kind: kind::CONE }
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => {
-                SurfacePlan::Analytic { kind: kind::SPHERE }
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => {
-                SurfacePlan::Analytic { kind: kind::TORUS }
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
-                SurfacePlan::Nurbs(NurbsIds {
-                    descriptor: sources.take()?,
-                    data: sources.take()?,
-                    vertices: sources.take()?,
-                    arrays: [
-                        sources.take()?,
-                        sources.take()?,
-                        sources.take()?,
-                        sources.take()?,
-                    ],
-                })
-            }
-            SurfaceGeometry::Procedural {
-                construction,
-                cache: None,
-            } => procedural_surface_plan(sources, surface, construction)?,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(polygonal)) => {
-                SurfacePlan::Mesh(mesh::plan(sources, &surface.id, polygonal)?)
-            }
-            _ => {
-                return Err(CodecError::NotImplemented(format!(
-                    "{} cannot write the {} XT surface carrier of surface {}",
-                    sources.profile.product_label,
-                    describe::surface_kind(
-                        &TopologyRecords::new(&sources.ir.geometry),
-                        &surface.geometry
-                    ),
-                    surface.id
-                )));
-            }
-        };
-        allocate(
-            &mut sources.indices.surfaces,
-            surface.id.clone(),
-            &mut sources.indices.next,
-        )?;
-        sources.surface_plans.insert(surface.id.clone(), plan);
+            Err(error) => sources.refuse(&surface.id, false, error)?,
+        }
     }
     let chart_index = intersection::ChartIndex::new(sources.ir).sharing(sources.found);
     let ir = sources.ir;
@@ -833,81 +949,35 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
         model_geometry_work_limit(MAX_ADAPTIVE_GEOMETRY_WORK, ir.geometry.coedges.len()),
     );
     let unattached = unattached_coedge_supports(ir);
+    let mut unnamed = None;
     for curve in &sources.ir.geometry.curves {
-        let plan = match &curve.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
-                CurvePlan::Analytic { kind: kind::LINE }
+        match curve_plan(
+            sources,
+            curve,
+            (&chart_index, &context, &lane_budget),
+            &unattached,
+        ) {
+            Ok(plan) => {
+                allocate(
+                    &mut sources.indices.curves,
+                    curve.id.clone(),
+                    &mut sources.indices.next,
+                )?;
+                sources.curve_plans.insert(curve.id.clone(), plan);
             }
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) => {
-                CurvePlan::Analytic { kind: kind::CIRCLE }
+            // The work for the charts is the whole model's: with less in the
+            // model, this curve can have its chart.
+            Err(error @ CodecError::NotImplemented(_))
+                if chart_index.work_exhausted()
+                    && matches!(
+                        curve.geometry,
+                        CurveGeometry::Procedural { cache: Some(_), .. }
+                    ) =>
+            {
+                unnamed.get_or_insert(error);
             }
-            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(_)) => CurvePlan::Analytic {
-                kind: kind::ELLIPSE,
-            },
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_)) => CurvePlan::Nurbs(NurbsIds {
-                descriptor: sources.take()?,
-                data: sources.take()?,
-                vertices: sources.take()?,
-                arrays: [sources.take()?, sources.take()?, 0, 0],
-            }),
-            CurveGeometry::Solved(SolvedCurveGeometry::Polyline(geometry)) => {
-                polyline::base_parameter(geometry)?;
-                CurvePlan::Polyline(polyline::PolylinePlan {
-                    data: sources.take()?,
-                    values: sources.take()?,
-                })
-            }
-            geometry @ CurveGeometry::Procedural { cache: Some(_), .. } => {
-                let chart =
-                    intersection::chart(&chart_index, geometry, &context)?.ok_or_else(|| {
-                        CodecError::NotImplemented(format!(
-                            "{} cannot write the {} XT curve carrier of curve {}",
-                            sources.profile.product_label,
-                            describe::curve_kind(
-                                &TopologyRecords::new(&sources.ir.geometry),
-                                &curve.geometry
-                            ),
-                            curve.id
-                        ))
-                    })?;
-                let chart_xmt = sources.take()?;
-                let limits = [sources.take()?, sources.take()?];
-                let lanes = chart.transferred_lanes(index, &lane_budget, |surface| {
-                    !unattached.contains(&(&curve.id, surface))
-                })?;
-                let data = match support_lane_values(sources, &chart, lanes) {
-                    Some(values) => Some(intersection::SupportData::new(sources.take()?, values)),
-                    None => None,
-                };
-                CurvePlan::Intersection(intersection::IntersectionPlan {
-                    chart,
-                    chart_xmt,
-                    limits,
-                    data,
-                })
-            }
-            geometry => {
-                if let Some(plan) = surface_curve_plan(sources, index, geometry)? {
-                    plan
-                } else {
-                    return Err(CodecError::NotImplemented(format!(
-                        "{} cannot write the {} XT curve carrier of curve {}",
-                        sources.profile.product_label,
-                        describe::curve_kind(
-                            &TopologyRecords::new(&sources.ir.geometry),
-                            &curve.geometry
-                        ),
-                        curve.id
-                    )));
-                }
-            }
-        };
-        allocate(
-            &mut sources.indices.curves,
-            curve.id.clone(),
-            &mut sources.indices.next,
-        )?;
-        sources.curve_plans.insert(curve.id.clone(), plan);
+            Err(error) => sources.refuse(&curve.id, false, error)?,
+        }
     }
     allocate_pcurves(sources, index)?;
     allocate_edge_trims(sources, index)?;
@@ -937,21 +1007,23 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for body in &sources.ir.geometry.bodies {
         let body_regions = child_lists.stated_body_regions(&body.id);
         if body_regions.is_empty() {
-            Err(CodecError::NotImplemented(format!(
+            let error = CodecError::NotImplemented(format!(
                 "{} cannot write the region-free XT body {} as a solid lump",
                 sources.profile.product_label, body.id
-            )))?;
+            ));
+            sources.refuse(&body.id, false, error)?;
         }
         for region in body_regions {
             if region.stated_shells().next().is_none() {
-                return Err(CodecError::NotImplemented(format!(
+                let error = CodecError::NotImplemented(format!(
                     "{} cannot write the shell-free XT region {}",
                     sources.profile.product_label, region.id
-                )));
+                ));
+                sources.refuse(&region.id, false, error)?;
             }
         }
     }
-    Ok(())
+    Ok(unnamed)
 }
 
 fn allocate_fins(sources: &mut Sources<'_>) -> Result<(), CodecError> {
@@ -1011,10 +1083,11 @@ fn allocate_fins(sources: &mut Sources<'_>) -> Result<(), CodecError> {
                 );
             }
             _ => {
-                return Err(CodecError::NotImplemented(format!(
+                let error = CodecError::NotImplemented(format!(
                     "{} cannot write the non-manifold XT edge {} in the transmit form",
                     sources.profile.product_label, edge.id
-                )));
+                ));
+                sources.refuse(&edge.id, true, error)?;
             }
         }
     }
@@ -1089,7 +1162,7 @@ impl<'a> FinIntervals<'a> {
 
     pub(super) fn of(
         &self,
-        coedge: &cadmpeg_ir::topology::Coedge,
+        coedge: &Coedge,
         use_: &PcurveUse,
     ) -> Result<FinInterval, ResourceLimit> {
         let pcurve = self.pcurve(use_);
@@ -1110,7 +1183,7 @@ impl<'a> FinIntervals<'a> {
 
     fn along_fin(
         &self,
-        coedge: &cadmpeg_ir::topology::Coedge,
+        coedge: &Coedge,
         use_: &PcurveUse,
         pcurve: &Pcurve,
         interval: [f64; 2],
@@ -1157,139 +1230,198 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
             extent[1] = extent[1].max(first.max(second));
         }
     }
-    let loop_surface = surfaces_of_loops(&sources.ir.geometry.faces, &sources.ir.geometry.loops);
+    let uses = CoedgeUses {
+        left_out,
+        fin_intervals,
+        extents,
+        derived,
+        loop_surface: surfaces_of_loops(&sources.ir.geometry.faces, &sources.ir.geometry.loops),
+    };
     for coedge in &sources.ir.geometry.coedges {
-        if let Some(use_curve) = &coedge.use_curve {
-            let basis = need(&sources.indices.curves, &use_curve.curve, "curve")?;
-            let parameters = use_curve.parameter_range.endpoints();
-            if parameters[0] == parameters[1] {
-                return Err(CodecError::NotImplemented(format!(
-                    "{} cannot write the degenerate local curve interval of coedge {}",
-                    sources.profile.product_label, coedge.id
-                )));
+        if let Err(error) = allocate_coedge_pcurve(sources, index, &uses, coedge) {
+            // Carriers of two surfaces can share a pcurve: that refusal names
+            // the pcurve, which both of them use.
+            match coedge.pcurves.first() {
+                Some(use_) if uses.units_differ(sources, coedge, use_) => {
+                    sources.refuse(&use_.pcurve, true, error)?;
+                }
+                _ => sources.refuse(&coedge.id, false, error)?,
             }
-            let points = curve_points(
-                index.curves(use_curve.curve.as_str(), StandardIndex),
-                parameters,
-            )?;
-            let xmt = sources.take()?;
-            sources.trimmed_curves.push(TrimmedCurvePlan {
-                xmt,
-                basis,
-                ends: TrimEnds::new(
-                    parameters,
-                    points,
-                    fin_positions(index, coedge),
-                    sources.profile,
-                ),
-            });
-            sources.fin_curves.insert(coedge.id.clone(), xmt);
-            continue;
         }
-        if left_out.contains(&coedge.id) {
-            continue;
-        }
-        let Some(use_) = coedge.pcurves.first() else {
-            continue;
-        };
-        let pcurve = fin_intervals
-            .pcurve(use_)
-            .ok_or_else(|| CodecError::malformed("XT transmit coedge names a missing pcurve"))?;
-        let surface_id = loop_surface
-            .get(&coedge.owner_loop)
-            .copied()
-            .ok_or_else(|| CodecError::malformed("XT transmit loop names no face surface"))?
-            .clone();
-        let surface = sources
-            .owners
-            .records
-            .surfaces(surface_id.as_str())
-            .ok_or_else(|| CodecError::malformed("XT transmit face names a missing surface"))?;
-        let unit_class = support_pcurve_unit_class(&sources.owners, &surface.geometry);
-        let stated = use_interval(use_, Some(pcurve));
-        if let Some(carrier) = sources.pcurve_carriers.get(&pcurve.id) {
-            if carrier.unit_class != unit_class {
-                return Err(CodecError::NotImplemented(format!(
-                    "{} cannot write pcurve {} on surfaces with different parameter units",
-                    sources.profile.product_label, pcurve.id
-                )));
-            }
-        } else {
-            let extent = extents
-                .get(&pcurve.id)
-                .copied()
-                .or_else(|| crate::xt::carrier::pcurves::pcurve_parameter_range(&pcurve.geometry))
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(format!(
-                        "{} cannot write pcurve {}: its ends reach the ends of its edges \
-                         over no interval",
-                        sources.profile.product_label, pcurve.id
-                    ))
-                })?;
-            let carrier =
-                build_pcurve_carrier(&pcurve.geometry, &pcurve.id, unit_class, extent, sources)?;
-            sources.pcurve_carriers.insert(pcurve.id.clone(), carrier);
-        }
-        let (main, parameters, domain) = sources
-            .pcurve_carriers
-            .get(&pcurve.id)
-            .map(|carrier| {
-                (
-                    carrier.main,
-                    carrier.parameters,
-                    [
-                        carrier.knots.first().copied(),
-                        carrier.knots.last().copied(),
-                    ],
-                )
-            })
-            .ok_or_else(|| CodecError::malformed("XT transmit pcurve has no carrier"))?;
-        let derived = derived.get(&coedge.id).copied();
-        let whole = stated.is_none()
-            && derived.is_none_or(|interval| {
-                interval.map(|value| Some(parameters.written(value))) == domain
-            });
-        let interval = stated
-            .or(derived)
-            .or_else(|| crate::xt::carrier::pcurves::pcurve_parameter_range(&pcurve.geometry))
-            .map(|interval| fin_intervals.along_fin(coedge, use_, pcurve, interval))
-            .transpose()?;
-        let sense = match interval {
-            Some([start, end]) if start > end => Sense::Reversed,
-            _ => Sense::Forward,
-        };
-        let xmt = sources.take()?;
-        let tolerance = pcurve
-            .metadata
-            .fit_tolerance()
-            .map_or(0.0, |tolerance| metres(tolerance.get(), sources.profile));
-        sources.surface_curves.push(SurfaceCurvePlan {
-            xmt,
-            surface: surface_id,
-            basis: main,
-            sense,
-            tolerance,
-        });
-        let trim = interval.filter(|_| !whole || sense == Sense::Reversed);
-        let fin_curve = if let Some(interval) = trim {
-            let points = pcurve_points(index, &surface.geometry, &pcurve.geometry, interval)?;
-            let trimmed = sources.take()?;
-            sources.trimmed_curves.push(TrimmedCurvePlan {
-                xmt: trimmed,
-                basis: xmt,
-                ends: TrimEnds::new(
-                    interval.map(|value| parameters.written(value)),
-                    points,
-                    fin_positions(index, coedge),
-                    sources.profile,
-                ),
-            });
-            trimmed
-        } else {
-            xmt
-        };
-        sources.fin_curves.insert(coedge.id.clone(), fin_curve);
     }
+    Ok(())
+}
+
+/// What planning the parameter-space curve of one coedge reads.
+struct CoedgeUses<'a> {
+    left_out: BTreeSet<&'a CoedgeId>,
+    fin_intervals: FinIntervals<'a>,
+    extents: BTreeMap<&'a PcurveId, [f64; 2]>,
+    derived: BTreeMap<&'a CoedgeId, [f64; 2]>,
+    loop_surface: std::collections::HashMap<
+        &'a LoopId,
+        &'a SurfaceId,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >,
+}
+
+impl CoedgeUses<'_> {
+    /// Whether the carrier of `use_` has the parameter units of another
+    /// surface than the one of `coedge`.
+    fn units_differ(&self, sources: &Sources<'_>, coedge: &Coedge, use_: &PcurveUse) -> bool {
+        let surface = self
+            .loop_surface
+            .get(&coedge.owner_loop)
+            .and_then(|id| sources.owners.records.surfaces(id.as_str()));
+        let carrier = sources.pcurve_carriers.get(&use_.pcurve);
+        surface.zip(carrier).is_some_and(|(surface, carrier)| {
+            carrier.unit_class != support_pcurve_unit_class(&sources.owners, &surface.geometry)
+        })
+    }
+}
+
+fn allocate_coedge_pcurve(
+    sources: &mut Sources<'_>,
+    index: &ModelIndex<'_>,
+    uses: &CoedgeUses<'_>,
+    coedge: &Coedge,
+) -> Result<(), CodecError> {
+    let CoedgeUses {
+        left_out,
+        fin_intervals,
+        extents,
+        derived,
+        loop_surface,
+    } = uses;
+    if let Some(use_curve) = &coedge.use_curve {
+        let basis = need(&sources.indices.curves, &use_curve.curve, "curve")?;
+        let parameters = use_curve.parameter_range.endpoints();
+        if parameters[0] == parameters[1] {
+            return Err(CodecError::NotImplemented(format!(
+                "{} cannot write the degenerate local curve interval of coedge {}",
+                sources.profile.product_label, coedge.id
+            )));
+        }
+        let points = curve_points(
+            index.curves(use_curve.curve.as_str(), StandardIndex),
+            parameters,
+        )?;
+        let xmt = sources.take()?;
+        sources.trimmed_curves.push(TrimmedCurvePlan {
+            xmt,
+            basis,
+            ends: TrimEnds::new(
+                parameters,
+                points,
+                fin_positions(index, coedge),
+                sources.profile,
+            ),
+        });
+        sources.fin_curves.insert(coedge.id.clone(), xmt);
+        return Ok(());
+    }
+    if left_out.contains(&coedge.id) {
+        return Ok(());
+    }
+    let Some(use_) = coedge.pcurves.first() else {
+        return Ok(());
+    };
+    let pcurve = fin_intervals
+        .pcurve(use_)
+        .ok_or_else(|| CodecError::malformed("XT transmit coedge names a missing pcurve"))?;
+    let surface_id = loop_surface
+        .get(&coedge.owner_loop)
+        .copied()
+        .ok_or_else(|| CodecError::malformed("XT transmit loop names no face surface"))?
+        .clone();
+    let surface = sources
+        .owners
+        .records
+        .surfaces(surface_id.as_str())
+        .ok_or_else(|| CodecError::malformed("XT transmit face names a missing surface"))?;
+    let unit_class = support_pcurve_unit_class(&sources.owners, &surface.geometry);
+    let stated = use_interval(use_, Some(pcurve));
+    if let Some(carrier) = sources.pcurve_carriers.get(&pcurve.id) {
+        if carrier.unit_class != unit_class {
+            return Err(CodecError::NotImplemented(format!(
+                "{} cannot write pcurve {} on surfaces with different parameter units",
+                sources.profile.product_label, pcurve.id
+            )));
+        }
+    } else {
+        let extent = extents
+            .get(&pcurve.id)
+            .copied()
+            .or_else(|| crate::xt::carrier::pcurves::pcurve_parameter_range(&pcurve.geometry))
+            .ok_or_else(|| {
+                CodecError::NotImplemented(format!(
+                    "{} cannot write pcurve {}: its ends reach the ends of its edges \
+                     over no interval",
+                    sources.profile.product_label, pcurve.id
+                ))
+            })?;
+        let carrier =
+            build_pcurve_carrier(&pcurve.geometry, &pcurve.id, unit_class, extent, sources)?;
+        sources.pcurve_carriers.insert(pcurve.id.clone(), carrier);
+    }
+    let (main, parameters, domain) = sources
+        .pcurve_carriers
+        .get(&pcurve.id)
+        .map(|carrier| {
+            (
+                carrier.main,
+                carrier.parameters,
+                [
+                    carrier.knots.first().copied(),
+                    carrier.knots.last().copied(),
+                ],
+            )
+        })
+        .ok_or_else(|| CodecError::malformed("XT transmit pcurve has no carrier"))?;
+    let derived = derived.get(&coedge.id).copied();
+    let whole = stated.is_none()
+        && derived
+            .is_none_or(|interval| interval.map(|value| Some(parameters.written(value))) == domain);
+    let interval = stated
+        .or(derived)
+        .or_else(|| crate::xt::carrier::pcurves::pcurve_parameter_range(&pcurve.geometry))
+        .map(|interval| fin_intervals.along_fin(coedge, use_, pcurve, interval))
+        .transpose()?;
+    let sense = match interval {
+        Some([start, end]) if start > end => Sense::Reversed,
+        _ => Sense::Forward,
+    };
+    let xmt = sources.take()?;
+    let tolerance = pcurve
+        .metadata
+        .fit_tolerance()
+        .map_or(0.0, |tolerance| metres(tolerance.get(), sources.profile));
+    sources.surface_curves.push(SurfaceCurvePlan {
+        xmt,
+        surface: surface_id,
+        basis: main,
+        sense,
+        tolerance,
+    });
+    let trim = interval.filter(|_| !whole || sense == Sense::Reversed);
+    let fin_curve = if let Some(interval) = trim {
+        let points = pcurve_points(index, &surface.geometry, &pcurve.geometry, interval)?;
+        let trimmed = sources.take()?;
+        sources.trimmed_curves.push(TrimmedCurvePlan {
+            xmt: trimmed,
+            basis: xmt,
+            ends: TrimEnds::new(
+                interval.map(|value| parameters.written(value)),
+                points,
+                fin_positions(index, coedge),
+                sources.profile,
+            ),
+        });
+        trimmed
+    } else {
+        xmt
+    };
+    sources.fin_curves.insert(coedge.id.clone(), fin_curve);
     Ok(())
 }
 

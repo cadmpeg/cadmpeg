@@ -14,7 +14,8 @@
 //! MESH record states. [`writable_model`] states placed carriers and cached
 //! procedural carriers in the written families, and omits unreferenced
 //! carriers with no written family and polar parameter-space curve uses on
-//! edges with a 3D curve, before either writer runs. The
+//! edges with a 3D curve, before either writer runs. A write that cannot state
+//! records returns [`Refused`], which names them. The
 //! compact carrier writers ([`surface_values`],
 //! [`curve_values`]) are public because a host patch path
 //! reuses them to overwrite retained records in place. [`metres`],
@@ -29,6 +30,7 @@ pub(crate) mod length;
 mod mesh_body;
 mod parts;
 mod profile;
+mod refusal;
 mod transmit;
 mod writable;
 
@@ -45,6 +47,7 @@ pub use parts::{
     PartStructure,
 };
 pub use profile::EmitterProfile;
+pub use refusal::{RecordRefusal, Refused};
 pub use transmit::{
     stated_tessellations, write_transmit_header, write_transmit_stream, write_transmit_stream_with,
 };

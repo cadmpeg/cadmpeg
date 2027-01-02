@@ -209,6 +209,11 @@ impl<'a> ChartIndex<'a> {
         }
     }
 
+    /// Whether a chart found no work left for its tangents.
+    pub(in crate::xt::encode) fn work_exhausted(&self) -> bool {
+        self.chart_work.exhausted()
+    }
+
     /// The evaluation index of the written model.
     pub(in crate::xt::encode) fn model(&self) -> &ModelIndex<'a> {
         self.model
