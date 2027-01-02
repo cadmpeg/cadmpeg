@@ -2086,7 +2086,7 @@ fn couple<'a>(
     drop(labels);
     let mut scratch = Vec::new();
     let mut refined = Vec::new();
-    let mut classes = loop {
+    let mut classes: Vec<VecDeque<usize>> = loop {
         scratch.clear();
         scratch.extend(successors.iter().flatten().map(|&node| colors[node]));
         let mut remaining = scratch.as_slice();
