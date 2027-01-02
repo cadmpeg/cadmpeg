@@ -8,6 +8,7 @@
 //! design-entity join backbone in
 //! [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 use cadmpeg_core::parallelism::Schedule;
@@ -1062,7 +1063,9 @@ pub(crate) fn decode_assets<'a>(
         out.append(&mut entry.appearances);
     }
     out.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-    let mut kept = Vec::<Appearance>::with_capacity(out.len());
+    let mut kept = Vec::<Appearance>::new();
+    // discarded-value: best-effort preallocation; pushes below preserve behavior
+    let _ = kept.try_reserve_exact(out.len());
     for appearance in out {
         match kept.last() {
             Some(previous) if previous.id == appearance.id => {
@@ -1403,7 +1406,10 @@ pub(crate) fn bind_with_body_bindings(
             bindings.extend(record_binding(material)?);
         }
     }
-    let mut overrides = Vec::with_capacity(body_overrides.len());
+    let mut overrides = Vec::new();
+    overrides
+        .try_reserve_exact(body_overrides.len())
+        .map_err(|_| CodecError::malformed("body appearance override allocation failed"))?;
     for over in &body_overrides {
         overrides.extend(record_binding(over)?);
     }
@@ -1518,7 +1524,9 @@ fn scan_design_bulkstreams(
     let scanned = Schedule::at_once(workers).map(entries.len(), |index| {
         scan_one_design_bulkstream(scan, &entries[index].name, inner_workers)
     });
-    let mut out = Vec::with_capacity(entries.len());
+    let mut out = Vec::new();
+    out.try_reserve_exact(entries.len())
+        .map_err(|_| CodecError::malformed("material bulk stream scan allocation failed"))?;
     for entry in scanned {
         if let Some(stream) = entry? {
             out.push(stream);
@@ -1797,7 +1805,11 @@ static LIBRARY_PAIR_0_LP: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::ne
         .len()
         .checked_mul(2_usize)
         .and_then(|n| n.checked_add(4_usize));
-    let mut buf = cap.map_or_else(Vec::new, Vec::with_capacity);
+    let mut buf = Vec::new();
+    if let Some(cap) = cap {
+        // discarded-value: static 16-char GUID literal buffer preallocation
+        let _ = buf.try_reserve_exact(cap);
+    }
     buf.extend_from_slice(&u32::try_from(id.len()).unwrap_or(0).to_le_bytes());
     for unit in id.encode_utf16() {
         buf.extend_from_slice(&unit.to_le_bytes());
