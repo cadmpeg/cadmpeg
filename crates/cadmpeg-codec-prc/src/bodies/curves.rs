@@ -39,40 +39,40 @@ use super::input::{
 };
 use super::math::{
     apply_affine2, apply_affine3_point, compose_affine2, index_sum, map_curve_interval, normalize3,
-    scale_affine3_translation, scale_point3, to_ir_transform, to_ir_transform2, IDENTITY_AFFINE2,
+    on_carrier, scale_affine3_translation, scale_point3, to_ir_transform, to_ir_transform2,
+    IDENTITY_AFFINE2,
 };
 
 // resource-cap: MAX_CARRIER_DEPTH = 1
-const MAX_CARRIER_DEPTH: usize = 32;
-/// The range of `curve` on its CADIR carrier that PRC trims to `trim`, with
-/// the smaller parameter first. CADIR lines run in millimetres, a CADIR
-/// ellipse starts on its major axis, and a circle or an ellipse starts within
-/// one turn.
+pub(super) const MAX_CARRIER_DEPTH: usize = 32;
+/// The range on its CADIR carrier that PRC trims curve `index` to with `trim`,
+/// with the smaller parameter first. A circle or an ellipse starts within one
+/// turn.
 pub(crate) fn carrier_range(
-    curve: &CurveInput,
+    curves: &[CurveInput],
+    index: usize,
     trim: Option<[f64; 2]>,
     scale: f64,
 ) -> Option<[f64; 2]> {
-    if let CurveInputKind::Nurbs { degree, knots, .. } = &curve.kind {
-        return map_curve_interval(curve.param, trim).or_else(|| {
-            let degree = usize::try_from(*degree).ok()?;
-            let end = knots.len().checked_sub(degree.checked_add(1)?)?;
-            Some([*knots.get(degree)?, *knots.get(end)?])
-        });
+    let curve = curves.get(index)?;
+    let (_, base) = on_carrier(curves, index, 0.0, scale)?;
+    let Some(stated) = trim.or_else(|| curve.param.map(|p| p.interval)) else {
+        let CurveInputKind::Nurbs { degree, knots, .. } = &base.kind else {
+            return None;
+        };
+        let degree = usize::try_from(*degree).ok()?;
+        let end = knots.len().checked_sub(degree.checked_add(1)?)?;
+        return Some([*knots.get(degree)?, *knots.get(end)?]);
+    };
+    let [a, b] = stated.map(|t| on_carrier(curves, index, t, scale).map(|(carrier, _)| carrier));
+    let (a, b) = (a?, b?);
+    if !a.is_finite() || !b.is_finite() {
+        return None;
     }
-    let [start, end] = map_curve_interval(curve.param, trim)?;
-    match &curve.kind {
-        CurveInputKind::Line => Some([start * scale, end * scale]),
-        CurveInputKind::Circle { .. } => conic_range([start, end]),
-        CurveInputKind::Ellipse { rx, ry } => {
-            let shift = if rx.abs() >= ry.abs() {
-                0.0
-            } else {
-                std::f64::consts::FRAC_PI_2
-            };
-            conic_range([start - shift, end - shift])
-        }
-        _ => Some([start, end]),
+    let range = [a.min(b), a.max(b)];
+    match base.kind {
+        CurveInputKind::Circle { .. } | CurveInputKind::Ellipse { .. } => conic_range(range),
+        _ => Some(range),
     }
 }
 
@@ -81,12 +81,11 @@ pub(crate) fn conic_range(range: [f64; 2]) -> Option<[f64; 2]> {
     canonical_conic_range(range, seam_allowance(IncreasingParameterInterval::TURN))
 }
 
-/// Whether the carrier of `curve` runs from the end of the PRC curve to its
-/// start.
-pub(crate) fn carrier_is_reversed(curve: &CurveInput) -> bool {
-    curve
-        .param
-        .is_some_and(|p| p.coeff_a.is_finite() && p.coeff_a < 0.0)
+/// Whether the carrier of curve `index` runs from the end of the PRC curve to
+/// its start.
+pub(crate) fn carrier_is_reversed(curves: &[CurveInput], index: usize) -> bool {
+    let at = |t| on_carrier(curves, index, t, 1.0).map(|(carrier, _)| carrier);
+    matches!((at(0.0), at(1.0)), (Some(zero), Some(one)) if one < zero)
 }
 
 /// Arena sink for lowered curves, pcurves, and procedural curves.
@@ -100,7 +99,7 @@ pub(crate) struct CurveLowerer<'a> {
     pub(crate) curves_in: &'a [CurveInput],
     pub(crate) pcurves_in: &'a [PcurveInput],
     pub(crate) surfaces_resolved: &'a [Option<SurfaceId>],
-    pub(crate) surface_uv_maps: &'a [Affine2],
+    pub(crate) surface_uv_maps: &'a [Option<Affine2>],
     pub(crate) curves_out: &'a mut Vec<Curve>,
     pub(crate) proc_curves_out: &'a mut Vec<ProceduralCurve>,
     pub(crate) pcurves_out: &'a mut Vec<Pcurve>,
@@ -388,7 +387,8 @@ impl CurveLowerer<'_> {
         depth: usize,
     ) -> Result<Option<CurveId>, CodecError> {
         let s = self.scale;
-        let range = carrier_range(input, None, s).and_then(IncreasingParameterInterval::new);
+        let range =
+            carrier_range(self.curves_in, idx, None, s).and_then(IncreasingParameterInterval::new);
         let id = match &input.kind {
             CurveInputKind::Line => {
                 let Ok(line) =
@@ -765,8 +765,14 @@ impl CurveLowerer<'_> {
                     .surface_uv_maps
                     .get(*surface)
                     .copied()
-                    .unwrap_or(IDENTITY_AFFINE2);
-                let pc_id = self.lower_pcurve(ctx, *pcurve, map, "onsurf", index_sum(depth, 1)?)?;
+                    .unwrap_or(Some(IDENTITY_AFFINE2));
+                let pc_id = match map {
+                    Some(map) => {
+                        let depth = index_sum(depth, 1)?;
+                        self.lower_pcurve(ctx, *pcurve, map, "onsurf", depth)?
+                    }
+                    None => None,
+                };
                 let fit_tol = tolerance
                     .map(|t| t * s)
                     .filter(|t| t.is_finite() && *t > 0.0)

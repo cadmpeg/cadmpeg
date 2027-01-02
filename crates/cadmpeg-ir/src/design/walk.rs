@@ -210,7 +210,7 @@ use crate::design::selection::{
 use crate::design::units::Quantity;
 use crate::ids::TessellationId;
 use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
-use crate::scalar::Angle;
+use crate::scalar::{Angle, Fraction};
 
 /// A value whose selections, constructions, dimensions, expressions, and
 /// references a [`Visit`] can take.
@@ -274,6 +274,14 @@ pub trait Visit<'a> {
     /// same.
     fn rotation(&mut self, angle: &'a Dimension<Angle>) -> Result<(), CodecError> {
         self.dimension(angle)
+    }
+
+    /// A fraction of a [`PathExtent`], which a parameter states above 1 for a
+    /// sweep past the end of its path.
+    ///
+    /// [`PathExtent`]: crate::design::ops::swept::PathExtent
+    fn path_fraction(&mut self, fraction: &'a Dimension<Fraction>) -> Result<(), CodecError> {
+        self.dimension(fraction)
     }
 
     /// An expression inside a feature operation or a sheet-metal rule, before

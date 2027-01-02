@@ -17,13 +17,17 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::{BodyId, SurfaceId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{BodyKind, Sense};
+use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, LoopBoundary, Sense};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::PrcLossCode;
-use crate::model::common::{Domain, Interval, Parameterization, Transform3d, UvParameterization};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+
+use crate::model::common::{
+    Domain, Interval, Parameterization, SurfacePlane, Transform3d, UvParameterization,
+};
 use crate::model::geom::MathFn3d;
 use crate::model::geom::{
     BaseTopology, Blend03Station, Curve, IntersectionCrossing, PlainGeomTables, Surface, TopoBody,
@@ -219,7 +223,9 @@ fn box_body(scale_in: f64) -> BodyInput {
             same_sense: true,
             tolerance: Some(1.0e-6),
             name: Some(format!("f{si}")),
+            trim: None,
             outer_loop: Some(0),
+            lists_loops: true,
             loops: vec![LoopInput {
                 vertex_only: None,
                 coedges: seq
@@ -1004,7 +1010,9 @@ fn lowers_rational_nurbs_blend03_intersection_wire_and_scale_fallback() {
                 same_sense: true,
                 tolerance: None,
                 name: None,
+                trim: None,
                 outer_loop: None,
+                lists_loops: false,
                 loops: Vec::new(),
             },
             FaceInput {
@@ -1013,7 +1021,9 @@ fn lowers_rational_nurbs_blend03_intersection_wire_and_scale_fallback() {
                 same_sense: true,
                 tolerance: None,
                 name: None,
+                trim: None,
                 outer_loop: None,
+                lists_loops: false,
                 loops: Vec::new(),
             },
         ],
@@ -1061,6 +1071,8 @@ fn loss_codes_match_expected_descriptors() {
         PrcLossCode::GeometrySurfaceUnsupported,
         PrcLossCode::GeometryPcurveUnsupported,
         PrcLossCode::GeometryFaceIncomplete,
+        PrcLossCode::GeometryFaceOrientationUnstated,
+        PrcLossCode::GeometryParameterizationAssumed,
         PrcLossCode::GeometryLoopMalformed,
         PrcLossCode::GeometryTopologyMalformed,
         PrcLossCode::GeometryWireAdjusted,
@@ -1084,33 +1096,58 @@ fn polyline_spline(points: [[f64; 3]; 3]) -> Curve {
 }
 
 /// Lowers one face on the last surface of `tables`, in units of 10 mm.
-fn lower_one_face(mut tables: PlainGeomTables) -> (Topology, Vec<LossNote>) {
-    tables.topo_items = vec![
-        TopoItem::Face {
+fn lower_one_face(tables: PlainGeomTables) -> (Topology, Vec<LossNote>) {
+    lower_loopless_faces(tables, None, &[1])
+}
+
+/// Lowers one face without loops for each entry of `orientations`, all on the
+/// last surface of `tables` and in one shell, in units of 10 mm.
+fn lower_loopless_faces(
+    mut tables: PlainGeomTables,
+    trim_domain: Option<Domain>,
+    orientations: &[u8],
+) -> (Topology, Vec<LossNote>) {
+    let surface = u32::try_from(tables.surfaces.len()).ok();
+    tables.topo_items = orientations
+        .iter()
+        .map(|_| TopoItem::Face {
             base: BaseTopology::default(),
-            surface: u32::try_from(tables.surfaces.len()).ok(),
-            trim_domain: None,
+            surface,
+            trim_domain,
             tolerance: None,
             outer_loop_index: None,
             loops: Vec::new(),
-        },
-        TopoItem::Shell {
-            base: BaseTopology::default(),
-            is_closed: false,
-            faces: vec![(Some(1), 1)],
-        },
-        TopoItem::Connex {
-            base: BaseTopology::default(),
-            shells: vec![Some(2)],
-        },
-    ];
+        })
+        .collect();
+    lower_listed_faces(tables, orientations)
+}
+
+/// Lowers the faces that `tables` lists as its topology, one for each entry
+/// of `orientations`, in one shell and in units of 10 mm.
+fn lower_listed_faces(
+    mut tables: PlainGeomTables,
+    orientations: &[u8],
+) -> (Topology, Vec<LossNote>) {
+    let faces = u32::try_from(orientations.len()).unwrap();
+    tables.topo_items.push(TopoItem::Shell {
+        base: BaseTopology::default(),
+        is_closed: false,
+        faces: (1..=faces)
+            .map(Some)
+            .zip(orientations.iter().copied())
+            .collect(),
+    });
+    tables.topo_items.push(TopoItem::Connex {
+        base: BaseTopology::default(),
+        shells: vec![Some(faces + 1)],
+    });
     let topo_ctx = TopoContext {
         bodies: vec![TopoBody::BrepData {
             base: BaseTopology::default(),
             serial_id: 154,
             bbox_behavior: 0,
             bbox: None,
-            connex_refs: vec![Some(3)],
+            connex_refs: vec![Some(faces + 2)],
         }],
         plain_tables: tables,
         ..TopoContext::default()
@@ -1232,7 +1269,78 @@ fn a_blend02_of_one_radius_states_the_side_of_each_support() {
 }
 
 #[test]
-fn a_parameter_curve_on_a_stated_radius_blend_exchanges_its_parameters() {
+fn a_placed_blend02_places_its_center_curve_and_supports_together() {
+    let mut tables = PlainGeomTables::default();
+    tables.curves = vec![polyline_spline([
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [3.0, 0.0, 0.0],
+    ])];
+    let cylinder = || Surface::Cylinder {
+        content: Default::default(),
+        transform: None,
+        uv: UvParameterization::default(),
+        radius: 5.0,
+    };
+    let blend = |transform| Surface::Blend02 {
+        content: Default::default(),
+        transform,
+        uv: UvParameterization::default(),
+        bound_surface_0: Some(1),
+        bound_curve_0: None,
+        bound_surface_1: Some(2),
+        bound_curve_1: None,
+        center_curve: Some(1),
+        center_curve_sense: true,
+        bound_surface_0_sense: true,
+        bound_surface_1_sense: true,
+        radius_0: 2.0,
+        radius_1: 2.0,
+        cliff_surface_0: None,
+        cliff_surface_1: None,
+        param_type: 0,
+    };
+    let shift = Transform3d {
+        behavior: 0x01,
+        translation: Some([0.0, 0.0, 7.0]),
+        ..Transform3d::default()
+    };
+    let definition = |topo: &Topology, id: &SurfaceId| {
+        let surface = topo.surfaces.iter().find(|s| s.id == *id).unwrap();
+        let SurfaceGeometry::Procedural { construction, .. } = &surface.geometry else {
+            panic!("procedural surface");
+        };
+        let procedural = topo
+            .procedural_surfaces
+            .iter()
+            .find(|p| p.id == *construction);
+        procedural.unwrap().definition().clone()
+    };
+    let lower = |transform| {
+        let mut tables = tables.clone();
+        tables.surfaces = vec![cylinder(), cylinder(), blend(transform)];
+        lower_one_face(tables).0
+    };
+    let (unplaced, placed) = (lower(None), lower(Some(shift)));
+
+    // The placement maps the whole blend, so the blend under it is the
+    // unplaced one: its center curve and supports are not moved on their own.
+    let ProceduralSurfaceDefinition::Replica { source, transform } =
+        definition(&placed, &placed.faces[0].surface)
+    else {
+        panic!("a placed surface");
+    };
+    assert_eq!(transform.affine_rows()[2][3], 70.0);
+    assert_eq!(
+        definition(&placed, &source),
+        definition(&unplaced, &unplaced.faces[0].surface)
+    );
+    assert_eq!(placed.surfaces[..2], unplaced.surfaces[..2]);
+    assert_eq!(placed.curves, unplaced.curves);
+}
+
+#[test]
+fn a_parameter_curve_on_a_stated_radius_blend_keeps_its_parameters() {
     let mut input = box_body(0.01);
     let surface = input.faces[0].surface.expect("face 0 has a surface");
     input.surfaces[surface] = SurfaceInput {
@@ -1282,46 +1390,82 @@ fn a_parameter_curve_on_a_stated_radius_blend_exchanges_its_parameters() {
         .into_iter()
         .map(|p| [p.u, p.v])
         .collect();
-    assert_eq!(ends, [[0.0, 0.25], [1.0, 0.75]]);
+    assert_eq!(ends, [[0.25, 0.0], [0.75, 1.0]]);
+}
+
+fn assemble_box(input: BodyInput) -> (Topology, Vec<LossNote>) {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    let build = BodyBuildContext {
+        stream_index: 0,
+        file_structure_index: 0,
+        context_index: 0,
+        body_index: 0,
+        unit_mm: 1.0,
+        context_scale: 1.0,
+        context_tolerance: None,
+    };
+    let mut topo = Topology::default();
+    let mut losses = Vec::new();
+    assemble(&decode, &build, input, &mut topo, &mut losses).expect("lowers");
+    (topo, losses)
+}
+
+fn assumes_a_parameterization(losses: &[LossNote]) -> bool {
+    losses
+        .iter()
+        .any(|n| PrcLossCode::GeometryParameterizationAssumed.matches(n))
 }
 
 #[test]
-fn surfaces_and_curves_referred_past_the_limit_are_left_out() {
-    // Surface n is the offset of surface n - 1, and curve n likewise.
-    let mut offsets = PlainGeomTables::default();
-    offsets.surfaces = (0u32..70)
-        .map(|below| Surface::Offset {
-            content: Default::default(),
-            transform: None,
-            uv: UvParameterization::default(),
-            base_surface: (below > 0).then_some(below),
-            offset_distance: 1.0,
-        })
-        .collect();
-    let (_, losses) = lower_one_face(offsets);
-    assert!(losses
-        .iter()
-        .any(|n| PrcLossCode::GeometrySurfaceUnsupported.matches(n)));
-
-    let mut swept = PlainGeomTables::default();
-    swept.curves = (0u32..70)
-        .map(|below| Curve::Transform {
-            content: Default::default(),
-            transform: None,
-            param: Default::default(),
-            base_curve: (below > 0).then_some(below),
-            math_fn: MathFn3d::Root,
-        })
-        .collect();
-    swept.surfaces = vec![Surface::Extrusion {
-        content: Default::default(),
+fn a_ruled_face_whose_edges_have_curves_reports_the_assumed_side() {
+    let mut input = box_body(0.01);
+    assert!(!assumes_a_parameterization(&assemble_box(box_body(0.01)).1));
+    let surface = input.faces[0].surface.expect("face 0 has a surface");
+    input.surfaces[surface] = SurfaceInput {
         transform: None,
-        uv: UvParameterization::default(),
-        sweep_vector: [0.0, 0.0, 1.0],
-        base_curve: Some(70),
-    }];
-    let (_, losses) = lower_one_face(swept);
-    assert!(losses
+        uv_param: None,
+        kind: SurfaceInputKind::Ruled {
+            first: 0,
+            second: 2,
+        },
+    };
+    assert!(input.faces[0]
+        .loops
         .iter()
-        .any(|n| PrcLossCode::GeometryCurveUnsupported.matches(n)));
+        .flat_map(|boundary| &boundary.coedges)
+        .all(|coedge| coedge.pcurve.is_none()));
+    assert!(assumes_a_parameterization(&assemble_box(input).1));
 }
+
+#[test]
+fn a_copy_of_a_curve_with_coefficients_reports_the_assumed_parameters() {
+    for (coeff_b, assumed) in [(0.0, false), (1.0, true)] {
+        let mut input = box_body(0.01);
+        let base = input.edges[0].curve.expect("edge 0 has a curve");
+        input.curves[base].param = Some(CurveParam {
+            interval: [0.0, 1.0],
+            coeff_a: 1.0,
+            coeff_b,
+        });
+        let copy = input.curves.len();
+        input.curves.push(CurveInput {
+            transform: None,
+            param: None,
+            kind: CurveInputKind::Transformed {
+                base,
+                affine: super::math::identity_affine3(),
+                nonlinear: false,
+            },
+        });
+        input.edges[0].curve = Some(copy);
+        assert_eq!(
+            assumes_a_parameterization(&assemble_box(input).1),
+            assumed,
+            "{coeff_b}"
+        );
+    }
+}
+
+mod loopless;

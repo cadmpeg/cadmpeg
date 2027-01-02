@@ -1,6 +1,7 @@
 //! SWIFT presentation archive: geometric-tolerance displays, their feature
 //! paths, and the semantic annotations they depict.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
@@ -416,14 +417,7 @@ fn feature_paths(archive: &[u8], names: &HashMap<u32, Option<String>>) -> Vec<Pa
             continue;
         };
         for &(id, stamp) in &features {
-            stamps
-                .entry(id)
-                .and_modify(|known| {
-                    if *known != Some(stamp) {
-                        *known = None;
-                    }
-                })
-                .or_insert(Some(stamp));
+            insert_consistent(&mut stamps, id, stamp);
         }
         paths.push((offset, features));
         next = end;

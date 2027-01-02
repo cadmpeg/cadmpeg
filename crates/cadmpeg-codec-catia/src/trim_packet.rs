@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
 
 use crate::wire::bytes::parse_count;
 
@@ -108,23 +109,12 @@ impl TrimPacket {
         for &length in &self.inner.strip_lengths {
             let (strip, tail) = remaining.split_at(length);
             remaining = tail;
-            for (index, triple) in strip.windows(3).enumerate() {
-                triangles.push(if index % 2 == 0 {
-                    [triple[0], triple[1], triple[2]]
-                } else {
-                    [triple[1], triple[0], triple[2]]
-                });
-            }
+            triangles.extend(strip_indices(strip.iter().copied(), StripSwap::Leading));
         }
         for &length in &self.inner.fan_lengths {
             let (fan, tail) = remaining.split_at(length);
             remaining = tail;
-            let Some((&center, rim)) = fan.split_first() else {
-                continue;
-            };
-            for pair in rim.windows(2) {
-                triangles.push([center, pair[0], pair[1]]);
-            }
+            triangles.extend(fan_indices(fan.iter().copied()));
         }
         triangles
     }

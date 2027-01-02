@@ -197,13 +197,9 @@ pub(in super::super) fn feature_relation_table_complete(
 pub(in super::super) fn feature_relation_table_expected_rows(
     table: &crate::feature::definitions::FeatureRelationTable,
 ) -> Option<usize> {
-    match table.declared_count {
-        0 => None,
-        1 => Some(0),
-        count => count
-            .checked_sub(2_u32)
-            .and_then(|n| usize::try_from(n).ok()),
-    }
+    usize::try_from(table.declared_count)
+        .ok()
+        .filter(|&count| count > 0)
 }
 
 pub(in super::super) fn feature_relation_table_missing_rows(

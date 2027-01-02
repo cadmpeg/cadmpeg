@@ -181,6 +181,14 @@ pub(crate) fn project<'n>(
         owners,
     );
     parameters::own(&mut ir.design, records.parameters);
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut ir.design.sheet_metal_rules,
+            &ir.design.parameters,
+        )
+        .into_iter()
+        .map(|refused| CatiaLossCode::DesignSheetMetalReadingAssumed.note(refused)),
+    );
     bind_constraint_parameters(&mut ir.design, records.constraints, &definition);
     // A tolerance that no parameter holds is its list, or the pair of an
     // equal one.

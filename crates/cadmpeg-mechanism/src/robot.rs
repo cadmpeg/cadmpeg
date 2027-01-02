@@ -247,7 +247,7 @@ impl Robot {
             ir,
             parts: &assembly.parts,
             still,
-            titles: titles(ir),
+            titles: titles(ir, assembly),
             sides: JointSides::new(ir),
             world,
             of: parts_of(&assembly.parts),
@@ -538,15 +538,20 @@ struct Builder<'ir> {
 }
 
 /// The name that the source shows for each component, definition, and body.
-fn titles(ir: &CadIr) -> BTreeMap<&str, &str> {
+fn titles<'ir>(ir: &'ir CadIr, assembly: &Assembly) -> BTreeMap<&'ir str, &'ir str> {
     let definitions = ir.model.product_definitions.iter();
     let mut titles: BTreeMap<_, _> = definitions
         .filter_map(|definition| Some((definition.id.as_str(), definition.name()?)))
         .collect();
+    let components = assembly.components.values();
+    let prototypes: BTreeMap<_, _> = components
+        .filter_map(|component| Some((component.occurrence()?, component.definition.as_str())))
+        .collect();
     let occurrences = ir.model.occurrences.iter();
     let occurrences: Vec<_> = occurrences
         .filter_map(|placed| {
-            let of_definition = titles.get(placed.prototype.as_str()).copied();
+            let prototype = prototypes.get(&placed.id);
+            let of_definition = prototype.and_then(|prototype| titles.get(prototype).copied());
             Some((
                 placed.id.as_str(),
                 placed.name.as_deref().or(of_definition)?,

@@ -3175,10 +3175,7 @@ fn check_frame(
     family: &str,
 ) -> Result<(), CodecError> {
     let [normal, x] = [*frame.axis().as_raw(), *frame.reference().as_raw()];
-    if [normal.norm() - 1.0, x.norm() - 1.0, normal.dot(x)]
-        .iter()
-        .all(|deviation| deviation.abs() <= EPS_WRITE_DEGENERATE)
-    {
+    if normal.is_orthonormal_with(x, EPS_WRITE_DEGENERATE, EPS_WRITE_DEGENERATE) {
         return Ok(());
     }
     Err(CodecError::NotImplemented(format!(

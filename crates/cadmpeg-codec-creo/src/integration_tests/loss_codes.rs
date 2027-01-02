@@ -348,7 +348,7 @@ fn a_loss_names_an_annotation_only_where_the_document_holds_it() {
     ]);
     assert_eq!(tolerances(&second_segment_alone).len(), 1);
     let named = annotations_named(&second_segment_alone, CreoLossCode::PmiRecordUnresolved);
-    assert_eq!(named, [None, None]);
+    assert!(matches!(named[..], [Some(_), None]));
 }
 
 #[test]

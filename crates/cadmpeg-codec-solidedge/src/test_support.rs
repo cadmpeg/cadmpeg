@@ -17,6 +17,7 @@ use crate::SolidEdgeCodec;
 
 pub(crate) mod arcs;
 pub(crate) mod body_records;
+pub(crate) mod hole_diameters;
 pub(crate) mod hole_positions;
 
 const SECTOR: usize = 512;
@@ -692,11 +693,17 @@ fn curve_body(values: &[f64], size: usize) -> Vec<u8> {
 }
 
 pub(crate) fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
-    use crate::layout::{bsp_curve_2d, object_frame};
+    // A spline member object: two bytes, then the body that a proxy also embeds.
+    let mut body = vec![0_u8; 2];
+    body.extend(spline_curve(poles, knots));
+    body
+}
 
-    let mut body = vec![0_u8; bsp_curve_2d::POLE_COUNT - object_frame::LEN];
+/// The poles and knots of a spline as a member and a proxy store them.
+pub(crate) fn spline_curve(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
+    let mut body = vec![0_u8; 8];
     body.extend_from_slice(&u32::try_from(poles.len()).unwrap().to_le_bytes());
-    body.resize(bsp_curve_2d::FIRST_POLE_X - object_frame::LEN, 0);
+    body.resize(16, 0);
     for value in poles.iter().flatten() {
         body.extend_from_slice(&value.to_le_bytes());
     }
@@ -1954,3 +1961,5 @@ pub(crate) mod pattern_tables;
 pub(crate) mod shorter_relations;
 
 pub(crate) mod sketch_items;
+
+pub(crate) mod axis_source;

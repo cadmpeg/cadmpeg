@@ -168,3 +168,59 @@ fn composite_transitions(bytes: Vec<u8>) -> Vec<cadmpeg_ir::geometry::CompositeC
         })
         .expect("the polycurve decodes to a composite curve")
 }
+
+#[test]
+fn a_polycurve_derives_its_transitions_and_the_pieces_that_it_moves() {
+    use crate::test_support::test_archive as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::Exactness;
+
+    let children = [
+        line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        line([1.0, 0.0, 0.0], [1.0, 1.0, 0.0]),
+    ];
+    let bytes = support::archive(&[support::object_record(
+        4,
+        support::POLYCURVE_CLASS,
+        &support::polycurve_payload(&[0.0, 1.0, 2.0], &children),
+    )]);
+    let decoded = crate::RhinoCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("the polycurve archive decodes");
+    let exactness = decoded.source_fidelity().annotations.exactness();
+    let (composite, segments) = decoded
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find_map(|curve| match &curve.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) => {
+                Some((&curve.id, segments))
+            }
+            _ => None,
+        })
+        .expect("a composite curve");
+    let note = &exactness[composite.as_str()];
+    assert_eq!(note.entity(), Exactness::ByteExact);
+    let fields = note
+        .fields()
+        .iter()
+        .map(|(field, exactness)| (field.as_str(), *exactness))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        fields,
+        [
+            ("geometry.value.segments.0.transition", Exactness::Derived),
+            ("geometry.value.segments.1.transition", Exactness::Derived),
+        ]
+    );
+    let pieces = segments
+        .iter()
+        .map(|segment| {
+            exactness
+                .get(segment.curve.as_str())
+                .map(cadmpeg_ir::annotations::ExactnessNote::entity)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(pieces, [None, Some(Exactness::Derived)]);
+}

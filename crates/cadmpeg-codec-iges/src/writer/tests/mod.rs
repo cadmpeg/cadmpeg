@@ -211,6 +211,7 @@ mod revolved_restatement;
 mod roundtrip;
 mod spline_pcurves;
 mod swept;
+mod uneven_pcurves;
 
 /// Asserts that the IGES 5.3 curve entity of `geometry` over `span` is not
 /// implemented for the expected `reason`.

@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::{contains, find_from, find_in};
@@ -1531,13 +1532,11 @@ pub(crate) fn surface_merge_replay_affected_ids(
     let mut extents = BTreeMap::<usize, [Option<u32>; 3]>::new();
     let mut arrays = BTreeMap::new();
     for record in named {
-        let ids = Some(record.ids.as_slice());
-        let agreed = arrays
-            .entry((record.feature_id, record.kind))
-            .or_insert(ids);
-        if *agreed != ids {
-            *agreed = None;
-        }
+        insert_consistent(
+            &mut arrays,
+            (record.feature_id, record.kind),
+            record.ids.as_slice(),
+        );
     }
     for row in rows {
         if row.root_schema_class != Some(SchemaClass::SurfaceMerge) {

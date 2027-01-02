@@ -192,8 +192,7 @@ pub(crate) fn read_table_value(rec: &mut RecordStreams<'_>) -> Result<TableValue
                     }
                     let raw = rec.data.read_bytes(sz)?;
                     let units = raw.len().checked_div(2).ok_or(BitError::LengthOverflow)?;
-                    let text = cadmpeg_core::decode::utf16le_lossy_text(&raw, units, true)
-                        .map_err(|_| BitError::InvalidLength)?;
+                    let text = rec.data.utf16_text(&raw, units)?;
                     value = TableValueKind::Text(text);
                 } else {
                     value = TableValueKind::Text(rec.read_string()?);

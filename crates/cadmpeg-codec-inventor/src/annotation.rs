@@ -16,6 +16,7 @@
 mod names;
 mod records;
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::design::options::NativeOptions;
 use std::collections::{HashMap, HashSet};
 
@@ -519,14 +520,7 @@ fn project_segment(
             continue;
         }
         for participant in &label.participants {
-            features
-                .entry(*participant)
-                .and_modify(|feature: &mut Option<u32>| {
-                    if *feature != Some(label.owner) {
-                        *feature = None;
-                    }
-                })
-                .or_insert(Some(label.owner));
+            insert_consistent(&mut features, *participant, label.owner);
         }
     }
     let tolerance_features: HashMap<u32, Option<ToleranceFeature>> = segment

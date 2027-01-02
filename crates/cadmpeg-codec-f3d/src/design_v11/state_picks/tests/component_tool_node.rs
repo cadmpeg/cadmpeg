@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Combine` tools that take the body of another component from a body browser
-//! node.
+//! node or from all links of their recipe.
 
 use crate::design::scope_histories::ScopeHistories;
 use std::collections::BTreeSet;
@@ -47,7 +47,10 @@ fn combine() -> FeatureOperation {
 }
 
 /// The body of the tool, its exactness, and whether the assumption is charged.
-fn tool(named_by_node: bool, held: &[&str]) -> (Option<Vec<EntityRef>>, Option<Exactness>, bool) {
+fn tool(
+    [named_by_node, named_by_chain]: [bool; 2],
+    held: &[&str],
+) -> (Option<Vec<EntityRef>>, Option<Exactness>, bool) {
     let creator = scope_at(DesignFeatureKind::Extrude, CREATOR);
     let consumer = scope_at(DesignFeatureKind::Combine, SCOPE);
     let features = vec![
@@ -64,6 +67,7 @@ fn tool(named_by_node: bool, held: &[&str]) -> (Option<Vec<EntityRef>>, Option<E
         brep_source: "b.smbh".into(),
         slot: 5,
         named_by_node,
+        named_by_chain,
     });
     let mut records = Records::default();
     records.design_parameter_scopes.extend([creator, consumer]);
@@ -102,15 +106,17 @@ fn tool(named_by_node: bool, held: &[&str]) -> (Option<Vec<EntityRef>>, Option<E
 }
 
 #[test]
-fn a_tool_named_by_its_node_is_charged_where_the_input_state_holds_the_body() {
+fn a_tool_named_by_its_node_or_its_links_is_charged_where_the_input_state_holds_the_body() {
     let body = Some(vec![EntityRef::Body(BodyId::mint(TOOL).unwrap())]);
+    for named in [[true, false], [false, true]] {
+        assert_eq!(
+            tool(named, &[TARGET, TOOL]),
+            (body.clone(), Some(Exactness::Inferred), true)
+        );
+        assert_eq!(tool(named, &[TARGET]), (None, None, false));
+    }
     assert_eq!(
-        tool(true, &[TARGET, TOOL]),
-        (body.clone(), Some(Exactness::Inferred), true)
-    );
-    assert_eq!(
-        tool(false, &[TARGET, TOOL]),
+        tool([false, false], &[TARGET, TOOL]),
         (body, Some(Exactness::Derived), false)
     );
-    assert_eq!(tool(true, &[TARGET]), (None, None, false));
 }
