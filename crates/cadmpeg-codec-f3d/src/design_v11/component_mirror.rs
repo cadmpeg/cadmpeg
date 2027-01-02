@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The component-mirror items of a design (f3d.md §3.1, "Component mirror.").
 //! An item and the `DerivedInstance` steps that it owns are one operation at
-//! the timeline position of the item. Where another scope takes that position,
-//! the operation is that of the first step that mirrors a component.
+//! the timeline position of the item, also where a derived base scope of the
+//! item has that position. Where another scope takes it, the operation is that
+//! of the first step that mirrors a component.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -16,12 +17,14 @@ use super::joint::Places;
 use super::records::Records;
 use super::timeline::item_feature_id;
 use super::{owning_definition, root_definition, scope_definition};
+use crate::design::features::Feature as Stored;
 use crate::tree::operand_keys::OperandKeys;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::configuration::table::ConfiguredValue;
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentMirrorStep, DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
 };
+use cadmpeg_f3d_native::records::feature::derived_base::{is_derived_base, named_owner};
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopeTailFlags};
 use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
 
@@ -34,6 +37,9 @@ pub(super) struct Item<'a> {
     steps: Vec<&'a DesignParameterScope>,
     /// The steps that place the mirror image of a seed. There is one or more.
     mirrors: Vec<&'a DesignParameterScope>,
+    /// The record of the derived base scope whose timeline position the item
+    /// takes.
+    displaced: Option<u64>,
 }
 
 impl<'a> Item<'a> {
@@ -70,6 +76,7 @@ impl<'a> Item<'a> {
             record,
             steps,
             mirrors,
+            displaced: None,
         })
     }
 
@@ -79,6 +86,12 @@ impl<'a> Item<'a> {
 
     pub(super) fn feature(&self) -> FeatureId {
         item_feature_id(self.stream, self.record)
+    }
+
+    /// The record whose scope tail stores the state after the item. The item
+    /// has no scope tail of its own.
+    pub(super) fn state_record(&self) -> u64 {
+        self.displaced.unwrap_or(self.record)
     }
 
     /// The first step that places a mirror image.
@@ -316,6 +329,34 @@ impl<'a> Items<'a> {
             }
         }
         out
+    }
+
+    /// Removes from `stored` each derived base feature that has the timeline
+    /// position of an item, so that the item has it. `listed` holds the records
+    /// of the timeline items.
+    pub(super) fn take_positions(
+        &mut self,
+        stored: &mut Vec<Stored<'_>>,
+        listed: &HashSet<(&str, u64)>,
+    ) {
+        stored.retain(|feature| {
+            let scope = feature.scope;
+            let record = u64::from(scope.record_index);
+            let item = native_stream(&scope.id)
+                .filter(|stream| is_derived_base(scope) && !listed.contains(&(*stream, record)))
+                .zip(named_owner(scope))
+                .and_then(|(stream, owner)| {
+                    let at = self
+                        .by_record
+                        .get(&(stream, u64::from(owner.record_index())))?;
+                    self.mirrored.get_mut(*at)
+                });
+            let Some(item) = item else {
+                return true;
+            };
+            item.displaced = Some(record);
+            false
+        });
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &Item<'a>> {

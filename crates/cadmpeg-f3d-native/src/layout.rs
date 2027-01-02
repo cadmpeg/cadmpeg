@@ -1846,6 +1846,20 @@ pub(crate) mod sketch_typed_compact_member_head {
     pub(crate) const LEN: usize = 74;
 }
 
+/// Byte offsets for the `derived_base_zero_body_owner` record.
+///
+/// Spec §3.1. Record length 36 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header of a zero-body derived base scope whose references use the eleven-byte form. derived_base_zero_body_prefix gives the first 25 bytes.
+/// ```
+pub(crate) mod derived_base_zero_body_owner {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `record_index` (`u64`, little-endian). Spec §3.1.
+    pub(crate) const RECORD_INDEX: usize = 26;
+}
+
 /// Byte offsets for the `derived_base_owner_reference` record.
 ///
 /// Spec §3.1. Record length 70 B.

@@ -427,6 +427,10 @@ impl Serialize for DesignParameterScope {
                 self.derived_base_without_bodies
             );
         }
+        emit_opt!(
+            "derived_base_bodiless_owner",
+            self.derived_base_bodiless_owner.as_ref()
+        );
         emit_opt!("component_item", self.component_item.as_ref());
         if self.component_unread {
             emit!("component_unread", self.component_unread);

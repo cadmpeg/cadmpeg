@@ -72,7 +72,8 @@ pub enum NamedOwner {
     /// The scope is a candidate for the group of this owner.
     Grouped(u32),
     /// The scope names this owner and is no candidate for its group: it has the
-    /// run form, or it is a source pair without both history states.
+    /// run form, it is a source pair without both history states, or it has no
+    /// result body.
     Ungrouped(u32),
 }
 
@@ -83,13 +84,16 @@ impl NamedOwner {
     }
 }
 
-/// The owner that `scope` names. `None` only where it names none.
+/// The owner that `scope` names. A number above `u32` names no record.
 pub fn named_owner(scope: &DesignParameterScope) -> Option<NamedOwner> {
     if let Some(owner) = &scope.derived_base_owner {
         return Some(NamedOwner::Grouped(owner.record_index.value));
     }
     if let Some(run) = &scope.derived_base_run {
         return Some(NamedOwner::Ungrouped(run.owner.value));
+    }
+    if let Some(owner) = scope.derived_base_bodiless_owner {
+        return Some(NamedOwner::Ungrouped(owner.value));
     }
     let source = scope.derived_base_source.as_ref()?;
     let owner = u32::try_from(source.owner_record.value).ok()?;
@@ -123,6 +127,17 @@ pub fn can_state_no_bodies(scope: &super::scope::DesignParameterScope) -> bool {
             .derived_base_owner
             .is_none_or(|owner| owner.result_body.is_none())
         && !super::component_item::can_change_bodies(scope)
+}
+
+/// Whether `owner` is the owner reference of a frame without a result body that
+/// starts at `byte_offset` and whose kind is at `kind_offset`.
+pub fn bodiless_frame_holds(owner: Located<u32>, byte_offset: u64, kind_offset: u64) -> bool {
+    use crate::layout::derived_base_zero_body_owner as bodiless;
+
+    let at = |offset: usize| byte_offset.checked_add(u64_from_index(offset));
+    owner.value != 0
+        && at(bodiless::RECORD_INDEX) == Some(owner.offset)
+        && at(bodiless::LEN).is_some_and(|end| end <= kind_offset)
 }
 
 /// A timeline owner confirmed by the repeated owner reference.
@@ -325,7 +340,6 @@ pub struct DerivedBaseGroup<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct LeftOut {
     pub record_index: u32,
-    pub result_body: u64,
     pub reason: LeftOutReason,
 }
 
@@ -364,7 +378,6 @@ impl DerivedBaseGroup<'_> {
             };
             left_out.push(LeftOut {
                 record_index: scope.record_index,
-                result_body: source.result_body.value,
                 reason,
             });
             false

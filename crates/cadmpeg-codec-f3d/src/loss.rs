@@ -950,6 +950,9 @@ pub(crate) enum F3dLossCode {
     /// A source-pair scope is read as no part of the derive operation of its
     /// owner, although no stored record settles it.
     FeatureDerivedBaseGroupAssumed => ("feature.derived-base-group-assumed", Warning, FeatureHistoryRetained),
+    /// A derived base scope has a result body that no feature states as its
+    /// result, or its result bodies are not read.
+    FeatureDerivedBaseResultUnstated => ("feature.derived-base-result-unstated", Warning, FeatureHistoryRetained),
     /// A derive record that a feature links is read in the form that the
     /// version of its type, or of its base type, is assumed to select. The
     /// document that it names is read as the source of its derive, and a body
@@ -2010,6 +2013,7 @@ mod tests {
                 "feature.split-sketch-normal-assumed",
                 "feature.selection-sketch-or-body-assumed",
                 "feature.derived-base-group-assumed",
+                "feature.derived-base-result-unstated",
                 "feature.derived-source-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",

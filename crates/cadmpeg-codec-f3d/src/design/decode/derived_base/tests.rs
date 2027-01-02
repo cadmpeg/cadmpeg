@@ -56,6 +56,40 @@ fn a_zero_body_marker_takes_the_place_of_the_body_run() {
     assert!(!super::states_no_body(&source_frame()));
 }
 
+#[test]
+fn a_frame_without_a_body_names_its_owner_after_the_zero_count() {
+    const START: usize = 7;
+    const OWNER_MARKER: usize = START + 25;
+    // The reference near the frame end names the record after the scope.
+    let mut bytes = vec![0; START + 323];
+    bytes[START + 20] = 1;
+    for (at, record) in [(OWNER_MARKER, 40_u64), (START + 311, 61)] {
+        bytes[at] = 1;
+        bytes[at + 1..at + 9].copy_from_slice(&record.to_le_bytes());
+    }
+    let read = |bytes: &[u8]| {
+        let frame = View::over_retained(bytes)
+            .child(START, bytes.len())
+            .unwrap();
+        assert!(super::states_no_body(frame.window()));
+        super::bodiless_owner(frame)
+    };
+    assert_eq!(
+        read(&bytes),
+        Some(Located {
+            value: 40,
+            offset: 33
+        })
+    );
+    // No marker, a typed reference, no record, and an index above `u32`.
+    for (at, value) in [(0, 0), (9, 36), (1, 0), (5, 1)] {
+        let mut other = bytes.clone();
+        other[OWNER_MARKER + at] = value;
+        assert_eq!(read(&other), None, "{at}");
+    }
+    assert_eq!(read(&bytes[..OWNER_MARKER + 10]), None);
+}
+
 fn mixed_frame(bodies: &[(u64, bool)], typed_owner: bool) -> Vec<u8> {
     let mut bytes = vec![0; 19];
     bytes.push(1);

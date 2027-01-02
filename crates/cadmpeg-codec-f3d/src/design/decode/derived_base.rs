@@ -5,7 +5,8 @@
 use crate::container::ContainerScan;
 use crate::layout::{
     derived_base_mirror_companion as companion, derived_base_mirror_scope as mirror,
-    derived_base_owner_reference as owner, derived_base_zero_body_prefix as zero_body,
+    derived_base_owner_reference as owner, derived_base_zero_body_owner as bodiless,
+    derived_base_zero_body_prefix as zero_body,
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -25,7 +26,7 @@ use super::component_items::{local, names_any, registered};
 use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame};
 use super::scopes::shared_frames::zero_run_end;
 
-const MIRROR_COMPONENT: &str = "71BBEDD5-81F8-4585-816B-05908C207204";
+pub(crate) const MIRROR_COMPONENT: &str = "71BBEDD5-81F8-4585-816B-05908C207204";
 const PRESENTATION: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 
 pub(crate) fn mark_derived_base_owners(
@@ -64,10 +65,11 @@ pub(crate) fn mark_derived_base_owners(
             scope.derived_base_source = view
                 .child(start, end)
                 .and_then(|frame| derived_base_source(frame.window(), start));
-            scope.derived_base_without_bodies = can_state_no_bodies(scope)
-                && view
-                    .child(start, end)
-                    .is_some_and(|frame| states_no_body(frame.window()));
+            let bodiless = view
+                .child(start, end)
+                .filter(|frame| can_state_no_bodies(scope) && states_no_body(frame.window()));
+            scope.derived_base_without_bodies = bodiless.is_some();
+            scope.derived_base_bodiless_owner = bodiless.and_then(bodiless_owner);
         }
         let Some(view) = stream_view else {
             continue;
@@ -107,6 +109,14 @@ fn states_no_body(frame: &[u8]) -> bool {
     zeros_in(frame, zero_body::ZERO_RUN..zero_body::ZERO_BODY_MARKER)
         && frame.get(zero_body::ZERO_BODY_MARKER) == Some(&zero_body::ZERO_BODY_MARKER_VALUE)
         && zeros_in(frame, zero_body::ZERO_COUNT..zero_body::LEN)
+}
+
+/// The timeline owner that a derived base frame without a body names.
+fn bodiless_owner(frame: View<'_>) -> Option<Located<u32>> {
+    Some(Located {
+        value: plain_reference(frame, bodiless::MARKER)?,
+        offset: u64_from_index(frame.start().checked_add(bodiless::RECORD_INDEX)?),
+    })
 }
 
 pub(crate) fn mark_derived_base_runs(

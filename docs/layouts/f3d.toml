@@ -43556,6 +43556,42 @@ source = "spec"
 anchor = "Byte 19 of a zero-body frame is zero, and a zero u32 follows the marker at offset 21"
 
 [[record]]
+name = "derived_base_zero_body_owner"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/derived_base.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A zero-body frame stores a zero u32 at offset 21 and the owner reference at offset 25"
+size = 36
+note = "Offsets are relative to the primary indexed header of a zero-body derived base scope whose references use the eleven-byte form. derived_base_zero_body_prefix gives the first 25 bytes."
+
+[[record.gap]]
+offset = 0
+size = 25
+note = "The fields of derived_base_zero_body_prefix."
+
+[[record.field]]
+name = "marker"
+offset = 25
+type = "u8"
+source = "spec"
+anchor = "A zero-body frame stores a zero u32 at offset 21 and the owner reference at offset 25"
+value = 1
+
+[[record.field]]
+name = "record_index"
+offset = 26
+type = "u64"
+source = "spec"
+anchor = "A zero-body frame stores a zero u32 at offset 21 and the owner reference at offset 25"
+
+[[record.field]]
+name = "zero_run"
+offset = 34
+type = "bytes[2]"
+source = "spec"
+anchor = "A zero-body frame stores a zero u32 at offset 21 and the owner reference at offset 25"
+
+[[record]]
 name = "derived_base_feature_scope_491"
 kind = "byte"
 section = "3.1"

@@ -210,6 +210,11 @@ cadmpeg_core::named_optional_field!(
     "derived_base_run"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_derived_base_bodiless_owner,
+    Located<u32>,
+    "derived_base_bodiless_owner"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_component_item,
     super::component_item::DesignComponentItem,
     "component_item"
@@ -1373,6 +1378,9 @@ pub struct DesignParameterScope {
     /// changes no history state.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub derived_base_without_bodies: bool,
+    /// Record index of the timeline owner that such a frame names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derived_base_bodiless_owner: Option<Located<u32>>,
     /// The timeline item that creates the component of the scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_item: Option<super::component_item::DesignComponentItem>,
@@ -2073,6 +2081,13 @@ struct DesignParameterScopeSerde {
     /// Whether a derived base frame states no result body.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     derived_base_without_bodies: bool,
+    /// Owner record that a derived base frame without a result body names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_derived_base_bodiless_owner"
+    )]
+    derived_base_bodiless_owner: Option<Located<u32>>,
     /// The timeline item that creates the component of the scope.
     #[serde(
         default,
@@ -3601,6 +3616,19 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         admitted.derived_base_without_bodies = wire.derived_base_without_bodies;
+        if wire.derived_base_bodiless_owner.is_some_and(|owner| {
+            !admitted.derived_base_without_bodies
+                || !super::derived_base::bodiless_frame_holds(
+                    owner,
+                    admitted.byte_offset(),
+                    admitted.kind_offset,
+                )
+        }) {
+            return Err(DesignParameterScopePayloadError(
+                "derived_base_bodiless_owner disagrees with scope".into(),
+            ));
+        }
+        admitted.derived_base_bodiless_owner = wire.derived_base_bodiless_owner;
         if wire
             .component_item
             .is_some_and(|item| !item.frame_holds(admitted.paired_byte_offset()))
@@ -4038,6 +4066,7 @@ impl DesignParameterScope {
             derived_base_source: None,
             derived_base_run: None,
             derived_base_without_bodies: false,
+            derived_base_bodiless_owner: None,
             component_item: None,
             component_unread: false,
             paired_class_tag: draft.paired_class_tag,
