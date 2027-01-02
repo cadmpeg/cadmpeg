@@ -31,6 +31,17 @@ impl StateTableEntry<'_> {
     }
 }
 
+/// The offset behind the entries that start at `offset`, or `None` if it does
+/// not fit `usize`.
+pub(super) fn entries_end<'e, 'a: 'e>(
+    offset: usize,
+    entries: impl IntoIterator<Item = &'e StateTableEntry<'a>>,
+) -> Option<usize> {
+    entries
+        .into_iter()
+        .try_fold(offset, |end, entry| end.checked_add(entry.byte_len()))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationStateStatusTable<'a> {
     offset: usize,
@@ -39,9 +50,7 @@ pub(crate) struct OperationStateStatusTable<'a> {
 
 impl<'a> OperationStateStatusTable<'a> {
     pub(super) fn new(offset: usize, entries: NonEmpty<StateTableEntry<'a>>) -> Option<Self> {
-        entries
-            .iter()
-            .try_fold(offset, |end, entry| end.checked_add(entry.byte_len()))?;
+        entries_end(offset, entries.iter())?;
         Some(Self { offset, entries })
     }
 

@@ -1772,32 +1772,25 @@ fn pattern_rows<V>(
     value: impl Fn(&mut usize) -> Option<V>,
 ) -> Option<(NonZeroU8, BranchItems<PatternRow<V, usize>>)> {
     let payload = record.payload();
-    (payload.get(start) == Some(&0x01)).then_some(())?;
-    let declared_count @ 2.. = *payload.get(start.checked_add(1)?)? else {
-        return None;
-    };
-    let mut at = start.checked_add(2)?;
-    let row_schema_index = NonZeroU8::new(*payload.get(at)?)?;
-    let mut rows = Vec::new();
+    let row_schema_index = NonZeroU8::new(*payload.get(start.checked_add(2)?)?)?;
     let mut keys = BTreeSet::new();
-    for _ in 1..declared_count {
-        (payload.get(at) == Some(&row_schema_index.get())).then_some(())?;
-        at = at.checked_add(1)?;
+    let (rows, mut at) = BranchItems::read_with(payload, start, |unread| {
+        let row_start = payload.len().checked_sub(unread.len())?;
+        (unread.first() == Some(&row_schema_index.get())).then_some(())?;
+        let mut at = row_start.checked_add(1)?;
         let values = value(&mut at)?;
         let (instance, offset) = PatternInstance::read_row_end(payload, &mut at)?;
         keys.insert(instance.key()).then_some(())?;
-        rows.push(PatternRow {
-            values,
-            end: LocatedPatternInstance {
-                instance,
-                offset: record.payload_offset().checked_add(offset)?,
-            },
-        });
-    }
+        let end = LocatedPatternInstance {
+            instance,
+            offset: record.payload_offset().checked_add(offset)?,
+        };
+        Some((PatternRow { values, end }, at.checked_sub(row_start)?))
+    })?;
     let terminal_schema_index = row_schema_index.get().checked_sub(1)?;
     (payload.get(at) == Some(&terminal_schema_index)).then_some(())?;
     (payload.get(at.checked_add(1)?..at.checked_add(4)?) == Some(&terminal)).then_some(())?;
-    Some((row_schema_index, BranchItems::new(rows).ok()?))
+    Some((row_schema_index, rows))
 }
 
 pub(crate) fn multi_instance_output_payload_lane(

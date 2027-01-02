@@ -6,7 +6,7 @@
 use super::state_message::{OperationStateMessage, StateMessage};
 use super::state_slot_lane::StateSlotLane;
 use super::state_status::{operation_state_opaque_lane_end_at, operation_state_status_row_at};
-use super::state_table::{OperationStateStatusTable, StateTableEntry};
+use super::state_table::{entries_end, OperationStateStatusTable, StateTableEntry};
 use cadmpeg_core::nonempty::NonEmpty;
 use std::num::NonZeroUsize;
 
@@ -30,9 +30,7 @@ impl<'a> OperationStateBlock<'a> {
         entries: Vec<StateTableEntry<'a>>,
         messages: Vec<StateMessage<&'a str>>,
     ) -> Option<Self> {
-        let after_status = entries
-            .iter()
-            .try_fold(offset, |end, entry| end.checked_add(entry.byte_len()))?;
+        let after_status = entries_end(offset, &entries)?;
         messages.iter().try_fold(after_status, |end, message| {
             end.checked_add(message.byte_len())
         })?;
