@@ -5,16 +5,17 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, SketchEntity, SketchText,
-    TextContent,
+    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, SketchEntity,
+    SketchText, TextContent, TextLayout,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, Length};
 
 use super::relations::native_name;
 use super::Sketches;
-use crate::design_read::sketches::{SketchText as Stored, SketchTextSize};
+use crate::design_read::sketches::{SketchText as Stored, SketchTextPath, SketchTextSize};
 
 const NO_FORMAT: &str = "the text has no character format of its own and takes the \
                                     document's";
@@ -24,7 +25,42 @@ const POINT_SIZED: &str =
 const SIZE_UNREAD: &str =
     "the character format's size is neither a positive cap height nor a point size";
 
-pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
+/// The layout of a text whose letters are at `characters` in their order, along `curve`: a line,
+/// or a circle or an arc, which runs counterclockwise.
+pub(super) fn laid_along(
+    curve: &SketchEntity<Planar>,
+    characters: &[Point2],
+) -> Option<TextLayout<Planar>> {
+    let [first, .., last] = characters else {
+        return None;
+    };
+    let along = match curve.definition.solved_curve()? {
+        PlanarCurve::Line { start, end } => {
+            let (start, end) = (start.get(), end.get());
+            (last.u - first.u) * (end.u - start.u) + (last.v - first.v) * (end.v - start.v)
+        }
+        PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. } => {
+            let center = center.get();
+            let turn = |from: &Point2, to: &Point2| {
+                let (from, to) = (
+                    [from.u - center.u, from.v - center.v],
+                    [to.u - center.u, to.v - center.v],
+                );
+                (from[0] * to[1] - from[1] * to[0])
+                    .portable_atan2(from[0] * to[0] + from[1] * to[1])
+            };
+            let pairs = characters.iter().zip(characters.iter().skip(1));
+            pairs.map(|(from, to)| turn(from, to)).sum()
+        }
+        _ => return None,
+    };
+    (along != 0.0).then(|| TextLayout::Path {
+        curve: curve.id.clone(),
+        reversed: Some(along < 0.0),
+    })
+}
+
+pub(super) fn restate(stored: &Stored, path: Option<TextLayout<Planar>>, out: &mut Sketches) {
     let id = &stored.id;
     let content = NonBlankString::new(stored.content.clone());
     if content.is_some() && stored.outline.is_none() {
@@ -65,10 +101,17 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
         native_options,
         ..SketchEntity::new(id, stored.sketch.clone(), definition)
     };
-    let anchor = stored.anchor.and_then(FinitePoint2::new);
-    let anchor_id = SketchEntity::text_anchor_id(id);
-    let (Some(content), Some(anchor), Some(anchor_id)) = (content.clone(), anchor, anchor_id)
-    else {
+    if let Some(path) = &stored.path {
+        characters(path, &mut native_options);
+    }
+    // A text on a path stores no position of its own: it starts at its first character.
+    let anchor = match (&path, &stored.path) {
+        (Some(_), Some(path)) => path.characters.first().copied(),
+        _ => stored.anchor,
+    };
+    let anchor = anchor.and_then(FinitePoint2::new);
+    let anchor = anchor.zip(SketchEntity::text_anchor_id(id));
+    let (Some(content), Some((anchor, anchor_id))) = (content.clone(), anchor) else {
         native_options.insert(
             cadmpeg_ir::codec_name!("sldprt:text_content"),
             NativeOption::text(stored.content.as_str()),
@@ -99,11 +142,14 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
         ));
         return;
     };
-    let text = SketchText::<Planar>::new(TextContent {
-        font,
-        height: height.map(Dimension::Literal),
-        ..TextContent::new(content)
-    });
+    let text = SketchText::<Planar> {
+        layout: path,
+        ..SketchText::new(TextContent {
+            font,
+            height: height.map(Dimension::Literal),
+            ..TextContent::new(content)
+        })
+    };
     out.entities.push(entity(
         id.clone(),
         EntityDefinition::Defined {
@@ -118,6 +164,22 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
         stored.sketch.clone(),
         anchor,
     ));
+}
+
+/// Keep the position of each character of a text on `path` and the vector at right angles to its
+/// baseline, which a layout along a curve does not state.
+fn characters(path: &SketchTextPath, options: &mut NativeOptions) {
+    let places = path.characters.iter();
+    let places = places.filter_map(|at| FinitePoint3::new(Point3::new(at.u, at.v, 0.0)));
+    options.insert(
+        cadmpeg_ir::codec_name!("sldprt:text_character_positions"),
+        NativeOption::List(places.map(NativeOption::Point).collect()),
+    );
+    let normals = path.normals.iter().copied().map(NativeOption::Vector);
+    options.insert(
+        cadmpeg_ir::codec_name!("sldprt:text_character_normals"),
+        NativeOption::List(normals.collect()),
+    );
 }
 
 fn outline(stored: &Stored, out: &mut Sketches) {
@@ -154,7 +216,9 @@ mod tests {
     use cadmpeg_test_support::ids::mint;
 
     use super::*;
-    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use crate::design_read::relations::ArrayKind;
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::FiniteVector3;
 
     fn stored(size: SketchTextSize, anchor: Option<Point2>) -> Stored {
         Stored {
@@ -163,8 +227,98 @@ mod tests {
             content: "Label A".to_owned(),
             format: Some(("Font A".to_owned(), size)),
             anchor,
+            path: None,
             outline: None,
         }
+    }
+
+    #[test]
+    fn a_text_runs_along_its_curve_or_against_it() {
+        let point = |u, v| FinitePoint2::new(Point2::new(u, v)).unwrap();
+        let curve = |curve| {
+            SketchEntity::new(
+                mint::<SketchEntityId>("synthetic:test:sketch-entity#path"),
+                mint::<SketchId>("synthetic:test:sketch#one"),
+                EntityDefinition::Free(curve),
+            )
+        };
+        let line = curve(PlanarCurve::Line {
+            start: point(0.0, 0.0),
+            end: point(10.0, 0.0),
+        });
+        let circle = curve(PlanarCurve::Circle {
+            center: point(0.0, 0.0),
+            radius: PositiveLength::new(5.0).unwrap(),
+        });
+        // The letters of a long text go more than half around the circle.
+        let around = [(5.0, 0.0), (0.0, 5.0), (-5.0, 0.0), (0.0, -5.0)];
+        let around = around.map(|(u, v)| Point2::new(u, v));
+        let back = [around[3], around[2], around[1], around[0]];
+        let right = [Point2::new(1.0, 0.5), Point2::new(4.0, 0.5)];
+        let left = [right[1], right[0]];
+        for (curve, letters, expected) in [
+            (&line, &right[..], Some(false)),
+            (&line, &left, Some(true)),
+            (&line, &right[..1], None),
+            (&circle, &around, Some(false)),
+            (&circle, &back, Some(true)),
+        ] {
+            let layout = laid_along(curve, letters);
+            let against = layout.map(|layout| match layout {
+                TextLayout::Path { reversed, .. } => reversed.unwrap(),
+                TextLayout::Frame(_) => panic!("a path"),
+            });
+            assert_eq!(against, expected, "{letters:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_on_a_path_starts_at_its_first_character_and_keeps_the_place_of_each() {
+        let characters = vec![Point2::new(1.0, 0.0), Point2::new(2.0, 0.0)];
+        let up = FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap();
+        let mut stored = stored(cap_height(5.0), None);
+        stored.path = Some(SketchTextPath {
+            kind: ArrayKind::Line,
+            slot: 0,
+            characters: characters.clone(),
+            normals: vec![up; 2],
+        });
+        let path = TextLayout::Path {
+            curve: mint::<SketchEntityId>("synthetic:test:sketch-entity#path"),
+            reversed: Some(false),
+        };
+        let mut out = Sketches::default();
+        restate(&stored, Some(path.clone()), &mut out);
+        assert_eq!(out.unplaced_texts, []);
+        let [entity, anchor] = &out.entities[..] else {
+            panic!("a text and its anchor: {:?}", out.entities)
+        };
+        let EntityDefinition::Defined { form, .. } = &entity.definition else {
+            panic!("a text")
+        };
+        assert!(matches!(&**form, EntityForm::Text(text) if text.layout == Some(path)));
+        let point = |at: &Point2| FinitePoint3::new(Point3::new(at.u, at.v, 0.0)).unwrap();
+        let options = &entity.native_options;
+        assert_eq!(
+            options.get("sldprt:text_character_positions"),
+            Some(&NativeOption::List(
+                characters
+                    .iter()
+                    .map(|at| NativeOption::Point(point(at)))
+                    .collect()
+            ))
+        );
+        assert_eq!(
+            options.get("sldprt:text_character_normals"),
+            Some(&NativeOption::List(vec![NativeOption::Vector(up); 2]))
+        );
+        assert_eq!(anchor.roles[0].role, DefiningRole::Anchor);
+        assert_eq!(
+            anchor.definition,
+            EntityDefinition::Free(PlanarCurve::Point(
+                FinitePoint2::new(characters[0]).unwrap()
+            ))
+        );
     }
 
     fn cap_height(millimetres: f64) -> SketchTextSize {
@@ -184,7 +338,7 @@ mod tests {
         let mut out = Sketches::default();
         let mut outlined = stored(cap_height(4.0), None);
         outlined.outline = Some(vec![triangle.clone(), triangle.clone()]);
-        restate(&outlined, &mut out);
+        restate(&outlined, None, &mut out);
         assert!(out.texts.is_empty());
         let curves = out
             .entities
