@@ -320,7 +320,8 @@ impl<'a> DesignIndex<'a> {
                     return None;
                 }
                 let dense = self.dense_features();
-                let mut out = Vec::with_capacity(wanted.len());
+                let mut out = Vec::new();
+                out.try_reserve_exact(wanted.len()).ok()?;
                 for id in wanted {
                     let present = match dense.index.get(id) {
                         Some(&idx) => timeline.contains(cutoff, idx)?,

@@ -92,7 +92,8 @@ fn chain<'a>(
     }
     let mut slots = BTreeMap::new();
     let mut points: Vec<Point3> = Vec::new();
-    let mut curves = Vec::with_capacity(ends.len());
+    let mut curves = Vec::new();
+    curves.try_reserve_exact(ends.len()).ok()?;
     for (start, end) in ends {
         for vertex in [start, end] {
             if let std::collections::btree_map::Entry::Vacant(slot) = slots.entry(vertex) {
@@ -421,7 +422,9 @@ impl<'a> Probe<'_, 'a> {
         let mut shapes = BTreeSet::new();
         for state in self.states(&first.curve.at) {
             let mut seeds = Vec::new();
-            let mut all_groups = Vec::with_capacity(edges.len());
+            let mut all_groups = Vec::new();
+            // discarded-value: fallible pre-allocation hint; subsequent pushes stay bounded by edges.len()
+            let _ = all_groups.try_reserve_exact(edges.len());
             let mut complete = true;
             for edge in edges {
                 let groups = resolve_selection_ids(&state.matcher, &edge.curve);
