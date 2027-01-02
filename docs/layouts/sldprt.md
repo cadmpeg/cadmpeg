@@ -81,6 +81,20 @@ Parsed by:
 | 4 | 4 | `second_one` | `u32` | little | spec | little-endian u32 `1`, u32 `1` · value `1` |
 | 8 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` · value `4294967295` |
 
+## `hole_wizard_record_end_sentinel`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
+
+The end of a Hole Wizard record after its f64, in place of u32 `1` and eight zero bytes. Zero bytes up to the next object or the end of the stream follow it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `zeros` | `bytes[16]` | little | spec | sixteen zero bytes |
+| 16 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` after its f64 · value `4294967295` |
+
 ## `feature_input_shifted_scalar_trailer`
 
 Spec §2 · layout: byte offsets · size: 35 B
@@ -6819,7 +6833,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `flag` | `u32` | little | spec | a little-endian u32 (`0` or `1`), a `moSingleFaceRef_w` object and its in-context support |
+| 0 | 4 | `flag` | `u32` | little | spec | a little-endian u32 (from `0` to `9`), a `moSingleFaceRef_w` object and its in-context support |
 
 ## `fillet_entry_tail_before_10000`
 
