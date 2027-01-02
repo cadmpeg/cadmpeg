@@ -4560,10 +4560,15 @@ fn projected_contact_parameters_with_index_and_budget(
         geometry => geometry
             .and_then(|geometry| {
                 // The parameters of a point beside a cone or a spindle torus
-                // are those of the nearest point of the surface.
-                let foot = geometry
-                    .nearest_point(center)
-                    .map_or(center, cadmpeg_ir::scalar::FinitePoint3::get);
+                // are those of the nearest point of the surface. On the other
+                // surfaces the inversion of the point itself gives them.
+                let foot = matches!(
+                    geometry,
+                    SolvedSurfaceGeometry::Cone(_) | SolvedSurfaceGeometry::Torus(_)
+                )
+                .then(|| geometry.nearest_point(center))
+                .flatten()
+                .map_or(center, cadmpeg_ir::scalar::FinitePoint3::get);
                 cadmpeg_ir::eval::analytic_surface_parameters_solved(geometry, foot)
             })
             .map(Point2::from),
