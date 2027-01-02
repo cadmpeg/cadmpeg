@@ -240,9 +240,7 @@ mod tests {
         let pos = FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
 
         let mut ir = CadIr::empty();
-        ir.geometry
-            .points
-            .push(Point::new(dropped_pt.clone(), pos, None));
+        // `dropped_pt` was given up before reaching `ir`; `dropped_attr` still targets it.
         ir.geometry
             .points
             .push(Point::new(kept_pt.clone(), pos, None));
