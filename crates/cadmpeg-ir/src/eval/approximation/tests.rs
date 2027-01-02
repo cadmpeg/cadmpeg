@@ -490,6 +490,13 @@ fn a_trim_must_follow_its_edge_in_the_middle_and_in_order() {
             "fold",
             0.5,
         ),
+        (
+            1,
+            vec![0.0, 0.0, 0.01, 0.03, 0.05, 1.0, 1.0],
+            &[(0.0, 0.0), (0.1, 0.0), (0.3, 2.0), (0.5, 0.0), (10.0, 0.0)][..],
+            "spike at a knot between two samples",
+            0.9,
+        ),
     ] {
         let mut ir = crate::examples::unit_cube().unwrap();
         let pcurve = PcurveId::mint("test:model:pcurve#bad").unwrap();

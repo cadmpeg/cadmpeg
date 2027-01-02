@@ -581,3 +581,40 @@ fn cubic_through(nodes: &[(f64, [f64; 2], [f64; 2])]) -> Option<PcurveNurbs> {
     knots.push(last.0);
     PcurveNurbs::new(3, knots, PcurveNurbsPoles::Polynomial { points }, false).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::largest_miss;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+    use cadmpeg_ir::geometry::{
+        LineCurve, PlaneSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    };
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+    #[test]
+    fn a_miss_at_a_pcurve_knot_between_two_shares_is_measured() {
+        let (x, z) = (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let surface = SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(origin, z, x).unwrap());
+        let curve = SolvedCurveGeometry::Line(LineCurve::try_new(origin, x).unwrap());
+        let points =
+            [(0.0, 0.0), (0.05, 2.0), (0.1, 0.0), (1.0, 0.0)].map(|(u, v)| Point2::new(u, v));
+        let pcurve = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::new(
+                1,
+                vec![0.0, 0.0, 0.05, 0.1, 1.0, 1.0],
+                PcurveNurbsPoles::Polynomial {
+                    points: points.to_vec(),
+                },
+                false,
+            )
+            .unwrap(),
+        };
+
+        let miss = largest_miss(&pcurve, &surface, &curve, [0.0, 1.0], [0.0, 1.0])
+            .unwrap()
+            .unwrap();
+
+        assert!((miss - 2.0).abs() < 1e-9, "{miss}");
+    }
+}
