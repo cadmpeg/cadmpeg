@@ -40,21 +40,23 @@ fn the_normal_stands_behind_the_three_zero_bytes_of_the_operation_fields() {
 }
 
 #[test]
-fn an_opposed_normal_needs_its_place_a_unit_length_and_a_distance_for_caps() {
+fn an_opposed_normal_needs_its_place_a_unit_length_and_one_side_for_caps() {
     let distance = at_operation(DesignExtrudeExtent::OneSidedDistance);
     let through_all = at_operation(DesignExtrudeExtent::OneSidedThroughAll);
+    let symmetric = at_operation(DesignExtrudeExtent::SymmetricDistance);
     let opposed = DesignExtrudeOpposedNormal {
         normal: Vector3::new(0.0, 0.0, -1.0),
         normal_offset: 46,
         caps: Some(DesignExtrudeCapSide::AgainstSketch),
     };
     assert!(opposed_normal_admitted(opposed, distance));
-    assert!(!opposed_normal_admitted(opposed, through_all));
+    assert!(opposed_normal_admitted(opposed, through_all));
+    assert!(!opposed_normal_admitted(opposed, symmetric));
     let undecided = DesignExtrudeOpposedNormal {
         caps: None,
         ..opposed
     };
-    assert!(opposed_normal_admitted(undecided, through_all));
+    assert!(opposed_normal_admitted(undecided, symmetric));
     let mut reversed = distance;
     if let Some(common) = crate::test_support::extrusion::shifted_mut(&mut reversed) {
         common.direction_reversed = true;

@@ -39,7 +39,9 @@ use super::sweep_witness::EPS_PAIR_ANGLE_RAD;
 use super::{sketch_chain, Out, Reader};
 use crate::axis_tail::AxisTail;
 use crate::carchive::boundary::{BoundarySection, ContactDirection, CONTACT_FREE};
-use crate::carchive::reader::{MemberPart, SweepTwist, WalkedEntity, WalkedSweepCurve};
+use crate::carchive::reader::{
+    MemberPart, SweepTwist, WalkedEntity, WalkedSweepCurve, WalkedSweepSection,
+};
 use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
 use crate::design_read::SweepPath;
@@ -459,6 +461,7 @@ impl Reader<'_> {
     }
 }
 
+const UNREAD_SECTION: &str = "the section of a sweep";
 const EPS_SECTION_DIAMETER_MM: f64 = 1.0e-6;
 /// The dimension of a twist can be rounded as it is shown.
 const EPS_TWIST_DIMENSION_RAD: f64 = 1.0e-3;
@@ -526,15 +529,22 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         .and_then(|stored| stored.radius)
         .map(|radius| 2.0 * radius.get())
         .or_else(|| Some(walked?.options?.diameter_m? * NATIVE_TO_IR));
-    let section = match diameter {
-        Some(diameter) => SweepSection::Generated {
+    let section = match (diameter, walked.map(|sweep| &sweep.section)) {
+        (Some(diameter), _) => SweepSection::Generated {
             shape: SectionShape::Circle {
                 diameter: reader.section_diameter(diameter),
                 inner_diameter: None,
             },
             turn: None,
         },
-        None => {
+        (None, Some(WalkedSweepSection::Face(face))) => {
+            let face = face.as_ref().and_then(|face| reader.entity(face));
+            SweepSection::Profile(match named(std::iter::once(face)) {
+                Some(picks) => reader.selection(picks),
+                None => reader.unread_picks(UNREAD_SECTION),
+            })
+        }
+        (None, _) => {
             use crate::design_read::nodes::Profile;
             let from_node = match context.stated_profiles.get(&reader.record.id) {
                 Some(Profile::Sketch(sketch)) => {
@@ -573,7 +583,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             SweepSection::Profile(
                 profile
                     .or_else(|| reader.sketch(&walked_section?.id))
-                    .unwrap_or_else(|| reader.unread_picks("the section of a sweep")),
+                    .unwrap_or_else(|| reader.unread_picks(UNREAD_SECTION)),
             )
         }
     };

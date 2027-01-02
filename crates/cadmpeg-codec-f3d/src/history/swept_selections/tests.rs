@@ -117,6 +117,7 @@ fn bound_under(
         extrusion.inferred = inferred;
         let sources = Sources {
             scopes: &scopes,
+            scope_histories: &ScopeHistories::default(),
             groups: &groups,
             faces: &[],
             bodies: &[],
@@ -558,11 +559,19 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
 /// where they are several.
 #[test]
 fn a_limit_of_a_body_states_no_member_slots_where_it_has_several_faces() {
-    for (faces, member_slots) in [(vec![7], vec![None]), (vec![7, 8], Vec::new())] {
+    for (faces, elsewhere, slots, member_slots) in [
+        (vec![7], false, vec![7], vec![None]),
+        (vec![7, 8], false, vec![7, 8], Vec::new()),
+        (vec![7, 8], true, Vec::new(), Vec::new()),
+    ] {
         let mut scopes = [scope()];
+        let scope_histories = crate::test_support::history::settled_histories([(
+            SCOPE.to_owned(),
+            "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
+        )]);
         let role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
         let mut groups = [group(80, 90, &[91], role)];
-        let body = DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
+        let mut body = DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
             id: "f3d:Design/BulkStream.dat:design-body-recipe-operand#91".to_owned(),
             scope_record_index: 80,
             owner: DesignOperandOwner::Group {
@@ -598,15 +607,17 @@ fn a_limit_of_a_body_states_no_member_slots_where_it_has_several_faces() {
             resolved_face_slot: None,
             resolved_body_state_id: Some(4),
             resolved_body_slot: Some(1),
-            resolved_body_face_slots: faces.clone(),
+            resolved_body_face_slots: faces,
             next_record_index: 95,
             next_byte_offset: 300,
         })
         .unwrap();
+        body.resolved_brep_source = elsewhere.then(|| "b.smbh".to_owned());
         let profile = PlanarProfileRef::Sketch(sketch(1).id);
         let extrusion = new_body(&scopes[0], ProfileRef::Planar(profile));
         let sources = Sources {
             scopes: &scopes,
+            scope_histories: &scope_histories,
             groups: &groups,
             faces: &[],
             bodies: &[body],
@@ -620,8 +631,8 @@ fn a_limit_of_a_body_states_no_member_slots_where_it_has_several_faces() {
         let selected = read((&[extrusion], &Targets::default()), &[], &sources);
         selected.state(&mut scopes, &mut groups);
         let [group] = groups;
-        let selected = group.selected.expect("the faces of the body");
-        assert_eq!(selected.slots, faces);
+        let selected = group.selected.expect("the body limits the extrusion");
+        assert_eq!(selected.slots, slots);
         assert_eq!(selected.member_slots, member_slots);
     }
 }
@@ -666,6 +677,7 @@ fn the_curves_of_the_selected_spatial_profiles_are_the_profile_of_an_extrusion()
                 &[],
                 &Sources {
                     scopes: &scopes,
+                    scope_histories: &ScopeHistories::default(),
                     groups: &[],
                     faces: &[],
                     bodies: &[],

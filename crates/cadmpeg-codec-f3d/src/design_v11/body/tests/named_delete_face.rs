@@ -58,7 +58,10 @@ fn named_delete_faces_project_with_their_healing_mode_and_display_label() {
         for label in ["Remove selected faces", "Face \u{1f30a}"] {
             let scopes = [parsed(&named_delete_scope(kind, label))];
             let timelines = crate::design::test_support::synthetic_feature_timelines(&scopes);
-            let ordinals = crate::design::features::ordinals(&scopes, &timelines);
+            let ordinals = crate::design::features::ordinals(
+                &scopes,
+                crate::design::test_support::order_of(&timelines),
+            );
             let features = crate::design::features::read(&scopes, &ordinals, &[], &mut Vec::new());
             assert_eq!(features.len(), 1);
             assert_eq!(features[0].name, label);

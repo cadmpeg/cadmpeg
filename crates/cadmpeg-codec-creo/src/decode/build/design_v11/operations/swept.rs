@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Extrudes and revolves.
+//! Extrudes, revolves, and sweeps along a path.
 //!
 //! A resolved travel is stated against the sketch's frame where possible,
 //! and as a model-space vector when that frame is unread.
@@ -9,11 +9,14 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
+use cadmpeg_ir::design::ops::swept::{
+    Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve, SpineLimits, Sweep, SweepControls,
+    SweepSection,
+};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure, Targets,
 };
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroLength};
 
@@ -136,6 +139,48 @@ pub(super) fn revolve(
             span,
             native_options,
             ..Revolve::new(selections::profile(&value.profile, holder, stated), output)
+        })),
+    }
+}
+
+fn path(
+    value: &operation::SweepPath,
+    holder: &FeatureId,
+    stated: &Stated<'_>,
+) -> Option<OrderedSelection> {
+    let owner = stated.owners.owner(&value.sketch)?;
+    (owner == holder || stated.names.precedes(owner, holder)).then_some(())?;
+    selections::named(match &value.curves {
+        Some(curves) => curves
+            .iter()
+            .map(|curve| Picked::new(PickTarget::SketchEntity(curve.clone())))
+            .collect(),
+        None => vec![Picked::new(PickTarget::Sketch(value.sketch.clone()))],
+    })
+}
+
+pub(super) fn sweep(
+    value: &operation::Sweep,
+    holder: &FeatureId,
+    stated: &Stated<'_>,
+    native_options: NativeOptions,
+) -> Projected {
+    let path = value
+        .path
+        .as_ref()
+        .and_then(|value| path(value, holder, stated))
+        .unwrap_or_else(selections::unread);
+    Projected {
+        partial: true,
+        operation: FeatureOperation::Sweep(Box::new(Sweep {
+            native_options,
+            ..Sweep::new(
+                SweepSection::Profile(selections::profile(&value.profile, holder, stated)),
+                path,
+                SweepControls::new(),
+                SpineLimits::new(),
+                output(value.effect, value.solid.clone()),
+            )
         })),
     }
 }

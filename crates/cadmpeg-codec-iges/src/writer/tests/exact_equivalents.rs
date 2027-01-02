@@ -77,18 +77,6 @@ fn cube_with(rows: [[f64; 4]; 3]) -> CadIr {
     ir
 }
 
-fn assert_rows_eq(actual: Option<Transform>, expected: [[f64; 4]; 3]) {
-    let actual = actual
-        .expect("the body reads back with a transform")
-        .affine_rows();
-    for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
-        assert!(
-            (actual - expected).abs() <= 1.0e-12,
-            "{actual} != {expected}"
-        );
-    }
-}
-
 fn transformed(rows: [[f64; 4]; 3], point: [f64; 3]) -> [f64; 3] {
     rows.map(|row| {
         row[0].mul_add(
@@ -221,7 +209,7 @@ fn oriented_normal(ir: &CadIr, face: &Face) -> ([f64; 3], [f64; 3]) {
 }
 
 #[test]
-fn a_translated_solid_writes_a_type_124_form_0_and_reads_back_placed() {
+fn a_translated_solid_is_placed_into_its_geometry() {
     let rows = [
         [0.0, -1.0, 0.0, 5.0],
         [1.0, 0.0, 0.0, -2.0],
@@ -233,15 +221,19 @@ fn a_translated_solid_writes_a_type_124_form_0_and_reads_back_placed() {
         "{losses:#?}"
     );
     let entries = directory(&bytes);
-    assert!(entries.contains(&(124, 0)), "{entries:?}");
     assert!(entries.contains(&(186, 0)), "{entries:?}");
     let read = decoded_with(&bytes, &[]);
     assert_eq!(read.geometry.bodies.len(), 1);
-    assert_rows_eq(read.geometry.bodies[0].transform, rows);
+    assert_eq!(read.geometry.bodies[0].transform, None);
+    let expected = positions(&cube_with(rows))
+        .into_iter()
+        .map(|point| transformed(rows, point))
+        .collect::<Vec<_>>();
+    assert_points_contain(&positions(&read), &expected);
 }
 
 #[test]
-fn a_mirrored_solid_writes_a_type_124_form_1_and_reads_back_placed() {
+fn a_mirrored_solid_is_placed_into_its_geometry() {
     let rows = [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -252,10 +244,14 @@ fn a_mirrored_solid_writes_a_type_124_form_1_and_reads_back_placed() {
         charged(&losses, "iges/writer.body-omitted").is_empty(),
         "{losses:#?}"
     );
-    assert!(directory(&bytes).contains(&(124, 1)));
     let read = decoded_with(&bytes, &[]);
     assert_eq!(read.geometry.bodies.len(), 1);
-    assert_rows_eq(read.geometry.bodies[0].transform, rows);
+    assert_eq!(read.geometry.bodies[0].transform, None);
+    let expected = positions(&cube_with(rows))
+        .into_iter()
+        .map(|point| transformed(rows, point))
+        .collect::<Vec<_>>();
+    assert_points_contain(&positions(&read), &expected);
 }
 
 #[test]

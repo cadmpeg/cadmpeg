@@ -99,6 +99,7 @@ pub(crate) struct ExternalReference {
 struct OuterContainerInventory {
     has_declarations: bool,
     declared_classes: Vec<String>,
+    document_identities: Vec<[u8; 16]>,
     resolved: Vec<OuterContainerDeclaration>,
 }
 
@@ -1195,6 +1196,7 @@ pub struct V5OuterStreamView<'a> {
     data: &'a [u8],
     outer: Option<InnerDir>,
     declarations: Vec<OuterContainerDeclaration>,
+    document_identities: Vec<[u8; 16]>,
     kind: V5DocumentKind,
 }
 
@@ -1226,6 +1228,7 @@ impl<'a> V5OuterStreamView<'a> {
             data,
             outer,
             declarations: inventory.resolved,
+            document_identities: inventory.document_identities,
             kind,
         })
     }
@@ -1273,6 +1276,21 @@ impl<'a> V5OuterStreamView<'a> {
     pub fn last_save_version(&self) -> Option<String> {
         let summary = summary_information(self.data, self.outer.as_ref())?;
         Some(summary.last_save_version?.summary())
+    }
+
+    /// The identities that a link to this document can state (`catia.md`
+    /// §3.7.3): the identifier of each framed declaration whose base class is
+    /// `CATFeatCont`, in declaration order. A copy of a document keeps them.
+    #[must_use]
+    pub fn document_identities(&self) -> &[[u8; 16]] {
+        &self.document_identities
+    }
+
+    /// The time at which the document was saved, in seconds since 1970-01-01,
+    /// when unique in the outer `CATPropertySets` streams.
+    #[must_use]
+    pub fn saved_unix_seconds(&self) -> Option<u32> {
+        summary_information(self.data, self.outer.as_ref())?.saved_unix_seconds
     }
 }
 
@@ -1841,8 +1859,8 @@ fn container_inventory(data: &[u8], outer: Option<&InnerDir>) -> OuterContainerI
     match outer {
         Some(outer) => outer_container_inventory(data, outer),
         None => OuterContainerInventory {
-            declared_classes: parse_outer_container_declarations(data, |_| None).declared_classes,
-            ..OuterContainerInventory::default()
+            has_declarations: false,
+            ..parse_outer_container_declarations(data, |_| None)
         },
     }
 }
@@ -1924,6 +1942,9 @@ const DECLARATION_PREFIX: &[u8] = b"\x01\x00\x6c\x00\x02\x00\x00\x00";
 const CLASS_BLOCK: &[u8] = b"\x02\x00\x81\x20";
 const DECLARATION_TERMINAL: &[u8] = b"\x03\x00\xf7\x00\x03\x00\x00\x00";
 
+/// The base class of a declaration whose identifier names the document.
+const DOCUMENT_BASE_CLASS: &str = "CATFeatCont";
+
 const INLINE_CONTENT: [u8; 2] = [0xfc, 0x3f];
 const FIRST_CONTENT_BLOCK: u16 = 4;
 
@@ -1931,6 +1952,7 @@ struct FramedDeclaration<'a> {
     class_name: &'a str,
     base_class: &'a str,
     ordinal: u32,
+    identifier: [u8; 16],
     stream_key: String,
     primary_table: bool,
     inline_content: bool,
@@ -1956,6 +1978,9 @@ fn parse_outer_container_declarations(
         let Some(framed) = framed_declaration(data, start) else {
             continue;
         };
+        if framed.base_class == DOCUMENT_BASE_CLASS {
+            inventory.document_identities.push(framed.identifier);
+        }
         let stream_name = resolve(&framed.stream_key);
         if framed.primary_table || stream_name.is_some() {
             inventory.has_declarations = true;
@@ -2030,6 +2055,7 @@ fn framed_declaration(data: &[u8], start: usize) -> Option<FramedDeclaration<'_>
         class_name,
         base_class,
         ordinal: View::u32_le_at(data, start.checked_add(12)?)?,
+        identifier: *uuid.first_chunk()?,
         stream_key: format!("{word0:x}_{first:x}_{middle:08x}_{last:x}"),
         primary_table: table == PRIMARY_DECLARATION_TABLE.as_slice(),
         inline_content: stores_inline_content(data, start, uuid_end).unwrap_or(false),

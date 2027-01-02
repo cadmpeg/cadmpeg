@@ -30,6 +30,7 @@ use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, s
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
 
+mod external;
 mod projection;
 
 pub(super) const HORIZ_CLASS: &str = "CLSID_JHoriz2d";
@@ -1014,6 +1015,9 @@ fn project_offset(
     }
     if proxy_sources == count {
         return projection::project_proxy_offset(rctx, object, &raw_pairs);
+    }
+    if let Some(outcome) = external::project_offset(rctx, object, &raw_pairs)? {
+        return Ok(outcome);
     }
     if sketch_sources != count {
         return Ok(MemberOutcome::Unread(

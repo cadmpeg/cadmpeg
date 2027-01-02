@@ -14,11 +14,36 @@ use super::stored_rings::{member_selections, Loop, Ring, StoredRegion};
 use super::transition_check::{lies_on, profile_groups};
 use super::{ScopedExtrudeProfileResolution, SketchCurveSelectionResolution};
 use crate::design::geometry::counted_incidence::named_pieces::{parts_of_ring, NamedPart};
+use crate::design::geometry::point_on_sketch_curve;
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
-use crate::design::sketches::{Sketch, SketchEntityUse};
+use crate::design::sketches::{Sketch, SketchEntityUse, SketchGeometry};
+
+/// The course of a named curve.
+enum Course {
+    Segment(PlanarSegment),
+    /// A spline or an ellipse.
+    Curved(SketchGeometry),
+}
+
+impl Course {
+    fn of(geometry: &SketchGeometry) -> Option<Self> {
+        if let Some(segment) = geometry.whole_segment() {
+            return Some(Self::Segment(segment));
+        }
+        geometry.curve()?;
+        Some(Self::Curved(geometry.clone()))
+    }
+
+    fn passes(&self, point: Point2, tolerance: f64) -> bool {
+        match self {
+            Self::Segment(segment) => segment.distance(point) <= tolerance,
+            Self::Curved(geometry) => point_on_sketch_curve(point, geometry, tolerance),
+        }
+    }
+}
 
 pub(super) struct RingNames {
-    named: Vec<(SketchEntityId, PlanarSegment)>,
+    named: Vec<(SketchEntityId, Course)>,
     omitted: FastSet<SketchEntityId>,
     /// The curves that the exterior rings of the first regions name.
     outline: FastSet<SketchEntityId>,
@@ -31,11 +56,14 @@ pub(super) struct RingNames {
 impl RingNames {
     #[cfg(test)]
     pub(super) fn new(
-        named: Vec<(SketchEntityId, PlanarSegment)>,
+        named: Vec<(SketchEntityId, SketchGeometry)>,
         omitted: FastSet<SketchEntityId>,
     ) -> Self {
+        let named = named
+            .into_iter()
+            .map(|(curve, geometry)| Some((curve, Course::of(&geometry)?)));
         Self {
-            named,
+            named: named.collect::<Option<_>>().expect("curves"),
             omitted,
             outline: FastSet::default(),
             parts: Vec::new(),
@@ -51,8 +79,7 @@ impl RingNames {
     /// The names of the rings of `scope` in `sketch`. A persistent identity is
     /// a value of a counter, so a curve with an identity below a named one was
     /// there when the rings were stored. `None` when a ring is not read, when
-    /// the Sketch holds no named curve, or when a named curve is no line,
-    /// circle or arc.
+    /// the Sketch holds no named curve, or when a named curve is text.
     pub(super) fn of_extrude(
         scope: &DesignParameterScope,
         sketch: &Sketch,
@@ -88,7 +115,7 @@ impl RingNames {
                 if around.contains(&primary) {
                     outline.insert(id.clone());
                 }
-                named.push((id, entity.geometry.whole_segment()?));
+                named.push((id, Course::of(&entity.geometry)?));
             } else if primary < highest && curve.tail_marker != Some(1) {
                 omitted.insert(id);
             }
@@ -138,7 +165,7 @@ impl RingNames {
             && self
                 .named
                 .iter()
-                .all(|(_, named)| named.distance(point) > tolerance)
+                .all(|(_, named)| !named.passes(point, tolerance))
     }
 
     /// What the named curves say that lie on a curve of `idle` and on none of

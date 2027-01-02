@@ -49,6 +49,7 @@ mod sheet_metal_walls;
 mod sketch_arc_normal;
 mod sketch_bspline;
 mod sketch_stored_geometry;
+mod source_replay;
 mod sprocket_outlines;
 mod text_outlines;
 mod transient_placement;

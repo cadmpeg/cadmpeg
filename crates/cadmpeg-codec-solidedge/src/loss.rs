@@ -98,9 +98,11 @@ pub(crate) enum SolidEdgeLossCode {
     SketchDimensionPointsAssumed,
     SketchDimensionKindAssumed,
     SketchDimensionReferenceAssumed,
+    SketchExtremePointAssumed,
     SketchDimensionFormulaUnread,
     SketchProxyTagAssumed,
     SketchProjectedOperandAssumed,
+    SketchExternalProjectionUnchecked,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
     SketchArcFieldAssumed,
@@ -111,6 +113,7 @@ pub(crate) enum SolidEdgeLossCode {
     SketchCurrentMemberAssumed,
     SketchSharedCurveLinkNotTransferred,
     FeatureExtentUnread,
+    FeatureAxisSourceUnread,
     FeatureRevolveSenseAssumed,
     FeatureRevolveAngleAssumed,
     FeatureLoftGuidesAssumed,
@@ -571,6 +574,10 @@ impl SolidEdgeLossCode {
                 "sketch.dimension-reference-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SketchExtremePointAssumed => (
+                "sketch.extreme-point-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SketchDimensionFormulaUnread => (
                 "sketch.dimension-formula-unread",
                 LossTaxonomy::RecordNotTyped,
@@ -580,6 +587,10 @@ impl SolidEdgeLossCode {
             }
             Self::SketchProjectedOperandAssumed => (
                 "sketch.projected-operand-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchExternalProjectionUnchecked => (
+                "sketch.external-projection-unchecked",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureFolderNameUnread => (
@@ -616,6 +627,10 @@ impl SolidEdgeLossCode {
             Self::FeatureProfileSideAssumed => (
                 "feature.profile-side-assumed",
                 LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::FeatureAxisSourceUnread => (
+                "feature.axis-source-unread",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::FeatureRevolveSenseAssumed => (
                 "feature.revolve-sense-assumed",
@@ -1304,6 +1319,7 @@ mod tests {
             SolidEdgeLossCode::SketchRelationDisagrees,
             SolidEdgeLossCode::SketchFixedPointAssumed,
             SolidEdgeLossCode::SketchProjectionEndsDiffer,
+            SolidEdgeLossCode::SketchExternalProjectionUnchecked,
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
             SolidEdgeLossCode::FeatureHelixCutoutAssumed,
@@ -1320,6 +1336,10 @@ mod tests {
             (
                 SolidEdgeLossCode::SketchProjectionEndsDiffer,
                 "sketch.projection-ends-differ",
+            ),
+            (
+                SolidEdgeLossCode::SketchExternalProjectionUnchecked,
+                "sketch.external-projection-unchecked",
             ),
             (
                 SolidEdgeLossCode::FeatureLoftCutoutAssumed,
@@ -1348,6 +1368,10 @@ mod tests {
             (
                 SolidEdgeLossCode::FeaturePatternCurveAssumed,
                 "feature.pattern-curve-assumed",
+            ),
+            (
+                SolidEdgeLossCode::FeatureAxisSourceUnread,
+                "feature.axis-source-unread",
             ),
             (
                 SolidEdgeLossCode::SheetMetalTabAssumed,

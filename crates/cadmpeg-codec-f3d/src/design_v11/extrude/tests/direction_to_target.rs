@@ -644,6 +644,39 @@ fn a_profile_face_gives_the_profile_plane() {
 }
 
 #[test]
+fn the_places_of_a_profile_face_and_a_target_face_give_the_side_of_its_offset() {
+    for (z, facing_down, offset, expected) in [
+        (8.0, false, 2.0, Some(parameter(0))),
+        (8.0, true, 2.0, Some(negated(0))),
+        (-8.0, false, 2.0, Some(negated(0))),
+        (-8.0, true, 2.0, Some(parameter(0))),
+        (-8.0, false, 9.0, None),
+    ] {
+        for down in [false, true] {
+            let document =
+                over_face_at(z, to_target(true), UP, facing_down).groups([end(1, 120, 121)]);
+            let document = length(document, "Side1Offset", offset);
+            let stated = of_face(document, down, 28).stated();
+            let case = format!("{z} {facing_down} {offset} {down}");
+            assert_eq!(
+                target(limits(&stated).1).1,
+                expected.clone().map(LimitOffset::Distance).as_ref(),
+                "{case}"
+            );
+            assert_eq!(
+                stated.lost("the side of a target offset"),
+                expected.is_none(),
+                "{case}"
+            );
+            assert!(
+                !stated.noted(F3dLossCode::FeatureExtrudeTargetOffsetAssumed),
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
 fn two_targets_with_inclined_plane_settle_order() {
     let inclined = Vector3::new(0.6, 0.0, 0.8);
     for (stored, assumed) in [(false, false), (true, true)] {
