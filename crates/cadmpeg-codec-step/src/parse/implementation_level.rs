@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part 21 grammar selected by a `FILE_DESCRIPTION` declaration.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ImplementationLevel {
     LegacyEdition1,

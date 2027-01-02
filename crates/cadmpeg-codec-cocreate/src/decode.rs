@@ -4,6 +4,8 @@
 //! [`cadmpeg_ir::CadIr`].
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::{CadIr, SourceFidelity, SourceMeta};
 
 use crate::container::{self, insert_attribute, OpenedSource, TransportKind, MAX_ZIP_PROBES};
@@ -31,6 +34,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         ..DecodeState::default()
     };
 
+    let mut given_up = Vec::new();
     let dialect = match &opened.source {
         OpenedSource::Stream {
             transport,
@@ -49,7 +53,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             parsed.dialect
         }
         OpenedSource::Archive { dialect, snapshot } => {
-            decode_archive(ctx, *dialect, snapshot, &mut state)?;
+            decode_archive(ctx, root, *dialect, snapshot, &mut state, &mut given_up)?;
             *dialect
         }
     };
@@ -59,6 +63,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         dialect.layers(state.declared),
         state.attributes,
     ));
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(
+        given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut state.losses,
+    )?;
     ir.finalize();
 
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
@@ -66,7 +78,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     Ok(Decoded {
         ir,
-        source_fidelity: SourceFidelity::for_root(root),
+        source_fidelity,
         body,
     })
 }
@@ -244,9 +256,11 @@ struct AggregateCounts {
 
 fn decode_archive(
     ctx: &DecodeContext<'_>,
+    root: View<'_>,
     dialect: CoCreateDialect,
     snapshot: &ArchiveSnapshot<'_>,
     state: &mut DecodeState,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
     let mut total_members: u64 = 0;
     let mut sdpc_members: u64 = 0;
@@ -360,9 +374,14 @@ fn decode_archive(
         let Some(entry) = snapshot.entries().get(idx) else {
             continue;
         };
-        if let Some((inner_transport, parsed)) =
-            container::read_zip_stream_member(ctx, snapshot, entry, &mut state.losses)?
-        {
+        if let Some((inner_transport, parsed)) = container::read_zip_stream_member(
+            ctx,
+            root,
+            snapshot,
+            entry,
+            &mut state.losses,
+            given_up,
+        )? {
             signatures.insert(parsed.signature.kind.label());
             inner_transports.insert(inner_transport.label());
             merged_meta.merge_missing_from(&parsed.metadata);

@@ -22,10 +22,11 @@ use cadmpeg_ir::transform::Transform;
 use super::source::{self, Graph};
 use crate::design::cell_content::formula::{self, Kind, Path, Python, Reference, Scope, Value};
 use crate::design::neutral::{self, stored_unit, Assigned, Operand, Operands};
-use crate::design::v11::parameters::{property_kind, property_python, property_quantity};
+use crate::design::v11::parameters::{property_kind, property_python};
 use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, ObjectRecord, PropertyRecord};
+use crate::property_type::{link_form, property_quantity, property_type, LinkForm, StoredKind};
 
 const COMPUTED: [&str; 10] = [
     "OpStartDepth",
@@ -129,6 +130,8 @@ impl Stored {
 
     fn of(graph: &Graph<'_>, property: &PropertyRecord, sub: &[&str]) -> Option<Self> {
         let name = property.type_name.strip_prefix("App::Property")?;
+        let stated =
+            property_type(&property.type_name).map_or(StoredKind::Other, |spec| spec.value);
         match (name, sub) {
             ("VectorDistance" | "Position", [axis]) => Self::quantity(
                 source::component(property, axis)?,
@@ -140,7 +143,7 @@ impl Stored {
             ("Placement", ["Base", axis]) => {
                 Self::quantity(source::base(property, axis)?, Unit::from(UnitSymbol::Mm))
             }
-            ("Bool", []) => {
+            (_, []) if stated == StoredKind::Boolean => {
                 let flag = source::flag(property)?;
                 Some(Self {
                     kind: ValueKind::Boolean,
@@ -149,7 +152,7 @@ impl Stored {
                     unit: Unit::default(),
                 })
             }
-            ("Enumeration", []) => {
+            (_, []) if stated == StoredKind::Enumeration => {
                 let selected = Enumeration::of(property)?;
                 if selected.has_own_entries() {
                     match selected.label() {
@@ -161,30 +164,34 @@ impl Stored {
                     Self::integer(selected.signed_index()?)
                 }
             }
-            ("String" | "File" | "FileIncluded" | "Font", []) => {
+            (_, []) if matches!(stated, StoredKind::Text | StoredKind::FileIncluded) => {
                 Self::text(source::value(property)?.to_owned())
             }
-            ("StringList", []) => Self::text(source::strings(property).join("\n")),
-            ("Integer" | "IntegerConstraint" | "Percent", []) => {
-                Self::integer(source::integer(property)?)
+            (_, []) if stated == StoredKind::StringList => {
+                Self::text(source::strings(property).join("\n"))
             }
-            (
-                "Link" | "LinkGlobal" | "LinkChild" | "LinkHidden" | "LinkList" | "LinkListGlobal",
-                [],
-            ) => Self::text(
-                property
-                    .links()
-                    .iter()
-                    .flatten()
-                    .filter_map(|target| {
-                        Some(graph.names.object(target.object()?)?.name().as_str())
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            (name, []) => {
-                let unit =
-                    named_unit(property).or_else(|| property_quantity(name).map(stored_unit))?;
+            (_, []) if stated == StoredKind::Integer => Self::integer(source::integer(property)?),
+            (_, [])
+                if matches!(
+                    link_form(&property.type_name),
+                    Some(LinkForm::Link | LinkForm::LinkList)
+                ) =>
+            {
+                Self::text(
+                    property
+                        .links()
+                        .iter()
+                        .flatten()
+                        .filter_map(|target| {
+                            Some(graph.names.object(target.object()?)?.name().as_str())
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            }
+            (_, []) => {
+                let unit = named_unit(property)
+                    .or_else(|| property_quantity(&property.type_name).map(stored_unit))?;
                 Self::quantity(source::number(property)?, unit)
             }
             _ => None,
@@ -277,14 +284,11 @@ impl<'a> Parameters<'a> {
             .names
             .property(object, "ExpressionEngine")
             .into_iter()
-            .flat_map(PropertyRecord::values)
+            .flat_map(PropertyRecord::bindings)
         {
-            let path = value.attributes.get("path");
-            let text = value.attributes.get("expression");
-            if let (Some(path), Some(text)) = (path, text) {
-                let path = path.trim_start_matches('.');
-                if !path.is_empty() && !text.trim().is_empty() {
-                    expressions.insert(path.to_owned(), text.as_str());
+            if let Some(text) = value.expression {
+                if !value.path.is_empty() && !text.trim().is_empty() {
+                    expressions.insert(value.path.to_owned(), text);
                 }
             }
         }
@@ -735,8 +739,12 @@ impl<'p, 'a> Fields<'p, 'a> {
         read: impl Fn(&str) -> Option<T>,
     ) -> Option<Choice<T>> {
         let property = self.property(name)?;
-        let Some(option) = Enumeration::of(property).and_then(|selected| selected.label()) else {
-            if source::integer(property).is_some() {
+        let selected = Enumeration::of(property);
+        let Some(option) = selected.and_then(|selected| selected.label()) else {
+            if selected
+                .and_then(|selected| selected.signed_index())
+                .is_some()
+            {
                 self.charge(&format!("{name} stores an index with no list item"));
             }
             return None;

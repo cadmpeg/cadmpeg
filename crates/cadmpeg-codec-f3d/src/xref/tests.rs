@@ -836,3 +836,22 @@ fn attributed_legacy_placement_reads_a_null_leading_element_with_an_assumed_disc
         .iter()
         .any(|loss| loss.code == F3dLossCode::XrefPlacementUndecoded.kind()));
 }
+
+#[test]
+fn legacy_path_readers_reject_declared_counts_larger_than_remaining_bytes() {
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let mut leading = vec![0_u8; prefix::TARGET_REFERENCE + 4];
+    let declared = u32::try_from(super::LEADING_PATH_ELEMENTS_MAX + 1).expect("u32 count");
+    leading[prefix::PATH_COUNT..prefix::PATH_COUNT + 4].copy_from_slice(&declared.to_le_bytes());
+    assert!(super::legacy_leading_path_placement_details(&leading).is_none());
+
+    let mut members = Vec::new();
+    members.extend_from_slice(&3_u32.to_le_bytes());
+    members.extend_from_slice(b"abc");
+    members.extend_from_slice(&[0_u8; 8]);
+    members.extend_from_slice(&0_u32.to_le_bytes());
+    members.push(1);
+    members.extend_from_slice(&4096_u32.to_le_bytes());
+    assert!(super::legacy_occurrence_path_members(&members).is_none());
+}

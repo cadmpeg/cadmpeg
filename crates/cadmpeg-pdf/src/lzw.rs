@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 32000-1 §7.4.4.2 `LZWDecode` filter with configurable `EarlyChange`.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
@@ -19,12 +20,18 @@ pub(crate) fn decode_lzw<'a>(
 ) -> Result<View<'a>, CodecError> {
     let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
     let mut bits = MsbBitReader::new(input);
-    let mut table: Vec<Vec<u8>> = Vec::with_capacity(MAX_DICT_SIZE);
+    let mut table: Vec<Vec<u8>> = Vec::new();
+    table
+        .try_reserve_exact(MAX_DICT_SIZE)
+        .map_err(|_| CodecError::Malformed("LZW dictionary allocation failed".into()))?;
     reset_table(&mut table);
 
     let mut code_size: u8 = 9;
     let mut prev: Option<Vec<u8>> = None;
-    let mut out_chunk = Vec::with_capacity(8_192);
+    let mut out_chunk = Vec::new();
+    out_chunk
+        .try_reserve_exact(8_192)
+        .map_err(|_| CodecError::Malformed("LZW output chunk allocation failed".into()))?;
 
     while let Some(code) = bits.read_bits(code_size) {
         if code == EOD_CODE {

@@ -9,6 +9,8 @@
 //! A feature whose traces or sections do not read stays unresolved and
 //! adds `feature.extent-unread`.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::extents::{output, FeatureSlots};
 use crate::feature_list::{
@@ -166,7 +168,7 @@ fn sweep(
     let path = trace(cluster, types, listed, ir, object.id, *path, "path")?;
     let mut incomplete = !path.stated;
     let mut dropped = path.losses;
-    let mut sections = Vec::with_capacity(lists.sections.len());
+    let mut sections = Vec::new();
     let mut has_readable_section = false;
     for id in &lists.sections {
         match profiles_selection(ir, cluster, types, owner, &[*id], false, "section") {

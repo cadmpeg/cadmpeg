@@ -2,6 +2,8 @@
 //! Body records of `CLSID_JMPartOwner` (`docs/formats/solidedge.md` §12.3).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -272,7 +274,7 @@ fn records(bytes: &[u8]) -> Option<Vec<Record>> {
     if count == 0 || stride == 0 || count > bytes.len().checked_sub(at)?.checked_div(stride)? {
         return None;
     }
-    let mut out = Vec::with_capacity(count);
+    let mut out = Vec::new();
     for _ in 0..count {
         let (record, next) = record_at(bytes, at)?;
         out.push(record);

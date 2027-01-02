@@ -18,6 +18,8 @@
 //! decode space.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::compression::inflate_zlib_member;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
@@ -167,7 +169,7 @@ fn read_bounds(
             .checked_mul(F32_BYTES)
             .ok_or_else(|| truncated(tag_name))?;
         let bytes = cursor.req_take(byte_len).map_err(|_| truncated(tag_name))?;
-        let mut values = Vec::with_capacity(count);
+        let mut values = Vec::new();
         for index in 0..count {
             let offset = index
                 .checked_mul(F32_BYTES)
@@ -179,14 +181,20 @@ fn read_bounds(
     let shape = match flag {
         BOUNDS_BOX_FLAG => {
             let values = floats(6, cursor)?;
-            BoundsShape::Box {
-                min: [values[0], values[1], values[2]],
-                max: [values[3], values[4], values[5]],
+            match values.as_slice() {
+                [x0, y0, z0, x1, y1, z1] => BoundsShape::Box {
+                    min: [*x0, *y0, *z0],
+                    max: [*x1, *y1, *z1],
+                },
+                _ => return Err(truncated(tag_name)),
             }
         }
         BOUNDS_COMPACT_FLAG => {
             let values = floats(4, cursor)?;
-            BoundsShape::Compact([values[0], values[1], values[2], values[3]])
+            match values.as_slice() {
+                [a, b, c, d] => BoundsShape::Compact([*a, *b, *c, *d]),
+                _ => return Err(truncated(tag_name)),
+            }
         }
         other => {
             return Err(CodecError::malformed(format_args!(

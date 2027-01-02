@@ -4,6 +4,7 @@
 //! solids (Types 18 and 19) into canonical `CadIr`.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -91,7 +92,7 @@ pub(crate) fn lower_parametric_curve(
         }
     };
 
-    let mut edges = Vec::with_capacity(span_count);
+    let mut edges = Vec::new();
     let mut prev_end_v: Option<(VertexId, [f64; 3])> = None;
     let cubic_knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
 
@@ -122,7 +123,7 @@ pub(crate) fn lower_parametric_curve(
         let b3 = p1;
 
         let poles = [b0, b1, b2, b3];
-        let mut finite_poles = Vec::with_capacity(4);
+        let mut finite_poles = Vec::new();
         let mut all_finite = true;
         for pt in poles {
             if let Some(fp) = FinitePoint3::new(pt3(pt)) {
@@ -190,7 +191,7 @@ pub(crate) fn lower_point_string(
     points_uor: &[[f64; 3]],
 ) -> Result<SurfaceLowerOutcome, CodecError> {
     let mut out = SurfaceLowerOutcome::default();
-    let mut positions = Vec::with_capacity(points_uor.len());
+    let mut positions = Vec::new();
     for &p in points_uor {
         let mm = (env.point_mm)(p);
         let fp = FinitePoint3::new(pt3(mm)).ok_or_else(|| {
@@ -348,11 +349,11 @@ pub(crate) fn lower_bspline_surface(
         return Ok(out);
     };
 
-    let mut mm_rows = Vec::with_capacity(nu);
-    let mut fp_rows = Vec::with_capacity(nu);
+    let mut mm_rows = Vec::new();
+    let mut fp_rows = Vec::new();
     for row in &data.poles_uor {
-        let mut mm_row = Vec::with_capacity(nv);
-        let mut fp_row = Vec::with_capacity(nv);
+        let mut mm_row = Vec::new();
+        let mut fp_row = Vec::new();
         for &p in row {
             let mm = (env.point_mm)(p);
             let Some(fp) = FinitePoint3::new(pt3(mm)) else {
@@ -371,13 +372,13 @@ pub(crate) fn lower_bspline_surface(
             out.failures = 1;
             return Ok(out);
         };
-        let mut w_rows = Vec::with_capacity(nu);
+        let mut w_rows = Vec::new();
         for (fp_row, w_row) in fp_rows.into_iter().zip(weight_rows.iter()) {
             if fp_row.len() != w_row.len() {
                 out.failures = 1;
                 return Ok(out);
             }
-            let mut out_row = Vec::with_capacity(nv);
+            let mut out_row = Vec::new();
             for (fp, &w) in fp_row.into_iter().zip(w_row.iter()) {
                 let Some(nz) = NonZeroReal::new(w).filter(|_| w > 0.0) else {
                     out.failures = 1;
@@ -480,7 +481,7 @@ pub(crate) fn lower_bspline_surface(
 
     let du = u1 - u0;
     let dv = v1 - v0;
-    let mut coedge_ids = Vec::with_capacity(4);
+    let mut coedge_ids = Vec::new();
 
     // Bottom: v = v0, u: u0 -> u1
     if !is_collapsed_poles(&bot_c.0, p00) {
@@ -1308,7 +1309,7 @@ fn emit_nurbs_iso_edge(
     env: &mut SurfaceLowerEnv<'_, '_, '_>,
     spec: &IsoEdgeSpec<'_>,
 ) -> Result<Option<EdgeId>, CodecError> {
-    let mut fp = Vec::with_capacity(spec.poles.len());
+    let mut fp = Vec::new();
     for &p in spec.poles {
         let Some(f) = FinitePoint3::new(pt3(p)) else {
             return Ok(None);
@@ -1316,7 +1317,7 @@ fn emit_nurbs_iso_edge(
         fp.push(f);
     }
     let nurbs_poles = if let Some(ws) = spec.weights {
-        let mut weighted = Vec::with_capacity(spec.poles.len());
+        let mut weighted = Vec::new();
         for (point, &w) in fp.into_iter().zip(ws.iter()) {
             let Some(weight) = NonZeroReal::new(w).filter(|_| w > 0.0) else {
                 return Ok(None);
@@ -1363,10 +1364,10 @@ pub(crate) fn build_knot_vector(
             if rk.len() == internal_len {
                 let lo = rk.first().copied().unwrap_or(0.5).min(0.0);
                 let hi = rk.last().copied().unwrap_or(0.5).max(1.0);
-                let mut out = Vec::with_capacity(full_len);
-                out.extend(std::iter::repeat_n(lo, order));
+                let mut out = Vec::new();
+                out.extend((0..order).map(|_| lo));
                 out.extend_from_slice(rk);
-                out.extend(std::iter::repeat_n(hi, order));
+                out.extend((0..order).map(|_| hi));
                 if is_non_decreasing(&out) && out[order.checked_sub(1)?] < out[num_poles] {
                     return Some(out);
                 }
@@ -1375,13 +1376,13 @@ pub(crate) fn build_knot_vector(
     }
     let spans = num_poles.checked_sub(order)?.checked_add(1)?;
     let spans_f = u32::try_from(spans).ok().map(f64::from)?;
-    let mut out = Vec::with_capacity(full_len);
-    out.extend(std::iter::repeat_n(0.0, order));
+    let mut out = Vec::new();
+    out.extend((0..order).map(|_| 0.0));
     for i in 1..spans {
         let i_f = u32::try_from(i).ok().map(f64::from)?;
         out.push(i_f / spans_f);
     }
-    out.extend(std::iter::repeat_n(1.0, order));
+    out.extend((0..order).map(|_| 1.0));
     (out.len() == full_len).then_some(out)
 }
 
@@ -1415,7 +1416,7 @@ fn eval_homog_1d(
         idx
     };
     let order = degree.checked_add(1)?;
-    let mut work = Vec::with_capacity(order);
+    let mut work = Vec::new();
     for c in 0..order {
         let pi = span.checked_sub(degree)?.checked_add(c)?;
         let p = poles[pi];
@@ -1469,8 +1470,8 @@ fn extract_iso_u(
     weights: Option<&[Vec<f64>]>,
     v_param: f64,
 ) -> Option<IsoCurveData> {
-    let mut poles = Vec::with_capacity(rows.len());
-    let mut out_w = weights.map(|_| Vec::with_capacity(rows.len()));
+    let mut poles = Vec::new();
+    let mut out_w = weights.map(|_| Vec::new());
     for (u_idx, row) in rows.iter().enumerate() {
         let w_row = weights.and_then(|ws| ws.get(u_idx).map(Vec::as_slice));
         let [hx, hy, hz, hw] = eval_homog_1d(v_deg, v_knots, row, w_row, v_param)?;
@@ -1493,8 +1494,8 @@ fn extract_iso_v(
     u_param: f64,
 ) -> Option<IsoCurveData> {
     let nv = rows.first()?.len();
-    let mut poles = Vec::with_capacity(nv);
-    let mut out_w = weights.map(|_| Vec::with_capacity(nv));
+    let mut poles = Vec::new();
+    let mut out_w = weights.map(|_| Vec::new());
     for v_idx in 0..nv {
         let col_pts: Vec<[f64; 3]> = rows.iter().map(|r| r[v_idx]).collect();
         let col_w: Option<Vec<f64>> = weights.map(|ws| ws.iter().map(|r| r[v_idx]).collect());

@@ -570,3 +570,34 @@ fn curve_foot_plain_matches_curve_foot_on_parabola_and_distant_target() {
         );
     }
 }
+
+#[test]
+fn curve_foot_plain_matches_curve_foot_at_interior_end_and_tangential_feet() {
+    let cases = [
+        ("interior", [-3.0, 3.0], Point3::new(2.0, 1.0, 0.5), 0.0),
+        ("end", [0.0, 0.5], Point3::new(2.0, 4.0, 0.0), 0.0),
+        ("tangential", [-2.0, 2.0], Point3::new(0.0, 0.5, 0.0), 0.3),
+    ];
+    for (label, bounds, target, seed) in cases {
+        let domain = ParameterInterval::new(bounds).unwrap();
+        let span = bounds[1] - bounds[0];
+        let cfg = search([FootAxis::Within(domain)]);
+        let exact = curve_foot(&cfg, target, real(seed), |t| {
+            Ok::<_, Infallible>(Some(on_parabola(t.get())))
+        })
+        .unwrap()
+        .unwrap();
+        let plain = curve_foot_plain(&cfg, target, real(seed), |t| {
+            Ok::<_, Infallible>(Some(on_parabola(t.get())))
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(plain.settled, exact.settled, "{label}");
+        let t_exact = exact.parameters[0].get();
+        let t_plain = plain.parameters[0].get();
+        assert!(
+            (t_plain - t_exact).abs() <= 1.0e-12 * span,
+            "{label}: exact={t_exact:e} plain={t_plain:e} span={span:e}"
+        );
+    }
+}

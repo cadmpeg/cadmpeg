@@ -5,6 +5,8 @@
 //! and single-member three-section partitions (2008-2010, header words `4`/`5`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use std::collections::{BTreeMap, BTreeSet};
@@ -591,7 +593,10 @@ fn walk_single_member(
                         .checked_mul(4)
                         .and_then(|extra| sec.len().checked_add(extra))
                         .ok_or_else(|| CodecError::Malformed("2008 rebuild overflow".into()))?;
-                    let mut rebuilt = Vec::with_capacity(cap);
+                    let mut rebuilt = Vec::new();
+                    rebuilt.try_reserve_exact(cap).map_err(|_| {
+                        CodecError::Malformed("2008 rebuild allocation failed".into())
+                    })?;
                     let mut sp = 0_usize;
                     for &rid in &ids {
                         let Some(rl_off) = sp.checked_add(4) else {

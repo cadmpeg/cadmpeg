@@ -488,3 +488,10 @@ fn a_counted_run_that_does_not_read_voids_the_loft() {
         Err(UNREADABLE)
     );
 }
+
+#[test]
+fn bogus_guide_count_and_truncated_bytes_return_none() {
+    assert_eq!(super::guide_count(&[], 0), None);
+    assert_eq!(super::guide_count(&u16::MAX.to_le_bytes(), 0), None);
+    assert_eq!(super::guide_count(&[1, 0], 0), None);
+}

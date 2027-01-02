@@ -14,10 +14,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameEntry, NameKind, NameTable, TopoName};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::{CadIr, Design};
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::queries::entities::ExtentIndex;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::native_name;
@@ -89,8 +92,19 @@ pub(crate) fn state(
     ir: &CadIr,
     history: &History,
     design: &mut Design,
+    unproduced: &BTreeSet<BodyId>,
     losses: &mut Vec<LossNote>,
-) {
+) -> Result<(), CodecError> {
+    let unproduced_ids: BTreeSet<&str> = if unproduced.is_empty() {
+        BTreeSet::new()
+    } else {
+        ExtentIndex::new(&ir.geometry)
+            .map_err(CodecError::malformed)?
+            .ids(unproduced)
+            .map_err(CodecError::malformed)?
+            .into_iter()
+            .collect()
+    };
     let current = current(ir);
     let mut claims = BTreeMap::<&EntityRef, (NameKind, BTreeSet<&FeatureId>)>::new();
     for result in &history.results {
@@ -108,7 +122,7 @@ pub(crate) fn state(
     let mut merged = Vec::new();
     let mut overlong = Vec::new();
     for (entity, (kind, features)) in claims {
-        if names.contains_key(entity) {
+        if names.contains_key(entity) || unproduced_ids.contains(entity.id()) {
             continue;
         }
         let known = history
@@ -181,4 +195,5 @@ pub(crate) fn state(
             overlong.join("; ")
         )));
     }
+    Ok(())
 }

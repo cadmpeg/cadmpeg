@@ -3,6 +3,8 @@
 //! carriers state against them.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
@@ -60,8 +62,8 @@ pub(in crate::families) fn arc_local(
 impl KnotLane {
     pub(in crate::families) fn limits(
         &self,
-        ordinals: [u32; 2],
-        offsets: [f64; 2],
+        [first_ord, second_ord]: [u32; 2],
+        [first_off, second_off]: [f64; 2],
     ) -> Option<[f64; 2]> {
         let limit = |ordinal: u32, offset: f64| {
             let value = self.knots.get(arc_start(self.first_active, ordinal)?)? + offset;
@@ -69,8 +71,8 @@ impl KnotLane {
             ((value - bounded).abs() <= LIMIT_TOLERANCE).then_some(bounded)
         };
         IncreasingParameterInterval::new([
-            limit(ordinals[0], offsets[0])?,
-            limit(ordinals[1], offsets[1])?,
+            limit(first_ord, first_off)?,
+            limit(second_ord, second_off)?,
         ])
         .map(IncreasingParameterInterval::endpoints)
     }
@@ -137,7 +139,8 @@ impl LaneHeader {
         if count < 2 {
             return None;
         }
-        let mut knots = Vec::with_capacity(count);
+        let mut knots = Vec::new();
+        knots.try_reserve_exact(count).ok()?;
         for _ in 0..count {
             knots.push(view.f64_le().filter(|knot| knot.is_finite())?);
         }
@@ -178,8 +181,10 @@ impl SplineAxis {
             },
         };
         let axis = if stored {
-            let mut multiplicities = Vec::with_capacity(lane.knots.len());
-            for _ in 0..lane.knots.len() {
+            let mult_count = view.counted(u64_from_index(lane.knots.len()), 1)?.get();
+            let mut multiplicities = Vec::new();
+            multiplicities.try_reserve_exact(mult_count).ok()?;
+            for _ in 0..mult_count {
                 multiplicities.push(width.integer(view)?);
             }
             Self::new(degree, lane, &multiplicities)?
@@ -225,9 +230,10 @@ impl SplineAxis {
         if pole_count < index_from_u32(order) {
             return None;
         }
-        let mut knots = Vec::with_capacity(knot_count);
+        let mut knots = Vec::new();
+        knots.try_reserve_exact(knot_count).ok()?;
         for (&knot, &multiplicity) in lane.knots.iter().zip(multiplicities) {
-            knots.extend(std::iter::repeat_n(knot, index_from_u32(multiplicity)));
+            knots.extend((0..index_from_u32(multiplicity)).map(|_| knot));
         }
         Some(Self {
             degree,
@@ -339,5 +345,25 @@ mod tests {
         }
         let span = axis(6, &[0.0, 4.0]).expect("one span");
         assert_eq!((span.pole_count, span.inferred_degree), (7, None));
+    }
+
+    #[test]
+    fn spline_axis_rejects_bogus_knot_and_multiplicity_counts() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&3_u32.to_le_bytes()); // degree
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes()); // knot count
+        bytes.push(0x04); // marker
+        let mut view = View::over_retained(&bytes);
+        assert!(SplineAxis::read(&mut view, HeaderWidth::U32).is_none());
+
+        let mut short_mults = Vec::new();
+        short_mults.extend_from_slice(&3_u32.to_le_bytes()); // degree
+        short_mults.extend_from_slice(&2_u32.to_le_bytes()); // knot count
+        short_mults.push(0x04); // marker
+        short_mults.extend_from_slice(&0.0_f64.to_le_bytes());
+        short_mults.extend_from_slice(&1.0_f64.to_le_bytes());
+        short_mults.push(0x00); // multiplicities stored, but omitted
+        let mut view = View::over_retained(&short_mults);
+        assert!(SplineAxis::read(&mut view, HeaderWidth::U32).is_none());
     }
 }

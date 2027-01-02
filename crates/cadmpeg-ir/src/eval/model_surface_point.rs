@@ -586,29 +586,54 @@ pub(super) fn offset_surface_jet<const PLAIN: bool>(base: SurfaceJet, distance: 
     let first = base.second.and_then(|second| {
         let (finite_cross, _, cubed_length) = unit_frame.ok_or(EvaluationFailure::NonFinite(()))?;
         let [duu, duv, dvv] = FiniteVector3::raw_array(second);
-        let unit_normal_derivative = |derivative: Vector3| {
-            unit_vector_derivative_with::<PLAIN>(
-                finite_cross,
-                cubed_length,
-                admit_derivative(derivative),
-            )
+        let lane = |base_tangent: Vector3,
+                    derivative: Vector3|
+         -> Result<Vector3, EvaluationFailure<()>> {
+            let admitted = admit_derivative(derivative);
+            let normal_d =
+                unit_vector_derivative_with::<PLAIN>(finite_cross, cubed_length, admitted)?;
+            let scaled = Vector3::new(
+                distance * normal_d.x,
+                distance * normal_d.y,
+                distance * normal_d.z,
+            );
+            let mut result = Vector3::new(
+                base_tangent.x + scaled.x,
+                base_tangent.y + scaled.y,
+                base_tangent.z + scaled.z,
+            );
+            if PLAIN {
+                let cancels = [
+                    (base_tangent.x, scaled.x, result.x),
+                    (base_tangent.y, scaled.y, result.y),
+                    (base_tangent.z, scaled.z, result.z),
+                ]
+                .into_iter()
+                .any(|(a, b, sum)| {
+                    let mag = a.abs() + b.abs();
+                    mag > 0.0 && sum.abs() < 0.5 * mag
+                });
+                if cancels {
+                    let exact_d =
+                        unit_vector_derivative_with::<false>(finite_cross, cubed_length, admitted)?;
+                    result = Vector3::new(
+                        base_tangent.x + distance * exact_d.x,
+                        base_tangent.y + distance * exact_d.y,
+                        base_tangent.z + distance * exact_d.z,
+                    );
+                }
+            }
+            Ok(result)
         };
-        let normal_u =
-            unit_normal_derivative(vector_sum(&[(1.0, duu.cross(dv)), (1.0, du.cross(duv))]))?;
-        let normal_v =
-            unit_normal_derivative(vector_sum(&[(1.0, duv.cross(dv)), (1.0, du.cross(dvv))]))?;
-        admit_lanes([
-            Vector3::new(
-                du.x + distance * normal_u.x,
-                du.y + distance * normal_u.y,
-                du.z + distance * normal_u.z,
-            ),
-            Vector3::new(
-                dv.x + distance * normal_v.x,
-                dv.y + distance * normal_v.y,
-                dv.z + distance * normal_v.z,
-            ),
-        ])
+        let du_offset = lane(
+            du,
+            vector_sum(&[(1.0, duu.cross(dv)), (1.0, du.cross(duv))]),
+        )?;
+        let dv_offset = lane(
+            dv,
+            vector_sum(&[(1.0, duv.cross(dv)), (1.0, du.cross(dvv))]),
+        )?;
+        admit_lanes([du_offset, dv_offset])
     });
     Ok(SurfaceJet {
         point,
