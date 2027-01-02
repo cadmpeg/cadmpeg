@@ -65,7 +65,7 @@ use crate::native::om::{
 };
 use crate::native::segments::{segment_om_links, SegmentBodyBinding, SegmentOmLink};
 use crate::om::binary64_pair::{
-    Binary64Pair, Binary64PairForm, DatumPlanePairForm, ObjectPairForm, SketchBinary64PairForm,
+    Binary64Pair, DatumPlanePairForm, ObjectPairForm, SketchBinary64PairForm,
 };
 use crate::om::compact::CompactIndexAtom;
 use crate::om::compact::CountedIndexMembers;
@@ -1165,7 +1165,7 @@ impl TryFrom<FeaturePayloadScalarPairWire> for FeaturePayloadScalarPair {
     type Error = String;
 
     fn try_from(wire: FeaturePayloadScalarPairWire) -> Result<Self, Self::Error> {
-        fn frame<F: Binary64PairForm>(
+        fn frame<F: crate::om::scalar_pair::PairLayout>(
             form: F,
             offset: u64,
             atoms: [ShiftedBinary64; 2],
@@ -5974,7 +5974,7 @@ pub(super) fn construction_payload_scalar_pairs<P, F>(
 ) -> Result<Vec<FeaturePayloadScalarPair>, CodecError>
 where
     P: PayloadBlocks,
-    F: crate::om::binary64_pair::Binary64PairForm,
+    F: crate::om::scalar_pair::PairLayout,
 {
     construction_payload_children(
         container,

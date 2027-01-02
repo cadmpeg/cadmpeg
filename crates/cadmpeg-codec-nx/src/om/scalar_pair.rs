@@ -3,6 +3,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::compact::CheckedOffset;
+use std::borrow::Cow;
+
 const THREE_MEMBER_DISCRIMINATOR: [u8; 15] = [
     0x0b, 0x02, 0x03, 0x01, 0x03, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02, 0x00, 0x03,
 ];
@@ -62,29 +65,57 @@ impl DatumPairForm {
             Self::Continuation => &CONTINUATION,
         }
     }
+    pub(super) fn separator_width(self) -> usize {
+        1
+    }
 }
 
 /// The offsets of the two values of a pair frame at `offset`: a discriminator,
 /// an eight-byte value, the separator and an eight-byte value.
-pub(super) fn pair_value_offsets(
-    offset: u64,
+pub(super) fn pair_value_offsets<O: CheckedOffset>(
+    offset: O,
     discriminator_len: usize,
     separator_width: usize,
-) -> Option<[u64; 2]> {
-    let first = crate::om::checked_relocate(offset, discriminator_len)?;
-    let second = crate::om::checked_relocate(first.checked_add(8_u64)?, separator_width)?;
+) -> Option<[O; 2]> {
+    let first = offset.checked_add_usize(discriminator_len)?;
+    let second = first
+        .checked_add_usize(8)?
+        .checked_add_usize(separator_width)?;
     Some([first, second])
 }
 
-pub(crate) trait PairForm: Copy + 'static {
-    const ALL_FORMS: &'static [Self];
-    fn prefix(self) -> &'static [u8];
+/// Whether the bytes between the two values of a pair are zero.
+pub(super) fn zero_separated(bytes: &[u8], [first, second]: [usize; 2]) -> bool {
+    first
+        .checked_add(8_usize)
+        .and_then(|end| bytes.get(end..second))
+        .is_some_and(|separator| separator.iter().all(|byte| *byte == 0))
+}
+
+/// The bytes that open a pair frame and the width between its values.
+pub(crate) trait PairLayout: Copy {
+    fn discriminator(self) -> Cow<'static, [u8]>;
     fn separator_width(self) -> usize;
+}
+
+/// A layout whose forms are a closed set.
+pub(crate) trait PairForm: PairLayout + 'static {
+    const ALL_FORMS: &'static [Self];
+}
+impl PairLayout for SketchPairForm {
+    fn discriminator(self) -> Cow<'static, [u8]> {
+        Cow::Borrowed(self.discriminator())
+    }
+    fn separator_width(self) -> usize {
+        self.separator_width()
+    }
 }
 impl PairForm for SketchPairForm {
     const ALL_FORMS: &'static [Self] = &Self::ALL;
-    fn prefix(self) -> &'static [u8] {
-        self.discriminator()
+}
+impl PairLayout for DatumPairForm {
+    fn discriminator(self) -> Cow<'static, [u8]> {
+        Cow::Borrowed(self.discriminator())
     }
     fn separator_width(self) -> usize {
         self.separator_width()
@@ -92,23 +123,19 @@ impl PairForm for SketchPairForm {
 }
 impl PairForm for DatumPairForm {
     const ALL_FORMS: &'static [Self] = &Self::ALL;
-    fn prefix(self) -> &'static [u8] {
-        self.discriminator()
-    }
-    fn separator_width(self) -> usize {
-        1
-    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MixedPairForm;
-impl PairForm for MixedPairForm {
-    const ALL_FORMS: &'static [Self] = &[Self];
-    fn prefix(self) -> &'static [u8] {
-        SketchPairForm::Legacy.discriminator()
+impl PairLayout for MixedPairForm {
+    fn discriminator(self) -> Cow<'static, [u8]> {
+        PairLayout::discriminator(SketchPairForm::Legacy)
     }
     fn separator_width(self) -> usize {
-        1
+        SketchPairForm::Legacy.separator_width()
     }
+}
+impl PairForm for MixedPairForm {
+    const ALL_FORMS: &'static [Self] = &[Self];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +180,7 @@ impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
 impl<F: PairForm> PairPosition<F> {
     pub(crate) fn new(form: F, offset: u64) -> Option<Self> {
         let value_offsets =
-            pair_value_offsets(offset, form.prefix().len(), form.separator_width())?;
+            pair_value_offsets(offset, form.discriminator().len(), form.separator_width())?;
         Some(Self {
             form,
             offset,
@@ -168,7 +195,7 @@ impl<F: PairForm> PairPosition<F> {
         let form = F::ALL_FORMS
             .iter()
             .copied()
-            .find(|form| form.prefix() == discriminator)
+            .find(|form| form.discriminator().as_ref() == discriminator)
             .ok_or("discriminator: unsupported scalar-pair framing")?;
         let position = super::check_wire(
             Self::new(form, offset),
@@ -181,8 +208,8 @@ impl<F: PairForm> PairPosition<F> {
     pub(crate) fn form(self) -> F {
         self.form
     }
-    pub(crate) fn discriminator(self) -> &'static [u8] {
-        self.form.prefix()
+    pub(crate) fn discriminator(self) -> Cow<'static, [u8]> {
+        self.form.discriminator()
     }
     pub(crate) fn offset(self) -> u64 {
         self.offset

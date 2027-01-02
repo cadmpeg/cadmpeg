@@ -93,7 +93,7 @@ pub(crate) mod binary64_pair;
 pub(crate) mod name_field;
 pub(crate) mod parameter_name;
 pub(crate) mod scalar_pair;
-use scalar_pair::{DatumPairForm, SketchPairForm};
+use scalar_pair::{pair_value_offsets, zero_separated, DatumPairForm, SketchPairForm};
 pub(crate) mod scalar_run;
 use scalar_run::{FramedScalarRun, ScalarFrame};
 pub(crate) mod sketch_scalar;
@@ -2347,17 +2347,13 @@ pub(crate) fn sketch_payload_fixed_pairs(bytes: &[u8]) -> Vec<SketchPayloadFixed
         let discriminator = form.discriminator();
         let separator_width = form.separator_width();
         for offset in scan::prefix_matches(bytes, discriminator) {
-            let Some(first) = offset.checked_add(discriminator.len()) else {
-                continue;
-            };
-            let Some(first_end) = first.checked_add(8) else {
-                continue;
-            };
-            let Some(second) = first_end.checked_add(separator_width) else {
+            let Some([first, second]) =
+                pair_value_offsets(offset, discriminator.len(), separator_width)
+            else {
                 continue;
             };
             if bytes.get(first) != Some(&0x30)
-                || (separator_width != 0 && bytes.get(first_end) != Some(&0x00))
+                || !zero_separated(bytes, [first, second])
                 || bytes.get(second) != Some(&0x30)
             {
                 continue;
@@ -2384,19 +2380,19 @@ pub(crate) fn sketch_payload_mixed_pairs(bytes: &[u8]) -> Vec<SketchPayloadMixed
     let discriminator = SketchPairForm::Legacy.discriminator();
     let mut pairs = Vec::new();
     for offset in scan::prefix_matches(bytes, discriminator) {
-        let Some(fixed_offset) = offset.checked_add(discriminator.len()) else {
-            continue;
-        };
-        let Some(separator_offset) = fixed_offset.checked_add(8) else {
-            continue;
-        };
-        let Some(binary32_offset) = fixed_offset.checked_add(9) else {
+        let Some([fixed_offset, binary32_offset]) = pair_value_offsets(
+            offset,
+            discriminator.len(),
+            SketchPairForm::Legacy.separator_width(),
+        ) else {
             continue;
         };
         let Some(binary32_end) = binary32_offset.checked_add(4) else {
             continue;
         };
-        if bytes.get(fixed_offset) != Some(&0x30) || bytes.get(separator_offset) != Some(&0x00) {
+        if bytes.get(fixed_offset) != Some(&0x30)
+            || !zero_separated(bytes, [fixed_offset, binary32_offset])
+        {
             continue;
         }
         let Some(binary32_raw_value): Option<[u8; 4]> = bytes
@@ -2437,17 +2433,16 @@ pub(crate) fn datum_csys_payload_fixed_pairs(bytes: &[u8]) -> Vec<DatumCsysPaylo
     for form in DatumPairForm::ALL {
         let discriminator = form.discriminator();
         for offset in scan::prefix_matches(bytes, discriminator) {
-            let Some(first) = offset.checked_add(discriminator.len()) else {
+            let Some([first, second]) =
+                pair_value_offsets(offset, discriminator.len(), form.separator_width())
+            else {
                 continue;
             };
             let Some(separator) = first.checked_add(8) else {
                 continue;
             };
-            let Some(second) = first.checked_add(9) else {
-                continue;
-            };
             if bytes.get(first) != Some(&0x30)
-                || bytes.get(separator) != Some(&0x00)
+                || !zero_separated(bytes, [first, second])
                 || bytes.get(second) != Some(&0x30)
             {
                 continue;

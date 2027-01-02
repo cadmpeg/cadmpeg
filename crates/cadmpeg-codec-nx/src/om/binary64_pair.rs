@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::scalar::ShiftedBinary64;
-use super::scalar_pair::pair_value_offsets;
+use super::scalar_pair::{pair_value_offsets, zero_separated, PairLayout};
 use std::borrow::Cow;
 use std::num::NonZeroU8;
 
@@ -22,17 +22,12 @@ impl ObjectPairForm {
 pub(crate) struct DatumPlanePairForm;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SketchBinary64PairForm {
+pub(crate) enum SketchPairLayout {
     Object(ObjectPairForm),
     Repeated(NonZeroU8),
 }
 
-pub(crate) trait Binary64PairForm: Copy {
-    fn discriminator(self) -> Cow<'static, [u8]>;
-    fn separator_width(self) -> usize;
-}
-
-impl Binary64PairForm for ObjectPairForm {
+impl PairLayout for ObjectPairForm {
     fn discriminator(self) -> Cow<'static, [u8]> {
         Cow::Borrowed(match self {
             Self::Short => &[8, 2, 3, 1, 3, 1, 0xc0, 0x45, 4, 0, 0x80, 0x86, 2, 0, 3],
@@ -46,7 +41,7 @@ impl Binary64PairForm for ObjectPairForm {
     }
 }
 
-impl Binary64PairForm for DatumPlanePairForm {
+impl PairLayout for DatumPlanePairForm {
     fn discriminator(self) -> Cow<'static, [u8]> {
         Cow::Borrowed(&[
             0x6d, 0, 0xf0, 8, 2, 3, 1, 3, 1, 0xc0, 0x45, 4, 0, 0x80, 0x86, 2, 0, 3,
@@ -57,7 +52,7 @@ impl Binary64PairForm for DatumPlanePairForm {
     }
 }
 
-impl Binary64PairForm for SketchBinary64PairForm {
+impl PairLayout for SketchPairLayout {
     fn discriminator(self) -> Cow<'static, [u8]> {
         match self {
             Self::Object(form) => form.discriminator(),
@@ -98,16 +93,14 @@ pub(crate) struct Binary64Pair<F, O = usize> {
     values: [ShiftedBinary64; 2],
 }
 
-impl<F: Binary64PairForm> Binary64Pair<F> {
+impl<F: PairLayout> Binary64Pair<F> {
     fn read(bytes: &[u8], offset: usize, form: F) -> Option<Self> {
         let discriminator = form.discriminator();
-        let first = offset.checked_add(discriminator.len())?;
+        let [first, second] =
+            pair_value_offsets(offset, discriminator.len(), form.separator_width())?;
         (bytes.get(offset..first)? == discriminator.as_ref()).then_some(())?;
+        zero_separated(bytes, [first, second]).then_some(())?;
         let separator = first.checked_add(8)?;
-        let second = separator.checked_add(form.separator_width())?;
-        if form.separator_width() == 1 && bytes.get(separator) != Some(&0) {
-            return None;
-        }
         let end = second.checked_add(8)?;
         let values = [
             ShiftedBinary64::read(bytes.get(first..separator)?)?,
@@ -126,7 +119,7 @@ impl<F: Binary64PairForm> Binary64Pair<F> {
     }
 }
 
-impl<F: Binary64PairForm, O: Copy> Binary64Pair<F, O> {
+impl<F: PairLayout, O: Copy> Binary64Pair<F, O> {
     pub(crate) fn offset(&self) -> O {
         self.offset
     }
@@ -141,7 +134,7 @@ impl<F: Binary64PairForm, O: Copy> Binary64Pair<F, O> {
     }
 }
 
-impl<F: Binary64PairForm> Binary64Pair<F, u64> {
+impl<F: PairLayout> Binary64Pair<F, u64> {
     pub(crate) fn new(form: F, offset: u64, values: [ShiftedBinary64; 2]) -> Option<Self> {
         let value_offsets =
             pair_value_offsets(offset, form.discriminator().len(), form.separator_width())?;
@@ -165,7 +158,7 @@ impl TryFrom<&[u8]> for ObjectPairForm {
     }
 }
 
-impl TryFrom<&[u8]> for SketchBinary64PairForm {
+impl TryFrom<&[u8]> for SketchPairLayout {
     type Error = &'static str;
     fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
         if let Ok(form) = ObjectPairForm::try_from(bytes) {
@@ -181,7 +174,7 @@ impl TryFrom<&[u8]> for SketchBinary64PairForm {
     }
 }
 
-fn push_pairs<F: Binary64PairForm>(bytes: &[u8], form: F, pairs: &mut Vec<Binary64Pair<F>>) {
+fn push_pairs<F: PairLayout>(bytes: &[u8], form: F, pairs: &mut Vec<Binary64Pair<F>>) {
     for offset in 0..bytes.len() {
         if let Some(pair) = Binary64Pair::read(bytes, offset, form) {
             pairs.push(pair);
@@ -204,11 +197,11 @@ pub(crate) fn object_pairs(bytes: &[u8]) -> Vec<Binary64Pair<ObjectPairForm>> {
     pairs
 }
 
-pub(crate) fn sketch_pairs(bytes: &[u8]) -> Vec<Binary64Pair<SketchBinary64PairForm>> {
+pub(crate) fn sketch_pairs(bytes: &[u8]) -> Vec<Binary64Pair<SketchPairLayout>> {
     let mut pairs = Vec::new();
     for pair in object_pairs(bytes) {
         pairs.push(Binary64Pair {
-            form: SketchBinary64PairForm::Object(pair.form),
+            form: SketchPairLayout::Object(pair.form),
             offset: pair.offset,
             value_offsets: pair.value_offsets,
             values: pair.values,
@@ -226,9 +219,7 @@ pub(crate) fn sketch_pairs(bytes: &[u8]) -> Vec<Binary64Pair<SketchBinary64PairF
         {
             continue;
         }
-        if let Some(pair) =
-            Binary64Pair::read(bytes, offset, SketchBinary64PairForm::Repeated(code))
-        {
+        if let Some(pair) = Binary64Pair::read(bytes, offset, SketchPairLayout::Repeated(code)) {
             pairs.push(pair);
         }
     }
