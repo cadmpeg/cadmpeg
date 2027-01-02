@@ -970,8 +970,7 @@ impl<'a> States<'a> {
     ) -> Vec<(Arena, &'a Topology, usize)> {
         let geom = &self.ir.geometry;
         let mut out = Vec::new();
-        // discarded-value: fallible pre-allocation hint; subsequent pushes stay bounded by ids.len()
-        let _ = out.try_reserve_exact(ids.len());
+        drop(out.try_reserve_exact(ids.len()));
         for &id in ids {
             let Some(&(arena, offset)) = self.geometry.get(id) else {
                 continue;

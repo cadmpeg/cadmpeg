@@ -685,8 +685,7 @@ fn check_hole_points_placed_agreement(
         return;
     };
     let mut placed_points = Vec::new();
-    // discarded-value: fallible pre-allocation hint; subsequent pushes stay bounded by placed.len()
-    let _ = placed_points.try_reserve_exact(placed.len());
+    drop(placed_points.try_reserve_exact(placed.len()));
     for construction in placed {
         let Some(resolved) = construction.resolved else {
             return;

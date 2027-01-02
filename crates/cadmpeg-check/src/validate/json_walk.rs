@@ -360,8 +360,7 @@ fn key_text(raw: &[u8]) -> String {
         return String::from_utf8_lossy(raw).into_owned();
     }
     let mut quoted = Vec::new();
-    // discarded-value: fallible pre-allocation hint; extends stay bounded by raw.len()
-    let _ = quoted.try_reserve_exact(raw.len());
+    drop(quoted.try_reserve_exact(raw.len()));
     quoted.push(b'"');
     quoted.extend_from_slice(raw);
     quoted.push(b'"');

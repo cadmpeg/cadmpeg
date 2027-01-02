@@ -196,8 +196,7 @@ impl<'a> SelectionView<'a> {
 
 pub(super) fn with_limits(mut picks: Vec<&Picked>) -> Vec<&Picked> {
     let mut all = Vec::new();
-    // discarded-value: fallible pre-allocation hint; subsequent pushes grow only as picks are visited
-    let _ = all.try_reserve_exact(picks.len());
+    drop(all.try_reserve_exact(picks.len()));
     while let Some(pick) = picks.pop() {
         all.push(pick);
         if let Some(PickDomain::Limits { start, end }) = &pick.domain {

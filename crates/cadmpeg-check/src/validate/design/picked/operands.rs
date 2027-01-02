@@ -198,8 +198,7 @@ impl<'a> Probe<'_, 'a> {
                     let mut seeds = Vec::new();
                     push_ids(&moved_groups, &mut seeds);
                     let mut sel_groups = Vec::new();
-                    // discarded-value: fallible pre-allocation hint; subsequent pushes stay bounded by selections.len()
-                    let _ = sel_groups.try_reserve_exact(selections.len());
+                    drop(sel_groups.try_reserve_exact(selections.len()));
                     let mut complete = true;
                     for selection in &selections {
                         let groups = resolve_selection_ids(&state.matcher, selection);

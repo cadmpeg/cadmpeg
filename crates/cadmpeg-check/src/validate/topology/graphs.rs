@@ -117,11 +117,9 @@ pub(in crate::validate) fn check_coedge_pairing(
     };
     let resolve_slice = |slice: &[cadmpeg_ir::topology::Coedge]| {
         let mut nexts = Vec::new();
-        // discarded-value: fallible pre-allocation hint; pushes stay bounded by slice.len()
-        let _ = nexts.try_reserve_exact(slice.len());
+        drop(nexts.try_reserve_exact(slice.len()));
         let mut same = Vec::new();
-        // discarded-value: fallible pre-allocation hint; pushes stay bounded by slice.len()
-        let _ = same.try_reserve_exact(slice.len());
+        drop(same.try_reserve_exact(slice.len()));
         for coedge in slice {
             match by_id.get(coedge.radial_next.as_str()).copied() {
                 Some(next_idx) => {

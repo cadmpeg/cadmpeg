@@ -423,8 +423,7 @@ impl<'a> Probe<'_, 'a> {
         for state in self.states(&first.curve.at) {
             let mut seeds = Vec::new();
             let mut all_groups = Vec::new();
-            // discarded-value: fallible pre-allocation hint; subsequent pushes stay bounded by edges.len()
-            let _ = all_groups.try_reserve_exact(edges.len());
+            drop(all_groups.try_reserve_exact(edges.len()));
             let mut complete = true;
             for edge in edges {
                 let groups = resolve_selection_ids(&state.matcher, &edge.curve);
