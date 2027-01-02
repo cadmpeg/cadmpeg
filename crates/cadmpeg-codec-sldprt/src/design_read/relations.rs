@@ -490,6 +490,8 @@ pub(crate) struct RowDimension {
     pub(crate) class: String,
     /// The name of its parameter.
     pub(crate) name: String,
+    /// The value that the sketch stores with it, in metres or in radians.
+    pub(crate) value: Option<f64>,
     pub(crate) measure: Option<u32>,
     /// The operands, or none where a handle names no record that has a place.
     pub(crate) operands: Option<Vec<(ArrayKind, RowPlace)>>,

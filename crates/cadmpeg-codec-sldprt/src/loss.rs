@@ -672,6 +672,7 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationPastArcAssumed => ("design.sketch-relation-past-arc-assumed", Warning, DecodeDiagnostic),
     /// A dimension of a sketch object that no relation of the design states.
     DesignSketchDimensionUnstated => ("design.sketch-dimension-unstated", Warning, DecodeDiagnostic),
+    DesignSketchDimensionDiffers => ("design.sketch-dimension-differs", Warning, DecodeDiagnostic),
     DesignSketchHelperLeftOut => ("design.sketch-helper-left-out", Warning, DecodeDiagnostic),
     DesignSketchHelperPointStated => ("design.sketch-helper-point-stated", Warning, DecodeDiagnostic),
     DesignSketchHelperCurveStated => ("design.sketch-helper-curve-stated", Warning, DecodeDiagnostic),
@@ -1268,6 +1269,7 @@ mod tests {
                 "design.sketch-reference-unnamed",
                 "design.sketch-relation-past-arc-assumed",
                 "design.sketch-dimension-unstated",
+                "design.sketch-dimension-differs",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",

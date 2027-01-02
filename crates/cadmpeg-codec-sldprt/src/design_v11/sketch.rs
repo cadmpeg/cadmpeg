@@ -153,6 +153,7 @@ pub(super) struct Sketches {
     pub(super) dimensions: Vec<super::ops::dimensions::RowDimension>,
     /// The dimensions that the design does not state.
     pub(super) unstated_dimensions: Vec<SketchConstraintId>,
+    pub(super) differing_dimensions: Vec<SketchConstraintId>,
     /// The entities that are projections of model geometry.
     pub(super) derived: Vec<(SketchEntityId, Derivation)>,
     /// The entities that their sketch deleted.
@@ -1014,6 +1015,7 @@ fn restate(
             owner: owner.clone(),
             class: dimension.class.clone(),
             name: dimension.name.clone(),
+            value: dimension.value,
             measure: dimension.measure,
             operands,
             sides: dimension.sides,
