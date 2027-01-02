@@ -9,13 +9,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use serde::ser::Serialize;
 use sha2::Digest as _;
 
 use crate::decode::{DecodeContext, DepthGuard, ResourceLimit};
 use crate::digest_stream::Sha256Stream;
-pub use crate::serde_erase::pretty::{line_break_str, JsonFloats};
+pub use crate::serde_erase::pretty::{line_break_str, EscapedTexts, JsonFloats};
 use crate::serde_erase::pretty::{IoSink, PrettyDirectSerializer, PrettyHooks, PrettyRenderer};
 use crate::serde_erase::{serialize_with, PrettyVecRenderer, RenderError, SerAdapter, SerError};
 use crate::CodecError;
@@ -111,6 +112,7 @@ pub fn write_pretty_json_erased(
         walk: &walk,
     };
     let mut renderer = PrettyRenderer::with_sink(IoSink { writer }, floats, hooks, 0);
+    renderer.texts = Some(Arc::clone(&walk.texts));
     let outcome = serialize_with(PrettyDirectSerializer::new(&mut renderer), write);
     if let Some(limit) = renderer.hooks.resource.take() {
         return Err(FiniteJsonError::Resource(limit));
@@ -157,6 +159,13 @@ impl PrettyBatch {
             renderer: PrettyVecRenderer::new(floats),
             _current: CurrentWalk::replace(None),
         }
+    }
+
+    /// Keeps the literals this batch escapes in `texts`.
+    #[must_use]
+    pub fn keeping(mut self, texts: Arc<EscapedTexts>) -> Self {
+        self.renderer.texts = Some(texts);
+        self
     }
 
     /// Appends the pretty JSON text of one value at indentation `level` to
@@ -209,6 +218,7 @@ struct WalkShared {
     peak: Cell<usize>,
     headroom: Option<u64>,
     pending: Cell<usize>,
+    texts: Arc<EscapedTexts>,
 }
 
 impl WalkShared {
@@ -220,6 +230,7 @@ impl WalkShared {
             peak: Cell::new(0),
             headroom,
             pending: Cell::new(0),
+            texts: Arc::default(),
         }
     }
 }
@@ -260,6 +271,13 @@ impl CurrentWalkView {
     #[must_use]
     pub fn floats(&self) -> JsonFloats {
         self.0.floats
+    }
+
+    /// The literals the walk has escaped, for the batches that render parts
+    /// of it.
+    #[must_use]
+    pub fn texts(&self) -> Arc<EscapedTexts> {
+        Arc::clone(&self.0.texts)
     }
 
     /// The containers the walk has open: for a value about to open an
@@ -383,6 +401,19 @@ mod tests {
         })
         .unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn writes_a_repeated_long_string_as_the_serde_json_writer_does() {
+        let line = "v 1.5 \"q\" \\ \u{1} \u{1f}\ttab\n";
+        let long = line.repeat((70 << 10) / line.len());
+        let longer = format!("{long}{long}");
+        let value = crate::json!([long, longer, long, { "k": long }, longer]);
+
+        assert_eq!(
+            written(&value),
+            serde_json::to_string_pretty(&value).unwrap()
+        );
     }
 
     #[test]

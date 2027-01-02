@@ -253,6 +253,12 @@ impl<'ctx> IdentityMap<'ctx> {
         Ok(index.get(&source).map_or(source, str::to_owned))
     }
 
+    /// Whether ordinary text `source` takes another value under this map.
+    pub(crate) fn replaces_text(&self, source: &str) -> bool {
+        self.text_index
+            .is_some_and(|index| index.get(source).is_some_and(|to| to != source))
+    }
+
     fn refuse<T>(&mut self, message: std::fmt::Arguments<'_>) -> Result<T, CodecError> {
         let message = std::fmt::format(message);
         self.refused = Some(message.clone());

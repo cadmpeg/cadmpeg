@@ -561,3 +561,45 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
     assert_eq!(vm_8.records, vm_1.records);
     assert_eq!(vm_8.outside, vm_1.outside);
 }
+
+#[test]
+fn each_row_with_a_large_t_spline_program_renders_in_a_chunk_of_its_own() {
+    use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use crate::geometry::tsplines::{
+        InlineTSplineSubtransform, TSplineSubtransform, TSplineSurfaceConstruction,
+    };
+    use crate::geometry::ProceduralSurface;
+
+    let program = "v 0 0 0\n".repeat(1 << 17);
+    let construction = TSplineSurfaceConstruction::try_new(
+        [None; 2],
+        0,
+        TSplineSubtransform::Inline(
+            InlineTSplineSubtransform::try_new(program, None, "values").unwrap(),
+        ),
+        0,
+        Default::default(),
+        false,
+        None,
+    )
+    .unwrap();
+    let surface = ProceduralSurface::new(
+        crate::ids::ProceduralSurfaceId::mint("synthetic:test:construction#0")
+            .expect("valid identity"),
+        ProceduralSurfaceDefinition::TSpline {
+            construction: Box::new(construction),
+        },
+        None,
+    );
+    let row = crate::brep::ProceduralWire::<crate::geometry::Surface> {
+        owner: None,
+        procedural: &surface,
+    };
+    let rows = [&row; 4];
+
+    let chunks = super::build_chunks(&rows, 16, &super::STANDARD_ARENA, &|row| {
+        super::RecordWeight::weight(row)
+    });
+
+    assert_eq!(chunks, [0..1, 1..2, 2..3, 3..4]);
+}

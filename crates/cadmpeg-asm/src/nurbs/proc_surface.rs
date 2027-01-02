@@ -33,6 +33,7 @@ use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveI64};
 use std::convert::Infallible;
 use std::num::NonZeroI64;
+use std::sync::Arc;
 
 /// The legacy and revision offset surface layouts.
 #[derive(Clone)]
@@ -171,7 +172,7 @@ pub enum EmbeddedTSplineSubtransform {
         /// Native table index.
         index: i64,
         /// Target when the reference chain resolves to an admitted inline program.
-        resolved: Option<cadmpeg_ir::geometry::tsplines::InlineTSplineSubtransform>,
+        resolved: Option<Arc<cadmpeg_ir::geometry::tsplines::InlineTSplineSubtransform>>,
     },
 }
 
@@ -4665,11 +4666,17 @@ fn resolve_t_spline_subtransform(
     table: &SubtypeTable,
     seen: &mut toks::SmallSeen,
 ) -> Option<
-    Result<cadmpeg_ir::geometry::tsplines::InlineTSplineSubtransform, cadmpeg_core::CodecError>,
+    Result<
+        Arc<cadmpeg_ir::geometry::tsplines::InlineTSplineSubtransform>,
+        cadmpeg_core::CodecError,
+    >,
 > {
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM t spline subtransform"));
     if !seen.insert(index) {
         return None;
+    }
+    if let Some(program) = table.t_spline(index) {
+        return Some(Ok(Arc::clone(program)));
     }
     let span = table.span(index)?.tokens();
     let start = usize::from(matches!(span.first(), Some(Token::SubtypeOpen)));
@@ -4683,7 +4690,7 @@ fn resolve_t_spline_subtransform(
             program, separator, values,
         )
         .ok()
-        .map(Ok),
+        .map(|program| Ok(table.share_t_spline(index, program))),
         EmbeddedTSplineSubtransform::Reference { index, .. } => {
             resolve_t_spline_subtransform(ctx, usize::try_from(index).ok()?, table, seen)
         }
@@ -5010,5 +5017,34 @@ mod tests {
         assert!(read(Token::True, &table).is_none());
         let empty = SubtypeTable::from_definitions(Vec::new());
         assert!(read(Token::False, &empty).is_none());
+    }
+
+    #[test]
+    fn references_to_one_table_entry_share_its_t_spline_program() {
+        let entry = vec![
+            Token::SubtypeOpen,
+            Token::Ident("t_spl_subtrans_object".into()),
+            Token::Str("program".into()),
+            Token::Str("values".into()),
+            Token::SubtypeClose,
+        ];
+        let table = SubtypeTable::from_definitions(vec![(entry.into(), 0)]);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .expect("empty test input fits input limit");
+        let resolve = || {
+            resolve_t_spline_subtransform(&ctx, 0, &table, &mut toks::SmallSeen::default())
+                .expect("the entry holds a program")
+                .expect("within resource limits")
+        };
+
+        let first = resolve();
+
+        assert_eq!(first.program.as_str(), "program");
+        assert!(Arc::ptr_eq(&first, &resolve()));
     }
 }

@@ -374,9 +374,9 @@ fn construct_surface(
                 EmbeddedTSplineSubtransform::Reference { index, resolved } => {
                     TSplineSubtransform::Resolved {
                         index: SubtypeTableIndex::try_new(index).map_err(CodecError::malformed)?,
-                        transform: Box::new(resolved.ok_or_else(|| {
+                        transform: resolved.ok_or_else(|| {
                             CodecError::malformed("T-spline subtransform is unresolved")
-                        })?),
+                        })?,
                     }
                 }
             };

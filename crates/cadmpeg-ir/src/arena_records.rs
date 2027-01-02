@@ -16,7 +16,7 @@
 //! of a record. Any refusal, and what a measure of the text finds, is then
 //! the walk's own.
 
-use cadmpeg_core::finite_json::{CurrentWalkView, JsonFloats, PrettyBatch};
+use cadmpeg_core::finite_json::{CurrentWalkView, PrettyBatch};
 use cadmpeg_core::parallelism::{stream, Window};
 use serde::ser::{SerializeSeq, Serializer};
 use serde::Serialize;
@@ -278,6 +278,7 @@ where
     }
     let level = walk.level();
     let floats = walk.floats();
+    let texts = walk.texts();
     let chunks = build_chunks(records, workers, cfg, weight_of);
     let pool_cap = workers.min(chunks.len());
     let pool = std::sync::Mutex::new(Vec::<String>::with_capacity(pool_cap));
@@ -295,7 +296,8 @@ where
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .pop()
                 .unwrap_or_default();
-            render(&records[chunks[at].clone()], level, floats, spare)
+            let batch = PrettyBatch::new(floats).keeping(texts.clone());
+            render(&records[chunks[at].clone()], level, batch, spare)
         },
         |rendered| rendered.as_ref().map_or(0, |rendered| rendered.text.len()),
         |at, rendered| {
@@ -422,12 +424,11 @@ struct Rendered {
 fn render<T: Serialize>(
     records: &[T],
     level: usize,
-    floats: JsonFloats,
+    mut batch: PrettyBatch,
     mut text: String,
 ) -> Option<Rendered> {
     crate::bounds::take_expression_past();
     text.clear();
-    let mut batch = PrettyBatch::new(floats);
     let mut nesting = 0;
     for (at, record) in records.iter().enumerate() {
         if at > 0 {
