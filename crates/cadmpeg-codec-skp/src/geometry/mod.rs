@@ -33,8 +33,8 @@ use cadmpeg_ir::topology::edge_balance::{body_kind, SenseUses};
 use cadmpeg_ir::topology::radial_rings;
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, Point, Region, Sense, Shell, Vertex,
+    Body, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
+    Point, Region, Sense, Shell, Vertex,
 };
 
 use self::curves::emit_support_curves;
