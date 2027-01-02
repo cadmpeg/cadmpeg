@@ -3797,6 +3797,7 @@ impl std::fmt::Display for CarrierLoss {
 pub fn finish_ir_carriers(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    annotations: &mut cadmpeg_ir::annotations::AnnotationBuilder,
     pre_cleared: Option<usize>,
     torus_sheet_id: impl Fn(&cadmpeg_ir::ids::SurfaceId, u64) -> cadmpeg_ir::ids::ProceduralSurfaceId,
     on_loss: impl Fn(CarrierLoss) -> cadmpeg_ir::report::loss::LossNote,
@@ -3826,6 +3827,7 @@ pub fn finish_ir_carriers(
         ctx,
         ir,
         &mut losses,
+        annotations,
         torus_sheet_id,
         |msg| on_loss(CarrierLoss::TorusSheetUnresolved(msg)),
         |msg| on_loss(CarrierLoss::TorusSheetAssumed(msg)),
@@ -3910,16 +3912,22 @@ impl XtDecode {
         } else {
             self.stats.cleared_support_pcurves
         };
-        finish_ir_carriers(
+        let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::resume(std::mem::take(
+            &mut self.annotations,
+        ));
+        let losses = finish_ir_carriers(
             ctx,
             &mut self.ir,
+            &mut annotations,
             Some(pre_cleared),
             |surface, _| {
                 let key = scoped_key(surface.as_str(), surface.key());
                 cadmpeg_ir::ids::ProceduralSurfaceId::compose(torus_sheet_ns, key)
             },
             on_loss,
-        )
+        );
+        self.annotations = annotations.build();
+        losses
     }
 
     /// Runs boundary completion, carrier finishing, and live annotation

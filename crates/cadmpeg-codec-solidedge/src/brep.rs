@@ -1856,9 +1856,12 @@ fn finish_stream_carriers(
     ir: &mut CadIr,
     stream: u32,
 ) -> Result<Vec<LossNote>, CodecError> {
+    // Solid Edge B-rep decodes emit no annotations.
+    let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
     cadmpeg_parasolid::xt::driver::finish_ir_carriers(
         ctx,
         ir,
+        &mut annotations,
         None,
         |_, ordinal| {
             ProceduralSurfaceId::compose(

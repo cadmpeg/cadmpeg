@@ -166,6 +166,7 @@ fn map_law_formula(
     }
 }
 
+use super::annotations::AnnotationRecord;
 use super::attributes::{
     attribute_chain_color_carrier, attribute_chain_name_with, attribute_owner, collect_attributes,
     decode_transform, host_or_parent, scoped_source_attribute, scoped_source_attribute_all_tokens,
@@ -175,9 +176,9 @@ use super::dense::{
     IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks, FLAG_EMPTY_HEAD,
     FLAG_IS_DELIMITER, NONE_POS, R_COEDGE, R_COMPUTED_EDGE_RANGE, R_CURVE, R_CURVE_FORWARD_USE,
     R_CURVE_REVERSED_USE, R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY, R_EMITTED_ENTITY,
-    R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_SHELL, R_EMITTED_UNKNOWN, R_FACE,
-    R_INWARD_NORMAL, R_KEPT_TRANSFORM, R_LOOP, R_PCURVE, R_PCURVE_INTCURVE, R_POINT, R_SURFACE,
-    R_UNDECODED_CARRIER, R_UNKNOWN_SURFACE, R_VERTEX,
+    R_EMITTED_PROC_CURVE, R_EMITTED_PROC_CURVE_REVERSED, R_EMITTED_PROC_SURF, R_EMITTED_SHELL,
+    R_EMITTED_UNKNOWN, R_FACE, R_INWARD_NORMAL, R_KEPT_TRANSFORM, R_LOOP, R_PCURVE,
+    R_PCURVE_INTCURVE, R_POINT, R_SURFACE, R_UNDECODED_CARRIER, R_UNKNOWN_SURFACE, R_VERTEX,
 };
 use super::entity;
 use super::geometry::{
@@ -3176,7 +3177,7 @@ pub(super) fn emit_carrier_curve_dense(
     has_reversed_use: bool,
     has_forward_use: bool,
     format: IdFormat,
-) -> Result<(Option<u32>, bool), cadmpeg_core::CodecError> {
+) -> Result<(Option<u32>, u32), cadmpeg_core::CodecError> {
     use cadmpeg_ir::geometry::curve_payloads::{
         DeformableCurveConstruction, TwoSidedOffsetCurveConstruction, VectorOffsetCurveConstruction,
     };
@@ -3187,8 +3188,9 @@ pub(super) fn emit_carrier_curve_dense(
         ..
     } = &mut *carriers;
     let Some(mut geometry) = curve_geo.remove(&i) else {
-        return Ok((None, false));
+        return Ok((None, 0));
     };
+    let mut emitted_proc = 0;
     if has_reversed_use {
         if has_forward_use {
             let mut reversed = geometry.clone();
@@ -3205,6 +3207,7 @@ pub(super) fn emit_carrier_curve_dense(
                     "procedural_curve",
                     brep_key!(i, ":reversed")
                 );
+                emitted_proc |= R_EMITTED_PROC_CURVE_REVERSED;
                 reversed = CurveGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
@@ -3515,9 +3518,8 @@ pub(super) fn emit_carrier_curve_dense(
             )
         })
         .map_err(CarrierCurveError::Invalid),
-        None => return Ok((out_idx, false)),
+        None => return Ok((out_idx, emitted_proc)),
     };
-    let mut emitted_proc = false;
     match procedural {
         Ok(procedural) => {
             out.stats.helix_axes_assumed = out
@@ -3526,7 +3528,7 @@ pub(super) fn emit_carrier_curve_dense(
                 .checked_add(usize::from(helix_axis_assumed))
                 .ok_or_else(|| cadmpeg_core::CodecError::malformed("ASM helix count overflow"))?;
             out.procedural_curves.push((curve_id, procedural));
-            emitted_proc = true;
+            emitted_proc |= R_EMITTED_PROC_CURVE;
         }
         Err(CarrierCurveError::Resource(error)) => return Err(error),
         Err(CarrierCurveError::Invalid(cause)) => {
@@ -4206,8 +4208,8 @@ pub(super) fn emit_carrier_records_dense(
                 surface_out_idx[canon] = idx;
                 reach.insert(canon, R_EMITTED_ENTITY);
             }
-            if emitted_proc {
-                reach.insert(canon, R_EMITTED_PROC_CURVE);
+            if emitted_proc != 0 {
+                reach.insert(canon, emitted_proc);
             }
         }
     }
@@ -5022,6 +5024,11 @@ pub(super) fn emit_containers_dense(
         let body_id = BodyId::compose(&format.brep_namespace(&SAVED_EDGE_BODY_ORIGIN), edge);
         let region_id = brep_id!(format, RegionId, "saved-edge-region", edge);
         let shell_id = brep_id!(format, ShellId, "saved-edge-shell", edge);
+        out.annotation_records.extend([
+            AnnotationRecord::built(&body_id),
+            AnnotationRecord::built(&region_id),
+            AnnotationRecord::built(&shell_id),
+        ]);
         out.bodies.push(Body::new(
             body_id.clone(),
             cadmpeg_ir::topology::BodyKind::Wire,

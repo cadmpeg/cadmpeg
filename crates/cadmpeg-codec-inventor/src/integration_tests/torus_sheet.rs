@@ -333,6 +333,35 @@ fn ordinary_ring_torus_stays_plain_without_sheet_losses() {
 }
 
 #[test]
+fn spindle_torus_sheet_is_derived_without_provenance_and_torus_keeps_its_row() {
+    use cadmpeg_ir::Exactness;
+
+    let decoded = decode_torus(0.3, 0.5, &[[0.8, 0.0, 0.0]]);
+    let ir = decoded.ir();
+    let annotations = &decoded.source_fidelity().annotations;
+    let sheet_id = ir.geometry.procedural_surfaces[0].id.as_str();
+    let torus_id = ir.geometry.surfaces[0].id.as_str();
+
+    assert!(!annotations.provenance.contains_key(sheet_id));
+    let sheet_note = annotations
+        .exactness()
+        .get(sheet_id)
+        .expect("torus sheet is marked derived");
+    assert_eq!(sheet_note.entity(), Exactness::Derived);
+    assert!(sheet_note.fields().is_empty());
+
+    assert!(annotations.provenance.contains_key(torus_id));
+    let torus_note = annotations.exactness().get(torus_id);
+    assert_eq!(
+        torus_note.map_or(
+            Exactness::ByteExact,
+            cadmpeg_ir::annotations::ExactnessNote::entity
+        ),
+        Exactness::ByteExact
+    );
+}
+
+#[test]
 fn history_states_share_the_sheet_construction_and_repeat_no_loss() {
     use crate::feature::history_bodies::StateRecords;
 
@@ -351,8 +380,9 @@ fn history_states_share_the_sheet_construction_and_repeat_no_loss() {
         (3, state(&unresolved)),
     ]);
     let mut losses = Vec::new();
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
     crate::test_support::test_fixtures::parse(&[], |ctx, _| {
-        crate::decode::state_sheets(ctx, &mut ir, &mut states, &mut losses)
+        crate::decode::state_sheets(ctx, &mut ir, &mut states, &mut losses, &mut annotations)
     })
     .expect("state the sheets");
 
@@ -364,5 +394,15 @@ fn history_states_share_the_sheet_construction_and_repeat_no_loss() {
     assert_eq!(
         losses[0].code,
         InventorLossCode::SurfaceTorusSheetUnresolved.note("").code
+    );
+    let built = annotations.build();
+    let sheet_id = ir.geometry.procedural_surfaces[0].id.as_str();
+    assert!(!built.provenance.contains_key(sheet_id));
+    assert_eq!(
+        built
+            .exactness()
+            .get(sheet_id)
+            .map(cadmpeg_ir::annotations::ExactnessNote::entity),
+        Some(cadmpeg_ir::Exactness::Derived)
     );
 }

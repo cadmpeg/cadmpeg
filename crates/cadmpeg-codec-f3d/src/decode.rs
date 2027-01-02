@@ -29,7 +29,7 @@ use cadmpeg_ir::native::NativeToken;
 
 use cadmpeg_core::container::ContainerRole;
 
-use cadmpeg_asm::brep::annotations::annotate;
+use cadmpeg_asm::brep::annotations::{annotate, AnnotationRecord};
 use cadmpeg_asm::brep::loss::{settle_losses, AsmLoss, KindCounts};
 use cadmpeg_asm::brep::transfer::{transfer_typed, AsmTransferRemainder};
 use cadmpeg_core::decode::ArenaClass;
@@ -1886,7 +1886,7 @@ impl<'a> F3dDecodeSession<'a> {
         let AsmTransferRemainder {
             unknowns,
             stats: _,
-            annotation_records,
+            mut annotation_records,
             unbounded_faces: _,
             withheld: _,
             undecoded_procedural_curve_edges: _,
@@ -1900,21 +1900,24 @@ impl<'a> F3dDecodeSession<'a> {
         // visibility for that body.
         for surface in subds {
             let key = surface.id.key();
-            ir.geometry.push_cage_object(
-                surface,
-                cadmpeg_ir::ids::BodyId::compose(
-                    &cadmpeg_ir::identity_namespace!("f3d", "tspline", "body"),
-                    key.clone(),
-                ),
-                cadmpeg_ir::ids::RegionId::compose(
-                    &cadmpeg_ir::identity_namespace!("f3d", "tspline", "region"),
-                    key.clone(),
-                ),
-                cadmpeg_ir::ids::ShellId::compose(
-                    &cadmpeg_ir::identity_namespace!("f3d", "tspline", "shell"),
-                    key,
-                ),
+            let body = cadmpeg_ir::ids::BodyId::compose(
+                &cadmpeg_ir::identity_namespace!("f3d", "tspline", "body"),
+                key.clone(),
             );
+            let region = cadmpeg_ir::ids::RegionId::compose(
+                &cadmpeg_ir::identity_namespace!("f3d", "tspline", "region"),
+                key.clone(),
+            );
+            let shell = cadmpeg_ir::ids::ShellId::compose(
+                &cadmpeg_ir::identity_namespace!("f3d", "tspline", "shell"),
+                key,
+            );
+            annotation_records.extend([
+                AnnotationRecord::built(&body),
+                AnnotationRecord::built(&region),
+                AnnotationRecord::built(&shell),
+            ]);
+            ir.geometry.push_cage_object(surface, body, region, shell);
         }
         crate::report::record_body_inventory(&mut report, None, model_body_count);
         project_mesh_bodies(ctx, scan, &mut ir, &mut native, &mut report, &mut given_up)?;

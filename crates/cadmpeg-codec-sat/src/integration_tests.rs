@@ -359,3 +359,80 @@ fn a_vertex_the_shared_decode_leaves_out_is_given_up_and_refuses_a_pinned_decode
         cadmpeg_ir::unknown::part::record_unreadable_kind()
     );
 }
+
+#[test]
+fn stored_curve_reversed_copy_widens_vertex_tolerance_and_passes_consistency() {
+    let source: &[u8] = b"23200 0 1 0 \n\
+14 cadmpeg-tests 4 ACIS 0 \n\
+1 1e-06 1e-10 \n\
+body $-1 -1 $-1 $1 $-1 $-1 #\n\
+lump $-1 -1 $-1 $-1 $2 $0 #\n\
+shell $-1 -1 $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 -1 $-1 $4 $5 $2 $-1 $7 forward single #\n\
+face $-1 -1 $-1 $-1 $6 $2 $-1 $7 forward single #\n\
+loop $-1 -1 $-1 $-1 $8 $3 #\n\
+loop $-1 -1 $-1 $-1 $9 $4 #\n\
+plane-surface $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\n\
+coedge $-1 -1 $-1 $8 $8 $-1 $10 forward $5 0 $-1 #\n\
+coedge $-1 -1 $-1 $9 $9 $-1 $11 forward $6 0 $-1 #\n\
+edge $-1 -1 $-1 $12 0 $13 5 $8 $14 forward @7 unknown #\n\
+edge $-1 -1 $-1 $17 -5 $12 0 $9 $14 reversed @7 unknown #\n\
+vertex $-1 -1 $-1 $10 0 $15 #\n\
+vertex $-1 -1 $-1 $10 0 $16 #\n\
+straight-curve $-1 -1 $-1 0 0 0 1 0 0 I I #\n\
+point $-1 -1 $-1 0 0 0 #\n\
+point $-1 -1 $-1 5 0 0 #\n\
+vertex $-1 -1 $-1 $11 0 $18 #\n\
+point $-1 -1 $-1 5 0.05 0 #\n\
+End-of-ASM-data \n";
+    let decoded = decode_bytes(source);
+    let annotations = &decoded.source_fidelity().annotations;
+    let curve = "sat:brep:entity#14";
+    let reversed = "sat:brep:entity#14:reversed";
+    assert_eq!(
+        annotations.provenance.get(reversed),
+        annotations.provenance.get(curve)
+    );
+    assert!(annotations.provenance.contains_key(reversed));
+    assert_eq!(
+        annotations.exactness().get(reversed),
+        annotations.exactness().get(curve)
+    );
+    let note = annotations
+        .exactness()
+        .get(reversed)
+        .expect("straight curve direction is derived");
+    assert_eq!(note.entity(), cadmpeg_ir::Exactness::ByteExact);
+    assert!(note.fields().contains_key("geometry.value.direction"));
+
+    let vertex = decoded
+        .ir()
+        .geometry
+        .vertices
+        .iter()
+        .find(|vertex| vertex.id.as_str() == "sat:brep:entity#17")
+        .expect("offset vertex on reversed edge");
+    let tolerance = vertex
+        .tolerance
+        .expect("offset vertex tolerance is widened")
+        .get();
+    assert!((tolerance - 0.05).abs() < 1e-9, "tolerance={tolerance}");
+
+    assert!(
+        decoded.report().losses.iter().any(|loss| loss.code
+            == cadmpeg_ir::report::loss::decode::DecodeLossCode::VertexToleranceWidened
+                .note("")
+                .code),
+        "{:#?}",
+        decoded.report().losses
+    );
+
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
+    assert!(
+        !validation.findings.iter().any(|finding| {
+            finding.rule.as_str() == "geometry_consistency.edge-curve-endpoints-miss-edge-vertex"
+        }),
+        "{:#?}",
+        validation.findings
+    );
+}

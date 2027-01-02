@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::annotations::AnnotationBuilder;
 use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::{model_curve_point_by_id, EvaluationFailure};
@@ -15,6 +16,7 @@ use crate::math::portable::Portable;
 use crate::math::Point3;
 use crate::report::loss::LossNote;
 use crate::topology::LoopBoundary;
+use crate::Exactness;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 
@@ -267,11 +269,13 @@ pub struct SpindleSheetSelection {
 
 /// States the sheet of each plain spindle torus as a degenerate torus
 /// construction. `id` names a construction from its surface and the count of
-/// procedural surfaces before it. `unresolved` and `assumed` word the codec's losses.
+/// procedural surfaces before it. Marks each added construction `derived`
+/// without provenance. `unresolved` and `assumed` word the codec's losses.
 pub fn state_spindle_sheets(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+    annotations: &mut AnnotationBuilder,
     id: impl Fn(&SurfaceId, u64) -> ProceduralSurfaceId,
     unresolved: impl Fn(String) -> LossNote,
     assumed: impl Fn(String) -> LossNote,
@@ -287,11 +291,12 @@ pub fn state_spindle_sheets(
                 continue;
             }
         };
+        let procedural_id = id(
+            &surface,
+            u64_from_index(ir.geometry.procedural_surfaces.len()),
+        );
         let procedural = ProceduralSurface::new(
-            id(
-                &surface,
-                u64_from_index(ir.geometry.procedural_surfaces.len()),
-            ),
+            procedural_id.clone(),
             ProceduralSurfaceDefinition::DegenerateTorus {
                 select_outer: sheet.select_outer(),
             },
@@ -304,11 +309,14 @@ pub fn state_spindle_sheets(
             losses.push(unresolved(format!(
                 "torus surface {surface}: sheet selection was refused: {error}"
             )));
-        } else if let Some(reason) = selection.assumption {
-            losses.push(assumed(format!(
-                "torus surface {surface} is assumed to be the nearer, {} sheet: {reason}",
-                sheet.name()
-            )));
+        } else {
+            annotations.exactness(procedural_id, Exactness::Derived);
+            if let Some(reason) = selection.assumption {
+                losses.push(assumed(format!(
+                    "torus surface {surface} is assumed to be the nearer, {} sheet: {reason}",
+                    sheet.name()
+                )));
+            }
         }
     }
     Ok(())

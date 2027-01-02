@@ -1576,9 +1576,16 @@ fn decode_container<'a>(
             None => losses.push(InventorLossCode::GeometryKernelCarrierNotTransferred.note(detail)),
         }
     }
+    let mut annotations = AnnotationBuilder::new();
     if !ctx.container_only() {
         if delivered >= DecodeDepth::Geometry {
-            state_sheets(ctx, &mut ir, &mut decoded_states, &mut losses)?;
+            state_sheets(
+                ctx,
+                &mut ir,
+                &mut decoded_states,
+                &mut losses,
+                &mut annotations,
+            )?;
         }
         if let (ActiveCarrierState::Selected(carrier), false) =
             (&container.rse.active_carrier, carrier_given_up)
@@ -2248,7 +2255,6 @@ fn decode_container<'a>(
     }
     let preview_asset_count = ir.model.assets.len();
     let mut source_fidelity = SourceFidelity::for_root(root);
-    let mut annotations = AnnotationBuilder::new();
     annotate(&mut annotations, &kernel_annotations, kernel_stream_name)?;
     for appearance in &ir.model.appearances {
         cadmpeg_protein::appearance::mark_mappings_inferred(&mut annotations, appearance)?;
@@ -3239,13 +3245,16 @@ pub(crate) fn state_sheets(
     ir: &mut CadIr,
     states: &mut BTreeMap<u32, crate::feature::history_bodies::StateRecords>,
     losses: &mut Vec<LossNote>,
+    annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
     let mut stated = Vec::new();
-    sheets_of_current(ctx, ir, &mut stated)?;
+    sheets_of_current(ctx, ir, &mut stated, annotations)?;
     for state in states.values_mut() {
         std::mem::swap(&mut ir.geometry, &mut state.geometry);
         let mut found = Vec::new();
-        let outcome = sheets_of_current(ctx, ir, &mut found);
+        // Historical state deltas carry no qualified annotation keys.
+        let mut state_annotations = AnnotationBuilder::new();
+        let outcome = sheets_of_current(ctx, ir, &mut found, &mut state_annotations);
         std::mem::swap(&mut ir.geometry, &mut state.geometry);
         outcome?;
         found.retain(|loss| !stated.contains(loss));
@@ -3259,11 +3268,13 @@ fn sheets_of_current(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+    annotations: &mut AnnotationBuilder,
 ) -> Result<(), CodecError> {
     state_spindle_sheets(
         ctx,
         ir,
         losses,
+        annotations,
         |surface, _| {
             ProceduralSurfaceId::compose(
                 &cadmpeg_ir::identity_namespace!("inventor", "brep", "torus-sheet"),

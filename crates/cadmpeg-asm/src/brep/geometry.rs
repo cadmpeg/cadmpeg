@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::annotations::AnnotationRecord;
 use super::entity;
 use super::records::TolerantCoedgeExtension;
 use crate::analytic::{self, direction};
@@ -1141,16 +1142,14 @@ pub(super) fn collapsed_edges_dense(
     collapsed
 }
 
-/// Give each native point edge a degenerate carrier at its vertex, and return
-/// the records of the edges that take one.
+/// Give each native point edge a degenerate carrier at its vertex.
 pub(super) fn attach_point_edge_carriers_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
     view: &super::dense::RecordTableView,
     id_cache: &mut super::dense::IdCache,
     format: IdFormat,
-) -> FastSet<i64> {
-    let mut attached = FastSet::default();
+) {
     let mut point_edges: FastMap<EdgeId, i64> = FastMap::default();
     for &pos in &view.edges {
         if entity::is_point_edge(view.kinds[pos], records[pos].as_ref()) {
@@ -1160,7 +1159,7 @@ pub(super) fn attach_point_edge_carriers_dense(
         }
     }
     if point_edges.is_empty() {
-        return attached;
+        return;
     }
     let positions = out
         .points
@@ -1181,12 +1180,12 @@ pub(super) fn attach_point_edge_carriers_dense(
         let position_of = |vertex: &VertexId| vertex_positions.get(vertex).copied();
         if let Some(curve) = entity::point_edge_curve(edge, id, position_of) {
             edge.carrier = EdgeCarrier::Curve(curve.id.clone());
+            out.annotation_records
+                .push(AnnotationRecord::built(&curve.id));
             curves.push(curve);
-            attached.insert(index);
         }
     }
     out.curves.extend(curves);
-    attached
 }
 
 pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>) {
