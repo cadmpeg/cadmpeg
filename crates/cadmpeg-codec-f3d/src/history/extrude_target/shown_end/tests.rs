@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
+use super::super::other_component::LimitFaces;
 use super::super::tests::fixture;
 use super::super::{Target, Targets};
 use super::{read, state, Inputs};
-use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::cap_regions::end_face::tests::{in_step, raised, square, whole};
@@ -14,16 +12,19 @@ use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use crate::test_support::extrusion::{extrusion, prologue, shifted_mut, travel};
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
-    DesignExtrudeShownEnd, DesignOccurrencePlace,
+    DesignExtrudeLimitFace, DesignExtrudeShownEnd, DesignOccurrencePlace,
 };
 use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudeStart,
 };
+use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayloadMut,
 };
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignGroupEntity,
+};
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 struct Case {
@@ -35,7 +36,7 @@ struct Case {
     group: DesignConstructionOperandGroup,
     operand: DesignFaceOperand,
     targets: Targets,
-    places: HashMap<String, LimitPlaces>,
+    limit_faces: LimitFaces,
 }
 
 /// A New Body up to the height 3 whose target has no face.
@@ -54,18 +55,34 @@ fn lost() -> Case {
         group,
         operand,
         targets: Targets::new(),
-        places: HashMap::new(),
+        limit_faces: LimitFaces::new(),
     }
 }
 
-fn place(context: &str) -> LimitPlace {
-    LimitPlace {
-        context: context.to_owned().try_into().unwrap(),
-        place: DesignOccurrencePlace {
-            keys: vec![context.to_owned().try_into().unwrap()],
-            placement: SketchPlacementMatrix::IDENTITY,
+/// A face in another occurrence that limits the Extrude through the group
+/// `group_record_index`.
+fn limit_face(group_record_index: u32) -> (String, DesignExtrudeLimitFace) {
+    let place = |key: &str| DesignOccurrencePlace {
+        keys: vec![key.to_owned().try_into().unwrap()],
+        placement: SketchPlacementMatrix::IDENTITY,
+    };
+    let face = DesignExtrudeLimitFace {
+        group_record_index,
+        record_index: 110,
+        own: place("1"),
+        target: place("2"),
+        brep_source: "a.smbh".into(),
+        state_id: 3,
+        face: DesignInputEntity {
+            entity: DesignGroupEntity::Face,
+            slot: 7,
+            witness: cadmpeg_ir::design::selection::Witness::default(),
+            reversed: false,
+            plain_edge: false,
         },
-    }
+        by_own_name: false,
+    };
+    ("f3d:test:scope#1424".into(), face)
 }
 
 impl Case {
@@ -107,7 +124,7 @@ impl Case {
                         groups: std::slice::from_ref(&self.group),
                         operands: &Operands::of(std::slice::from_ref(&self.operand)),
                         targets: &self.targets,
-                        places: &self.places,
+                        limit_faces: &self.limit_faces,
                         resolution: ExtrudeProfileResolution {
                             entities: &entities,
                             spatial_sketches: &[],
@@ -139,6 +156,14 @@ fn the_end_face_shows_the_end_at_a_target_without_a_face() {
 }
 
 #[test]
+fn the_limit_face_of_another_group_leaves_the_end_to_the_end_face() {
+    let mut case = lost();
+    let bound = limit_face(case.group.record_index + 1);
+    case.limit_faces.push(bound);
+    assert!(case.read().is_some());
+}
+
+#[test]
 fn an_end_of_another_form_or_with_a_face_is_not_read_from_the_end_face() {
     type Change = fn(&mut Case);
     let changes: [(&str, Change); 9] = [
@@ -158,13 +183,9 @@ fn an_end_of_another_form_or_with_a_face_is_not_read_from_the_end_face() {
         ("several bound faces", |case| {
             case.operand.recipe_face_bindings = Some(vec![3465, 3484]);
         }),
-        ("a target in another occurrence", |case| {
-            let places = LimitPlaces {
-                own: place("11111111-1111-1111-1111-111111111111"),
-                target: place("22222222-2222-2222-2222-222222222222"),
-                confirmed: None,
-            };
-            case.places.insert(case.group.id.clone(), places);
+        ("a target face in another occurrence", |case| {
+            let bound = limit_face(case.group.record_index);
+            case.limit_faces.push(bound);
         }),
     ];
     for (name, change) in changes {

@@ -2364,7 +2364,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             operands: &OperandPlaces::of(&design.design_face_operands)
                 .list(&design.design_face_operands),
             targets: &targets,
-            places: &group_places.limits,
+            limit_faces: &limit_faces,
             resolution: crate::design::profile_select::ExtrudeProfileResolution {
                 entities: &sketches.entities,
                 spatial_sketches: &sketches.spatial,

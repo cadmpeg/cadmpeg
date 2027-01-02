@@ -2,12 +2,10 @@
 //! Find the one-sided Extrudes whose termination group selects no face that the
 //! design holds, and take their end from the end face that they make.
 
-use std::collections::HashMap;
-
 use cadmpeg_core::CodecError;
 
+use super::other_component::LimitFaces;
 use super::{in_group, sole, Targets};
-use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{selected_limit, FaceSelection};
@@ -31,8 +29,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) operands: &'a Operands<'a, DesignFaceOperand>,
     pub(crate) targets: &'a Targets,
-    /// The termination groups that select in another occurrence.
-    pub(crate) places: &'a HashMap<String, LimitPlaces>,
+    /// The faces in other occurrences that limit an Extrude.
+    pub(crate) limit_faces: &'a LimitFaces,
     pub(crate) resolution: ExtrudeProfileResolution<'a>,
 }
 
@@ -98,12 +96,7 @@ impl Inputs<'_> {
                 .get(&scope.id)
                 .is_some_and(|target| target.face.is_some())
         };
-        if !admits
-            || *offset != 0.0
-            || extrusion.profile_places.is_some()
-            || self.places.contains_key(id)
-            || selects_a_face()
-        {
+        if !admits || *offset != 0.0 || extrusion.profile_places.is_some() || selects_a_face() {
             return Ok(None);
         }
         let group = sole(self.groups.iter().filter(|group| group.id == *id))
@@ -111,6 +104,12 @@ impl Inputs<'_> {
         let Some(group) = group else {
             return Ok(None);
         };
+        let is_bound = self.limit_faces.iter().any(|(extrude, face)| {
+            *extrude == scope.id && face.group_record_index == group.record_index
+        });
+        if is_bound {
+            return Ok(None);
+        }
         let [member] = group.members() else {
             return Ok(None);
         };
