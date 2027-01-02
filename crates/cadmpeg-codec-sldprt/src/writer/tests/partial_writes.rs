@@ -558,11 +558,10 @@ fn a_shared_conic_pcurve_too_long_for_both_bodies_leaves_out_only_one() {
     for (coedge, turns) in [(first, 0.0), (second, 4.0)] {
         let coedge = geometry.coedges.iter_mut().find(|row| row.id == coedge);
         coedge.unwrap().pcurves = vec![PcurveUse {
-            pcurve: pcurve.clone(),
-            isoparametric: None,
             parameter_range: Some(
                 DirectedParameterRange::new([turns * half, (turns + 1.0) * half]).unwrap(),
             ),
+            ..PcurveUse::new(pcurve.clone())
         }];
     }
     ir.finalize();
