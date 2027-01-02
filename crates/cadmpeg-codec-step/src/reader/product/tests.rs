@@ -223,18 +223,20 @@ fn stated_child_x(result: &cadmpeg_ir::codec::DecodeResult) -> f64 {
 const PS02_CHILD_TO_PARENT: &str = include_str!("tests/data/ps02_child_to_parent_transform.p21");
 const PS02_PARENT_TO_CHILD: &str = include_str!("tests/data/ps02_parent_to_child_transform.p21");
 
-/// `rep_1` takes `transform_item_1` and `rep_2` takes `transform_item_2`, also
-/// where each representation lists only the item of the other one. Item #34 is
-/// at 0 and item #35 at 25; the child lists #34 and the root lists #35.
+/// `rep_1` takes `transform_item_1` and `rep_2` takes `transform_item_2`, except
+/// where items are crossed and one item is the identity, where the other item
+/// is taken as the pose of the component in the assembly. Item #34 is the
+/// identity and item #35 is at x = 25; the child lists #34 and the root lists
+/// #35.
 #[test]
 fn ps02_item_defined_transform_items_follow_relationship_endpoint_contexts() {
     let positional = "ITEM_DEFINED_TRANSFORMATION('','',#34,#35)";
     let reversed = "ITEM_DEFINED_TRANSFORMATION('','',#35,#34)";
     for (source, items, expected, crossed) in [
         (PS02_CHILD_TO_PARENT, positional, 25.0, false),
-        (PS02_CHILD_TO_PARENT, reversed, -25.0, true),
+        (PS02_CHILD_TO_PARENT, reversed, 25.0, true),
         (PS02_PARENT_TO_CHILD, reversed, 25.0, false),
-        (PS02_PARENT_TO_CHILD, positional, -25.0, true),
+        (PS02_PARENT_TO_CHILD, positional, 25.0, true),
     ] {
         let result = decode_patched(source, &[(positional, items)], "");
         assert_eq!(stated_child_x(&result), expected);

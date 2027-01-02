@@ -521,3 +521,357 @@ fn an_assembly_item_places_no_usage_of_a_component_that_the_assembly_uses_twice(
         (Unplaced, BTreeSet::from([UNRESOLVED.kind()]))
     );
 }
+
+fn decode_crossed(
+    root_items: &str,
+    child_items: &str,
+    ends: &str,
+    idt_items: &str,
+    extra: &str,
+) -> (Option<[[f64; 4]; 4]>, BTreeSet<LossKind>) {
+    let result = decode_patched(
+        ASSEMBLY,
+        &[
+            (
+                "SHAPE_REPRESENTATION('root shape',(),#21)",
+                &format!("SHAPE_REPRESENTATION('root shape',{root_items},#21)"),
+            ),
+            (
+                "SHAPE_REPRESENTATION('child shape',(),#21)",
+                &format!("SHAPE_REPRESENTATION('child shape',{child_items},#21)"),
+            ),
+            (
+                "REPRESENTATION_RELATIONSHIP('','',#23,#22)",
+                &format!("REPRESENTATION_RELATIONSHIP('','',{ends})"),
+            ),
+            (
+                "ITEM_DEFINED_TRANSFORMATION('','',#34,#35)",
+                &format!("ITEM_DEFINED_TRANSFORMATION('','',{idt_items})"),
+            ),
+        ],
+        extra,
+    );
+    let matrix = result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
+        .and_then(|occurrence| occurrence.transform)
+        .map(cadmpeg_ir::transform::Transform::rows);
+    let about_placement = [CONTRADICTED, INFERRED, UNREAD, UNRESOLVED]
+        .map(StepLossCode::kind)
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let charged = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .filter(|code| about_placement.contains(code))
+        .collect();
+    (matrix, charged)
+}
+
+fn assert_matrix_close(actual: [[f64; 4]; 4], expected: [[f64; 4]; 4], context: &str) {
+    for row in 0..4 {
+        for column in 0..4 {
+            assert!(
+                (actual[row][column] - expected[row][column]).abs() < 1.0e-12,
+                "{context}: [{row}][{column}] actual {} expected {}",
+                actual[row][column],
+                expected[row][column]
+            );
+        }
+    }
+}
+
+/// Pose #41 translates by (10, 20, 30) and turns +90 degrees about z (z =
+/// (0, 0, 1), x = (0, 1, 0), so y = z x x = (-1, 0, 0)). When items are crossed
+/// and the other item is the identity (explicit or omitted axes), #41 is taken
+/// as the pose for both endpoint orders and both item positions.
+#[test]
+fn crossed_items_with_one_identity_take_the_other_item_as_the_pose() {
+    let expected = [
+        [0.0, -1.0, 0.0, 10.0],
+        [1.0, 0.0, 0.0, 20.0],
+        [0.0, 0.0, 1.0, 30.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (label, id_axes) in [("explicit", "#32,#33"), ("omitted", "$,$")] {
+        let extra = format!(
+            "#40=CARTESIAN_POINT('',(10.,20.,30.));
+#41=AXIS2_PLACEMENT_3D('',#40,#32,#43);
+#42=AXIS2_PLACEMENT_3D('',#30,{id_axes});
+#43=DIRECTION('',(0.,1.,0.));"
+        );
+        for (case, root, child, ends, idt) in [
+            (
+                "parent_first_id_first",
+                "(#41)",
+                "(#42)",
+                "#22,#23",
+                "#42,#41",
+            ),
+            (
+                "parent_first_id_second",
+                "(#42)",
+                "(#41)",
+                "#22,#23",
+                "#41,#42",
+            ),
+            (
+                "child_first_id_second",
+                "(#41)",
+                "(#42)",
+                "#23,#22",
+                "#41,#42",
+            ),
+            (
+                "child_first_id_first",
+                "(#42)",
+                "(#41)",
+                "#23,#22",
+                "#42,#41",
+            ),
+        ] {
+            let (matrix, losses) = decode_crossed(root, child, ends, idt, &extra);
+            assert_matrix_close(
+                matrix.expect("placement"),
+                expected,
+                &format!("{label}/{case}"),
+            );
+            assert_eq!(losses, BTreeSet::from([INFERRED.kind()]), "{label}/{case}");
+        }
+    }
+}
+
+/// A displacement below `TRANSLATION_ROUNDING` (0.001 mm) or a rotation below
+/// `AXIS_ROUNDING` (4e-6 rad) is a pose, not the identity, so endpoint order
+/// stays.
+#[test]
+fn crossed_items_with_a_small_displacement_or_turn_are_not_treated_as_identity() {
+    let shift = "#40=CARTESIAN_POINT('',(0.0005,0.,0.));
+#41=AXIS2_PLACEMENT_3D('',#40,#32,#33);";
+    let (matrix, losses) = decode_crossed("(#35)", "(#41)", "#22,#23", "#41,#35", shift);
+    assert_matrix_close(
+        matrix.expect("placement"),
+        [
+            [1.0, 0.0, 0.0, -24.9995],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        "small shift",
+    );
+    assert_eq!(losses, BTreeSet::from([INFERRED.kind()]));
+
+    let angle = 3.0e-6_f64;
+    let turn = format!(
+        "#40=DIRECTION('',({:.15},{:.15},0.));
+#41=AXIS2_PLACEMENT_3D('',#30,#32,#40);",
+        angle.cos(),
+        angle.sin()
+    );
+    let (matrix, losses) = decode_crossed("(#35)", "(#41)", "#22,#23", "#41,#35", &turn);
+    // rep_1 is parent with #35 = T(25, 0, 0), rep_2 is child with #41 = R_z(angle).
+    // Endpoint order gives R_z(angle) * T(-25, 0, 0).
+    assert_matrix_close(
+        matrix.expect("placement"),
+        [
+            [angle.cos(), -angle.sin(), 0.0, -25.0 * angle.cos()],
+            [angle.sin(), angle.cos(), 0.0, -25.0 * angle.sin()],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        "small turn",
+    );
+    assert_eq!(losses, BTreeSet::from([INFERRED.kind()]));
+}
+
+/// With two non-identity poses (#41 at x = 10 and #35 at x = 25), crossed items
+/// keep the endpoint order and report an inferred placement.
+#[test]
+fn crossed_items_with_two_poses_keep_endpoint_order() {
+    let extra = "#40=CARTESIAN_POINT('',(10.,0.,0.));
+#41=AXIS2_PLACEMENT_3D('',#40,#32,#33);";
+    for (case, root, child, ends, expected_x) in [
+        ("parent_first", "(#35)", "(#41)", "#22,#23", -15.0),
+        ("child_first", "(#41)", "(#35)", "#23,#22", 15.0),
+    ] {
+        let (matrix, losses) = decode_crossed(root, child, ends, "#41,#35", extra);
+        assert_eq!(matrix.expect("placement")[0][3], expected_x, "{case}");
+        assert_eq!(losses, BTreeSet::from([INFERRED.kind()]), "{case}");
+    }
+}
+
+/// A half turn equals its own inverse, yet one item is the identity and the
+/// other is a non-identity pose, so the assumption loss is still charged.
+#[test]
+fn crossed_items_with_a_half_turn_and_identity_still_charge_the_assumption() {
+    let extra = "#40=CARTESIAN_POINT('',(0.,-14.,0.));
+#41=DIRECTION('',(0.,0.,-1.));
+#42=AXIS2_PLACEMENT_3D('',#40,#41,#33);";
+    let (matrix, losses) = decode_crossed("(#34)", "(#42)", "#22,#23", "#42,#34", extra);
+    assert_matrix_close(
+        matrix.expect("placement"),
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0, -14.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        "half turn",
+    );
+    assert_eq!(losses, BTreeSet::from([INFERRED.kind()]));
+}
+
+/// When items are not crossed (in order, or listed by both ends or neither),
+/// the crossed-identity rule does not apply even when one item is the identity.
+#[test]
+fn non_crossed_items_with_one_identity_follow_endpoint_order() {
+    for (case, root, child, ends, idt) in [
+        (
+            "parent_first_ordered",
+            "(#34)",
+            "(#35)",
+            "#22,#23",
+            "#34,#35",
+        ),
+        (
+            "child_first_ordered",
+            "(#34)",
+            "(#35)",
+            "#23,#22",
+            "#35,#34",
+        ),
+        (
+            "parent_first_both_list_item1",
+            "(#34,#35)",
+            "(#34)",
+            "#22,#23",
+            "#34,#35",
+        ),
+        (
+            "parent_first_neither_lists_item1",
+            "(#35)",
+            "()",
+            "#22,#23",
+            "#34,#35",
+        ),
+        (
+            "child_first_both_list_item2",
+            "(#34)",
+            "(#34,#35)",
+            "#23,#22",
+            "#35,#34",
+        ),
+        (
+            "child_first_neither_lists_item2",
+            "()",
+            "(#34)",
+            "#23,#22",
+            "#35,#34",
+        ),
+    ] {
+        let (matrix, losses) = decode_crossed(root, child, ends, idt, "");
+        assert_eq!(matrix.expect("placement")[0][3], -25.0, "{case}");
+        assert_eq!(losses, BTreeSet::new(), "{case}");
+    }
+}
+
+/// The crossed-identity rule runs before `decide` compares statements.
+#[test]
+fn crossed_items_change_agreement_and_contradiction_before_decide() {
+    // Direct (rank 1) is crossed with #34 (identity) and #35 (25):
+    // endpoint order gave -25; crossed-identity gives +25 with INFERRED.
+    for (case, link_x, expected_losses) in [
+        (
+            "contradiction_goes_away",
+            25.0,
+            BTreeSet::from([INFERRED.kind()]),
+        ),
+        (
+            "contradiction_appears",
+            -25.0,
+            BTreeSet::from([INFERRED.kind(), CONTRADICTED.kind()]),
+        ),
+    ] {
+        let (link, _) = records(Link, 100, link_x);
+        let (matrix, losses) = decode_crossed("(#35)", "(#34)", "#22,#23", "#34,#35", &link);
+        assert_eq!(matrix.expect("placement")[0][3], 25.0, "{case}");
+        assert_eq!(losses, expected_losses, "{case}");
+    }
+
+    // Two links of rank 2: crossed link gives +25 (was -25), matching the
+    // uncrossed link at +25, so they agree and place the usage in both orders.
+    // Entity order decides which agreeing link `decide` keeps first.
+    let crossed_link = |id: u32| {
+        format!(
+            "#{id}=SHAPE_REPRESENTATION('',(#34),#21);
+#{srr}=SHAPE_REPRESENTATION_RELATIONSHIP('','',#23,#{id});
+#{idt}=ITEM_DEFINED_TRANSFORMATION('','',#34,#35);
+#{rrwt}=(REPRESENTATION_RELATIONSHIP('','',#22,#{id}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{idt}) SHAPE_REPRESENTATION_RELATIONSHIP());
+#{cdsr}=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{rrwt},#13);",
+            srr = id + 1,
+            idt = id + 2,
+            rrwt = id + 3,
+            cdsr = id + 4,
+        )
+    };
+    let (uncrossed_link, _) = records(Link, 110, 25.0);
+    for (case, extra, expected_losses) in [
+        (
+            "crossed_first",
+            format!("{}\n{uncrossed_link}", crossed_link(102)),
+            BTreeSet::from([INFERRED.kind()]),
+        ),
+        (
+            "uncrossed_first",
+            format!("{uncrossed_link}\n{}", crossed_link(122)),
+            BTreeSet::new(),
+        ),
+    ] {
+        let result = decode_patched(
+            ASSEMBLY,
+            &[
+                (
+                    "#38=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#37,#13);",
+                    "",
+                ),
+                (
+                    "#36=ITEM_DEFINED_TRANSFORMATION('','',#34,#35);
+#37=(REPRESENTATION_RELATIONSHIP('','',#23,#22) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#36) SHAPE_REPRESENTATION_RELATIONSHIP());\n",
+                    "",
+                ),
+                (
+                    "SHAPE_REPRESENTATION('root shape',(),#21)",
+                    "SHAPE_REPRESENTATION('root shape',(#35),#21)",
+                ),
+            ],
+            &extra,
+        );
+        let x = result
+            .ir()
+            .model
+            .occurrences
+            .iter()
+            .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
+            .and_then(|occurrence| occurrence.transform)
+            .expect("placed occurrence")
+            .rows()[0][3];
+        assert_eq!(x, 25.0, "{case}");
+        let about_placement = [CONTRADICTED, INFERRED, UNREAD, UNRESOLVED]
+            .map(StepLossCode::kind)
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let charged: BTreeSet<_> = result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .filter(|code| about_placement.contains(code))
+            .collect();
+        assert_eq!(charged, expected_losses, "{case}");
+    }
+}

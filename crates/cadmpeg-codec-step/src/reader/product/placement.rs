@@ -11,7 +11,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::{Transform, TransformError};
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::{join_product_references, mapped_item_definition, mapped_item_transform, Usage};
+use super::{
+    join_product_references, mapped_item_definition, mapped_item_transform, transformation_item,
+    Usage,
+};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord};
 use crate::reader::geometry::GeometryData;
@@ -60,7 +63,9 @@ enum Rank {
 enum Assumption {
     AssemblyItem,
     EqualFrames,
-    ItemOrder,
+    CrossedItemFirst,
+    CrossedItemSecond,
+    CrossedBothNonIdentity,
     EndOrder,
 }
 
@@ -69,7 +74,9 @@ impl Assumption {
         match self {
             Self::AssemblyItem => "take their placement from a parent representation's MAPPED_ITEM that no STEP relationship associates with them",
             Self::EqualFrames => "take their placement from a representation in another context than the product's own, which an untransformed SHAPE_REPRESENTATION_RELATIONSHIP joins to it; the two coordinate systems are assumed to agree",
-            Self::ItemOrder => "have a placement whose two transformation items are each listed by the representation at the other end of the relation; the items are assumed to follow the order of the two ends",
+            Self::CrossedItemFirst => "have crossed transformation items, where the item lists and the endpoint order contradict each other; transform_item_2 is the identity, so transform_item_1 is assumed to be the pose of the component in the assembly",
+            Self::CrossedItemSecond => "have crossed transformation items, where the item lists and the endpoint order contradict each other; transform_item_1 is the identity, so transform_item_2 is assumed to be the pose of the component in the assembly",
+            Self::CrossedBothNonIdentity => "have crossed transformation items, where the item lists and the endpoint order contradict each other; both items differ from the identity, so the endpoint order is kept and the placement is not decided",
             Self::EndOrder => "relate a product definition to itself; the first end of the relation is assumed to be the component",
         }
     }
@@ -458,16 +465,43 @@ impl Relations<'_> {
         let Some(ends) = self.ends(record, usage) else {
             return Ok(None);
         };
-        let Some(transform) = self.transform(&ends)? else {
-            return Ok(None);
-        };
         let mut assumed = Vec::new();
-        if transform
-            .try_inverse_affine()
-            .map_or(true, |reversed| !same_placement(transform, reversed))
-        {
-            if self.items_are_crossed(&ends) {
-                assumed.push(Assumption::ItemOrder);
+        let (transform, crossed_checked) =
+            if let Some((first, second)) = self.transformation_items(&ends) {
+                let geometry = self.records.geometry;
+                let (Some(from), Some(to)) = (
+                    transformation_item(first, geometry),
+                    transformation_item(second, geometry),
+                ) else {
+                    return Ok(None);
+                };
+                match (from == Transform::identity(), to == Transform::identity()) {
+                    (true, true) => (Transform::identity(), true),
+                    (true, false) if self.items_are_crossed(&ends) => {
+                        assumed.push(Assumption::CrossedItemSecond);
+                        (to, true)
+                    }
+                    (false, true) if self.items_are_crossed(&ends) => {
+                        assumed.push(Assumption::CrossedItemFirst);
+                        (from, true)
+                    }
+                    (false, false) => (ordered_transform(from, to, ends.child_first)?, false),
+                    _ => (ordered_transform(from, to, ends.child_first)?, true),
+                }
+            } else {
+                let Some(transform) = self.operator_transform(&ends)? else {
+                    return Ok(None);
+                };
+                (transform, true)
+            };
+        let need_reverses = !crossed_checked || usage.parent_definition == usage.child_definition;
+        let reverses = need_reverses
+            && transform
+                .try_inverse_affine()
+                .map_or(true, |reversed| !same_placement(transform, reversed));
+        if reverses {
+            if !crossed_checked && self.items_are_crossed(&ends) {
+                assumed.push(Assumption::CrossedBothNonIdentity);
             }
             if usage.parent_definition == usage.child_definition {
                 assumed.push(Assumption::EndOrder);
@@ -527,15 +561,8 @@ impl Relations<'_> {
         })
     }
 
-    fn transform(&self, ends: &RelationEnds) -> Result<Option<Transform>, TransformError> {
+    fn operator_transform(&self, ends: &RelationEnds) -> Result<Option<Transform>, TransformError> {
         let geometry = self.records.geometry;
-        if let Some((first, second)) = self.transformation_items(ends) {
-            return if ends.child_first {
-                mapped_item_transform(first, second, geometry)
-            } else {
-                mapped_item_transform(second, first, geometry)
-            };
-        }
         let is_operator = self
             .records
             .exchange
@@ -598,6 +625,18 @@ impl Relations<'_> {
                     .collect()
             })
             .contains(&item)
+    }
+}
+
+fn ordered_transform(
+    from: Transform,
+    to: Transform,
+    child_first: bool,
+) -> Result<Transform, TransformError> {
+    if child_first {
+        to.compose(from.try_inverse_affine()?)
+    } else {
+        from.compose(to.try_inverse_affine()?)
     }
 }
 

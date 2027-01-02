@@ -769,6 +769,50 @@ fn a_managed_occurrence_has_the_placement_of_its_usage() {
     }
 }
 
+/// For usage "first", the assembly #15 lists #22 at (10, 0, 0) and the
+/// component #35 lists #25 at the origin (0, 0, 0). Swapping the endpoints
+/// crosses the items of `ITEM_DEFINED_TRANSFORMATION(#25, #22)`. Both the
+/// document and the configuration-control record take #22 as the pose.
+#[test]
+fn a_managed_occurrence_with_crossed_items_and_one_identity_takes_the_pose() {
+    let bytes = controlled_assembly(&[
+        ("'',(3.,0.,0.)", "'',(0.,0.,0.)"),
+        (
+            "#43=(REPRESENTATION_RELATIONSHIP('','',#35,#15)",
+            "#43=(REPRESENTATION_RELATIONSHIP('','',#15,#35)",
+        ),
+    ]);
+    let decoded = StepCodec::default()
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode controlled assembly");
+    let doc_translation = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("first"))
+        .and_then(|occurrence| occurrence.transform)
+        .map(|transform| {
+            let rows = transform.rows();
+            [rows[0][3], rows[1][3], rows[2][3]]
+        });
+    assert_eq!(doc_translation, Some([10.0, 0.0, 0.0]));
+    let (record, losses) = decode_config(&bytes);
+    assert!(losses.contains(&StepLossCode::OccurrencePlacementInferred.kind()));
+    assert_eq!(translations(&record, "first"), [Some([10.0, 0.0, 0.0])]);
+    assert_eq!(translations(&record, "second"), [Some([0.0, 20.0, 0.0])]);
+
+    let reopened = round_trip_config(&bytes, StepSchema::Ap242Edition3);
+    let written = translations(&reopened, "first");
+    assert!(!written.is_empty());
+    assert!(
+        written
+            .iter()
+            .all(|placement| *placement == Some([10.0, 0.0, 0.0])),
+        "{written:?}"
+    );
+}
+
 #[test]
 fn a_managed_occurrence_without_a_placement_states_none() {
     let bytes =
