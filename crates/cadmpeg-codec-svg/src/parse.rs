@@ -7,9 +7,10 @@
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use roxmltree::{Document, Node, NodeId};
 
 use crate::css::{
@@ -64,6 +65,7 @@ pub(crate) struct SvgGroup {
     pub(crate) name: Option<String>,
     pub(crate) is_layer: bool,
     pub(crate) visible: bool,
+    pub(crate) source_range: Option<std::ops::Range<usize>>,
     pub(crate) curves: Vec<LoweredCurve>,
     pub(crate) curve_styles: Vec<ResolvedAppearance>,
     pub(crate) curve_ids: BTreeMap<String, usize>,
@@ -78,6 +80,7 @@ impl Default for SvgGroup {
             name: None,
             is_layer: false,
             visible: true,
+            source_range: None,
             curves: Vec::new(),
             curve_styles: Vec::new(),
             curve_ids: BTreeMap::new(),
@@ -89,6 +92,27 @@ impl Default for SvgGroup {
 }
 
 impl SvgGroup {
+    fn append_fragment(&mut self, fragment: Self) {
+        let base = self.curves.len();
+        self.curves.extend(fragment.curves);
+        self.curve_styles.extend(fragment.curve_styles);
+        for (id, idx) in fragment.curve_ids {
+            if let Some(shifted) = base.checked_add(idx) {
+                self.curve_ids.entry(id).or_insert(shifted);
+            }
+        }
+        for mut lp in fragment.loops {
+            for edge in &mut lp.edges {
+                if let Some(shifted) = base.checked_add(edge.curve_index) {
+                    edge.curve_index = shifted;
+                }
+            }
+            self.loops.push(lp);
+        }
+        self.texts.extend(fragment.texts);
+        self.children.extend(fragment.children);
+    }
+
     pub(crate) fn is_empty_recursive(&self) -> bool {
         self.curves.is_empty()
             && self.texts.is_empty()
@@ -197,11 +221,15 @@ pub(crate) fn parse_svg(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
     metadata_only: bool,
-) -> Result<ParsedSvg, CodecError> {
+) -> Result<(ParsedSvg, Vec<GivenUpPart>), CodecError> {
     let bytes = root.window();
     let text = std::str::from_utf8(bytes)
         .map_err(|_| CodecError::malformed("SVG input is not valid UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let bom_len = bytes
+        .len()
+        .checked_sub(text.len())
+        .ok_or_else(|| CodecError::malformed("SVG BOM length underflow"))?;
 
     // Quick root check before full XML parse so non-SVG XML yields WrongFormat cleanly.
     let Some((after_prologue, _)) = skip_xml_prologue(text.as_bytes()) else {
@@ -236,11 +264,14 @@ pub(crate) fn parse_svg(
         extract_root_metadata(svg_root, doctype, &mut counts);
 
     if metadata_only {
-        return Ok(ParsedSvg {
-            metadata,
-            root_group: SvgGroup::default(),
-            counts,
-        });
+        return Ok((
+            ParsedSvg {
+                metadata,
+                root_group: SvgGroup::default(),
+                counts,
+            },
+            Vec::new(),
+        ));
     }
 
     let work = WorkBudget::new(MAX_PARSE_WORK);
@@ -255,11 +286,15 @@ pub(crate) fn parse_svg(
         name: metadata.title.clone().or_else(|| element_label(svg_root)),
         visible: root_style.display != DisplayMode::None
             && root_style.visibility == VisibilityMode::Visible,
+        source_range: Some(shift_range(svg_root.range(), bom_len)),
         ..SvgGroup::default()
     };
 
+    let mut given_up = Vec::new();
     let mut walker = DomWalker {
         ctx,
+        text,
+        bom_len,
         doc: xml_doc,
         id_map: &id_map,
         stylesheet: &stylesheet,
@@ -281,15 +316,19 @@ pub(crate) fn parse_svg(
         &root_style,
         0,
         &mut root_group,
+        &mut given_up,
     )?;
 
     fold_style_diagnostics(walker.style_diags, walker.counts);
 
-    Ok(ParsedSvg {
-        metadata,
-        root_group,
-        counts,
-    })
+    Ok((
+        ParsedSvg {
+            metadata,
+            root_group,
+            counts,
+        },
+        given_up,
+    ))
 }
 
 fn extract_root_metadata(
@@ -537,6 +576,8 @@ fn index_ids<'a>(
 
 struct DomWalker<'a, 'doc> {
     ctx: &'a DecodeContext<'a>,
+    text: &'a str,
+    bom_len: usize,
     doc: &'a Document<'doc>,
     id_map: &'a BTreeMap<&'a str, NodeId>,
     stylesheet: &'a Stylesheet,
@@ -545,6 +586,34 @@ struct DomWalker<'a, 'doc> {
     counts: &'a mut LossCounts,
     active_use_ids: Vec<&'a str>,
     total_curves: usize,
+}
+
+fn shift_range(range: std::ops::Range<usize>, bom_len: usize) -> std::ops::Range<usize> {
+    let start = bom_len.checked_add(range.start).unwrap_or(range.start);
+    let end = bom_len.checked_add(range.end).unwrap_or(range.end);
+    start..end
+}
+
+fn element_part<'a>(
+    text: &'a str,
+    bom_len: usize,
+    node: Node<'_, '_>,
+    kind: &'static str,
+) -> Part<'a> {
+    let range = node.range();
+    let offset = bom_len.checked_add(range.start).unwrap_or(range.start);
+    let bytes = text.as_bytes().get(range).unwrap_or_default();
+    let part = Part::at(
+        "svg",
+        kind,
+        u64_from_index(offset),
+        bytes,
+        [ArenaClass::Model, ArenaClass::Design],
+    );
+    match element_label(node) {
+        Some(name) => part.named(name),
+        None => part.named(node.tag_name().name()),
+    }
 }
 
 struct WalkFrame<'s> {
@@ -565,6 +634,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         parent_style: &ResolvedStyle,
         depth: usize,
         group: &mut SvgGroup,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), CodecError> {
         for child in parent.children().filter(Node::is_element) {
             if self.counts.work_capped {
@@ -578,7 +648,25 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 from_use: false,
                 use_override_size: None,
             };
-            self.walk_element(child, &frame, group)?;
+            let ctx = self.ctx;
+            let text = self.text;
+            let bom_len = self.bom_len;
+            let mut fragment = SvgGroup::default();
+            match ctx.run_part(|| self.walk_element(child, &frame, &mut fragment, given_up))? {
+                Ok(()) => group.append_fragment(fragment),
+                Err(error) => {
+                    let kind = match child.tag_name().name() {
+                        "path" => "path",
+                        "g" | "svg" => "group",
+                        _ => "element",
+                    };
+                    given_up.push(ctx.give_up_part(
+                        element_part(text, bom_len, child, kind),
+                        Cause::Unreadable,
+                        error,
+                    )?);
+                }
+            }
         }
         Ok(())
     }
@@ -588,6 +676,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         node: Node<'a, 'doc>,
         frame: &WalkFrame<'_>,
         group: &mut SvgGroup,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), CodecError> {
         let parent_matrix = frame.matrix;
         let viewport = frame.viewport;
@@ -629,6 +718,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     name: element_label(node),
                     is_layer: true,
                     visible: false,
+                    source_range: Some(shift_range(node.range(), self.bom_len)),
                     ..SvgGroup::default()
                 });
             }
@@ -659,6 +749,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                         &elem_style,
                         next_depth,
                         group,
+                        given_up,
                     )?;
                 } else {
                     self.inventory_defs_losses(node);
@@ -670,6 +761,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     name: element_label(node),
                     is_layer,
                     visible: elem_style.visibility == VisibilityMode::Visible,
+                    source_range: Some(shift_range(node.range(), self.bom_len)),
                     ..SvgGroup::default()
                 };
                 let next_depth = depth
@@ -682,6 +774,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     &elem_style,
                     next_depth,
                     &mut child_group,
+                    given_up,
                 )?;
                 if !child_group.is_empty_recursive() || child_group.has_layers_recursive() {
                     group.children.push(child_group);
@@ -691,7 +784,15 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 let next_depth = depth
                     .checked_add(1)
                     .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
-                self.walk_children(node, elem_matrix, viewport, &elem_style, next_depth, group)?;
+                self.walk_children(
+                    node,
+                    elem_matrix,
+                    viewport,
+                    &elem_style,
+                    next_depth,
+                    group,
+                    given_up,
+                )?;
             }
             "svg" => {
                 let (nested_matrix, nested_viewport) =
@@ -700,6 +801,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     name: element_label(node),
                     is_layer: is_layer_group(node),
                     visible: elem_style.visibility == VisibilityMode::Visible,
+                    source_range: Some(shift_range(node.range(), self.bom_len)),
                     ..SvgGroup::default()
                 };
                 let next_depth = depth
@@ -712,13 +814,22 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     &elem_style,
                     next_depth,
                     &mut child_group,
+                    given_up,
                 )?;
                 if !child_group.is_empty_recursive() || child_group.has_layers_recursive() {
                     group.children.push(child_group);
                 }
             }
             "use" => {
-                self.expand_use(node, elem_matrix, viewport, &elem_style, depth, group)?;
+                self.expand_use(
+                    node,
+                    elem_matrix,
+                    viewport,
+                    &elem_style,
+                    depth,
+                    group,
+                    given_up,
+                )?;
             }
             "line" => self.lower_line(node, elem_matrix, viewport, appearance, group),
             "rect" => self.lower_rect(
@@ -1038,6 +1149,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         use_style: &ResolvedStyle,
         depth: usize,
         group: &mut SvgGroup,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), CodecError> {
         let href = node
             .attribute("href")
@@ -1154,6 +1266,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         let use_override_size =
             (target_tag == "svg" && (use_w.is_some() || use_h.is_some())).then_some((use_w, use_h));
 
+        let saved_len = self.active_use_ids.len();
         self.active_use_ids.push(target_id);
         let next_depth = depth
             .checked_add(1)
@@ -1166,9 +1279,27 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             from_use: true,
             use_override_size,
         };
-        let result = self.walk_element(target_node, &use_frame, group);
-        self.active_use_ids.pop();
-        result
+        let ctx = self.ctx;
+        let text = self.text;
+        let bom_len = self.bom_len;
+        let mut fragment = SvgGroup::default();
+        let outcome =
+            ctx.run_part(|| self.walk_element(target_node, &use_frame, &mut fragment, given_up))?;
+        self.active_use_ids.truncate(saved_len);
+        match outcome {
+            Ok(()) => {
+                group.append_fragment(fragment);
+                Ok(())
+            }
+            Err(error) => {
+                given_up.push(ctx.give_up_part(
+                    element_part(text, bom_len, node, "use"),
+                    Cause::Unreadable,
+                    error,
+                )?);
+                Ok(())
+            }
+        }
     }
 
     fn push_curve(
