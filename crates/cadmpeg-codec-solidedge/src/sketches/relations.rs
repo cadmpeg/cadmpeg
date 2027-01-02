@@ -31,7 +31,9 @@ use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::unit_axis;
 
+pub(crate) mod axis;
 mod dimensions;
+mod extreme_points;
 mod geometric;
 mod hole_diameters;
 mod operands;
@@ -61,7 +63,7 @@ const UNDECIDED: &str = "saved geometry does not decide the relation";
 /// Why a relation is unread that names a topology proxy.
 const PROXY_OPERAND: &str = "proxy operand";
 /// Why a member is unread that is no relation the decoder knows.
-const UNSUPPORTED_CLASS: &str = "unsupported relation class";
+pub(super) const UNSUPPORTED_CLASS: &str = "unsupported relation class";
 
 const EPS_DIR: f64 = 1e-6;
 const EPS_POINT_FIT_MM: f64 = 1e-2;
@@ -395,22 +397,7 @@ pub(super) fn project(
     listed_index: &ListedIndex<'_>,
     sketches: &[SketchContext],
 ) -> Result<ProjectedRelations, CodecError> {
-    let mut out = ProjectedRelations {
-        entities: Vec::new(),
-        constraints: Vec::new(),
-        derived: BTreeMap::new(),
-        unread: BTreeMap::new(),
-        disagrees: BTreeMap::new(),
-        assumed_fixed_points: 0,
-        assumed_states: 0,
-        assumed_points: 0,
-        assumed_kinds: 0,
-        assumed_references: 0,
-        projections_with_other_ends: BTreeSet::new(),
-        assumed_proxy_tags: 0,
-        assumed_projected_operands: 0,
-        hole_diameters: Vec::new(),
-    };
+    let mut out = ProjectedRelations::default();
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
             let class = cluster
@@ -466,9 +453,7 @@ pub(super) fn project(
                 MemberOutcome::HoleDiameter(dimension) => out.hole_diameters.push(dimension),
             }
         }
-        for _ in unused_proxies {
-            add_count(&mut out.unread, PROXY_CLASS, UNSUPPORTED_CLASS)?;
-        }
+        out.unused_proxies.extend(unused_proxies);
     }
     out.projections_with_other_ends
         .retain(|id| !out.derived.contains_key(id));
@@ -477,7 +462,11 @@ pub(super) fn project(
     Ok(out)
 }
 
+#[derive(Default)]
 pub(super) struct ProjectedRelations {
+    /// The topology proxies that a sketch lists and that none of its relations
+    /// names, for each sketch.
+    pub(super) unused_proxies: Vec<u32>,
     /// Fix relations whose point number is read by an assumption (§5.5).
     pub(super) assumed_fixed_points: usize,
     pub(super) assumed_states: usize,
@@ -487,6 +476,12 @@ pub(super) struct ProjectedRelations {
     /// The dimensions between two sketch curves that use an assumed reference
     /// line (§5.5).
     pub(super) assumed_references: usize,
+    /// The dimensions that use a point by a point index whose meaning in their
+    /// record form is an assumption (§5.5).
+    pub(super) assumed_indices: usize,
+    /// The relations and dimensions that read a selector as an extreme point of
+    /// an arc or a circle (§5.5).
+    pub(super) assumed_extremes: usize,
     /// Sketch curves without a derivation that lie on a projected curve with
     /// other ends.
     pub(super) projections_with_other_ends: BTreeSet<SketchEntityId>,
@@ -494,6 +489,11 @@ pub(super) struct ProjectedRelations {
     pub(super) assumed_proxy_tags: usize,
     /// The relations that use a projected curve by assumption (§5.5).
     pub(super) assumed_projected_operands: usize,
+    /// The sketch curves that are projections of an element of another
+    /// document (§5.5).
+    pub(super) external_projections: usize,
+    /// The relations that use a projected spline, which is read as polynomial.
+    pub(super) polynomial_operands: usize,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     pub(super) derived: BTreeMap<SketchEntityId, Derivation>,
@@ -553,6 +553,9 @@ fn project_keypoint(
     let [(first, _), (second, _)] = pair.points;
     if first == second {
         return Ok(MemberOutcome::Unread("self-referencing keypoint"));
+    }
+    if let Some(outcome) = extreme_points::project_shared(rctx, object, &pair)? {
+        return Ok(outcome);
     }
     project_points(
         rctx,
@@ -679,6 +682,7 @@ fn project_points(
                 .is_some_and(|(u, v)| points_fit(kind, (u - target.u, v - target.v)))
             {
                 let entity = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+                projected::count_spline(rctx, &target.operand)?;
                 let (a, b) = if proxy_first {
                     (target.operand, Operand::Entity(entity))
                 } else {

@@ -211,6 +211,31 @@ anchor = "u32 `0xffffffff`"
 value = 4294967295
 
 [[record]]
+name = "hole_wizard_record_end_sentinel"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "sixteen zero bytes and u32 `0xffffffff` after its f64"
+size = 20
+endianness = "little"
+note = "The end of a Hole Wizard record after its f64, in place of u32 `1` and eight zero bytes. Zero bytes up to the next object or the end of the stream follow it."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[16]"
+source = "spec"
+anchor = "sixteen zero bytes"
+
+[[record.field]]
+name = "sentinel"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "u32 `0xffffffff` after its f64"
+value = 4294967295
+
+[[record]]
 name = "feature_input_shifted_scalar_trailer"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/relation_records.rs"
 kind = "byte"
@@ -14788,6 +14813,97 @@ value = 12
 
 
 [[record]]
+name = "visual_states_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs"
+kind = "byte"
+section = "8"
+anchor = "The 8 bytes before the first object of a `VisualStates` stream"
+size = 8
+endianness = "little"
+note = "The archive map of the stream counts from 1, and its first object follows."
+
+[[record.field]]
+name = "version"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the `swVersion` of the last save as u32 LE at `+0`"
+
+[[record.field]]
+name = "word"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "an opaque u32 LE at `+4`"
+
+[[record]]
+name = "visual_component_face_end"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs"
+kind = "byte"
+section = "8"
+anchor = "The end of a `VisualStates` face component is two zero bytes"
+size = 2
+endianness = "little"
+note = "Stands before the table of entries of a moCompFace_c, and can be absent. The first entry shows where the table starts. Without an entry, the object of the next component or the u32 0 that ends the components follows the count 0."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "bytes[2]"
+source = "spec"
+anchor = "two zero bytes at `+0`"
+value = [0, 0]
+
+[[record]]
+name = "visual_component_body_end"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs"
+kind = "byte"
+section = "8"
+anchor = "The end of a `VisualStates` body component is 12 bytes"
+size = 12
+endianness = "little"
+note = "Follows the counted identifiers of a moCompSolidBody_c or moCompSurfaceBody_c."
+
+[[record.field]]
+name = "words"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "three opaque u32 LE at `+0`"
+
+[[record]]
+name = "visual_component_entries_lead"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs"
+kind = "byte"
+section = "8"
+anchor = "The entries of a `VisualStates` component open with 12 bytes"
+size = 12
+endianness = "little"
+note = "The first entry continues with its two archive pointers."
+
+[[record.field]]
+name = "count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the u32 LE count of entries at `+0`"
+
+[[record.field]]
+name = "state_key"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the u32 LE key of a display state at `+4`"
+
+[[record.field]]
+name = "attributes"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "u32 LE `2` at `+8`"
+value = 2
+
+[[record]]
 name = "visual_component_body_prefix"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/appearance/visual_states.rs"
 kind = "byte"
@@ -14825,6 +14941,52 @@ offset = 13
 type = "u32"
 source = "spec"
 anchor = "at `+9` and `+13`"
+
+[[record]]
+name = "visual_component_named_bodies"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/appearance/component_colours.rs"
+kind = "byte"
+section = "8"
+anchor = "The bodies that a `VisualStates` body component names are stated in 17 bytes"
+size = 17
+endianness = "little"
+note = "Relative to the body of the component object."
+
+[[record.field]]
+name = "class_token"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "the u16 LE class token at `+0`"
+
+[[record.field]]
+name = "zero_padding"
+offset = 2
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes at `+2`"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "kind"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "a u32 LE kind at `+5`"
+
+[[record.field]]
+name = "body"
+offset = 9
+type = "u32"
+source = "spec"
+anchor = "the body u32 LE at `+9`"
+
+[[record.field]]
+name = "earlier_body"
+offset = 13
+type = "u32"
+source = "spec"
+anchor = "an earlier body u32 LE at `+13`"
 
 [[record]]
 name = "named_padding_header"
@@ -17566,7 +17728,7 @@ name = "component_profile_source_placements"
 kind = "byte"
 section = "2"
 anchor = "Exactly one of these placements holds a complete source record"
-size = 85
+size = 89
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
 
@@ -17627,6 +17789,13 @@ offset = 81
 type = "u32"
 source = "spec"
 anchor = "the source record starts at prefix +69 or at prefix +81"
+
+[[record.field]]
+name = "versioned_source"
+offset = 85
+type = "u32"
+source = "spec"
+anchor = "a u32 version word at prefix +81 and a complete source record at prefix +85"
 
 [[record]]
 name = "sweep_reference_blob_prefix"
@@ -22350,7 +22519,7 @@ name = "flag"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "a little-endian u32 (`0` or `1`), a `moSingleFaceRef_w` object and its in-context support"
+anchor = "a little-endian u32 (from `0` to `9`), a `moSingleFaceRef_w` object and its in-context support"
 
 [[record]]
 name = "fillet_entry_tail_before_10000"
@@ -24279,7 +24448,7 @@ anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the vers
 name = "modeled_thread_method_block"
 kind = "byte"
 section = "Extrusion feature objects"
-anchor = "28 zero bytes, the thread method as a little-endian u32, and 42 zero bytes"
+anchor = "The 74 bytes hold the thread method as a little-endian u32 at +28"
 size = 74
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/thread.rs"
@@ -24287,9 +24456,37 @@ parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/thread.rs"
 [[record.field]]
 name = "zero_lead"
 offset = 0
-type = "bytes[28]"
+type = "bytes[8]"
 source = "spec"
-anchor = "28 zero bytes, the thread method"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "lead_first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_12"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "lead_second"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_20"
+offset = 20
+type = "bytes[8]"
+source = "spec"
+anchor = "and are zero elsewhere"
 
 [[record.field]]
 name = "method"
@@ -24299,11 +24496,39 @@ source = "spec"
 anchor = "Method `0` cuts the profile out of the body, and method `1` adds the profile to the body"
 
 [[record.field]]
-name = "zero_tail"
+name = "end_reference"
 offset = 32
-type = "bytes[42]"
+type = "u32"
 source = "spec"
-anchor = "and 42 zero bytes"
+anchor = "The flag at +32 is `1` where the thread ends at a face or an edge"
+
+[[record.field]]
+name = "zero_36"
+offset = 36
+type = "bytes[4]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "tail_first"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "tail_second"
+offset = 44
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_tail"
+offset = 48
+type = "bytes[26]"
+source = "spec"
+anchor = "and are zero elsewhere"
 
 [[record]]
 name = "loft_group_member_tail"

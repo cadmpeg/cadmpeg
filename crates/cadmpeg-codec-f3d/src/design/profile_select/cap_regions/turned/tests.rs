@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{axis_of_new_bodies, selected, turned_regions, CurveTrace, Form, Piece, Trace};
+use super::{axis_of_new_bodies, selected, turned_regions, CurveTrace, Form, Piece, Trace, Turn};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
@@ -8,8 +8,8 @@ use crate::design::sketches::{Sketch, SketchEntity, SketchFrame, SketchGeometry}
 use crate::design::test_support::empty_sketch;
 use crate::test_support::history::{delta_state, edge_sample, history};
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCone, AsmHistoricalCurveAxis,
-    AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalFaceSample,
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCone,
+    AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalFaceSample,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface, SharedVec,
 };
@@ -35,6 +35,8 @@ type Place = (f64, f64);
 #[derive(Clone, Copy)]
 pub(in crate::design::profile_select) enum Face {
     Plane,
+    /// A plane with a second circle about the axis, by its radius.
+    Touched(f64),
     Cylinder,
     /// With the place of the apex.
     Cone(f64),
@@ -93,7 +95,7 @@ fn add_edge(
 
 fn add_surface(topology: &mut AsmHistoricalTopology, surface: i64, face: Face, start: Place) {
     match face {
-        Face::Plane => topology.surface_planes.push(AsmHistoricalPlane {
+        Face::Plane | Face::Touched(_) => topology.surface_planes.push(AsmHistoricalPlane {
             surface,
             origin: Point3::new(start.0, 0.0, 0.0),
             normal: ALONG,
@@ -181,21 +183,26 @@ pub(in crate::design::profile_select) fn add_body(
     for ((face, ends), slot) in faces.iter().zip(base + 1..) {
         let [vertices, circles] = [base + 200, base + 400];
         let mut uses = Vec::new();
-        let mut at = [0; 2];
-        for (end, vertex) in ends.iter().zip(&mut at) {
+        let mut at = Vec::new();
+        let touch = match face {
+            Face::Touched(radius) => Some((ends[0].0, *radius)),
+            _ => None,
+        };
+        for end in ends.iter().chain(&touch) {
             let node = nodes
                 .iter()
                 .position(|held| held == end)
                 .unwrap_or(nodes.len());
             let ordinal = i64::try_from(node).unwrap();
-            *vertex = vertices + ordinal;
+            let vertex = vertices + ordinal;
+            at.push(vertex);
             let circle = circles + ordinal;
             if node == nodes.len() {
                 nodes.push(*end);
-                add_vertex(topology, *vertex, *end);
+                add_vertex(topology, vertex, *end);
                 if end.1 > 0.0 {
                     let middle = Point3::new(end.0, -end.1, 0.0);
-                    add_edge(topology, circle, [*vertex; 2], middle);
+                    add_edge(topology, circle, [vertex; 2], middle);
                     topology.curve_axes.push(AsmHistoricalCurveAxis {
                         curve: circle + 100,
                         origin: Point3::new(end.0, 0.0, 0.0),
@@ -210,7 +217,12 @@ pub(in crate::design::profile_select) fn add_body(
         let mut loops = uses.iter().map(|circle| vec![*circle]).collect::<Vec<_>>();
         if let Face::Seamed((along, off)) = face {
             let seam = slot + 600;
-            add_edge(topology, seam, at, Point3::new(*along, 0.0, off.abs()));
+            add_edge(
+                topology,
+                seam,
+                [at[0], at[1]],
+                Point3::new(*along, 0.0, off.abs()),
+            );
             let mut ring = vec![seam, seam];
             ring.extend(uses);
             loops = vec![ring];
@@ -246,16 +258,34 @@ fn bodies(faces: &[&[Turned]]) -> AsmHistoricalTopology {
     topology
 }
 
-fn states([before, after]: [AsmHistoricalTopology; 2]) -> AsmHistory {
+fn states(states: [AsmHistoricalTopology; 2]) -> AsmHistory {
+    states_with(states, &[])
+}
+
+/// The two states of a step that gives each slot in `updated` another record.
+fn states_with([before, after]: [AsmHistoricalTopology; 2], updated: &[i64]) -> AsmHistory {
     let parent = "synthetic:test:history#turned";
     let states = [(2, after), (1, before)]
         .into_iter()
         .map(|(state, topology)| {
             let id = format!("synthetic:test:state#{state}");
-            (delta_state(id, parent, state), Some(topology), Vec::new())
+            let versions = versions(updated, state);
+            (delta_state(id, parent, state), Some(topology), versions)
         })
         .collect();
     history(parent.into(), 0, None, false, states)
+}
+
+/// The records of `slots` in one state.
+pub(in crate::design::profile_select) fn versions(
+    slots: &[i64],
+    state: i64,
+) -> Vec<AsmEntityVersion> {
+    let version = |slot: &i64| AsmEntityVersion {
+        entity_ref: *slot,
+        record_ref: slot * 10 + state,
+    };
+    slots.iter().map(version).collect()
 }
 
 fn sketch() -> Sketch {
@@ -312,13 +342,23 @@ fn shown_in(
     curves: Vec<(&str, SketchGeometry)>,
     axis: Place,
 ) -> Shown {
+    shown_by(sketch, states(states_), curves, axis, Turn::NewBody)
+}
+
+fn shown_by(
+    sketch: &Sketch,
+    history: AsmHistory,
+    curves: Vec<(&str, SketchGeometry)>,
+    axis: Place,
+    turn: Turn,
+) -> Shown {
     let axis = AxisValue {
         origin: FinitePoint3::new(Point3::new(0.0, axis.0, axis.1)).unwrap(),
         direction: UnitVector3::new(ALONG).unwrap(),
     };
-    let histories = [states(states_)];
+    let histories = [history];
     let shown = with(&histories, curves, |resolution| {
-        turned_regions(sketch, resolution, (2, 1), &axis)
+        turned_regions(sketch, resolution, (2, 1), &axis, turn)
     });
     let PlanarProfileRef::SketchRegions { regions, .. } = shown.unwrap()? else {
         panic!("sketch regions");
@@ -821,4 +861,126 @@ fn a_face_that_does_not_turn_about_the_circles_states_no_axis() {
     let mut beside = bodies(&[&CUP]);
     beside.surface_cylinders[0].origin.y = 0.5;
     assert!(axis_of(beside).is_none());
+}
+
+/// A round plate with its right end at the start of [`peg`].
+const PLATE: [Turned; 3] = [
+    (Face::Plane, [(-3.0, 7.0), (-3.0, 0.0)]),
+    (Face::Cylinder, [(-3.0, 7.0), (0.0, 7.0)]),
+    (Face::Plane, [(0.0, 7.0), (0.0, 0.0)]),
+];
+
+/// The slot of the right end of [`PLATE`] in its first body.
+const PLATE_END: i64 = 1003;
+
+/// The plate with the peg joined to its right end.
+const PEGGED: [Turned; 6] = [
+    PLATE[0],
+    PLATE[1],
+    (Face::Touched(4.0), PLATE[2].1),
+    (Face::Cylinder, [(0.0, 4.0), (5.0, 4.0)]),
+    (Face::Cone(9.0), [(5.0, 4.0), (6.0, 3.0)]),
+    (Face::Plane, [(6.0, 3.0), (6.0, 0.0)]),
+];
+
+/// The outline of the peg, a line that divides it, and a corner that closes a
+/// region above its cone.
+fn peg() -> Vec<(&'static str, SketchGeometry)> {
+    vec![
+        line("axis", (0.0, 0.0), (6.0, 0.0)),
+        line("end", (6.0, 0.0), (6.0, 3.0)),
+        line("cone", (6.0, 3.0), (5.0, 4.0)),
+        line("side", (5.0, 4.0), (0.0, 4.0)),
+        line("foot", (0.0, 4.0), (0.0, 0.0)),
+        line("divider", (2.0, 0.0), (2.0, 4.0)),
+        line("corner-up", (6.0, 3.0), (6.0, 4.0)),
+        line("corner-back", (6.0, 4.0), (5.0, 4.0)),
+    ]
+}
+
+const PEG_FOOT: &[&str] = &["axis", "divider", "foot", "side"];
+const PEG_END: &[&str] = &["axis", "cone", "divider", "end", "side"];
+
+fn joined_between(
+    before: &[Turned],
+    after: &[Turned],
+    updated: &[i64],
+    curves: Vec<(&str, SketchGeometry)>,
+) -> Shown {
+    let history = states_with([bodies(&[before]), bodies(&[after])], updated);
+    shown_by(&sketch(), history, curves, (0.0, 0.0), Turn::Join)
+}
+
+fn joined(curves: Vec<(&str, SketchGeometry)>) -> Shown {
+    joined_between(&PLATE, &PEGGED, &[PLATE_END], curves)
+}
+
+/// The foot has no new face, and the divider lies inside the new material.
+#[test]
+fn the_circle_that_a_join_leaves_in_an_older_plane_closes_the_outline() {
+    assert_eq!(joined(peg()), Some(regions(&[PEG_FOOT, PEG_END])));
+}
+
+#[test]
+fn a_foot_beside_the_older_plane_leaves_the_profile_open() {
+    let mut moved = peg();
+    moved[4] = line("foot", (0.5, 4.0), (0.5, 0.0));
+    assert_eq!(joined(moved), None);
+}
+
+/// A sweep of the region behind the foot changes nothing, so the faces do not
+/// tell whether it is picked.
+#[test]
+fn a_region_inside_the_older_body_leaves_the_profile_open() {
+    let mut deeper = peg();
+    deeper.extend([
+        line("axis-behind", (0.0, 0.0), (-2.0, 0.0)),
+        line("back", (-2.0, 0.0), (-2.0, 4.0)),
+        line("side-behind", (-2.0, 4.0), (0.0, 4.0)),
+    ]);
+    assert_eq!(joined(deeper), None);
+}
+
+#[test]
+fn a_region_apart_from_the_new_faces_leaves_a_join_open() {
+    let apart = |sign: f64| {
+        let mut curves = peg();
+        curves.extend([
+            line("low", (-2.0, sign), (-1.0, sign)),
+            line("slope", (-1.0, sign), (-2.0, 2.0 * sign)),
+            line("back", (-2.0, 2.0 * sign), (-2.0, sign)),
+        ]);
+        curves
+    };
+    assert_eq!(joined(apart(1.0)), None);
+    assert_eq!(
+        joined(apart(-1.0)),
+        Some(regions(&[PEG_FOOT, PEG_END])),
+        "the region lies across the axis"
+    );
+}
+
+/// The step keeps no loop of the older plane, or it changes no older face.
+#[test]
+fn a_join_that_changes_an_older_face_otherwise_leaves_the_profile_open() {
+    let mut wider = PLATE;
+    wider[1].1[1] = (0.0, 8.0);
+    wider[2].1[0] = (0.0, 8.0);
+    assert_eq!(joined_between(&wider, &PEGGED, &[PLATE_END], peg()), None);
+    assert_eq!(joined_between(&PLATE, &PEGGED, &[], peg()), None);
+}
+
+/// The circle of the peg replaces the edge of a hole in the older plane.
+#[test]
+fn a_join_that_replaces_a_loop_of_the_older_plane_leaves_the_profile_open() {
+    let mut pierced = PLATE;
+    pierced[2].0 = Face::Touched(2.0);
+    assert_eq!(joined_between(&pierced, &PEGGED, &[PLATE_END], peg()), None);
+}
+
+#[test]
+fn a_new_body_is_no_join() {
+    let history = states([bodies(&[]), bodies(&[&PEGGED])]);
+    let shown = shown_by(&sketch(), history, peg(), (0.0, 0.0), Turn::Join);
+    assert_eq!(shown, None);
 }

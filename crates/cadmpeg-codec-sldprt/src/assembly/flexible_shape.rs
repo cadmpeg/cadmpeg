@@ -40,6 +40,9 @@ const MESH_DIRECTORY: &str = "Directory";
 /// What stands between the configuration name and the ordinal in the name of a
 /// shape that an assembly keeps.
 const SHAPE_NAME_INFIX: &str = "-_flexible";
+/// The class of the object that names the document a component is placed in.
+/// The object comes after the instance name in the record that declares it.
+const DOCUMENT_CLASS: &[u8] = b"moExtObject_c";
 /// The first character of the display state name that ends a component record.
 const DISPLAY_STATE_LEAD: char = '<';
 /// The kind word of a reference to an edge.
@@ -125,6 +128,15 @@ pub(super) struct FlexiblePart {
     pub(super) mesh: Option<Vec<FaceMesh>>,
 }
 
+/// The components that have a shape of the assembly, as the configuration
+/// manager names them.
+#[derive(Debug, Default)]
+pub(super) struct ShapedInstances {
+    pub(super) names: BTreeSet<String>,
+    /// Whether a shape stands in a record whose instance name is not read.
+    pub(super) unnamed: bool,
+}
+
 /// The sections of an assembly document that describe its flexible parts.
 #[derive(Debug, Default)]
 pub(super) struct Sections<'a> {
@@ -162,6 +174,33 @@ impl<'a> Sections<'a> {
         self.managers
             .iter()
             .any(|payload| memmem::find(payload, REFERENCE_CLASS).is_some())
+    }
+
+    /// The components whose record in a configuration manager names a shape of
+    /// the assembly.
+    pub(super) fn shaped_instances(
+        &self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<ShapedInstances, CodecError> {
+        let mut shaped = ShapedInstances::default();
+        if !self.hold_references() {
+            return Ok(shaped);
+        }
+        for payload in &self.managers {
+            let strings = framed_strings(ctx, payload)?;
+            for (index, text) in strings.iter().enumerate() {
+                if shape_configuration(&text.value).is_none() {
+                    continue;
+                }
+                match shaped_instance(payload, &strings, index) {
+                    Some(name) => {
+                        shaped.names.insert(name.to_owned());
+                    }
+                    None => shaped.unnamed = true,
+                }
+            }
+        }
+        Ok(shaped)
     }
 
     /// Read what the document states about the flexible instances `instances`
@@ -460,12 +499,7 @@ fn component_strings<'a>(
     let named = strings
         .iter()
         .enumerate()
-        .filter(|(_, text)| is_shape(text))
-        .filter(|(index, shape)| {
-            let mut before = strings[..*index].iter().rev();
-            before.next().map(|text| text.value.as_str()) == shape_configuration(&shape.value)
-                && before.next().is_some_and(|text| text.value == name)
-        });
+        .filter(|(index, _)| shaped_instance(payload, strings, *index) == Some(name));
     let (index, shape) = sole(named)?;
     let after = strings.get(index.checked_add(1)?..)?;
     let closing = after
@@ -486,6 +520,24 @@ fn component_strings<'a>(
             follower: Follower::Section,
         },
     })
+}
+
+/// The instance name of the component whose record names a shape at `index`:
+/// the instance name and the name of the part's configuration come directly
+/// before it. The record that declares the class [`DOCUMENT_CLASS`] has the
+/// name of the document between the two.
+fn shaped_instance<'a>(payload: &[u8], strings: &'a [Text], index: usize) -> Option<&'a str> {
+    let configuration = shape_configuration(&strings.get(index)?.value)?;
+    let mut before = strings.get(..index)?.iter().rev();
+    (before.next()?.value == configuration).then_some(())?;
+    let nearest = before.next()?;
+    let declares = |text: &&Text| {
+        payload
+            .get(text.end..nearest.start)
+            .is_some_and(|between| memmem::find(between, DOCUMENT_CLASS).is_some())
+    };
+    let name = before.next().filter(declares).unwrap_or(nearest);
+    Some(name.value.as_str())
 }
 
 /// The configuration of the part whose shape `<configuration>-_flexible<n>`

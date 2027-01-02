@@ -2,7 +2,9 @@
 import contextlib
 import io
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,8 +19,10 @@ from scripts.ci_cargo import command, low_ram_rustc_wrapper, package_name, plan,
 from scripts.ci_rustc_lock import WORKSPACE, crate_name, evaluate_warnings, is_clippy_driver, peak_gib, slots
 
 # Answers `--list` like a libtest binary and runs the tests its arguments
-# select: `passes` passes, `fails` fails, `hangs` never finishes, and `slow`
-# reports 20 seconds.
+# select: `passes` passes, `fails` fails, `hangs` never finishes, `silent`
+# never finishes and prints nothing, `moves` takes half a second, `parts`
+# writes its result line in two parts half a second apart, and `slow` reports
+# 20 seconds. Like libtest, it flushes each line.
 FAKE_LIBTEST = textwrap.dedent('''\
     import sys, time
     TESTS = {TESTS}
@@ -35,13 +39,21 @@ FAKE_LIBTEST = textwrap.dedent('''\
             continue
         if name.endswith('hangs'):
             print(f'test {{name}} has been running for over 60 seconds', flush=True)
+        if name.endswith(('hangs', 'silent')):
             time.sleep(60)
-        seconds = 20 if name.endswith('slow') else 0.001
+        if 'moves' in name:
+            time.sleep(0.5)
+        seconds = 20 if 'slow' in name else 0.001
+        if name.endswith('parts'):
+            print(f'test {{name}} ... o', end='', flush=True)
+            time.sleep(0.5)
+            print(f'k <{{seconds:.3f}}s>', flush=True)
+            continue
         if name.endswith('fails'):
-            print(f'test {{name}} ... FAILED <{{seconds:.3f}}s>')
+            print(f'test {{name}} ... FAILED <{{seconds:.3f}}s>', flush=True)
             failed = True
         else:
-            print(f'test {{name}} ... ok <{{seconds:.3f}}s>')
+            print(f'test {{name}} ... ok <{{seconds:.3f}}s>', flush=True)
     raise SystemExit(101 if failed else 0)
 ''')
 
@@ -441,13 +453,14 @@ class RunTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
 
-    def plan_and_run(self, binaries: dict[str, list[str]]) -> tuple[int, str, list]:
+    def plan_and_run(self, binaries: dict[str, list[str]], *, jobs: int = 2,
+                     seconds: float = math.inf, log_path: Path | None = None) -> tuple[int, str, list]:
         executables = [(name, fake_binary(self.directory / name, tests), str(self.directory))
                        for name, tests in binaries.items()]
         planned = plan(executables, threads=2)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            status = run(planned, jobs=2)
+            status = run(planned, jobs=jobs, seconds=seconds, log_path=log_path)
         return status, output.getvalue(), planned
 
     def test_binaries_with_the_most_tests_start_first(self):
@@ -482,18 +495,101 @@ class RunTests(unittest.TestCase):
         self.assertIn('[   20.0s] crate a::slow', output)
         self.assertNotIn('a::passes', output.split('or more:')[1])
 
+    def test_a_should_panic_test_is_read_like_any_other(self):
+        status, output, _ = self.plan_and_run({'crate': ['a::slow - should panic']})
+        self.assertEqual(status, 0)
+        self.assertIn('[   20.0s] crate a::slow', output)
+
     def test_a_failing_test_is_named_and_fails_the_run(self):
         status, output, _ = self.plan_and_run({'crate': ['a::passes', 'a::fails']})
         self.assertEqual(status, 1)
         self.assertIn('test a::fails ... FAILED', output)
         self.assertIn('FAIL: crate', output)
 
-    def test_a_hung_test_is_killed_and_named(self):
-        with patch.object(ci_cargo, 'DEADLINE_SECONDS', 1):
+    def test_a_hung_test_is_killed_at_the_progress_limit_and_named(self):
+        with patch.object(ci_cargo, 'STALL_SECONDS', 3):
             status, output, _ = self.plan_and_run({'crate': ['a::passes', 'a::hangs']})
         self.assertEqual(status, 1)
-        self.assertIn('still running: a::hangs', output)
+        self.assertIn('killed at the progress limit, 3s without a finished test; the last test finished', output)
+        self.assertIn('1 of 2 finished; running for over 60s: a::hangs', output)
+        self.assertNotIn('end of the test time', output)
         self.assertIn('TIMEOUT: crate', output)
+
+    def test_a_kill_counts_the_tests_that_finished_at_different_times(self):
+        with patch.object(ci_cargo, 'STALL_SECONDS', 3):
+            _, output, _ = self.plan_and_run(
+                {'crate': ['a::moves_0', 'a::moves_1', 'a::moves_2', 'a::hangs']})
+        self.assertIn('3 of 4 finished', output)
+
+    def test_a_result_line_written_in_parts_counts_as_one_finished_test(self):
+        with patch.object(ci_cargo, 'STALL_SECONDS', 3):
+            _, output, _ = self.plan_and_run({'crate': ['a::parts', 'a::hangs']})
+        self.assertIn('the last test finished', output)
+        self.assertIn('1 of 2 finished', output)
+
+    def test_the_telemetry_row_of_a_killed_binary_says_timeout(self):
+        log_path = self.directory / 'telemetry.tsv'
+        with patch.object(ci_cargo, 'STALL_SECONDS', 2):
+            self.plan_and_run({'crate': ['a::hangs']}, log_path=log_path)
+        rows = [ci_rustc_lock.parse_telemetry_row(line) for line in log_path.read_text().splitlines()]
+        [finish] = [row for row in rows if row is not None and row['event'] == 'finish']
+        self.assertEqual(finish['exit_status'], 'timeout')
+
+    def test_a_hang_before_the_first_result_is_killed_at_the_progress_limit(self):
+        with patch.object(ci_cargo, 'STALL_SECONDS', 2):
+            status, output, _ = self.plan_and_run({'crate': ['a::silent', 'a::passes']})
+        self.assertEqual(status, 1)
+        self.assertIn('killed at the progress limit, 2s without a finished test; '
+                      'no test finished since the start', output)
+        self.assertIn('0 of 2 finished; running for over 60s: unknown', output)
+
+    def test_a_binary_that_hangs_while_it_lists_its_tests_fails_the_run(self):
+        script = self.directory / 'hangs'
+        script.write_text(f'#!{sys.executable}\nimport time\ntime.sleep(60)\n')
+        script.chmod(0o755)
+        with patch.object(ci_cargo, 'STALL_SECONDS', 1), \
+                self.assertRaisesRegex(SystemExit, 'did not list its tests in 1s'):
+            plan([('hangs', str(script), str(self.directory))], threads=2)
+
+    def test_a_slow_binary_whose_tests_finish_outlives_the_progress_limit(self):
+        with patch.object(ci_cargo, 'STALL_SECONDS', 3):
+            status, output, [binary] = self.plan_and_run(
+                {'crate': [f'a::moves_{index}' for index in range(9)]})
+        self.assertEqual(status, 0, output)
+        self.assertGreater(binary.seconds, 3)
+        self.assertNotIn('killed', output)
+
+    def test_the_end_of_the_test_time_kills_what_runs_and_starts_nothing_else(self):
+        status, output, _ = self.plan_and_run(
+            {'first': ['a::passes', 'a::hangs'], 'second': ['a::passes']}, jobs=1, seconds=3)
+        self.assertEqual(status, 1)
+        self.assertIn('killed at the end of the test time, 3s after the first binary started; '
+                      'the last test finished', output)
+        self.assertIn('1 of 2 finished; running for over 60s: a::hangs', output)
+        self.assertNotIn('progress limit', output)
+        self.assertIn('the test time ended before 1 binaries started', output)
+        self.assertIn('2 tests in 1 binaries', output)
+        self.assertIn('TIMEOUT: first\nNOT RUN: second\n', output)
+
+    def test_the_end_of_the_test_time_comes_from_the_workflow(self):
+        built = subprocess.CompletedProcess([], 0, stdout='')
+        for end, low, high in ((str(int(time.time()) + 1000), 0, 1000), ('', math.inf, math.inf)):
+            with self.subTest(end=end), patch.dict(os.environ, {'CI_TESTS_END': end}), \
+                    patch.object(ci_cargo.subprocess, 'run', return_value=built), \
+                    patch.object(ci_cargo, 'run', return_value=0) as started, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                ci_cargo.run_tests(['cargo'], None)
+                self.assertTrue(low <= started.call_args.kwargs['seconds'] <= high)
+
+    def test_each_workflow_job_ends_its_tests_before_its_timeout(self):
+        workflow = (Path(__file__).resolve().parent.parent / '.github/workflows/ci.yml').read_text()
+        runs = [job[:job.index('ci_cargo.py run-tests')] for job in re.split(r'(?m)^  (?=[\w-]+:$)', workflow)
+                if 'ci_cargo.py run-tests' in job]
+        self.assertEqual(len(runs), 3)
+        for run_up in runs:
+            [minutes] = re.findall(r'CI_TESTS_END=\$\(\(\$\(date \+%s\) \+ (\d+) \* 60\)\)', run_up)
+            timeout = re.findall(r'timeout-minutes: (\d+)', run_up)[-1]
+            self.assertLess(int(minutes), int(timeout))
 
     def test_run_defaults_cadmpeg_threads_to_one(self):
         script = self.directory / 'env_check'

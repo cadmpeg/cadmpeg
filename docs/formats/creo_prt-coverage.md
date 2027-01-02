@@ -24,6 +24,18 @@ It also reads section locations whose axes are not parallel to a model axis.
 Synthetic bytes and records cover a reflected copy, a start offset, a placement
 that disagrees, and absent, unreadable, and repeated copy rows.
 
+The reader states a copied feature as a mirror step when its transform relative
+to the source that its record names is a pure reflection. The step names the
+source and the datum plane. Synthetic bytes and records cover the source and
+plane references, a mirrored pattern member, a tilted datum plane, rotations,
+translations, and shifted reflections, a source that is listed later, and a
+datum plane or faces that disagree. `feature.mirror-copy-assumed` marks each
+mirror step, because no read field states that a copy depends on its source, and
+`feature.mirror-copy-unread` marks a mirrored copy that keeps its own operation.
+`feature.mirror-plane-reference-unread` marks a mirror step whose named plane is
+not a datum plane that the step list holds before it.
+SP-4500 holds the copies that this rule does not read.
+
 Sweep start-cap frames, owner-less internal sections, and additional
 datum-plane productions remain outside this addition. SP-08, SP-09, SP-10, and
 SP-23 retain their unresolved owner and placement rules.
@@ -216,6 +228,7 @@ that gate.
 | Bend compounds and angular wall frames | Positive-lower-bound bend compounds validate stored signed matrices and radii against all XYZ extrema for circular interval selection. Angular-stream wall frames validate row-major columns and complete signed origins; rotation-reproduced plane envelopes take precedence, and conflicting reproductions are refused. | `creo/geometry.plane-angular-frame-unresolved` (source row and payload offset) for incomplete/extended fields or envelope conflict; synthetic tests cover both section namespaces, arbitration outcomes, and trailing-byte refusal. |
 | Angular endpoint bodies | Shared reader for native scalar tokens and endpoint tuples (`tiny` and `low-byte` literals, exact field consumption, truncated/trailing-byte refusal). | `creo/geometry.angular-endpoint-literal-unresolved` (curve and payload offset) for unresolved full-width subunit literals; source body remains native. |
 | Ruled side faces | Positional and first labelled `ruled_srf` rows read `arc_z` and `line` rails with at least one arc. Lines run over their arc rail's parameter interval. Rail and ruling boundaries require agreement between stored chart paths and solved vertices. The common face and shell gates admit the closed material body. | Synthetic tests cover both rail orders and row forms, reversed lines, shifted parameter bounds, conflicting paths, two-line and truncated-row refusal, and closed-body transfer. `creo/geometry.ruled-arc-end-bound-assumed` reports the half-turn upper-bound assumption. Other rail and chart forms remain in GS-32. |
+| Tabulated cylinders with a control-point directrix | Named and positional `tab_cyl` rows with a `local_sys` and a four-point cubic directrix transfer as NURBS extrusions in their stored chart. The two stored corners must bound the surface. | Synthetic tests cover the named, mixed, and positional forms, the optional `color` field, a partial directrix interval, corners and intervals that disagree, frames that are not orthonormal, other curve productions, and truncated rows. `creo/geometry.tabulated-cylinder-row-unverified` reports a complete row that fails the check. Other directrix forms remain in GS-06. |
 
 - Complete binary type-40 interpolation rows transfer bicubic NURBS carriers
   from their six arrays. Named extents and positional extent overrides are
@@ -624,8 +637,11 @@ that gate.
   constant sizes in millimetres. Quarter and half literals, half low-byte
   replacements, and packed dimension owners are read. Conflicting stored sizes
   stay unread with `creo/feature.blend-size-unresolved`. Equal chamfer setbacks
-  retain the dimension-scheme assumption. Unequal sets and distance-angle
-  schemes remain unresolved.
+  retain the dimension-scheme assumption. Two distances, and a distance with an
+  angle, transfer as literal two-value sizes. The placed planes beside each
+  input edge select the reference face with
+  `creo/feature.chamfer-reference-inferred`; otherwise the face stays unread
+  with `creo/feature.chamfer-reference-unread` (DE-40).
 - A generated round-table entry with no surface row of its own and no
   transferred carrier emits `creo/geometry.round-carrier-owner-unresolved`.
 - A round with a complete placed set of generated cylinder carriers transfers
@@ -909,6 +925,10 @@ that gate.
   `creo/feature.reference-names-differ`. A list that breaks off before its stored
   count emits `creo/reference.list-incomplete`. A section step without a feature
   identifier stays unnamed.
+- A class-`916` or class-`917` feature of form `4` transfers as a sweep of its
+  section along the sketch curves that its reference list names. The role of the
+  curves, the constant section, and the solid result are assumptions with their
+  own loss codes. The orientation of the section along the path is unread.
 - Positional `MdlRefInfo` conics require exactly one complete twelve-slot
   local-system prefix immediately before the trailing compound record;
   incomplete or competing frame boundaries remain unresolved.

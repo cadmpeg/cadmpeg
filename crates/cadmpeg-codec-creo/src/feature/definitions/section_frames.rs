@@ -58,6 +58,20 @@ pub(super) enum EnclosingFeature {
     Placed(Box<FeaturePlacement>),
 }
 
+/// The feature of the positional record that opens at `offset`, and the fields
+/// after its group.
+pub(super) fn feature_record(region: &[u8], offset: usize) -> Option<(u32, &[u8])> {
+    let feature = match region.get(offset)? {
+        0xe3 => offset.checked_add(1)?,
+        0xf7 => psb::reference_id(region, offset.checked_add(1)?).ok()?.1,
+        _ => return None,
+    };
+    let (id, model) = plane_id(region, feature);
+    let id = id?;
+    let fields = region.get(model..)?.strip_prefix(&[0xf6, 2])?;
+    Some((id, after_group(fields)?))
+}
+
 /// The last feature record that opens between `previous` and `start`.
 pub(super) fn enclosing_placement(
     payload: &[u8],
@@ -68,17 +82,9 @@ pub(super) fn enclosing_placement(
     let Some(region) = payload.get(..start) else {
         return EnclosingFeature::Absent;
     };
-    let tail = (previous..start).rev().find_map(|offset| {
-        let feature = match region.get(offset)? {
-            0xe3 => offset.checked_add(1)?,
-            0xf7 => psb::reference_id(region, offset.checked_add(1)?).ok()?.1,
-            _ => return None,
-        };
-        let (id, model) = plane_id(region, feature);
-        id?;
-        let fields = region.get(model..)?.strip_prefix(&[0xf6, 2])?;
-        Some((offset, after_group(fields)?))
-    });
+    let tail = (previous..start)
+        .rev()
+        .find_map(|offset| Some((offset, feature_record(region, offset)?.1)));
     let Some((offset, tail)) = tail else {
         return EnclosingFeature::Absent;
     };
@@ -87,7 +93,8 @@ pub(super) fn enclosing_placement(
     })
 }
 
-fn feature_placement(
+/// The placement that the fields of the record at `offset` state.
+pub(super) fn feature_placement(
     offset: usize,
     tail: &[u8],
     cache: &scalar::ScalarCache,

@@ -3,7 +3,7 @@
 use super::precedes_closing_table;
 use crate::design::decode::body::decode_stream;
 use crate::test_support::push_marked_reference;
-use crate::test_support::recipe_prefix::{recipe_prefix, Name};
+use crate::test_support::recipe_prefix::{grouped_recipe_prefix, recipe_prefix, Name};
 use cadmpeg_test_support::bytes::push_lp;
 
 const FAMILIES: [&str; 5] = [
@@ -91,6 +91,34 @@ fn the_references_to_the_recipes_of_adjacent_faces_precede_the_operands() {
             assert!(precedes_closing_table(&prefix), "{repeated}");
             assert_eq!(own_references(family, &[prefix]), [502], "{repeated}");
         }
+    }
+}
+
+/// The names of a grouped prefix have no discriminator.
+#[test]
+fn the_own_reference_of_a_grouped_prefix_is_the_last_one_of_its_groups() {
+    let mut runs = Vec::new();
+    for count in [0, 2u32] {
+        runs.extend_from_slice(&count.to_le_bytes());
+        for record in 0..count {
+            push_marked_reference(&mut runs, 31 + record);
+        }
+    }
+    let mut adjacent = grouped_recipe_prefix(&[&[("6", &[507])]], &[]);
+    adjacent.splice(10..10, runs);
+    let prefixes = [
+        grouped_recipe_prefix(&[&[("4", &[501])]], &[]),
+        grouped_recipe_prefix(&[&[("4", &[501]), ("11", &[502, -503])]], &[]),
+        recipe_prefix(&[&[("5", &[504])]], &[]),
+        grouped_recipe_prefix(&[&[("5", &[504])], &[("77", &[505, 506])]], &[]),
+        adjacent,
+    ];
+    for family in FAMILIES {
+        assert_eq!(
+            own_references(family, &prefixes),
+            [501, -503, 504, 506, 507],
+            "{family}"
+        );
     }
 }
 

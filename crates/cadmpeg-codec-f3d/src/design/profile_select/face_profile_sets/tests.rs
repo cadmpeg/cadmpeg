@@ -318,6 +318,14 @@ fn deleted_faces_prove_nothing_off_the_plane_without_a_resolved_face_or_by_count
 }
 
 #[test]
+fn a_deleted_face_off_the_plane_is_no_face_of_the_profile() {
+    let preceding = preceding();
+    assert_eq!(deleted(&preceding, &[1, 2, 4], 2, &[1]), Some(vec![1, 2]));
+    assert_eq!(deleted(&preceding, &[1, 2, 4], 3, &[1]), None);
+    assert_eq!(deleted(&preceding, &[1, 2, 4], 2, &[4]), None);
+}
+
+#[test]
 fn one_unreadable_cap_voids_the_caps_beside_it() {
     let preceding = preceding();
     let readable = Faces::new().rectangle(10, (0.0, 0.0), (2.0, 1.0), -2.0);
@@ -955,6 +963,34 @@ fn without_a_cap_the_deleted_faces_on_the_resolved_plane_are_the_inferred_profil
     );
     assert_eq!(profile_faces(&features[0]), None);
     assert!(losses.is_empty());
+}
+
+#[test]
+fn the_deleted_faces_beside_the_profile_leave_the_profile_and_contradict_no_cap() {
+    let operands = [operand(110, 0, vec![]), operand(111, 1, vec![1])];
+    let history = history_to(AsmHistoricalTopology {
+        faces: vec![3].into(),
+        ..AsmHistoricalTopology::default()
+    });
+    let mut features = [extrude(blind())];
+    let losses = bind_in(&history, &mut features, &operands);
+    assert_eq!(profile_faces(&features[0]), Some(vec![2, 1]));
+    assert_eq!(
+        loss_codes(&losses),
+        [F3dLossCode::FeatureExtrudeProfileDeletedFacesInferred.kind()]
+    );
+    assert!(losses[0].message.contains("deleted faces [4] on other"));
+
+    let mut current = capped(2.0);
+    current.faces.push(2);
+    current.faces.sort_unstable();
+    let mut features = [extrude(blind())];
+    let losses = bind_in(&history_to(current), &mut features, &operands);
+    assert_eq!(profile_faces(&features[0]), Some(vec![2, 1]));
+    assert_eq!(
+        loss_codes(&losses),
+        [F3dLossCode::FeatureExtrudeProfileCapFacesInferred.kind()]
+    );
 }
 
 #[test]

@@ -483,6 +483,7 @@ pub(crate) mod stored_face;
 pub(crate) mod sweeps;
 pub(crate) mod swift;
 pub(crate) mod tessellation;
+pub(crate) mod visual_states;
 
 pub(crate) fn document_local_sha256(ir: &CadIr) -> Result<String, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
