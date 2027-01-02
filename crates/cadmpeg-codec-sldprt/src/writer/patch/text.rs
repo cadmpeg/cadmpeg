@@ -10,6 +10,7 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::document::Design;
 
+use super::carriers::SAME_VALUE_FLOOR;
 use super::{Patcher, Unwritable};
 use crate::equation::{self, quoted};
 use crate::history::literals::{dimension_display, parse_parameter_literal};
@@ -242,7 +243,8 @@ pub(super) fn stored_scale(
         .parse::<f64>()
         .ok()
         .filter(|number| number.is_finite())?;
-    let same = (number - before).abs() <= EPS_STORED_DISPLAY * number.abs().max(before.abs());
+    let size = number.abs().max(before.abs()).max(SAME_VALUE_FLOOR);
+    let same = (number - before).abs() <= EPS_STORED_DISPLAY * size;
     let scaled = if same {
         value
     } else if before == 0.0 {
