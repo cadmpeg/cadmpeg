@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Edges whose stored ends name features that the part does not hold any more.
+//! Edges whose stored ends name features that the part does not hold any more, or later ones.
 
 use cadmpeg_ir::design::names::TopoName;
 
@@ -38,4 +38,7 @@ fn an_edge_leaves_out_an_end_of_a_feature_that_is_gone() {
     assert_eq!(ends([8, 8, 8, 8]), Some(2));
     assert_eq!(ends([8, 8, 999, 8]), Some(1));
     assert_eq!(ends([8, 999, 8, 8]), None);
+    // The pattern has the number 30: an end that it makes does not exist where it starts.
+    assert_eq!(ends([8, 8, 30, 8]), Some(1));
+    assert_eq!(ends([8, 30, 8, 8]), None);
 }
