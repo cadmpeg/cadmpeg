@@ -88,8 +88,8 @@ impl Trim {
                 across: 1,
                 tolerance: EPS_VERTEX,
                 pole: |row: usize, _: usize| {
-                    let [x, y, _, weight] = given[row];
-                    (Point3::new(x / weight, y / weight, 0.0), weight)
+                    let &[x, y, _, weight] = given.get(row)?;
+                    Some((Point3::new(x / weight, y / weight, 0.0), weight))
                 },
             }
             .joined()?;
