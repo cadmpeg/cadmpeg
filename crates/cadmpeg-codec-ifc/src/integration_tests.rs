@@ -311,7 +311,7 @@ fn recovers_damaged_header_and_isolates_corrupt_ifczip_member() {
     let nested_open = "(".repeat(24);
     let nested_close = ")".repeat(24);
     let damaged_header = format!(
-        "ISO-10303-21;\nHEADER\nFILE_DESCRIPTION({nested_open}'d'{nested_close},'2;1');\nFILE_NAME('','','','','','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001',$,'DamagedHeader',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n"
+        "ISO-10303-21;\nHEADER FILE_DESCRIPTION({nested_open}'d'{nested_close},'2;1');\nFILE_NAME('','','','','','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001',$,'DamagedHeader',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n"
     );
     let decoded = codec
         .decode(
