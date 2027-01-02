@@ -510,11 +510,9 @@ fn a_distance_of_lines_that_lie_far_along_each_other_is_not_widened() {
             "gap",
             distance("Sketch-0", "Sketch-1", value),
         );
-        let (written, losses) = write(&ir).unwrap();
-        let omitted = charged(&losses, SolidcraftLossCode::WriterSketchRelationOmitted);
-        (written["constraints"].as_array().unwrap().len(), omitted)
+        write(&ir).map(|(written, _)| written["constraints"].as_array().unwrap().len())
     };
     // A held distance of lines is a parallel and a point-line distance.
-    assert_eq!(written(1.0), (2, 0));
-    assert_eq!(written(1.015), (0, 1));
+    assert_eq!(written(1.0).unwrap(), 2);
+    assert!(matches!(written(1.015), Err(CodecError::NotImplemented(_))));
 }
