@@ -24,6 +24,8 @@ use crate::test_support::{
 use crate::vff::{MAX_META_TLV_NODES, MAX_MODEL_SECTIONS};
 use crate::SkpCodec;
 
+mod part_isolation;
+
 fn detect_prefix(bytes: &[u8]) -> Confidence {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();

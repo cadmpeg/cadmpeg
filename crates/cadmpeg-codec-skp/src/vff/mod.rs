@@ -3,6 +3,8 @@
 //! `model.dat` TLV decoding into [`SkpModel`], and material/style XML readers.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 mod model;
 mod resolve;
@@ -145,7 +147,7 @@ pub(crate) struct VffModelSummary {
 pub(crate) fn starts_with_vff_prefix(after_preamble: View<'_>) -> bool {
     let bytes = after_preamble.unread();
     let check_len = bytes.len().min(VFF_MAGIC.len());
-    bytes[..check_len] == VFF_MAGIC[..check_len]
+    bytes.get(..check_len) == VFF_MAGIC.get(..check_len)
 }
 
 pub(crate) fn is_vff_magic(after_preamble: View<'_>) -> bool {
@@ -237,6 +239,7 @@ pub(crate) fn entry_role(name: &str) -> ContainerRole {
 pub(super) enum MemberOpenError {
     Rejected(String),
     OverBudget(String),
+    Fatal(CodecError),
 }
 
 pub(super) fn open_optional_member<'a>(
@@ -278,24 +281,29 @@ pub(super) fn open_optional_member<'a>(
         )));
     }
     match entry.compression {
-        ZipCompression::Stored => {
-            snapshot
-                .open(ctx, name)
-                .map(MemberBytes::Borrowed)
-                .map_err(|error| {
-                    MemberOpenError::Rejected(format!("`{name}` could not be read: {error}"))
-                })
-        }
+        ZipCompression::Stored => match ctx.run_part(|| snapshot.open(ctx, name)) {
+            Ok(Ok(view)) => Ok(MemberBytes::Borrowed(view)),
+            Ok(Err(error)) => Err(MemberOpenError::Rejected(format!(
+                "`{name}` could not be read: {error}"
+            ))),
+            Err(error) => Err(MemberOpenError::Fatal(error)),
+        },
         ZipCompression::Deflate => {
             let local_arena = DecodeArena::new();
-            match ctx.try_transaction(&local_arena, |task| snapshot.open_owned(task, name)) {
-                Ok(bytes) => Ok(MemberBytes::Owned(bytes)),
-                Err(Rollback::Unfit) => Err(MemberOpenError::Rejected(format!(
-                    "`{name}` exceeds remaining decompression budget"
-                ))),
-                Err(Rollback::Failed(error)) => Err(MemberOpenError::Rejected(format!(
+            match ctx.run_part(|| {
+                match ctx.try_transaction(&local_arena, |task| snapshot.open_owned(task, name)) {
+                    Ok(bytes) => Ok(bytes),
+                    Err(Rollback::Unfit) => Err(CodecError::NotImplemented(format!(
+                        "`{name}` exceeds remaining decompression budget"
+                    ))),
+                    Err(Rollback::Failed(error)) => Err(error),
+                }
+            }) {
+                Ok(Ok(bytes)) => Ok(MemberBytes::Owned(bytes)),
+                Ok(Err(error)) => Err(MemberOpenError::Rejected(format!(
                     "`{name}` could not be expanded: {error}"
                 ))),
+                Err(error) => Err(MemberOpenError::Fatal(error)),
             }
         }
         ZipCompression::Zstd | ZipCompression::Unsupported(_) => Err(MemberOpenError::Rejected(
@@ -324,12 +332,13 @@ pub(crate) fn read_meta_dat(
         false,
     ) {
         Ok(bytes) => bytes,
+        Err(MemberOpenError::Fatal(error)) => return Err(error),
         Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
             losses.push(SkpLossCode::MetadataUnreadable.note(reason));
             return Ok(None);
         }
     };
-    match parse_meta_tlv(ctx, payload.view()) {
+    match ctx.run_part(|| parse_meta_tlv(ctx, payload.view()))? {
         Ok(summary) => {
             for ((scope, tag), count) in &summary.unmapped_tags {
                 if *scope == "meta-tail" {
@@ -354,7 +363,6 @@ pub(crate) fn read_meta_dat(
             }
             Ok(Some(summary))
         }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
             losses.push(SkpLossCode::MetadataUnreadable.note(format!(
                 "`meta/meta.dat` TLV structure is unreadable: {error}"
@@ -369,7 +377,7 @@ pub(crate) fn read_preview_thumbnail<'a>(
     snapshot: &ArchiveSnapshot<'a>,
     meta: Option<&VffMetaSummary>,
     losses: &mut Vec<LossNote>,
-) -> Option<PreviewImage<'a>> {
+) -> Result<Option<PreviewImage<'a>>, CodecError> {
     let mut candidates: Vec<&str> = Vec::new();
     if let Some(meta) = meta {
         if let Some(path) = meta.preview_thumbnail_path.as_deref() {
@@ -385,29 +393,32 @@ pub(crate) fn read_preview_thumbnail<'a>(
     let chosen = candidates
         .into_iter()
         .find(|candidate| snapshot.entry(candidate).is_some());
-    let name = chosen?;
+    let Some(name) = chosen else {
+        return Ok(None);
+    };
     let bytes = match open_optional_member(ctx, snapshot, name, MAX_THUMBNAIL_BYTES, true, true) {
         Ok(bytes) => bytes,
+        Err(MemberOpenError::Fatal(error)) => return Err(error),
         Err(MemberOpenError::OverBudget(reason)) => {
             losses.push(SkpLossCode::ThumbnailOverBudget.note(reason));
-            return None;
+            return Ok(None);
         }
         Err(MemberOpenError::Rejected(reason)) => {
             losses.push(SkpLossCode::ThumbnailUnreadable.note(reason));
-            return None;
+            return Ok(None);
         }
     };
     let Some(mime) = image_media_type_from_bytes(bytes.as_slice()) else {
         losses.push(SkpLossCode::ThumbnailUnreadable.note(format!(
             "`{name}` does not open with a PNG, JPEG, BMP, WebP, GIF, or TIFF signature"
         )));
-        return None;
+        return Ok(None);
     };
-    Some(PreviewImage {
+    Ok(Some(PreviewImage {
         name: name.to_owned(),
         bytes,
         mime,
-    })
+    }))
 }
 
 /// Reads `model.dat`, `materials/*/material.xml`, and `styles/*/style.xml`
@@ -435,6 +446,7 @@ pub(crate) fn read_vff_model(
         false,
     ) {
         Ok(bytes) => bytes,
+        Err(MemberOpenError::Fatal(error)) => return Err(error),
         Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
             losses.push(SkpLossCode::ModelStreamUnreadable.note(reason));
             return Ok(None);
@@ -458,16 +470,16 @@ pub(crate) fn read_vff_model(
 
     let mut state = VffBuilder::new(SkpModel::new(metadata));
     let section_budget = WorkBudget::new(MAX_MODEL_SECTIONS);
-    let summary = match state.parse_model_dat(ctx, payload.view(), &section_budget) {
-        Ok(summary) => summary,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(SkpLossCode::ModelStreamUnreadable.note(format!(
-                "`model.dat` root TLV framing is unreadable: {error}"
-            )));
-            return Ok(None);
-        }
-    };
+    let summary =
+        match ctx.run_part(|| state.parse_model_dat(ctx, payload.view(), &section_budget))? {
+            Ok(summary) => summary,
+            Err(error) => {
+                losses.push(SkpLossCode::ModelStreamUnreadable.note(format!(
+                    "`model.dat` root TLV framing is unreadable: {error}"
+                )));
+                return Ok(None);
+            }
+        };
 
     state.resolve_all_refs(ctx)?;
     state.eliminate_definition_cycles(ctx)?;
