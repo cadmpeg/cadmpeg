@@ -499,3 +499,134 @@ fn a_canal_face_whose_edges_lie_off_it_measures_the_area_their_foot_points_bound
         assert_measured(&area, expected, expected);
     }
 }
+
+#[test]
+fn a_canal_face_takes_its_normal_sign_from_its_boundary_without_extent_search() {
+    use crate::boundary::FaceFrame;
+    use crate::budget::PassAllowance;
+    use crate::cached_values::Placement;
+    use crate::canonical::surface::Chart;
+    use crate::canonical::Carrier;
+    use crate::context::{Eval, Work};
+    use crate::edges::measure_edge;
+    use crate::extent::boundary_parameter_ranges;
+    use crate::owners::Owners;
+    use crate::report::NormalReading;
+    use crate::test_support::builders::service_context;
+    use crate::tolerance::allowance;
+
+    let (mut ir, fillet) = plane_corner([0.0, 0.0], false);
+    let spine = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id.as_str().contains("spine"))
+        .expect("spine curve");
+    spine.geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            NurbsPoles3::from_lanes(
+                vec![
+                    Point3::new(BALL, 0.0, BALL),
+                    Point3::new(BALL, 150.0, BALL),
+                    Point3::new(BALL, 50.0, BALL),
+                    Point3::new(BALL, 30.0, BALL),
+                ],
+                None,
+            )
+            .unwrap(),
+            false,
+        )
+        .unwrap(),
+    ));
+    ir.finalize();
+
+    let ctx = service_context();
+    let owners = Owners::new(&ir);
+    let face = owners.face(&fillet).expect("fillet face");
+    let surface = owners.surface(face.surface.as_str()).expect("surface");
+    let placement = Placement::identity();
+    let carrier = Carrier::resolve_in(&owners, surface, placement).expect("carrier");
+    let raw_chart = carrier.chart().expect("chart").clone();
+    let pass = PassAllowance::new(1 << 24);
+    let slice = pass.face_slice();
+    let eval = Eval {
+        ctx: &ctx,
+        index: &owners.index,
+        work: &slice,
+    };
+    let Chart::Canal(spine_settled) = raw_chart.clone().settled(&eval).expect("settled") else {
+        panic!("expected canal chart");
+    };
+    assert!(
+        !spine_settled.normal_reversed,
+        "spine midpoint turns back and has negative blend angle"
+    );
+
+    let mut edges = crate::fast_map();
+    for edge in &ir.geometry.edges {
+        let edge_slice = pass.edge_slice();
+        let edge_eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &edge_slice,
+        };
+        let geom = measure_edge(&edge_eval, &owners, edge, &Ok(placement), Work::Row).unwrap();
+        edges.insert(edge.id.as_str(), geom);
+    }
+    let frame = FaceFrame {
+        owners: &owners,
+        edges: &edges,
+        face,
+        chart: &raw_chart,
+        body: placement,
+        alpha: allowance(ir.tolerances.linear.get(), []),
+    };
+    let resolved = frame.resolve(&eval).expect("resolved boundary");
+
+    let [fast_pass, slow_pass] = [PassAllowance::new(1 << 24), PassAllowance::new(1 << 24)];
+    let [fast_slice, slow_slice] = [fast_pass.face_slice(), slow_pass.face_slice()];
+    let mid = crate::face::boundary_u_midpoint(
+        &Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &fast_slice,
+        },
+        &raw_chart,
+        &resolved,
+    )
+    .expect("midpoint")
+    .expect("non-empty boundary");
+    let [range_u, _] = boundary_parameter_ranges(
+        &Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slow_slice,
+        },
+        &raw_chart,
+        &resolved,
+    )
+    .expect("ranges");
+    assert!((mid - 0.5 * (range_u.min + range_u.max)).abs() < 1.0e-9);
+    assert!(
+        fast_pass.used() < slow_pass.used(),
+        "endpoint midpoint work {} should be strictly below extent search work {}",
+        fast_pass.used(),
+        slow_pass.used()
+    );
+
+    let faces = measure(&ir, &all_faces());
+    let row = faces
+        .faces()
+        .iter()
+        .find(|row| row.face == fillet)
+        .expect("fillet row");
+    assert_eq!(row.orientation.declared_normal, NormalReading::Surface);
+    assert_eq!(row.orientation.consistent, Some(true));
+    let bodies = measure(&ir, &Selection::default());
+    let volume = bodies.bodies()[0].volume().clone().expect("a volume row");
+    let expected_volume = LENGTH * BALL * BALL * (1.0 - PI / 4.0);
+    assert_measured(&volume, expected_volume, expected_volume);
+    ctx.finish_session().expect("session");
+}
