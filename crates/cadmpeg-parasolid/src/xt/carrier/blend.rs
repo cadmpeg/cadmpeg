@@ -14,7 +14,6 @@ use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 #[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::canal::turned_radius;
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
 use cadmpeg_ir::eval::edge_range::parameter_in_closed_turn;
 use cadmpeg_ir::eval::foot::{
@@ -38,11 +37,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::polynomial::{bernstein_roots, real_polynomial_roots, BoundedCoefficient};
 use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 use cadmpeg_ir::topology::owners::loops_from_faces;
+use cadmpeg_ir::transform::Turn;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
@@ -901,11 +900,8 @@ fn search_blend_surface_foot(
         )?
         .map(|(_, tangent, first, second, radius)| {
             let alpha = first.signed_angle_to(second, *tangent.as_raw());
-            let [_, section_tangent] = turned_radius(
-                first,
-                tangent.as_raw().cross(first),
-                (v * alpha).portable_sin_cos(),
-            );
+            let radial = Turn::new(tangent, v * alpha).vector(first);
+            let section_tangent = tangent.as_raw().cross(radial);
             Vector3::new(
                 radius * alpha * section_tangent.x,
                 radius * alpha * section_tangent.y,
@@ -1919,11 +1915,7 @@ fn blend_surface_point_from_frame(
     v: f64,
 ) -> Point3 {
     let alpha = first.signed_angle_to(second, *tangent.as_raw());
-    let [radial, _] = turned_radius(
-        first,
-        tangent.as_raw().cross(first),
-        (v * alpha).portable_sin_cos(),
-    );
+    let radial = Turn::new(tangent, v * alpha).vector(first);
     Point3::new(
         center.x + radius * radial.x,
         center.y + radius * radial.y,
