@@ -176,7 +176,7 @@ pub(in crate::design_v11) fn state(
         let Some((feature, record)) = record else {
             continue;
         };
-        let reader = Reader {
+        let mut reader = Reader {
             feature,
             record,
             context,

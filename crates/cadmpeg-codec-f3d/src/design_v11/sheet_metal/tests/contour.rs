@@ -2,6 +2,7 @@
 //! What a contour flange of the version-7 frame states.
 
 use super::*;
+use cadmpeg_f3d_native::records::feature::sheet_metal::contour::DesignContourCurve;
 
 fn current_contour_flange(
     extent: &str,
@@ -181,23 +182,39 @@ fn a_flange_owner_with_an_untyped_parameter_reports_the_unit_assumption() {
     );
 }
 
-fn typed_document(mut stored: DesignContourFlangeOperation) -> Document {
+fn typed_document(stored: DesignContourFlangeOperation) -> Document {
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::FinitePoint2;
+
+    let point = PlanarCurve::Point(FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap());
+    typed_document_of(stored, vec![point])
+}
+
+fn typed_document_of(
+    mut stored: DesignContourFlangeOperation,
+    curves: Vec<cadmpeg_ir::design::ops::sketch::PlanarCurve>,
+) -> Document {
     use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
     use cadmpeg_f3d_native::records::sketch_placement::{
         DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
     };
     use cadmpeg_ir::design::ids::SketchEntityId;
-    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::FinitePoint2;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchEntity};
 
     stored.settings = Some(Located {
         value: SETTINGS,
         offset: 0,
     });
-    stored.current.as_mut().unwrap().profile_curves =
-        json::from_value(cadmpeg_core::json!([{"record_index": 101, "sketch": 42, "curve": 11}]))
-            .unwrap();
+    let curves = (11_u32..).zip(curves).collect::<Vec<_>>();
+    stored.current.as_mut().unwrap().profile_curves = curves
+        .iter()
+        .map(|(curve, _)| DesignContourCurve {
+            record_index: 90 + curve,
+            sketch: 42,
+            curve: u64::from(*curve),
+        })
+        .collect();
     let mut document = flange_document(DesignScopePayload::ContourFlange(Some(stored)));
     let placement = DesignSketchPlacement {
         frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
@@ -210,38 +227,38 @@ fn typed_document(mut stored: DesignContourFlangeOperation) -> Document {
         paired_class_tag: "257".to_owned().try_into().unwrap(),
         display_name: None,
     };
-    let curve = format!("{STREAM}:sketch-curve-identity#1");
-    document
-        .records
-        .sketch_curve_identities
-        .push(SketchCurveIdentity {
-            id: curve.clone(),
-            record_index: 101,
-            owner_reference: Some(42),
-            geometry_group: None,
-            class_tag: "289".to_owned().try_into().unwrap(),
-            byte_offset: 1,
-            geometry_offset: 0,
-            entity_genesis: None,
-            primary_id: std::num::NonZeroU64::new(11).unwrap(),
-            secondary_id: 0,
-            geometry: None,
-            planar_z_noise: None,
-            tail_marker: Some(0),
+    for (identity, shape) in curves {
+        let curve = format!("{STREAM}:sketch-curve-identity#{identity}");
+        document
+            .records
+            .sketch_curve_identities
+            .push(SketchCurveIdentity {
+                id: curve.clone(),
+                record_index: 90 + identity,
+                owner_reference: Some(42),
+                geometry_group: None,
+                class_tag: "289".to_owned().try_into().unwrap(),
+                byte_offset: 1,
+                geometry_offset: 0,
+                entity_genesis: None,
+                primary_id: std::num::NonZeroU64::new(u64::from(identity)).unwrap(),
+                secondary_id: 0,
+                geometry: None,
+                planar_z_noise: None,
+                tail_marker: Some(0),
+                construction: Some(false),
+                fixed: Some(false),
+            });
+        document.sketches.entities.push(SketchEntity {
             construction: Some(false),
-            fixed: Some(false),
+            native_ref: cadmpeg_ir::native::native_record_id(curve),
+            ..SketchEntity::new(
+                SketchEntityId::mint(format!("f3d:model:sketch-entity#{identity}")).unwrap(),
+                crate::record_ids::neutral_sketch_id(&placement),
+                EntityDefinition::Free(shape),
+            )
         });
-    document.sketches.entities.push(SketchEntity {
-        construction: Some(false),
-        native_ref: cadmpeg_ir::native::native_record_id(curve),
-        ..SketchEntity::new(
-            SketchEntityId::mint("f3d:model:sketch-entity#11").unwrap(),
-            crate::record_ids::neutral_sketch_id(&placement),
-            EntityDefinition::Free(PlanarCurve::Point(
-                FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
-            )),
-        )
-    });
+    }
     document.records.design_sketch_placements.push(placement);
     document
 }
@@ -288,5 +305,53 @@ fn a_thickness_copy_that_differs_from_the_rule_is_kept_beside_it() {
                 rule.is_none()
             );
         }
+    }
+}
+
+#[test]
+fn separate_picks_of_a_chain_leave_the_side_of_the_thickness_unstated() {
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::FinitePoint2;
+
+    let name = cadmpeg_ir::codec_name!("f3d:contour_flange_side");
+    let corner = |u, v| FinitePoint2::new(Point2::new(u, v)).unwrap();
+    let corners = [corner(0.0, 0.0), corner(30.0, 0.0), corner(30.0, 20.0)];
+    for (separate_picks, count, side) in [
+        (false, 1, Some(WallSide::Right)),
+        (false, 2, Some(WallSide::Right)),
+        (true, 1, Some(WallSide::Right)),
+        (true, 2, None),
+    ] {
+        let mut stored = current_contour_flange("one_side", "side_one", None, false);
+        stored.current.as_mut().unwrap().separate_picks = separate_picks;
+        let curves = corners
+            .windows(2)
+            .take(count)
+            .map(|ends| PlanarCurve::Line {
+                start: ends[0],
+                end: ends[1],
+            });
+        let mut document = typed_document_of(stored, curves.collect());
+        document.records.design_sheet_metal_settings = vec![settings(Some(0.2))];
+        let stated = document.stated();
+        let SheetMetalKind::ContourFlange {
+            thickness: Some(Thickness::OneSide { side: read, .. }),
+            ..
+        } = &sheet(&stated).kind
+        else {
+            panic!("expected a contour flange with a one-sided thickness")
+        };
+        assert_eq!(*read, side, "{separate_picks} {count}");
+        assert_eq!(
+            sheet(&stated).native_options.contains_key(&name),
+            side.is_none()
+        );
+        assert_eq!(
+            stated.lost("the side of the thickness"),
+            side.is_none(),
+            "{separate_picks} {count}"
+        );
     }
 }

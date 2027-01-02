@@ -27,11 +27,14 @@ Document kind classification checks `ProjectInformation` and `PartAtom` first:
 
 When a saved path extension (`.rvt`/`.rte` versus `.rfa`/`.rft`) contradicts the container stream signature, classification follows the container streams and reports `rvt:container.extension-mismatch`.
 
+`rvt/container.noncanonical` carries strict floor Warning (CADIR §3.2): the
+reader recovers from a container deviation or a damaged record.
+
 ## 2. `BasicFileInfo` stream
 
 Earlier Revit files can omit `BasicFileInfo` and `PartAtom` completely. When present, `BasicFileInfo` begins with a little-endian `u32` record version, followed by a versioned binary section, a two-byte ASCII `\r\n` separator (`0x0d 0x0a`), and a UTF-16LE `Key: Value` text section terminated by ASCII `\r\n`.
 
-Length-prefixed strings (`u16str`) use a little-endian `u32` UTF-16 code-unit count followed by `2 * count` little-endian bytes.
+Length-prefixed strings (`u16str`) use a little-endian `u32` UTF-16 code-unit count followed by `2 * count` little-endian bytes. A stored UTF-16 string with an unpaired surrogate keeps U+FFFD in its place, and `rvt/text.replaced` reports it.
 
 ### 2.1 Binary section
 
@@ -396,6 +399,8 @@ Fields `-1140414`, `-1140410`, and `-1140321` hold wood-grade defaults carried o
 ### 12.3 Appearance assets and external textures
 
 `AppearanceAssetElem` holds an `AppearanceAsset` with `m_Name` and `m_Asset`. Each asset stores `m_sName` (schema or preset name) and `m_aAProperties` pointing to `AProperty*` objects (`m_sName`, `m_value`, `m_aConnected`, and length unit `m_unitTypeId` from Revit 2021 onward or `m_unit` integer code earlier: `1` cm, `2` mm, `3` ft, `6` in). Connected `UnifiedBitmapSchema` and `BumpMapSchema` nodes reference external image files through `|`-delimited paths in `unifiedbitmap_Bitmap` or `bumpmap_Bitmap`, with transform properties `RealWorldScaleX/Y`, `RealWorldOffsetX/Y`, `WAngle` (degrees), and `URepeat/VRepeat` under `texture_` (or legacy `unifiedbitmap_`) prefixes.
+
+The decoder moves a colour, transparency, roughness, or metallic value outside 0 to 1 to the range and reports `rvt/material.value-clamped`.
 
 ### 12.4 Material resolution precedence
 

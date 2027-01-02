@@ -251,6 +251,10 @@ fn a_coedge_pcurve_on_a_cached_blend_moves_to_the_cache_parameters() {
         assert!((pole.v - expected[1]).abs() <= EPS_PARAMETER, "{pole:?}");
     }
     assert_eq!(nurbs.knots().as_slice(), &[0.0, 0.0, 5.0, 10.0, 10.0]);
+    assert_eq!(
+        brep.computed_fields.iter().collect::<Vec<_>>(),
+        [&(used.into(), "geometry")]
+    );
 }
 
 /// The edge runs over a part of the chart of its curve, so its ends are the
@@ -373,12 +377,14 @@ fn a_coedge_pcurve_without_a_solved_edge_curve_stays_where_it_reaches_the_vertic
         let mut brep = charted_blend_face(0.0);
         if moves {
             transfer(&mut brep);
+            brep.computed_fields.clear();
         }
         let CurveGeometry::Procedural { cache, .. } = &mut brep.curves[0].geometry else {
             panic!("a charted intersection");
         };
         *cache = None;
         assert_eq!(transfer_all(&mut brep).coedges, coedges);
+        assert!(brep.computed_fields.is_empty());
     }
 }
 

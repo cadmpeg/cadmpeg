@@ -15,6 +15,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::Revolve;
@@ -37,12 +38,14 @@ use cadmpeg_ir::topology::BodyKind;
 
 use cadmpeg_test_support::design;
 
+use crate::loss::F3dLossCode;
+
 use super::super::item::{Decision, Item};
 use super::super::parameters::OwnedParameter;
 use super::super::{plan, Fallback};
 use super::roster::segment;
 use super::sketch::{
-    entity_id, feature, feature_id, frame, picked, point2, principal, sketch_id, Source,
+    entity_id, feature, feature_id, frame, picked, point2, principal, sketch_id, unread, Source,
 };
 use super::{
     loss, neutral, number, parameter, parameter_id, reference, root, write, write_bytes,
@@ -499,6 +502,7 @@ fn each_row_outside_the_slice_names_its_reason() {
         with(|revolve| {
             if let Some(axis) = &mut revolve.axis {
                 axis.inputs.push(axis.inputs[0].clone());
+                axis.resolved = None;
             }
         }),
         reason("its axis has more than one input")
@@ -925,4 +929,113 @@ fn a_missing_root_of_a_scope_keeps_the_rollback() {
 #[test]
 fn a_timeline_listed_twice_keeps_the_rollback() {
     written_rollback_with(|roots| roots.push(roots[0].clone()));
+}
+
+#[test]
+fn an_axis_input_that_is_no_profile_line_takes_a_line_on_its_value() {
+    let edge = || {
+        picked(PickTarget::Entity(TopoName::Generated {
+            kind: NameKind::Edge,
+            feature: feature_id("profile"),
+            role: None,
+            generator: None,
+            index: None,
+        }))
+    };
+    let planes = || {
+        [PrincipalEntity::XzPlane, PrincipalEntity::YzPlane]
+            .map(|plane| picked(principal(plane)))
+            .to_vec()
+    };
+    let about = |inputs: Vec<ConstructionInput>, centreline: Option<f64>| {
+        design(
+            revolved(&tube()),
+            profile(&tube(), centreline),
+            revolve(Some(Construction::new(inputs, Some(z_axis())))),
+        )
+    };
+    let substituted = F3dLossCode::WriterRevolveAxisSubstituted.kind().to_string();
+    for (inputs, centreline) in [
+        (vec![edge()], Some(0.0)),
+        (planes(), Some(0.0)),
+        (vec![edge()], None),
+        (planes(), None),
+    ] {
+        let (report, decoded) = write(&about(inputs, centreline));
+        let notes = loss(&report, &substituted);
+        assert_eq!(notes.len(), 1, "{:#?}", report.losses);
+        assert!(notes[0].contains(feature_id("revolve").as_str()));
+        let axis = decoded_revolve(&decoded).axis.as_ref().expect("an axis");
+        let [ConstructionInput {
+            reference: Some(InputReference::Picks(selection)),
+            ..
+        }] = axis.inputs.as_slice()
+        else {
+            panic!("one picked axis: {axis:?}");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("a named pick: {selection:?}");
+        };
+        assert!(matches!(
+            picks.as_slice(),
+            [Picked {
+                target: PickTarget::SketchEntity(_),
+                ..
+            }]
+        ));
+    }
+    let (report, _) = write(&tube_design());
+    assert!(loss(&report, &substituted).is_empty());
+
+    let off_plane = |inputs| {
+        let value = AxisValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 1.0, 0.0)).expect("finite"),
+            direction: UnitVector3::Z_AXIS,
+        };
+        decided(&design(
+            revolved(&tube()),
+            profile(&tube(), None),
+            revolve(Some(Construction::new(inputs, Some(value)))),
+        ))
+    };
+    assert_eq!(
+        off_plane(vec![edge()]),
+        Err(
+            "its axis input is not a coincident pick of one whole line of its profile sketch"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        off_plane(planes()),
+        Err("its axis has more than one input".to_owned())
+    );
+}
+
+#[test]
+fn an_axis_input_of_an_unread_role_reports_a_link_that_is_not_written() {
+    let substituted = F3dLossCode::WriterRevolveAxisSubstituted.kind().to_string();
+    let profile_line = picked(PickTarget::SketchEntity(entity_id("profile", "axis")));
+    let of_unread_role = ConstructionInput {
+        role: None,
+        ..profile_line
+    };
+    for (input, centreline, reports) in [
+        (unread(), Some(0.0), 1),
+        (unread(), None, 1),
+        (of_unread_role, Some(0.0), 0),
+    ] {
+        let axis = Construction::new(vec![input], Some(z_axis()));
+        let (report, decoded) = write(&design(
+            revolved(&tube()),
+            profile(&tube(), centreline),
+            revolve(Some(axis)),
+        ));
+        decoded_revolve(&decoded);
+        assert_eq!(
+            loss(&report, &substituted).len(),
+            reports,
+            "{:#?}",
+            report.losses
+        );
+    }
 }

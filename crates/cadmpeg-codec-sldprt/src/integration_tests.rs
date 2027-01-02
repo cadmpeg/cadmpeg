@@ -68,8 +68,10 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::closed_cylinder_body;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::sphere_patch_body;
-use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
+use crate::test_support::parasolid::{
+    parasolid_with_body, triangle_body, BODY_SCHEMA, PARTITION_DESCRIPTION,
+};
 use crate::test_support::pmi::pmi_semantic_payload;
 use crate::test_support::tessellation::sldprt_with_body_and_display_list;
 use crate::test_support::tessellation::{face_table, UNIT_TRIANGLE};
@@ -896,4 +898,33 @@ fn stream_attribute_records_stay_beside_document_metadata() {
             .iter()
             .any(|attribute| attribute.id.as_str() == key.as_str())));
     assert_valid(&result);
+}
+
+#[test]
+fn components_that_the_assembly_cuts_are_reported_and_not_added() {
+    let code = crate::loss::SldprtLossCode::AssemblyCutComponentsNotPlaced;
+    let reported = |bytes: Vec<u8>| {
+        let result = decode(bytes);
+        let losses = &result.report().losses;
+        let count = losses.iter().filter(|loss| loss.code == code.note("").code);
+        (count.count(), result.ir().geometry.bodies.len())
+    };
+    // The first file has no body that decodes, and the second file has one.
+    for (source, bodies) in [
+        (synthetic_sldprt(), 0),
+        (sldprt_with_body(&triangle_body()), 1),
+    ] {
+        assert_eq!(reported(source.clone()), (0, bodies));
+        for (section, payload) in [
+            ("Contents/Config-0_caBodyPartition_1", b"cut".to_vec()),
+            (
+                "Contents/Config-0_caBodyPartition_2",
+                parasolid_with_body(PARTITION_DESCRIPTION, BODY_SCHEMA, &triangle_body()),
+            ),
+        ] {
+            let mut cut = source.clone();
+            cut.extend_from_slice(&make_block(0x20, section, &payload));
+            assert_eq!(reported(cut), (1, bodies), "{section}");
+        }
+    }
 }

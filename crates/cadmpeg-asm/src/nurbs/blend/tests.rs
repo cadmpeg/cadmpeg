@@ -166,3 +166,36 @@ fn a_reversed_spline_support_uses_the_extrusion_chart() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_corner_of_the_contact_track_between_the_fractions_is_compared_with_the_cache() {
+    let tokens = reversed_support_tokens(false, false, false);
+    let table = SubtypeTable::from_definitions(Vec::new());
+    with_service_context(&[], |ctx| {
+        let parsed = var_blend_spl_sur(ctx, &tokens, SupportCaches::Resolve(ctx, Some(&table)))
+            .expect("complete graph")
+            .expect("admitted graph");
+        let marker = parsed.current_cache_marker.expect("current solved cache");
+        let (cache, _) = crate::nurbs::core::surface_block(&tokens, marker).unwrap();
+        let decoded = parsed.surface.expect("typed blend");
+        let DecodedProceduralSurfaceDefinition::VariableBlend(blend) = decoded.definition() else {
+            panic!("variable blend");
+        };
+        assert!(super::cacheless_support::agrees(ctx, blend, &cache).unwrap());
+        let mut bent = blend.clone();
+        bent.sides[0].pcurve = Some(
+            cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 0.5, 0.6, 0.75, 1.0, 1.0],
+                [(0.0, 0.2), (0.5, 0.2), (0.6, 0.9), (0.75, 0.2), (1.0, 0.2)]
+                    .map(|(u, v)| cadmpeg_ir::math::Point2::new(u, v))
+                    .to_vec(),
+                None,
+                false,
+            )
+            .unwrap(),
+        );
+        assert!(!super::cacheless_support::agrees(ctx, &bent, &cache).unwrap());
+    })
+    .unwrap();
+}

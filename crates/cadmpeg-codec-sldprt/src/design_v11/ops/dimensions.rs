@@ -306,7 +306,7 @@ impl Reader<'_> {
         }
     }
 
-    fn measured(&self, row: &RowDimension, read: &RowRelations) -> Option<Form> {
+    fn measured(&mut self, row: &RowDimension, read: &RowRelations) -> Option<Form> {
         use ArrayKind::{Arc, Line, Point};
         let at = self.context.sketch_anchor(&row.owner);
         let operands = row.operands.as_ref()?.iter();

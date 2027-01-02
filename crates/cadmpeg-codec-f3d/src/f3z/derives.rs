@@ -504,7 +504,7 @@ pub(super) fn apply(
                 };
                 crate::design_v11::rewrite_omitted_operands(losses, &feature_id, |operand| {
                     match operand {
-                        "the source of the derived bodies" => None,
+                        "the source of the derived bodies" | "the source of the derive" => None,
                         "the source and the frame of the derived bodies" => {
                             Some("the frame of the derived bodies")
                         }

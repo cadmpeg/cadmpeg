@@ -1001,7 +1001,7 @@ fn cache_tolerances(
     s: f64,
     stated: &std::collections::BTreeSet<(usize, usize)>,
 ) -> ([Option<f64>; 2], usize) {
-    use crate::xt::carrier::pcurves::raise_cache_tolerances_for_completed_lanes_with_workers;
+    use crate::xt::carrier::pcurves::raise_cache_tolerances_for_completed_lanes;
     use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = blend_with_a_completed_lane(s);
@@ -1019,7 +1019,10 @@ fn cache_tolerances(
             FitTolerance::try_new(1.0).unwrap(),
         );
         let budget = super::super::GeometryWorkBudget::from_context(ctx, 1 << 24);
-        raise_cache_tolerances_for_completed_lanes_with_workers(&mut ir, &ledger, &budget, 1)
+        budget
+            .with_workers(1, || {
+                raise_cache_tolerances_for_completed_lanes(&mut ir, &ledger, &budget)
+            })
             .unwrap();
         let completed_with = tolerance(&ir);
         let mut completed = super::super::CompletedRailOrders::default();
@@ -1051,7 +1054,7 @@ fn a_cache_tolerance_follows_the_lanes_that_a_reordered_blend_moves() {
 /// The work that the raise of cache tolerances takes from its budget for a lane
 /// 0.157 beside its curve, where the source states `tolerance`.
 fn raise_work(tolerance: f64) -> usize {
-    use crate::xt::carrier::pcurves::raise_cache_tolerances_for_completed_lanes_with_workers;
+    use crate::xt::carrier::pcurves::raise_cache_tolerances_for_completed_lanes;
     use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = blend_with_a_completed_lane(-0.05);
@@ -1064,9 +1067,11 @@ fn raise_work(tolerance: f64) -> usize {
             FitTolerance::try_new(1.0).unwrap(),
         );
         let budget = super::super::GeometryWorkBudget::from_context(ctx, 1 << 24);
-        let raises =
-            raise_cache_tolerances_for_completed_lanes_with_workers(&mut ir, &ledger, &budget, 1)
-                .unwrap();
+        let raises = budget
+            .with_workers(1, || {
+                raise_cache_tolerances_for_completed_lanes(&mut ir, &ledger, &budget)
+            })
+            .unwrap();
         assert_eq!(raises.missed, usize::from(tolerance < 0.157));
         budget.consumed()
     })

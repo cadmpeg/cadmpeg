@@ -7,6 +7,7 @@ use super::super::lane_objects::DECLARATION_PREFIX;
 use super::*;
 use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole, ObjectId};
+use crate::test_support::carchive::walk_of;
 use crate::test_support::history::{bare_lane, classed_feature};
 use crate::test_support::records::{input_class, input_name};
 
@@ -104,7 +105,7 @@ fn lane(count: u16) -> FeatureInputLane {
         native_payload: payload.into(),
         classes: vec![
             class(CHAIN_CLASS, CHAIN_AT),
-            class(ELEMENT_CLASS, ELEMENT_AT),
+            class(HEM_EDGE_CLASS, ELEMENT_AT),
         ],
         names,
         scalars,
@@ -113,7 +114,11 @@ fn lane(count: u16) -> FeatureInputLane {
 }
 
 fn only(bend_class: Option<&str>, lanes: &[FeatureInputLane]) -> Hem {
-    let mut hems = read(&[history(bend_class)], lanes);
+    only_walked(bend_class, lanes, &ExactProfiles::default())
+}
+
+fn only_walked(bend_class: Option<&str>, lanes: &[FeatureInputLane], exact: &ExactProfiles) -> Hem {
+    let mut hems = read(&[history(bend_class)], lanes, exact);
     assert_eq!(hems.len(), 1);
     hems.remove(0)
 }
@@ -142,8 +147,11 @@ fn an_object_of_another_class_is_no_fold() {
 
 #[test]
 fn the_one_chain_element_states_the_faces_beside_the_edge() {
-    let edge = only(None, &[lane(1)]).edge.expect("an edge");
+    let Edges::One(edge) = only(None, &[lane(1)]).edges else {
+        panic!("an edge")
+    };
     let face = |local| MadeFace {
+        code: None,
         producer: FLANGE,
         stamp: STAMP,
         local,
@@ -153,9 +161,9 @@ fn the_one_chain_element_states_the_faces_beside_the_edge() {
 }
 
 #[test]
-fn a_chain_of_two_elements_states_no_edge() {
+fn a_chain_of_two_elements_that_is_not_walked_states_no_edge() {
     let hem = only(None, &[lane(2)]);
-    assert_eq!(hem.edge, None);
+    assert_eq!(hem.edges, Edges::Unread);
     assert!(hem.fold.is_some());
 }
 
@@ -165,19 +173,124 @@ fn a_reference_with_fewer_faces_than_its_count_states_no_edge() {
     let mut payload = lane.native_payload.to_vec();
     put(&mut payload, MARKER_AT - 12, &5_u32.to_le_bytes());
     lane.native_payload = payload.into();
-    assert_eq!(only(None, &[lane]).edge, None);
+    assert_eq!(only(None, &[lane]).edges, Edges::Unread);
 }
 
 #[test]
 fn a_chain_without_a_declaration_states_no_edge() {
     let mut lane = lane(1);
     lane.classes.clear();
-    assert_eq!(only(None, &[lane]).edge, None);
+    assert_eq!(only(None, &[lane]).edges, Edges::Unread);
 }
 
 #[test]
 fn lanes_that_differ_in_the_edge_do_not_state_it() {
     let hem = only(None, &[lane(1), lane(2)]);
-    assert_eq!(hem.edge, None);
+    assert_eq!(hem.edges, Edges::Unread);
     assert!(hem.fold.is_some());
+}
+
+fn walked_edge(local: u32) -> WalkedEntity {
+    let lists = [local, 0].map(|local| vec![74, FLANGE, STAMP, 0, local]);
+    WalkedEntity::Edge(lists.to_vec())
+}
+
+/// The walk of the lane `lane`, with `chains` where the hem holds its chain.
+fn walk(chains: Vec<Named>) -> ExactProfiles {
+    let mut exact = ExactProfiles::default();
+    let chains = chains.into_iter().enumerate();
+    walk_of(&mut exact, "lane").hem_chains = chains
+        .map(|(index, chain)| (CHAIN_AT + index, chain))
+        .collect();
+    exact
+}
+
+#[test]
+fn a_walked_chain_states_each_edge_in_order_without_a_class_declaration() {
+    let mut lane = lane(2);
+    lane.classes.clear();
+    let chain = vec![Some(walked_edge(3)), Some(walked_edge(4))];
+    let hem = only_walked(None, &[lane], &walk(vec![chain.clone()]));
+    let edges = chain.iter().flatten().collect::<Vec<_>>();
+    assert_eq!(hem.edges.walked(), Some(edges));
+    assert_eq!(hem.edges, Edges::Walked(chain));
+}
+
+#[test]
+fn a_walked_chain_with_an_unread_element_keeps_its_place_and_states_no_edges() {
+    let chain = vec![Some(walked_edge(3)), None];
+    let hem = only_walked(None, &[lane(2)], &walk(vec![chain.clone()]));
+    assert_eq!(hem.edges.walked(), None);
+    assert_eq!(hem.edges, Edges::Walked(chain));
+    assert!(hem.fold.is_some());
+}
+
+#[test]
+fn the_edge_of_a_walked_chain_of_one_element_keeps_its_compact_reference() {
+    let compact = only(None, &[lane(1)]).edges;
+    assert!(matches!(compact, Edges::One(_)));
+    for element in [None, Some(walked_edge(3))] {
+        let hem = only_walked(None, &[lane(1)], &walk(vec![vec![element]]));
+        assert_eq!(hem.edges, compact);
+    }
+}
+
+#[test]
+fn a_walked_chain_of_one_element_states_the_edge_that_has_no_compact_reference() {
+    let mut lane = lane(1);
+    lane.classes.clear();
+    let chain = vec![Some(walked_edge(3))];
+    let hem = only_walked(None, &[lane], &walk(vec![chain.clone()]));
+    assert_eq!(hem.edges, Edges::Walked(chain));
+}
+
+#[test]
+fn two_walked_chains_in_one_hem_state_no_edges() {
+    let chain = vec![Some(walked_edge(3))];
+    let hem = only_walked(None, &[lane(1)], &walk(vec![chain.clone(), chain]));
+    assert_eq!(hem.edges, Edges::Unread);
+}
+
+#[test]
+fn a_chain_outside_the_object_of_the_hem_is_not_its_chain() {
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, "lane").hem_chains = vec![(END, vec![Some(walked_edge(3))])];
+    assert_eq!(only_walked(None, &[lane(2)], &exact).edges, Edges::Unread);
+}
+
+/// `lane(count)` with its two chain classes as the class tokens `tokens`.
+fn token_lane(count: u16, tokens: [u16; 2]) -> FeatureInputLane {
+    let mut lane = lane(count);
+    lane.classes.clear();
+    let mut payload = lane.native_payload.to_vec();
+    put(&mut payload, CHAIN_AT, &tokens[0].to_le_bytes());
+    put(&mut payload, CHAIN_AT + 2, &count.to_le_bytes());
+    put(&mut payload, CHAIN_AT + 4, &tokens[1].to_le_bytes());
+    lane.native_payload = payload.into();
+    lane
+}
+
+#[test]
+fn a_chain_written_by_class_tokens_states_the_faces_beside_the_edge() {
+    let known = HashMap::from([
+        (0x30e, CHAIN_CLASS.to_owned()),
+        (0x310, HEM_EDGE_CLASS.to_owned()),
+    ]);
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, "lane").known_tags = known;
+    let edge_of = |lane: FeatureInputLane| only_walked(None, &[lane], &exact).edges;
+    let declared = only(None, &[lane(1)]).edges;
+    assert!(matches!(declared, Edges::One(_)));
+    assert_eq!(edge_of(token_lane(1, [0x830e, 0x8310])), declared);
+    for (count, tokens) in [
+        (2, [0x830e, 0x8310]),
+        (1, [0x8310, 0x830e]),
+        (1, [0x830e, 0x8311]),
+    ] {
+        assert_eq!(
+            edge_of(token_lane(count, tokens)),
+            Edges::Unread,
+            "{tokens:x?}"
+        );
+    }
 }

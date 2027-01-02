@@ -1047,6 +1047,32 @@ fn a_virtual_component_section_key_is_its_name_after_the_folder() {
 }
 
 #[test]
+fn a_component_body_section_states_its_configuration_and_stamp() {
+    use super::{component_body_key, component_body_section, is_partition_section};
+    let name = "Config-3_caBodyPartition_00000000000000af";
+    let key = component_body_key(name).expect("a component body name");
+    assert_eq!(key.configuration, 3);
+    for section in [
+        "Attachments/Config-3_caBodyPartition_00000000000000af",
+        "attachments\\config-3_CABODYPARTITION_00000000000000AF",
+        "Attachments/Config-3_caBodyPartition_00000000000000af__ZLB",
+    ] {
+        assert_eq!(component_body_section(section), Some(key));
+        assert!(!is_partition_section(section));
+    }
+    for section in [
+        name,
+        "Contents/Config-3_caBodyPartition_00000000000000af",
+        "Attachments/Config-_caBodyPartition_00000000000000af",
+        "Attachments/Config-3_caBodyPartition_af",
+        "Attachments/Config-3_caBodyPartition_+0000000000000af",
+        "Attachments/Config-3-Partition",
+    ] {
+        assert_eq!(component_body_section(section), None);
+    }
+}
+
+#[test]
 fn stock_body_section_role_requires_a_configuration_suffix() {
     for name in [
         "Contents/Config-0-StockBodies",
@@ -1299,6 +1325,20 @@ fn scrub_invalid_codepage_control_leaves_set_unchecked() {
             .unchecked
             .iter()
             .any(|field| field.ends_with(": malformed property set")));
+    }
+}
+
+#[test]
+fn the_bodies_of_a_component_that_the_assembly_cuts_have_a_section_name() {
+    for name in [
+        "Attachments/Config-0_caBodyPartition_000000015B8ED660",
+        "Attachments\\Config-12_caBodyPartition_00000009C7D40CC0",
+        "ATTACHMENTS/CONFIG-0_CABODYPARTITION_000000015B8ED660",
+    ] {
+        assert!(container::is_cut_component_section(name), "{name}");
+    }
+    for name in ["Contents/Config-0-Partition", "Attachments/caBodyPartition"] {
+        assert!(!container::is_cut_component_section(name), "{name}");
     }
 }
 

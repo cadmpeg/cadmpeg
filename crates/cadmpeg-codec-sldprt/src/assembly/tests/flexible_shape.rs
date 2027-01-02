@@ -4,7 +4,7 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::ids::OccurrenceId;
 
 use super::flexible::two_instances_of_one_part;
-use super::{ctx, named_block, synthetic_scan};
+use super::{ctx, named_block, synthetic_scan, IDENTITY};
 use crate::assembly::flexible_shape::{FlexiblePart, Sections, ShapeReference};
 use crate::test_support::stored_face::{
     compressed, curved_sheet, flat_sheet, stored, stored_with_lengths,
@@ -155,6 +155,200 @@ fn read(manager: Vec<u8>, directory: Vec<u8>, section: Vec<u8>) -> Vec<FlexibleP
         .expect("read")
         .expect("an assembly document")
         .flexible_parts
+}
+
+/// The component tree gives the first instance of a part the id of its model,
+/// also when that instance is flexible.
+#[test]
+fn the_first_instance_of_a_part_is_flexible_when_its_record_names_a_shape() {
+    let edge = |x| reference(DECLARED, "Rim", "Edge", &circle([x, 0.0, 0.0], 0.0625));
+    let first = component("Pin-1", "Default-_flexible1", 1, &[edge(0.25)]);
+    let second = component("Pin-2", "Default-_flexible2", 1, &[edge(0.5)]);
+    let named = |manager: Vec<u8>, second: &str| {
+        let tree = two_instances_of_one_part(second, "");
+        let scan = synthetic_scan(
+            vec![
+                named_block(crate::assembly::TREE_SECTION, tree.into_bytes()),
+                named_block("Contents/CMgr", manager),
+            ],
+            Vec::new(),
+        );
+        crate::assembly::read(&ctx(), &scan)
+            .expect("read")
+            .expect("an assembly document")
+            .flexible_parts
+            .iter()
+            .map(|part| (part.occurrence.to_string(), part.shape.clone()))
+            .collect::<Vec<_>>()
+    };
+    let part = |id: u32, shape: &str| {
+        (
+            format!("sldprt:assembly:occurrence#{id}"),
+            Some(shape.to_owned()),
+        )
+    };
+    let one = part(4, "Default-_flexible1");
+    let two = part(7, "Default-_flexible2");
+    assert_eq!(
+        named([first.clone(), second].concat(), "1"),
+        [one.clone(), two]
+    );
+    // Only the first is flexible: no instance has another id than its model.
+    assert_eq!(named(first.clone(), "0"), [one]);
+    // The record that declares the class of the document object names the
+    // document after the instance.
+    let name = text("Pin-1");
+    let document = [
+        &b"\xff\xff\x01\x00\x0d\x00moExtObject_c\x17\x80"[..],
+        &text("Assem1"),
+    ]
+    .concat();
+    let (head, rest) = first.split_at(name.len());
+    let declaring = [head, &document, rest].concat();
+    assert_eq!(named(declaring, "0"), [part(4, "Default-_flexible1")]);
+    // Two records of one name: the instance is flexible, and which shape it has
+    // is not known.
+    let unknown = ("sldprt:assembly:occurrence#4".to_owned(), None::<String>);
+    assert_eq!(named([first.clone(), first].concat(), "0"), [unknown]);
+}
+
+/// A shape in the configuration manager that no instance is found for leaves a
+/// flexible part unknown, also when another one is recognized.
+#[test]
+fn a_shape_without_its_instance_is_reported_beside_a_recognized_one() {
+    let edge = reference(DECLARED, "Rim", "Edge", &circle([0.25, 0.0, 0.0], 0.0625));
+    let first = component(
+        "Pin-1",
+        "Default-_flexible1",
+        1,
+        std::slice::from_ref(&edge),
+    );
+    let tags_in = |tree: String, managers: &[Vec<u8>]| {
+        let mut blocks = vec![named_block(
+            crate::assembly::TREE_SECTION,
+            tree.into_bytes(),
+        )];
+        blocks.extend(
+            managers
+                .iter()
+                .map(|manager| named_block("Contents/CMgr", manager.clone())),
+        );
+        let scan = synthetic_scan(blocks, Vec::new());
+        let code = crate::loss::SldprtLossCode::AssemblyFlexiblePartShapeNotTransferred.kind();
+        crate::assembly::read(&ctx(), &scan)
+            .expect("read")
+            .expect("an assembly document")
+            .losses()
+            .iter()
+            .filter(|loss| loss.code == code)
+            .map(|loss| loss.provenance.as_ref().and_then(|at| at.tag.clone()))
+            .collect::<Vec<_>>()
+    };
+    let tags = |managers: &[Vec<u8>]| tags_in(two_instances_of_one_part("0", ""), managers);
+    let named = Some("sldprt:assembly:occurrence#4".to_owned());
+    let only = std::slice::from_ref(&named);
+    assert_eq!(tags(std::slice::from_ref(&first)), only);
+    // No instance has the name.
+    let other = component(
+        "Pin-9",
+        "Default-_flexible2",
+        1,
+        std::slice::from_ref(&edge),
+    );
+    assert_eq!(
+        tags(&[[first.clone(), other].concat()]),
+        [None, named.clone()]
+    );
+    // The name of the configuration does not come before the shape.
+    let unread = [text("Pin-2"), text("Long"), text("Default-_flexible2")].concat();
+    assert_eq!(
+        tags(&[[first.clone(), unread].concat()]),
+        [None, named.clone()]
+    );
+    // The instance is in a sub-assembly.
+    let nested = two_instances_of_one_part("0", "")
+        .replace(r#"id="14" swName="Pin""#, r#"id="14" swName="Bolt""#);
+    let bolt = component(
+        "Bolt-1",
+        "Default-_flexible2",
+        1,
+        std::slice::from_ref(&edge),
+    );
+    assert_eq!(
+        tags_in(nested, &[[first.clone(), bolt].concat()]),
+        [None, named.clone()]
+    );
+    // A suppressed instance places nothing.
+    let second = component(
+        "Pin-2",
+        "Default-_flexible2",
+        1,
+        std::slice::from_ref(&edge),
+    );
+    assert_eq!(
+        tags_in(
+            two_instances_of_one_part("0", r#" swSuppressed="YES""#),
+            &[[first.clone(), second].concat()]
+        ),
+        only
+    );
+    // Two sections that differ.
+    assert_eq!(tags(&[first, b"moMate".to_vec()]), only);
+}
+
+/// The only flexible part places nothing in the active configuration. Its record
+/// still names an instance of the document, so no shape is without one.
+#[test]
+fn a_record_that_names_an_instance_without_an_occurrence_is_no_loss() {
+    let losses = |tree: &str, name: &str| {
+        let edge = reference(DECLARED, "Rim", "Edge", &circle([0.25, 0.0, 0.0], 0.0625));
+        let scan = synthetic_scan(
+            vec![
+                named_block(crate::assembly::TREE_SECTION, tree.as_bytes().to_vec()),
+                named_block(
+                    "Contents/CMgr",
+                    component(name, "Default-_flexible1", 1, &[edge]),
+                ),
+            ],
+            Vec::new(),
+        );
+        let code = crate::loss::SldprtLossCode::AssemblyFlexiblePartShapeNotTransferred.kind();
+        crate::assembly::read(&ctx(), &scan)
+            .expect("read")
+            .expect("an assembly document")
+            .losses()
+            .iter()
+            .filter(|loss| loss.code == code)
+            .count()
+    };
+    let suppressed = two_instances_of_one_part("0", r#" swSuppressed="YES""#);
+    assert_eq!(losses(&suppressed, "Pin-2"), 0);
+
+    // The placement of the instance is not read.
+    let placed = two_instances_of_one_part("0", r#" swHidden="NO""#);
+    let unplaced = placed.replace(
+        &format!(r#"swHidden="NO" swTransform="{IDENTITY}""#),
+        r#"swHidden="NO" swTransform="1 0""#,
+    );
+    assert_ne!(unplaced, placed);
+    assert_eq!(losses(&unplaced, "Pin-2"), 0);
+
+    // Only the root model of another configuration places the instance.
+    let model = format!(
+        r#"<swModel id="21" swFileRef="3" swConfigurationId="1"><swReference id="22" swName="Pin" swReferenceNumber="3" swModelRef="8" swConfigurationId="0" swTransform="{IDENTITY}"/></swModel></swModelList>"#
+    );
+    let other = two_instances_of_one_part("0", "")
+        .replace("</swModelList>", &model)
+        .replace(
+            "</swConfigurationList>",
+            r#"<swConfiguration id="2" swName="Long" swMostRecentConfiguration="NO" swModelRef="21"/></swConfigurationList>"#,
+        );
+    assert_eq!(losses(&other, "Pin-3"), 0);
+
+    // No model of the document places an instance of this name.
+    for tree in [&suppressed, &unplaced, &other] {
+        assert_eq!(losses(tree, "Pin-9"), 1);
+    }
 }
 
 const FLAT: [f32; 9] = [0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.25, 0.0];

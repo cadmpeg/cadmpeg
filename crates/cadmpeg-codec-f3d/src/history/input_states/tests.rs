@@ -220,7 +220,11 @@ fn the_bound_history_of_the_scope_holds_its_states() {
     );
 }
 
-fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParameterScope {
+pub(super) fn hole_scope(
+    point: [f64; 3],
+    control: u8,
+    proven_slots: &[i64],
+) -> DesignParameterScope {
     use cadmpeg_f3d_native::records::feature::hole::{
         DesignHoleConstruction, DesignHoleExtent, DesignHoleFaceSelection, DesignHoleLocation,
     };
@@ -293,6 +297,7 @@ fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParam
             frame: DesignDirectionFrame::Owner,
             reference_type: 10,
             vertex_input: None,
+            vertex_record: None,
             plane: None,
             edge: None,
         }],
@@ -457,17 +462,12 @@ fn a_transition_proves_the_start_face_of_a_hole_at_a_point_of_another_component(
         Some((3, StartFaceEvidence::Stated))
     );
 }
-const PLACED: DesignPlacementFace = DesignPlacementFace {
-    slot: 3,
-    drilled: false,
-    replaced: true,
-};
 fn start_of_a_replaced_face(
     surface: HistoricalFaceSurface,
     carrier: i64,
     updated: bool,
     apart: bool,
-) -> Option<(u32, DesignPlacementFace)> {
+) -> Option<(u32, i64, StartFaceEvidence)> {
     let bindings = |rows: &[(i64, i64)]| {
         rows.iter()
             .map(|&(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
@@ -541,14 +541,15 @@ fn start_of_a_replaced_face(
 fn a_hole_starts_on_the_plane_face_that_its_transition_replaces() {
     let top = || HistoricalFaceSurface::Plane(plane());
     let start = |carrier, updated| start_of_a_replaced_face(top(), carrier, updated, false);
-    assert_eq!(start(40, false), Some((110, PLACED)));
+    assert_eq!(
+        start(40, false),
+        Some((110, 3, StartFaceEvidence::ReplacedFace))
+    );
     assert_eq!(start(42, false), None);
-    let updated = DesignPlacementFace {
-        slot: 9,
-        replaced: false,
-        ..PLACED
-    };
-    assert_eq!(start(40, true), Some((110, updated)));
+    assert_eq!(
+        start(40, true),
+        Some((110, 9, StartFaceEvidence::Placement))
+    );
 }
 
 #[test]

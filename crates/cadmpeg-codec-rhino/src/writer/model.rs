@@ -657,7 +657,7 @@ impl<'a> WritableModel<'a> {
                 CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => {
                     let origin = line.origin().get();
                     let direction = *line.direction().as_raw();
-                    if (direction.norm() - 1.0).abs() > EPS_WRITE_DEGENERATE {
+                    if !direction.is_unit_within(EPS_WRITE_DEGENERATE) {
                         return Err(CodecError::NotImplemented(format!(
                             "edge {} line parameterization exceeds Rhino's unit-direction bound",
                             edge.id.as_str()

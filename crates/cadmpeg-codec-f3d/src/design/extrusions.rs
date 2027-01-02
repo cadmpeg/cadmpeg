@@ -15,7 +15,7 @@ use crate::design::feature_project::extrude::{extrude_profile, SketchPlacements}
 use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
@@ -44,7 +44,7 @@ pub(crate) struct AbsentProfileCurves {
 }
 
 pub(crate) struct Sources<'a> {
-    pub(crate) timelines: &'a [DesignFeatureTimeline],
+    pub(crate) order: OrderRecords<'a>,
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) faces: &'a [DesignFaceOperand],
     pub(crate) placements: &'a [DesignSketchPlacement],
@@ -57,7 +57,7 @@ pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     sources: &Sources<'_>,
 ) -> Result<Vec<Extrusion<'a>>, CodecError> {
-    let authored = crate::design::features::ordinals(scopes, sources.timelines).positions;
+    let authored = crate::design::features::ordinals(scopes, sources.order).positions;
     let parameters = unique_index(sources.parameters.iter().map(|parameter| {
         let key = (native_stream(&parameter.id), parameter.record_index);
         (key, parameter)

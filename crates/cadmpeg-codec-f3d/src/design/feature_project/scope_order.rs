@@ -12,6 +12,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -21,6 +22,8 @@ pub(crate) struct ScopeOrder<'a> {
     pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
     pub(crate) items: HashMap<(&'a str, u64), u64>,
     pub(crate) leaders: HashMap<(&'a str, u32), u32>,
+    /// The item of each linked scope that states the operation of that item.
+    pub(crate) operations: HashMap<(&'a str, u32), u32>,
     pub(crate) unread_streams: Vec<(&'a str, String)>,
 }
 
@@ -42,11 +45,12 @@ pub(crate) struct TimelineRun {
     pub(crate) ordinals: HashMap<u64, u64>,
     pub(crate) items: HashMap<u64, u64>,
     pub(crate) leaders: HashMap<u32, u32>,
+    pub(crate) operations: HashMap<u32, u32>,
 }
 
 pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    records: OrderRecords<'_>,
 ) -> Result<HashMap<(&'a str, u32), u64>, CodecError> {
     let mut streams = HashMap::<&str, Vec<&DesignParameterScope>>::new();
     for scope in scopes {
@@ -61,8 +65,7 @@ pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     }
     let mut out = HashMap::new();
     for stream_scopes in streams.into_values() {
-        for (key, ordinal) in
-            authored_scope_ordinals_for_stream(&stream_scopes, timelines)?.positions
+        for (key, ordinal) in authored_scope_ordinals_for_stream(&stream_scopes, records)?.positions
         {
             if out.insert(key, ordinal).is_some() {
                 return Err(CodecError::Malformed(
@@ -110,7 +113,7 @@ fn without_unlisted_positions<'a>(
 
 pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     scopes: &[&'a DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    records: OrderRecords<'_>,
 ) -> Result<ScopeOrder<'a>, CodecError> {
     let mut out = HashMap::new();
     let mut datum_envelopes = HashMap::new();
@@ -154,7 +157,8 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     }
 
     let mut stream_timelines = Vec::new();
-    for timeline in timelines
+    for timeline in records
+        .timelines
         .iter()
         .filter(|timeline| native_stream(timeline.id()).unwrap_or(ids::DEFAULT_STREAM) == stream)
     {
@@ -211,6 +215,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             positions: out,
             datum_envelopes,
             leaders: HashMap::new(),
+            operations: HashMap::new(),
             items: HashMap::new(),
             unread_streams: Vec::new(),
         });
@@ -243,11 +248,20 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
         ordinals: item_ordinals,
         items: mut item_positions,
         leaders,
+        operations,
     } = timeline_item_ordinals(scopes, &scopes_by_record, &items)?;
     for scope in scopes {
         if let Some(ordinal) = item_ordinals.get(&u64::from(scope.record_index)).copied() {
             // discarded-value: each scope is visited once in this stream.
             let _ = out.insert((stream, scope.record_index), ordinal);
+        }
+    }
+    for (operation, item) in &operations {
+        if let Some(ordinal) = out.remove(&(stream, *item)) {
+            // discarded-value: the scope is no item, so it has no position yet.
+            let _ = out.insert((stream, *operation), ordinal);
+            // discarded-value: as above.
+            let _ = item_positions.insert(u64::from(*operation), ordinal);
         }
     }
     for scope in scopes {
@@ -266,6 +280,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     cadmpeg_f3d_native::records::feature::derived_base::take_owner_positions(
         stream,
         scopes,
+        records.bodies,
         &item_ordinals,
         &mut out,
     );
@@ -302,6 +317,10 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             .into_iter()
             .map(|(record, item)| ((stream, record), item))
             .collect(),
+        operations: operations
+            .into_iter()
+            .map(|(record, item)| ((stream, record), item))
+            .collect(),
         items: item_positions
             .into_iter()
             .map(|(record, position)| ((stream, record), position))
@@ -319,6 +338,7 @@ pub(crate) fn timeline_item_ordinals(
     let unique_links = reverse_normal::unique_timeline_links(scopes_by_record, items);
     let listed = items.iter().copied().collect::<HashSet<_>>();
     let mut leaders = HashMap::<u32, u32>::new();
+    let mut operations = HashMap::<u32, u32>::new();
     let mut item_ordinals = HashMap::<u64, u64>::new();
     let mut item_positions = HashMap::<u64, u64>::new();
     let mut next_ordinal = 0_u64;
@@ -332,8 +352,20 @@ pub(crate) fn timeline_item_ordinals(
             .and_then(|link| linked_scopes.remove(link))
             .unwrap_or_default();
         if let Some(scope) = scope {
+            let is_free =
+                |record: u32, leaders: &HashMap<u32, u32>, operations: &HashMap<u32, u32>| {
+                    !listed.contains(&u64::from(record))
+                        && !leaders.contains_key(&record)
+                        && !operations.contains_key(&record)
+                };
+            if let Some(record) = linked_items::operation(scope, scopes_by_record) {
+                if is_free(record, &leaders, &operations) {
+                    // discarded-value: the guard admits an unseen record.
+                    let _ = operations.insert(record, scope.record_index);
+                }
+            }
             for record in linked_items::followers(scope, scopes_by_record) {
-                if !listed.contains(&u64::from(record)) && !leaders.contains_key(&record) {
+                if is_free(record, &leaders, &operations) {
                     // discarded-value: the guard admits an unseen record.
                     let _ = leaders.insert(record, scope.record_index);
                     followers.push(u64::from(record));
@@ -358,5 +390,6 @@ pub(crate) fn timeline_item_ordinals(
         ordinals: item_ordinals,
         items: item_positions,
         leaders,
+        operations,
     })
 }

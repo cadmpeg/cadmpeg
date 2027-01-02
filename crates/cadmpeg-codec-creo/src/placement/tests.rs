@@ -55,6 +55,7 @@ fn positional_reference(
         segment_id: Some(segment_id),
         sub_index: None,
         reference_flip: Some(reference_flip),
+        line: None,
     }
 }
 
@@ -897,6 +898,7 @@ fn resolves_section_frame_from_complete_generated_planar_prism() {
             segment_id: None,
             sub_index: None,
             reference_flip: Some(BinaryFlag::Set),
+            line: None,
         }]);
     assert_eq!(
         resolve(&[row_flipped_definition], &sources, &tables),
@@ -929,6 +931,7 @@ fn resolves_section_frame_from_complete_generated_planar_prism() {
         segment_id: None,
         sub_index: None,
         reference_flip: Some(BinaryFlag::Clear),
+        line: None,
     };
     let mut repeated_reference_definition = oriented_definition.clone();
     let repeated_reference_section = repeated_reference_definition
