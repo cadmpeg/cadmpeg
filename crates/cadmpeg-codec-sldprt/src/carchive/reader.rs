@@ -1694,6 +1694,8 @@ pub(crate) struct Reader<'b> {
     component_paths: LayeredMap<usize, Arc<ComponentPath>>,
     external_features: LayeredMap<usize, [Option<String>; 2]>,
     pub(crate) contexts: Vec<WalkedContext>,
+    /// Each `moContextUnitComponent_c`, by its place, with the configuration that it names.
+    unit_contexts: Vec<(usize, Option<String>)>,
     /// Where the seven values of each temporary axis start.
     axes: Vec<usize>,
     /// Where the place of each silhouette on its face starts.
@@ -1987,6 +1989,7 @@ snapshot_fields! {
         starts,
         start_types,
         contexts,
+        unit_contexts,
         axes,
         silhouettes,
         block_entities,
@@ -2115,6 +2118,7 @@ impl<'b> Reader<'b> {
             external_features: LayeredMap::default(),
             start_types: Vec::new(),
             contexts: Vec::new(),
+            unit_contexts: Vec::new(),
             axes: Vec::new(),
             silhouettes: Vec::new(),
             block_entities: Vec::new(),
@@ -3760,7 +3764,18 @@ impl<'b> Reader<'b> {
                 .find(|context| span.contains(&context.at) && context.own == own)
                 .map(|context| context.path.clone())
         };
-        let target = Some(place(false)?);
+        let own = place(true);
+        let target = place(false).or_else(|| {
+            // A component that names a configuration alone is the assembly itself.
+            let mut units = self.unit_contexts.iter();
+            let (_, configuration) = units.find(|(at, _)| span.contains(at))?;
+            Some(Arc::new(ComponentPath {
+                assembly: own.as_deref()?.assembly.clone(),
+                instances: Vec::new(),
+                configuration: configuration.clone(),
+            }))
+        });
+        let target = Some(target?);
         let component = self.trace.iter().rev();
         let component = component
             .take_while(|object| object.at >= reference.at)
@@ -3778,10 +3793,7 @@ impl<'b> Reader<'b> {
         Some(ForeignVertex {
             class: component.class.to_string(),
             lists,
-            place: ForeignEntity {
-                target,
-                own: place(true),
-            },
+            place: ForeignEntity { target, own },
         })
     }
 
@@ -4237,6 +4249,15 @@ impl<'b> Reader<'b> {
     pub(crate) fn note_context(&mut self, own: bool, path: Arc<ComponentPath>) {
         if let Some(&(_, at)) = self.open.last() {
             self.contexts.push(WalkedContext { at, own, path });
+        }
+    }
+
+    /// Keep that the object being read names `configuration` of its document and no component.
+    pub(crate) fn note_unit_context(&mut self, configuration: &str) {
+        if let Some(&(_, at)) = self.open.last() {
+            let named = !configuration.trim().is_empty();
+            let configuration = named.then(|| configuration.to_owned());
+            self.unit_contexts.push((at, configuration));
         }
     }
 
