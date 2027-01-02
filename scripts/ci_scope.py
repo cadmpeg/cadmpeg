@@ -45,6 +45,7 @@ PYTHON_ONLY = {
     'render-format-support.py', 'generate-annex-a.py', 'rewrite-f3d-native-callers.py',
     'split-f3d-open-items.py',
     'split-f3d-spec.py',
+    'perf_gate.py', 'perf_inputs.py',
 }
 PYTHON_ONLY |= {'test_' + name.replace('-', '_') for name in PYTHON_ONLY}
 # The pre-PR checker, its per-check modules and their tests read no Rust build
@@ -58,6 +59,7 @@ STATIC_ONLY = {
     'docs/arithmetic-boundaries.toml', 'docs/codec-facade.toml', 'docs/evaluations.toml', 'docs/module-layers.toml',
     'corpus/README.md', 'corpus/manifest.example.toml',
     '.github/PULL_REQUEST_TEMPLATE.md', '.github/dependabot.yml',
+    'scripts/perf-accept.txt',
 }
 
 # Single-codec CLI builds in the feature-gate job, by output name.

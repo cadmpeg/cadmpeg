@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Instruction count
+
+# Builds the pull request and the `main` commit under it the same way, then
+# compares the instructions that their commands execute
+# (`scripts/perf_gate.py`). The branch rule does not require this check. To
+# require it, add "instructions against main" to the required checks and remove
+# `paths` below: GitHub never reports a required check that a path filter skips.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'crates/**'
+      - 'corpus/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - 'scripts/perf_gate.py'
+      - 'scripts/perf_inputs.py'
+      - 'scripts/perf-accept.txt'
+      - '.github/workflows/perf.yml'
+      - '!**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Both sides use this profile. Link-time optimization would double the build
+  # time, and the comparison needs only that the two sides are alike.
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  FEATURES: catia,creo,f3d,fcstd,iges,inventor,nx,rhino,sat,sldprt,solidedge,step,usd
+
+jobs:
+  instructions:
+    name: instructions against main
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          # The first parent of a pull request's merge commit is `main`.
+          fetch-depth: 2
+
+      - name: Install pinned toolchain
+        uses: ./.github/actions/pinned-rust
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: instruction-count
+
+      - name: Match cargo's job count to the runner
+        uses: ./.github/actions/cargo-job-count
+
+      - name: Install valgrind
+        run: sudo apt-get update -qq && sudo apt-get install -qq -y valgrind
+
+      - name: Build the base and the head
+        # One target directory, so the second build compiles only what the pull
+        # request changes and what depends on that.
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          for side in base head; do
+            if [ "$side" = base ]; then git switch --quiet --detach HEAD^1; else git switch --quiet --detach "$head"; fi
+            cargo build --release -p cadmpeg --no-default-features --features "$FEATURES"
+            cp target/release/cadmpeg "$RUNNER_TEMP/cadmpeg-$side"
+          done
+          git show HEAD^1:scripts/perf-accept.txt > "$RUNNER_TEMP/accept-base" 2>/dev/null || true
+
+      - name: Compare instruction counts
+        run: |
+          python3 scripts/perf_gate.py \
+            --base "$RUNNER_TEMP/cadmpeg-base" --head "$RUNNER_TEMP/cadmpeg-head" \
+            --base-accept "$RUNNER_TEMP/accept-base"
