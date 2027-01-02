@@ -15517,7 +15517,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 5 B
 
-Offsets start at the end of the parameter-scope prologue. A nullable local record reference follows this control.
+Offsets start at the end of the parameter-scope prologue. The entries and the tool group follow this control.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/split.rs`
@@ -15525,7 +15525,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `extend_tool` | `u8` | little | spec | Zero disables extension and one enables extension. |
-| 1 | 4 | `following_word` | `u32` | little | spec | A u32 with value one and a nullable local record reference follow the Boolean. · value `1` |
+| 1 | 4 | `entry_count` | `u32` | little | spec | A u32 entry count of zero or one follows the Boolean. |
 
 ## `split_body_compact_group_prefix`
 

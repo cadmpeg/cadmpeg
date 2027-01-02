@@ -11723,17 +11723,11 @@ pub(crate) mod split_body_scope_prefix {
 /// Spec §3.1. Record length 5 B.
 ///
 /// ```text
-/// Offsets start at the end of the parameter-scope prologue. A nullable local record reference follows this control.
+/// Offsets start at the end of the parameter-scope prologue. The entries and the tool group follow this control.
 /// ```
 pub(crate) mod split_body_extension {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 5;
     /// Offset of `extend_tool` (`u8`). Spec §3.1.
     pub(crate) const EXTEND_TOOL: usize = 0;
-    /// Offset of `following_word` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const FOLLOWING_WORD: usize = 1;
-    /// Stated value of `following_word` (`u32`). Spec §3.1.
-    pub(crate) const FOLLOWING_WORD_VALUE: u32 = 0x0000_0001;
 }
 
 /// Byte offsets for the `split_body_compact_group_prefix` record.
