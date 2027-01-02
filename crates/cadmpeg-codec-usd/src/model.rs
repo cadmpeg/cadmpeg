@@ -214,6 +214,7 @@ struct Tallies {
     joint_properties: Vec<String>,
     solver_properties: Vec<String>,
     physics_properties: Vec<String>,
+    coupling_conflicts: Vec<String>,
     trims: Vec<String>,
     trim_regions: Vec<String>,
     boundaries: Vec<String>,
@@ -314,7 +315,10 @@ struct Builder<'s, 'l, 'c, 'a> {
     bodied: BTreeSet<String>,
     meshed: BTreeSet<String>,
     pending_joints: Vec<physics::PendingJoint>,
+    admitted_joints: BTreeSet<String>,
     joint_features: BTreeMap<cadmpeg_ir::products::JointId, cadmpeg_ir::design::ids::FeatureId>,
+    joint_bodies: BTreeMap<cadmpeg_ir::design::ids::FeatureId, [Option<String>; 2]>,
+    pending_tendons: Vec<String>,
     pending_physx: Vec<physx::PendingSettings>,
     admitted: u64,
     design_beyond_depth: bool,
@@ -359,7 +363,10 @@ pub(crate) fn build<'a>(
         bodied: BTreeSet::new(),
         meshed: BTreeSet::new(),
         pending_joints: Vec::new(),
+        admitted_joints: BTreeSet::new(),
         joint_features: BTreeMap::new(),
+        joint_bodies: BTreeMap::new(),
+        pending_tendons: Vec::new(),
         pending_physx: Vec::new(),
         admitted,
         design_beyond_depth: false,
@@ -474,6 +481,7 @@ pub(crate) fn build<'a>(
     builder.materials_with_data()?;
     builder.joints(pending)?;
     builder.finish_physx()?;
+    builder.couplings()?;
     if builder.reads_design() {
         builder.design()?;
     }
@@ -605,6 +613,10 @@ impl Builder<'_, '_, '_, '_> {
             .and_then(crate::schema::physics::JointType::of)
         {
             self.collect_joint(prim, kind);
+            return Ok(false);
+        }
+        if physics::coupling::is_tendon_type(prim.type_name()) {
+            self.pending_tendons.push(prim.path.clone());
             return Ok(false);
         }
         if self.chains.link(prim) {
@@ -1934,6 +1946,7 @@ fn is_unplaced_leaf(prim: &Prim<'_>, chains: &Chains) -> bool {
         .and_then(crate::schema::physics::JointType::of)
         .is_some()
         || physx::is_scene_type(prim.type_name())
+        || physics::coupling::is_tendon_type(prim.type_name())
         || physics::is_unread_physics_type(prim.type_name())
         || chains.link(prim)
         || role(prim.type_name()) == Role::Consumed
@@ -2392,6 +2405,15 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
             "{} joint properties were not transferred: {}",
             tallies.joint_properties.len(),
             joined(tallies.joint_properties.iter().cloned())
+        ),
+    );
+    push(
+        UsdLossCode::CouplingConflict,
+        !tallies.coupling_conflicts.is_empty(),
+        format!(
+            "{} conflicting joint couplings were not transferred: {}",
+            tallies.coupling_conflicts.len(),
+            joined(tallies.coupling_conflicts.iter().cloned())
         ),
     );
     push(

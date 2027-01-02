@@ -15,6 +15,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
 use super::body::{names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
+use super::extrude::profile_place;
 use crate::design::extrude_travel::profile_and_bodies_read;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -39,7 +40,7 @@ fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
     let operand = |index: usize, operand, source: &mut Source<'_>| {
         groups
             .get(index)
-            .map(|group| source.members(Some(group), operand))
+            .map(|group| profile_place::members(group, operand, source))
     };
     if groups.len() > 2 {
         return [None, None];
@@ -135,7 +136,11 @@ pub(super) fn sweep(
     let profile = profiles
         .next()
         .filter(|_| profiles.next().is_none())
-        .and_then(|group| source.read.profile(source.scope, group, carrier));
+        .and_then(|group| {
+            let mut profile = source.read.profile(source.scope, group, carrier)?;
+            profile_place::state_group(&mut profile, group, source);
+            Some(profile)
+        });
     let orientation = match guide {
         Some(guide) => Some(SweepOrientation::Surface(
             source.members(Some(guide), "the guide surface"),

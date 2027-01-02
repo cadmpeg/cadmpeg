@@ -17,6 +17,7 @@ mod articulations;
 mod chains;
 mod couplings;
 mod joint_frames;
+mod mimics;
 mod scopes;
 mod unread;
 

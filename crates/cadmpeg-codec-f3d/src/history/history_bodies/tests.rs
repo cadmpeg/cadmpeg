@@ -5,6 +5,7 @@ use cadmpeg_asm::test_support::carrier::{
     put_header, put_plain, put_sphere_solid, put_state, put_surface, INT, REF,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_f3d_native::history_records::framing::HistoryFraming;
 fn carrier_bytes(width: RefWidth) -> Vec<u8> {
     let mut out = Vec::new();
     put_header(&mut out, width);
@@ -73,8 +74,7 @@ fn decode_history(
         ctx,
         bytes,
         ("", "test"),
-        width,
-        0,
+        &HistoryFraming::scan(bytes, width, 0),
         pool,
         &mut super::super::BindingBudget {
             retained: &mut allowance,
@@ -130,6 +130,43 @@ fn solid() -> (FeatureId, BodyKind) {
         FeatureId::mint("f3d:model:feature#base").unwrap(),
         BodyKind::Solid,
     )
+}
+#[test]
+fn a_history_decodes_the_same_states_when_framed_from_its_boundary() {
+    let width = RefWidth::Four;
+    let bytes = carrier_bytes(width);
+    let history_start = HistoryFraming::scan(&bytes, width, 0)
+        .partition_start()
+        .expect("history partition");
+    let decode = |boundary: usize| {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(1 << 20);
+        let mut retained = u64::MAX;
+        let (history, _) = super::super::decode_with_budget_from_pool(
+            &ctx,
+            &bytes,
+            ("", "test"),
+            &HistoryFraming::scan(&bytes, width, boundary),
+            &Arc::new(HistoryArchivePool::new()),
+            &mut super::super::BindingBudget {
+                retained: &mut retained,
+                work: &work,
+                pool: None,
+                workers: 1,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        history
+    };
+    let framed = decode(history_start);
+    assert!(framed
+        .states()
+        .iter()
+        .any(|state| state.transition.is_some()));
+    assert_eq!(framed, decode(0));
 }
 #[test]
 fn a_body_reads_at_an_earlier_state_and_at_the_last_one() {
@@ -397,8 +434,7 @@ fn t3_fallback_records_single_allowance_use_and_legacy_availability_decodes_base
         &local,
         &bytes,
         ("", "test"),
-        RefWidth::Four,
-        0,
+        &HistoryFraming::scan(&bytes, RefWidth::Four, 0),
         &pool,
         &mut super::super::BindingBudget {
             retained: &mut tiny_retained,

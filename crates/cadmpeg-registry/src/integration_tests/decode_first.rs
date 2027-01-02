@@ -1071,13 +1071,13 @@ fn tight_part_limits_never_panic_and_report_scope() {
                 }) = run_decode_with_session_check(entry, &full_case, bytes, limits, &mut panics)
                 {
                     if let Some(limit) = fused {
-                        if limit.scope == LimitScope::Session && result.is_ok() {
+                        if result.is_ok() {
                             violations.push(ContractViolation {
                                 format: entry.format_id,
                                 case: full_case.clone(),
                                 detail: format!(
-                                    "returned Ok after tripping Session fuse {:?}",
-                                    limit.dimension
+                                    "returned Ok after tripping {:?}/{:?} fuse ({})",
+                                    limit.scope, limit.dimension, limit.operation
                                 ),
                             });
                         }

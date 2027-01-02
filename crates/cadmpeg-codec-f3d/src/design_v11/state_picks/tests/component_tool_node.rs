@@ -47,9 +47,14 @@ fn combine() -> FeatureOperation {
 }
 
 /// The body of the tool, its exactness, and whether the assumption is charged.
-fn tool(
+fn tool(named: [bool; 2], held: &[&str]) -> (Option<Vec<EntityRef>>, Option<Exactness>, bool) {
+    tool_of(named, held, combine())
+}
+
+fn tool_of(
     [named_by_node, named_by_chain]: [bool; 2],
     held: &[&str],
+    operation: FeatureOperation,
 ) -> (Option<Vec<EntityRef>>, Option<Exactness>, bool) {
     let creator = scope_at(DesignFeatureKind::Extrude, CREATOR);
     let consumer = scope_at(DesignFeatureKind::Combine, SCOPE);
@@ -58,7 +63,7 @@ fn tool(
             &creator,
             FeatureOperation::unresolved(OperationFamily::Extrude),
         ),
-        scope_feature(&consumer, combine()),
+        scope_feature(&consumer, operation),
     ];
     let after = features[0].id.clone();
     let (mut ir, scope_definition) = base_ir(features, Some((&after, held_topology(held))));
@@ -118,5 +123,27 @@ fn a_tool_named_by_its_node_or_its_links_is_charged_where_the_input_state_holds_
     assert_eq!(
         tool([false, false], &[TARGET, TOOL]),
         (body, Some(Exactness::Derived), false)
+    );
+}
+
+/// The context of a tool names the component that holds its body.
+#[test]
+fn a_tool_with_a_context_keeps_its_body() {
+    use cadmpeg_ir::design::selection::{Members, OccurrencePath, PickContext, Picks};
+
+    let FeatureOperation::Combine(mut operation) = combine() else {
+        panic!("expected Combine");
+    };
+    let mut pick = picks(&operation.tools)[0].clone();
+    pick.context = Some(PickContext::Occurrence(OccurrencePath(Vec::new())));
+    operation.tools.picks = Picks::Named(Members::new(vec![pick]).unwrap());
+    let body = Some(vec![EntityRef::Body(BodyId::mint(TOOL).unwrap())]);
+    assert_eq!(
+        tool_of(
+            [false, true],
+            &[TARGET, TOOL],
+            FeatureOperation::Combine(operation)
+        ),
+        (body, Some(Exactness::Inferred), true)
     );
 }

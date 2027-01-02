@@ -63,11 +63,12 @@ impl Swept<'_> {
 }
 
 impl Inputs<'_> {
-    /// The profile of a Cut of lost faces that makes a floor and the walls on
-    /// it and no other face. An edge of the floor lies at such a wall, or at a
-    /// flat face of the body, where the floor ends. The Cut of this profile is
-    /// the stored one when each point that the step makes or removes lies
-    /// between the floor and the plane that the Cut starts in.
+    /// The profile of a Cut that makes a floor and the walls on it and no other
+    /// face. An edge of the floor lies at such a wall, or at a flat face of the
+    /// body, where the floor ends. An edge of a hole can also lie at a wall that
+    /// the body had above the floor. The Cut of this profile is the stored one
+    /// when each point that the step makes or removes lies between the floor and
+    /// the plane that the Cut starts in.
     pub(super) fn floors(
         &self,
         selection: &SketchlessProfile,
@@ -75,10 +76,7 @@ impl Inputs<'_> {
         step: &Step,
     ) -> Option<Shown> {
         let travel = &extrusion.travel;
-        if selection.cached_faces.is_none()
-            || travel.operation != DesignExtrudeOperation::Cut
-            || !is_solid(extrusion)
-        {
+        if travel.operation != DesignExtrudeOperation::Cut || !is_solid(extrusion) {
             return None;
         }
         let start = travel.start_height()?;
@@ -115,8 +113,14 @@ impl Inputs<'_> {
                         met.insert(beside);
                         continue;
                     }
-                    if at != outer || made.contains(&beside) {
+                    if made.contains(&beside) {
                         return None;
+                    }
+                    if at != outer {
+                        if wall_runs_along(&index, place, ahead, self.linear_tolerance)? {
+                            return None;
+                        }
+                        continue;
                     }
                     plane(&index, beside)?;
                 }
@@ -147,32 +151,39 @@ impl Inputs<'_> {
         })
     }
 
-    /// The faces of the state after `step` that the state before does not hold,
-    /// without the ones that take the place of a face in the same plane.
+    /// The faces that `step` makes, as [`Self::faces_alone`] tells them.
     pub(super) fn made_faces(&self, step: &Step, index: &HistoricalTopologyIndex<'_>) -> Vec<i64> {
-        let before = HistoricalTopologyIndex::new(&step.before);
-        let gone = step
-            .before
+        self.faces_alone((&step.after, index), &step.before)
+    }
+
+    /// The faces of `these` that `those` does not hold, without the ones that
+    /// take the place of a face in the same plane.
+    pub(super) fn faces_alone(
+        &self,
+        (these, index): (&AsmHistoricalTopology, &HistoricalTopologyIndex<'_>),
+        those: &AsmHistoricalTopology,
+    ) -> Vec<i64> {
+        let other = HistoricalTopologyIndex::new(those);
+        let gone = those
             .faces
             .iter()
             .copied()
-            .filter(|face| !step.after.faces.contains(face))
-            .filter_map(|face| outward_plane(&step.before, &before, face))
+            .filter(|face| !these.faces.contains(face))
+            .filter_map(|face| outward_plane(those, &other, face))
             .collect::<Vec<_>>();
-        step.after
+        these
             .faces
             .iter()
             .copied()
-            .filter(|face| !step.before.faces.contains(face))
+            .filter(|face| !those.faces.contains(face))
             .filter(|face| {
-                let replaces =
-                    outward_plane(&step.after, index, *face).is_some_and(|(origin, axis)| {
-                        gone.iter().any(|(held, other)| {
-                            super::super::aligned(axis, *other, self.angular_tolerance)
-                                && axis.dot(*other) > 0.0
-                                && self.level(origin.vector_from(*held).dot(*other), 0.0)
-                        })
-                    });
+                let replaces = outward_plane(these, index, *face).is_some_and(|(origin, axis)| {
+                    gone.iter().any(|(held, other)| {
+                        super::super::aligned(axis, *other, self.angular_tolerance)
+                            && axis.dot(*other) > 0.0
+                            && self.level(origin.vector_from(*held).dot(*other), 0.0)
+                    })
+                });
                 !replaces
             })
             .collect()

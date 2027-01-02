@@ -119,7 +119,7 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(())
     }
 
-    fn physx_factor(&self, dim: Dim) -> f64 {
+    pub(super) fn physx_factor(&self, dim: Dim) -> f64 {
         let radians = if dim.degrees {
             cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0
         } else {

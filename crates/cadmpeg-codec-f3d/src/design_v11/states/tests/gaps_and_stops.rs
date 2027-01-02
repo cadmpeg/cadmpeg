@@ -236,6 +236,43 @@ fn items_of_other_histories_between_two_unmet_states_take_the_later_state() {
 }
 
 #[test]
+fn a_gap_below_an_input_state_that_no_scope_stores_says_so() {
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let stored = two_histories(&[1, 2, 3], &[5]);
+    let kinds = vec![bound(0, 1, None), bound(1, 5, None), bound(0, 3, Some(2))];
+    let (entries, _) = walk(&design, kinds, &stored);
+    let names = stored.iter().map(|stored| stored.name).collect::<Vec<_>>();
+    let links = vec![BTreeSet::new(); names.len()];
+    for (stores, source) in [
+        (true, "which feature C stores as the state before it"),
+        (false, "which is taken as the state before feature C"),
+    ] {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let (plan, _) = plan_histories(
+            &entries,
+            &heads(&histories(&stored)),
+            &names,
+            &links,
+            &|entry, states| {
+                asked.borrow_mut().push((entry.feature.clone(), states));
+                stores
+            },
+        );
+        let [gap] = plan.gaps.as_slice() else {
+            panic!("one gap: {:#?}", plan.gaps);
+        };
+        assert_eq!(asked.into_inner(), [(feature_id("c"), [2, 3])]);
+        let source = source.replace('C', feature_id("c").as_str());
+        assert!(
+            gap.reason
+                .contains(&format!("up to state 2, {source}; the first item after")),
+            "{}",
+            gap.reason
+        );
+    }
+}
+
+#[test]
 fn a_later_item_whose_state_before_it_is_below_an_earlier_items_state_ends_the_states_there() {
     let design = design(&["a", "b", "c"], "c", Vec::new());
     let stored = [stored("BREP.x", &[1, 2, 3, 4])];

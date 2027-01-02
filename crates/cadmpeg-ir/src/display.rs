@@ -405,7 +405,10 @@ fn records<'a>(ir: &'a CadIr) -> ById<'a, Displayed<'a>> {
     records
 }
 
-pub(crate) fn target_record(entity: &AppearanceTarget) -> Option<&Identity> {
+/// The identity of the record that `entity` names. A triangle group and an
+/// unresolved target name none.
+#[must_use]
+pub fn target_record(entity: &AppearanceTarget) -> Option<&Identity> {
     Some(match entity {
         AppearanceTarget::Body(id) => id.as_ref(),
         AppearanceTarget::Occurrence(id) => id.as_ref(),

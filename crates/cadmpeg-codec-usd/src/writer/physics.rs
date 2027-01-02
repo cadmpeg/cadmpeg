@@ -1265,7 +1265,7 @@ impl Writer<'_> {
             };
             sides.push((body, frame));
         }
-        if sides.iter().all(|(body, _)| body.is_none()) {
+        if coupling.is_none() && sides.iter().all(|(body, _)| body.is_none()) {
             return false;
         }
         let child_first = self.physics.child_first.contains(&feature.id);
@@ -1324,6 +1324,9 @@ impl Writer<'_> {
             };
             sides[side] = (Some(path.clone()), *frame);
             apart = None;
+        }
+        if sides.iter().all(|(body, _)| body.is_none()) {
+            return false;
         }
         // The coordinate that is the zero of the prim, and its value in the
         // units of the limits.

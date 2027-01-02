@@ -260,8 +260,7 @@ pub(crate) fn decode_with_budget_from(
         ctx,
         bytes,
         (&scope, stream),
-        width,
-        history_boundary,
+        &HistoryFraming::scan(bytes, width, history_boundary),
         &pool,
         budget,
     )
@@ -272,25 +271,15 @@ pub(crate) fn decode_with_budget_from_pool(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     (scope, stream): (&str, &str),
-    width: RefWidth,
-    history_boundary: usize,
+    framing: &HistoryFraming,
     pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<(AsmHistory, Option<ArchiveKey>)>, HistoryFailure> {
-    decode_framed_in_pool(
-        ctx,
-        bytes,
-        (scope, stream),
-        width,
-        history_boundary,
-        pool,
-        budget,
-    )
-    .map_err(|error| HistoryFailure {
-        start: HistoryFraming::scan(bytes, width, history_boundary)
-            .partition_start()
-            .unwrap_or(0),
-        error,
+    decode_framed_in_pool(ctx, bytes, (scope, stream), framing, pool, budget).map_err(|error| {
+        HistoryFailure {
+            start: framing.partition_start().unwrap_or(0),
+            error,
+        }
     })
 }
 
@@ -320,8 +309,7 @@ fn decode_framed(
         ctx,
         bytes,
         ("", stream),
-        width,
-        history_boundary,
+        &HistoryFraming::scan(bytes, width, history_boundary),
         &pool,
         budget,
     )
@@ -332,19 +320,24 @@ fn decode_framed_in_pool(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     (scope, stream): (&str, &str),
-    width: RefWidth,
-    history_boundary: usize,
+    framing: &HistoryFraming,
     pool: &std::sync::Arc<archive_pool::HistoryArchivePool>,
     budget: &mut BindingBudget<'_>,
 ) -> Result<Option<(AsmHistory, Option<ArchiveKey>)>, cadmpeg_core::CodecError> {
+    let width = framing.width();
+    let history_boundary = framing.history_boundary();
     let identity = archive_pool::ArchiveIdentity {
         raw: archive_pool::RawBufferKey::new(scope, stream),
         width,
         history_boundary,
     };
-    if let archive_pool::PooledArchiveOutcome::Built(pooled) =
-        pool.get_or_build(ctx, &identity, bytes, ExecutionAuthority::GlobalCoordinator)?
-    {
+    if let archive_pool::PooledArchiveOutcome::Built(pooled) = pool.get_or_build_framed(
+        ctx,
+        &identity,
+        bytes,
+        framing,
+        ExecutionAuthority::GlobalCoordinator,
+    )? {
         let archive = pooled.archive();
         if archive.state_count() > 0 && !archive.unbound_parse_trace().is_refused() {
             let views: Vec<DeltaStateView<'static>> = (0..archive.state_count())
@@ -373,7 +366,6 @@ fn decode_framed_in_pool(
                 budget.pool,
             ) && ctx.accept_trace(archive.unbound_parse_trace())
             {
-                let framing = HistoryFraming::scan(bytes, width, history_boundary);
                 let history_id = framing.history_id(stream);
                 let mut headers: Vec<AsmDeltaState> = (0..archive.state_count())
                     .filter_map(|ordinal| {
@@ -442,9 +434,8 @@ fn decode_framed_in_pool(
         }
     }
 
-    let framing = HistoryFraming::scan(bytes, width, history_boundary);
     let mut read =
-        compact::read_states_compact(ctx, bytes, stream, width, &framing, budget.workers, true)?;
+        compact::read_states_compact(ctx, bytes, stream, width, framing, budget.workers, true)?;
     if read.headers.is_empty() {
         return Ok(None);
     }

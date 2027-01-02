@@ -872,3 +872,280 @@ fn round_faces_touch_from_the_side_that_the_source_states() {
         assert_eq!(losses != UNREAD, holds, "{contact:?} {at:?}: {losses:?}");
     }
 }
+
+/// Complete stated mass on the `cube` prototype so mate-solver tests isolate
+/// mate work from volume measurement.
+fn state_cube_mass(ir: &mut CadIr) {
+    state(ir, of("cube"), |record| {
+        let moment = NonNegativeReal::new(CUBE_MASS * 200.0 / 12.0).unwrap();
+        record.mass = PositiveReal::new(CUBE_MASS);
+        record.center_of_mass = FinitePoint3::new(Point3::new(5.0, 5.0, 5.0));
+        record.inertia = Some(cadmpeg_ir::physics::PrincipalInertia::new([
+            moment, moment, moment,
+        ]));
+    });
+}
+
+/// A stack of `count` cubes along z, with `b0` grounded and three plane mates
+/// per box. When `skip` holds, the third mate of box `i > 1` reaches box
+/// `i - 2`, so box `i` fixes only after box `i - 1` fixes.
+fn stacked_boxes(count: usize, skip: bool) -> CadIr {
+    let names: Vec<String> = (0..count).map(|index| format!("b{index}")).collect();
+    let rows: Vec<(&str, &str, &str, Transform)> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let z = 10.0 * f64::from(u32::try_from(index).unwrap());
+            ("", name.as_str(), "cube", translation(0.0, 0.0, z))
+        })
+        .collect();
+    let mut ir = assembly(&rows);
+    state_cube_mass(&mut ir);
+    ground(&mut ir, "", &names[0]);
+    let normals = [Z, X, Y];
+    let mut features = Vec::new();
+    for index in 1..count {
+        let z = 10.0 * f64::from(u32::try_from(index).unwrap());
+        for (axis, normal) in normals.into_iter().enumerate() {
+            let below = if skip && axis == 2 && index > 1 {
+                index - 2
+            } else {
+                index - 1
+            };
+            let plane = Plane([0.0, 0.0, z], normal);
+            let sides = [
+                connector(&ir, &names[index], plane),
+                connector(&ir, &names[below], plane),
+            ];
+            let joint = Joint::new(sides, coincident());
+            features.push(bare_feature(
+                feature_id(&format!("m-{index}-{axis}")),
+                FeatureOperation::Joint(Box::new(joint)),
+            ));
+        }
+    }
+    let root = owner(&ir, "");
+    let group = ContainerId::mint("test:design:container#mates".to_owned()).unwrap();
+    ir.add_scope_group(&root, group, features);
+    ir.finalize();
+    ir
+}
+
+fn complete_under_entity_limit(
+    ir: &mut CadIr,
+    max_entities: u64,
+) -> (
+    Result<Vec<LossNote>, crate::MechanismError>,
+    Result<(), cadmpeg_core::CodecError>,
+) {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_entities = max_entities;
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(b"", &arena, &policy)
+        .expect("empty root admitted");
+    let outcome = crate::complete(&ctx, ir, Some(Density::new(1000.0).unwrap()));
+    let finished = ctx.finish_session();
+    (outcome, finished)
+}
+
+#[test]
+fn a_small_limit_stops_mate_grouping_and_equation_solving() {
+    use cadmpeg_core::decode::{ResourceDimension, ResourceFailure};
+    use cadmpeg_core::CodecError;
+
+    let mut base = pair();
+    state_cube_mass(&mut base);
+    let wall = |normal| (coincident(), Plane(PIN, normal), Plane(PIN, normal));
+    for (index, (kind, first, second)) in [seat(), wall(X), wall(Y)].into_iter().enumerate() {
+        mate(
+            &mut base,
+            &format!("mate-{index}"),
+            kind,
+            [("a", first), ("b", second)],
+        );
+    }
+
+    // Fewer than 3 units stops while grouping mates.
+    let mut grouped = base.clone();
+    let (outcome, finished) = complete_under_entity_limit(&mut grouped, 2);
+    let Err(crate::MechanismError::Codec(CodecError::ResourceLimit(limit))) = outcome else {
+        panic!("expected mate grouping limit refusal, got {outcome:?}");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::Entities);
+    assert_eq!(limit.reason, ResourceFailure::BudgetExceeded);
+    assert_eq!(limit.operation, "group assembly mate");
+    assert!(matches!(
+        finished,
+        Err(CodecError::ResourceLimit(refused)) if refused == limit
+    ));
+    assert_eq!(grouped, base);
+
+    // 3 mates group (3 units), then freedom::left solves 9 equations and refuses at limit 5.
+    let mut solved = base.clone();
+    let (outcome, finished) = complete_under_entity_limit(&mut solved, 5);
+    let Err(crate::MechanismError::Codec(CodecError::ResourceLimit(limit))) = outcome else {
+        panic!("expected equation solve limit refusal, got {outcome:?}");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::Entities);
+    assert_eq!(limit.reason, ResourceFailure::BudgetExceeded);
+    assert_eq!(limit.operation, "solve mate equations");
+    assert!(matches!(
+        finished,
+        Err(CodecError::ResourceLimit(refused)) if refused == limit
+    ));
+    assert_eq!(solved, base);
+
+    // Multi-wave skip chain refuses cleanly at one unit below its exact mate budget.
+    let chain = stacked_boxes(6, true);
+    let mut ample = chain.clone();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    crate::complete(&ctx, &mut ample, Some(Density::new(1000.0).unwrap())).expect("ample limit");
+    let needed = ctx.usage().entities;
+    assert!(needed > 12);
+
+    let mut tight = chain.clone();
+    let (outcome, finished) = complete_under_entity_limit(&mut tight, needed - 1);
+    let Err(crate::MechanismError::Codec(CodecError::ResourceLimit(limit))) = outcome else {
+        panic!("expected multi-wave limit refusal, got {outcome:?}");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::Entities);
+    assert_eq!(limit.reason, ResourceFailure::BudgetExceeded);
+    assert!(matches!(
+        finished,
+        Err(CodecError::ResourceLimit(refused)) if refused == limit
+    ));
+    assert_eq!(tight, chain);
+}
+
+#[test]
+fn a_skip_chain_solves_in_linear_work() {
+    use cadmpeg_core::decode::test_support::charged_at;
+    use cadmpeg_core::decode::ResourceDimension;
+
+    let measure = |count: usize, skip: bool| {
+        let base = stacked_boxes(count, skip);
+        let mut ir = base.clone();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let ((), group_work) =
+            charged_at(ResourceDimension::Entities, "group assembly mate", || {
+                let losses = crate::complete(&ctx, &mut ir, Some(Density::new(1000.0).unwrap()))
+                    .expect("complete");
+                assert!(losses.is_empty(), "{losses:?}");
+            });
+        let mut ir_solve = base;
+        let ctx_solve = cadmpeg_core::decode::test_support::service_decode_context();
+        let ((), solve_work) =
+            charged_at(ResourceDimension::Entities, "solve mate equations", || {
+                let losses = crate::complete(
+                    &ctx_solve,
+                    &mut ir_solve,
+                    Some(Density::new(1000.0).unwrap()),
+                )
+                .expect("complete");
+                assert!(losses.is_empty(), "{losses:?}");
+            });
+        assert_eq!(ctx.usage().entities, ctx_solve.usage().entities);
+        assert_eq!(rigid(&ir), rigid(&ir_solve));
+        (rigid(&ir), group_work, solve_work, ctx.usage().entities)
+    };
+
+    let (below_40, _, _, _) = measure(40, false);
+    let (skip_40, group_40, solve_40, total_40) = measure(40, true);
+    assert_eq!(skip_40, below_40);
+    assert_eq!(skip_40.len(), 40);
+
+    let (below_200, _, _, _) = measure(200, false);
+    let (skip_200, group_200, solve_200, total_200) = measure(200, true);
+    assert_eq!(skip_200, below_200);
+    assert_eq!(skip_200.len(), 200);
+
+    // 5x as many boxes must scale linearly, not quadratically (25x).
+    assert!(
+        group_200 <= group_40 * 6,
+        "group work grew super-linearly: 40 -> {group_40}, 200 -> {group_200}"
+    );
+    assert!(
+        solve_200 <= solve_40 * 6,
+        "equation work grew super-linearly: 40 -> {solve_40}, 200 -> {solve_200}"
+    );
+    assert_eq!(group_40 + solve_40, total_40);
+    assert_eq!(group_200 + solve_200, total_200);
+    assert!(group_200 <= 200 * 10, "group_200 = {group_200}");
+    assert!(solve_200 <= 200 * 25, "solve_200 = {solve_200}");
+}
+
+#[test]
+fn merging_groups_keeps_flipped_pin_slot_and_stated_motion_joints() {
+    // 1. A PinSlot between `b` (1) and `d` (3) flips canonical order to [0, 1]
+    //    when `d` merges with `a` (0), and must still keep `d` as the slot side.
+    let mut ir = assembly(&[
+        ("", "a", "cube", translation(0.0, 0.0, 0.0)),
+        ("", "b", "spare", translation(20.0, 0.0, 0.0)),
+        ("", "c", "spare", translation(40.0, 0.0, 0.0)),
+        ("", "d", "spare", translation(60.0, 0.0, 0.0)),
+    ]);
+    let walls = [2.0, 8.0].map(|y| connector(&ir, "d", Plane([PIN[0], y, PIN[2]], Y)));
+    let width = JointKind::Width {
+        pair: Box::new(walls),
+        mode: None,
+    };
+    let walls_side = connector(&ir, "d", Round([PIN[0], 2.0, PIN[2]], Y));
+    let pin_side = connector(&ir, "b", Round(PIN, Z));
+    relate(
+        &mut ir,
+        "",
+        "width",
+        FeatureOperation::Joint(Box::new(Joint::new([walls_side, pin_side], width))),
+    );
+    let (seat_kind, floor, bottom) = seat();
+    mate(&mut ir, "seat", seat_kind, [("d", floor), ("b", bottom)]);
+    for (key, normal) in [("x", X), ("y", Y), ("z", Z)] {
+        let plane = Plane(PIN, normal);
+        mate(&mut ir, key, coincident(), [("a", plane), ("d", plane)]);
+    }
+    assert!(codes(&complete(&mut ir, Some(1000.0))).is_empty());
+    let slots: Vec<_> = found(&ir)
+        .into_iter()
+        .filter(|joint| matches!(joint.motion, JointMotion::PinSlot { .. }))
+        .collect();
+    let [slot] = slots.as_slice() else {
+        panic!("expected one pin-slot joint");
+    };
+    assert_eq!(slot.on, ["d", "b"]);
+    assert!(on_line(&slot.frame, PIN, Z));
+    let slide = slot.frame.linear_columns()[0].get();
+    assert!(slide.cross(Vector3::from(X)).norm() < 1e-9);
+
+    // 2. When `a` and `b` merge rigidly, a stated hinge between `a` and `c`
+    //    covers the newly merged pair `(ab, c)` so mates between `b` and `c`
+    //    add no second joint.
+    let mut with_hinge = assembly(&[
+        ("", "a", "cube", translation(0.0, 0.0, 0.0)),
+        ("", "b", "spare", translation(20.0, 0.0, 0.0)),
+        ("", "c", "spare", translation(40.0, 0.0, 0.0)),
+    ]);
+    hinge(&mut with_hinge, "", "stated", [&["a"], &["c"]]);
+    for (key, normal) in [("x", X), ("y", Y), ("z", Z)] {
+        let plane = Plane(PIN, normal);
+        mate(
+            &mut with_hinge,
+            key,
+            coincident(),
+            [("a", plane), ("b", plane)],
+        );
+    }
+    let (seat_kind, floor, bottom) = seat();
+    mate(
+        &mut with_hinge,
+        "bc-seat",
+        seat_kind,
+        [("b", floor), ("c", bottom)],
+    );
+    assert!(codes(&complete(&mut with_hinge, Some(1000.0))).is_empty());
+    let moving_found: Vec<_> = found(&with_hinge)
+        .into_iter()
+        .filter(|joint| joint.motion != JointMotion::Rigid)
+        .collect();
+    assert!(moving_found.is_empty());
+    assert_eq!(rigid(&with_hinge), [("a".to_owned(), "b".to_owned())]);
+}

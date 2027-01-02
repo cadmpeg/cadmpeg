@@ -1027,7 +1027,7 @@ modules = [
     "src/native/element_map.rs",
     "src/native/entry_read.rs",
     "src/process.rs",
-    "src/writer/raw_member.rs",
+    "src/raw_member.rs",
 ]
 
 [cadmpeg-codec-idf]

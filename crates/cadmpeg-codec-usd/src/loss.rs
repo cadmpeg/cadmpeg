@@ -68,6 +68,7 @@ pub(crate) enum UsdLossCode {
     JointPropertyNotTransferred,
     SolverPropertyNotTransferred,
     PhysicsPropertyNotTransferred,
+    CouplingConflict,
     /// The writer wrote coordinates as binary32 values.
     ExportVertexPrecision,
     ExportFaceNotWritten,
@@ -314,6 +315,7 @@ impl UsdLossCode {
                 Info,
                 T::PhysicsNotTransferred,
             ),
+            Self::CouplingConflict => ("physics.coupling-conflict", Warning, T::DecodeDiagnostic),
             Self::ExportVertexPrecision => {
                 ("export.vertex-precision", Info, T::MeshVertexPrecision)
             }

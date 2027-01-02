@@ -7,7 +7,9 @@ use cadmpeg_mechanism::robot::{
     Pose, Robot, Shape,
 };
 
-use super::{files, stl, Writer};
+use super::hull::{convex_hull_within, MAX_STL_TRIANGLES};
+use super::{even_chunks, files, plan_meshes, stl, Writer};
+use crate::loss::UrdfLossCode;
 
 fn at(x: f64) -> Pose {
     Pose {
@@ -82,8 +84,8 @@ fn pair(base: Held, freedoms: Vec<Freedom>) -> Robot {
 
 /// The text of a model and the codes of its losses.
 fn write(robot: &Robot) -> (String, BTreeSet<String>) {
-    let files = files(robot, None);
-    let mut writer = Writer::new(robot, &files);
+    let meshes = plan_meshes(robot, None);
+    let mut writer = Writer::new(robot, &meshes);
     writer.write();
     let losses = writer.losses();
     let codes = losses.iter().map(|loss| loss.code.local_code().to_owned());
@@ -453,4 +455,439 @@ fn a_mesh_file_states_each_triangle_with_its_normal() {
     let corners = [0.0, 0.0, 1.0, 2.0, 0.0, 1.0, 0.0, 3.0, 1.0];
     assert_eq!(values[..3], [0.0, 0.0, 1.0]);
     assert_eq!(values[3..], corners);
+}
+
+fn stl_triangle_count(bytes: &[u8]) -> u32 {
+    let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap());
+    assert_eq!(bytes.len(), 84 + usize::try_from(count).unwrap() * 50);
+    count
+}
+
+fn subdivided_box(name: &str, divs: usize, transform: impl Fn([f64; 3]) -> [f64; 3]) -> Mesh {
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    let faces = [
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+    ];
+    let step = 1.0 / cadmpeg_core::convert::f64_from_index(divs).unwrap();
+    for (normal, u_axis, v_axis) in faces {
+        let base = u32::try_from(vertices.len()).unwrap();
+        let stride = u32::try_from(divs + 1).unwrap();
+        for iy in 0..=divs {
+            let v = -0.5 + cadmpeg_core::convert::f64_from_index(iy).unwrap() * step;
+            for ix in 0..=divs {
+                let u = -0.5 + cadmpeg_core::convert::f64_from_index(ix).unwrap() * step;
+                let p = [
+                    0.5 * normal[0] + u * u_axis[0] + v * v_axis[0],
+                    0.5 * normal[1] + u * u_axis[1] + v * v_axis[1],
+                    0.5 * normal[2] + u * u_axis[2] + v * v_axis[2],
+                ];
+                let q = transform(p);
+                vertices.push(q.map(|c| cadmpeg_core::convert::f32_from_f64(c).unwrap()));
+            }
+        }
+        for iy in 0..divs {
+            for ix in 0..divs {
+                let iy = u32::try_from(iy).unwrap();
+                let ix = u32::try_from(ix).unwrap();
+                let a = base + iy * stride + ix;
+                let b = a + 1;
+                let c = a + stride;
+                let d = c + 1;
+                triangles.push([a, b, d]);
+                triangles.push([a, d, c]);
+            }
+        }
+    }
+    Mesh {
+        name: name.to_owned(),
+        vertices,
+        triangles,
+    }
+}
+
+fn uv_sphere(name: &str, n: usize) -> Mesh {
+    let mut vertices = Vec::with_capacity((n + 1) * n);
+    let mut triangles = Vec::with_capacity(2 * n * (n - 1));
+    let nf = cadmpeg_core::convert::f64_from_index(n).unwrap();
+    for i in 0..=n {
+        let a = std::f64::consts::PI * cadmpeg_core::convert::f64_from_index(i).unwrap() / nf;
+        let (sa, ca) = a.sin_cos();
+        for j in 0..n {
+            let b =
+                2.0 * std::f64::consts::PI * cadmpeg_core::convert::f64_from_index(j).unwrap() / nf;
+            let (sb, cb) = b.sin_cos();
+            let p = [sa * cb, sa * sb, ca];
+            vertices.push(p.map(|c| cadmpeg_core::convert::f32_from_f64(c).unwrap()));
+        }
+    }
+    let nu = u32::try_from(n).unwrap();
+    for i in 0..n {
+        let iu = u32::try_from(i).unwrap();
+        for j in 0..n {
+            let ju = u32::try_from(j).unwrap();
+            let p = iu * nu + ju;
+            let q = iu * nu + (ju + 1) % nu;
+            if i > 0 {
+                triangles.push([p, p + nu, q]);
+            }
+            if i + 1 < n {
+                triangles.push([q, p + nu, q + nu]);
+            }
+        }
+    }
+    Mesh {
+        name: name.to_owned(),
+        vertices,
+        triangles,
+    }
+}
+
+fn assert_convex_hull_encloses(hull: &Mesh, original: &Mesh, tol: f64) {
+    assert!(hull.triangles.len() >= 4);
+    let mut signed_volume = 0.0;
+    for &[ia, ib, ic] in &hull.triangles {
+        let v0 = hull.vertices[usize::try_from(ia).unwrap()].map(f64::from);
+        let v1 = hull.vertices[usize::try_from(ib).unwrap()].map(f64::from);
+        let v2 = hull.vertices[usize::try_from(ic).unwrap()].map(f64::from);
+        let ab = [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]];
+        let ac = [v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]];
+        let normal = [
+            ab[1] * ac[2] - ab[2] * ac[1],
+            ab[2] * ac[0] - ab[0] * ac[2],
+            ab[0] * ac[1] - ab[1] * ac[0],
+        ];
+        let len = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        assert!(len > 0.0, "degenerate hull triangle");
+        let unit = [normal[0] / len, normal[1] / len, normal[2] / len];
+        let offset = unit[0] * v0[0] + unit[1] * v0[1] + unit[2] * v0[2];
+        for vertex in &original.vertices {
+            let point = vertex.map(f64::from);
+            let dist = unit[0] * point[0] + unit[1] * point[1] + unit[2] * point[2] - offset;
+            assert!(dist <= tol, "vertex outside hull by {dist}");
+        }
+        signed_volume += (v0[0] * (v1[1] * v2[2] - v1[2] * v2[1])
+            + v0[1] * (v1[2] * v2[0] - v1[0] * v2[2])
+            + v0[2] * (v1[0] * v2[1] - v1[1] * v2[0]))
+            / 6.0;
+    }
+    assert!(signed_volume > 0.0, "hull must be outward oriented");
+}
+
+#[test]
+fn even_chunks_splits_above_limit_without_tiny_remainders() {
+    let exact = even_chunks(200_000, MAX_STL_TRIANGLES);
+    assert_eq!(exact.len(), 1);
+    assert_eq!(exact[0], 0..200_000);
+    assert_eq!(
+        even_chunks(200_001, MAX_STL_TRIANGLES),
+        [0..100_001, 100_001..200_001]
+    );
+    assert_eq!(
+        even_chunks(217_140, MAX_STL_TRIANGLES),
+        [0..108_570, 108_570..217_140]
+    );
+    assert_eq!(
+        even_chunks(400_001, MAX_STL_TRIANGLES),
+        [0..133_334, 133_334..266_668, 266_668..400_001]
+    );
+}
+
+#[test]
+fn convex_hull_reduces_subdivided_rotated_and_concave_meshes() {
+    // 130x130 grid per face -> 202,800 triangles, exact hull is 12 triangles.
+    let dense_box = subdivided_box("dense", 130, |p| p);
+    assert_eq!(dense_box.triangles.len(), 202_800);
+    let box_hull = convex_hull_within(&dense_box, MAX_STL_TRIANGLES).expect("box hull");
+    assert_eq!(box_hull.triangles.len(), 12);
+    assert_convex_hull_encloses(&box_hull, &dense_box, 1e-5);
+
+    // Rotated and translated far from origin so f32 plane quantization is exercised.
+    let (s, c) = (0.6_f64, 0.8_f64);
+    let rotated = subdivided_box("rot", 30, |[x, y, z]| {
+        let rx = c * x - s * y;
+        let ry = s * x + c * y;
+        let rz = c * z - s * ry;
+        let ry2 = s * z + c * ry;
+        [rx + 1000.0, ry2 - 500.0, rz + 250.0]
+    });
+    let rot_hull = convex_hull_within(&rotated, MAX_STL_TRIANGLES).expect("rotated hull");
+    assert!(rot_hull.triangles.len() < 1_000);
+    assert_convex_hull_encloses(&rot_hull, &rotated, 1e-3);
+
+    // Concave mesh: cube with an interior pocket vertex.
+    let mut concave = subdivided_box("concave", 2, |p| p);
+    let inner_idx = u32::try_from(concave.vertices.len()).unwrap();
+    concave.vertices.push([0.0, 0.0, 0.0]);
+    concave.triangles.push([0, 1, inner_idx]);
+    let concave_hull = convex_hull_within(&concave, MAX_STL_TRIANGLES).expect("concave hull");
+    assert_eq!(concave_hull.triangles.len(), 12);
+    assert_convex_hull_encloses(&concave_hull, &concave, 1e-5);
+
+    // Moderate UV sphere produces a valid closed convex hull.
+    let sphere = uv_sphere("sphere", 20);
+    let sphere_hull = convex_hull_within(&sphere, MAX_STL_TRIANGLES).expect("sphere hull");
+    assert_eq!(sphere_hull.triangles.len(), sphere.triangles.len());
+    assert_convex_hull_encloses(&sphere_hull, &sphere, 1e-5);
+
+    // Flat mesh has no 3D convex hull.
+    assert!(convex_hull_within(&mesh("flat"), MAX_STL_TRIANGLES).is_none());
+}
+
+#[test]
+fn mesh_at_stl_limit_keeps_single_file_and_no_extra_loss() {
+    let mut exact = subdivided_box("exact", 130, |p| p);
+    exact.triangles.truncate(MAX_STL_TRIANGLES);
+    assert_eq!(exact.triangles.len(), MAX_STL_TRIANGLES);
+
+    let mut robot = Robot {
+        name: "limit".to_owned(),
+        links: vec![link(
+            "body",
+            Held::By(hold(None, [Pose::default(); 2], vec![])),
+        )],
+        meshes: vec![exact],
+        gravity: 9.81,
+        ..Robot::default()
+    };
+    robot.links[0].shapes.push(Shape {
+        form: Form::Mesh(0),
+        place: Pose::default(),
+        color: None,
+        shown: true,
+        contact: Some(Contact::default()),
+    });
+
+    let plan = plan_meshes(&robot, Some("limit"));
+    assert_eq!(plan.companions.len(), 1);
+    assert_eq!(plan.companions[0].0, "limit_meshes/exact.stl");
+    assert_eq!(
+        stl_triangle_count(&plan.companions[0].1.to_stl().unwrap()),
+        200_000
+    );
+    assert!(plan.oversized.is_empty());
+
+    let mut writer = Writer::new(&robot, &plan);
+    writer.write();
+    assert!(writer.losses().is_empty());
+    let model = roxmltree::Document::parse(&writer.out).unwrap();
+    let body = named(&model, "link", "body");
+    assert_eq!(
+        inside(body, "visual/geometry/mesh").attribute("filename"),
+        Some("limit_meshes/exact.stl")
+    );
+    assert_eq!(
+        inside(body, "collision/geometry/mesh").attribute("filename"),
+        Some("limit_meshes/exact.stl")
+    );
+}
+
+#[test]
+fn oversized_visual_splits_and_collision_uses_convex_hull() {
+    let dense = subdivided_box("block", 130, |p| p);
+    assert_eq!(dense.triangles.len(), 202_800);
+
+    let mut robot = Robot {
+        name: "arm".to_owned(),
+        links: vec![link(
+            "body",
+            Held::By(hold(None, [Pose::default(); 2], vec![])),
+        )],
+        meshes: vec![dense],
+        gravity: 9.81,
+        ..Robot::default()
+    };
+    robot.links[0].shapes.push(Shape {
+        form: Form::Mesh(0),
+        place: at(0.5),
+        color: Some([0.2, 0.4, 0.6, 1.0]),
+        shown: true,
+        contact: Some(Contact::default()),
+    });
+
+    let plan = plan_meshes(&robot, Some("arm"));
+    assert!(plan.oversized.is_empty());
+    assert_eq!(plan.companions.len(), 3);
+
+    let counts: Vec<(String, u32)> = plan
+        .companions
+        .iter()
+        .map(|(file, payload)| (file.clone(), stl_triangle_count(&payload.to_stl().unwrap())))
+        .collect();
+    assert_eq!(
+        counts,
+        vec![
+            ("arm_meshes/block_part1.stl".to_owned(), 101_400),
+            ("arm_meshes/block_part2.stl".to_owned(), 101_400),
+            ("arm_meshes/block_hull.stl".to_owned(), 12),
+        ]
+    );
+
+    let mut writer = Writer::new(&robot, &plan);
+    writer.write();
+    assert!(writer.losses().is_empty());
+    let model = roxmltree::Document::parse(&writer.out).unwrap();
+    let body = named(&model, "link", "body");
+    let visuals: Vec<_> = body
+        .children()
+        .filter(|node| node.has_tag_name("visual"))
+        .collect();
+    assert_eq!(visuals.len(), 2);
+    for (visual, expected_file) in visuals
+        .into_iter()
+        .zip(["arm_meshes/block_part1.stl", "arm_meshes/block_part2.stl"])
+    {
+        assert_eq!(numbers(inside(visual, "origin"), "xyz"), [0.5, 0.0, 0.0]);
+        assert_eq!(
+            numbers(inside(visual, "material/color"), "rgba"),
+            [0.2, 0.4, 0.6, 1.0]
+        );
+        assert_eq!(
+            inside(visual, "geometry/mesh").attribute("filename"),
+            Some(expected_file)
+        );
+    }
+    let collision = inside(body, "collision");
+    assert_eq!(numbers(inside(collision, "origin"), "xyz"), [0.5, 0.0, 0.0]);
+    assert_eq!(
+        inside(collision, "geometry/mesh").attribute("filename"),
+        Some("arm_meshes/block_hull.stl")
+    );
+}
+
+#[test]
+fn oversized_visual_only_sphere_splits_without_loss() {
+    let sphere = uv_sphere("ball", 330);
+    assert_eq!(sphere.triangles.len(), 217_140);
+
+    let mut robot = Robot {
+        name: "sphere".to_owned(),
+        links: vec![link(
+            "body",
+            Held::By(hold(None, [Pose::default(); 2], vec![])),
+        )],
+        meshes: vec![sphere],
+        gravity: 9.81,
+        ..Robot::default()
+    };
+    robot.links[0].shapes.push(Shape {
+        form: Form::Mesh(0),
+        place: Pose::default(),
+        color: None,
+        shown: true,
+        contact: None,
+    });
+
+    let plan = plan_meshes(&robot, Some("sphere"));
+    assert!(plan.oversized.is_empty());
+    assert_eq!(plan.companions.len(), 2);
+    for (file, payload) in &plan.companions {
+        assert!(file.starts_with("sphere_meshes/ball_part"));
+        assert_eq!(stl_triangle_count(&payload.to_stl().unwrap()), 108_570);
+    }
+
+    let mut writer = Writer::new(&robot, &plan);
+    writer.write();
+    assert!(writer.losses().is_empty());
+}
+
+#[test]
+fn oversized_unreducible_collision_sphere_splits_visual_and_emits_loss() {
+    let sphere = uv_sphere("ball", 330);
+    assert_eq!(sphere.triangles.len(), 217_140);
+
+    let mut robot = Robot {
+        name: "sphere".to_owned(),
+        links: vec![link(
+            "body",
+            Held::By(hold(None, [Pose::default(); 2], vec![])),
+        )],
+        meshes: vec![sphere],
+        gravity: 9.81,
+        ..Robot::default()
+    };
+    robot.links[0].shapes.push(Shape {
+        form: Form::Mesh(0),
+        place: Pose::default(),
+        color: None,
+        shown: true,
+        contact: Some(Contact::default()),
+    });
+
+    let plan = plan_meshes(&robot, Some("sphere"));
+    assert_eq!(plan.companions.len(), 3);
+    assert_eq!(plan.companions[0].0, "sphere_meshes/ball_part1.stl");
+    assert_eq!(
+        stl_triangle_count(&plan.companions[0].1.to_stl().unwrap()),
+        108_570
+    );
+    assert_eq!(plan.companions[1].0, "sphere_meshes/ball_part2.stl");
+    assert_eq!(
+        stl_triangle_count(&plan.companions[1].1.to_stl().unwrap()),
+        108_570
+    );
+    assert_eq!(plan.companions[2].0, "sphere_meshes/ball.stl");
+    assert_eq!(
+        stl_triangle_count(&plan.companions[2].1.to_stl().unwrap()),
+        217_140
+    );
+
+    let mut writer = Writer::new(&robot, &plan);
+    writer.write();
+    let losses = writer.losses();
+    let expected = UrdfLossCode::MeshTooManyTriangles.note("").code;
+    let found = losses
+        .iter()
+        .find(|loss| loss.code == expected)
+        .expect("expected mesh.too-many-triangles loss");
+    assert!(found.message.contains("ball"));
+    assert!(found.message.contains("sphere_meshes/ball.stl"));
+    assert!(found.message.contains("217140"));
+    assert!(found.message.contains("200000"));
+}
+
+#[test]
+fn derived_visual_and_hull_filenames_avoid_collisions_with_other_meshes() {
+    let dense = subdivided_box("ball", 130, |p| p);
+    let mut robot = Robot {
+        name: "arm".to_owned(),
+        links: vec![link(
+            "body",
+            Held::By(hold(None, [Pose::default(); 2], vec![])),
+        )],
+        meshes: vec![dense, mesh("ball_part1"), mesh("ball_hull")],
+        gravity: 9.81,
+        ..Robot::default()
+    };
+    for index in 0..3 {
+        robot.links[0].shapes.push(Shape {
+            form: Form::Mesh(index),
+            place: Pose::default(),
+            color: None,
+            shown: true,
+            contact: Some(Contact::default()),
+        });
+    }
+
+    let plan = plan_meshes(&robot, Some("arm"));
+    let names: Vec<String> = plan
+        .companions
+        .iter()
+        .map(|(file, _)| file.clone())
+        .collect();
+    assert_eq!(names.len(), 5);
+    assert!(names.contains(&"arm_meshes/ball_part1.stl".to_owned()));
+    assert!(names.contains(&"arm_meshes/ball_hull.stl".to_owned()));
+    let lower: BTreeSet<String> = names
+        .iter()
+        .map(String::as_str)
+        .map(str::to_ascii_lowercase)
+        .collect();
+    assert_eq!(lower.len(), names.len());
+    assert!(names.iter().all(|name| name.len() < 255));
 }

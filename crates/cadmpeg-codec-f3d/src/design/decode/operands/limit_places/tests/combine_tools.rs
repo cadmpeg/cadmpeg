@@ -44,6 +44,10 @@ const STORED: Stored = Stored {
 };
 
 fn read(stored: &Stored) -> Option<DesignCombineToolEntity> {
+    with_reader(stored, |reader| reader.combine_tool(SCOPE, OPERATION, TOOL))
+}
+
+fn with_reader<T>(stored: &Stored, read: impl FnOnce(&Reader<'_>) -> T) -> T {
     let mut bytes = locator_at(100, 3, None, &[]);
     bytes.extend(locator_at(110, 3, Some(0.7), &KEYS));
     header(&mut bytes, "260", OPERATION);
@@ -78,7 +82,18 @@ fn read(stored: &Stored) -> Option<DesignCombineToolEntity> {
             .map(|(guid, version)| ((*guid).to_owned(), *version))
             .collect(),
     };
-    reader.combine_tool(SCOPE, OPERATION, TOOL)
+    read(&reader)
+}
+
+/// The operation record gives the places of both components, whatever form the
+/// selection of the tool has.
+#[test]
+fn the_operation_record_of_a_tool_gives_its_places_without_its_entity() {
+    let other = Stored { tail: 16, ..STORED };
+    let entity = read(&STORED).unwrap();
+    let places = with_reader(&other, |reader| reader.tool_places(SCOPE, OPERATION, TOOL));
+    assert_eq!(places, entity.located);
+    assert!(places.is_some());
 }
 
 #[test]
