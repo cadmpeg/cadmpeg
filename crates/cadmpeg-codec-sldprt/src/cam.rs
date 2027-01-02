@@ -3,7 +3,6 @@
 mod records;
 
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Magnification;
 
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
