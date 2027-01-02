@@ -23,8 +23,9 @@ use crate::loss::F3dLossCode;
 /// State the component of each datum that `operation` picks in another
 /// component than its own, of the bodies and the Sketch curves that split a body
 /// or faces, of the body entities that a datum takes as its inputs, and of the
-/// bodies that an `Extract` copies. Returns the operand groups whose places need no further charge: their members are all
-/// such datums or bodies and stand as at the pick, or they are such curves.
+/// bodies that an `Extract` copies. Returns the operand groups whose places need
+/// no further charge: their members are all such datums or bodies and stand as at
+/// the pick, or they are such curves.
 pub(super) fn state(
     ctx: &DecodeContext<'_>,
     operation: &mut FeatureOperation,
