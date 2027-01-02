@@ -18,8 +18,12 @@ pub(crate) mod row_prefix;
 mod ruled_arc_z;
 pub(crate) mod spline_rows;
 
+use cadmpeg_core::bytes::take_at;
 use std::ops::Range;
 
+pub(crate) use crate::surface_row::{
+    unique_surface_row, BoundaryType, ExtrusionVariant, SurfaceKind, SurfaceRow,
+};
 use crate::uniqueness::all_equal;
 use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::exactly_one;
@@ -52,123 +56,6 @@ const EPS_FRAME_AGREEMENT: f64 = 1.0e-10;
 const EPS_AXIS_COMPONENT_NONZERO: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
 const EPS_SUPPORT_ORTHOGONALITY: f64 = 1.0e-9;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SurfaceKind {
-    /// `geom_type = 0x22`.
-    Plane,
-    /// `geom_type = 0x24`.
-    Cylinder,
-    /// `geom_type = 0x25`.
-    Cone,
-    /// `geom_type = 0x26`: a torus when the prototype's `radius1` is
-    /// nonzero, a sphere when `radius1 = 0` ([spec §3.3](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#33-torus-and-sphere-representation)).
-    TorusOrSphere,
-    /// `geom_type = 0x28`.
-    Spline,
-    /// `geom_type = 0x29`: fillet surface family.
-    Fillet,
-    /// `geom_type = 0x2b`: surface of revolution (`srf_rev`).
-    Revolution,
-    Extrusion(ExtrusionVariant),
-}
-
-impl SurfaceKind {
-    pub(crate) fn same_family(self, other: Self) -> bool {
-        std::mem::discriminant(&self) == std::mem::discriminant(&other)
-    }
-
-    pub(crate) fn from_byte(value: u8) -> Option<Self> {
-        match value {
-            0x22 => Some(Self::Plane),
-            0x24 => Some(Self::Cylinder),
-            0x25 => Some(Self::Cone),
-            0x26 => Some(Self::TorusOrSphere),
-            0x28 => Some(Self::Spline),
-            0x29 => Some(Self::Fillet),
-            0x2a => Some(Self::Extrusion(ExtrusionVariant::Linear)),
-            0x2c => Some(Self::Extrusion(ExtrusionVariant::TabulatedCylinder)),
-            _ => None,
-        }
-    }
-
-    pub(crate) const fn canonical_type_byte(self) -> u8 {
-        match self {
-            Self::Plane => 0x22,
-            Self::Cylinder => 0x24,
-            Self::Cone => 0x25,
-            Self::TorusOrSphere => 0x26,
-            Self::Spline => 0x28,
-            Self::Fillet => 0x29,
-            Self::Revolution => 0x2b,
-            Self::Extrusion(ExtrusionVariant::Linear) => 0x2a,
-            Self::Extrusion(ExtrusionVariant::TabulatedCylinder) => 0x2c,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExtrusionVariant {
-    /// `geom_type = 0x2a`.
-    Linear,
-    /// `geom_type = 0x2c`.
-    TabulatedCylinder,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BoundaryType {
-    Code00,
-    Code01,
-    Code06,
-    Code08,
-    CodeF6,
-}
-
-impl BoundaryType {
-    pub(crate) fn from_byte(value: u8) -> Option<Self> {
-        match value {
-            0x00 => Some(Self::Code00),
-            0x01 => Some(Self::Code01),
-            0x06 => Some(Self::Code06),
-            0x08 => Some(Self::Code08),
-            0xf6 => Some(Self::CodeF6),
-            _ => None,
-        }
-    }
-
-    pub(crate) const fn code(self) -> u8 {
-        match self {
-            Self::Code00 => 0x00,
-            Self::Code01 => 0x01,
-            Self::Code06 => 0x06,
-            Self::Code08 => 0x08,
-            Self::CodeF6 => 0xf6,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SurfaceRow {
-    pub(crate) id: u32,
-    pub(crate) kind: SurfaceKind,
-    pub(crate) feature_id: u32,
-    /// `true` when the row's orientation byte is `0xf6` (reversed), `false`
-    /// when it is `0x01` (as-stored orientation).
-    pub(crate) reversed: bool,
-    /// The row's `boundary_type` byte: one of `0x00`, `0x01`, `0x06`, `0x08`,
-    /// or `0xf6`.
-    pub(crate) boundary_type: BoundaryType,
-    pub(crate) next_surface: u32,
-    pub(crate) offset: usize,
-}
-
-pub(crate) fn unique_surface_row<'a>(
-    rows: impl IntoIterator<Item = &'a SurfaceRow>,
-    id: u32,
-) -> Option<&'a SurfaceRow> {
-    let matches = rows.into_iter().filter(|row| row.id == id);
-    cadmpeg_core::decode::exactly_one(matches)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SurfacePrototypeFamily {
@@ -3246,6 +3133,9 @@ pub(crate) enum KeptRowReading {
     Compact,
     /// Two or more rows that can each start a row have one identifier.
     Neither,
+    /// The frame holds more candidate rows than it declares. Those at row starts
+    /// fill it, and the edges name them and no other.
+    RowStarts,
     /// The frame holds more candidate rows than it declares; all its rows are withheld.
     Overfull {
         declared: usize,
@@ -3259,6 +3149,7 @@ fn rows_with_boundaries(payload: &[u8], boundary_types: &[BoundaryType]) -> Vec<
 fn framed_rows(
     candidates: Vec<SurfaceRow>,
     frames: &[SurfaceArrayFrame],
+    rows_of_overfull: impl Fn(&SurfaceArrayFrame, &[SurfaceRow]) -> Option<OverfullRows>,
 ) -> (Vec<SurfaceRow>, Vec<PackedRowReading>) {
     if frames.is_empty() {
         return (candidates, Vec::new());
@@ -3270,17 +3161,27 @@ fn framed_rows(
         if inside.len() <= frame.count {
             framed.extend_from_slice(inside);
         } else {
+            let declared = frame.count;
+            let (kept, replaced) = match rows_of_overfull(frame, inside) {
+                Some((rows, others)) => {
+                    framed.extend(rows);
+                    (KeptRowReading::RowStarts, others)
+                }
+                None => (KeptRowReading::Overfull { declared }, inside.len()),
+            };
             overfull.push(PackedRowReading {
                 frame_start: Some(frame.span.start),
-                kept: KeptRowReading::Overfull {
-                    declared: frame.count,
-                },
-                replaced: inside.len(),
+                kept,
+                replaced,
             });
         }
     }
     (framed, overfull)
 }
+
+/// The rows of a frame with more row headers than its count, and the number of
+/// the other headers.
+type OverfullRows = (Vec<SurfaceRow>, usize);
 
 const READING_CHOICE_BOUNDARY_FILTERS: [&[BoundaryType]; 2] = [
     BOUNDARY_TYPES,
@@ -3291,6 +3192,10 @@ struct RowCandidates {
     rows: Vec<SurfaceRow>,
     /// The rows at row starts whose identifier another such row has.
     repeated: Vec<SurfaceRow>,
+    /// The other rows whose identifier a further row has.
+    displaced: Vec<SurfaceRow>,
+    /// The offsets of the `rows` at row starts.
+    row_starts: Vec<usize>,
 }
 
 struct RowReadings {
@@ -3318,6 +3223,7 @@ impl RowReadings {
         &self,
         candidates: &[SurfaceRow],
         boundary_types: &[BoundaryType],
+        rows_of_overfull: impl Fn(&SurfaceArrayFrame, &[SurfaceRow]) -> Option<OverfullRows>,
     ) -> (Vec<SurfaceRow>, Vec<PackedRowReading>) {
         framed_rows(
             candidates
@@ -3326,15 +3232,58 @@ impl RowReadings {
                 .cloned()
                 .collect(),
             &self.frames,
+            rows_of_overfull,
         )
+    }
+
+    /// The rows of `candidates` as [`Self::kept`] keeps them, with the rows of
+    /// each overfull frame that the edges of `payload` prove.
+    ///
+    /// The rows at row starts are the rows of such a frame when they are as many
+    /// as its count, every edge is read, an edge names each of them as its face,
+    /// and no edge names another header. The other headers are then bytes of row bodies.
+    fn settled(
+        &self,
+        payload: &[u8],
+        candidates: &RowCandidates,
+        boundary_types: &[BoundaryType],
+    ) -> (Vec<SurfaceRow>, Vec<PackedRowReading>) {
+        let edge_faces = std::cell::OnceCell::new();
+        self.kept(&candidates.rows, boundary_types, |frame, inside| {
+            let in_frame = |rows| {
+                rows_within(rows, &frame.span)
+                    .iter()
+                    .filter(|row: &&SurfaceRow| boundary_types.contains(&row.boundary_type))
+            };
+            let (starting, between): (Vec<_>, Vec<_>) = inside
+                .iter()
+                .partition(|row| candidates.row_starts.binary_search(&row.offset).is_ok());
+            // A repeated row also starts at a row start, so the others do not fill the frame.
+            let filled = frame.count != 0
+                && starting.len() == frame.count
+                && in_frame(&candidates.repeated).next().is_none();
+            if !filled {
+                return None;
+            }
+            let others: Vec<_> = between
+                .into_iter()
+                .chain(in_frame(&candidates.displaced))
+                .collect();
+            let faces = edge_faces
+                .get_or_init(|| crate::curve::complete_edge_face_ids(payload))
+                .as_ref()?;
+            let named = |row: &&SurfaceRow| faces.contains(&row.id);
+            (starting.iter().all(named) && !others.iter().any(named))
+                .then(|| (starting.into_iter().cloned().collect(), others.len()))
+        })
     }
 
     fn packed_chosen(&self) -> bool {
         READING_CHOICE_BOUNDARY_FILTERS
             .iter()
             .all(|boundary_types| {
-                let (packed, _) = self.kept(&self.packed.rows, boundary_types);
-                let (compact, _) = self.kept(&self.compact.rows, boundary_types);
+                let (packed, _) = self.kept(&self.packed.rows, boundary_types, |_, _| None);
+                let (compact, _) = self.kept(&self.compact.rows, boundary_types, |_, _| None);
                 let mut available: BTreeMap<Option<usize>, usize> = BTreeMap::new();
                 for row in &packed {
                     let count = available.entry(self.frame_of(row)).or_insert(0_usize);
@@ -3366,27 +3315,14 @@ fn rows_and_packed_readings(
     boundary_types: &[BoundaryType],
 ) -> (Vec<SurfaceRow>, Vec<PackedRowReading>) {
     let readings = RowReadings::new(payload);
-    let (compact_rows, compact_overfull) = readings.kept(&readings.compact.rows, boundary_types);
-    let (packed_rows, packed_overfull) = readings.kept(&readings.packed.rows, boundary_types);
-    let (kept, kept_rows, other_rows, repeated, overfull) = if readings.packed_chosen() {
-        let repeated = &readings.packed.repeated;
-        (
-            KeptRowReading::Packed,
-            packed_rows,
-            compact_rows,
-            repeated,
-            packed_overfull,
-        )
+    let (kept, candidates, other) = if readings.packed_chosen() {
+        (KeptRowReading::Packed, &readings.packed, &readings.compact)
     } else {
-        let repeated = &readings.compact.repeated;
-        (
-            KeptRowReading::Compact,
-            compact_rows,
-            packed_rows,
-            repeated,
-            compact_overfull,
-        )
+        (KeptRowReading::Compact, &readings.compact, &readings.packed)
     };
+    let (kept_rows, overfull) = readings.settled(payload, candidates, boundary_types);
+    let (other_rows, _) = readings.kept(&other.rows, boundary_types, |_, _| None);
+    let repeated = &candidates.repeated;
     let per_frame = |rows: Vec<&SurfaceRow>, kept| {
         let mut replaced = BTreeMap::<Option<usize>, usize>::new();
         for row in rows {
@@ -3624,15 +3560,27 @@ fn row_candidates(
     let anchors = result.iter().filter(|candidate| candidate.anchored);
     let unique_anchors = cadmpeg_core::decode::unique_keys(anchors.map(|anchor| anchor.row.id));
     let mut repeated = Vec::new();
+    let mut displaced = Vec::new();
+    let mut row_starts = Vec::new();
     let mut rows = Vec::new();
     for RowCandidate { row, anchored, .. } in result {
         if unique_ids.contains(&row.id) || (anchored && unique_anchors.contains(&row.id)) {
+            if anchored {
+                row_starts.push(row.offset);
+            }
             rows.push(row);
         } else if anchored {
             repeated.push(row);
+        } else {
+            displaced.push(row);
         }
     }
-    RowCandidates { rows, repeated }
+    RowCandidates {
+        rows,
+        repeated,
+        displaced,
+        row_starts,
+    }
 }
 
 const PROTOTYPE_PARAMETER_NAMES: &[&str] = &[
@@ -5194,16 +5142,6 @@ fn inline_surface_body(
     }
     if kind == SurfaceKind::Extrusion(ExtrusionVariant::Linear) {
         if let Some(ruled) = ruled_arc_z::decode_ruled_arc_z_body(body, cache) {
-            for (rail, index) in [ruled.frame.first, ruled.frame.second].iter().zip([1, 2]) {
-                if rail.arc_z().is_some_and(|arc| arc.end_bound_assumed) {
-                    losses.push(crate::loss::CreoLossCode::RuledArcEndBoundAssumed.note(
-                        format!(
-                            "Surface {} rail {index} assumes t1 = t0 + pi from opposite endpoints and token 11",
-                            row.id
-                        ),
-                    ));
-                }
-            }
             return Ok(Some(InlineSurfaceBody {
                 rotation_frame: false,
                 terminal_close: ruled.terminal_close,
@@ -5626,9 +5564,7 @@ fn decode_inline_selector_cylinder_envelope(
     let mut corners = [[None; 3]; 2];
     for coordinate in corners.iter_mut().flatten() {
         if matches!(body.get(cursor), Some(0x92 | 0xda)) {
-            let next = cursor.checked_add(7_usize)?;
-            body.get(cursor..next)?;
-            cursor = next;
+            take_at(body, &mut cursor, 7)?;
             continue;
         }
         let (decoded, next) = decode_coordinate(cursor)?;

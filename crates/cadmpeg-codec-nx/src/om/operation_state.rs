@@ -5,6 +5,7 @@ use super::compact::CompactIndexAtom;
 use super::operation_record::OperationPayload;
 use super::reference_index::{CanonicalFeatureReferenceToken, PayloadIndexToken};
 use super::state_tagged_value::StateTaggedValue;
+use cadmpeg_core::bytes::take_front;
 
 /// The largest value of the small counts and kinds of a state frame.
 const SMALL_MAX: u8 = 0x0f;
@@ -50,8 +51,7 @@ struct Tokens<'a>(&'a [u8]);
 
 impl Tokens<'_> {
     fn skip(&mut self, len: usize) -> Option<()> {
-        self.0 = self.0.get(len..)?;
-        Some(())
+        take_front(&mut self.0, len).map(|_| ())
     }
 
     fn literal(&mut self, bytes: &[u8]) -> Option<()> {
@@ -75,11 +75,15 @@ impl Tokens<'_> {
         self.skip(token.raw().len())
     }
 
-    fn feature_reference_value(&mut self) -> Option<u32> {
+    fn feature_reference(&mut self) -> Option<CanonicalFeatureReferenceToken> {
         let token = CanonicalFeatureReferenceToken::read(self.0)?;
-        let value = token.value();
         self.skip(token.raw().len())?;
-        Some(value)
+        Some(token)
+    }
+
+    /// A save number. The one-byte form is one more than the number.
+    fn save(&mut self) -> Option<u32> {
+        self.feature_reference()?.number()
     }
 
     fn nullable_object(&mut self) -> Option<()> {
@@ -94,7 +98,7 @@ impl Tokens<'_> {
         if self.nullable_object().is_some() {
             return Some(());
         }
-        self.feature_reference_value().map(|_| ())
+        self.feature_reference().map(|_| ())
     }
 }
 
@@ -127,29 +131,29 @@ fn read_state_body(tokens: &mut Tokens<'_>, two_objects: bool) -> Option<Operati
 fn read_tail_seven(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut tokens = Tokens(bytes);
     let [first, second, third, fourth, fifth, sixth, groups] = tokens.array::<7>()?;
-    let first_ord = tokens.feature_reference_value()?;
-    let second_ord = tokens.feature_reference_value()?;
+    let first_save = tokens.save()?;
+    let second_save = tokens.save()?;
     ([first, second, fifth, groups]
         .into_iter()
         .all(|value| value <= SMALL_MAX)
         && third <= 1
         && fourth <= 1
         && sixth <= 1)
-        .then_some((first_ord, second_ord))
+        .then_some((first_save, second_save))
 }
 
 fn read_tail_eight(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut tokens = Tokens(bytes);
     let [first, second, third, fourth, fifth, sixth, seventh, groups] = tokens.array::<8>()?;
-    let first_ord = tokens.feature_reference_value()?;
-    let second_ord = tokens.feature_reference_value()?;
+    let first_save = tokens.save()?;
+    let second_save = tokens.save()?;
     ([first, second, sixth, seventh, groups]
         .into_iter()
         .all(|value| value <= SMALL_MAX)
         && third <= 1
         && fourth <= 1
         && fifth <= 1)
-        .then_some((first_ord, second_ord))
+        .then_some((first_save, second_save))
 }
 
 /// Reads the single-object state frame:

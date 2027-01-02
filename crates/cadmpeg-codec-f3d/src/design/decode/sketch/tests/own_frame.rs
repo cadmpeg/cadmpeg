@@ -148,3 +148,30 @@ fn the_record_of_a_sketch_is_no_placement_frame_of_its_scope() {
     assert_eq!(read(SKETCH, &[SKETCH]), None);
     assert_eq!(read(OWN, &[SKETCH]), Some(SKETCH));
 }
+
+/// A byte `1` and ten zero bytes of other fields read as a reference to record
+/// 0, and two headers of record 0 can lie one frame length apart.
+#[test]
+fn zero_bytes_of_a_scope_name_no_placement_frame() {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"303", 0);
+    bytes.resize(201, 0);
+    indexed_header(&mut bytes, *b"304", 0);
+    bytes.resize(240, 0);
+    indexed_header(&mut bytes, *b"301", FRAME);
+    bytes.resize(240 + 55, 0);
+    push_rows(&mut bytes, on_face());
+    bytes.resize(240 + 329, 0);
+    indexed_header(&mut bytes, *b"302", FRAME);
+    let records = indexed_record_offsets_for_test(&bytes);
+    let name = format!("0_{SKETCH}").try_into().unwrap();
+    let read = |scope: &[u8]| {
+        parse_scope_sketch_placement(&bytes, scope, SCOPE, &name, &records)
+            .map(|placement| placement.record_index)
+    };
+    let mut scope = vec![1];
+    scope.resize(11, 0);
+    assert_eq!(read(&scope), None);
+    push_marked_reference(&mut scope, FRAME);
+    assert_eq!(read(&scope), Some(FRAME));
+}

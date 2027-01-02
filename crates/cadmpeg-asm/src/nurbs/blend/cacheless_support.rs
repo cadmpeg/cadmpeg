@@ -10,6 +10,7 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::revision_forms::VariableBlendCache;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 
 const SUPPORT_CACHE_ROUNDOFF_MM: f64 = 1.0e-7;
@@ -42,14 +43,13 @@ pub(super) fn agrees(
             .pcurve
             .clone()
             .map(|nurbs| PcurveGeometry::Nurbs { nurbs });
-        let parameter = |fraction: f64| (1.0 - fraction) * lower + fraction * upper;
-        let cached_at = |fraction: f64| {
-            let point = decode::nurbs_surface_point(ctx, cache, boundary, parameter(fraction));
-            Ok::<_, CodecError>(evaluated(point)?.map(FinitePoint3::get))
+        let cached_at = |parameter| -> Result<Option<Point3>, CodecError> {
+            let point = decode::nurbs_surface_point(ctx, cache, boundary, parameter);
+            Ok(evaluated(point)?.map(FinitePoint3::get))
         };
-        let support_at = |fraction: f64| {
-            let parameter = parameter(fraction);
-            Ok(Some(match &support.surface {
+        // The point of the support at `parameter`, where it has a finite one.
+        let support_at = |parameter| -> Result<Option<Point3>, CodecError> {
+            let expected = match &support.surface {
                 EmbeddedBlendSurface::Extrusion(extrusion) => {
                     let (
                         Some(pcurve),
@@ -93,7 +93,7 @@ pub(super) fn agrees(
                         };
                         point.get()
                     } else if let SolvedSurfaceGeometry::Plane(plane) = surface {
-                        let Some(cached) = cached_at(fraction)? else {
+                        let Some(cached) = cached_at(parameter)? else {
                             return Ok(None);
                         };
                         let (uv, _) = plane.project(cached);
@@ -103,10 +103,28 @@ pub(super) fn agrees(
                     }
                 }
                 EmbeddedBlendSurface::Solved(_) => return Ok(None),
-            }))
+            };
+            Ok(expected.is_finite().then_some(expected))
         };
-        if agree_at_fractions(cached_at, support_at, tolerance)? != Some(true) {
+        let parameter = |fraction: f64| (1.0 - fraction) * lower + fraction * upper;
+        if agree_at_fractions(
+            |fraction| cached_at(parameter(fraction)),
+            |fraction| support_at(parameter(fraction)),
+            tolerance,
+        )? != Some(true)
+        {
             return Ok(false);
+        }
+        // A corner that cannot be measured leaves the other samples standing.
+        for corner in pcurve
+            .iter()
+            .flat_map(|pcurve| pcurve.breaks_between(lower, upper))
+        {
+            if let (Some(cached), Some(expected)) = (cached_at(corner)?, support_at(corner)?) {
+                if expected.distance(cached) > tolerance {
+                    return Ok(false);
+                }
+            }
         }
     }
     Ok(true)

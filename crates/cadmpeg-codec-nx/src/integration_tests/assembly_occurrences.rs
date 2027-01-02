@@ -513,6 +513,40 @@ fn part_reference_order_that_contradicts_the_roster_keeps_its_other_children() {
 }
 
 #[test]
+fn an_assumed_file_name_is_named_once_on_its_component() {
+    let filename = format!("{PROTOTYPE}.prt");
+    let mut part = identified_placement(4, [1.0, 0.0, 0.0], &[1], FRAME_UUID);
+    part.extend(identified_placement(4, [3.0, 0.0, 0.0], &[1], FRAME_UUID));
+    let result = decode(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", part),
+        (
+            "/Root/UG_PART/ExternalReferences",
+            external_children(&[&filename], &[]),
+        ),
+        (
+            "/Root/FastLoad/Structure",
+            fastload_structure_with_two_same_prototype_uses(FRAME_UUID),
+        ),
+    ]));
+    let shared = component_occurrences(&result)
+        .into_iter()
+        .filter(|occurrence| child_path(&result, occurrence) == Some(&filename))
+        .map(|occurrence| occurrence.prototype.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(shared.len(), 2);
+    assert_eq!(shared[0], shared[1]);
+    let assumed = NxLossCode::AssemblyExternalFilenameAssumed.kind();
+    let named = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == assumed)
+        .map(|loss| loss.entity.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(named, [Some(shared[0])]);
+}
+
+#[test]
 fn restricting_entries_select_children_with_an_order_assumption() {
     let mut part = referenced_placement(2, [0.0, 0.0, 0.0], &[1]);
     part.extend(referenced_placement(3, [7.0, 0.0, 0.0], &[1]));

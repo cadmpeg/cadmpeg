@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::decode::insert_unique;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -249,7 +250,7 @@ pub(super) fn add_relations(
         }
     }
     let mut stated = Vec::new();
-    let mut statements = HashMap::<cadmpeg_ir::design::ids::ParameterId, bool>::new();
+    let mut statements = HashMap::<cadmpeg_ir::design::ids::ParameterId, Option<()>>::new();
     for constraint in read {
         let Some(frame) = constraint
             .native_ref
@@ -259,10 +260,7 @@ pub(super) fn add_relations(
             continue;
         };
         for parameter in constraint_parameters(&constraint.definition) {
-            statements
-                .entry(parameter.clone())
-                .and_modify(|only| *only = false)
-                .or_insert(true);
+            insert_unique(&mut statements, parameter.clone(), ());
         }
         stated.push((frame, constraint));
     }
@@ -282,7 +280,7 @@ pub(super) fn add_relations(
         let settled = own.iter().map(|at| &constraints[*at]).collect::<Vec<_>>();
         let is_only = parameters
             .iter()
-            .all(|parameter| statements.get(*parameter) == Some(&true));
+            .all(|parameter| statements.get(*parameter) == Some(&Some(())));
         if !is_only || !admission.admits(&constraint, &settled) {
             let is_stated = settled
                 .iter()

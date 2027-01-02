@@ -64,7 +64,7 @@ use super::transforms::{
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
-use super::{is_class_token, SKETCH_POINT_TOLERANCE};
+use super::SKETCH_POINT_TOLERANCE;
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::Walk;
 use crate::classification::FeatureInputRelationFamily;
@@ -80,7 +80,7 @@ use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
-use crate::word::{class_tag_at, CLASS_TAG_BIT};
+use crate::word::{class_tag_at, short_class_index, CLASS_TAG_BIT};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -294,6 +294,18 @@ impl ExactProfiles {
         let first = sections.partition_point(|section| section.at < span.start);
         let last = sections.partition_point(|section| section.at < span.end);
         sections.get(first..last).unwrap_or_default()
+    }
+
+    /// The objects in `span` of the lane `lane` that can be parts of a loft, in stream order.
+    pub(crate) fn loft_parts(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::lofts::LoftPart] {
+        // A walk that stopped in the loft can miss a part of it.
+        let walk = self.through(lane, span);
+        let parts = walk.map_or(&[][..], |walk| &walk.surfaces.loft_parts);
+        in_span(parts, span, |part, at| part.at < at)
     }
 
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
@@ -886,7 +898,7 @@ impl ExactProfiles {
             return Some(class);
         }
         let token = View::u16_le_at(payload, end.checked_sub(2)?)?;
-        let index = is_class_token(token).then_some(token & !CLASS_TAG_BIT)?;
+        let index = short_class_index(token)?;
         self.walks
             .get(lane)?
             .known_tags
@@ -935,7 +947,7 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.thread_values, |held| {
             span.contains(&held.at)
         })
-        .copied()
+        .cloned()
     }
 
     /// The fixed face of the last object of the flat pattern `name`. A lane writes one object of it
@@ -957,6 +969,16 @@ impl ExactProfiles {
             .map(|(_, edge)| edge.as_ref())
             .collect::<Option<Vec<_>>>()?;
         (!edges.is_empty()).then_some(edges)
+    }
+
+    /// The hem edge chains that start in `span` of the lane `lane`, in stream order.
+    pub(crate) fn hem_chains(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, crate::carchive::references::Named)] {
+        let chains = self.slice(lane, |walk| &walk.hem_chains);
+        in_span(chains, span, |(start, _), at| *start < at)
     }
 
     pub(crate) fn thread(

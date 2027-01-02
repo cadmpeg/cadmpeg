@@ -19,6 +19,8 @@ const FEATURE_COLOUR_TAIL: usize = 14;
 /// The first `swVersion` whose visual-properties end opens with a `CString`
 /// in place of a u32.
 const VISUAL_END_STRING_SINCE: u32 = 12_000;
+/// The `swVersion` values whose visual-properties end opens with either.
+const VISUAL_END_EITHER: std::ops::Range<u32> = 13_000..14_000;
 /// The first `swVersion` whose visual-properties body writes a third `CString`
 /// block after its appearance.
 const VISUAL_APPEARANCE_SINCE: u32 = 13_000;
@@ -31,7 +33,12 @@ const VISUAL_SECOND_WORD_UNTIL: u32 = 15_000;
 const VISUAL_SIX_WORDS_SINCE: u32 = 15_000;
 /// The first `swVersion` whose visual-properties body ends with a u32.
 const VISUAL_TAIL_SINCE: u32 = 17_000;
-const VISUAL_TAIL_BYTES: usize = 20;
+/// The first `swVersion` whose visual-properties end has three words after its last string.
+const VISUAL_THREE_WORDS_SINCE: u32 = 6_000;
+/// The first `swVersion` whose visual-properties end has four words after its last string.
+const VISUAL_FOUR_WORDS_SINCE: u32 = 10_000;
+/// The first `swVersion` whose visual-properties end has five words after its last string.
+const VISUAL_FIVE_WORDS_SINCE: u32 = 11_000;
 const UNIT_KIND_LIMIT: u32 = 0x100;
 const SKETCH_BLOCK_GAP: usize = 30;
 const SKETCH_BLOCK_GAP_TAIL: usize = 20;
@@ -381,10 +388,19 @@ fn marker_block(r: &mut Reader<'_>) -> Res<()> {
     Ok(())
 }
 
-/// A `moVisualProperties_c` body (written in place or as the object).
+/// The bytes after the last string of a visual-properties end: two to five words.
+fn visual_tail_bytes(v: u32) -> usize {
+    match v {
+        VISUAL_FIVE_WORDS_SINCE.. => 20,
+        VISUAL_FOUR_WORDS_SINCE.. => 16,
+        VISUAL_THREE_WORDS_SINCE.. => 12,
+        _ => 8,
+    }
+}
+
 /// Whether a visual-properties tail with its second u32 starts at `at`: a
-/// `CString`, two u32, a `CString`, two u32, a `CString` and 20 bytes, then
-/// an object from the version that adds the closing u32.
+/// `CString`, two u32, a `CString`, two u32, a `CString` and two to five
+/// words, then an object from the version that adds the closing u32.
 fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> bool {
     let mut q = at;
     for words in [2_usize, 2, 0] {
@@ -397,7 +413,7 @@ fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> bool {
         q = next;
     }
     v < VISUAL_TAIL_SINCE
-        || q.checked_add(VISUAL_TAIL_BYTES)
+        || q.checked_add(visual_tail_bytes(v))
             .is_some_and(|end| super::feature::objat(r, end))
 }
 
@@ -446,8 +462,8 @@ fn fold_identities_after(r: &Reader<'_>, at: usize) -> Option<usize> {
 }
 
 /// A visual-properties tail: a `CString`, u32 values, two `CString` values
-/// and 20 bytes.
-fn visual_tail(r: &mut Reader<'_>, second_word: bool) -> Res<()> {
+/// and two to five words.
+fn visual_tail(r: &mut Reader<'_>, v: u32, second_word: bool) -> Res<()> {
     r.cstring()?;
     r.u32()?;
     if second_word {
@@ -457,10 +473,21 @@ fn visual_tail(r: &mut Reader<'_>, second_word: bool) -> Res<()> {
     r.u32()?;
     r.u32()?;
     r.cstring()?;
-    r.skip(VISUAL_TAIL_BYTES);
+    r.skip(visual_tail_bytes(v));
     Ok(())
 }
 
+fn visual_value(colour: u32, name: String, material: String, image: String) -> V {
+    let image = (!image.is_empty()).then_some(image);
+    V::map([
+        ("colour", V::from(colour)),
+        ("name", V::from(name)),
+        ("material", V::from(material)),
+        ("image", image.map_or(V::None, V::from)),
+    ])
+}
+
+/// A `moVisualProperties_c` body (written in place or as the object).
 pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     let v = version(r)?;
     let (colour, material_range, end) =
@@ -476,13 +503,16 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
                 bad(format!("visual properties head at +{}", r.p))
             }
         })?;
+    r.skip(12);
+    let name = r.cstring()?;
     let material = r.retained_utf16(material_range, "retain SLDPRT visual material")?;
     r.p = end;
     f64s(r, 6)?;
+    let mut image = String::new();
     if r.u32()? != 0 {
         f64s(r, 2)?;
         r.skip(88);
-        r.cstring()?;
+        image = r.cstring()?;
         r.skip(6);
         f64s(r, 2)?;
         r.skip(if v >= VISUAL_SIX_WORDS_SINCE { 24 } else { 20 });
@@ -499,13 +529,10 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
         r.cstring()?;
         r.skip(12);
         r.cstring()?;
-        r.skip(76);
+        r.skip(if v < VISUAL_THREE_WORDS_SINCE { 68 } else { 76 });
         if visual_tail_at(r, r.p, v) {
-            visual_tail(r, true)?;
-            return Ok(V::map([
-                ("colour", V::from(colour)),
-                ("material", V::from(material)),
-            ]));
+            visual_tail(r, v, true)?;
+            return Ok(visual_value(colour, name, material, image));
         }
         if v >= VISUAL_APPEARANCE_SINCE {
             r.cstring()?;
@@ -518,7 +545,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
             r.skip(92);
         }
     }
-    if v < VISUAL_END_STRING_SINCE {
+    if v < VISUAL_END_STRING_SINCE || VISUAL_END_EITHER.contains(&v) && !r.eq(r.p, &STRING_MARKER) {
         r.u32()?;
     } else {
         r.cstring()?;
@@ -531,15 +558,12 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     r.u32()?;
     r.cstring()?;
-    r.skip(20);
+    r.skip(visual_tail_bytes(v));
     if v >= VISUAL_TAIL_SINCE && r.u32()? != 0 {
         r.skip(192);
         if let Some(end) = short_visual_tail_end(r, r.p) {
             r.p = end;
-            return Ok(V::map([
-                ("colour", V::from(colour)),
-                ("material", V::from(material)),
-            ]));
+            return Ok(visual_value(colour, name, material, image));
         }
         for _ in 0..5 {
             r.cstring()?;
@@ -557,10 +581,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
             r.cstring()?;
         }
     }
-    Ok(V::map([
-        ("colour", V::from(colour)),
-        ("material", V::from(material)),
-    ]))
+    Ok(visual_value(colour, name, material, image))
 }
 
 pub(crate) fn units_table(r: &mut Reader<'_>) -> Res<V> {
@@ -1316,6 +1337,7 @@ pub(crate) fn reldimension(r: &mut Reader<'_>) -> Res<V> {
                 r.restore(saved);
                 break;
             }
+            // Keeps the classes and objects counted so far: a later tag can name them.
             Err(Stop::Bad(_) | Stop::Unknown(_))
                 if r.p > name || r.find(DECLARATION, r.p, name).is_none() =>
             {
@@ -1481,10 +1503,7 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     );
     if (fewest..=FAVORITE_ITEMS).contains(&k) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // A u16 count and that many item objects, as in a history folder.
-        r.skip(2);
-        for _ in 0..k {
-            r.ptr(None)?;
-        }
+        skip_counted_ptrs(r, FAVORITE_ITEMS, "item count")?;
         return Ok(n);
     }
     r.expect_zeros(4, "")?;
@@ -1512,10 +1531,7 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     let k = r.pu16(r.p)?;
     if (1..=FAVORITE_ITEMS).contains(&k) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // A u16 count and that many selection sets.
-        r.skip(2);
-        for _ in 0..k {
-            r.ptr(None)?;
-        }
+        skip_counted_ptrs(r, FAVORITE_ITEMS, "selection set count")?;
         return Ok(n);
     }
     r.expect_bytes(&[0, 0], "")?;
@@ -1526,7 +1542,7 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests {
     use super::{visual_body, wordtoken};
-    use crate::carchive::reader::Stop;
+    use crate::carchive::reader::{Reader, Stop};
     use crate::test_support::carchive::read_with;
 
     #[test]
@@ -1568,6 +1584,29 @@ mod tests {
                 assert_eq!(visual_body(r), Err(Stop::End(0)), "{bytes:?}");
             });
         }
+    }
+
+    #[test]
+    fn reldimension_keeps_the_class_that_a_failed_pointer_declared() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut bytes = vec![0; 4];
+        crate::declaration::push_declaration(&mut bytes, 1, "moDimRefWrapper_c").unwrap();
+        bytes.extend(1.0_f64.to_le_bytes());
+        crate::declaration::push_declaration(&mut bytes, 1, "moNoSuchClass_c").unwrap();
+        bytes.extend([0xff, 0xfe, 0xff, 2, b'"', 0, b'D', 0, 1, 0, 0, 0]);
+        let later = bytes.len();
+        bytes.extend(0x8003_u16.to_le_bytes());
+        let mut r = Reader::new(
+            &ctx,
+            &bytes,
+            0,
+            std::collections::HashMap::default(),
+            1,
+            None,
+        );
+        super::reldimension(&mut r).unwrap();
+        r.p = later;
+        assert!(matches!(r.ptr(None), Err(Stop::Unknown(class)) if &*class == "moNoSuchClass_c"));
     }
 
     #[test]

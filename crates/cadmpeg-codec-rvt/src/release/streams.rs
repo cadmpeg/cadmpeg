@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{utf16le_lossy, View};
+use cadmpeg_core::decode::{utf16le_checked, View};
 
 use crate::schema::Schema;
 use crate::value::format_guid;
@@ -59,6 +59,8 @@ pub(crate) struct PartitionTableMetadata {
     pub(crate) root_class_tag: Option<u16>,
     pub(crate) declared_count: u32,
     pub(crate) entries: Vec<PartitionTableEntry>,
+    /// Whether a name holds U+FFFD for a code unit that does not decode.
+    pub(crate) replaced_name: bool,
 }
 
 /// One `ContentMarker` header indexed from `Global/ContentDocuments`.
@@ -176,6 +178,7 @@ pub(crate) fn parse_partition_table(bytes: &[u8]) -> Result<PartitionTableMetada
         return Err("`Global/PartitionTable` entry count exceeds limit".into());
     }
 
+    let mut replaced_name = false;
     let mut entries = Vec::with_capacity(count.min(64));
     let mut pos = 10_usize;
     for _ in 0..count {
@@ -229,7 +232,11 @@ pub(crate) fn parse_partition_table(bytes: &[u8]) -> Result<PartitionTableMetada
             guid: format_guid(raw_guid),
             id,
             kind,
-            name: utf16le_lossy(name_bytes).trim().to_owned(),
+            name: {
+                let (name, replaced) = utf16le_checked(name_bytes);
+                replaced_name |= replaced;
+                name.trim().to_owned()
+            },
         });
         let Some(next_pos) = name_end.checked_add(20) else {
             break;
@@ -248,6 +255,7 @@ pub(crate) fn parse_partition_table(bytes: &[u8]) -> Result<PartitionTableMetada
         root_class_tag,
         declared_count,
         entries,
+        replaced_name,
     })
 }
 

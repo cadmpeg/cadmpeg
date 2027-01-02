@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use cadmpeg_ir::scalar::{Angle, PositiveAngle};
+use cadmpeg_ir::scalar::{is_full_turn, Angle, PositiveAngle};
 use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 use serde::{Deserialize, Serialize};
 
@@ -342,15 +342,13 @@ pub(crate) fn operands<'a>(
         (REVOLVE_EXTENT_FULL, Some(value)) if value > 1 => return Err(NativeReason::Slot(5)),
         (REVOLVE_EXTENT_FULL, _) => std::f64::consts::TAU,
         (1, Some(value)) if value > 2 => return Err(NativeReason::Direction(value)),
-        (1, _) if (angle_value.get() - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE => {
-            std::f64::consts::TAU
-        }
+        (1, _) if is_full_turn(angle_value.get(), EPS_FULL_TURN_ANGLE) => std::f64::consts::TAU,
         (1, Some(_)) => angle_value.get(),
         (1, None) => return Err(NativeReason::Slot(5)),
         (other, _) => return Err(NativeReason::Extent(other)),
     };
     let angle = PositiveAngle::new(travel).ok_or(NativeReason::Angle)?;
-    let full_turn = (travel - std::f64::consts::TAU).abs() <= EPS_FULL_TURN_ANGLE;
+    let full_turn = is_full_turn(travel, EPS_FULL_TURN_ANGLE);
     let direction_assumed = extent_value == 1
         && !full_turn
         && match control {

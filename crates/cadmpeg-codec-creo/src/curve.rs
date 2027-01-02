@@ -8,6 +8,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::collections::insert_consistent_option;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
@@ -1063,18 +1065,8 @@ pub(crate) struct ExternalRelationSymbols {
 
 impl ExternalRelationSymbols {
     pub(crate) fn observe(&mut self, mut name: String, value: Option<CurveExpressionValue>) {
-        use std::collections::btree_map::Entry;
-
         name.make_ascii_lowercase();
-        match self.values.entry(name) {
-            Entry::Vacant(entry) => {
-                entry.insert(value);
-            }
-            Entry::Occupied(mut entry) if entry.get() != &value => {
-                entry.insert(None);
-            }
-            Entry::Occupied(_) => {}
-        }
+        insert_consistent_option(&mut self.values, name, value);
     }
 }
 
@@ -6211,6 +6203,34 @@ pub(crate) fn topology_rows_from_section(section: &CurveSection<'_>) -> Vec<Curv
     rows
 }
 
+/// The surface identifiers that the edges of `payload` name as their faces. No
+/// surface row has a part in this reading.
+///
+/// There is no answer unless `payload` has one edge array and as many edges are
+/// read as it counts: an edge that is not read can name a further surface.
+pub(crate) fn complete_edge_face_ids(payload: &[u8]) -> Option<BTreeSet<u32>> {
+    const LABEL: &[u8] = b"crv_array\0";
+    let array = cadmpeg_core::decode::exactly_one(cadmpeg_core::bytes::find_iter(payload, LABEL))?;
+    let mut opener = array.checked_add(LABEL.len())?;
+    if matches!(payload.get(opener), Some(0xf2 | 0xf3)) {
+        opener = opener.checked_add(1)?;
+    }
+    let (count, _) = psb::array_count_at(payload, opener)?;
+    let rows = framed_rows_with_losses(payload, None, &mut Vec::new());
+    let rows = rows.iter().filter_map(|row| {
+        let bytes = payload.get(row.start..row.end)?;
+        parse_topology_row(bytes, row.start, row.suffix_start, row.suffix)
+    });
+    let edges: Vec<_> = rows
+        .map(|row| row.faces)
+        .chain(prototype_topology(payload).iter().map(|row| row.faces))
+        .collect();
+    (usize::try_from(count) == Ok(edges.len())).then(|| {
+        let faces = edges.into_iter().flatten().flatten();
+        faces.map(NonZeroU32::get).collect()
+    })
+}
+
 pub(crate) fn depdb_cross_section_rows(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
@@ -6756,9 +6776,7 @@ fn scalar_matrix_end(bytes: &[u8], mut cursor: usize, rows: u32) -> Option<usize
             0x4b..=0xdf => 7,
             _ => return None,
         };
-        let next = cursor.checked_add(width)?;
-        bytes.get(cursor..next)?;
-        cursor = next;
+        take_at(bytes, &mut cursor, width)?;
     }
     Some(cursor)
 }
@@ -7351,25 +7369,21 @@ fn claimed_pcurve_values(record: &CurveParameterRecord, require_held: bool) -> O
             held = true;
             cursor = held_end;
             let token = tokens.next().filter(|token| token.offset == cursor)?;
-            let token_end = cursor.checked_add(token.raw.len())?;
             (!token.raw.is_empty()
-                && record.body.get(cursor..token_end) == Some(token.raw.as_slice()))
+                && take_at(&record.body, &mut cursor, token.raw.len())? == token.raw.as_slice())
             .then_some(())?;
             *values.get_mut(value_count)? = token.value;
             value_count = value_count.checked_add(1_usize)?;
-            cursor = token_end;
             (record.body.get(cursor) == Some(&HELD_SCALAR_CLOSE)).then_some(())?;
             cursor = cursor.checked_add(1_usize)?;
             continue;
         }
         if let Some(token) = tokens.peek().filter(|token| token.offset == cursor) {
-            let token_end = cursor.checked_add(token.raw.len())?;
             (!token.raw.is_empty()
-                && record.body.get(cursor..token_end) == Some(token.raw.as_slice()))
+                && take_at(&record.body, &mut cursor, token.raw.len())? == token.raw.as_slice())
             .then_some(())?;
             *values.get_mut(value_count)? = token.value;
             value_count = value_count.checked_add(1_usize)?;
-            cursor = token_end;
             tokens.next();
         } else if record.body[cursor] == 0x12 {
             *values.get_mut(value_count)? = 0.0;
@@ -8150,12 +8164,10 @@ fn complete_fc02_short_pcurve_values(record: &CurveParameterRecord) -> Option<[[
         .then_some(())?;
     let mut cursor = prefix.raw.len();
     for token in tokens {
-        let token_end = cursor.checked_add(token.raw.len())?;
         (token.offset == cursor
             && !token.raw.is_empty()
-            && record.body.get(cursor..token_end) == Some(token.raw.as_slice()))
+            && take_at(&record.body, &mut cursor, token.raw.len())? == token.raw.as_slice())
         .then_some(())?;
-        cursor = token_end;
     }
     (terminal.offset == cursor
         && terminal.offset.checked_add(terminal.raw.len())? == record.body.len())
@@ -8477,7 +8489,7 @@ pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circl
 pub(crate) fn fc05_cylinder_cap_pairs(
     circles: &[Fc05Circle],
     topology: &[CurveTopologyRow],
-    surfaces: &[crate::surface::SurfaceRow],
+    surfaces: &[crate::surface_row::SurfaceRow],
 ) -> Vec<Fc05CylinderCapPair> {
     use std::collections::BTreeMap;
 
@@ -8500,16 +8512,16 @@ pub(crate) fn fc05_cylinder_cap_pairs(
             .flatten()
             .map(|face| face.get())
             .filter(|face| {
-                crate::surface::unique_surface_row(surfaces, *face)
-                    .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
+                crate::surface_row::unique_surface_row(surfaces, *face)
+                    .is_some_and(|row| row.kind == crate::surface_row::SurfaceKind::Cylinder)
             });
         let mut planes = adjacent
             .iter()
             .flatten()
             .map(|face| face.get())
             .filter(|face| {
-                crate::surface::unique_surface_row(surfaces, *face)
-                    .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane)
+                crate::surface_row::unique_surface_row(surfaces, *face)
+                    .is_some_and(|row| row.kind == crate::surface_row::SurfaceKind::Plane)
             });
         let (Some(cylinder), None, Some(plane), None, Some(ordinate)) = (
             cylinders.next(),

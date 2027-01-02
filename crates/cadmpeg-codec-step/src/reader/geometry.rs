@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::{key_word, kind};
+use cadmpeg_core::collections::insert_agreeing;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -3738,13 +3739,9 @@ fn add_unit_candidate(
     id: u64,
     scale: PositiveReal,
 ) {
-    if let Some(candidate) = candidates.get_mut(&id) {
-        if candidate.is_some_and(|first| !same_scale(first, scale)) {
-            *candidate = None;
-        }
-    } else {
-        candidates.insert(id, Some(scale));
-    }
+    insert_agreeing(candidates, id, scale, |first, next| {
+        same_scale(*first, *next)
+    });
 }
 
 fn finalize_unit_candidates(

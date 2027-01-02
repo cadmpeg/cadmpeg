@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 
@@ -165,13 +165,25 @@ pub(crate) fn dummy_table_entry(entity_id: u32) -> FeatureEntityTableEntry {
 
 const LOOP_HEAD_CLASS: u32 = 212;
 const LOOP_HEAD_USE_CLASS: u32 = 2006;
+const SKETCH_CURVE_CLASS: u32 = 533;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryPayload {
-    Source { entity: Option<u32> },
+    Source {
+        entity: Option<u32>,
+    },
     Related(RelatedPayload),
-    LoopHead { head: u32, tail: u32 },
-    Plain { class: PlainClass },
+    LoopHead {
+        head: u32,
+        tail: u32,
+    },
+    /// A sketch curve and the section entity that draws it.
+    SketchCurve {
+        source: u32,
+    },
+    Plain {
+        class: PlainClass,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +320,7 @@ impl FeatureEntityTableEntry {
             EntryPayload::Source { .. } => 200,
             EntryPayload::Related(related) => related.class.class_id(),
             EntryPayload::LoopHead { .. } => LOOP_HEAD_CLASS,
+            EntryPayload::SketchCurve { .. } => SKETCH_CURVE_CLASS,
             EntryPayload::Plain { class } => class.get(),
         }
     }
@@ -322,6 +335,13 @@ impl FeatureEntityTableEntry {
     pub(crate) fn loop_tail_id(&self) -> Option<u32> {
         match self.payload {
             EntryPayload::LoopHead { tail, .. } => Some(tail),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn curve_source_entity_id(&self) -> Option<u32> {
+        match self.payload {
+            EntryPayload::SketchCurve { source } => Some(source),
             _ => None,
         }
     }
@@ -532,6 +552,12 @@ pub(super) fn read_entries(
                     ),
                     Err(_) => (EntryPayload::Source { entity: None }, after_class),
                 }
+            } else if let Some((source, after_source)) = (class_id == SKETCH_CURVE_CLASS)
+                .then(|| psb::reference_id(payload, after_class).ok())
+                .flatten()
+                .filter(|(_, after_source)| payload.get(*after_source) == Some(&0xf6))
+            {
+                (EntryPayload::SketchCurve { source }, after_source)
             } else if class_id == LOOP_HEAD_CLASS {
                 psb::reference_id(payload, after_class)
                     .and_then(|(head, after_head)| {
@@ -589,7 +615,9 @@ pub(super) fn read_entries(
                     .copied()
                     .filter(|state| matches!(state, 0 | 1)),
                 EntryPayload::Related(related) => Some(related.state.as_u8()),
-                EntryPayload::LoopHead { .. } | EntryPayload::Plain { .. } => None,
+                EntryPayload::LoopHead { .. }
+                | EntryPayload::SketchCurve { .. }
+                | EntryPayload::Plain { .. } => None,
             };
             let after_state = body_start.checked_add(1)?;
             let trailer_end = body_start.checked_add(3)?;
@@ -670,10 +698,36 @@ pub(crate) fn entity_tables(
     tables
 }
 
+/// The section entities that draw the curves `curves` of a sketch feature, in
+/// the given order.
+pub(crate) fn sketch_curve_sources(
+    tables: &[FeatureEntityTable],
+    feature: u32,
+    curves: &[u32],
+) -> Option<Vec<u32>> {
+    let mut by_curve = BTreeMap::<u32, Option<u32>>::new();
+    for entry in tables
+        .iter()
+        .filter(|table| table.feature_id == feature)
+        .flat_map(|table| &table.entries)
+    {
+        by_curve
+            .entry(entry.entity_id)
+            .and_modify(|source| *source = None)
+            .or_insert(entry.curve_source_entity_id());
+    }
+    let sources = curves
+        .iter()
+        .map(|curve| *by_curve.get(curve)?)
+        .collect::<Option<Vec<_>>>()?;
+    let distinct = sources.iter().collect::<BTreeSet<_>>().len() == sources.len();
+    distinct.then_some(sources)
+}
+
 #[cfg(test)]
 mod tests {
     use super::FeatureEntityTable;
-    use super::{loop_boundary_surface, read_entries};
+    use super::{loop_boundary_surface, read_entries, sketch_curve_sources};
     use crate::feature::rows::dummy_loop_history_entry;
 
     #[test]
@@ -724,5 +778,23 @@ mod tests {
             loop_boundary_surface(&other_subtype, &[table(&[3691], HEAD_AND_USE)]),
             None
         );
+    }
+
+    #[test]
+    fn a_sketch_curve_entry_names_the_section_entity_that_draws_it() {
+        let sources = |payload: &[u8], curves: &[u32]| {
+            let entries = read_entries(payload, 0, 2).expect("entries admitted");
+            assert!(entries.iter().all(|entry| entry.class_id() == 533));
+            let table = crate::test_support::feature_entity_table(4, 81, entries);
+            sketch_curve_sources(std::slice::from_ref(&table), 4, curves)
+        };
+        let curves = b"\x47\x82\x15\x05\xf6\xe3\x48\x82\x15\x09\xf6\xe3";
+        assert_eq!(sources(curves, &[72, 71]), Some(vec![9, 5]));
+        assert_eq!(sources(curves, &[71, 73]), None);
+        assert_eq!(sources(curves, &[71, 71]), None);
+        let unended = b"\x47\x82\x15\x05\x01\xe3\x48\x82\x15\x09\xf6\xe3";
+        assert_eq!(sources(unended, &[71]), None);
+        let repeated = b"\x47\x82\x15\x05\xf6\xe3\x47\x82\x15\x09\xf6\xe3";
+        assert_eq!(sources(repeated, &[71]), None);
     }
 }

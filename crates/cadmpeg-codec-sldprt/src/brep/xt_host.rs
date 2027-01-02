@@ -641,6 +641,9 @@ impl XtHostHooks for SldprtXtHost {
                         .face_payloads
                         .append(&mut attrib::face_payloads(&facts));
                     self.facts
+                        .wrapped_face_payloads
+                        .append(&mut attrib::wrapped_face_payloads(&facts));
+                    self.facts
                         .body_payloads
                         .append(&mut attrib::body_payloads(&facts));
                 }

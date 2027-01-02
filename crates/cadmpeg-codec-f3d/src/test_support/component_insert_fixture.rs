@@ -147,7 +147,22 @@ pub(crate) fn unbound_matrix_insert(
     relation: u32,
     translation_cm: [f64; 3],
 ) -> (Vec<u8>, [(&'static str, u64, u64); 2]) {
-    const FRAME: usize = 399;
+    headed_matrix_insert(&MARKED_HEAD, carrier, relation, translation_cm)
+}
+
+/// The bytes between the indexed header and the occurrence identity of the
+/// 399-byte scope.
+const MARKED_HEAD: [u8; 14] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+
+/// [`unbound_matrix_insert`] with `head` before the occurrence identity of the
+/// scope.
+pub(crate) fn headed_matrix_insert(
+    head: &[u8],
+    carrier: u32,
+    relation: u32,
+    translation_cm: [f64; 3],
+) -> (Vec<u8>, [(&'static str, u64, u64); 2]) {
+    const FRAME_AFTER_HEAD: usize = 385;
     const TAIL: usize = 87;
     let scope = relation + 2;
     let mut bytes = Vec::new();
@@ -161,8 +176,7 @@ pub(crate) fn unbound_matrix_insert(
 
     let scope_at = bytes.len();
     header(&mut bytes, b"258", scope);
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.extend_from_slice(&[1, 0, 0, 0, 0]);
+    bytes.extend_from_slice(head);
     bytes.extend_from_slice(&OCCURRENCE_IDENTITY.to_le_bytes());
     bytes.extend_from_slice(&[0; 4]);
     marked(&mut bytes, relation, 6);
@@ -174,12 +188,13 @@ pub(crate) fn unbound_matrix_insert(
     marked(&mut bytes, relation, 6);
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
     lp_utf16(&mut bytes, "Component Insert");
+    let frame = head.len() + FRAME_AFTER_HEAD;
     let tail_at = bytes.len();
-    assert_eq!(tail_at - scope_at, FRAME - TAIL);
+    assert_eq!(tail_at - scope_at, frame - TAIL);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.resize(tail_at + PREVIOUS_HISTORY_STATE_AT, 0);
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
-    bytes.resize(scope_at + FRAME, 0);
+    bytes.resize(scope_at + frame, 0);
     header(&mut bytes, b"259", scope);
     let records = [
         (INSERT_RELATION_TYPE, u64::from(relation), 0),

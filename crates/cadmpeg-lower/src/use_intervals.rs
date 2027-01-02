@@ -24,7 +24,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::ResourceLimit;
@@ -39,6 +39,7 @@ use cadmpeg_ir::eval::pcurve_interval::{
 use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{LoopId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::portable::Portable;
@@ -47,13 +48,14 @@ use cadmpeg_ir::numeric::minimum;
 use cadmpeg_ir::queries::body_reach::stated_support;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::owners::surfaces_of_loops;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Sense};
 
 /// The pcurve uses of a model and the intervals over which they reach the
 /// ends of their edges.
 pub struct UseIntervals<'a, 'ctx, 'arena> {
     index: ModelIndex<'a>,
-    loop_surfaces: BTreeMap<&'a LoopId, &'a SurfaceId>,
+    loop_surfaces: HashMap<&'a LoopId, &'a SurfaceId, FastBuildHasher>,
     admission: EvaluationAdmission<'ctx, 'arena>,
     resolution: f64,
 }
@@ -66,12 +68,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         admission: EvaluationAdmission<'ctx, 'arena>,
         resolution: f64,
     ) -> Self {
-        let loop_surfaces = ir
-            .geometry
-            .faces
-            .iter()
-            .flat_map(|face| face.loops.stated().map(move |id| (id, &face.surface)))
-            .collect();
+        let loop_surfaces = surfaces_of_loops(&ir.geometry.faces, &ir.geometry.loops);
         Self {
             index: ModelIndex::new_model_only(ir),
             loop_surfaces,

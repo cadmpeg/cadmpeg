@@ -32,7 +32,7 @@ use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::face_moves::FaceMotion;
-use crate::carchive::reader::{ScaleCenter, WalkedEntity, WalkedSplitForm};
+use crate::carchive::reader::{WalkedEntity, WalkedSplitForm};
 use crate::carchive::references::ReferenceList;
 use crate::carchive::surface_words::PieceBox;
 use crate::carchive::surface_words::SurfaceWords;
@@ -42,6 +42,7 @@ use crate::records::classify;
 use crate::records::{self, BodyRetention, FeatureContent, FeatureInputBodySelection};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::sole;
+use crate::stored::ScaleCenter;
 use crate::stored::NATIVE_TO_IR;
 
 impl Reader<'_> {
@@ -125,10 +126,7 @@ impl Reader<'_> {
     ) -> Selection<O> {
         if let Some(stored) = stored {
             bodies.native = vec![stored].try_into().ok();
-            let feature = &self.feature.id;
-            if self.out.named_bodies.last() != Some(feature) {
-                self.out.named_bodies.push(feature.clone());
-            }
+            self.out.named_bodies.push(self.feature.id.clone());
         }
         bodies
     }

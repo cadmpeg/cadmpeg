@@ -125,11 +125,19 @@ fn inherit(
     Encoder::plan(&FcstdCodec, EncodeInput::new(ir, fidelity))
 }
 
+/// The fidelity of `decoded` without the digest that shows that nobody edited
+/// the document, so the writer patches it and does not copy the source file.
+fn without_replay(decoded: &cadmpeg_ir::DecodeResult) -> cadmpeg_ir::SourceFidelity {
+    let mut fidelity = decoded.source_fidelity().clone();
+    fidelity.content_digest = None;
+    fidelity
+}
+
 #[test]
 fn inherit_preserves_a_schema_four_source_entry_for_entry() {
     let decoded = &*CORE_DESIGN;
     let plan =
-        inherit(decoded.ir(), Some(decoded.source_fidelity())).expect("schema 4 is preserved");
+        inherit(decoded.ir(), Some(&without_replay(decoded))).expect("schema 4 is preserved");
 
     assert!(matches!(
         plan.report().write_path(),
@@ -172,7 +180,7 @@ fn stored_members(
 #[test]
 fn inherit_writes_each_retained_entry_as_its_stored_stream() {
     let decoded = &*CORE_DESIGN;
-    let (_, written) = patched(decoded.ir(), Some(decoded.source_fidelity()));
+    let (_, written) = patched(decoded.ir(), Some(&without_replay(decoded)));
     let written = stored_members(&written);
     let deflated = stored_members(CORE_DESIGN_PRODUCT)
         .into_iter()
@@ -217,7 +225,7 @@ fn inherit_preserves_a_schema_two_source_outside_the_catalog() {
     );
 
     let plan =
-        inherit(decoded.ir(), Some(decoded.source_fidelity())).expect("schema 2 is preserved");
+        inherit(decoded.ir(), Some(&without_replay(&decoded))).expect("schema 2 is preserved");
     assert_eq!(
         wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
             plan.report(),
@@ -267,7 +275,7 @@ fn inherit_preserves_an_unknown_schema_declaration_exactly() {
         "04"
     );
 
-    let plan = inherit(decoded.ir(), Some(decoded.source_fidelity()))
+    let plan = inherit(decoded.ir(), Some(&without_replay(&decoded)))
         .expect("the retained residual dialect is preservable");
     assert_eq!(
         wire::field_or_default::<Option<cadmpeg_core::dialect::DialectId>>(
@@ -639,6 +647,7 @@ fn inherit_writes_a_source_that_records_no_dialect_as_its_declared_dialect() {
 fn an_untyped_retained_record_is_patched_and_reported() {
     let decoded = decode_at(DecodeDepth::Design);
     let (ir, _, mut fidelity) = decoded.into_parts();
+    fidelity.content_digest = None;
     let write = |fidelity: &cadmpeg_ir::SourceFidelity| {
         let plan = Encoder::plan(&FcstdCodec, EncodeInput::new(&ir, Some(fidelity)))
             .expect("the retained document patches");
@@ -802,8 +811,8 @@ fn a_container_document_is_an_unsupported_target() {
 
 #[test]
 fn a_full_document_without_its_digest_is_patched_and_reported_unverified() {
-    let (_, unedited) = patched(CORE_DESIGN.ir(), Some(CORE_DESIGN.source_fidelity()));
-    let mut stripped = CORE_DESIGN.source_fidelity().clone();
+    let mut stripped = without_replay(&CORE_DESIGN);
+    let (_, unedited) = patched(CORE_DESIGN.ir(), Some(&stripped));
     assert!(stripped.codec_digests.remove(UNCARRIED_DIGEST).is_some());
     let (report, bytes) = patched(CORE_DESIGN.ir(), Some(&stripped));
     assert_eq!(
@@ -816,13 +825,14 @@ fn a_full_document_without_its_digest_is_patched_and_reported_unverified() {
     );
 }
 
+/// A patch of an unedited decode needs no digest to show that no edit is lost.
+/// The request for another schema keeps the writer from a copy of the source.
 #[test]
 fn an_unedited_design_decode_is_patched_without_its_digest() {
-    let (expected, unedited) = patched(CORE_DESIGN.ir(), Some(CORE_DESIGN.source_fidelity()));
+    let source = schema_two_archive();
     let policy = DecodePolicy::default();
     let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(CORE_DESIGN_PRODUCT, &arena, &policy).expect("root");
+    let (ctx, root) = DecodeContext::from_root_bytes(&source, &arena, &policy).expect("root");
     let mut decoded = FcstdCodec
         .decode_with_context(&ctx, root, &Strictness::default(), ContentDigest::Omit)
         .expect("decode source");
@@ -830,18 +840,27 @@ fn an_unedited_design_decode_is_patched_without_its_digest() {
     let write = |decoded: &cadmpeg_ir::DecodeResult| {
         let mut bytes = Vec::new();
         let report = FcstdCodec
-            .plan(EncodeInput::of_decode(decoded))
+            .plan(
+                EncodeInput::of_decode(decoded)
+                    .with_target(TargetRequest::Explicit("fcstd:schema-4")),
+            )
             .and_then(|plan| plan.write_to(&mut bytes))
             .expect("the retained document patches");
+        assert!(matches!(
+            report.write_path(),
+            cadmpeg_ir::report::export::WritePath::Patched { .. }
+        ));
         (report, bytes)
     };
     let (report, bytes) = write(&decoded);
-    assert_eq!(bytes, unedited);
-    assert_eq!(export_losses(&report), export_losses(&expected));
+    assert_eq!(entry_payloads(&bytes), entry_payloads(&source));
+    assert_eq!(export_losses(&report), []);
 
     let _ = decoded.ir_mut();
-    assert!(export_losses(&write(&decoded).0)
-        .contains(&("edit.unverified", cadmpeg_ir::report::Severity::Warning)));
+    assert_eq!(
+        export_losses(&write(&decoded).0),
+        [("edit.unverified", cadmpeg_ir::report::Severity::Warning)]
+    );
 }
 
 fn box_without_a_shape() -> cadmpeg_ir::DecodeResult {
@@ -959,7 +978,7 @@ fn an_edited_document_without_a_history_is_constructed_with_each_body() {
 #[test]
 fn a_declined_construction_keeps_the_bodies_and_features_and_names_the_dropped_body() {
     let decoded = &*CORE_DESIGN;
-    let (_, control) = patched(decoded.ir(), Some(decoded.source_fidelity()));
+    let (_, control) = patched(decoded.ir(), Some(&without_replay(decoded)));
     assert_eq!(
         entry_payloads(&control),
         entry_payloads(CORE_DESIGN_PRODUCT)

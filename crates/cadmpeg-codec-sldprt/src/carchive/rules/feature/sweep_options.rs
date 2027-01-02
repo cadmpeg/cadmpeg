@@ -4,7 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::super::reader::{
-    Ptr, Reader, SweepTwist, WalkedSweep, WalkedSweepCurve, WalkedSweepOptions, V,
+    Ptr, Reader, SweepTwist, WalkedSweep, WalkedSweepCurve, WalkedSweepOptions, WalkedSweepSection,
+    V,
 };
 use crate::layout::sweep_options as options;
 use crate::sole::unanimous;
@@ -165,20 +166,25 @@ pub(super) fn note_curve(reader: &mut Reader<'_>, sweep: Option<usize>, curve: &
     }
 }
 
-/// Notes the features of the `section` and the `path` and the `options` of the sweep whose feature
+/// The feature that the curve reference `section` of a sweep names.
+pub(super) fn source_section(section: &Ptr) -> WalkedSweepSection {
+    let source = section.value().and_then(curve_source);
+    source.map_or(WalkedSweepSection::Unread, WalkedSweepSection::Source)
+}
+
+/// Notes the `section`, the feature of the `path` and the `options` of the sweep whose feature
 /// head is `head`, where it has a name. The path was read from `path_at` on, and the chains in it
 /// that name curves name the same ones. The result is its place in the list of the reader.
 pub(super) fn note_sweep(
     reader: &mut Reader<'_>,
     head: &V,
-    section: Option<&Ptr>,
+    section: WalkedSweepSection,
     (path, path_at): (&Ptr, usize),
     options: Option<WalkedSweepOptions>,
 ) -> Option<usize> {
     let V::Str(name) = head.get("name") else {
         return None;
     };
-    let source = |curve: &Ptr| curve.value().and_then(curve_source);
     let chosen = reader.contours.iter().any(|(end, _)| *end > path_at);
     let linked = reader.sketch_chains.iter().any(|chain| chain.end > path_at);
     let partial = chosen || linked;
@@ -191,8 +197,8 @@ pub(super) fn note_sweep(
     let chain = chain.cloned();
     reader.sweeps.push(WalkedSweep {
         name: name.clone(),
-        section: section.and_then(source),
-        path: source(path),
+        section,
+        path: path.value().and_then(curve_source),
         chain,
         partial,
         options,
@@ -394,14 +400,14 @@ mod tests {
 
     #[test]
     fn the_curve_of_a_sweep_stays_with_its_entry() {
-        use crate::carchive::reader::{Ptr, WalkedSweep, WalkedSweepCurve};
+        use crate::carchive::reader::{Ptr, WalkedSweep, WalkedSweepCurve, WalkedSweepSection};
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut reader = reader_over(&ctx, &[]);
         reader.sweeps.push(WalkedSweep {
             chain: None,
             partial: false,
             name: "Sweep1".to_owned(),
-            section: None,
+            section: WalkedSweepSection::Unread,
             path: None,
             options: None,
             curve: WalkedSweepCurve::Unread,
@@ -416,7 +422,7 @@ mod tests {
     /// a part of its sketch, also where no chain names its curves.
     #[test]
     fn a_path_with_a_chooser_or_a_chain_can_be_a_part_of_its_sketch() {
-        use crate::carchive::reader::{Ptr, SketchChain, V};
+        use crate::carchive::reader::{Ptr, SketchChain, WalkedSweepSection, V};
 
         let chain = |end, curves: &[u32]| SketchChain {
             end,
@@ -436,7 +442,8 @@ mod tests {
             reader.sketch_chains = chains;
             reader.contours = contours;
             let head = V::map([("name", V::from("Sweep1"))]);
-            super::note_sweep(&mut reader, &head, None, (&Ptr::Null, 10), None).unwrap();
+            let section = WalkedSweepSection::Unread;
+            super::note_sweep(&mut reader, &head, section, (&Ptr::Null, 10), None).unwrap();
             let sweep = &reader.sweeps[0];
             assert_eq!((&sweep.chain, sweep.partial), (&named, partial));
         }

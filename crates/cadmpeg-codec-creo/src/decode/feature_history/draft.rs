@@ -30,7 +30,7 @@ use super::named::{
     extrude_operation, named_or_referenced_operation, reference_named_operation, revolve_operation,
 };
 use super::outputs::{
-    feature_reference_name, schema_operation_kind, section_definition_for_history_feature,
+    operation_reference_name, schema_operation_kind, section_definition_for_history_feature,
     sweep_output_kind, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
@@ -42,15 +42,16 @@ use crate::decode::analytic::planes::{
 };
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{
-    Chamfer, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleExtent, HoleForm,
-    HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, SweepTravel, Thicken,
+    Chamfer, ChamferSize, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleExtent,
+    HoleForm, HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, Sweep, SweepTravel,
+    Thicken,
 };
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
     FeatureSchemaClasses,
 };
 use crate::decode::source_carriers::PriorBody;
-use crate::feature::dimensions::{chamfer_size, RoundDimensionRadius};
+use crate::feature::dimensions::{chamfer_size, ChamferDimensionSize};
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::{local_system_lanes, normalize};
 use cadmpeg_core::decode::exactly_one;
@@ -61,7 +62,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
-use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
+use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength, PositiveReal};
 use std::collections::BTreeMap;
 
 pub(super) fn thicken_operation(
@@ -594,18 +595,27 @@ pub(in super::super) fn schema_operation(
         }));
     }
     if schema_class == Some(SchemaClass::Chamfer) {
-        let distance = match chamfer_size(&scan.features.dimensions, feature_id) {
-            RoundDimensionRadius::Constant(distance) => Some(distance.get()),
-            RoundDimensionRadius::Ambiguous => None,
-            RoundDimensionRadius::NotPresent => {
+        let length = |value: PositiveReal| PositiveLength::new(value.get());
+        let size = match chamfer_size(&scan.features.dimensions, feature_id) {
+            ChamferDimensionSize::Constant(distance) => length(distance).map(ChamferSize::Distance),
+            ChamferDimensionSize::Distances(first, second) => length(first)
+                .zip(length(second))
+                .map(|(first, second)| ChamferSize::Distances(first, second)),
+            ChamferDimensionSize::DistanceAngle(distance, angle) => length(distance)
+                .zip(InteriorAngle::new(angle.get().to_radians()))
+                .map(|(distance, angle)| ChamferSize::DistanceAngle(distance, angle)),
+            ChamferDimensionSize::Ambiguous => None,
+            ChamferDimensionSize::NotPresent => {
                 chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
+                    .and_then(PositiveLength::new)
+                    .map(ChamferSize::Distance)
             }
-        }
-        .and_then(PositiveLength::new);
+        };
         return Ok(Operation::Chamfer(Chamfer {
             edges: feature_edge_selection(scan, ir, feature_id, schema_class)?
                 .unwrap_or(Edges::Unread),
-            distance,
+            size,
+            reference: Faces::Unread,
         }));
     }
     if schema_class == Some(SchemaClass::Draft) {
@@ -614,6 +624,13 @@ pub(in super::super) fn schema_operation(
         });
     }
     let recipe = feature_recipe(scan, feature_id);
+    if recipe.is_none() {
+        if let Some(sweep) =
+            super::path_sweep::operation(scan, source_carriers, feature_id, schema_class)?
+        {
+            return Ok(sweep);
+        }
+    }
     let generic_sweep_without_recipe = matches!(kind, "Protrusion" | "Cut") && recipe.is_none();
     if schema_class == Some(SchemaClass::Protrusion)
         && !generic_sweep_without_recipe
@@ -978,7 +995,7 @@ pub(in super::super) fn feature_is_sheet_extrusion_with(
     feature_id: u32,
 ) -> bool {
     schema_classes.get(feature_id) == Some(SchemaClass::Surface)
-        && feature_reference_name(scan, feature_id)
+        && operation_reference_name(scan, feature_id)
             .and_then(|name| std::str::from_utf8(name).ok())
             .is_some_and(|name| numbered_feature_name_has_family(name, "Extrude"))
 }
@@ -1047,6 +1064,10 @@ pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRec
                 ..
             })
             | Operation::Revolve(Revolve {
+                effect: Effect::NewBody,
+                ..
+            })
+            | Operation::Sweep(Sweep {
                 effect: Effect::NewBody,
                 ..
             }) => BodyEffect::Unknown,

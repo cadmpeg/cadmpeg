@@ -1140,13 +1140,16 @@ mod tests {
 }
 
 pub const PATH_PATTERN_SETTINGS_TYPE: (&str, u32) = ("BE1FB171-D98A-4A4D-99C2-3738627CF79C", 4);
+/// The type version of a settings record without a start fraction.
+pub const PATH_PATTERN_EARLY_SETTINGS_VERSION: u32 = 3;
 pub const PATH_PATTERN_START_TYPE: (&str, u32) = (POINT_DATA_TYPE_GUID, 3);
 
 /// Fixed settings of a `PathPattern` scope, from its settings record and its
 /// path-start record.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DesignPathPatternSettings {
-    #[doc = "The scope reference table places both parameter owners before its seed group."]
+    /// The record has a start fraction, and the scope reference table places
+    /// both parameter owners before its seed group.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reordered_owners: bool,
     /// The controls are read directly after the fixed settings, and the lists or

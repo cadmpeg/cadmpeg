@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
 use cadmpeg_core::bytes;
@@ -13,6 +14,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use crate::dialect::TopSolidDialect;
 use crate::loss::TopSolidLossCode;
@@ -175,6 +177,8 @@ pub(crate) enum OpenedSource<'a> {
 pub(crate) struct OpenedContainer<'a> {
     pub(crate) source: OpenedSource<'a>,
     pub(crate) losses: Vec<LossNote>,
+    /// The compound streams whose sector chain does not read.
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 /// Normalizes ZIP archive paths (`\` -> `/`, trims leading `./` and `/`).
@@ -479,6 +483,7 @@ pub(crate) fn open<'a>(
         return Ok(OpenedContainer {
             source: OpenedSource::BinaryStream { header, root },
             losses: Vec::new(),
+            given_up: Vec::new(),
         });
     }
 
@@ -515,6 +520,7 @@ fn open_v7_zip<'a>(
             snapshot,
         },
         losses,
+        given_up: Vec::new(),
     })
 }
 
@@ -536,6 +542,12 @@ fn open_v6_cfb<'a>(
         ));
     }
 
+    let mut ledger = StreamLedger::default();
+    ledger.inventory_damaged(
+        &snapshot,
+        "topsolid",
+        &cadmpeg_ir::stream_name!("topsolid:"),
+    )?;
     let mut losses = Vec::new();
     let mut streams = Vec::new();
     let mut summary_info = None;
@@ -606,6 +618,7 @@ fn open_v6_cfb<'a>(
             stream_scan_capped,
         },
         losses,
+        given_up: ledger.give_ups(ctx, false)?,
     })
 }
 

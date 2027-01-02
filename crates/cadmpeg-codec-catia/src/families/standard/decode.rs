@@ -5,6 +5,7 @@
 
 mod planar_domains;
 
+use cadmpeg_core::collections::{insert_agreeing, insert_consistent};
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::error::readable;
@@ -46,7 +47,6 @@ use crate::nurbs::LaneRefusals;
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::matching::complete_within;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::arenas::home::EntityRewrite;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::foot::rounding_at;
@@ -794,15 +794,12 @@ fn refine_consolidated_analytic_surfaces(
         let Some(narrowed) = stated.narrowed() else {
             continue;
         };
-        let known = exact
-            .entry(narrowed.key())
-            .or_insert_with(|| Some((stated, surface, pos)));
-        if known
-            .as_ref()
-            .is_some_and(|(known, ..)| !known.agrees(&stated))
-        {
-            *known = None;
-        }
+        insert_agreeing(
+            &mut exact,
+            narrowed.key(),
+            (stated, surface, pos),
+            |(known, ..), (stated, ..)| known.agrees(stated),
+        );
     }
     let mut refined = HashMap::new();
     for (index, slot) in surfaces.iter_mut().enumerate() {
@@ -1072,7 +1069,7 @@ fn standard_extrusion_support_id(
     surfaces: &mut Vec<Surface>,
     procedural_supports: &mut HashMap<u32, SurfaceId>,
     surface_object_id: u32,
-    geometry: SurfaceGeometry,
+    (geometry, stream_class): (SurfaceGeometry, &str),
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<SurfaceId, cadmpeg_core::CodecError> {
     let source_object = cgm_source("surface", surface_object_id)?;
@@ -1086,7 +1083,7 @@ fn standard_extrusion_support_id(
     annotate(
         annotations,
         &id,
-        "object_stream_b5_03",
+        stream_class,
         None,
         format_args!("surface:{surface_object_id:08x}"),
         Exactness::ByteExact,
@@ -1099,6 +1096,70 @@ fn standard_extrusion_support_id(
     let map_id = id.clone();
     procedural_supports.insert(surface_object_id, map_id);
     Ok(id)
+}
+
+/// The surface that an offset stands on. Offsets of one support object share
+/// one surface.
+fn standard_offset_support(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    (surfaces, procedural_supports): (&mut Vec<Surface>, &mut HashMap<u32, SurfaceId>),
+    (extrusion_definitions, stated_directrices): (
+        &mut HashMap<u32, ExtrusionSurfaceConstruction>,
+        &mut HashSet<CurveId>,
+    ),
+    (surface_object_id, support): (u32, ResolvedOffsetSupport),
+    admission: &mut FamilyEntityAdmission<'_, '_>,
+) -> Result<SurfaceId, cadmpeg_core::CodecError> {
+    let extrusion = match support {
+        ResolvedOffsetSupport::Geometry(geometry) => {
+            return standard_extrusion_support_id(
+                annotations,
+                surfaces,
+                procedural_supports,
+                surface_object_id,
+                (geometry, "object_stream_b5_03"),
+                admission,
+            );
+        }
+        ResolvedOffsetSupport::Extrusion(extrusion) => extrusion,
+    };
+    if let Some(id) = procedural_supports.get(&surface_object_id) {
+        return Ok(id.clone());
+    }
+    let record_bounds = parameter_record_bounds(extrusion.parameter_bounds);
+    let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+    let support_id = standard_extrusion_support_id(
+        annotations,
+        surfaces,
+        procedural_supports,
+        surface_object_id,
+        (unknown, "object_stream_b5_03_2c"),
+        admission,
+    )?;
+    let definition = emit_standard_extrusion_definition(
+        ir,
+        annotations,
+        (surfaces, procedural_supports),
+        (extrusion_definitions, stated_directrices),
+        *extrusion,
+        admission,
+    )?;
+    let construction = crate::resource::compose_u32_id(
+        &cadmpeg_ir::identity_namespace!("catia", "standard", "procedural-support-definition"),
+        surface_object_id,
+        ProceduralSurfaceId::mint,
+    )?;
+    let procedural = ProceduralSurface::new(construction, definition, Some(record_bounds));
+    if surfaces
+        .iter_mut()
+        .find(|surface| surface.id == support_id)
+        .is_some_and(|surface| surface.attach(&procedural).is_ok())
+    {
+        admission.charge()?;
+        ir.geometry.procedural_surfaces.push(procedural);
+    }
+    Ok(support_id)
 }
 
 fn emit_standard_extrusion_definition(
@@ -1205,7 +1266,7 @@ fn emit_standard_extrusion_definition(
                 surfaces,
                 procedural_supports,
                 support.surface_object_id,
-                support.surface,
+                (support.surface, "object_stream_b5_03"),
                 admission,
             )?;
             admission.charge()?;
@@ -1236,37 +1297,16 @@ fn emit_standard_extrusion_definition(
     Ok(ProceduralSurfaceDefinition::Extrusion(definition))
 }
 
-fn insert_agreeing<K: Eq + std::hash::Hash, V>(
-    table: &mut HashMap<K, Option<V>>,
-    key: K,
-    value: V,
-    agrees: impl FnOnce(&V, &V) -> bool,
-) {
-    match table.get_mut(&key) {
-        Some(stored) => {
-            if stored
-                .as_ref()
-                .is_some_and(|existing| !agrees(existing, &value))
-            {
-                *stored = None;
-            }
-        }
-        None => {
-            table.insert(key, Some(value));
-        }
-    }
-}
-
 fn standard_freeform_e5_carrier_ids(data: &[u8]) -> HashMap<u32, u32> {
     let mut face_surfaces = HashMap::<u32, Option<u32>>::new();
     for (face, surface) in crate::families::e5::graph::face_surface_references(data) {
-        insert_agreeing(&mut face_surfaces, face, surface, PartialEq::eq);
+        insert_consistent(&mut face_surfaces, face, surface);
     }
 
     let mut wrappers = HashMap::<u32, Option<u32>>::new();
     for wrapper in crate::families::e5::records::e5_surface_wrappers(data) {
         let surface = wrapper.underlying_surface();
-        insert_agreeing(&mut wrappers, wrapper.record_id, surface, PartialEq::eq);
+        insert_consistent(&mut wrappers, wrapper.record_id, surface);
     }
     let record_classes = crate::families::e5::graph::unique_record_classes(data);
     let mut carriers = HashMap::new();
@@ -1400,7 +1440,7 @@ fn associate_standard_freeform_e5_rolling_ball_jets(
     let carrier_ids = standard_freeform_e5_carrier_ids(data);
     let mut jets = HashMap::<u32, Option<&crate::families::e5::records::E5RollingBallJet>>::new();
     for jet in decoded_jets {
-        insert_agreeing(&mut jets, jet.record_id, jet, PartialEq::eq);
+        insert_consistent(&mut jets, jet.record_id, jet);
     }
     let mut associated = HashMap::new();
     for record in records {
@@ -1975,29 +2015,20 @@ fn retain_standard_population_model(ir: &mut CadIr, extra_retained: &HashSet<Str
     );
 }
 
-fn merge_population_losses(
-    merged: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+/// The form of a loss of one later population in the merged decode: `None` for
+/// a loss of the whole file, which the first population states.
+pub(in crate::families::standard) fn population_loss(
+    mut loss: cadmpeg_ir::report::loss::LossNote,
     scope: &str,
-) -> Result<(), CodecError> {
-    for mut loss in losses {
-        if cadmpeg_ir::unknown::part::gives_up(&loss.code)
-            || cadmpeg_ir::unknown::part::needs(&loss).is_some()
-        {
-            cadmpeg_ir::unknown::part::rescope_give_up(&mut loss, |id| {
-                Ok(rescope_standard_id(id, scope))
-            })?;
-        } else if STANDARD_FILE_LOSSES
-            .iter()
-            .any(|code| loss.code == code.kind())
-        {
-            continue;
-        } else {
-            loss.message = format!("{scope}: {}", loss.message);
-        }
-        merged.push(loss);
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    if STANDARD_FILE_LOSSES
+        .iter()
+        .any(|code| loss.code == code.kind())
+    {
+        return None;
     }
-    Ok(())
+    loss.message = format!("{scope}: {}", loss.message);
+    Some(loss)
 }
 
 fn rescope_standard_id(text: &str, scope: &str) -> String {
@@ -2010,50 +2041,17 @@ fn rescope_standard_id(text: &str, scope: &str) -> String {
     }
 }
 
-struct StandardPopulationMergeScope<'a, 'b> {
-    scope: &'a str,
-    remap: &'a HashMap<String, String>,
-    ctx: &'a DecodeContext<'b>,
-}
-
-impl EntityRewrite for StandardPopulationMergeScope<'_, '_> {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, Self::Error> {
-        cadmpeg_ir::schema::rewrite::identities(self.ctx, entity, |id: &str| {
-            Ok(self
-                .remap
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| rescope_standard_id(id, self.scope)))
-        })
-    }
-}
-
-fn merge_standard_population_annotations(
-    target: &mut Annotations,
-    mut source: Annotations,
-    scope: &str,
-    remap: &HashMap<String, String>,
+/// Drops the annotations of records that a later population does not bring.
+fn retain_standard_population_annotations(
+    source: Annotations,
     extra_retained: &HashSet<String>,
-) -> Result<Result<(), cadmpeg_ir::annotations::AnnotationIdentityCollision>, CodecError> {
+) -> Annotations {
     let mut keep = |id: &str| is_standard_population_owned_id(id) || extra_retained.contains(id);
+    let mut source = source;
     source.retain_provenance(&mut keep);
     let mut annotations = AnnotationBuilder::resume(source);
     annotations.retain_exactness(keep);
-    source = annotations.build();
-    if let Err(collision) = source.map_ids(|id| {
-        Ok(remap
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| rescope_standard_id(id, scope)))
-    })? {
-        return Ok(Err(collision));
-    }
-    Ok(target.append(source))
+    annotations.build()
 }
 
 fn merge_standard_population_outputs(
@@ -2089,57 +2087,47 @@ fn merge_standard_population_outputs(
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("standard population index overflows usize"))?;
         let scope = format!("population-{ordinal}");
-        let mut population = output.ir;
         let mut next_shared_index = shared_provenance_index.clone();
         let (remap, extra_retained) = prepare_population_shared_remap(
-            &population,
+            &output.ir,
             &output.annotations,
             &scope,
             &mut next_shared_index,
         );
-        retain_standard_population_model(&mut population, &extra_retained);
+        retain_standard_population_model(&mut output.ir, &extra_retained);
+        output.annotations =
+            retain_standard_population_annotations(output.annotations, &extra_retained);
         let population_index = u32::try_from(ordinal)
             .map_err(|_| CodecError::malformed("standard population index does not fit in u32"))?;
         output
             .face_families
             .rescope_standard_population(population_index, |id| rescope_standard_id(id, &scope))?;
-        let mut rewriter = StandardPopulationMergeScope {
-            scope: &scope,
-            remap: &remap,
-            ctx,
+        let renamed = |id: &str| {
+            remap
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| rescope_standard_id(id, &scope))
         };
-        let mut staged_geometry = cadmpeg_ir::brep::Topology::default();
-        let mut staged_model = cadmpeg_ir::document::Model::default();
-        let rewritten = staged_geometry
-            .extend_rewritten(population.geometry, &mut rewriter)
-            .and_then(|()| staged_model.extend_rewritten(population.model, &mut rewriter))
-            .map_err(CodecError::from);
-        if readable(rewritten)?.is_none() {
+        let mapped = crate::families::map_ids(ctx, &mut output, &mut |id| Ok(renamed(id)));
+        let Some(mapped) = readable(mapped)? else {
             refusal.extend([CatiaLossCode::TopologyFbbRowsWithheld.note(
                 "A standard population failed to merge and was withheld while other decoded populations were retained.",
             )]);
             continue;
-        }
-        if let Err(error) = merge_standard_population_annotations(
-            &mut merged.annotations,
-            output.annotations,
-            &scope,
-            &remap,
-            &extra_retained,
-        )? {
+        };
+        let joined = match mapped {
+            Ok(()) => crate::families::join(ctx, merged, &mut output, &renamed, |loss| {
+                population_loss(loss, &scope)
+            })?,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = joined {
             refusal.push_annotation_collision(&error);
             refusal.extend([CatiaLossCode::TopologyFbbRowsWithheld.note(
                 "A standard population hit an annotation collision during merge and was withheld while other decoded populations were retained.",
             )]);
             continue;
         }
-        merged.ir.geometry.append(staged_geometry);
-        merged.ir.model.append(staged_model);
-        merged.admitted_model_entities = merged
-            .admitted_model_entities
-            .checked_add(output.admitted_model_entities)
-            .ok_or_else(|| CodecError::malformed("admitted model entity count overflows usize"))?;
-        merged.face_families.extend(output.face_families);
         attached_topology_count = attached_topology_count
             .checked_add(
                 output
@@ -2169,16 +2157,6 @@ fn merge_standard_population_outputs(
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,
             );
-        }
-        merge_population_losses(&mut merged.report.losses, output.report.losses, &scope)?;
-        for mut part in output.given_up {
-            part.rename_released(ctx, |id| {
-                remap
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_else(|| rescope_standard_id(id, &scope))
-            })?;
-            merged.given_up.push(part);
         }
         shared_provenance_index = next_shared_index;
     }
@@ -2807,55 +2785,14 @@ fn try_decode_standard_population<'a>(
                 distance,
                 parameter_bounds: _,
             } => {
-                let support_id = match support {
-                    crate::families::b5::transfer::ResolvedOffsetSupport::Geometry(support) => {
-                        admitted!(standard_extrusion_support_id(
-                            &mut annotations,
-                            &mut surfaces,
-                            &mut procedural_supports,
-                            support_object_id,
-                            support,
-                            &mut admission,
-                        ))
-                    }
-                    crate::families::b5::transfer::ResolvedOffsetSupport::Extrusion(extrusion) => {
-                        let record_bounds = parameter_record_bounds(extrusion.parameter_bounds);
-                        let support_id = admitted!(crate::resource::compose_u32_id(
-                            &cadmpeg_ir::identity_namespace!(
-                                "catia",
-                                "standard",
-                                "procedural-support"
-                            ),
-                            support_object_id, SurfaceId::mint));
-                        admitted!(annotate(&mut annotations, &support_id, "object_stream_b5_03_2c", None, format_args!("surface:{support_object_id:08x}"), Exactness::ByteExact));
-                        admitted!(admission.charge());
-                        surfaces.push(Surface { source_object: Some(admitted!(cgm_source("surface", support_object_id))), ..Surface::new(support_id.clone(), SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                                record: None,
-                            })) });
-                        let definition = match emit_standard_extrusion_definition(&mut ir, &mut annotations, (&mut surfaces, &mut procedural_supports), (&mut extrusion_definitions, &mut stated_directrices), *extrusion, &mut admission) {
-                            Ok(definition) => definition,
-                            Err(error) => return Some(Err(error)),
-                        };
-                        let construction = admitted!(crate::resource::compose_u32_id(
-                            &cadmpeg_ir::identity_namespace!(
-                                "catia",
-                                "standard",
-                                "procedural-support-definition"
-                            ),
-                            support_object_id, ProceduralSurfaceId::mint));
-                        let procedural =
-                            ProceduralSurface::new(construction, definition, Some(record_bounds));
-                        if surfaces.iter_mut()
-                            .find(|surface| surface.id == support_id)
-                            .is_some_and(|surface| surface.attach(&procedural).is_ok())
-                        {
-                            admitted!(admission.charge());
-                            ir.geometry.procedural_surfaces.push(procedural);
-                        }
-                        procedural_supports.insert(support_object_id, support_id.clone());
-                        support_id
-                    }
-                };
+                let support_id = admitted!(standard_offset_support(
+                    &mut ir,
+                    &mut annotations,
+                    (&mut surfaces, &mut procedural_supports),
+                    (&mut extrusion_definitions, &mut stated_directrices),
+                    (support_object_id, support),
+                    &mut admission,
+                ));
                 (
                     "object_stream_b5_03_30",
                     carrier_object_id,
@@ -3579,13 +3516,16 @@ struct StandardEvidenceStore {
 }
 
 impl StandardEvidenceStore {
-    fn support_at(&self, location: StandardSupportLocation) -> Option<StandardSupportRef<'_>> {
+    fn support_at(
+        evidence: &[Option<StandardSurfaceEvidence>],
+        location: StandardSupportLocation,
+    ) -> Option<StandardSupportRef<'_>> {
         let index = match location {
             StandardSupportLocation::Offset(index) | StandardSupportLocation::Extrusion(index) => {
                 index
             }
         };
-        let procedure = self.evidence.get(index)?.as_ref()?.procedure_ref()?;
+        let procedure = evidence.get(index)?.as_ref()?.procedure_ref()?;
         match (location, procedure) {
             (
                 StandardSupportLocation::Offset(_),
@@ -3600,21 +3540,15 @@ impl StandardEvidenceStore {
     }
 
     fn merge_support(&mut self, object_id: u32, incoming: StandardSupportLocation) {
-        match self.supports.get(&object_id).copied() {
-            Some(None) => {}
-            Some(Some(stored)) => {
-                let same = self
-                    .support_at(stored)
-                    .zip(self.support_at(incoming))
-                    .is_some_and(|(left, right)| left.equivalent(&right));
-                if !same {
-                    self.supports.insert(object_id, None);
-                }
-            }
-            None => {
-                self.supports.insert(object_id, Some(incoming));
-            }
-        }
+        let Self {
+            supports, evidence, ..
+        } = self;
+        let support = |location| Self::support_at(evidence, location);
+        insert_agreeing(supports, object_id, incoming, |&stored, &incoming| {
+            support(stored)
+                .zip(support(incoming))
+                .is_some_and(|(left, right)| left.equivalent(&right))
+        });
     }
 
     fn add(&mut self, tag: u32, evidence: StandardSurfaceEvidence) {
@@ -3651,7 +3585,7 @@ impl StandardEvidenceStore {
                 .get(support_object_id)
                 .copied()
                 .flatten()
-                .and_then(|location| self.support_at(location))
+                .and_then(|location| Self::support_at(&self.evidence, location))
                 .is_some_and(|candidate| {
                     candidate.equivalent(&StandardSupportRef::Offset(support))
                 }),
@@ -3661,7 +3595,7 @@ impl StandardEvidenceStore {
                     .get(&support.surface_object_id)
                     .copied()
                     .flatten()
-                    .and_then(|location| self.support_at(location))
+                    .and_then(|location| Self::support_at(&self.evidence, location))
                     .is_some_and(|candidate| {
                         candidate.equivalent(&StandardSupportRef::Geometry(&support.surface))
                     })
@@ -3882,7 +3816,7 @@ fn standard_object_evidence(
                 parameter_range: first.parameter_range,
             };
 
-            insert_agreeing(&mut edge_support_candidates, edge, evidence, PartialEq::eq);
+            insert_consistent(&mut edge_support_candidates, edge, evidence);
         }
         let scope = crate::families::b5::graph::B5GraphScope::TopologyCarriers;
         let Some(graph) =
@@ -5955,7 +5889,7 @@ fn standard_plane_normals_from_face_frames(
         let Some(normal) = face_frame_vectors.get(face).copied().flatten() else {
             continue;
         };
-        insert_agreeing(&mut candidates, prefix.target, normal, PartialEq::eq);
+        insert_consistent(&mut candidates, prefix.target, normal);
     }
     let mut normals = HashMap::new();
     for (target, normal) in candidates {

@@ -498,3 +498,13 @@ fn a_byte_is_the_nearest_channel_value() {
     assert_eq!(between.to_rgba8(), [128, 0, 255, 77]);
     assert!(!between.is_rgb8());
 }
+
+#[test]
+fn a_full_turn_has_either_sense() {
+    use std::f64::consts::TAU;
+    assert!(super::is_full_turn(TAU, 1.0e-9));
+    assert!(super::is_full_turn(-TAU, 1.0e-9));
+    assert!(super::is_full_turn(360.0_f64.to_radians(), 0.0));
+    assert!(!super::is_full_turn(TAU - 2.0e-9, 1.0e-9));
+    assert!(!super::is_full_turn(0.0, 1.0e-9));
+}

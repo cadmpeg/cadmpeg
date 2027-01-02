@@ -7,6 +7,8 @@
 //! decoded assembly makes for a component further down.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::word::{class_tag_at, LONG_TAG_WORD};
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -23,8 +25,6 @@ use super::AssemblyProjection;
 
 /// Marker that opens a class declaration, and one that ends a reference.
 const FOUR_SET: [u8; 4] = [0xff; 4];
-/// The bit of an object tag that marks a reference to a declared class.
-const CLASS_REFERENCE_BIT: u16 = 0x8000;
 /// The shortest and the longest class name.
 const CLASS_NAME: std::ops::RangeInclusive<usize> = 4..=61;
 /// The most components on one path.
@@ -140,11 +140,8 @@ impl<'a> Archive<'a> {
                 classes.insert(last, class);
                 Some((class, body))
             } else {
-                let body = at.checked_add(2);
-                word(bytes, at)
-                    .filter(|tag| tag & CLASS_REFERENCE_BIT != 0)
-                    .and_then(|tag| classes.get(&u32::from(tag & !CLASS_REFERENCE_BIT)))
-                    .zip(body)
+                class_tag_at(bytes, at)
+                    .and_then(|(index, body)| classes.get(&index).zip(Some(body)))
                     .filter(|(class, body)| opens(bytes, *body, class, &classes))
                     .map(|(class, body)| (*class, body))
             };
@@ -170,7 +167,7 @@ impl<'a> Archive<'a> {
     fn is_short(&self) -> bool {
         self.objects
             .last_key_value()
-            .is_none_or(|(last, _)| *last < u32::from(CLASS_REFERENCE_BIT - 1))
+            .is_none_or(|(last, _)| *last < u32::from(LONG_TAG_WORD))
     }
 
     /// The object of `class` that `at` states, in place or by its index, and
@@ -276,9 +273,8 @@ fn opens(bytes: &[u8], at: usize, class: &[u8], classes: &Classes<'_>) -> bool {
         LIST => View::u32_le_at(bytes, at).is_some_and(|count| count != 0 && count < MAX_PATH),
         CONTEXT | CHAIN => starts_with(bytes, at, &[0, 0]),
         FEATURE | FEATURE_OBJECT => word(bytes, at).is_some_and(|word| word != 0),
-        STATE_OWNER => word(bytes, at)
-            .filter(|tag| tag & CLASS_REFERENCE_BIT != 0)
-            .and_then(|tag| classes.get(&u32::from(tag & !CLASS_REFERENCE_BIT)))
+        STATE_OWNER => class_tag_at(bytes, at)
+            .and_then(|(index, _)| classes.get(&index))
             .is_some_and(|class| *class == STATE),
         _ => true,
     }
@@ -537,7 +533,7 @@ fn sole(values: &BTreeSet<bool>) -> Option<bool> {
 }
 
 /// The placed instances of each definition by name.
-struct Instances<'a> {
+pub(super) struct Instances<'a> {
     root: Option<&'a str>,
     /// The index of the occurrence, or `None` where two have the name.
     named: BTreeMap<(&'a str, &'a str), Option<usize>>,
@@ -546,7 +542,7 @@ struct Instances<'a> {
 }
 
 impl<'a> Instances<'a> {
-    fn of(projection: &'a AssemblyProjection) -> Self {
+    pub(super) fn of(projection: &'a AssemblyProjection) -> Self {
         let owners: HashMap<_, _> =
             cadmpeg_ir::products::first_listing(&projection.definitions, |definition| {
                 &definition.occurrences
@@ -554,10 +550,7 @@ impl<'a> Instances<'a> {
         let mut named = BTreeMap::new();
         for (index, occurrence) in projection.occurrences.iter().enumerate() {
             if let (Some(owner), Some(name)) = (owners.get(&occurrence.id), &occurrence.name) {
-                named
-                    .entry((owner.id.as_str(), name.as_str()))
-                    .and_modify(|index| *index = None)
-                    .or_insert(Some(index));
+                insert_unique(&mut named, (owner.id.as_str(), name.as_str()), index);
             }
         }
         Self {
@@ -577,7 +570,7 @@ impl<'a> Instances<'a> {
 
     /// The occurrences that `path` leads to from the root definition, by
     /// index, or `None` where a name is missing or not unique.
-    fn resolve(&self, path: &'a [String]) -> Option<Vec<usize>> {
+    pub(super) fn resolve(&self, path: &'a [String]) -> Option<Vec<usize>> {
         let mut definition = self.root?;
         let mut steps = Vec::new();
         for name in path {

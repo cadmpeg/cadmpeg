@@ -523,7 +523,12 @@ fn build_preview_block(base_abs_offset: u32, png: bool) -> Vec<u8> {
 
 fn push_meta_string(out: &mut Vec<u8>, s: &str, utf16: bool) {
     if utf16 {
-        let units: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+        // U+E000 stands for an unpaired surrogate, which a `str` cannot hold.
+        let units: Vec<u16> = s
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .map(|unit| if unit == 0xe000 { 0xd800 } else { unit })
+            .collect();
         out.extend_from_slice(&u16::try_from(units.len()).unwrap().to_le_bytes());
         for u in units {
             out.extend_from_slice(&u.to_le_bytes());
@@ -610,6 +615,8 @@ pub(crate) enum DbFault {
     FalseHandleStreamSize,
     UnconsumedBits,
     UnparsedClass,
+    /// The one class name holds an unpaired surrogate.
+    UnpairedClassName,
     SecondHeaderFallback,
     Encrypted,
 }
@@ -698,7 +705,16 @@ fn build_classes_section(version: DwgVersion, maint: u8, classes: &[(u16, &str, 
         if version.is_at_least_r2007() {
             strs.write_tu("TestApp");
             strs.write_tu("TestCpp");
-            strs.write_tu(dxf);
+            // U+E000 stands for an unpaired surrogate, which a `str` cannot hold.
+            let units: Vec<u16> = dxf
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .map(|unit| if unit == 0xe000 { 0xd800 } else { unit })
+                .collect();
+            strs.write_bs(u16::try_from(units.len()).unwrap());
+            for unit in units {
+                strs.write_rs(unit);
+            }
         } else {
             body.write_tv("TestApp");
             body.write_tv("TestCpp");
@@ -1368,10 +1384,10 @@ pub(crate) fn build_db_dwg(
 ) -> Vec<u8> {
     let version = DwgVersion::from_tag(version_tag).unwrap();
     let maint = 4_u8;
-    let classes: &[(u16, &str, u16)] = if fault == DbFault::UnparsedClass {
-        &[(500, "MY_CUSTOM_WIDGET", 0x1F3)]
-    } else {
-        &[]
+    let classes: &[(u16, &str, u16)] = match fault {
+        DbFault::UnparsedClass => &[(500, "MY_CUSTOM_WIDGET", 0x1F3)],
+        DbFault::UnpairedClassName => &[(500, "MY_\u{e000}", 0x1F3)],
+        _ => &[],
     };
     let hdr_sec = build_header_section(version, maint, insunits);
     let cls_sec = build_classes_section(version, maint, classes);

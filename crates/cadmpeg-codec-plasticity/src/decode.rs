@@ -65,6 +65,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 cadmpeg_core::nonblank_const!("plasticity.thumbnail_format"),
                 if info.is_png { "png" } else { "unknown" }.to_owned(),
             );
+            if info.is_png && (info.width.is_none() || info.height.is_none()) {
+                losses.push(
+                    PlasticityLossCode::PreviewUnreadable
+                        .note("the THMB preview header does not read; its size is not stated"),
+                );
+            }
             if !info.is_png {
                 losses.push(
                     PlasticityLossCode::ContainerNoncanonical
@@ -415,6 +421,7 @@ fn apply_manifest_scene(
 
     let mut appearance_by_material: BTreeMap<usize, AppearanceId> = BTreeMap::new();
     let mut color_space_used = false;
+    let mut refused_colors = BTreeSet::new();
     for (mat_idx, mat) in manifest.materials.iter().enumerate() {
         let app_id = AppearanceId::from(Identity::compose(
             &cadmpeg_ir::identity_namespace!("plasticity", "manifest", "appearance"),
@@ -424,7 +431,11 @@ fn apply_manifest_scene(
         appearance.name.clone_from(&mat.name);
         if let Some(ref pbr) = mat.pbr_metallic_roughness {
             if let Some(rgba) = pbr.base_color {
-                if let Some(color) = Color::new(rgba[0], rgba[1], rgba[2], rgba[3]) {
+                let judged = Color::with_alpha_or_opaque(rgba[0], rgba[1], rgba[2], rgba[3]);
+                if judged.is_none_or(|(_, alpha_refused)| alpha_refused) {
+                    refused_colors.insert(mat_idx);
+                }
+                if let Some((color, _)) = judged {
                     appearance.base_color = Some(color);
                     color_space_used = true;
                 }
@@ -432,6 +443,12 @@ fn apply_manifest_scene(
         }
         ir.model.appearances.push(appearance);
         appearance_by_material.insert(mat_idx, app_id);
+    }
+    if !refused_colors.is_empty() {
+        losses.push(PlasticityLossCode::MaterialColorRefused.note(format!(
+            "{} material base color(s) state a channel outside 0 to 1; a wrong alpha leaves the color opaque, a wrong red, green or blue leaves no color",
+            refused_colors.len()
+        )));
     }
     if color_space_used {
         losses.push(PlasticityLossCode::MaterialColorAssumed.note(

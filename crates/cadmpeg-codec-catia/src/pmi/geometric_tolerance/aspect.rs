@@ -60,7 +60,7 @@ pub(super) fn identity(target: &PmiTarget) -> Option<&str> {
     }
 }
 
-impl<'a> Graph<'a, '_> {
+impl<'a> Graph<'a, '_, '_> {
     /// Adds the geometry of each component of `aspect`. A component without a
     /// current face, edge, or plane adds its own source identity.
     pub(super) fn aspect(

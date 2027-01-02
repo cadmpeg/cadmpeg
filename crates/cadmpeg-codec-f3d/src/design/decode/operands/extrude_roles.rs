@@ -2,7 +2,7 @@
 //! Extrude face roles and body target groups.
 
 use super::construction_groups::{extrude_operand_role, PendingExtrudeRole};
-use crate::design::extrude_travel::start_group_unclosed;
+use crate::design::extrude_travel::{start_group_unclosed, LimitGroups};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
@@ -201,6 +201,36 @@ pub(in crate::design) fn assign_slotted_extrude_face_targets(
             };
         }
     }
+}
+
+/// Whether the first of two sides that end at targets names no target group: the
+/// seventh slot is absent, no group holds a shape target, and the fifth slot names
+/// the one termination group.
+pub(in crate::design) fn first_target_is_absent(
+    scope: &DesignParameterScope,
+    groups: &[DesignConstructionOperandGroup],
+    slots: Option<[Option<u32>; 7]>,
+) -> bool {
+    let Some([_, _, _, _, Some(second), _, None]) = slots else {
+        return false;
+    };
+    let mut ends = groups
+        .iter()
+        .filter(|group| group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination));
+    scope
+        .extrude_prologue()
+        .and_then(DesignExtrudePrologue::extent)
+        .is_some_and(|extent| {
+            matches!(
+                extent,
+                DesignExtrudeExtent::TwoSidedToFaces
+                    | DesignExtrudeExtent::TwoSidedToTargetsOptionZero
+                    | DesignExtrudeExtent::TwoSidedToTargetsOptionTwo
+            )
+        })
+        && !groups.iter().any(LimitGroups::shape)
+        && ends.next().map(|group| group.record_index) == Some(second)
+        && ends.next().is_none()
 }
 
 /// Return the Extrude groups that select bodies to their source role.

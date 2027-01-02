@@ -29,6 +29,8 @@ use crate::sole::sole;
 use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::mfc_string;
 
+use super::{merge, Choice, Layer};
+
 /// The most own words an identity class writes (`sldprt.md` §2.3).
 const IDENTITY_OWN_WORDS: usize = 3;
 
@@ -42,13 +44,6 @@ pub(crate) struct Inputs<'a> {
     pub(crate) bodies: &'a [NativeIdentity<BodyId>],
 }
 
-#[derive(Clone)]
-pub(crate) struct Choice {
-    pub(crate) rank: u8,
-    pub(crate) ordinal: usize,
-    pub(crate) definition: Option<AppearanceDefinition>,
-}
-
 #[derive(Default)]
 pub(crate) struct Plan {
     pub(crate) faces: BTreeMap<FaceId, Choice>,
@@ -56,28 +51,16 @@ pub(crate) struct Plan {
     pub(crate) unresolved: usize,
     pub(crate) unresolved_details: Vec<super::UnresolvedAppearanceBinding>,
     pub(crate) assumed: Vec<super::AssumedFaceTarget>,
+    /// The features whose colour no face can take: the scope has none of their faces, or each
+    /// stores a colour.
+    pub(crate) settled_sources: BTreeSet<FeatureSourceId>,
+    /// The colours that are taken from a display state that the stream does not state as shown.
+    pub(crate) assumed_states: Vec<String>,
+    /// The texture images that faces lack, which have the colour below the image.
+    pub(crate) images: Vec<String>,
 }
 
-fn merge(choices: &mut BTreeMap<FaceId, Choice>, face: FaceId, incoming: Choice) {
-    match choices.entry(face) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(incoming);
-        }
-        std::collections::btree_map::Entry::Occupied(mut entry) => {
-            let previous = entry.get_mut();
-            if incoming.rank > previous.rank {
-                *previous = incoming;
-            } else if incoming.rank == previous.rank
-                && previous.definition.as_ref().map(|d| d.color)
-                    != incoming.definition.as_ref().map(|d| d.color)
-            {
-                previous.definition = None;
-            }
-        }
-    }
-}
-
-fn named_configuration<'a>(
+pub(super) fn named_configuration<'a>(
     configurations: &'a [Configuration],
     key: &str,
 ) -> Option<&'a Configuration> {
@@ -146,7 +129,7 @@ pub(super) fn selected_bodies(
         .map(|bodies| bodies.iter().cloned().collect()))
 }
 
-fn faces_of_bodies(geometry: &Topology, bodies: &BTreeSet<BodyId>) -> BTreeSet<FaceId> {
+pub(super) fn faces_of_bodies(geometry: &Topology, bodies: &BTreeSet<BodyId>) -> BTreeSet<FaceId> {
     geometry
         .faces_of_bodies(|body| bodies.contains(body))
         .map(|face| face.id.clone())
@@ -209,29 +192,16 @@ fn identity_head(bytes: &[u8], head: usize) -> Option<(u32, u32)> {
     Some((producer, timestamp))
 }
 
-fn abutting_identity<'a>(
-    bytes: &[u8],
-    at: usize,
-    declared: &BTreeMap<usize, &'a str>,
-) -> Option<(usize, Option<&'a str>)> {
-    let mut unclassified = None;
-    for words in 0..=IDENTITY_OWN_WORDS {
-        let Some(head) = words
+/// Every identity head that ends up to `IDENTITY_OWN_WORDS` words before `at`,
+/// shortest own-word run first.
+fn abutting_heads(bytes: &[u8], at: usize) -> impl DoubleEndedIterator<Item = usize> + '_ {
+    (0..=IDENTITY_OWN_WORDS).filter_map(move |words| {
+        let head = words
             .checked_mul(4_usize)
             .and_then(|word_bytes| hop::LEN.checked_add(word_bytes))
-            .and_then(|total| at.checked_sub(total))
-        else {
-            continue;
-        };
-        if identity_head(bytes, head).is_none() {
-            continue;
-        }
-        if let Some(&name) = declared.get(&head) {
-            return Some((head, Some(name)));
-        }
-        unclassified.get_or_insert(head);
-    }
-    unclassified.map(|head| (head, None))
+            .and_then(|total| at.checked_sub(total))?;
+        identity_head(bytes, head).map(|_| head)
+    })
 }
 
 fn faces_with_list(faces: &[NativeIdentity<FaceId>], list: &[u32]) -> BTreeSet<FaceId> {
@@ -280,19 +250,6 @@ fn faces_with_words(
         .collect()
 }
 
-/// The words of an identity object's own-word run, longest first, at least one
-/// word. The object can end up to two words before the record it targets
-/// (`sldprt.md` §8). A run that compares no word names a face on the producer
-/// and the timestamp alone, which the record does not state.
-fn own_word_runs(own: &[u8]) -> impl Iterator<Item = &[u8]> {
-    (1..=own.len() / 4).rev().map(move |words| {
-        match words.checked_mul(4_usize).and_then(|end| own.get(..end)) {
-            Some(slice) => slice,
-            None => own,
-        }
-    })
-}
-
 enum FaceScope {
     Face {
         face: FaceId,
@@ -309,21 +266,43 @@ fn appearance_face(
     inputs: &Inputs<'_>,
     colour: Color,
 ) -> FaceScope {
-    let Some((head, class)) = abutting_identity(bytes, at, declared) else {
+    let declared_head =
+        abutting_heads(bytes, at).find_map(|head| Some((head, *declared.get(&head)?)));
+    let words_match = || {
+        (1..=IDENTITY_OWN_WORDS).rev().find_map(|words| {
+            abutting_heads(bytes, at).rev().find_map(|head| {
+                let (producer, timestamp) = identity_head(bytes, head)?;
+                let run = bytes
+                    .get(head.checked_add(hop::LEN)?..at)?
+                    .get(..words.checked_mul(4_usize)?)?;
+                let faces = faces_with_words(inputs.faces, producer, timestamp, run);
+                (faces.len() == 1).then_some((head, faces))
+            })
+        })
+    };
+    let matched = match declared_head {
+        Some(_) => None,
+        None => words_match(),
+    };
+    let Some(head) = declared_head
+        .map(|(head, _)| head)
+        .or_else(|| matched.as_ref().map(|(head, _)| *head))
+        .or_else(|| abutting_heads(bytes, at).next())
+    else {
         return FaceScope::Unresolved(String::new(), "the record carries no identity object");
     };
     let Some((producer, timestamp)) = identity_head(bytes, head) else {
         return FaceScope::Unresolved(String::new(), "the identity object has no head");
     };
     let identity = format!("{producer}:{timestamp}");
-    let Some(own) = head
-        .checked_add(hop::LEN)
-        .and_then(|start| bytes.get(start..at))
-    else {
-        return FaceScope::Unresolved(identity, "the identity object runs past the record");
-    };
-    let named = match class {
-        Some(name) => {
+    let named = match declared_head {
+        Some((_, name)) => {
+            let Some(own) = head
+                .checked_add(hop::LEN)
+                .and_then(|start| bytes.get(start..at))
+            else {
+                return FaceScope::Unresolved(identity, "the identity object runs past the record");
+            };
             let Some(run) = hops::own_words(name)
                 .and_then(|words| words.checked_mul(4_usize))
                 .and_then(|end| own.get(..end))
@@ -343,12 +322,7 @@ fn appearance_face(
                 }
             }
         }
-        None => own_word_runs(own)
-            .find_map(|run| {
-                let faces = faces_with_words(inputs.faces, producer, timestamp, run);
-                (faces.len() == 1).then_some(faces)
-            })
-            .unwrap_or_default(),
+        None => matched.map(|(_, faces)| faces).unwrap_or_default(),
     };
     let Some(face) = sole(named) else {
         return FaceScope::Unresolved(identity, "the identity object names no single current face");
@@ -377,7 +351,7 @@ fn appearance_face(
     }
 }
 
-fn bump_unresolved(plan: &mut Plan, by: usize) {
+pub(super) fn bump_unresolved(plan: &mut Plan, by: usize) {
     if let Some(next) = plan.unresolved.checked_add(by) {
         plan.unresolved = next;
     } else {
@@ -404,13 +378,73 @@ fn unresolved_face_scope(
         });
 }
 
-#[derive(Clone)]
-struct FeatureFaces {
-    resolved: BTreeSet<FaceId>,
-    uncertain: BTreeSet<FaceId>,
+#[derive(Clone, Default)]
+pub(super) struct FeatureFaces {
+    pub(super) resolved: BTreeSet<FaceId>,
+    pub(super) uncertain: BTreeSet<FaceId>,
 }
 
-fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<FeatureFaces> {
+/// The faces that the feature made and those that its object can name. `None` where the feature made
+/// no face, or where it or its object is not unique.
+pub(super) fn feature_faces(
+    inputs: &Inputs<'_>,
+    source: u32,
+    timestamp: u32,
+) -> Option<FeatureFaces> {
+    let object = feature_object(inputs, source)?;
+    let faces: BTreeSet<_> = inputs
+        .faces
+        .iter()
+        .filter(|identity| {
+            identity.values.get(1) == Some(&source) && identity.values.get(2) == Some(&timestamp)
+        })
+        .map(|identity| identity.target.clone())
+        .collect();
+    (!faces.is_empty()).then(|| FeatureFaces {
+        uncertain: object.other_faces(inputs, &faces),
+        resolved: faces,
+    })
+}
+
+/// The faces that the object of a feature without a face of its own can name. `None` where the
+/// feature or its object is not unique.
+pub(super) fn faces_of_others(inputs: &Inputs<'_>, source: u32) -> Option<FeatureFaces> {
+    let resolved = BTreeSet::new();
+    let uncertain = feature_object(inputs, source)?.other_faces(inputs, &resolved);
+    Some(FeatureFaces {
+        resolved,
+        uncertain,
+    })
+}
+
+/// The producers and timestamps of the faces that the one object of a feature names.
+struct FeatureObject {
+    uncertain_sources: BTreeSet<(u32, u32)>,
+    unsupported_path: bool,
+}
+
+impl FeatureObject {
+    fn other_faces(&self, inputs: &Inputs<'_>, faces: &BTreeSet<FaceId>) -> BTreeSet<FaceId> {
+        inputs
+            .faces
+            .iter()
+            .filter(|identity| {
+                !faces.contains(&identity.target)
+                    && (self.unsupported_path
+                        || identity
+                            .values
+                            .get(1)
+                            .zip(identity.values.get(2))
+                            .is_some_and(|(source, timestamp)| {
+                                self.uncertain_sources.contains(&(*source, *timestamp))
+                            }))
+            })
+            .map(|identity| identity.target.clone())
+            .collect()
+    }
+}
+
+fn feature_object(inputs: &Inputs<'_>, source: u32) -> Option<FeatureObject> {
     let candidates = inputs
         .histories
         .iter()
@@ -432,14 +466,6 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
     let [object] = objects.as_slice() else {
         return None;
     };
-    let faces: BTreeSet<_> = inputs
-        .faces
-        .iter()
-        .filter(|identity| {
-            identity.values.get(1) == Some(&source) && identity.values.get(2) == Some(&timestamp)
-        })
-        .map(|identity| identity.target.clone())
-        .collect();
     let mut uncertain_sources = BTreeSet::new();
     let mut unsupported_path = false;
     for class in crate::tessellation::class_intervals(object)
@@ -471,31 +497,34 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
         }
         unsupported_path |= paths == 0;
     }
-    let uncertain = inputs
-        .faces
-        .iter()
-        .filter(|identity| {
-            !faces.contains(&identity.target)
-                && (unsupported_path
-                    || identity
-                        .values
-                        .get(1)
-                        .zip(identity.values.get(2))
-                        .is_some_and(|(source, timestamp)| {
-                            uncertain_sources.contains(&(*source, *timestamp))
-                        }))
-        })
-        .map(|identity| identity.target.clone())
-        .collect();
-    (!faces.is_empty()).then_some(FeatureFaces {
-        resolved: faces,
-        uncertain,
+    Some(FeatureObject {
+        uncertain_sources,
+        unsupported_path,
+    })
+}
+
+pub(super) fn sections<'a>(scan: &'a ContainerScan<'_>) -> impl Iterator<Item = Section<'a>> {
+    scan.sections().filter(|section| {
+        matches!(
+            section.name(),
+            Some("ThirdPtyStore/VisualStates" | "ThirdPtyStore/VisualStates__ZLB")
+        )
     })
 }
 
 pub(crate) fn resolve(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
+    inputs: Inputs<'_>,
+) -> Result<Plan, CodecError> {
+    super::component_colours::resolve(ctx, scan, inputs)
+}
+
+/// The colours that a search for appearance records finds in `sections`, for the streams that
+/// [`super::component_colours`] does not read.
+pub(super) fn search(
+    ctx: &DecodeContext<'_>,
+    sections: &[Section<'_>],
     inputs: Inputs<'_>,
 ) -> Result<Plan, CodecError> {
     let mut plan = Plan::default();
@@ -505,12 +534,7 @@ pub(crate) fn resolve(
         .filter_map(|identity| Some((*identity.values.get(1)?, *identity.values.get(2)?)))
         .collect();
     let mut feature_cache = BTreeMap::<(u32, u32), Option<FeatureFaces>>::new();
-    for section in scan.sections().filter(|section| {
-        matches!(
-            section.name(),
-            Some("ThirdPtyStore/VisualStates" | "ThirdPtyStore/VisualStates__ZLB")
-        )
-    }) {
+    for &section in sections {
         let bytes = section.payload();
         let classes = crate::tessellation::class_intervals(bytes);
         let Some(bodies) = selected_bodies(ctx, bytes, &inputs.read.configurations)? else {
@@ -579,7 +603,7 @@ pub(crate) fn resolve(
                                 &mut plan.faces,
                                 face.clone(),
                                 Choice {
-                                    rank: 1,
+                                    layer: Layer::Part,
                                     ordinal: section.ordinal(),
                                     definition: Some(definition.clone()),
                                 },
@@ -588,12 +612,12 @@ pub(crate) fn resolve(
                     }
                 }
             }
-            let rank = match class.name.as_str() {
-                "moCompHolder_c" => 1,
-                "moCompSolidBody_c" => 2,
-                "moCompFeature_c" => 3,
-                "moCompFace_c" => 4,
-                name if crate::word::is_surf_id_rep_class(name) => 4,
+            let layer = match class.name.as_str() {
+                "moCompHolder_c" => Layer::Part,
+                "moCompSolidBody_c" => Layer::Body,
+                "moCompFeature_c" => Layer::Feature,
+                "moCompFace_c" => Layer::Face,
+                name if crate::word::is_surf_id_rep_class(name) => Layer::Face,
                 _ => continue,
             };
             let Some(last_record) = class.content.end().checked_sub(record::LEN - 1) else {
@@ -603,7 +627,7 @@ pub(crate) fn resolve(
                 let Some(definition) = record_definition(section, bytes, at) else {
                     continue;
                 };
-                if rank == 4 {
+                if layer == Layer::Face {
                     let resolved = match appearance_face(
                         bytes,
                         at,
@@ -620,6 +644,7 @@ pub(crate) fn resolve(
                                 plan.assumed.push(super::AssumedFaceTarget {
                                     owner_class: class.name.clone(),
                                     identity,
+                                    reason: super::NO_STORED_COLOUR,
                                     source_offset: at,
                                     packed_hex: definition.packed_hex.clone(),
                                 });
@@ -628,7 +653,7 @@ pub(crate) fn resolve(
                                 &mut plan.faces,
                                 face.clone(),
                                 Choice {
-                                    rank: 4,
+                                    layer: Layer::Face,
                                     ordinal: section.ordinal(),
                                     definition: Some(definition),
                                 },
@@ -658,7 +683,7 @@ pub(crate) fn resolve(
                                 &mut plan.faces,
                                 target.clone(),
                                 Choice {
-                                    rank: 4,
+                                    layer: Layer::Face,
                                     ordinal: section.ordinal(),
                                     definition: None,
                                 },
@@ -667,23 +692,25 @@ pub(crate) fn resolve(
                     }
                     continue;
                 }
-                let targets = match rank {
-                    1 => Some(scope.clone()),
-                    2 => body_identity(&bytes[class.content.start()..class.content.end()])
-                        .and_then(|value| {
-                            let candidates: BTreeSet<_> = inputs
-                                .bodies
-                                .iter()
-                                .filter(|identity| {
-                                    identity.values.as_slice() == [value]
-                                        && bodies.contains(&identity.target)
-                                })
-                                .map(|identity| identity.target.clone())
-                                .collect();
-                            (candidates.len() == 1)
-                                .then(|| faces_of_bodies(inputs.geometry, &candidates))
-                        }),
-                    3 => {
+                let targets = match layer {
+                    Layer::Part => Some(scope.clone()),
+                    Layer::Body => body_identity(
+                        &bytes[class.content.start()..class.content.end()],
+                    )
+                    .and_then(|value| {
+                        let candidates: BTreeSet<_> = inputs
+                            .bodies
+                            .iter()
+                            .filter(|identity| {
+                                identity.values.as_slice() == [value]
+                                    && bodies.contains(&identity.target)
+                            })
+                            .map(|identity| identity.target.clone())
+                            .collect();
+                        (candidates.len() == 1)
+                            .then(|| faces_of_bodies(inputs.geometry, &candidates))
+                    }),
+                    Layer::Feature => {
                         let source = at
                             .checked_add(record::FEATURE_SOURCE_ID)
                             .and_then(|off| View::u32_le_at(bytes, off));
@@ -724,7 +751,7 @@ pub(crate) fn resolve(
                                     &mut plan.faces,
                                     face.clone(),
                                     Choice {
-                                        rank: 3,
+                                        layer: Layer::Feature,
                                         ordinal: section.ordinal(),
                                         definition: None,
                                     },
@@ -736,7 +763,7 @@ pub(crate) fn resolve(
                             Some(faces.resolved)
                         })
                     }
-                    _ => None,
+                    Layer::Face | Layer::Thread => None,
                 };
                 if let Some(targets) = targets {
                     for target in targets.intersection(&scope) {
@@ -744,7 +771,7 @@ pub(crate) fn resolve(
                             &mut plan.faces,
                             target.clone(),
                             Choice {
-                                rank,
+                                layer,
                                 ordinal: section.ordinal(),
                                 definition: Some(definition.clone()),
                             },
@@ -755,9 +782,9 @@ pub(crate) fn resolve(
                     plan.unresolved_details
                         .push(super::UnresolvedAppearanceBinding {
                             owner_class: class.name.clone(),
-                            identity: match rank {
-                                2 => "body".to_owned(),
-                                3 => at
+                            identity: match layer {
+                                Layer::Body => "body".to_owned(),
+                                Layer::Feature => at
                                     .checked_add(record::FEATURE_SOURCE_ID)
                                     .and_then(|off| View::u32_le_at(bytes, off))
                                     .map(|source| source.to_string())
@@ -778,7 +805,7 @@ pub(crate) fn resolve(
                             &mut plan.faces,
                             target.clone(),
                             Choice {
-                                rank,
+                                layer,
                                 ordinal: section.ordinal(),
                                 definition: None,
                             },

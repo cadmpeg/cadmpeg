@@ -339,3 +339,21 @@ fn v8_reports_body_scan_capped_when_model_headers_exceed_bound() {
         .iter()
         .any(|loss| DgnLossCode::BodyScanCapped.matches(loss)));
 }
+
+#[test]
+fn a_v8_stream_with_a_broken_chain_is_given_up_and_reported_once() {
+    let mut bytes = synthetic_v8_document(true);
+    cadmpeg_test_support::compound::break_stream_chain(&mut bytes, "Dgn~H");
+    let decoded = decode_bytes(&bytes, DecodeDepth::Design);
+    let losses = &decoded.report().losses;
+    assert!(!losses
+        .iter()
+        .any(|note| DgnLossCode::ContainerNoncanonical.matches(note)));
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|note| note.code.local_code() == "record.unreadable")
+            .count(),
+        1
+    );
+}

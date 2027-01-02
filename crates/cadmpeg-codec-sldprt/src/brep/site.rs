@@ -95,6 +95,9 @@ pub(crate) fn append_entity_facts(target: &mut entity::Facts, mut source: entity
         .append(&mut source.face_color_versions);
     target.face_atoms.append(&mut source.face_atoms);
     target.face_payloads.append(&mut source.face_payloads);
+    target
+        .wrapped_face_payloads
+        .append(&mut source.wrapped_face_payloads);
     target.body_payloads.append(&mut source.body_payloads);
     target.face_keys.append(&mut source.face_keys);
     target.body_modifiers.append(&mut source.body_modifiers);
@@ -208,6 +211,16 @@ pub(crate) fn bind_face_facts(
             });
         }
     }
+    for (owner, values) in
+        attrib::distinct_payloads(std::mem::take(&mut entity_facts.wrapped_face_payloads))
+    {
+        if let Some(face) = emitted_faces.get(id_face(owner).as_str()) {
+            extras.wrapped_face_identities.push(attrib::NativeIdentity {
+                target: (*face).clone(),
+                values,
+            });
+        }
+    }
     for (owner, values) in attrib::unique_payloads(std::mem::take(&mut entity_facts.face_keys)) {
         if let (Some(face), [key]) = (
             emitted_faces.get(id_face(owner).as_str()),
@@ -298,6 +311,8 @@ pub(crate) struct HostExtras {
     pub(crate) face_colors: Vec<OwnedFaceColor>,
     pub(crate) face_atoms: Vec<attrib::FaceAtom>,
     pub(crate) native_face_identities: Vec<attrib::NativeIdentity<FaceId>>,
+    /// The face lists that wrap the list of another face.
+    pub(crate) wrapped_face_identities: Vec<attrib::NativeIdentity<FaceId>>,
     pub(crate) face_keys: Vec<(FaceId, u32)>,
     pub(crate) native_body_identities: Vec<attrib::NativeIdentity<BodyId>>,
     pub(crate) sequences: StreamSequences,
@@ -330,6 +345,8 @@ pub(crate) struct Brep {
     pub(crate) face_colors: Vec<OwnedFaceColor>,
     pub(crate) face_atoms: Vec<attrib::FaceAtom>,
     pub(crate) native_face_identities: Vec<attrib::NativeIdentity<FaceId>>,
+    /// The face lists that wrap the list of another face.
+    pub(crate) wrapped_face_identities: Vec<attrib::NativeIdentity<FaceId>>,
     pub(crate) face_keys: Vec<(FaceId, u32)>,
     pub(crate) native_body_identities: Vec<attrib::NativeIdentity<BodyId>>,
     pub(crate) body_linear_precisions: Vec<cadmpeg_ir::scalar::PositiveLength>,
@@ -375,6 +392,7 @@ impl Brep {
             face_colors: extras.face_colors,
             face_atoms: extras.face_atoms,
             native_face_identities: extras.native_face_identities,
+            wrapped_face_identities: extras.wrapped_face_identities,
             face_keys: extras.face_keys,
             native_body_identities: extras.native_body_identities,
             body_linear_precisions: body_linear_precision.into_iter().collect(),
@@ -478,7 +496,11 @@ impl Brep {
         for atom in &mut self.face_atoms {
             atom.face = qualified(&atom.face, &tail);
         }
-        for identity in &mut self.native_face_identities {
+        for identity in self
+            .native_face_identities
+            .iter_mut()
+            .chain(&mut self.wrapped_face_identities)
+        {
             identity.target = qualified(&identity.target, &tail);
         }
         for (face, _) in &mut self.face_keys {

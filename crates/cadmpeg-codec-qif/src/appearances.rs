@@ -45,6 +45,8 @@ pub(crate) struct QifAppearanceSpec {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct QifAppearanceInventory {
     pub(crate) entries: Vec<QifAppearanceSpec>,
+    /// The `<Color>` and `<Transparency>` values that do not read.
+    pub(crate) unread: usize,
 }
 
 impl QifAppearanceInventory {
@@ -55,7 +57,7 @@ impl QifAppearanceInventory {
         qif_id: u64,
         capped: &mut bool,
     ) {
-        if let Some(spec) = parse_color_and_transparency(node, kind, qif_id) {
+        if let Some(spec) = parse_color_and_transparency(node, kind, qif_id, &mut self.unread) {
             if self.entries.len() >= MAX_PRODUCT_NODES {
                 *capped = true;
                 return;
@@ -79,24 +81,23 @@ pub(crate) fn parse_color_and_transparency(
     node: Node<'_, '_>,
     kind: QifAppearanceKind,
     qif_id: u64,
+    unread: &mut usize,
 ) -> Option<QifAppearanceSpec> {
     let mut rgb = None;
     let mut transparency = None;
     for child in node.children().filter(Node::is_element) {
         match child.tag_name().name() {
-            "Color" => {
-                if let Some(parsed) = parse_qif_color(child) {
-                    rgb = Some(parsed);
-                }
-            }
-            "Transparency" => {
-                if let Some(t) = trimmed_text(child)
-                    .and_then(|s| parse_finite_f64(&s))
-                    .filter(|&v| (0.0..=1.0).contains(&v))
-                {
-                    transparency = Some(t);
-                }
-            }
+            "Color" => match parse_qif_color(child) {
+                Some(parsed) => rgb = Some(parsed),
+                None => *unread = unread.checked_add(1).unwrap_or(*unread),
+            },
+            "Transparency" => match trimmed_text(child)
+                .and_then(|s| parse_finite_f64(&s))
+                .filter(|&v| (0.0..=1.0).contains(&v))
+            {
+                Some(t) => transparency = Some(t),
+                None => *unread = unread.checked_add(1).unwrap_or(*unread),
+            },
             _ => {}
         }
     }

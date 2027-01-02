@@ -2,15 +2,14 @@
 //! The placed instances of a document's bodies, with the refusals in the terms
 //! of the measurement.
 
-use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::products::{instance_bodies, Occurrence, ProductDefinition};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::queries::placed::{placed_instances, PlacementRefusal};
+use cadmpeg_ir::queries::{CurrentProducts, Shows};
 use cadmpeg_ir::CadIr;
 
 pub(crate) use cadmpeg_ir::queries::placed::PlacedInstance;
 
 use crate::reason::UnavailableReason;
-use crate::FastMap;
 
 #[derive(Debug, Clone)]
 pub(crate) struct EnumerationFailure {
@@ -33,32 +32,35 @@ pub(crate) fn enumerate_instances(
     })
 }
 
-pub(crate) fn path_cycles(path: &[&Occurrence]) -> bool {
-    let Some((last, earlier)) = path.split_last() else {
-        return false;
-    };
-    earlier.iter().any(|entry| entry.id == last.id)
-}
-
-pub(crate) fn resolve_shown_bodies<'ir>(
-    from: &'ir ProductDefinition,
-    definition: &'ir ProductDefinition,
-    path: &[&'ir Occurrence],
-    definitions: &FastMap<&'ir str, &'ir ProductDefinition>,
-) -> &'ir [BodyId] {
-    instance_bodies(from, path, |id| definitions.get(id.as_str()).copied())
-        .unwrap_or(&definition.bodies)
-}
-
-pub(crate) fn owned_occurrences<'ir>(
-    definition: &'ir ProductDefinition,
-    occurrences: &FastMap<&'ir str, &'ir Occurrence>,
-) -> Vec<&'ir Occurrence> {
-    definition
-        .occurrences
-        .iter()
-        .filter_map(|id| occurrences.get(id.as_str()).copied())
-        .collect()
+/// Visits the bodies that each instance of `products` shows, from the entry
+/// `top` at the path `above`, an outer instance before those inside it.
+///
+/// # Errors
+///
+/// The first error of `visit`.
+pub(crate) fn each_shown<'ir, E, Visit>(
+    products: &CurrentProducts<'ir>,
+    top: usize,
+    above: &[&'ir OccurrenceId],
+    visit: &mut Visit,
+) -> Result<(), E>
+where
+    Visit: FnMut(&[&'ir OccurrenceId], &'ir [BodyId]) -> Result<(), E>,
+{
+    let mut path = above.to_vec();
+    let mut pending = vec![(above.len(), None, top)];
+    while let Some((depth, occurrence, entry)) = pending.pop() {
+        path.truncate(depth);
+        path.extend(occurrence);
+        let shown = &products.definitions[entry];
+        visit(&path, shown.bodies)?;
+        for inside in shown.occurrences.iter().rev() {
+            if let Shows::Definition(entry) = inside.shows {
+                pending.push((path.len(), Some(&inside.stored.id), entry));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

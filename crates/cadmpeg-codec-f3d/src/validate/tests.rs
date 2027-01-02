@@ -29,6 +29,7 @@ mod compaction;
 mod component_occurrences;
 mod configurations;
 mod construction_group;
+mod counted_owners;
 mod datum_vertex;
 mod edge_identity;
 mod entity_bindings;
@@ -44,7 +45,9 @@ mod history_transitions;
 mod inline_meshes;
 mod operand_group_carrier;
 mod repro_fragments;
+mod sketch_identities;
 mod subentity_tags;
+mod thread_groups;
 mod timeline;
 mod xref;
 
@@ -276,20 +279,17 @@ fn shared_sketch_identities(owners: [Option<u32>; 2]) -> (cadmpeg_ir::CadIr, Str
 }
 
 #[test]
-fn validation_rejects_shared_point_identities_and_accepts_shared_curve_identities() {
+fn validation_accepts_shared_point_and_curve_identities() {
     let (ir, point_id, curve_id) = shared_sketch_identities([Some(100), Some(100)]);
 
     let findings = native_findings(&ir);
-    assert!(findings.iter().any(|finding| {
-        finding.check == cadmpeg_ir::report::check::Check::NativeLinks
-            && finding.entity.as_deref() == Some(point_id.as_str())
-            && finding.message.contains("persistent identity")
-    }));
-    assert!(!findings.iter().any(|finding| {
-        finding.check == cadmpeg_ir::report::check::Check::NativeLinks
-            && finding.entity.as_deref() == Some(curve_id.as_str())
-            && finding.message.contains("persistent identity")
-    }));
+    for id in [&point_id, &curve_id] {
+        assert!(!findings.iter().any(|finding| {
+            finding.check == cadmpeg_ir::report::check::Check::NativeLinks
+                && finding.entity.as_deref() == Some(id.as_str())
+                && finding.message.contains("persistent identity")
+        }));
+    }
 }
 
 #[test]
