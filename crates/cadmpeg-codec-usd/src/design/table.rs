@@ -18,6 +18,29 @@ use serde_json::{Map, Value};
 /// The applied schema of the formula of a parameter.
 pub(crate) const EXPRESSION_API: &str = "CadmpegExpressionAPI:value";
 
+/// The applied schema of the identity of a record in its source system. An
+/// instance has the name of the system.
+pub(crate) const SOURCE_ID_API: &str = "CadmpegSourceIdAPI";
+
+/// The namespace of the properties of [`SOURCE_ID_API`].
+pub(crate) const SOURCE_ID: &str = "cadmpeg:sourceId";
+
+/// The start of the source attribute that states the design format of a
+/// system. The name of the system follows.
+pub(crate) const DESIGN_FORMAT: &str = "design_format.";
+
+/// The instance name of [`SOURCE_ID_API`] for the system `system`.
+pub(crate) fn source_instance(system: &str) -> String {
+    let mut name: String = system
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        name.insert(0, '_');
+    }
+    name
+}
+
 /// The form of an operand in the record and in its property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
@@ -791,6 +814,7 @@ pub(crate) fn reads_schema(schema: &str) -> bool {
     ];
     let name = |schema: &'_ str| schema.split(':').next().unwrap_or_default().to_owned();
     schema == EXPRESSION_API
+        || name(schema) == SOURCE_ID_API
         || GROUPS
             .iter()
             .copied()

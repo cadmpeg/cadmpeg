@@ -235,6 +235,7 @@
     },
     "source": {
       "attributes": {
+        "design_format.solidcraft": "20",
         "document_name": "Block",
         "feature_records": "1",
         "parameter_records": "1",
@@ -315,7 +316,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "e57414c075df98fcb35bc532ee3c4ddaed24ca76ab54b213a97c1ce4802f31f4",
+    "content_digest": "ba9ba4e3c52b8451ac9e09ec32da9bf2bc1f85a5c6e462b4f48a6a5ed708916c",
     "decode_digest": "691078d130d5dc6a0dc26d317326fa817a536805dc4f1eb9c3f245f6797243a1",
     "file_digests": {},
     "retained_records": {

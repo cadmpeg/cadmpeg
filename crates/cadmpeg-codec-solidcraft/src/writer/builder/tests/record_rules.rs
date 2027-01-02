@@ -690,9 +690,16 @@ fn a_look_is_written_on_its_body_and_on_its_named_face() {
         json!([{"body": "Body1", "point": [10.0, 0.0, 2.0], "name": "F2:side",
         "look": {"name": "Blue", "color": [0, 0, 255], "opacity": 0.5}}]),
     );
+    // The writer states each feature of the design, so the feature that
+    // names the face is a written one.
     let (written, coverage, omitted) = looks(&ir);
-    assert!(written.get("faces").is_none());
-    assert_eq!((coverage, omitted), (ArenaDisposition::Reported, 1));
+    let [record] = written["faces"].as_array().unwrap().as_slice() else {
+        panic!("one face look")
+    };
+    assert_eq!(record["body"], "Body1");
+    assert_eq!(record["name"], "F2:side");
+    assert_eq!(record["look"]["color"], json!([0, 0, 255]));
+    assert_eq!((coverage, omitted), (ArenaDisposition::Written, 0));
 
     let mut ir = design::cube();
     design::push_sketch(

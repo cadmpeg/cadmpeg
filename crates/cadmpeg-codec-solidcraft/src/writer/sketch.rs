@@ -14,7 +14,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DistanceAxis, Operand, Planar, RadialMeasure,
-    SketchConstraint, SketchRelation,
+    SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane, SketchText, TextLayout,
@@ -1206,11 +1206,48 @@ fn axis_line_angle(
     Some((map.curve(a)?, offset - value, false))
 }
 
+/// The id of the point at `index` before the sketch gives its points their
+/// last ids.
 fn point_id(index: usize) -> String {
     if index == 0 {
         "origin".to_owned()
     } else {
         format!("p{}", index + 1)
+    }
+}
+
+/// The id that a `SolidCraft` sketch gave `entity`.
+fn native_entity(entity: &SketchEntity<Planar>) -> Option<&str> {
+    super::lower::native_sketch_part(entity.id.as_str(), "sketch-entity")
+}
+
+/// The ids of the parts of one kind of a sketch. A part that a `SolidCraft`
+/// sketch named keeps its id, and each other part gets the next free id.
+struct PartIds {
+    prefix: char,
+    taken: BTreeSet<String>,
+}
+
+impl PartIds {
+    fn new<'a>(prefix: char, native: impl Iterator<Item = &'a str>) -> Self {
+        Self {
+            prefix,
+            taken: native.map(str::to_owned).collect(),
+        }
+    }
+
+    /// The id of a part that no `SolidCraft` sketch named: `wanted`, or the
+    /// next free id when a part has that id.
+    fn mint(&mut self, wanted: String) -> String {
+        if self.taken.insert(wanted.clone()) {
+            return wanted;
+        }
+        let free = (1..=u64::MAX)
+            .map(|number| format!("{}{number}", self.prefix))
+            .find(|id| !self.taken.contains(id));
+        let id = free.unwrap_or(wanted);
+        self.taken.insert(id.clone());
+        id
     }
 }
 
@@ -1986,6 +2023,47 @@ fn principal_plane(
     }
 }
 
+/// The plane that `plane` states at a distance from an origin plane, where
+/// the stored frame of the sketch is the frame of that plane.
+fn origin_offset_plane(
+    ir: &CadIr,
+    plane: &cadmpeg_ir::design::construction::Construction<
+        cadmpeg_ir::design::construction::kinds::Frame,
+    >,
+    lineage: &super::lower::Lineage,
+) -> Option<Value> {
+    use cadmpeg_ir::design::construction::ScalarDimension;
+    if !plane.after.is_empty() || plane.solution.is_some() || plane.mode.is_some() {
+        return None;
+    }
+    let [input] = plane.inputs.as_slice() else {
+        return None;
+    };
+    let offset = InputRole {
+        subject: Subject::Whole,
+        relation: Relation::Offset,
+    };
+    if input.role != Some(offset) || input.reversed == Some(true) {
+        return None;
+    }
+    let Some(ScalarDimension::Length(length)) = &input.value else {
+        return None;
+    };
+    let (entity, None) = input.principal()? else {
+        return None;
+    };
+    let base = super::planes::origin_plane(entity).ok()?;
+    let get = cadmpeg_ir::scalar::Length::get;
+    let distance = super::expr::dimension(Some(length), &lineage.parameters, get, " mm").ok()?;
+    let signed = ir.dimension_value(length).ok().flatten().map(get)?;
+    let mut frame = base.frame;
+    for (at, normal) in frame.origin.iter_mut().zip(frame.normal) {
+        *at += normal * signed;
+    }
+    has_frame(&frame, plane.resolved.as_ref()?)
+        .then(|| json!({"type": "offset", "base": base.plane, "distance": distance}))
+}
+
 /// The origin plane of [`principal_plane`], with its frame.
 fn principal_origin_plane(
     plane: &cadmpeg_ir::design::construction::Construction<
@@ -2077,7 +2155,8 @@ pub(super) fn record(
             let resolved = plane.resolved.as_ref();
             resolved.is_none_or(|frame| has_frame(&origin.frame, frame))
         })
-        .map(|origin| origin.plane);
+        .map(|origin| origin.plane)
+        .or_else(|| origin_offset_plane(ir, plane, lineage));
     if let Some(frame) = plane.resolved.as_ref() {
         let mut severed = None;
         for input in &plane.inputs {
@@ -2136,6 +2215,16 @@ pub(super) fn record(
     } else if plane_ref.is_none() {
         return Err(refuse("has an unresolved plane"));
     }
+    let is_point = |entity: &SketchEntity<Planar>| {
+        matches!(held::written_curve(entity), Some(PlanarCurve::Point(_)))
+    };
+    let mut native_curves = BTreeSet::new();
+    let mut curve_ids = PartIds::new(
+        'c',
+        (members.clone())
+            .filter(|(_, entity)| !is_point(entity))
+            .filter_map(|(_, entity)| native_entity(entity)),
+    );
     let mut points = Points(vec![[0.0, 0.0]]);
     let mut curves = Vec::new();
     let mut entities = SketchEntityMap::default();
@@ -2174,7 +2263,10 @@ pub(super) fn record(
                 .and_then(|n| usize::try_from(n).ok())
         };
         let curve_index = curves.len();
-        let curve_id = format!("c{}", curve_index + 1);
+        let curve_id = match native_entity(entity).filter(|id| native_curves.insert(*id)) {
+            Some(id) => id.to_owned(),
+            None => curve_ids.mint(format!("c{}", curve_index + 1)),
+        };
         let mut start = index("a");
         let mut end = index("b");
         if let Some((spline_start, spline_end)) = spline_terminals(&item) {
@@ -2395,6 +2487,7 @@ pub(super) fn record(
         }
     }
     let mut patterns = Vec::new();
+    let mut native_constraints = BTreeMap::new();
     for entry in relations {
         let relation = &entry.relation;
         if let SketchRelation::Pattern(pattern) = relation {
@@ -2428,6 +2521,11 @@ pub(super) fn record(
             Ok(()) => {
                 if let Some(fixed) = fixed.as_ref().filter(|_| marked.is_none()) {
                     redundant.settle(fixed, entry.id.as_str(), written, &mut constraints);
+                }
+                let native =
+                    super::lower::native_sketch_part(entry.id.as_str(), "sketch-constraint");
+                if let Some(id) = native.filter(|_| constraints.len() > written) {
+                    native_constraints.insert(written, id);
                 }
             }
             Err(CodecError::NotImplemented(_))
@@ -2467,20 +2565,72 @@ pub(super) fn record(
             )),
         );
     }
+    let mut native_points = BTreeMap::new();
+    for (_, entity) in members.clone() {
+        let point = entities.0.get(&entity.id).and_then(|indices| indices.point);
+        if let (Some(point), Some(id)) = (point.filter(|point| *point != 0), native_entity(entity))
+        {
+            native_points.entry(point).or_insert(id);
+        }
+    }
+    let mut stated_points = BTreeSet::new();
+    native_points.retain(|_, id| stated_points.insert(*id));
+    let mut point_ids = PartIds::new('p', stated_points.into_iter());
+    let mut renamed = BTreeMap::new();
     let points: Vec<_> = points
         .0
         .iter()
         .enumerate()
         .map(|(i, p)| {
             if i == 0 {
-                json!({"id": "origin", "pos": p, "fixed": true})
-            } else if held_points.contains(&i) {
-                json!({"id": point_id(i), "pos": p, "fixed": true})
+                return json!({"id": "origin", "pos": p, "fixed": true});
+            }
+            let id = match native_points.get(&i) {
+                Some(id) => (*id).to_owned(),
+                None => point_ids.mint(point_id(i)),
+            };
+            renamed.insert(point_id(i), id.clone());
+            if held_points.contains(&i) {
+                json!({"id": id, "pos": p, "fixed": true})
             } else {
-                json!({"id": point_id(i), "pos": p})
+                json!({"id": id, "pos": p})
             }
         })
         .collect();
+    let mut stated_constraints = BTreeSet::new();
+    native_constraints.retain(|_, id| stated_constraints.insert(*id));
+    let mut constraint_ids = PartIds::new('k', stated_constraints.into_iter());
+    for (place, record) in constraints.iter_mut().enumerate() {
+        let id = match native_constraints.get(&place) {
+            Some(id) => (*id).to_owned(),
+            None => constraint_ids.mint(format!("k{}", place + 1)),
+        };
+        if let Some(Value::String(old)) = record.get("id") {
+            renamed.insert(old.clone(), id.clone());
+        }
+        record["id"] = json!(id);
+    }
+    let rename = |value: &mut Value| {
+        if let Some(new) = value.as_str().and_then(|old| renamed.get(old)) {
+            *value = json!(new);
+        }
+    };
+    for pattern in &mut patterns {
+        if let Some(center) = pattern.pointer_mut("/kind/center") {
+            rename(center);
+        }
+        let instances = pattern.get_mut("instances").and_then(Value::as_array_mut);
+        for instance in instances.into_iter().flatten() {
+            let pairs = instance.get_mut("points").and_then(Value::as_array_mut);
+            for pair in pairs.into_iter().flatten() {
+                pair.as_array_mut().into_iter().flatten().for_each(rename);
+            }
+            let ids = instance
+                .get_mut("constraints")
+                .and_then(Value::as_array_mut);
+            ids.into_iter().flatten().for_each(rename);
+        }
+    }
     let plane_ref = match plane_ref {
         Some(plane_ref) => plane_ref,
         None => {

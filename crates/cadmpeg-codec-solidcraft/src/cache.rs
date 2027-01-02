@@ -22,6 +22,7 @@ mod brep;
 mod carrier;
 mod emit;
 mod mesh;
+mod repeats;
 mod value;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,6 +50,30 @@ use crate::package::Package;
 pub(crate) const MANIFEST_MEMBER: &str = "cache/model.json";
 pub(crate) const PAYLOAD_MEMBER: &str = "cache/bodies.bin";
 const CACHE_FORMAT: &str = "solidcraft-model-cache/10";
+/// The formats whose payload is as the slices state it.
+const PLAIN_FORMATS: [&str; 2] = [CACHE_FORMAT, "solidcraft-model-cache/11"];
+/// The formats whose payload is packed.
+const PACKED_FORMATS: [&str; 2] = ["solidcraft-model-cache/12", "solidcraft-model-cache/13"];
+/// The names that a format can have after it. Each one names records of the
+/// evaluation that do not change the bodies.
+const FORMAT_SUFFIXES: [&str; 4] = ["rib-draft", "rib-draft-2", "rib-new-body", "own-distances"];
+
+/// Whether the payload of a cache of `format` is packed, for a format that
+/// this reader knows.
+fn packs_payload(format: &str) -> Option<bool> {
+    let mut parts = format.split('+');
+    let base = parts.next()?;
+    let packed = if PACKED_FORMATS.contains(&base) {
+        true
+    } else if PLAIN_FORMATS.contains(&base) {
+        false
+    } else {
+        return None;
+    };
+    parts
+        .all(|suffix| FORMAT_SUFFIXES.contains(&suffix))
+        .then_some(packed)
+}
 
 #[derive(Default)]
 pub(crate) struct Outcome<'a> {
@@ -269,7 +294,7 @@ pub(crate) fn decode<'a>(
             outcome
                 .losses
                 .push(SolidcraftLossCode::ModelCacheMalformed.note(format!(
-                    "the model cache does not follow {CACHE_FORMAT} ({error}); it is retained \
+                    "the model cache is not one that this reader knows ({error}); it is retained \
                  without decoding"
                 )));
             return Ok(outcome);
@@ -1056,8 +1081,14 @@ fn select<'a>(
     let text = std::str::from_utf8(manifest.window())
         .map_err(|_| malformed("the manifest is not UTF-8"))?;
     let manifest = ctx.parse_json_value(text, "SolidCraft model cache")?;
-    if manifest.get("format").and_then(Value::as_str) != Some(CACHE_FORMAT) {
-        return Err(malformed("the manifest format"));
+    let packed = manifest
+        .get("format")
+        .and_then(Value::as_str)
+        .and_then(packs_payload)
+        .ok_or_else(|| malformed("the manifest format"))?;
+    let unpacked = manifest.get("unpacked").filter(|length| !length.is_null());
+    if packed != unpacked.is_some() {
+        return Err(malformed("the unpacked length"));
     }
     if manifest.get("document").and_then(Value::as_str)
         != Some(cadmpeg_ir::hash::sha256_hex(document.window()).as_str())
@@ -1070,6 +1101,10 @@ fn select<'a>(
     {
         return Err(malformed("the payload digest"));
     }
+    let payload = match unpacked {
+        Some(length) => repeats::unpack(ctx, payload, count(Some(length), "the unpacked length")?)?,
+        None => payload,
+    };
 
     let mut slices = Vec::new();
     let mut end = 0_usize;
@@ -1237,13 +1272,26 @@ mod tests {
     }
 
     fn decode_cache(bodies: &Value, shares: &Value) -> (usize, Vec<LossNote>, CadIr) {
+        let slice = mesh_slice();
+        decode_payload(CACHE_FORMAT, &Value::Null, &slice, &slice, bodies, shares)
+    }
+
+    /// Decodes a cache of one mesh body, `slice`, whose payload member is
+    /// `payload`.
+    fn decode_payload(
+        format: &str,
+        unpacked: &Value,
+        payload: &[u8],
+        slice: &[u8],
+        bodies: &Value,
+        shares: &Value,
+    ) -> (usize, Vec<LossNote>, CadIr) {
         let document = box_document("solidcraft/57");
         let document_bytes = serde_json::to_vec(&document).unwrap();
-        let slice = mesh_slice();
-        let manifest = serde_json::to_vec(&json!({
-            "format": CACHE_FORMAT,
+        let mut manifest = json!({
+            "format": format,
             "document": sha256_hex(&document_bytes),
-            "payload": sha256_hex(&slice),
+            "payload": sha256_hex(payload),
             "slices": [[0, slice.len()]],
             "shares": shares,
             "bodies": bodies,
@@ -1252,11 +1300,14 @@ mod tests {
                 "states": [{"bodies": [[0, 1]]}],
                 "model_bodies": [{"body": 0, "key": "b0", "name": "Copy", "component": 0}]
             }
-        }))
-        .unwrap();
+        });
+        if !unpacked.is_null() {
+            manifest["unpacked"] = unpacked.clone();
+        }
+        let manifest = serde_json::to_vec(&manifest).unwrap();
         let zip = container(
             &document,
-            &[(MANIFEST_MEMBER, &manifest), (PAYLOAD_MEMBER, &slice)],
+            &[(MANIFEST_MEMBER, &manifest), (PAYLOAD_MEMBER, payload)],
         );
         let arena = DecodeArena::new();
         let policy = DecodePolicy::default();
@@ -1284,6 +1335,91 @@ mod tests {
         let losses = outcome.losses;
         ctx.finish_session().unwrap();
         (bodies_count, losses, ir)
+    }
+
+    /// The mesh body with the bytes after its first 32 as one copy of each
+    /// run of bytes that the 16 bytes before it repeat.
+    fn packed_mesh_slice() -> (Vec<u8>, Vec<u8>) {
+        let slice = mesh_slice();
+        // The three positions are 72 bytes, and the second one repeats no
+        // earlier bytes: the payload is plain bytes with one copy, the eight
+        // zero bytes of a coordinate from the eight before them.
+        let zeros = slice
+            .windows(16)
+            .position(|window| window.iter().all(|byte| *byte == 0))
+            .unwrap();
+        let (before, after) = slice.split_at(zeros + 8);
+        let mut packed = 3_u64.to_le_bytes().to_vec();
+        packed.extend_from_slice(&[u8::try_from(before.len()).unwrap(), 8, 8]);
+        packed.extend_from_slice(before);
+        packed.extend_from_slice(&after[8..]);
+        (slice, packed)
+    }
+
+    #[test]
+    fn a_packed_payload_gives_the_bodies_of_its_slices() {
+        let (slice, packed) = packed_mesh_slice();
+        assert_ne!(slice, packed);
+        for format in [
+            "solidcraft-model-cache/12",
+            "solidcraft-model-cache/13",
+            "solidcraft-model-cache/12+rib-draft",
+            "solidcraft-model-cache/13+rib-draft-2+rib-new-body+own-distances",
+        ] {
+            let (bodies, losses, ir) = decode_payload(
+                format,
+                &json!(slice.len()),
+                &packed,
+                &slice,
+                &json!([[0]]),
+                &json!([]),
+            );
+            assert_eq!(bodies, 1, "{format}");
+            assert_eq!(losses.len(), 0, "{format}: {losses:?}");
+            assert_eq!(ir.model.tessellations.len(), 1, "{format}");
+        }
+        // A cache of the format before the packed ones, with the same body.
+        let (bodies, losses, _) = decode_payload(
+            "solidcraft-model-cache/11",
+            &Value::Null,
+            &slice,
+            &slice,
+            &json!([[0]]),
+            &json!([]),
+        );
+        assert_eq!((bodies, losses.len()), (1, 0));
+    }
+
+    #[test]
+    fn a_payload_that_does_not_agree_with_its_format_charges_model_malformed() {
+        let (slice, packed) = packed_mesh_slice();
+        let length = json!(slice.len());
+        let cases: [(&str, &Value, &[u8]); 6] = [
+            // A packed format without a length, and a plain one with it.
+            ("solidcraft-model-cache/12", &Value::Null, &packed),
+            ("solidcraft-model-cache/10", &length, &slice),
+            // A length that the packed bytes do not give.
+            (
+                "solidcraft-model-cache/12",
+                &json!(slice.len() + 1),
+                &packed,
+            ),
+            ("solidcraft-model-cache/12", &json!("long"), &packed),
+            // A format and a suffix that this reader does not know.
+            ("solidcraft-model-cache/14", &length, &packed),
+            ("solidcraft-model-cache/12+other", &length, &packed),
+        ];
+        for (format, unpacked, payload) in cases {
+            let (bodies, losses, _) =
+                decode_payload(format, unpacked, payload, &slice, &json!([[0]]), &json!([]));
+            assert_eq!(bodies, 0, "{format} {unpacked}");
+            assert_eq!(losses.len(), 1, "{format} {unpacked}");
+            assert_eq!(
+                losses[0].code.to_string(),
+                "solidcraft/cache.model-malformed",
+                "{format} {unpacked}"
+            );
+        }
     }
 
     #[test]

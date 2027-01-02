@@ -1212,6 +1212,27 @@ fn origin_input(name: &str) -> Option<ConstructionInput> {
     ])?))
 }
 
+/// The input of a plane that is an origin plane, or that lies at a distance
+/// from one.
+pub(super) fn origin_plane_input(reference: &Value, scope: &Scope) -> Option<ConstructionInput> {
+    match reference.get("type")?.as_str()? {
+        "origin" => origin_input(reference.get("name")?.as_str()?),
+        "offset" => {
+            let base = reference.get("base")?;
+            (base.get("type")?.as_str()? == "origin").then_some(())?;
+            let mut input = origin_input(base.get("name")?.as_str()?)?;
+            let length = bind::signed_length(scope, reference.get("distance")?)?;
+            input.role = Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Offset,
+            });
+            input.value = Some(ScalarDimension::Length(length));
+            Some(input)
+        }
+        _ => None,
+    }
+}
+
 fn open_coincident(input: &ConstructionInput) -> bool {
     input.reversed != Some(true)
         && input.role.as_ref().is_some_and(|role| {

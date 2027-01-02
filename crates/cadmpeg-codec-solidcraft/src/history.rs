@@ -858,6 +858,13 @@ impl Walk<'_, '_> {
                     .and_then(|total| total.checked_add(unread_profile))
                     .ok_or_else(|| malformed("selection count overflow"))?;
                 self.formulas.push((key.clone(), formulas));
+                let (operation, omitted) = make::with_settings(operation, record);
+                if !omitted.is_empty() {
+                    self.tally.omitted.push(Omitted {
+                        owner: format!("feature {feature_id}"),
+                        fields: omitted,
+                    });
+                }
                 operation
             }
             None => {
@@ -965,6 +972,12 @@ impl Walk<'_, '_> {
             }) {
                 placed.inputs = vec![ConstructionInput::coincident(selection)];
             }
+        }
+        if placed.resolved.is_some() && placed.inputs.is_empty() {
+            let input = record
+                .get("plane")
+                .and_then(|plane| operations::origin_plane_input(plane, &self.scope));
+            placed.inputs.extend(input);
         }
         let points = sketch::points(body);
         let curves = body

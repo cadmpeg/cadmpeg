@@ -36,7 +36,7 @@ use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{JointKind, RadialDimension, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::PrimitiveShape;
-use cadmpeg_ir::design::options::{Boolean, NativeOptions, Targets};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
@@ -56,7 +56,7 @@ use zip::CompressionMethod;
 
 use super::assembly::AssemblyPlan;
 use super::lower::{LoweredDesign, LoweredFeature, Order, PartialSets};
-use crate::dialect::CURRENT_FORMAT;
+use crate::dialect::{CURRENT_FORMAT, FORMAT_87};
 use crate::history::is_full_turn;
 use crate::loss::SolidcraftLossCode;
 use crate::package::CONTAINER_FORMAT;
@@ -70,10 +70,47 @@ static NO_OPTIONS: NativeOptions = NativeOptions::new();
 pub(super) enum Encoding {
     Container,
     Json,
+    /// A container of design format 87.
+    Container87,
+    /// A plain document of design format 87.
+    Json87,
+}
+
+impl Encoding {
+    /// Whether the design is a plain JSON document.
+    pub(super) fn is_json(self) -> bool {
+        matches!(self, Self::Json | Self::Json87)
+    }
+
+    /// The design format of the document.
+    pub(super) fn format(self) -> u32 {
+        match self {
+            Self::Container | Self::Json => CURRENT_FORMAT,
+            Self::Container87 | Self::Json87 => FORMAT_87,
+        }
+    }
 }
 
 fn refuse(reason: impl Into<String>) -> CodecError {
     CodecError::NotImplemented(reason.into())
+}
+
+/// The design format of the document that the writer makes from `ir`. A
+/// design that comes from a `SolidCraft` document of a format between 87 and
+/// the current one keeps that format, because the names of its faces and
+/// edges have the meaning of that format.
+fn design_format(ir: &CadIr, encoding: Encoding) -> u32 {
+    let current = encoding.format();
+    let stated = (ir.source.iter())
+        .flat_map(|source| &source.attributes)
+        .find(|(name, _)| name.as_str() == crate::decode::ATTRIBUTE_DESIGN_FORMAT)
+        .and_then(|(_, format)| format.parse::<u32>().ok());
+    match stated {
+        Some(stated) if current == CURRENT_FORMAT && stated > FORMAT_87 && stated < current => {
+            stated
+        }
+        _ => current,
+    }
 }
 
 fn operation_kind(operation: &FeatureOperation) -> String {
@@ -162,6 +199,118 @@ fn radius_expression<T: Copy>(
     }
 }
 
+/// Gives `record` the fields of the source record that the operation keeps
+/// as source settings and that the writer did not state. A generated field
+/// stands, because the operation can have another value than the source.
+fn restore_settings(record: &mut Value, operation: &FeatureOperation) {
+    let settings = match operation {
+        FeatureOperation::Fillet(fillet) => &fillet.source_settings,
+        FeatureOperation::Chamfer(chamfer) => &chamfer.source_settings,
+        FeatureOperation::Extrude(extrude) => &extrude.source_settings,
+        _ => return,
+    };
+    let Some(fields) = record.as_object_mut() else {
+        return;
+    };
+    for (name, option) in settings {
+        let Some(name) = name.as_str().strip_prefix("solidcraft:") else {
+            continue;
+        };
+        if fields.contains_key(name) || name == crate::history::make::TANGENT_CHAIN {
+            continue;
+        }
+        if let Some(value) = source_field(option) {
+            fields.insert(name.to_owned(), value);
+        }
+    }
+}
+
+/// The field of a source record that the decoder keeps as `option`.
+fn source_field(option: &NativeOption) -> Option<Value> {
+    Some(match option {
+        NativeOption::Bool(Dimension::Literal(flag)) => json!(flag),
+        NativeOption::Integer(Dimension::Literal(integer)) => json!(integer),
+        NativeOption::Real(Dimension::Literal(real)) => json!(real.get()),
+        NativeOption::Text(Dimension::Literal(text)) => {
+            match serde_json::from_str::<Value>(text.as_str()) {
+                Ok(held @ (Value::Array(_) | Value::Object(_))) => held,
+                _ => json!(text.as_str()),
+            }
+        }
+        NativeOption::Blank(text) => json!(String::from(text.clone())),
+        _ => return None,
+    })
+}
+
+/// The feature types whose record neither makes nor removes a body. The
+/// writer states the record of such a feature again, because the bodies that
+/// the later features name stay as the writer counts them.
+const KEEPS_BODIES: &[&str] = &[
+    "chamfer",
+    "draft",
+    "fillet",
+    "hole",
+    "offset_face",
+    "shell",
+    "thread",
+];
+
+/// The feature type of a rib and of a web, which is a rib that states `web`.
+/// The wall joins the body that it meets, or it is a body whose name the
+/// record states. The writer states the record again in the two cases,
+/// because the names of the later bodies stay as the design states them.
+const WALL: &str = "rib";
+
+/// The type of the record that `neutral` is, when a `SolidCraft` design
+/// stated the record and the writer can state it again.
+fn replayed_type(lineage: &super::lower::Lineage, neutral: &Feature) -> Option<&'static str> {
+    let FeatureOperation::Native { kind, .. } = &neutral.definition.operation else {
+        return None;
+    };
+    let kind = kind.as_str().strip_prefix("solidcraft:")?;
+    lineage.keeps_source_names.then_some(())?;
+    KEEPS_BODIES
+        .iter()
+        .chain([&WALL])
+        .find(|known| **known == kind)
+        .copied()
+}
+
+/// The record of a feature that a `SolidCraft` design stated and that has no
+/// neutral operation. The record has the fields of the source record, which
+/// the decoder keeps as the native options of the operation. A field names a
+/// feature by its id and a parameter by its name, so the writer states the
+/// record only where the document keeps both.
+fn replayed(
+    lineage: &super::lower::Lineage,
+    neutral: &Feature,
+    id: u64,
+    suppressed: bool,
+) -> Option<Value> {
+    replayed_type(lineage, neutral)?;
+    let FeatureOperation::Native {
+        kind,
+        native_options,
+        ..
+    } = &neutral.definition.operation
+    else {
+        return None;
+    };
+    let kind = kind.as_str().strip_prefix("solidcraft:")?;
+    let mut fields = Map::new();
+    for (name, option) in native_options {
+        let name = name.as_str().strip_prefix("solidcraft:")?;
+        fields.insert(name.to_owned(), source_field(option)?);
+    }
+    fields.insert("id".to_owned(), json!(id));
+    if let Some(name) = neutral.name.as_deref() {
+        fields.insert("name".to_owned(), json!(name));
+    }
+    fields.insert("suppressed".to_owned(), json!(suppressed));
+    fields.insert("type".to_owned(), json!(kind));
+    Some(Value::Object(fields))
+}
+
 fn feature(
     lineage: &super::lower::Lineage,
     neutral: &Feature,
@@ -172,6 +321,9 @@ fn feature(
     let names = &lineage.parameters;
     let name = neutral.name.as_deref();
     let label = name.map_or_else(|| format!("feature {index}"), str::to_owned);
+    if let Some(record) = replayed(lineage, neutral, id, suppressed) {
+        return Ok(record);
+    }
     let FeatureOperation::Primitive(primitive) = &neutral.definition.operation else {
         return Err(refuse(format!("{label} has no serializer")));
     };
@@ -995,6 +1147,24 @@ fn made_body<'a>(
     })
 }
 
+/// The one body of the current state of `scope` at `position` that `known`
+/// does not name. The model holds that state, and no evaluation does.
+fn current_body<'a>(
+    ir: &'a CadIr,
+    scope: &ProductDefinitionId,
+    position: &Position,
+    known: &BTreeMap<BodyId, String>,
+) -> Option<&'a BodyId> {
+    let scope = ir
+        .design
+        .scopes
+        .iter()
+        .find(|stated| &stated.definition == scope)?;
+    let state = scope.current.iter().find(|state| &state.at == position)?;
+    let mut unknown = state.bodies.iter().filter(|id| !known.contains_key(*id));
+    unknown.next().filter(|_| unknown.next().is_none())
+}
+
 fn serialize_features(
     ir: &CadIr,
     lowered: &mut LoweredDesign,
@@ -1363,7 +1533,8 @@ fn serialize_features(
                     item.suppressed,
                 )?
             };
-            let body = if item.suppressed {
+            let replayed = replayed_type(&lowered.lineage, &item.feature);
+            let body = if item.suppressed || replayed.is_some() {
                 None
             } else if record["operation"] == "new_body" {
                 let allocated = lowered.lineage.body_counter.step_maker(
@@ -1416,6 +1587,31 @@ fn serialize_features(
                     .lineage
                     .feature_bodies
                     .insert(item.feature.id.clone(), body.clone());
+                // The body that the feature changes has another identity in
+                // the state after the feature, and it keeps its name.
+                let position = Position::After(Member::Feature(item.feature.id.clone()));
+                if let Some(scope) = &lowered.scope {
+                    let state = super::lower::identity_state(
+                        ir,
+                        &mut write.states.borrow_mut(),
+                        scope,
+                        lowered.configuration.as_ref(),
+                        &position,
+                        &write.ctx.policy().limits,
+                    )?;
+                    let known = &lowered.lineage.body_ids;
+                    let changed = match &state {
+                        Some(state) => made_body(state, &item.feature.id, known),
+                        None => current_body(ir, scope, &position, known),
+                    };
+                    if let Some(changed) = changed.cloned() {
+                        lowered
+                            .lineage
+                            .body_ids
+                            .entry(changed)
+                            .or_insert_with(|| body.clone());
+                    }
+                }
                 let meta = match &item.feature.definition.operation {
                     FeatureOperation::Extrude(_) => {
                         let sketch = extrude_sketch
@@ -2442,6 +2638,8 @@ fn build_document(
     // An attempt at a stored-result cut can meet the set after another feature
     // has failed, and its error is then not the one that comes back.
     let refused = Rc::<Cell<bool>>::default();
+    let own = super::assembly::with_own_bodies(ir);
+    let ir = own.as_ref();
     let build = |sets| build_once(ctx, ir, encoding, step_exporter, sets, &refused);
     match build(PartialSets::Refuse) {
         Err(CodecError::NotImplemented(_)) if refused.get() => build(PartialSets::Write),
@@ -2731,6 +2929,7 @@ fn build_once(
         .source
         .as_ref()
         .and_then(|source| source.attributes.get("document_name"))
+        .or(assembly.document_name.as_ref())
         .map_or(DEFAULT_NAME, String::as_str);
     let appearances = super::assembly::appearances(ir, &lowered.lineage);
     lowered.lineage.losses.get_mut().extend(appearances.losses);
@@ -2744,12 +2943,22 @@ fn build_once(
         looks,
     );
     lowered.lineage.losses.get_mut().extend(assumed_names);
+    let mut records = timeline.records;
+    if lowered.lineage.keeps_source_names {
+        for record in &mut records {
+            let id = record.get("id").and_then(Value::as_u64);
+            let stated = lowered.features.iter().find(|item| Some(item.id) == id);
+            if let Some(item) = stated {
+                restore_settings(record, &item.feature.definition.operation);
+            }
+        }
+    }
     let mut document = json!({
-        "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
+        "format": format!("{}{}", crate::document::FORMAT_PREFIX, design_format(ir, encoding)),
         "name": name,
         "units": "mm",
         "params": parameter_records(&lowered.parameters),
-        "features": timeline.records,
+        "features": records,
         "marker": marker,
         "appearances": appearances.record,
     });
@@ -2939,7 +3148,7 @@ fn parameter_records(parameters: &[super::lower::LoweredParameter]) -> Vec<Value
         .iter()
         .map(|parameter| {
             let mut record =
-                json!({"name": parameter.name, "expr": parameter.expression, "model": false});
+                json!({"name": parameter.name, "expr": parameter.expression, "model": parameter.model});
             let inferred_unit = || {
                 let expression = parameter.expression.trim();
                 if expression.parse::<f64>().is_ok() {
@@ -3404,21 +3613,18 @@ pub(super) fn write(
         losses,
         lowering,
     } = build_document(ctx, input.ir(), encoding, step_exporter)?;
-    let bytes = match encoding {
-        Encoding::Json => {
-            let mut out =
-                serde_json::to_vec_pretty(&document).map_err(|error| refuse(error.to_string()))?;
-            out.push(b'\n');
-            out
-        }
-        Encoding::Container => {
-            let marker = format!("{{\"format\":\"{CONTAINER_FORMAT}\"}}");
-            let blobs: BTreeMap<_, _> = blob.iter().map(|(path, bytes)| (path, bytes)).collect();
-            let blobs = blobs.into_iter().map(|(path, bytes)| {
-                Ok((path.as_str(), CompressionMethod::Deflated, bytes.as_slice()))
-            });
-            super::container(marker.as_bytes(), &document, blobs)?
-        }
+    let bytes = if encoding.is_json() {
+        let mut out =
+            serde_json::to_vec_pretty(&document).map_err(|error| refuse(error.to_string()))?;
+        out.push(b'\n');
+        out
+    } else {
+        let marker = format!("{{\"format\":\"{CONTAINER_FORMAT}\"}}");
+        let blobs: BTreeMap<_, _> = blob.iter().map(|(path, bytes)| (path, bytes)).collect();
+        let blobs = blobs.into_iter().map(|(path, bytes)| {
+            Ok((path.as_str(), CompressionMethod::Deflated, bytes.as_slice()))
+        });
+        super::container(marker.as_bytes(), &document, blobs)?
     };
     let mut body = ExportBody::new(
         bytes,
@@ -3439,7 +3645,8 @@ pub(super) fn write(
         NativeDispositions::dropped("is not written by SolidCraft generation"),
     );
     body.notes = vec![format!(
-        "a {CURRENT_FORMAT} design was generated from {} parameters and {} features",
+        "a {} design was generated from {} parameters and {} features",
+        design_format(input.ir(), encoding),
         input.ir().design.parameters.len(),
         input.ir().design.features.len()
     )];

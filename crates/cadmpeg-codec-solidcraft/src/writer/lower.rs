@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
+use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
@@ -126,6 +126,10 @@ pub(super) struct Lineage {
     /// the consuming feature so the builder can try a stored-state cut.
     pub parameters: Names,
     pub features: BTreeMap<FeatureId, u64>,
+    /// Whether each feature has the id and each parameter the name that a
+    /// `SolidCraft` design gave it, so that a record of that design names
+    /// them as the document does.
+    pub keeps_source_names: bool,
     pub sketches: BTreeMap<SketchId, super::sketch::SketchEntityMap>,
     /// Bodies whose topology after an operation is not tracked, so a later
     /// feature cannot use them as a target, a tool, a face anchor, or an edge.
@@ -305,11 +309,35 @@ impl Lineage {
     }
 }
 
+/// The id that a `SolidCraft` design gave the feature `id`. The writer gives
+/// the id back to the feature, so that a design keeps the ids of its
+/// features through other formats.
+fn native_feature(id: &str) -> Option<u64> {
+    let key = id.strip_prefix("solidcraft:design:feature#")?;
+    let number = key.parse::<u64>().ok().filter(|number| *number > 0)?;
+    (number.to_string() == key).then_some(number)
+}
+
+/// The id that a `SolidCraft` sketch gave the entity or the constraint `id`
+/// of kind `kind`.
+pub(super) fn native_sketch_part<'a>(id: &'a str, kind: &str) -> Option<&'a str> {
+    let key = id
+        .strip_prefix("solidcraft:design:")?
+        .strip_prefix(kind)?
+        .strip_prefix('#')?;
+    let (feature, name) = key.split_once("%3A")?;
+    let plain = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric());
+    (feature.bytes().all(|b| b.is_ascii_digit()) && plain(name) && name != "origin").then_some(name)
+}
+
 #[derive(Clone)]
 pub(super) struct LoweredParameter {
     pub name: String,
     pub expression: String,
     pub unit: Option<&'static str>,
+    /// Whether a `SolidCraft` design states that a dimension of the model
+    /// made the parameter.
+    pub model: bool,
 }
 
 #[derive(Clone)]
@@ -409,6 +437,8 @@ pub(super) fn lower_parameters(
         false
     });
     let (names, original_names) = parameter_names(&parameters);
+    lineage.keeps_source_names =
+        (names.iter()).all(|(id, name)| original_names.get(id) == Some(name));
     let expressions = parameters
         .iter()
         .map(|parameter| {
@@ -496,6 +526,11 @@ pub(super) fn lower_parameters(
             name,
             expression: row.content.text,
             unit: super::parameter_unit(parameter).map(UnitSymbol::name),
+            model: parameter.source_settings.iter().any(|(name, option)| {
+                name.as_str() == "solidcraft:model"
+                    && *option
+                        == cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(true))
+            }),
         });
     }
     losses.extend(ListedExportLoss::ParameterFlattened.note(
@@ -685,8 +720,15 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
             (features.collect(), Order::Stated)
         }
     };
+    let mut native = BTreeSet::new();
+    let stated: Vec<Option<u64>> = placed
+        .iter()
+        .map(|placed| native_feature(placed.feature.id.as_str()).filter(|id| native.insert(*id)))
+        .collect();
+    lineage.keeps_source_names &= stated.iter().all(Option::is_some);
+    let mut next = 0_u64;
     let mut features = Vec::new();
-    for placed in placed {
+    for (placed, stated) in placed.into_iter().zip(stated) {
         let mut feature = placed.feature.clone();
         let id = feature.id.clone();
         let suppressed = if scope.is_some() {
@@ -724,7 +766,17 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
                     [format!("{parameter} -> {id}")],
                 ));
         }
-        let target = u64_from_index(features.len()) + 1;
+        let target = match stated {
+            Some(target) => target,
+            None => loop {
+                next = next
+                    .checked_add(1)
+                    .ok_or_else(|| refuse("the feature ids are exhausted"))?;
+                if !native.contains(&next) {
+                    break next;
+                }
+            },
+        };
         lineage.features.insert(id, target);
         features.push(LoweredFeature {
             feature,

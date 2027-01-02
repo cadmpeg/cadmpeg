@@ -192,6 +192,7 @@
     },
     "source": {
       "attributes": {
+        "design_format.solidcraft": "57",
         "document_name": "Imported",
         "feature_records": "1",
         "parameter_records": "0",
@@ -296,7 +297,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "6058583fa2980402676ef08730ccd71677650b089d5d994bf88253daca639a1c",
+    "content_digest": "5649fe66e7c8fb889a6c2bd2ac4f0db0e3d44b4f8fba8ab0bd2a6ce9e5cca79a",
     "decode_digest": "e8ef4d72a8fdbf86f68c765a1ac48c88798308c3721299277da6cc469ad64aad",
     "file_digests": {},
     "retained_records": {

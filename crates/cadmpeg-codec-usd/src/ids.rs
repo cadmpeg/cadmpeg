@@ -357,6 +357,32 @@ pub(crate) fn design(type_name: &str, path: &str) -> Option<Identity> {
     Some(Identity::compose(&namespace, key(path)))
 }
 
+/// The kind of the identity of the record of a design prim of type
+/// `type_name`, for each type whose prim states a source identity.
+pub(crate) fn sourced_kind(type_name: &str) -> Option<&'static str> {
+    use crate::design::{FEATURE, HISTORY, PARAMETER, SKETCH};
+    Some(match type_name {
+        HISTORY => "container",
+        FEATURE => "feature",
+        PARAMETER => "parameter",
+        SKETCH => "sketch",
+        _ => return None,
+    })
+}
+
+/// The format, the scope, the kind and the key of `id`, when a format other
+/// than USD issued it. An identity of USD follows from the prim path, so a
+/// layer does not state it.
+pub(crate) fn foreign(id: &str) -> Option<(&str, &str, &str, &str)> {
+    if !cadmpeg_ir::ids::is_valid_identity(id) {
+        return None;
+    }
+    let (namespace, key) = id.split_once('#')?;
+    let mut parts = namespace.split(':');
+    let (format, scope, kind) = (parts.next()?, parts.next()?, parts.next()?);
+    (parts.next().is_none() && format != "usd").then_some((format, scope, kind, key))
+}
+
 /// The identity of the entity or the constraint at `place` of the sketch at
 /// `path`.
 pub(crate) fn sketch_part(kind: &str, path: &str, place: usize) -> Identity {
