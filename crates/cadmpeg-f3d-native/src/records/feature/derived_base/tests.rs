@@ -102,6 +102,26 @@ fn only_a_derived_base_that_changes_no_state_states_that_it_has_no_body() {
     assert!(!reads(scope(DesignFeatureKind::Form, 10, 5, 5, None)));
 }
 
+#[test]
+fn the_owner_of_a_frame_without_a_body_is_read_back_and_named() {
+    let reads = |without_bodies: bool, value: u32, offset: u64| {
+        let mut scope = derived(10, 5, 5, None);
+        scope.derived_base_without_bodies = without_bodies;
+        scope.derived_base_bodiless_owner = Some(Located {
+            value,
+            offset: scope.byte_offset() + offset,
+        });
+        let wire = json::to_value(&scope).unwrap();
+        json::from_value::<DesignParameterScope>(wire)
+            .ok()
+            .map(|read| named_owner(&read))
+    };
+    assert_eq!(reads(true, 40, 26), Some(Some(NamedOwner::Ungrouped(40))));
+    assert_eq!(reads(false, 40, 26), None);
+    assert_eq!(reads(true, 40, 60), None);
+    assert_eq!(reads(true, 0, 26), None);
+}
+
 fn timeline(items: &[u64]) -> DesignFeatureTimeline {
     DesignFeatureTimeline::try_new(
         crate::ids::native_design_feature_timeline_id_in_stream(STREAM, 0),

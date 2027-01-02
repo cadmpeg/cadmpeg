@@ -12699,6 +12699,25 @@ Unstated regions:
 
 - `0..11` (11 B): Indexed record header.
 
+## `derived_base_zero_body_owner`
+
+Spec §3.1 · layout: byte offsets · size: 36 B
+
+Offsets are relative to the primary indexed header of a zero-body derived base scope whose references use the eleven-byte form. derived_base_zero_body_prefix gives the first 25 bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/derived_base.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 25 | 1 | `marker` | `u8` | little | spec | A zero-body frame stores a zero u32 at offset 21 and the owner reference at offset 25 · value `1` |
+| 26 | 8 | `record_index` | `u64` | little | spec | A zero-body frame stores a zero u32 at offset 21 and the owner reference at offset 25 |
+| 34 | 2 | `zero_run` | `bytes[2]` | little | spec | A zero-body frame stores a zero u32 at offset 21 and the owner reference at offset 25 |
+
+Unstated regions:
+
+- `0..25` (25 B): The fields of derived_base_zero_body_prefix.
+
 ## `derived_base_feature_scope_491`
 
 Spec §3.1 · layout: byte offsets · size: 491 B
