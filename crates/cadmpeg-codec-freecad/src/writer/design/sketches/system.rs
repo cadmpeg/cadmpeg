@@ -163,9 +163,12 @@ impl System {
         };
         let (carrier, v) = self.values(p, geometry)?;
         let on_ellipse = |t: f64| {
-            let (c, s) = (v[2].cos(), v[2].sin());
-            let [[x, y], _] = ellipse::offsets([v[3], v[4]], t);
-            [v[0] + x * c - y * s, v[1] + x * s + y * c]
+            let (cos, sin) = (v[2].cos(), v[2].sin());
+            let [[major, minor], _] = ellipse::offsets([v[3], v[4]], t);
+            [
+                v[0] + major * cos - minor * sin,
+                v[1] + major * sin + minor * cos,
+            ]
         };
         match (carrier, position) {
             (Carrier::Point, _) => Some([v[0], v[1]]),
