@@ -229,8 +229,6 @@ fn group<T>(
                 map.index.extend((0..len).map(|_| u32::MAX));
             }
         }
-        // discarded-value: best-effort preallocation; pushes below preserve behavior
-        let _ = map.pool.try_reserve(hint);
     }
     for row in iter {
         let slot = key(&row);
@@ -575,8 +573,6 @@ macro_rules! indexed_topology {
             ) {
                 let half = if containers { Self::CONTAINERS } else { Self::ENTITIES };
                 let mut marked = Vec::new();
-                // discarded-value: best-effort preallocation; pushes below preserve behavior
-                let _ = marked.try_reserve_exact(keys.len());
                 for &key in keys {
                     if let Some(idx) = self.slots.intern(key) {
                         marked.push(idx);
@@ -584,8 +580,6 @@ macro_rules! indexed_topology {
                 }
                 let gen = self.slots.next_gen();
                 let mut unique = Vec::new();
-                // discarded-value: best-effort preallocation; pushes below preserve behavior
-                let _ = unique.try_reserve_exact(marked.len());
                 for idx in marked {
                     if self.slots.marks[idx] != gen {
                         self.slots.marks[idx] = gen;
@@ -642,10 +636,6 @@ macro_rules! indexed_topology {
                     || !strictly_sorted_slice(changed)
                 {
                     let mut merged: Vec<i64> = Vec::new();
-                    if let Some(cap) = keys.len().checked_add(restamped.len()) {
-                        // discarded-value: best-effort preallocation; extend below preserves behavior
-                        let _ = merged.try_reserve_exact(cap);
-                    }
                     merged.extend_from_slice(keys);
                     merged.extend_from_slice(restamped);
                     merged.sort_unstable();

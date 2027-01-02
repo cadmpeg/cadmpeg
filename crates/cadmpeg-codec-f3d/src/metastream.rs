@@ -939,8 +939,6 @@ impl IndexedRecordOffsets {
             headers.iter().map(|h| (h.record_index, h.offset)).collect();
         order.sort_unstable_by_key(|&(record_index, offset)| (record_index, offset));
         let mut offsets_pool = Vec::new();
-        // discarded-value: best-effort preallocation; pushes below preserve behavior
-        let _ = offsets_pool.try_reserve_exact(order.len());
         let mut entries = Vec::new();
         let mut by_record_index = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
         let mut i = 0_usize;

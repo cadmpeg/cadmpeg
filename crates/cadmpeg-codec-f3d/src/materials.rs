@@ -1064,8 +1064,8 @@ pub(crate) fn decode_assets<'a>(
     }
     out.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
     let mut kept = Vec::<Appearance>::new();
-    // discarded-value: best-effort preallocation; pushes below preserve behavior
-    let _ = kept.try_reserve_exact(out.len());
+    kept.try_reserve_exact(out.len())
+        .map_err(|_| CodecError::malformed("Protein appearance deduplication allocation failed"))?;
     for appearance in out {
         match kept.last() {
             Some(previous) if previous.id == appearance.id => {
@@ -1801,15 +1801,7 @@ fn same_face_color(left: Color, right: Color) -> bool {
 /// ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)).
 static LIBRARY_PAIR_0_LP: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
     let id = APPEARANCE_LIBRARY_ID_PAIR[0];
-    let cap = id
-        .len()
-        .checked_mul(2_usize)
-        .and_then(|n| n.checked_add(4_usize));
     let mut buf = Vec::new();
-    if let Some(cap) = cap {
-        // discarded-value: static 16-char GUID literal buffer preallocation
-        let _ = buf.try_reserve_exact(cap);
-    }
     buf.extend_from_slice(&u32::try_from(id.len()).unwrap_or(0).to_le_bytes());
     for unit in id.encode_utf16() {
         buf.extend_from_slice(&unit.to_le_bytes());
