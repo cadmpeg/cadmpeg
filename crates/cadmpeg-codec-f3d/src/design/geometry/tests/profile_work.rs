@@ -685,7 +685,7 @@ fn arrangement_faces_cache_nurbs_spans_lazily_within_the_byte_limit() {
         let cached = super::super::ArrangementFaces::new(
             bounded.faces,
             &entities,
-            MAX_CACHED_ARRANGEMENT_SPAN_BYTES,
+            super::super::MAX_CACHED_ARRANGEMENT_SPAN_BYTES,
         );
         let slot = cached.nurbs_spans.slots.get(&spline_index).expect("slot");
         assert!(slot.get().is_none(), "spans must stay lazy until queried");
@@ -762,7 +762,7 @@ fn arrangement_faces_cache_nurbs_spans_lazily_within_the_byte_limit() {
         let arranged = super::super::ArrangementFaces::new(
             faces,
             &square_entities,
-            MAX_CACHED_ARRANGEMENT_SPAN_BYTES,
+            super::super::MAX_CACHED_ARRANGEMENT_SPAN_BYTES,
         );
         assert!(arranged.nurbs_spans.slots.is_empty());
     });
