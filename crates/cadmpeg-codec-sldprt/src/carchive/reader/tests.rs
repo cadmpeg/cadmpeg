@@ -952,3 +952,25 @@ fn a_passed_object_that_two_class_tags_show_counts_once() {
     assert_eq!(moved(&[(10, 1), (21, 1)]), ([11, 22, 32], 42));
     assert_eq!(moved(&[(30, 1), (20, 1), (10, 2)]), ([12, 22, 32], 42));
 }
+
+#[test]
+fn a_loop_component_names_its_face_and_the_faces_around_it() {
+    let ctx = service_decode_context();
+    let bytes = [0; 64];
+    for (entries, kept) in [(3, true), (4, false)] {
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let [from, _] = reader.hop_marks();
+        for (at, face) in [(20, 9_u32), (30, 3), (40, 4)] {
+            reader.p = at;
+            let own = face.to_le_bytes().to_vec();
+            reader.note_id_rep("moFromSktEntSurfIdRep_c", 42, 7, own);
+        }
+        reader.note_loop_ref(12, entries, from);
+        let entity = reader.entity("moCompLoop_c", 10, &V::None);
+        let faces = entity.map(|entity| match entity {
+            WalkedEntity::Loop(hops) => hops.iter().map(|hop| hop.own[0]).collect::<Vec<_>>(),
+            _ => panic!("a loop"),
+        });
+        assert_eq!(faces, kept.then(|| vec![9, 3, 4]));
+    }
+}

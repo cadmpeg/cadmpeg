@@ -199,6 +199,33 @@ fn scale_tail_records_scaled_body_ids() {
 }
 
 #[test]
+fn a_thin_specification_keeps_its_wall_type_and_whether_it_displays_its_caps() {
+    use super::thinspec;
+    use crate::test_support::carchive::read_with_classes;
+    use std::collections::HashMap;
+
+    for wall in 0..4_u32 {
+        for (thickness, caps) in [(0.0_f64, true), (0.0, false), (0.007, true)] {
+            let mut bytes = vec![0; 4];
+            bytes.extend_from_slice(&6_u32.to_le_bytes());
+            bytes.extend_from_slice(&thickness.to_le_bytes());
+            bytes.extend_from_slice(&0.0_f64.to_le_bytes());
+            bytes.extend_from_slice(&wall.to_le_bytes());
+            bytes.extend_from_slice(&0_u32.to_le_bytes());
+            let display: u16 = if caps { 5 } else { 0 };
+            bytes.extend_from_slice(&display.to_le_bytes());
+            bytes.extend_from_slice(&[0; 12]);
+            read_with_classes(&bytes, HashMap::new(), 9, None, |reader| {
+                thinspec(reader).expect("a thin specification");
+                assert_eq!(reader.p, bytes.len());
+                assert_eq!(reader.thin_walls, [(0, wall)]);
+                assert_eq!(reader.wall_caps, if caps { vec![0] } else { Vec::new() });
+            });
+        }
+    }
+}
+
+#[test]
 fn scale_tail_records_nothing_for_an_unstated_factor() {
     use super::scale_tail;
     use crate::test_support::carchive::read_with_classes;
