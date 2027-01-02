@@ -6149,7 +6149,29 @@
                     }
                   }
                 ],
-                "source_settings": {}
+                "source_settings": {
+                  "solidcraft:edge_refs": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "[{\"dir\":[1.0,0.0,0.0],\"max\":[20.0,10.0,5.0],\"min\":[0.0,0.0,0.0]}]"
+                    }
+                  },
+                  "solidcraft:param_names": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "[\"d6\"]"
+                    }
+                  },
+                  "solidcraft:tangent_chain": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": true
+                    }
+                  }
+                }
               }
             }
           },
@@ -9450,6 +9472,7 @@
     },
     "source": {
       "attributes": {
+        "design_format.solidcraft": "57",
         "document_name": "Probe",
         "feature_records": "3",
         "parameter_records": "0",
@@ -9936,7 +9959,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "887b2492627b213ddb3325622f15ce7fc6767363ae3dc95225c948c1aef73536",
+    "content_digest": "29ebf918421ec29dd6b4bcb9228272d91fe554855b33d33fe073b94cd2783a3d",
     "decode_digest": "1e5276868fd608f6f70c24729d22e979d41cb3cadfe70eae55673ea7f907d068",
     "file_digests": {},
     "retained_records": {

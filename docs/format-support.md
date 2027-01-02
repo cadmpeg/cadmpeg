@@ -645,20 +645,26 @@ See [`formats/usd.md`](formats/usd.md) and [`formats/usd-open-items.md`](formats
 
 **Ladder: L5.**
 
-| Dialect                              | Read                   | Write     |
-| ------------------------------------ | ---------------------- | --------- |
-| `solidcraft:container-1-v87`         | detected               | emitted   |
-| `solidcraft:json-v87`                | detected               | emitted   |
-| `solidcraft:container-1-v58-86`      | detected               | preserved |
-| `solidcraft:json-v58-86`             | detected               | preserved |
-| `solidcraft:container-1-v57`         | L5                     | preserved |
-| `solidcraft:container-1-v1-56`       | L5                     | preserved |
-| `solidcraft:json-v57`                | L5                     | preserved |
-| `solidcraft:container-1-v58-pending` | L4                     | preserved |
-| `solidcraft:json-v58-pending`        | L4                     | preserved |
-| `solidcraft:json-v1-56`              | L5                     | preserved |
-| `solidcraft:drawing-container-1`     | detected               | preserved |
-| `solidcraft:unknown`                 | unclassified-recovered | preserved |
+| Dialect                               | Read                   | Write     |
+| ------------------------------------- | ---------------------- | --------- |
+| `solidcraft:container-1-v110`         | detected               | emitted   |
+| `solidcraft:json-v110`                | detected               | emitted   |
+| `solidcraft:container-1-v88-109`      | detected               | preserved |
+| `solidcraft:json-v88-109`             | detected               | preserved |
+| `solidcraft:container-1-v111-pending` | detected               | preserved |
+| `solidcraft:json-v111-pending`        | detected               | preserved |
+| `solidcraft:container-1-v87`          | detected               | emitted   |
+| `solidcraft:json-v87`                 | detected               | emitted   |
+| `solidcraft:container-1-v58-86`       | detected               | preserved |
+| `solidcraft:json-v58-86`              | detected               | preserved |
+| `solidcraft:container-1-v57`          | L5                     | preserved |
+| `solidcraft:container-1-v1-56`        | L5                     | preserved |
+| `solidcraft:json-v57`                 | L5                     | preserved |
+| `solidcraft:container-1-v58-pending`  | L4                     | preserved |
+| `solidcraft:json-v58-pending`         | L4                     | preserved |
+| `solidcraft:json-v1-56`               | L5                     | preserved |
+| `solidcraft:drawing-container-1`      | detected               | preserved |
+| `solidcraft:unknown`                  | unclassified-recovered | preserved |
 
 <!-- /generated: dialects solidcraft -->
 

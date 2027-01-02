@@ -1455,6 +1455,14 @@ class CadmpegSketch "CadmpegSketch" (
         """
     )
 
+    uniform string[] cadmpeg:sketch:entitySourceIds (
+        doc = """
+        Identity of each entity in the system that made the sketch,
+        parallel to entityIds. An empty text is an entity with no
+        such identity.
+        """
+    )
+
     uniform token[] cadmpeg:sketch:entityTypes (
         allowedTokens = [
             "point", "line", "infiniteLine", "circle", "arc",
@@ -1606,6 +1614,13 @@ class CadmpegSketch "CadmpegSketch" (
     uniform int[] cadmpeg:sketch:constraintIds (
         doc = """
         Identity of each constraint, with the rule of entityIds.
+        """
+    )
+
+    uniform string[] cadmpeg:sketch:constraintSourceIds (
+        doc = """
+        Identity of each constraint in the system that made the sketch,
+        with the rule of entitySourceIds.
         """
     )
 

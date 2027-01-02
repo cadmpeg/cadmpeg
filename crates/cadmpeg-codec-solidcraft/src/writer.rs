@@ -144,7 +144,12 @@ pub(crate) fn plan(
     target: &ResolvedWrite<'_>,
     step_exporter: Option<crate::StepExporter>,
 ) -> Result<ExportBody, CodecError> {
-    let encoding = if *target.target_id() == crate::dialect::SOLIDCRAFT_JSON_V87 {
+    let id = target.target_id();
+    let encoding = if *id == crate::dialect::SOLIDCRAFT_JSON_V87 {
+        builder::Encoding::Json87
+    } else if *id == crate::dialect::SOLIDCRAFT_CONTAINER_1_V87 {
+        builder::Encoding::Container87
+    } else if *id == crate::dialect::SOLIDCRAFT_JSON_V110 {
         builder::Encoding::Json
     } else {
         builder::Encoding::Container

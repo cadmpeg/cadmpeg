@@ -20,6 +20,14 @@ pub(crate) use self::registry_ids::*;
 
 pub(crate) const TARGETS: &[cadmpeg_core::target::TargetDescriptor] = &[
     cadmpeg_core::target::TargetDescriptor {
+        id: SOLIDCRAFT_CONTAINER_1_V110,
+        aliases: &[],
+    },
+    cadmpeg_core::target::TargetDescriptor {
+        id: SOLIDCRAFT_JSON_V110,
+        aliases: &[],
+    },
+    cadmpeg_core::target::TargetDescriptor {
         id: SOLIDCRAFT_CONTAINER_1_V87,
         aliases: &[],
     },
@@ -29,7 +37,15 @@ pub(crate) const TARGETS: &[cadmpeg_core::target::TargetDescriptor] = &[
     },
 ];
 
-pub(crate) const CURRENT_FORMAT: u32 = 87;
+/// The newest released design format, which the decoder reads and the
+/// generator writes.
+pub(crate) const CURRENT_FORMAT: u32 = 110;
+
+/// The earlier design format that the generator also writes.
+pub(crate) const FORMAT_87: u32 = 87;
+
+/// The design format of the changes that no release has numbered.
+const PENDING_FORMAT: u32 = 111;
 
 const DECLARED_CONTAINER_FORMAT: &str = "container_format";
 const DECLARED_DOCUMENT_FORMAT: &str = "document_format";
@@ -43,12 +59,24 @@ pub(crate) enum Encoding<'a> {
 
 enum Band {
     Current,
+    V88To109,
+    V87,
     V57,
     V58To86,
     Earlier,
-    Pending,
+    Pending58,
+    Pending111,
 }
 
+/// The pending changes of format 111.
+const KNOWN_PENDING_111: &[&str] = &[
+    "extend-law-reference-face",
+    "linked-component-folders",
+    "step-material",
+    "unstitch-pieces-by-face",
+];
+
+/// The pending changes of format 58.
 const KNOWN_PENDING: &[&str] = &[
     "bounding-solid-side-margins",
     "joint-lateral-offsets",
@@ -66,16 +94,22 @@ const KNOWN_PENDING: &[&str] = &[
 impl Encoding<'_> {
     fn row(self, band: &Band) -> DialectId {
         match (self, band) {
-            (Self::Container(_), Band::Current) => SOLIDCRAFT_CONTAINER_1_V87,
+            (Self::Container(_), Band::Current) => SOLIDCRAFT_CONTAINER_1_V110,
+            (Self::Container(_), Band::V88To109) => SOLIDCRAFT_CONTAINER_1_V88_109,
+            (Self::Container(_), Band::V87) => SOLIDCRAFT_CONTAINER_1_V87,
             (Self::Container(_), Band::V57) => SOLIDCRAFT_CONTAINER_1_V57,
             (Self::Container(_), Band::V58To86) => SOLIDCRAFT_CONTAINER_1_V58_86,
             (Self::Container(_), Band::Earlier) => SOLIDCRAFT_CONTAINER_1_V1_56,
-            (Self::Container(_), Band::Pending) => SOLIDCRAFT_CONTAINER_1_V58_PENDING,
-            (Self::Json, Band::Current) => SOLIDCRAFT_JSON_V87,
+            (Self::Container(_), Band::Pending58) => SOLIDCRAFT_CONTAINER_1_V58_PENDING,
+            (Self::Container(_), Band::Pending111) => SOLIDCRAFT_CONTAINER_1_V111_PENDING,
+            (Self::Json, Band::Current) => SOLIDCRAFT_JSON_V110,
+            (Self::Json, Band::V88To109) => SOLIDCRAFT_JSON_V88_109,
+            (Self::Json, Band::V87) => SOLIDCRAFT_JSON_V87,
             (Self::Json, Band::V57) => SOLIDCRAFT_JSON_V57,
             (Self::Json, Band::V58To86) => SOLIDCRAFT_JSON_V58_86,
             (Self::Json, Band::Earlier) => SOLIDCRAFT_JSON_V1_56,
-            (Self::Json, Band::Pending) => SOLIDCRAFT_JSON_V58_PENDING,
+            (Self::Json, Band::Pending58) => SOLIDCRAFT_JSON_V58_PENDING,
+            (Self::Json, Band::Pending111) => SOLIDCRAFT_JSON_V111_PENDING,
         }
     }
 }
@@ -99,16 +133,21 @@ fn band(header: &Header) -> Result<Band, Unknown> {
     let released = version.map(|version| match version {
         ..57 => Band::Earlier,
         57 => Band::V57,
-        58..CURRENT_FORMAT => Band::V58To86,
+        58..FORMAT_87 => Band::V58To86,
+        FORMAT_87 => Band::V87,
+        88..CURRENT_FORMAT => Band::V88To109,
         CURRENT_FORMAT.. => Band::Current,
     });
     if !header.pending.is_empty() {
-        let known = header
-            .pending
-            .iter()
-            .all(|name| KNOWN_PENDING.contains(&name.as_str()));
-        if known && version == Some(58) {
-            return Ok(Band::Pending);
+        let known = |names: &[&str]| {
+            let mut pending = header.pending.iter();
+            pending.all(|name| names.contains(&name.as_str()))
+        };
+        if version == Some(58) && known(KNOWN_PENDING) {
+            return Ok(Band::Pending58);
+        }
+        if version == Some(PENDING_FORMAT) && known(KNOWN_PENDING_111) {
+            return Ok(Band::Pending111);
         }
         return Err(Unknown {
             reason: format!(
@@ -227,7 +266,8 @@ mod tests {
     use cadmpeg_core::json;
 
     use super::{
-        classify, Encoding, SOLIDCRAFT_CONTAINER_1_V57, SOLIDCRAFT_JSON_V87, SOLIDCRAFT_UNKNOWN,
+        classify, Encoding, SOLIDCRAFT_CONTAINER_1_V111_PENDING, SOLIDCRAFT_CONTAINER_1_V57,
+        SOLIDCRAFT_JSON_V110, SOLIDCRAFT_JSON_V87, SOLIDCRAFT_JSON_V88_109, SOLIDCRAFT_UNKNOWN,
     };
     use crate::document::Header;
     use crate::package::Marker;
@@ -248,7 +288,7 @@ mod tests {
 
     #[test]
     fn newer_pending_and_foreign_files_are_unknown_and_name_a_borrowed_grammar() {
-        let newer = header(&json!({"format": "solidcraft/88", "features": []}));
+        let newer = header(&json!({"format": "solidcraft/112", "features": []}));
         let pending = header(&json!({
             "format": "solidcraft/57",
             "format_pending": ["a-change"],
@@ -257,7 +297,7 @@ mod tests {
         let foreign = header(&json!({"format": "another/1"}));
         let other_marker = Marker::Other("{\"format\":\"solidcraft-container/2\"}".into());
         for (encoding, header, using) in [
-            (Encoding::Json, Some(&newer), Some(SOLIDCRAFT_JSON_V87)),
+            (Encoding::Json, Some(&newer), Some(SOLIDCRAFT_JSON_V110)),
             (
                 Encoding::Container(&Marker::Design),
                 Some(&pending),
@@ -282,6 +322,44 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn each_released_format_and_the_known_pending_changes_have_a_row() {
+        let of = |format: u32, pending: &[&str]| {
+            let mut document = json!({"format": format!("solidcraft/{format}"), "features": []});
+            if !pending.is_empty() {
+                document["format_pending"] = json!(pending);
+            }
+            header(&document)
+        };
+        let marker = Marker::Design;
+        for (encoding, header, row) in [
+            (Encoding::Json, of(87, &[]), SOLIDCRAFT_JSON_V87),
+            (Encoding::Json, of(88, &[]), SOLIDCRAFT_JSON_V88_109),
+            (Encoding::Json, of(109, &[]), SOLIDCRAFT_JSON_V88_109),
+            (Encoding::Json, of(110, &[]), SOLIDCRAFT_JSON_V110),
+            (
+                Encoding::Container(&marker),
+                of(111, &["step-material", "linked-component-folders"]),
+                SOLIDCRAFT_CONTAINER_1_V111_PENDING,
+            ),
+        ] {
+            let (matched, loss) = classify(encoding, Some(&header));
+            assert_eq!(matched.dialect(), &row);
+            assert_eq!(matched.admission(), &Admission::Admitted);
+            assert!(loss.is_none());
+        }
+        for header in [
+            of(111, &[]),
+            of(111, &["a-change"]),
+            of(110, &["step-material"]),
+        ] {
+            let (matched, loss) = classify(Encoding::Json, Some(&header));
+            assert_eq!(matched.dialect(), &SOLIDCRAFT_UNKNOWN);
+            assert_eq!(matched.using(), Some(SOLIDCRAFT_JSON_V110));
+            assert!(loss.is_some());
         }
     }
 }

@@ -227,6 +227,90 @@ fn fillet_and_chamfer_with_tangent_chain_true_stay_native() {
 }
 
 #[test]
+fn a_blend_keeps_the_settings_that_no_neutral_operation_states() {
+    let stated = json!({
+        "id": 3,
+        "name": "Fillet",
+        "type": "fillet",
+        "edges": [[10.0, 0.0, 5.0]],
+        "edge_names": ["F2:side:c1|F2:top"],
+        "radius": "2 mm",
+        "overflow": "keep_edges",
+        "turn": "auto",
+        "param_names": ["d4"]
+    });
+    let (operations, _) = dressed(std::slice::from_ref(&stated));
+    assert_eq!(operations[2]["kind"], "fillet", "{operations:?}");
+    let settings = operations[2]["value"]["source_settings"]
+        .as_object()
+        .unwrap();
+    let names: Vec<_> = settings.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        [
+            "solidcraft:overflow",
+            "solidcraft:param_names",
+            "solidcraft:tangent_chain",
+            "solidcraft:turn"
+        ]
+    );
+    let mut unchained = stated;
+    unchained["tangent_chain"] = json!(false);
+    let (operations, _) = dressed(&[unchained]);
+    let settings = &operations[2]["value"]["source_settings"];
+    assert!(settings.get("solidcraft:tangent_chain").is_none());
+}
+
+#[test]
+fn a_blend_keeps_the_edges_and_the_body_whose_names_have_no_neutral_form() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let block = |id: u64, name: &str, corner: [i32; 3]| {
+        json!({"id": id, "name": name, "type": "box", "corner": corner,
+            "length": "10 mm", "width": "10 mm", "height": "10 mm", "operation": "new_body"})
+    };
+    let blend = |id: u64, kind: &str, size: &str, body: &str, face: u64, x: f64| {
+        let mut record = json!({
+            "id": id, "name": format!("{kind}{id}"), "type": kind, "body": body,
+            "edges": [[x, 10.0, 5.0]],
+            "edge_names": [format!("F{face}:+x|F{face}:+y")],
+            "suppressed": false
+        });
+        record[size] = json!("2 mm");
+        record
+    };
+    let blends = [
+        blend(3, "fillet", "radius", "Body2", 2, 40.0),
+        blend(4, "chamfer", "distance", "Body1", 1, 10.0),
+    ];
+    let doc = json!({
+        "format": "solidcraft/108", "name": "Blocks", "units": "mm", "params": [],
+        "features": [
+            block(1, "First", [0, 0, 0]),
+            block(2, "Second", [30, 0, 0]),
+            blends[0].clone(),
+            blends[1].clone()
+        ]
+    });
+    let ir = crate::test_support::design_ir(&doc);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None)
+                .with_target(TargetRequest::Explicit("solidcraft:json-v110")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let document: Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let written = document["features"].as_array().unwrap();
+    assert_eq!(written.len(), 4, "{written:?}");
+    for (written, stated) in written[2..].iter().zip(&blends) {
+        for field in ["body", "edges", "edge_names", "type", "id"] {
+            assert_eq!(written[field], stated[field], "{field}: {written}");
+        }
+    }
+}
+
+#[test]
 fn fillet_keeps_valid_edges_when_one_edge_name_is_unreadable() {
     let (operations, codes) = dressed(&[json!({
         "id": 3,

@@ -16,12 +16,17 @@ use super::table::{at, camel, put, snake, take};
 /// The member of the sketch record that holds its entities or constraints.
 pub(crate) const ENTITIES: &str = "entities";
 pub(crate) const CONSTRAINTS: &str = "constraints";
+/// The member of a sketch record in the writer that holds the identity of
+/// each entity, in the order of the entities.
+pub(crate) const ENTITY_SOURCES: &str = "_entity_sources";
+/// The member that holds the identity of each constraint.
+pub(crate) const CONSTRAINT_SOURCES: &str = "_constraint_sources";
 /// The member of the sketch record that states a spatial sketch.
 pub(crate) const SPATIAL: &str = "spatial";
 /// The relationship to the parameters of the dimensions.
 pub(crate) const PARAMETERS: &str = "cadmpeg:sketch:parameters";
 
-const PREFIX: &str = "cadmpeg:sketch:";
+pub(crate) const PREFIX: &str = "cadmpeg:sketch:";
 /// The greatest relative difference that the arrays make in a number.
 const SAME: f64 = 1e-12;
 const FRAME: i64 = -1;

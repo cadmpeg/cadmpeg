@@ -256,8 +256,11 @@ fn divided_circle_selects_both_regions() {
         .as_array()
         .unwrap();
     assert_eq!(loops.len(), 2);
-    assert!(loops.contains(&json!([{"curve":"c1","side":"inside"},{"curve":"c2","side":"left"}])));
-    assert!(loops.contains(&json!([{"curve":"c1","side":"inside"},{"curve":"c2","side":"right"}])));
+    assert!(
+        loops.contains(&json!([{"curve":"circle","side":"inside"},{"curve":"line","side":"left"}]))
+    );
+    assert!(loops
+        .contains(&json!([{"curve":"circle","side":"inside"},{"curve":"line","side":"right"}])));
 }
 
 #[test]
@@ -513,6 +516,190 @@ fn inactive_unsupported_constraint_is_skipped_and_active_is_refused() {
     ));
     ir.design.sketch_constraints[0].active = Some(Dimension::Literal(false));
     assert!(encode(&ir).is_ok());
+}
+
+#[test]
+fn a_design_keeps_the_ids_of_its_features_and_of_its_sketch_parts() {
+    let doc = json!({
+        "format": "solidcraft/87",
+        "name": "Ids",
+        "units": "mm",
+        "params": [],
+        "features": [{
+            "id": 7,
+            "name": "Sketch1",
+            "suppressed": false,
+            "type": "sketch",
+            "plane": {"type": "origin", "name": "XY"},
+            "sketch": {
+                "points": [
+                    {"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                    {"id": "p4", "pos": [1.0, 2.0]},
+                    {"id": "p9", "pos": [11.0, 2.0]},
+                    {"id": "p2", "pos": [11.0, 9.0]}
+                ],
+                "curves": [
+                    {"id": "l5", "type": "line", "a": 1, "b": 2},
+                    {"id": "l3", "type": "line", "a": 2, "b": 3}
+                ],
+                "constraints": [
+                    {"id": "k6", "type": "horizontal", "l": 0},
+                    {"id": "k2", "type": "vertical", "l": 1}
+                ]
+            }
+        }, {
+            "id": 12, "name": "Box", "type": "box", "corner": [0, 0, 0],
+            "length": "10 mm", "width": "10 mm", "height": "5 mm", "operation": "new_body"
+        }]
+    });
+    let written = generate(&crate::test_support::design_ir(&doc));
+    assert_eq!(written["features"][0]["id"], 7);
+    assert_eq!(written["features"][1]["id"], 12);
+    // The order of the parts is not the order of the source, so each part
+    // is found by its id.
+    let sketch = &written["features"][0]["sketch"];
+    let found = |field: &str, id: &str| -> (usize, serde_json::Value) {
+        let mut items = sketch[field].as_array().unwrap().iter().enumerate();
+        let (place, item) = items.find(|(_, item)| item["id"] == id).expect(id);
+        (place, item.clone())
+    };
+    let (origin, p4, p9, p2) = (
+        found("points", "origin"),
+        found("points", "p4"),
+        found("points", "p9"),
+        found("points", "p2"),
+    );
+    assert_eq!(origin.1["pos"], json!([0.0, 0.0]));
+    assert_eq!(p4.1["pos"], json!([1.0, 2.0]));
+    assert_eq!(p9.1["pos"], json!([11.0, 2.0]));
+    assert_eq!(p2.1["pos"], json!([11.0, 9.0]));
+    assert_eq!(sketch["points"].as_array().unwrap().len(), 4);
+    let (l5, l3) = (found("curves", "l5"), found("curves", "l3"));
+    assert_eq!((&l5.1["a"], &l5.1["b"]), (&json!(p4.0), &json!(p9.0)));
+    assert_eq!((&l3.1["a"], &l3.1["b"]), (&json!(p9.0), &json!(p2.0)));
+    let (k6, k2) = (found("constraints", "k6"), found("constraints", "k2"));
+    assert_eq!(
+        (&k6.1["type"], &k6.1["l"]),
+        (&json!("horizontal"), &json!(l5.0))
+    );
+    assert_eq!(
+        (&k2.1["type"], &k2.1["l"]),
+        (&json!("vertical"), &json!(l3.0))
+    );
+}
+
+#[test]
+fn a_feature_of_another_format_gets_an_id_that_no_feature_has() {
+    let doc = json!({
+        "format": "solidcraft/87", "name": "Ids", "units": "mm", "params": [],
+        "features": [
+            {"id": 2, "name": "A", "type": "box", "corner": [0, 0, 0],
+             "length": "10 mm", "width": "10 mm", "height": "5 mm", "operation": "new_body"},
+            {"id": 1, "name": "B", "type": "box", "corner": [20, 0, 0],
+             "length": "10 mm", "width": "10 mm", "height": "5 mm", "operation": "new_body"}
+        ]
+    });
+    let mut ir = crate::test_support::design_ir(&doc);
+    assert_eq!(ir.design.features[1].name.as_deref(), Some("A"));
+    let old = ir.design.features[1].id.clone();
+    let new: cadmpeg_ir::design::ids::FeatureId = "usd:design:feature#/A".try_into().unwrap();
+    let text = cadmpeg_core::serde_erase::json::to_string(&ir).unwrap();
+    let text = text.replace(old.as_str(), new.as_str());
+    ir = cadmpeg_core::serde_erase::json::from_slice(text.as_bytes()).unwrap();
+    let written = generate(&ir);
+    assert_eq!(written["features"][0]["name"], "A");
+    assert_eq!(written["features"][0]["id"], 2);
+    assert_eq!(written["features"][1]["id"], 1);
+}
+
+#[test]
+fn a_design_keeps_its_format_between_87_and_the_current_one() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let written = |format: u32, target: &'static str| {
+        let doc = json!({
+            "format": format!("solidcraft/{format}"), "name": "Format", "units": "mm",
+            "params": [],
+            "features": [{"id": 1, "name": "A", "type": "box", "corner": [0, 0, 0],
+                "length": "10 mm", "width": "10 mm", "height": "5 mm", "operation": "new_body"}]
+        });
+        let ir = crate::test_support::design_ir(&doc);
+        let plan = crate::test_support::encoder()
+            .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(target)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).unwrap();
+        let document: serde_json::Value =
+            cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+        document["format"].clone()
+    };
+    assert_eq!(written(108, "solidcraft:json-v110"), "solidcraft/108");
+    assert_eq!(written(110, "solidcraft:json-v110"), "solidcraft/110");
+    // A format before 88 has steps that the generator does not apply, and
+    // the other target states its own format.
+    assert_eq!(written(57, "solidcraft:json-v110"), "solidcraft/110");
+    assert_eq!(written(108, "solidcraft:json-v87"), "solidcraft/87");
+}
+
+#[test]
+fn a_rib_and_a_web_keep_the_records_that_the_design_states() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let wall = |id: u64, name: &str, more: serde_json::Value| {
+        let mut record = json!({
+            "id": id, "name": name, "type": "rib", "sketch": 3, "curves": ["r1"],
+            "thickness": "2 mm", "copies_keep_side": true, "whole_curves": true,
+            "suppressed": false
+        });
+        for (field, value) in more.as_object().unwrap() {
+            record[field] = value.clone();
+        }
+        record
+    };
+    let walls = [
+        wall(
+            4,
+            "Rib",
+            json!({"symmetric": true, "draft": "3", "name_kept_by": []}),
+        ),
+        wall(5, "Web", json!({"web": true, "name_kept_by": []})),
+        wall(
+            6,
+            "Apart",
+            json!({"new_body": true, "body_names": ["Body2"]}),
+        ),
+    ];
+    let mut features = vec![
+        json!({"id": 1, "name": "Floor", "type": "box", "corner": [0, 0, 0],
+            "length": "40 mm", "width": "20 mm", "height": "5 mm", "operation": "new_body"}),
+        json!({"id": 2, "name": "Wall", "type": "box", "corner": [0, 0, 0],
+            "length": "5 mm", "width": "20 mm", "height": "30 mm", "operation": "join"}),
+        json!({"id": 3, "name": "RibSketch", "type": "sketch",
+            "plane": {"type": "offset", "base": {"type": "origin", "name": "XZ"},
+                "distance": "10 mm"},
+            "sketch": {"constraints": [], "curves": [
+                {"id": "r1", "type": "line", "a": 1, "b": 2, "construction": false}],
+                "points": [
+                    {"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                    {"id": "r1.start", "pos": [30.0, -5.0], "fixed": false},
+                    {"id": "r1.end", "pos": [5.0, -25.0], "fixed": false}]}}),
+    ];
+    features.extend(walls.iter().cloned());
+    let doc = json!({
+        "format": "solidcraft/108", "name": "Walls", "units": "mm", "params": [],
+        "features": features
+    });
+    let ir = crate::test_support::design_ir(&doc);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None)
+                .with_target(TargetRequest::Explicit("solidcraft:json-v110")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let document: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    let written = document["features"].as_array().unwrap();
+    assert_eq!(written.len(), 6, "{written:?}");
+    assert_eq!(&written[3..], &walls[..]);
 }
 
 #[test]
@@ -878,10 +1065,13 @@ fn fillet_on_pocket_rim_keeps_lineage_and_parameter() {
     let fillet = &document["features"][4];
     assert_eq!(
         fillet["edge_names"],
-        json!(["F2:top|F4:side:c1", "F2:side:c2|F2:top"])
+        json!(["F2:top|F4:side:circle", "F2:side:l2|F2:top"])
     );
     assert_eq!(fillet["radius"], "fillet_r");
-    assert_eq!(fillet["tangent_chain"], false);
+    // The source fillet states no `tangent_chain`, which is a fillet that
+    // follows the tangent chain of each edge, and the written fillet states
+    // the same.
+    assert!(fillet.get("tangent_chain").is_none());
     assert_eq!(fillet["body"], "Body1");
 }
 
@@ -992,7 +1182,7 @@ fn fillet_sets_write_one_radius_per_edge() {
     let result = &document["features"][4];
     assert_eq!(result["radius"], "1 mm");
     assert_eq!(result["edge_radii"], json!(["1 mm", "2 mm"]));
-    assert_eq!(result["tangent_chain"], false);
+    assert!(result.get("tangent_chain").is_none());
 }
 
 pub(crate) fn dependency_cut_ir() -> CadIr {
@@ -1519,7 +1709,7 @@ fn generated_dressup_and_reversed_origin_conventions() {
         match feature["type"].as_str().unwrap() {
             "fillet" => {
                 assert_eq!(feature["style"], json!({"type":"chord"}));
-                assert_eq!(feature["tangent_chain"], false);
+                assert!(feature.get("tangent_chain").is_none());
                 let decoded = SolidcraftCodec
                     .decode(
                         &mut Cursor::new(&bytes),

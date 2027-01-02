@@ -43,6 +43,9 @@ struct OccurrenceEdge {
 }
 
 pub(super) struct AssemblyPlan {
+    /// The name of the part that is the design of the document, where the
+    /// root definition only places that part.
+    pub document_name: Option<String>,
     pub components: BTreeMap<cadmpeg_ir::ids::ProductDefinitionId, u64>,
     pub occurrences: BTreeMap<cadmpeg_ir::ids::OccurrenceId, u64>,
     pub component_records: Vec<Value>,
@@ -161,6 +164,141 @@ fn hidden_occurrence_paths(
     Ok(paths.into_iter().collect())
 }
 
+/// Whether `placed` puts its definition where the definition is, and changes
+/// nothing of it.
+fn places_plainly(placed: &cadmpeg_ir::products::Occurrence) -> bool {
+    let identity = cadmpeg_ir::transform::Transform::default().affine_rows();
+    placed.transform.unwrap_or_default().affine_rows() == identity
+        && placed.suppressed != Some(true)
+        && placed.visible != Some(false)
+        && placed.overrides.is_empty()
+}
+
+/// `ir` with the bodies of a design in the definition of that design.
+///
+/// A format that gives each body a place of its own states a body of a
+/// design as a definition that holds only the body, placed once and plainly
+/// in the definition of the design. The body is one that the design makes
+/// when a current state of the design names it.
+pub(super) fn with_own_bodies(ir: &CadIr) -> std::borrow::Cow<'_, CadIr> {
+    let mut held = Vec::new();
+    for holder in &ir.model.product_definitions {
+        let holds_only_bodies = !holder.is_root()
+            && !holder.bodies.is_empty()
+            && holder.occurrences.is_empty()
+            && holder.instance_bodies.is_empty()
+            && holder.active != Some(false)
+            && !ir
+                .design
+                .scopes
+                .iter()
+                .any(|scope| scope.definition == holder.id);
+        if !holds_only_bodies {
+            continue;
+        }
+        let mut places = ir
+            .model
+            .occurrences
+            .iter()
+            .filter(|occurrence| occurrence.prototype == holder.id);
+        let (Some(placed), None) = (places.next(), places.next()) else {
+            continue;
+        };
+        let scope = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|owner| owner.occurrences.contains(&placed.id))
+            .and_then(|owner| {
+                ir.design
+                    .scopes
+                    .iter()
+                    .find(|scope| scope.definition == owner.id)
+            });
+        let Some(scope) = scope else {
+            continue;
+        };
+        let makes = |body| {
+            scope
+                .current
+                .iter()
+                .any(|state| state.bodies.contains(body))
+        };
+        if places_plainly(placed)
+            && !scope.occurrences.contains_key(&placed.id)
+            && holder.bodies.iter().all(makes)
+        {
+            held.push((
+                holder.id.clone(),
+                placed.id.clone(),
+                scope.definition.clone(),
+            ));
+        }
+    }
+    if held.is_empty() {
+        return std::borrow::Cow::Borrowed(ir);
+    }
+    let mut own = ir.clone();
+    for (holder, placed, owner) in held {
+        let position = own
+            .model
+            .product_definitions
+            .iter()
+            .position(|product| product.id == holder);
+        let Some(position) = position else {
+            continue;
+        };
+        let bodies = own.model.product_definitions.remove(position).bodies;
+        own.model
+            .occurrences
+            .retain(|occurrence| occurrence.id != placed);
+        for product in &mut own.model.product_definitions {
+            if product.id == owner {
+                product
+                    .occurrences
+                    .retain(|occurrence| *occurrence != placed);
+                product.bodies.extend(bodies.iter().cloned());
+                product.bodies.sort();
+            }
+        }
+    }
+    std::borrow::Cow::Owned(own)
+}
+
+/// The one part of a document whose root definition holds nothing and only
+/// places that part, once and where the part is. A format that has a stage
+/// above its parts states a part in this way, and the part is then the
+/// design of the document.
+fn sole_part<'a>(
+    ir: &'a CadIr,
+    root: &ProductDefinitionId,
+) -> Option<(
+    &'a cadmpeg_ir::products::ProductDefinition,
+    &'a cadmpeg_ir::products::Occurrence,
+)> {
+    let [first, second] = ir.model.product_definitions.as_slice() else {
+        return None;
+    };
+    let (holder, part) = if &first.id == root {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let [placed] = ir.model.occurrences.as_slice() else {
+        return None;
+    };
+    let plain = placed.prototype == part.id && places_plainly(placed);
+    let holds_nothing = &holder.id == root
+        && holder.bodies.is_empty()
+        && holder.occurrences.as_slice() == [placed.id.clone()]
+        && !ir
+            .design
+            .scopes
+            .iter()
+            .any(|scope| &scope.definition == root);
+    (plain && holds_nothing && part.occurrences.is_empty()).then_some((part, placed))
+}
+
 impl AssemblyPlan {
     pub(super) fn build(ir: &CadIr) -> Result<Self, CodecError> {
         let root = ir
@@ -180,6 +318,10 @@ impl AssemblyPlan {
         if let Some(root) = root {
             components.insert(root.clone(), 0);
         }
+        let sole = root.and_then(|root| sole_part(ir, root));
+        if let Some((part, _)) = sole {
+            components.insert(part.id.clone(), 0);
+        }
         for product in &ir.model.product_definitions {
             if product.active == Some(false) || !product.instance_bodies.is_empty() {
                 return Err(CodecError::NotImplemented(format!(
@@ -187,7 +329,7 @@ impl AssemblyPlan {
                     product.id
                 )));
             }
-            if Some(&product.id) != root {
+            if !components.contains_key(&product.id) {
                 components.insert(
                     product.id.clone(),
                     cadmpeg_core::decode::u64_from_index(components.len()),
@@ -234,6 +376,7 @@ impl AssemblyPlan {
                 .occurrences
                 .iter()
                 .filter(|occurrence| !omitted_occurrences.contains(&occurrence.id))
+                .filter(|occurrence| sole.is_none_or(|(_, placed)| placed.id != occurrence.id))
         };
         let mut occurrences = BTreeMap::new();
         let mut occurrence_records = Vec::new();
@@ -329,6 +472,7 @@ impl AssemblyPlan {
             Some(json!({"id": id, "name": product.name().unwrap_or("Component"), "parent": parent}))
         }).collect();
         Ok(Self {
+            document_name: sole.and_then(|(part, _)| part.name().map(str::to_owned)),
             components,
             occurrences,
             component_records,
@@ -989,6 +1133,72 @@ mod tests {
             .push(placed.id.clone());
         external.model.occurrences.push(placed);
         assert!(!is_part(&external));
+    }
+
+    #[test]
+    fn a_body_that_a_definition_only_holds_is_a_body_of_the_design_that_makes_it() {
+        let ir = crate::test_support::design_ir(&json!({
+            "format": "solidcraft/57", "name": "Held", "units": "mm", "params": [],
+            "features": [{"id": 1, "name": "A", "type": "box", "corner": [0, 0, 0],
+                "length": "10 mm", "width": "10 mm", "height": "5 mm", "operation": "new_body"}]
+        }));
+        assert!(matches!(
+            with_own_bodies(&ir),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let design = ir.design.scopes[0].definition.clone();
+        let body: BodyId = "test:model:body#held".try_into().unwrap();
+        let mut held = ir;
+        let holder = ProductDefinition::new(
+            "test:model:definition#holder".try_into().unwrap(),
+            Storage::Embedded,
+        );
+        let placed = Occurrence::new(
+            "test:model:occurrence#holder".try_into().unwrap(),
+            holder.id.clone(),
+            Some(cadmpeg_ir::transform::Transform::default()),
+        );
+        for product in &mut held.model.product_definitions {
+            if product.id == design {
+                product.occurrences.push(placed.id.clone());
+            }
+        }
+        held.model.product_definitions.push(holder);
+        held.model
+            .product_definitions
+            .last_mut()
+            .unwrap()
+            .bodies
+            .push(body.clone());
+        held.model.occurrences.push(placed);
+        // No state of the design names the body: the definition is a part.
+        assert!(matches!(
+            with_own_bodies(&held),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let root = held.design.scopes[0].roots[0].clone();
+        let mut state = cadmpeg_ir::design::evaluation::CurrentState::new(
+            cadmpeg_ir::design::refs::Position::Start(root),
+            cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+        );
+        state.bodies.push(body.clone());
+        held.design.scopes[0].current = vec![state];
+        let own = with_own_bodies(&held);
+        assert!(own.model.occurrences.is_empty());
+        let [product] = own.model.product_definitions.as_slice() else {
+            panic!("{:?}", own.model.product_definitions);
+        };
+        assert_eq!(
+            (&product.id, product.bodies.as_slice()),
+            (&design, &[body][..])
+        );
+        assert!(product.occurrences.is_empty());
+        // A definition that its place hides stays a part.
+        held.model.occurrences[0].visible = Some(false);
+        assert!(matches!(
+            with_own_bodies(&held),
+            std::borrow::Cow::Borrowed(_)
+        ));
     }
 
     #[test]

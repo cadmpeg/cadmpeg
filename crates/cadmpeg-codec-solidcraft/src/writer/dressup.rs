@@ -88,7 +88,8 @@ fn edges<O: MemberOrder>(
                 return Err(refuse("edge selection rule is unsupported"));
             }
         }
-        _ => return Err(refuse("edge selection is unsupported")),
+        Picks::Unread => return stated_edges(lineage, selection),
+        Picks::Rule { .. } => return Err(refuse("edge selection is unsupported")),
     };
     if picks.is_empty() {
         return Err(refuse("edge selection is empty"));
@@ -105,6 +106,84 @@ fn edges<O: MemberOrder>(
             resolve_edge(pick)
         })
         .collect()
+}
+
+/// The edges of a selection that the decoder of a `SolidCraft` design keeps
+/// as the text of the source fields, because no name of them has a neutral
+/// form. The names are those of the source, so the writer states them only
+/// where each feature keeps its id.
+fn stated_edges<O: MemberOrder>(
+    lineage: &Lineage,
+    selection: &Selection<O>,
+) -> Result<Vec<ResolvedEdge>, CodecError> {
+    let unsupported = || refuse("edge selection is unsupported");
+    if !lineage.keeps_source_names {
+        return Err(unsupported());
+    }
+    let mut edges = Vec::new();
+    for source in selection.native.iter().flat_map(|native| native.iter()) {
+        let source: Value = serde_json::from_str(source).map_err(|_| unsupported())?;
+        let names = source.get("names").and_then(Value::as_array);
+        let picks = source.get("picks").and_then(Value::as_array);
+        let (Some(names), Some(picks)) = (names, picks) else {
+            return Err(unsupported());
+        };
+        if names.len() != picks.len() {
+            return Err(unsupported());
+        }
+        for (name, pick) in names.iter().zip(picks) {
+            let point = pick
+                .as_array()
+                .map(|numbers| numbers.iter().filter_map(Value::as_f64).collect::<Vec<_>>())
+                .and_then(|numbers| <[f64; 3]>::try_from(numbers).ok())
+                .filter(|point| point.iter().all(|number| number.is_finite()));
+            let (Some(name), Some(point)) = (name.as_str(), point) else {
+                return Err(unsupported());
+            };
+            edges.push(ResolvedEdge {
+                body: None,
+                name: Some(name.to_owned()),
+                point,
+            });
+        }
+    }
+    if edges.is_empty() {
+        return Err(unsupported());
+    }
+    Ok(edges)
+}
+
+/// Gives the edges of an unread selection the body that the source record
+/// of `settings` names. The names of such edges do not tell the body.
+fn with_stated_body<O: MemberOrder>(
+    mut edges: Vec<ResolvedEdge>,
+    selection: &Selection<O>,
+    settings: &cadmpeg_ir::design::options::NativeOptions,
+) -> Vec<ResolvedEdge> {
+    use cadmpeg_ir::design::options::NativeOption;
+    if !matches!(selection.picks, Picks::Unread) {
+        return edges;
+    }
+    let body = settings.iter().find_map(|(name, option)| match option {
+        NativeOption::Text(Dimension::Literal(body)) if name.as_str() == "solidcraft:body" => {
+            Some(body.as_str().to_owned())
+        }
+        _ => None,
+    });
+    for edge in &mut edges {
+        edge.body.clone_from(&body);
+    }
+    edges
+}
+
+/// Whether a `SolidCraft` design states that the blend of `settings` follows
+/// the tangent chain of each picked edge.
+fn chains(settings: &cadmpeg_ir::design::options::NativeOptions) -> bool {
+    use cadmpeg_ir::design::options::NativeOption;
+    settings.iter().any(|(name, option)| {
+        name.as_str().strip_prefix("solidcraft:") == Some(crate::history::make::TANGENT_CHAIN)
+            && *option == NativeOption::Bool(Dimension::Literal(true))
+    })
 }
 
 fn tangent_off<O: MemberOrder>(selection: &Selection<O>) -> bool {
@@ -215,6 +294,7 @@ pub(super) fn fillet(
             super::expr::dimension(Some(size), &lineage.parameters, PositiveLength::get, " mm")?;
         propagation_off &= tangent_off(selection);
         let next = edges(ir, lineage, name, selection)?;
+        let next = with_stated_body(next, selection, &value.source_settings);
         radii.extend(std::iter::repeat_n(radius, next.len()));
         selected.extend(next);
     }
@@ -226,7 +306,7 @@ pub(super) fn fillet(
     if value.sets.len() > 1 {
         output.insert("edge_radii".into(), json!(radii));
     }
-    if value.sets.len() > 1 || propagation_off {
+    if (value.sets.len() > 1 || propagation_off) && !chains(&value.source_settings) {
         output.insert("tangent_chain".into(), json!(false));
     }
     Ok(Value::Object(output))
@@ -255,7 +335,11 @@ pub(super) fn chamfer(
         id,
         name,
         suppressed,
-        &edges(ir, lineage, name, &set.edges)?,
+        &with_stated_body(
+            edges(ir, lineage, name, &set.edges)?,
+            &set.edges,
+            &value.source_settings,
+        ),
         lineage,
     )?;
     let length = |v| super::expr::dimension(v, &lineage.parameters, PositiveLength::get, " mm");
@@ -276,7 +360,7 @@ pub(super) fn chamfer(
         ),
         _ => return Err(refuse("chamfer size is unsupported")),
     };
-    if tangent_off(&set.edges) {
+    if tangent_off(&set.edges) && !chains(&value.source_settings) {
         output.insert("tangent_chain".into(), json!(false));
     }
     output.insert("distance".into(), json!(length(distance)?));

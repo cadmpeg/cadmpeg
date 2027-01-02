@@ -1571,7 +1571,11 @@ The schemas `cadmpegDesign`, `cadmpegBrep`, `cadmpegMate`, `cadmpegPmi`, and `ca
 | `CadmpegTopologyNames` | the persistent names of the document |
 | `CadmpegRecord` | a record with no schema of its own; `cadmpeg:record:domain` and `cadmpeg:record:recordType` give its arena |
 
-The path of the prim identifies the record. The name of the record is `displayName`, or the prim name when the prim has no `displayName`. The owner of a sketch supplies its name.
+The path of the prim identifies the record, unless the prim states a source identity. The name of the record is `displayName`, or the prim name when the prim has no `displayName`. The owner of a sketch supplies its name.
+
+A `CadmpegParameter`, `CadmpegHistory`, `CadmpegFeature`, or `CadmpegSketch` prim can apply `CadmpegSourceIdAPI`. The instance has the name of the source system. `system` is the format of the record identity, `value` is its key, and the `scope` and `kind` fields of `fieldNames` and `fieldValues` are its scope and its kind. The reader gives the record this identity when the kind agrees with the prim type and no other prim of the stage states the same identity. In other conditions the record has the identity of the prim path. `cadmpeg:sketch:entitySourceIds` and `cadmpeg:sketch:constraintSourceIds` state the identities of the entities and of the constraints of a sketch with the same rule. The writer states the identity of each record that a format other than USD made, so a record keeps its identity when the prim moves or gets a new name.
+
+The `version` of the source identity of a `CadmpegHistory` prim is the design format of the source system. The reader gives it to the source attribute `design_format.<system>` when each history of that system states the same version, and the writer states that attribute again. A writer of the source system can then write the design with the format that it had.
 
 The stored states of a design (`design.evaluations`) have no prim. The encoder charges `usd/export.design-not-written` for them.
 

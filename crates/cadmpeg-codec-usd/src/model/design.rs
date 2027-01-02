@@ -98,6 +98,9 @@ struct Resolver<'r, 's, 'l> {
     stage: &'s Stage<'l>,
     /// The identity of the record of each design prim and joint prim.
     records: BTreeMap<&'s str, String>,
+    /// The stated identities of the entities and of the constraints of each
+    /// sketch prim. An empty text is a part with no stated identity.
+    parts: BTreeMap<(&'s str, bool), Vec<String>>,
     /// The definition of each design.
     designs: BTreeMap<&'s str, String>,
     /// The path of the first prim of each definition key.
@@ -124,6 +127,17 @@ impl Resolver<'_, '_, '_> {
             .entry(id.clone())
             .or_insert_with(|| path.to_owned());
         id
+    }
+
+    /// The identity of the entity or the constraint at `place` of the sketch
+    /// at `path`.
+    fn part(&self, kind: &str, path: &str, place: usize) -> String {
+        self.parts
+            .get(&(path, kind == CONSTRAINT))
+            .and_then(|ids| ids.get(place))
+            .filter(|id| !id.is_empty())
+            .cloned()
+            .unwrap_or_else(|| crate::ids::sketch_part(kind, path, place).to_string())
     }
 
     fn find(&self, path: &str, element: Option<&Element>) -> Option<String> {
@@ -170,9 +184,7 @@ impl Resolver<'_, '_, '_> {
                 .unwrap_or_else(|| crate::ids::tessellation(&key).to_string()),
             APPEARANCE => crate::ids::appearance(path).to_string(),
             MATERIAL => crate::ids::physical_material(path).to_string(),
-            ENTITY | CONSTRAINT => {
-                crate::ids::sketch_part(&element.kind, path, index()?).to_string()
-            }
+            ENTITY | CONSTRAINT => self.part(&element.kind, path, index()?),
             _ => return None,
         })
     }
@@ -209,7 +221,7 @@ struct SketchIds<'r> {
 
 impl sketch::Identities for SketchIds<'_> {
     fn entity(&self, place: usize) -> String {
-        crate::ids::sketch_part(ENTITY, self.path, place).to_string()
+        self.resolver.part(ENTITY, self.path, place)
     }
 
     fn parameter(&self, place: usize) -> Option<String> {
@@ -272,6 +284,100 @@ fn operand(form: Form, data: &Data, resolver: &Resolver<'_, '_, '_>) -> Option<O
 
 /// The values of the properties of `prim` that a design schema can state, and
 /// the names of its own properties and relationships.
+/// The text or the texts of the property `name` of `prim`.
+fn stated_texts(prim: &Prim<'_>, name: &str) -> Vec<String> {
+    match crate::schema::attribute(prim, name, &mut Issues::default()).and_then(data) {
+        Some(Data::Text(text)) => vec![text],
+        Some(Data::Texts(texts)) => texts,
+        _ => Vec::new(),
+    }
+}
+
+/// The identities that `prim` states for its record with the source
+/// identity schema, one for each instance.
+fn stated_sources(prim: &Prim<'_>) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in prim.property_names() {
+        let Some(instance) = name
+            .strip_prefix(table::SOURCE_ID)
+            .and_then(|name| name.strip_prefix(':'))
+            .and_then(|name| name.strip_suffix(":value"))
+        else {
+            continue;
+        };
+        let at = |field: &str| format!("{}:{instance}:{field}", table::SOURCE_ID);
+        let one = |field: &str| stated_texts(prim, &at(field)).into_iter().next();
+        let names = stated_texts(prim, &at("fieldNames"));
+        let values = stated_texts(prim, &at("fieldValues"));
+        let field = |wanted: &str| {
+            let place = names.iter().position(|name| name == wanted)?;
+            values.get(place).cloned()
+        };
+        if let (Some(system), Some(value), Some(scope), Some(kind)) =
+            (one("system"), one("value"), field("scope"), field("kind"))
+        {
+            out.push(format!("{system}:{scope}:{kind}#{value}"));
+        }
+    }
+    out
+}
+
+/// The system and the design format of each source identity of `prim` that
+/// states a version.
+fn stated_formats(prim: &Prim<'_>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for name in prim.property_names() {
+        let Some(instance) = name
+            .strip_prefix(table::SOURCE_ID)
+            .and_then(|name| name.strip_prefix(':'))
+            .and_then(|name| name.strip_suffix(":version"))
+        else {
+            continue;
+        };
+        let one = |field: &str| {
+            let name = format!("{}:{instance}:{field}", table::SOURCE_ID);
+            stated_texts(prim, &name).into_iter().next()
+        };
+        if let (Some(system), Some(version)) = (one("system"), one("version")) {
+            let plain = |text: &str| {
+                !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            };
+            if plain(&system) && plain(&version) {
+                out.push((system, version));
+            }
+        }
+    }
+    out
+}
+
+/// The identity that `prim` states for its record: the one source identity
+/// of the kind of the prim type.
+fn stated_record(prim: &Prim<'_>) -> Option<String> {
+    let wanted = crate::ids::sourced_kind(prim.type_name()?)?;
+    let mut stated = stated_sources(prim)
+        .into_iter()
+        .filter(|id| crate::ids::foreign(id).is_some_and(|(_, _, kind, _)| kind == wanted));
+    let first = stated.next()?;
+    stated.next().is_none().then_some(first)
+}
+
+/// The identities that the sketch `prim` states for its entities or for its
+/// constraints.
+fn stated_parts(prim: &Prim<'_>, constraints: bool) -> Vec<String> {
+    let (name, wanted) = if constraints {
+        ("constraintSourceIds", "sketch-constraint")
+    } else {
+        ("entitySourceIds", "sketch-entity")
+    };
+    stated_texts(prim, &format!("{}{name}", sketch::PREFIX))
+        .into_iter()
+        .map(|id| match crate::ids::foreign(&id) {
+            Some((_, _, kind, _)) if kind == wanted => id,
+            _ => String::new(),
+        })
+        .collect()
+}
+
 fn held<'p>(prim: &'p Prim<'_>, issues: &mut Issues) -> (Held, Vec<&'p str>) {
     let mut held = Held::default();
     let mut stated = Vec::new();
@@ -911,10 +1017,64 @@ impl Builder<'_, '_, '_, '_> {
             .iter()
             .map(|(path, feature)| (path.as_str(), feature.to_string()))
             .collect();
+        // Two prims that state one identity are copies of one record, and a
+        // copy has no identity but its path.
+        let mut stated: BTreeMap<&str, String> = BTreeMap::new();
+        let mut parts: BTreeMap<(&str, bool), Vec<String>> = BTreeMap::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut repeated: BTreeSet<String> = BTreeSet::new();
+        let mut note = |id: &String| {
+            if !seen.insert(id.clone()) {
+                repeated.insert(id.clone());
+            }
+        };
+        let mut formats: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for prim in prims {
+            if prim.type_name() == Some(HISTORY) {
+                for (system, version) in stated_formats(prim) {
+                    formats.entry(system).or_default().insert(version);
+                }
+            }
+            if let Some(id) = stated_record(prim) {
+                note(&id);
+                stated.insert(&prim.path, id);
+            }
+            if prim.type_name() != Some(SKETCH) {
+                continue;
+            }
+            for constraints in [false, true] {
+                let ids = stated_parts(prim, constraints);
+                for id in ids.iter().filter(|id| !id.is_empty()) {
+                    note(id);
+                }
+                parts.insert((&prim.path, constraints), ids);
+            }
+        }
+        if let Some(source) = &mut self.ir.source {
+            for (system, versions) in formats {
+                let mut versions = versions.into_iter();
+                let (Some(version), None) = (versions.next(), versions.next()) else {
+                    continue;
+                };
+                let name = format!("{}{system}", table::DESIGN_FORMAT);
+                if let Some(name) = cadmpeg_core::text::NonBlankString::new(name) {
+                    source.attributes.insert(name, version);
+                }
+            }
+        }
+        let single = |id: &String| !repeated.contains(id);
+        stated.retain(|_, id| single(id));
+        for ids in parts.values_mut() {
+            for id in ids.iter_mut().filter(|id| !single(id)) {
+                id.clear();
+            }
+        }
         for prim in prims {
             let kind = prim.type_name().unwrap_or_default();
-            if let Some(id) = crate::ids::design(kind, &prim.path) {
-                records.insert(&prim.path, id.to_string());
+            if let Some(path) = crate::ids::design(kind, &prim.path) {
+                let id = stated.remove(prim.path.as_str());
+                let id = id.unwrap_or_else(|| path.to_string());
+                records.insert(&prim.path, id);
             }
         }
         let mut designs: BTreeMap<&str, String> = BTreeMap::new();
@@ -937,6 +1097,7 @@ impl Builder<'_, '_, '_, '_> {
         let resolver = Resolver {
             stage,
             records,
+            parts,
             designs,
             first: &self.first_paths,
             keys: &key,
@@ -1023,7 +1184,12 @@ impl Builder<'_, '_, '_, '_> {
                     self.tallies.schemas(prim, table::reads_schema);
                 }
                 Err(reason) => {
-                    let id = crate::ids::design(prim.type_name().unwrap_or_default(), &prim.path)
+                    let kind = prim.type_name().unwrap_or_default();
+                    let id = crate::ids::design(kind, &prim.path)
+                        .and_then(|path| {
+                            let stated = resolver.records.get(prim.path.as_str())?;
+                            Some(Identity::new(stated.as_str()).unwrap_or(path))
+                        })
                         .unwrap_or_else(|| crate::ids::unresolved(&prim.path));
                     pass.lost.push(Lost {
                         path: prim.path.clone(),
@@ -1123,7 +1289,10 @@ enum Record {
     Parameter(Value),
     Feature(Value),
     Sketch {
-        path: String,
+        /// The identity of each entity, in the order of the record.
+        entities: Vec<String>,
+        /// The identity of each constraint.
+        constraints: Vec<String>,
         record: Value,
         spatial: bool,
     },
@@ -1135,8 +1304,14 @@ impl Reading<'_> {
     fn read(&self) -> Result<Record, String> {
         let kind = self.prim.type_name().unwrap_or_default();
         let mut record = self.record()?;
-        let id = crate::ids::design(kind, &self.prim.path);
-        let id = Value::from(id.map(|id| id.to_string()).unwrap_or_default());
+        let id = crate::ids::design(kind, &self.prim.path)
+            .and_then(|_| self.resolver.records.get(self.prim.path.as_str()).cloned());
+        let id = Value::from(id.unwrap_or_default());
+        for name in self.prim.property_names() {
+            if name.starts_with(table::SOURCE_ID) {
+                self.held.note(name);
+            }
+        }
         Ok(match kind {
             DESIGN => {
                 let bare = record == json!({}) && self.prim.children.is_empty();
@@ -1176,8 +1351,21 @@ impl Reading<'_> {
             SKETCH => {
                 let spatial = self.sketch(&mut record)?;
                 table::put(&mut record, "id", id);
+                for name in ["entitySourceIds", "constraintSourceIds"] {
+                    self.held.note(&format!("{}{name}", sketch::PREFIX));
+                }
+                let count = |field: &str| {
+                    let items = record.get(field).and_then(Value::as_array);
+                    items.map_or(0, Vec::len)
+                };
+                let ids = |kind: &str, count: usize| -> Vec<String> {
+                    (0..count)
+                        .map(|place| self.resolver.part(kind, &self.prim.path, place))
+                        .collect()
+                };
                 Record::Sketch {
-                    path: self.prim.path.clone(),
+                    entities: ids(ENTITY, count(sketch::ENTITIES)),
+                    constraints: ids(CONSTRAINT, count(sketch::CONSTRAINTS)),
                     record,
                     spatial,
                 }
@@ -1238,24 +1426,24 @@ impl Record {
             Self::Parameter(value) => design.parameters.push(typed(value)?),
             Self::Feature(value) => design.features.push(typed(value)?),
             Self::Sketch {
-                path,
+                entities,
+                constraints,
                 mut record,
                 spatial,
             } => {
                 let id = record.get("id").cloned().unwrap_or_default();
-                let mut parts = |field: &str, kind: &str| -> Vec<Value> {
+                let mut parts = |field: &str, ids: Vec<String>| -> Vec<Value> {
                     let Some(Value::Array(mut items)) = table::take(&mut record, field) else {
                         return Vec::new();
                     };
-                    for (place, item) in items.iter_mut().enumerate() {
-                        let part = crate::ids::sketch_part(kind, &path, place);
-                        table::put(item, "id", Value::from(part.to_string()));
+                    for (item, part) in items.iter_mut().zip(ids) {
+                        table::put(item, "id", Value::from(part));
                         table::put(item, "sketch", id.clone());
                     }
                     items
                 };
-                let entities = Value::Array(parts(sketch::ENTITIES, ENTITY));
-                let constraints = Value::Array(parts(sketch::CONSTRAINTS, CONSTRAINT));
+                let entities = Value::Array(parts(sketch::ENTITIES, entities));
+                let constraints = Value::Array(parts(sketch::CONSTRAINTS, constraints));
                 if spatial {
                     let entities: Vec<_> = typed(entities)?;
                     let constraints: Vec<_> = typed(constraints)?;

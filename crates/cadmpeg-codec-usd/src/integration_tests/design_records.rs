@@ -401,6 +401,104 @@ fn the_display_unit_of_a_parameter_survives_a_round_trip() {
 }
 
 /// A layer that the writer makes states no property that the reader leaves.
+/// The plate, with the source identity `key` on the extrude feature and, when
+/// `twice`, on the sketch feature too.
+fn sourced_plate(key: &str, twice: bool) -> String {
+    let stated = format!(
+        r#"uniform string cadmpeg:sourceId:solidcraft:system = "solidcraft"
+            uniform string cadmpeg:sourceId:solidcraft:value = "{key}"
+            uniform string[] cadmpeg:sourceId:solidcraft:fieldNames = ["scope", "kind"]
+            uniform string[] cadmpeg:sourceId:solidcraft:fieldValues = ["design", "feature"]
+            uniform token cadmpeg:feature:operation ="#
+    );
+    let operation = "uniform token cadmpeg:feature:operation =";
+    let text = PLATE.replace(
+        r#"["CadmpegExtrudeAPI", "#,
+        r#"["CadmpegSourceIdAPI:solidcraft", "CadmpegExtrudeAPI", "#,
+    );
+    match (text.rsplit_once(operation), twice) {
+        (Some((head, tail)), false) => format!("{head}{stated}{tail}"),
+        _ => text.replace(operation, &stated),
+    }
+}
+
+fn feature_ids(ir: &CadIr) -> Vec<&str> {
+    let features = ir.design.features.iter();
+    features.map(|feature| feature.id.as_str()).collect()
+}
+
+#[test]
+fn a_record_keeps_the_identity_of_its_source_through_a_layer() {
+    let source = decode(&sourced_plate("11", false));
+    assert_eq!(given_up(&source), Vec::<&str>::new());
+    assert_valid(source.ir());
+    assert_eq!(
+        feature_ids(source.ir()),
+        [
+            "solidcraft:design:feature#11",
+            "usd:design:feature#/Plate/Design/Profile"
+        ]
+    );
+    for charge in [
+        UsdLossCode::PropertyNotTransferred,
+        UsdLossCode::ApiSchemaNotTransferred,
+    ] {
+        assert_eq!(charged(&source, charge), Vec::<&str>::new());
+    }
+    let (text, _) = encode(source.ir());
+    assert!(
+        text.contains(r#"uniform string cadmpeg:sourceId:solidcraft:value = "11""#),
+        "{text}"
+    );
+    let back = decode(&text);
+    assert_eq!(design(back.ir()), design(source.ir()), "{text}");
+}
+
+#[test]
+fn a_history_keeps_the_design_format_of_its_source_through_a_layer() {
+    let text = PLATE.replace(
+        r#"def CadmpegHistory "Timeline"
+        {"#,
+        r#"def CadmpegHistory "Timeline" (
+            prepend apiSchemas = ["CadmpegSourceIdAPI:solidcraft"]
+        )
+        {
+            uniform string cadmpeg:sourceId:solidcraft:system = "solidcraft"
+            uniform string cadmpeg:sourceId:solidcraft:value = "timeline"
+            uniform string cadmpeg:sourceId:solidcraft:version = "108"
+            uniform string[] cadmpeg:sourceId:solidcraft:fieldNames = ["scope", "kind"]
+            uniform string[] cadmpeg:sourceId:solidcraft:fieldValues = ["design", "container"]"#,
+    );
+    let format = |ir: &CadIr| {
+        let attributes = &ir.source.as_ref().expect("a source").attributes;
+        let stated = attributes.iter();
+        let mut stated = stated.filter(|(name, _)| name.as_str() == "design_format.solidcraft");
+        stated.next().map(|(_, format)| format.clone())
+    };
+    let source = decode(&text);
+    assert_eq!(given_up(&source), Vec::<&str>::new());
+    assert_eq!(format(source.ir()).as_deref(), Some("108"));
+    let (written, _) = encode(source.ir());
+    assert!(
+        written.contains(r#"uniform string cadmpeg:sourceId:solidcraft:version = "108""#),
+        "{written}"
+    );
+    assert_eq!(format(decode(&written).ir()).as_deref(), Some("108"));
+}
+
+#[test]
+fn two_prims_that_state_one_source_identity_keep_the_identities_of_their_paths() {
+    let source = decode(&sourced_plate("11", true));
+    assert_eq!(given_up(&source), Vec::<&str>::new());
+    assert_eq!(
+        feature_ids(source.ir()),
+        [
+            "usd:design:feature#/Plate/Design/Extrude",
+            "usd:design:feature#/Plate/Design/Profile"
+        ]
+    );
+}
+
 #[test]
 fn the_reader_takes_each_property_that_the_writer_makes() {
     for text in [PLATE, include_str!("../../schemas/examples/plate.usda")] {

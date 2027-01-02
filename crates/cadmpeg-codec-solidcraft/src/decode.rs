@@ -40,6 +40,10 @@ use crate::source::Source;
 
 const ATTRIBUTE_DOCUMENT_NAME: &str = "document_name";
 const ATTRIBUTE_UNITS: &str = "units";
+/// The design format of the document. A writer of another format keeps it,
+/// so that the document comes back with the format that its names were
+/// saved under.
+pub(crate) const ATTRIBUTE_DESIGN_FORMAT: &str = "design_format.solidcraft";
 const ATTRIBUTE_FEATURES: &str = "feature_records";
 const ATTRIBUTE_PARAMS: &str = "parameter_records";
 
@@ -80,6 +84,12 @@ pub(crate) fn decode_source<'a>(
                     "source attribute {key} contained control characters that were omitted"
                 )));
             }
+        }
+        if let Some(version) = version.filter(|_| header.pending.is_empty()) {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!(ATTRIBUTE_DESIGN_FORMAT),
+                version.to_string(),
+            );
         }
         attributes.insert(
             cadmpeg_core::nonblank_const!(ATTRIBUTE_FEATURES),

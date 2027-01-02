@@ -1448,6 +1448,49 @@ reason = "`onshape:unknown` selects an unsupported bundle schema."
 # --------------------------------------------------------------------------
 
 [[support]]
+dialect = "solidcraft:container-1-v110"
+read = "detected"
+write = "emitted"
+reason = "The design timeline and supported model cache records decode into the neutral model."
+
+[[support]]
+dialect = "solidcraft:json-v110"
+read = "detected"
+write = "emitted"
+reason = "The design timeline decodes into the neutral model."
+
+[[support]]
+dialect = "solidcraft:container-1-v88-109"
+read = "detected"
+write = "preserved"
+reason = """
+The design timeline and supported model cache records decode into the neutral
+model. The generator of the format 110 target keeps the format of a design
+that comes from this dialect."""
+
+[[support]]
+dialect = "solidcraft:json-v88-109"
+read = "detected"
+write = "preserved"
+reason = "The design timeline decodes into the neutral model."
+
+[[support]]
+dialect = "solidcraft:container-1-v111-pending"
+read = "detected"
+write = "preserved"
+reason = """
+format 111 with pending changes this decoder knows by name. The pending
+changes change no decoded field, and each is charged by name."""
+
+[[support]]
+dialect = "solidcraft:json-v111-pending"
+read = "detected"
+write = "preserved"
+reason = """
+format 111 with pending changes as a plain JSON document, read as the
+container row is."""
+
+[[support]]
 dialect = "solidcraft:container-1-v87"
 read = "detected"
 write = "emitted"
@@ -1556,7 +1599,7 @@ dialect = "solidcraft:unknown"
 read = "unclassified-recovered"
 write = "preserved"
 reason = """
-a design format past 87 is read with the format 87 grammar, a design with an
+a design format past 110 is read with the format 110 grammar, a design with an
 unrecognized format_pending list with the grammar of its format, and a
 container with any other marker or a document without a design format on the
 residual path; each charges solidcraft/source.dialect-unverified"""

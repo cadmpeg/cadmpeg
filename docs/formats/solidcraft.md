@@ -78,13 +78,27 @@ bytes. A cache is redundant: the document alone defines the design.
 
 | Key | Value |
 | --- | --- |
-| `format` | `solidcraft-model-cache/10` |
+| `format` | `solidcraft-model-cache/10`, `/11`, `/12` or `/13`, and then zero or more of `+rib-draft`, `+rib-draft-2`, `+rib-new-body` and `+own-distances`. |
 | `document` | The SHA-256 of `document.json`, lowercase hexadecimal. |
-| `payload` | The SHA-256 of `cache/bodies.bin`. |
-| `slices` | `[offset, length]` pairs. They are contiguous and cover the payload. |
+| `payload` | The SHA-256 of `cache/bodies.bin`, as the member holds it. |
+| `unpacked` | The length of the payload after it is unpacked. Formats 12 and 13 have it, and formats 10 and 11 do not. |
+| `slices` | `[offset, length]` pairs. They are contiguous and cover the payload, after it is unpacked when the format packs it. |
 | `bodies` | One entry per model body: `[slice]`, or `[slice, share, matrix]` when the body shares a display mesh with a repeated part. `slice` holds the body's own geometry already at its placed coordinates; `share` indexes `shares` and `matrix` holds 16 finite column-major numbers placing that shared display mesh onto this body. |
 | `shares` | The slice index of each shared display part. |
 | `model` | The evaluation records. |
+
+Formats 11 and 13 are formats 10 and 12 for a model that has a rib or a web
+with an inclined wall. A name after the format tells that the `model` records
+hold records of that name. The bodies have the same form in each format.
+
+A packed payload is the length of the copies (eight bytes, little-endian),
+the copies, and the plain bytes. A copy is three numbers: the count of the
+plain bytes before it, the count of the bytes that it repeats, and the
+distance back from the end of the data to the first of those bytes. A copy
+can repeat bytes that it writes. Each number is in groups of seven bits, the
+lowest group first, and the high bit of a byte is set when another group
+follows. The plain bytes after the last copy end the data. The reader refuses
+a payload that does not unpack to exactly the `unpacked` length.
 
 The `model` records hold `features` (each with `id`, `skipped`, and the
 index of its `state`), `states` (each with its model bodies as runs of
@@ -148,7 +162,11 @@ The design document is one JSON object.
 
 `format` is `solidcraft/N` or `solvecraft/N`, with `N` a nonzero decimal
 format number. A document without `format` has format 1. Each format number
-adds changes to the previous one; the newest released format is 87.
+adds changes to the previous one; the newest released format is 110. The
+generator writes format 110, and format 87 on request. A design that comes
+from a document of a format from 88 to 109 keeps that format in the format
+110 target, through another format too, because the names of its faces and
+edges have the meaning of that format.
 
 `format_pending` is an optional array of change names. A nonempty list names
 changes after format `N` that the writing build applied.
@@ -629,11 +647,15 @@ change is one of the eleven it knows by name:
 `step-import-solid-items`, `surface-sweep-exact-spline-path`, and
 `whole-profile-holes-share-a-curve`.
 
+The codec admits a format 111 design with pending changes when every listed
+change is one of the four it knows by name: `extend-law-reference-face`,
+`linked-component-folders`, `step-material`, and `unstitch-pieces-by-face`.
+
 A listed change the decoder reads is applied: `joint-lateral-offsets` gives
 the joints their `offset_xy`. A change it does not read is named by a loss.
-A design listing any other change, or a format past 87, is
+A design listing any other change, or a format past 110, is
 `solidcraft:unknown`: the decoder reads it with the grammar of its format, or
-of format 87, and charges `solidcraft/source.dialect-unverified`.
+of format 110, and charges `solidcraft/source.dialect-unverified`.
 
 ### 3.15 Links, motion, and contact
 
@@ -756,3 +778,17 @@ its kind names each part: `solidcraft/writer.weld-omitted`,
 in its root component only. It has no table of configurations that a study's
 key could name in what this writer states, no duration of a step, and no
 one-ended range.
+
+A feature of a type that has no neutral operation is a native operation, and
+its native options are the fields of its record. The writer states the record
+of a `chamfer`, `draft`, `fillet`, `hole`, `offset_face`, `shell`, `thread`
+or `rib` again from those fields when each feature keeps its id and each
+parameter keeps its name. A web is a `rib` record whose `web` is true. A rib
+or a web that stays a body of its own states `new_body` and the name of the
+body in `body_names`, so the bodies of the later features keep their names.
+
+The name of an edge of a primitive, such as `F3:+x|F3:+y`, has no neutral
+form. The decoder keeps the `edges` and `edge_names` of a fillet or a chamfer
+whose names have none as the text of the source fields, and it keeps the
+`body` of the record as a source setting. The writer states the three fields
+again when each feature keeps its id.

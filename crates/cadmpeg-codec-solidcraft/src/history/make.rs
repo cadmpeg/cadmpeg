@@ -6,6 +6,7 @@ use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{
     CableRouteId, ConfigurationRulesId, ContactSetId, ContainerId, FeatureId, MotionStudyId,
     MotionTraceId, ParameterId, SketchConstraintId, SketchEntityId, SketchId, WeldId,
@@ -20,7 +21,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::sketch::{Frame, V3};
 
@@ -268,6 +269,16 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
                 let source = value.to_string();
                 (source.len() <= NATIVE_TEXT_LIMIT).then(|| NativeOption::text(source))
             }
+            // A text that reads as an array or an object would be taken for
+            // one when the writer states the record again.
+            Value::String(text)
+                if matches!(
+                    serde_json::from_str(text),
+                    Ok(Value::Array(_) | Value::Object(_))
+                ) =>
+            {
+                None
+            }
             _ => option(value),
         };
         match codec_name(key).zip(option) {
@@ -280,6 +291,62 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
         }
     }
     stated
+}
+
+/// The fields of a record that no neutral operation states and that a
+/// `SolidCraft` writer states again, for each feature type that keeps them.
+const SETTINGS: &[(&str, &[&str])] = &[
+    (
+        "fillet",
+        &["body", "overflow", "turn", "edge_refs", "param_names"],
+    ),
+    (
+        "chamfer",
+        &[
+            "body",
+            "overflow",
+            "measure",
+            "corner",
+            "edge_refs",
+            "param_names",
+        ],
+    ),
+    (
+        "extrude",
+        &["param_names", "name_kept_by", "requested_kept_names"],
+    ),
+];
+
+/// The field of a blend that states whether it follows tangent chains.
+pub(crate) const TANGENT_CHAIN: &str = "tangent_chain";
+
+/// `operation` with the fields of [`SETTINGS`] that `record` states as its
+/// source settings, and the fields that no option holds.
+pub(super) fn with_settings(
+    mut operation: FeatureOperation,
+    record: &Value,
+) -> (FeatureOperation, Vec<String>) {
+    let (kind, settings) = match &mut operation {
+        FeatureOperation::Fillet(fillet) => ("fillet", &mut fillet.source_settings),
+        FeatureOperation::Chamfer(chamfer) => ("chamfer", &mut chamfer.source_settings),
+        FeatureOperation::Extrude(extrude) => ("extrude", &mut extrude.source_settings),
+        _ => return (operation, Vec::new()),
+    };
+    let kept = SETTINGS.iter().find(|(name, _)| *name == kind);
+    let kept = kept.map_or(&[][..], |(_, fields)| *fields);
+    let held: Map<String, Value> = (record.as_object().into_iter().flatten())
+        .filter(|(key, _)| kept.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let Stated { options, omitted } = options(&Value::Object(held), &[]);
+    settings.extend(options);
+    // A blend that states no `tangent_chain` follows the tangent chain of
+    // each picked edge, which the picks of the operation do not state.
+    let chains = record.get(TANGENT_CHAIN).is_none_or(Value::is_null);
+    if let (true, true, Some(name)) = (chains, kind != "extrude", codec_name(TANGENT_CHAIN)) {
+        settings.insert(name, NativeOption::Bool(Dimension::Literal(true)));
+    }
+    (operation, omitted)
 }
 
 #[cfg(test)]

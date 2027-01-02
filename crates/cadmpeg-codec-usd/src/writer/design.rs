@@ -467,6 +467,8 @@ struct Builder {
     framed: Option<String>,
     /// Whether that parent has the coordinates of the document.
     unmoved: bool,
+    /// The design format that the source states for each system.
+    formats: BTreeMap<String, String>,
 }
 
 /// A record with a prim and no properties yet.
@@ -479,6 +481,8 @@ struct Pending {
     record: Value,
     /// The definition whose design holds the prim.
     owner: Option<String>,
+    /// The identity of the record, when the prim states it.
+    source: Option<String>,
 }
 
 fn text<'v>(value: &'v Value, path: &str) -> Option<&'v str> {
@@ -538,6 +542,7 @@ impl Builder {
             type_name,
             record,
             owner: owner.map(str::to_owned),
+            source: id.filter(|_| crate::ids::sourced_kind(type_name).is_some()),
         });
         path
     }
@@ -557,6 +562,7 @@ impl Builder {
             type_name: "Scope",
             record: Value::Object(Map::new()),
             owner: None,
+            source: None,
         });
         path
     }
@@ -696,6 +702,13 @@ impl Writer<'_> {
             designed: BTreeSet::new(),
             framed: root.map(|(_, id)| id.to_string()),
             unmoved,
+            formats: (self.ir.source.iter())
+                .flat_map(|source| &source.attributes)
+                .filter_map(|(name, format)| {
+                    let system = name.as_str().strip_prefix(table::DESIGN_FORMAT)?;
+                    Some((system.to_owned(), format.clone()))
+                })
+                .collect(),
         };
         let inside = root.map(|(name, _)| format!("/{name}")).unwrap_or_default();
         builder.names.insert(inside.clone(), taken.clone());
@@ -1056,12 +1069,16 @@ impl Builder {
             }
             let mut held = Vec::new();
             for (kind, ids, kept) in parts {
-                held.push((kind, ids));
-                let field = if kind == ENTITY {
-                    sketch::ENTITIES
+                let (field, sources) = if kind == ENTITY {
+                    (sketch::ENTITIES, sketch::ENTITY_SOURCES)
                 } else {
-                    sketch::CONSTRAINTS
+                    (sketch::CONSTRAINTS, sketch::CONSTRAINT_SOURCES)
                 };
+                if ids.len() == kept.len() {
+                    let ids = ids.iter().map(|id| Value::from(id.as_str())).collect();
+                    table::put(&mut record, sources, Value::Array(ids));
+                }
+                held.push((kind, ids));
                 table::put(&mut record, field, Value::Array(kept));
             }
             table::put(&mut record, sketch::SPATIAL, Value::Bool(spatial));
@@ -1467,6 +1484,7 @@ impl Builder {
             type_name,
             mut record,
             owner,
+            source,
         } = pending;
         let mut prim = Prim {
             parent,
@@ -1484,6 +1502,34 @@ impl Builder {
                 table::take(&mut record, "scope");
             }
         }
+        if let Some((format, scope, kind, key)) = source.as_deref().and_then(crate::ids::foreign) {
+            let instance = table::source_instance(format);
+            let at = format!("{}:{instance}", table::SOURCE_ID);
+            prim.schemas
+                .insert(format!("{}:{instance}", table::SOURCE_ID_API));
+            prim.lines.push(Line::Array(
+                format!("uniform string[] {at}:fieldNames"),
+                Data::Texts(vec!["scope".to_owned(), "kind".to_owned()]),
+            ));
+            prim.lines.push(Line::Array(
+                format!("uniform string[] {at}:fieldValues"),
+                Data::Texts(vec![scope.to_owned(), kind.to_owned()]),
+            ));
+            for (name, text) in [("system", format), ("value", key)] {
+                prim.lines.push(Line::Text(format!(
+                    "uniform string {at}:{name} = {}",
+                    quoted(text)
+                )));
+            }
+            // The history states the design format of its source, so that a
+            // writer of that system can state the format again.
+            if let Some(version) = self.formats.get(format).filter(|_| type_name == HISTORY) {
+                prim.lines.push(Line::Text(format!(
+                    "uniform string {at}:version = {}",
+                    quoted(version)
+                )));
+            }
+        }
         match type_name {
             DESIGN => self.design_properties(&mut prim, &mut record),
             HISTORY => self.history_properties(&mut prim, &mut record),
@@ -1496,6 +1542,29 @@ impl Builder {
                     path: &path,
                 };
                 self.sketch_plane(&mut prim, &mut record);
+                for (held, name) in [
+                    (sketch::ENTITY_SOURCES, "entitySourceIds"),
+                    (sketch::CONSTRAINT_SOURCES, "constraintSourceIds"),
+                ] {
+                    let Some(Value::Array(ids)) = table::take(&mut record, held) else {
+                        continue;
+                    };
+                    let ids: Vec<String> = ids
+                        .iter()
+                        .map(|id| {
+                            id.as_str()
+                                .filter(|id| crate::ids::foreign(id).is_some())
+                                .unwrap_or_default()
+                                .to_owned()
+                        })
+                        .collect();
+                    if ids.iter().any(|id| !id.is_empty()) {
+                        prim.lines.push(Line::Array(
+                            format!("uniform string[] {}{name}", sketch::PREFIX),
+                            Data::Texts(ids),
+                        ));
+                    }
+                }
                 let packed = sketch::pack(&mut record, self.millimetres, &entities);
                 for (ty, name, data) in packed.properties {
                     prim.lines.push(match data {

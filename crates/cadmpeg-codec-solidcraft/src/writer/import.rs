@@ -92,17 +92,14 @@ pub(super) fn record(
         ));
     }
     let mut feature = json!({"id": id, "name": name, "type": "import", "file": "imported.step", "step": "", "body_names": names});
-    let blob = match encoding {
-        Encoding::Container => {
-            let path = format!("blobs/{}.step", cadmpeg_ir::hash::sha256_hex(&bytes));
-            feature["step_blob"] = json!(path);
-            Some((path, bytes))
-        }
-        Encoding::Json => {
-            feature["step"] = json!(String::from_utf8(bytes)
-                .map_err(|_| CodecError::NotImplemented("STEP export is not UTF-8".into()))?);
-            None
-        }
+    let blob = if encoding.is_json() {
+        feature["step"] = json!(String::from_utf8(bytes)
+            .map_err(|_| CodecError::NotImplemented("STEP export is not UTF-8".into()))?);
+        None
+    } else {
+        let path = format!("blobs/{}.step", cadmpeg_ir::hash::sha256_hex(&bytes));
+        feature["step_blob"] = json!(path);
+        Some((path, bytes))
     };
     Ok((feature, blob))
 }
