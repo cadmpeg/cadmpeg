@@ -5,8 +5,7 @@ use cadmpeg_container::compound::ledger::{unopened, StreamLedger};
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
-use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, ResourceLimit, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;

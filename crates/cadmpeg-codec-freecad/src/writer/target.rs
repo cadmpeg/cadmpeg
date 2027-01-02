@@ -31,9 +31,7 @@ use super::parametric::edits::ParameterEdits;
 use super::{recover, write, Omissions, WriteOutcome};
 use crate::dialect::FcstdDialect;
 use crate::framing::{self, ARCHIVE_FRAMING_ID};
-use crate::native::{
-    ArchiveSpan, ArchiveSpanRole, DocumentFacts, EntryEncoding, EntryFacts, StoredEntry,
-};
+use crate::native::{ArchiveSpan, DocumentFacts, EntryEncoding, EntryFacts, StoredEntry};
 use crate::persistence::Vocabulary;
 
 /// What resolving a [`cadmpeg_ir::codec::write::target::TargetRequest`] against the source decided.
@@ -244,7 +242,7 @@ fn replay(
     let members = ledger
         .iter()
         .filter_map(|span| {
-            let ArchiveSpanRole::CompressedPayload(name) = &span.role else {
+            let cadmpeg_container::ZipSpanRole::CompressedPayload(name) = &span.role else {
                 return None;
             };
             Some((name.as_str(), *given_up.get(&span.span.start())?))

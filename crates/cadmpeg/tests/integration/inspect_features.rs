@@ -201,10 +201,15 @@ fn formats_without_bounded_scan_name_query_features() {
 
 #[cfg(feature = "f3d")]
 #[test]
-fn a_truncated_f3d_exits_2() {
+fn a_truncated_f3d_reports_where_its_listing_stops() {
     let bytes = fs::read(corpus("f3d/combine_join_control.f3d")).expect("corpus file");
     let (_dir, path) = write_bytes("truncated.f3d", &bytes[..bytes.len() / 2]);
-    assert_refused(&path, &[], &["truncated"]);
+    let output = run(&path, &[]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for needle in ["format: f3d\n", "complete: no\n", "stop: truncated"] {
+        assert!(stdout.contains(needle), "missing {needle:?} in: {stdout}");
+    }
 }
 
 #[test]

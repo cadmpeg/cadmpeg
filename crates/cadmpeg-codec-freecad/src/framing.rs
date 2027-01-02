@@ -11,7 +11,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::RetainedSourceRecord;
 
-use crate::native::{ArchiveSpan, ArchiveSpanRole};
+use crate::native::ArchiveSpan;
 
 pub(crate) const ARCHIVE_FRAMING_ID: &str = "fcstd:file:archive-framing#0";
 const STREAM: &str = "archive-framing";
@@ -98,7 +98,7 @@ fn partition<'a>(
 }
 
 fn take_member<'a>(span: &ArchiveSpan, members: &mut StoredMembers<'a>) -> Option<&'a [u8]> {
-    let ArchiveSpanRole::CompressedPayload(name) = &span.role else {
+    let cadmpeg_container::ZipSpanRole::CompressedPayload(name) = &span.role else {
         return None;
     };
     let len = u64_from_index(members.get(name.as_str())?.len());
@@ -118,7 +118,7 @@ mod tests {
     use cadmpeg_core::CodecError;
 
     use super::{join, StoredMembers};
-    use crate::native::{ArchiveSpan, ArchiveSpanRole, ByteSpan};
+    use crate::native::{ArchiveSpan, ByteSpan};
 
     const FRAMING: &[u8] = b"headtail";
 
@@ -126,9 +126,10 @@ mod tests {
         ArchiveSpan {
             id: format!("fcstd:native:archive-span#{start}"),
             span: ByteSpan::try_new(start, end).expect("a nonempty span"),
-            role: member.map_or(ArchiveSpanRole::ArchivePadding, |name| {
-                ArchiveSpanRole::CompressedPayload(name.to_owned())
-            }),
+            role: member.map_or(
+                cadmpeg_container::ZipSpanRole::Padding { entry: None },
+                |name| cadmpeg_container::ZipSpanRole::CompressedPayload(name.to_owned()),
+            ),
         }
     }
 

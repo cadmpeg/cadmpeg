@@ -19,7 +19,7 @@ use cadmpeg_test_support::roundtrip::verbatim_replay_holds;
 use cadmpeg_test_support::zip_fixture::{self, RawEntry};
 
 use crate::framing::ARCHIVE_FRAMING_ID;
-use crate::native::{ArchiveSpan, ArchiveSpanRole, ByteSpan};
+use crate::native::{ArchiveSpan, ByteSpan};
 use crate::test_support::test_archive::{archive_entries, entry_payloads, streaming_archive};
 use crate::test_support::{cached_full_decode, corpus_fixtures, native_arena};
 use crate::FcstdCodec;
@@ -228,7 +228,12 @@ fn a_ledger_that_repeats_a_member_is_patched_with_its_losses() {
     let mut ledger = native_arena::<ArchiveSpan>(decoded.ir(), "physical_ledger");
     let member = ledger
         .iter()
-        .find(|span| matches!(&span.role, ArchiveSpanRole::CompressedPayload(_)))
+        .find(|span| {
+            matches!(
+                &span.role,
+                cadmpeg_container::ZipSpanRole::CompressedPayload(_)
+            )
+        })
         .expect("a member")
         .clone();
     let len = member.span.end() - member.span.start();

@@ -6,9 +6,7 @@
 
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
-use cadmpeg_container::compound::{
-    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
-};
+use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
