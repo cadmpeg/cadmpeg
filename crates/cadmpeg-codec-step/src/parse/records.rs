@@ -190,8 +190,6 @@ impl DataRecords {
             self.entries = records;
             return;
         }
-        // discarded-value: best-effort preallocation before push loop
-        let _ = self.entries.try_reserve(records.len());
         for (id, record) in records {
             self.push(id, record);
         }

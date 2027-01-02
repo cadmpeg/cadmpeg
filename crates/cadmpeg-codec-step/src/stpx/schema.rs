@@ -1515,8 +1515,6 @@ pub(super) fn validate_schematron(
     };
 
     let mut evaluated_rules = Vec::new();
-    // discarded-value: fixed small table preallocation
-    let _ = evaluated_rules.try_reserve_exact(PINNED_SCHEMATRON_RULES.len());
     let mut findings = Vec::new();
 
     for rule in PINNED_SCHEMATRON_RULES {

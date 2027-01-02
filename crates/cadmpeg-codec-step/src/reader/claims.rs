@@ -154,14 +154,12 @@ impl Claims {
         {
             std::mem::swap(self, &mut other);
         }
-        if self.dense.len() < other.dense.len() {
-            // discarded-value: words that cannot fit densely remain in `other` or fall back via sparse insert
-            let _ = grow_dense_zeroed(&mut self.dense, other.dense.len());
-        }
+        let dense_short = self.dense.len() < other.dense.len()
+            && !grow_dense_zeroed(&mut self.dense, other.dense.len());
         for (claimed, added) in self.dense.iter_mut().zip(&other.dense) {
             *claimed |= added;
         }
-        if self.dense.len() < other.dense.len() {
+        if dense_short {
             for (word, &added) in other.dense.iter().enumerate().skip(self.dense.len()) {
                 let mut bits = added;
                 while bits != 0 {
