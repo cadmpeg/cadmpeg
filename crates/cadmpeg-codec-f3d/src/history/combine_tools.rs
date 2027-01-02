@@ -10,6 +10,7 @@ use super::brep_source::{entity_slot, historical_brep_source, is_history_of_blob
 use super::linked_states::inferred_history_losses;
 use super::recipe_chains::named_body;
 use super::{finalized_documents, projection_was_finalized};
+use crate::design::decode::operands::limit_places::combine_tools::operations;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -18,8 +19,9 @@ use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 use cadmpeg_f3d_native::records::feature::combine::{
-    DesignCombineBodyNode, DesignCombineOperation,
+    DesignCombineBodyNode, DesignCombineOperation, DesignCombineToolPlaces,
 };
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
@@ -420,7 +422,7 @@ fn copies_of_tools(
 }
 
 /// Charge each body tool whose component stands several times and whose pick
-/// states no occurrence. The locators of the tool group of a `Split` name one.
+/// states no occurrence. The locators of the tool name one.
 pub(crate) fn tool_occurrence_losses(
     operands: &[DesignBodyRecipeOperand],
     scopes: &[DesignParameterScope],
@@ -460,26 +462,43 @@ pub(crate) fn tool_occurrence_losses(
         .collect()
 }
 
-/// Whether the operand group of `operand` stores the places of two components.
+/// Whether the locators of `operand` store the places of two components.
 fn is_located(operand: &DesignBodyRecipeOperand, scopes: &[DesignParameterScope]) -> bool {
     let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
     scopes.iter().any(|scope| {
         scope.record_index == operand.scope_record_index
             && cadmpeg_f3d_native::ids::native_stream(&scope.id) == stream
-            && places_group_of(scope, operand)
+            && tool_places(scope, operand).is_some()
     })
 }
 
-/// Whether `scope` stores the places of two components for the operand group of
-/// `operand`.
-pub(crate) fn places_group_of(
-    scope: &DesignParameterScope,
+/// The places of two components that `scope` stores for the tool `operand` of a
+/// `Split` or a `Combine`.
+pub(crate) fn tool_places<'a>(
+    scope: &'a DesignParameterScope,
     operand: &DesignBodyRecipeOperand,
-) -> bool {
-    operand.owner.group().is_some_and(|(group, _)| {
-        let mut stored = scope.operand_places.iter();
-        stored.any(|places| places.group_record_index == group)
-    })
+) -> Option<&'a DesignProfilePlaces> {
+    if let Some(located) = combine_tool_places(scope, operand.record_index()) {
+        return Some(&located.places);
+    }
+    let (group, _) = operand.owner.group()?;
+    let mut stored = scope.operand_places.iter();
+    stored.find(|places| places.group_record_index == group)
+}
+
+/// What the locators of the recipe tool `record` of the `Combine` `scope` name.
+pub(crate) fn combine_tool_places(
+    scope: &DesignParameterScope,
+    record: u32,
+) -> Option<&DesignCombineToolPlaces> {
+    let stored = &scope.combine_tool_places;
+    if stored.is_empty() {
+        return None;
+    }
+    let (operation, _) = operations(scope).find(|(_, selection)| *selection == record)?;
+    stored
+        .iter()
+        .find(|located| located.places.group_record_index == operation)
 }
 
 pub(super) struct OperandComponent<'a> {

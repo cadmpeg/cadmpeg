@@ -16,6 +16,7 @@ use super::{
     EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8,
 };
 use crate::design;
+use crate::design::decode::operands::limit_places::combine_tools::operations;
 use crate::design::decode::scopes::extrude::{
     frame_layouts,
     pick_normal::opposed_normal_admitted,
@@ -176,26 +177,48 @@ pub(super) fn operand_places_hold<'a>(
         && places_hold(&scope.operand_places, groups, selects_operand)
 }
 
+/// Whether `record` is a tool of the `Combine` `scope` that stores no
+/// cross-document body.
+fn is_own_tool(scope: &DesignParameterScope, record: u32) -> bool {
+    scope.combine_operation().is_some_and(|combine| {
+        combine.tools.iter().any(|tool| {
+            tool.record_index == record
+                && tool.external_identity.is_none()
+                && tool.legacy_external_identity.is_none()
+        })
+    })
+}
+
+/// Whether each stored pair of places of a `Combine` belongs to the operation
+/// record of one tool without a stored entity and names two places.
+pub(super) fn combine_tool_places_hold(scope: &DesignParameterScope) -> bool {
+    let mut held = HashSet::new();
+    scope.combine_tool_places.iter().all(|located| {
+        let places = &located.places;
+        let tool = operations(scope)
+            .find(|(operation, _)| *operation == places.group_record_index)
+            .map(|(_, selection)| selection);
+        tool.is_some_and(|tool| {
+            held.insert(tool)
+                && is_own_tool(scope, tool)
+                && !scope
+                    .combine_tool_entities
+                    .iter()
+                    .any(|entity| entity.record_index == tool)
+        }) && places.own.keys != places.source.keys
+    })
+}
+
 /// Whether each stored tool entity of `scope` belongs to one tool of a
 /// `Combine` that stores no cross-document body.
 pub(super) fn combine_tool_entities_hold(scope: &DesignParameterScope) -> bool {
     let mut held = HashSet::new();
-    let references = scope.reference_members();
     scope.combine_tool_entities.iter().all(|entity| {
-        let operation = references
-            .values()
-            .step_by(2)
-            .zip(references.values().skip(1).step_by(2))
-            .find(|(_, selection)| **selection == entity.record_index)
-            .map(|(operation, _)| *operation);
+        let operation = operations(scope)
+            .find(|(_, selection)| *selection == entity.record_index)
+            .map(|(operation, _)| operation);
         held.insert(entity.record_index)
-            && scope.combine_operation().is_some_and(|combine| {
-                combine.tools.iter().any(|tool| {
-                    tool.record_index == entity.record_index
-                        && tool.external_identity.is_none()
-                        && tool.legacy_external_identity.is_none()
-                })
-            })
+            && is_own_tool(scope, entity.record_index)
             && entity
                 .located
                 .as_ref()
@@ -2005,6 +2028,7 @@ pub(super) fn validate_parameter_scopes(
         check("extrude_cap_profile", extrude_cap_profile_holds(scope));
         check("operand_places", operand_places_hold(scope, &scope_groups));
         check("combine_tool_entities", combine_tool_entities_hold(scope));
+        check("combine_tool_places", combine_tool_places_hold(scope));
         check("unique_index", unique_index);
         if !failed.is_empty() {
             findings.push(Finding {

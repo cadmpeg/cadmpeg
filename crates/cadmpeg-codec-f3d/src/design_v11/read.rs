@@ -393,10 +393,8 @@ pub(super) struct LimitReach {
     pub(super) own_stated: bool,
 }
 
-struct ToolReach {
-    context: Option<PickContext>,
-    stands: bool,
-}
+const LOCATED_ELSEWHERE: &str =
+    "the locator of a tool names another component than its body selection";
 
 /// Whether `context` gives the place of the component that it names.
 pub(super) fn is_placed(context: Option<&PickContext>) -> bool {
@@ -409,7 +407,7 @@ pub(super) fn is_placed(context: Option<&PickContext>) -> bool {
 /// The component of a datum or a body that a feature picks in another component.
 pub(super) struct OperandReach {
     pub(super) context: Option<PickContext>,
-    /// Whether both components stand as the operand group stores them.
+    /// Whether both components stand as the locators of the operand store them.
     pub(super) stands: bool,
 }
 
@@ -2078,23 +2076,24 @@ impl<'a> Read<'a> {
                 .combine_tool_entities
                 .iter()
                 .find(|entity| entity.record_index == tool.record_index);
-            let Some(entity) = entity else {
-                continue;
+            let record = tool.record_index;
+            let reach = match entity {
+                Some(entity) => self.tool_reach(entity, component).map(Some),
+                None => self.recipe_tool_reach(scope, component, record),
             };
-            match self.tool_reach(entity, component) {
-                Ok(reach) => {
+            match reach {
+                Ok(None) => {}
+                Ok(Some(reach)) => {
                     pick.context = reach.context;
                     if !reach.stands {
                         losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                            "Combine {feature}: the components of the Combine and of its tool {} stood in another relative place at the pick; the pick states the present occurrence, and the design omits the earlier place",
-                            entity.record_index
+                            "Combine {feature}: the components of the Combine and of its tool {record} stood in another relative place at the pick; the pick states the present occurrence, and the design omits the earlier place"
                         )));
                     }
                 }
                 Err(reason) => {
                     losses.push(F3dLossCode::FeatureOccurrencePathUnresolved.note(format!(
-                        "Combine {feature}: {reason}; the occurrence that supplies the tool {} is not stated",
-                        entity.record_index
+                        "Combine {feature}: {reason}; the occurrence that supplies the tool {record} is not stated"
                     )));
                 }
             }
@@ -2106,7 +2105,7 @@ impl<'a> Read<'a> {
         &self,
         entity: &DesignCombineToolEntity,
         component: Option<&ProductDefinitionId>,
-    ) -> Result<ToolReach, &'static str> {
+    ) -> Result<OperandReach, &'static str> {
         let Scope {
             definition,
             places: held,
@@ -2117,7 +2116,7 @@ impl<'a> Read<'a> {
             .as_ref()
             .ok_or("the locators of a tool do not read")?;
         if entity.is_located_elsewhere() {
-            return Err("the locator of a tool names another component than its body selection");
+            return Err(LOCATED_ELSEWHERE);
         }
         let own = held.named_since(&located.places.own.keys, definition);
         let tool = held.named_since(&located.places.source.keys, definition);
@@ -2126,13 +2125,41 @@ impl<'a> Read<'a> {
             .ok_or("the design holds no occurrence that the locators of a tool name")?;
         let reach = self.reach_between(own, tool, component, None);
         let picked = located.places.source.placement_in(&located.places.own);
-        Ok(ToolReach {
+        Ok(OperandReach {
             context: reach.context,
             stands: reach
                 .placement
                 .zip(picked)
                 .is_some_and(|(present, picked)| agree(present, picked)),
         })
+    }
+
+    /// The component of the tool `record` of a `Combine` that a body recipe
+    /// names, as [`Self::body_tool_reach`] gives it.
+    fn recipe_tool_reach(
+        &self,
+        scope: &'a DesignParameterScope,
+        component: Option<&ProductDefinitionId>,
+        record: u32,
+    ) -> Result<Option<OperandReach>, &'static str> {
+        let Some(reach) = self.body_tool_reach(scope, component, record) else {
+            return Ok(None);
+        };
+        let located = crate::history::combine_tools::combine_tool_places(scope, record);
+        let held = self.body_recipe(scope, record);
+        if located.zip(held).is_some_and(|(located, held)| {
+            let (located, held) = (located.context_id.as_str(), held.context_id.as_str());
+            !located.eq_ignore_ascii_case(held)
+        }) {
+            return Err(LOCATED_ELSEWHERE);
+        }
+        if !is_placed(reach.context.as_ref()) {
+            return Err("no single occurrence path places the component of a tool");
+        }
+        Ok(Some(OperandReach {
+            stands: reach.stands || located.is_none(),
+            ..reach
+        }))
     }
 
     pub(super) fn component(
@@ -2990,17 +3017,17 @@ impl<'a> Read<'a> {
         self.home_reach(scope, component, (home, record))
     }
 
-    /// The component of the body that the tool at `record` of the `Split`
-    /// `scope` selects in another component than the targets. `None` where the
-    /// component of the feature holds it, or where neither the locators of the
-    /// tool group nor a sole occurrence give its place.
-    pub(super) fn split_tool_reach(
+    /// The component of the body that the tool at `record` of the `Split` or the
+    /// `Combine` `scope` selects in another component than the targets. `None`
+    /// where the component of the feature holds it, or where neither the locators
+    /// of the tool nor a sole occurrence give its place.
+    pub(super) fn body_tool_reach(
         &self,
         scope: &'a DesignParameterScope,
         component: Option<&ProductDefinitionId>,
         record: u32,
     ) -> Option<OperandReach> {
-        use crate::history::combine_tools::{component_uuid, places_group_of};
+        use crate::history::combine_tools::{component_uuid, tool_places};
 
         let tool = self.body_recipe(scope, record)?;
         tool.component_body.as_ref()?;
@@ -3016,7 +3043,7 @@ impl<'a> Read<'a> {
                 stands: false,
             },
         };
-        (is_placed(reach.context.as_ref()) || places_group_of(scope, tool)).then_some(reach)
+        (is_placed(reach.context.as_ref()) || tool_places(scope, tool).is_some()).then_some(reach)
     }
 
     fn home_reach(
@@ -3035,6 +3062,10 @@ impl<'a> Read<'a> {
             return None;
         }
         let stored = record.and_then(|record| {
+            let located = crate::history::combine_tools::combine_tool_places(scope, record);
+            if let Some(located) = located {
+                return Some(&located.places);
+            }
             let mut groups = self.groups(scope).iter();
             let group = groups.find(|group| {
                 let mut members = group.members().iter();

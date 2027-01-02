@@ -112,7 +112,7 @@ impl Contexts<'_, '_> {
                 read.datum_reach(scope, *component, (feature, record))
             }
             PickTarget::Native { within: None } if self.splits => {
-                record.and_then(|record| read.split_tool_reach(scope, *component, record))
+                record.and_then(|record| read.body_tool_reach(scope, *component, record))
             }
             _ => None,
         };
