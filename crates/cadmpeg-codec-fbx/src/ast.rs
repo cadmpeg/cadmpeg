@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared Autodesk FBX node-tree representation used by binary and ASCII parsers.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
+
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use crate::dialect::FbxDialect;
 
@@ -17,6 +27,8 @@ pub(crate) struct FbxDocument {
     pub(crate) total_node_count: usize,
     /// Transfer losses emitted during framing/node-tree parsing.
     pub(crate) losses: Vec<LossNote>,
+    /// Framed parts (such as compressed arrays) given up during parsing.
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 /// One named FBX node record with typed properties and nested child nodes.
@@ -163,11 +175,10 @@ fn extract_f64_from_props(props: &[FbxProperty]) -> Option<Vec<f64>> {
                 return Some(values.iter().map(|&v| f64::from(v)).collect());
             }
             FbxProperty::I64Array(values) => {
-                let mut out = Vec::with_capacity(values.len());
-                for &v in values {
-                    out.push(i32::try_from(v).ok().map(f64::from)?);
-                }
-                return Some(out);
+                return values
+                    .iter()
+                    .map(|&v| i32::try_from(v).ok().map(f64::from))
+                    .collect();
             }
             _ => {}
         }
@@ -175,11 +186,7 @@ fn extract_f64_from_props(props: &[FbxProperty]) -> Option<Vec<f64>> {
     if props.is_empty() {
         return None;
     }
-    let mut out = Vec::with_capacity(props.len());
-    for prop in props {
-        out.push(prop.as_f64()?);
-    }
-    Some(out)
+    props.iter().map(FbxProperty::as_f64).collect()
 }
 
 fn extract_i32_from_props(props: &[FbxProperty]) -> Option<Vec<i32>> {
@@ -187,11 +194,7 @@ fn extract_i32_from_props(props: &[FbxProperty]) -> Option<Vec<i32>> {
         match prop {
             FbxProperty::I32Array(values) => return Some(values.clone()),
             FbxProperty::I64Array(values) => {
-                let mut out = Vec::with_capacity(values.len());
-                for &v in values {
-                    out.push(i32::try_from(v).ok()?);
-                }
-                return Some(out);
+                return values.iter().map(|&v| i32::try_from(v).ok()).collect();
             }
             _ => {}
         }
@@ -199,12 +202,10 @@ fn extract_i32_from_props(props: &[FbxProperty]) -> Option<Vec<i32>> {
     if props.is_empty() {
         return None;
     }
-    let mut out = Vec::with_capacity(props.len());
-    for prop in props {
-        let v = prop.as_i64()?;
-        out.push(i32::try_from(v).ok()?);
-    }
-    Some(out)
+    props
+        .iter()
+        .map(|prop| i32::try_from(prop.as_i64()?).ok())
+        .collect()
 }
 
 /// Splits an FBX object name encoded as binary `"Name\0\x01Class"` or ASCII

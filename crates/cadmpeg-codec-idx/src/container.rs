@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `ProSTEP` iViP EDMD / IDX detection, admission, and container summary.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::BTreeMap;
 

@@ -7,7 +7,7 @@ fn tested_parse_sketch_surface(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<crate::design::decode::sketch::ParsedSketchSurface>, cadmpeg_core::CodecError> {
-    parse_sketch_surface(payload, record_at)
+    parse_sketch_surface(payload, record_at, false)
 }
 
 fn canonical_surface_payload() -> Vec<u8> {
@@ -66,13 +66,32 @@ fn sketch_surface_parser_refuses_scaled_coordinate_overflow() {
 
 #[test]
 fn unreadable_surface_keeps_its_sibling_surface() {
+    assert_sibling_kept(|payload| {
+        payload[131..139].copy_from_slice(&f64::MAX.to_le_bytes());
+    });
+}
+
+#[test]
+fn a_surface_whose_grid_does_not_hold_its_points_is_reported() {
+    assert_sibling_kept(|payload| {
+        payload[307..311].copy_from_slice(&3u32.to_le_bytes());
+    });
+}
+
+#[test]
+fn a_surface_without_its_persistent_tag_is_reported() {
+    assert_sibling_kept(|payload| payload[91] = b'x');
+}
+
+/// Decode a surface that `damage` leaves unreadable beside a whole one.
+fn assert_sibling_kept(damage: fn(&mut [u8])) {
     use std::io::{Cursor, Write};
 
     let mut unreadable = canonical_surface_payload();
     unreadable[..4].copy_from_slice(&3u32.to_le_bytes());
     unreadable[4..7].copy_from_slice(b"256");
     unreadable[7..11].copy_from_slice(&41u32.to_le_bytes());
-    unreadable[131..139].copy_from_slice(&f64::MAX.to_le_bytes());
+    damage(&mut unreadable);
     let mut sibling = canonical_surface_payload();
     sibling[..11].copy_from_slice(&unreadable[..11]);
     sibling[7..11].copy_from_slice(&42u32.to_le_bytes());
@@ -80,7 +99,7 @@ fn unreadable_surface_keeps_its_sibling_surface() {
     unreadable.extend_from_slice(&sibling);
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
-            "00000000-0000-0000-0000-000000000001",
+            "9D2F94E6-034B-447D-8337-F1087C092825",
             "",
             0,
             "MSketch",

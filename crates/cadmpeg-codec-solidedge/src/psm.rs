@@ -7,6 +7,8 @@
 //! count read from the stream is checked against the bytes that remain before
 //! any loop runs, and no collection is sized from a parsed count.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -388,7 +390,7 @@ impl<'a> Cluster<'a> {
         items.sort_by_key(|item| item.offset);
         if items
             .windows(2)
-            .any(|pair| pair[0].offset >= pair[1].offset)
+            .any(|pair| matches!(pair, [left, right] if left.offset >= right.offset))
         {
             return None;
         }
@@ -545,7 +547,7 @@ impl TypeTable {
         if end != bytes.len() {
             return None;
         }
-        let mut links = Vec::with_capacity(compact);
+        let mut links = Vec::new();
         for record in rows.chunks_exact(type_compact_record::LEN) {
             links.push(View::u16_le_at(record, type_compact_record::LINK)?);
         }

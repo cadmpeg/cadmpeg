@@ -7,6 +7,8 @@
 //! cannot hold stays as the source stores it, and a retained record the archive
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod brep;
 mod design;
 mod parametric;
@@ -361,7 +363,7 @@ impl Unheld {
                 .collect::<Vec<_>>()
         };
         let mut split = Self {
-            expected: Vec::with_capacity(written.len()),
+            expected: Vec::new(),
             emptied: BTreeSet::new(),
             omitted: Vec::new(),
             members: HashSet::new(),

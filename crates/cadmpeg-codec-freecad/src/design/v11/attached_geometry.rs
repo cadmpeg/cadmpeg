@@ -3,6 +3,8 @@
 //! the stored frame prove (`docs/formats/freecad_fcstd.md` §8, Attachment
 //! roles).
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -387,7 +389,7 @@ impl<'a> AttachedGeometry<'a> {
             return Err("the decoder reads no stored edge on the reference");
         }
         edge_ids.sort_unstable();
-        let mut segments = Vec::with_capacity(edge_ids.len());
+        let mut segments = Vec::new();
         let mut total_length = 0.0;
         let (mut sum_x, mut sum_y, mut sum_z) = (0.0, 0.0, 0.0);
         for edge_id in edge_ids {

@@ -4,6 +4,7 @@
 
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
+use crate::design::components::{is_pattern_seed, pattern_copy_ordinal};
 use crate::layout::{
     assembly_class_307_264_joint_origin_scope as class_307_joint_origin,
     assembly_class_363_264_frame_363_carrier as class_363_carrier,
@@ -386,12 +387,11 @@ fn typed_path_record_count(
             path.link()
                 .locator_record_index
                 .checked_add(ordinal)
-                .and_then(|index| stream_types.get(u64::from(index)))
-                .is_some_and(|(guid, version)| {
-                    version == 4
-                        && guid.eq_ignore_ascii_case(
-                            records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
-                        )
+                .is_some_and(|index| {
+                    stream_types.version_of(
+                        index,
+                        records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
+                    ) == Some(4)
                 })
         })
         .then_some(count)
@@ -770,18 +770,11 @@ pub(super) fn valid_component_pattern_occurrences(
         .iter()
         .any(|occurrence| {
             design_stream(&occurrence.id) == stream
-                && occurrence
-                    .component_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(component_guid.as_str())
+                && is_pattern_seed(occurrence, component_guid.as_str())
                 && occurrence
                     .occurrence_guid
                     .as_str()
                     .eq_ignore_ascii_case(seed.occurrence_guid.as_str())
-                && matches!(
-                    occurrence.placement(),
-                    cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base
-                )
         })
         && generated.iter().enumerate().all(|(ordinal, row)| {
             native
@@ -797,7 +790,8 @@ pub(super) fn valid_component_pattern_occurrences(
                             .occurrence_guid
                             .as_str()
                             .eq_ignore_ascii_case(row.occurrence_guid.as_str())
-                        && u32::try_from(ordinal).ok().and_then(|ordinal| ordinal.checked_add(2)) == Some(occurrence.occurrence_ordinal())
+                        && ordinal.checked_add(1).and_then(pattern_copy_ordinal)
+                            == Some(occurrence.occurrence_ordinal())
                         && occurrence.transform() == Some(row.instance.transform)
                 })
         })

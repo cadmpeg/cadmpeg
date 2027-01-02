@@ -334,8 +334,12 @@ pub(super) fn lower(
             b,
             along,
             doubled,
+            sides,
             value,
         } => {
+            if sides.is_some() {
+                return Err(refuse("distance to a stated side of a circle"));
+            }
             if doubled == &Some(true) {
                 return Err(refuse("doubled sketch distance"));
             }

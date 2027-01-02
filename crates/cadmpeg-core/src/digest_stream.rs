@@ -126,7 +126,7 @@ mod threaded {
             }
             while !bytes.is_empty() {
                 if self.batch.capacity() == 0 {
-                    self.batch.reserve_exact(BATCH_BYTES);
+                    drop(self.batch.try_reserve_exact(BATCH_BYTES));
                 }
                 let take = bytes.len().min(BATCH_BYTES - self.batch.len());
                 self.batch.extend_from_slice(&bytes[..take]);
@@ -163,8 +163,10 @@ mod threaded {
                 .unwrap_or_else(PoisonError::into_inner)
                 .pop()
                 .unwrap_or_default();
-            if buf.capacity() < bytes.len() {
-                buf.reserve_exact(bytes.len() - buf.capacity());
+            if let Some(need) = bytes.len().checked_sub(buf.capacity()) {
+                if need > 0 {
+                    drop(buf.try_reserve_exact(need));
+                }
             }
             buf.extend_from_slice(bytes);
             drop(worker.batches.send(Batch::Owned(buf)));

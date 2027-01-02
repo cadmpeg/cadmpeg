@@ -2,6 +2,8 @@
 //! Little-endian TLV framing, scalar readers, and `meta/meta.dat` parsing.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::bytes::{assemble_u16_le, assemble_u32_le, assemble_u64_le};
@@ -89,12 +91,12 @@ pub(super) fn read_len_prefixed_id_list_charged(
     let mut count = 0usize;
     let mut pos = 0usize;
     let mut capped = false;
-    while pos < bytes.len() {
+    while let Some(&raw_width) = bytes.get(pos) {
         if count >= MAX_ID_LIST_ITEMS {
             capped = true;
             break;
         }
-        let width = usize::from(bytes[pos]);
+        let width = usize::from(raw_width);
         let Some(next_pos) = pos.checked_add(1) else {
             break;
         };
@@ -149,8 +151,11 @@ pub(super) fn read_len_prefixed_id_list_charged(
         return Vec::new();
     }
     let mut pos = 0usize;
-    while pos < bytes.len() && out.len() < count {
-        let width = usize::from(bytes[pos]);
+    while out.len() < count {
+        let Some(&raw_width) = bytes.get(pos) else {
+            break;
+        };
+        let width = usize::from(raw_width);
         let Some(next_pos) = pos.checked_add(1) else {
             break;
         };
@@ -276,7 +281,19 @@ pub(super) fn parse_meta_tlv(
     let budget = WorkBudget::new(MAX_META_TLV_NODES);
     let mut summary = VffMetaSummary::default();
 
-    while let Some((tag, payload)) = next_tlv(&mut root_body)? {
+    loop {
+        let next = match next_tlv(&mut root_body) {
+            Ok(Some(pair)) => pair,
+            Ok(None) => break,
+            Err(_) => {
+                let count = summary.unmapped_tags.entry(("meta-tail", 0)).or_insert(0);
+                *count = count
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("skp meta tail count overflow"))?;
+                break;
+            }
+        };
+        let (tag, payload) = next;
         if !budget.charge() {
             summary.scan_capped = true;
             break;
@@ -329,15 +346,21 @@ pub(super) fn parse_meta_tlv(
                 }
             }
             TAG_META_MODEL_THUMBNAIL => {
-                summary.model_thumbnail_path =
-                    parse_thumbnail_ref(ctx, payload, &budget, &mut summary.scan_capped)?;
+                if let Ok(path) = ctx.run_part(|| {
+                    parse_thumbnail_ref(ctx, payload, &budget, &mut summary.scan_capped)
+                })? {
+                    summary.model_thumbnail_path = path;
+                }
             }
             TAG_META_PREVIEW_THUMBNAIL => {
-                summary.preview_thumbnail_path =
-                    parse_thumbnail_ref(ctx, payload, &budget, &mut summary.scan_capped)?;
+                if let Ok(path) = ctx.run_part(|| {
+                    parse_thumbnail_ref(ctx, payload, &budget, &mut summary.scan_capped)
+                })? {
+                    summary.preview_thumbnail_path = path;
+                }
             }
             TAG_META_SAVE_HISTORY => {
-                parse_save_history(ctx, payload, &budget, &mut summary)?;
+                drop(ctx.run_part(|| parse_save_history(ctx, payload, &budget, &mut summary))?);
             }
             0x0069 | 0x006C | 0x0071 | 0x0072 | 0x0079 => {}
             0x006E => {

@@ -2,6 +2,8 @@
 //! Structural validation for detached CMS signatures in Part 21.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::ops::Range;
 
@@ -46,7 +48,10 @@ pub(super) fn decode_payload(
         if at >= payload.end {
             break;
         }
-        compact.push(input[at]);
+        let Some(&byte) = input.get(at) else {
+            break;
+        };
+        compact.push(byte);
         at = at.checked_add(1).ok_or_else(|| ParseError::Syntax {
             offset: payload.start,
             message: "SIGNATURE cursor overflow".into(),
@@ -105,7 +110,10 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
             return Err("BER cursor exceeds input".into());
         }
         if self.indefinite {
-            Ok(self.input[self.at..].starts_with(&[0, 0]))
+            Ok(self
+                .input
+                .get(self.at..)
+                .is_some_and(|rest| rest.starts_with(&[0, 0])))
         } else {
             Ok(self.at == self.input.len())
         }
@@ -311,10 +319,10 @@ fn validate_integer(value: &[u8]) -> Result<(), SigErr> {
     if value.is_empty() {
         return Err("empty CMS integer".into());
     }
-    if value.len() > 1
-        && ((value[0] == 0 && value[1] & 0x80 == 0) || (value[0] == 0xff && value[1] & 0x80 != 0))
-    {
-        return Err("non-minimal CMS integer".into());
+    if let [first, second, ..] = value {
+        if (*first == 0 && second & 0x80 == 0) || (*first == 0xff && second & 0x80 != 0) {
+            return Err("non-minimal CMS integer".into());
+        }
     }
     Ok(())
 }

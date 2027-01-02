@@ -5,6 +5,7 @@
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::MARKED_REFERENCE_LEN;
+use crate::design::decode::scopes::prologue_fields::nullable_reference;
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -328,13 +329,10 @@ fn parting_groups(
     } else {
         word_at
     };
-    let (fixed_edges, group_at) = match *bytes.get(fixed_edges_at)? {
-        0 => (None, fixed_edges_at.checked_add(1)?),
-        1 => (
-            Some(reference(fixed_edges_at)?),
-            fixed_edges_at.checked_add(MARKED_REFERENCE_LEN)?,
-        ),
-        _ => return None,
+    let (stated, group_at) = nullable_reference(bytes, fixed_edges_at, false)?;
+    let fixed_edges = match stated {
+        Some(_) => Some(reference(fixed_edges_at)?),
+        None => None,
     };
     let pull = reference(group_at.checked_add(suffix::PULL_REFERENCE)?)?;
     let tool = reference(group_at.checked_add(suffix::TOOL_REFERENCE)?)?;

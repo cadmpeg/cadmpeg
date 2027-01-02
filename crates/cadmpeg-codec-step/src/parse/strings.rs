@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The admission of a string value of a STEP exchange structure.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use cadmpeg_ir::part21::strings::{self, DirectText, StringError};
 
 use crate::parse::implementation_level::ImplementationLevel;
