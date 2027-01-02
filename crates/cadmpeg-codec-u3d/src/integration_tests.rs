@@ -874,12 +874,12 @@ fn damaged_block_huge_counts_and_truncations_survive_without_panic() {
         .expect("valid stream in 3D PDF must survive bad sibling stream");
     assert_eq!(pdf_decoded.ir().model.tessellations.len(), 1);
 
-    // Session-scoped max_entities = 0 escapes ctx.run_part.
+    // Session-scoped max_input_bytes = 0 escapes ctx.run_part.
     let mut strict = DecodeOptions::default();
-    strict.limits.max_entities = 0;
+    strict.policy.limits.max_input_bytes = 0;
     let err = U3dCodec
         .decode(&mut Cursor::new(&u3d), &strict)
-        .expect_err("max_entities=0 must refuse");
+        .expect_err("max_input_bytes=0 must refuse");
     assert!(matches!(
         err,
         DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session

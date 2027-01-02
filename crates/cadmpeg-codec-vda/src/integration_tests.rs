@@ -529,15 +529,15 @@ END\n";
         let _ = VdaCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
     }
 
-    // Session-scoped max_entities = 0 escapes ctx.run_part instead of being swallowed.
+    // Session-scoped max_input_bytes = 0 escapes ctx.run_part instead of being swallowed.
     let mut strict = DecodeOptions::default();
-    strict.limits.max_entities = 0;
+    strict.policy.limits.max_input_bytes = 0;
     let err = VdaCodec
         .decode(
             &mut Cursor::new(b"H1 = HEADER / 1\nVDA-FS 2.0\nP1 = POINT / 1.0, 2.0, 3.0\nEND\n"),
             &strict,
         )
-        .expect_err("max_entities=0 must refuse");
+        .expect_err("max_input_bytes=0 must refuse");
     assert!(matches!(
         err,
         DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session

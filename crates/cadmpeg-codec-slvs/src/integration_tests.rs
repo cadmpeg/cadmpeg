@@ -261,7 +261,7 @@ AddStyle\n",
 
     // Session-scoped resource refusal still escapes run_part.
     let mut strict = DecodeOptions::default();
-    strict.limits.max_input_bytes = 0;
+    strict.policy.limits.max_input_bytes = 0;
     let err = codec
         .decode(&mut Cursor::new(&full), &strict)
         .expect_err("max_input_bytes=0 must refuse");
