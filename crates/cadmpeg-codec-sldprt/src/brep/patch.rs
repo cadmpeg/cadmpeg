@@ -36,12 +36,23 @@ fn write_values(bytes: &mut [u8], at: usize, values: &[f64]) -> bool {
     true
 }
 
+fn bytes_fit(bytes: &[u8], start: usize, len: usize) -> bool {
+    start.checked_add(len).is_some_and(|end| end <= bytes.len())
+}
+
+pub(crate) fn trailing_values_write(
+    bytes: &[u8],
+    end: usize,
+    values: Vec<f64>,
+) -> Option<emitted::ArrayWrite> {
+    let size = values.len().checked_mul(8)?;
+    let start = end.checked_sub(size)?;
+    bytes_fit(bytes, start, size).then_some(emitted::ArrayWrite { start, values })
+}
+
 pub(crate) fn write_trailing_values(bytes: &mut [u8], end: usize, values: &[f64]) -> bool {
-    values
-        .len()
-        .checked_mul(8)
-        .and_then(|size| end.checked_sub(size))
-        .is_some_and(|at| write_values(bytes, at, values))
+    trailing_values_write(bytes, end, values.to_vec())
+        .is_some_and(|write| write_values(bytes, write.start, &write.values))
 }
 
 /// Length tolerance (in model millimetres) shared by sketch write-back and
@@ -91,27 +102,40 @@ fn same_curve(stored: &CurveGeometry, old: &CurveGeometry) -> bool {
     }
 }
 
-pub(crate) fn patch_point_values(
-    stream: &mut [u8],
+pub(crate) fn point_patch_write(
+    stream: &[u8],
     xyz_at: usize,
     old: Point3,
     new: Point3,
-) -> bool {
+) -> Option<emitted::ArrayWrite> {
     let read = |slot: usize| {
         let byte_offset = slot
             .checked_mul(8_usize)
             .and_then(|offset| xyz_at.checked_add(offset))?;
         Some(View::f64_be_at(stream, byte_offset)? * IR_TO_NATIVE.recip())
     };
-    let Some(((x, y), z)) = read(0).zip(read(1)).zip(read(2)) else {
-        return false;
-    };
-    same_point(Point3::new(x, y, z), old)
-        && write_values(
-            stream,
-            xyz_at,
-            &[new.x, new.y, new.z].map(|value| metres(value, IR_TO_NATIVE)),
-        )
+    let ((x, y), z) = read(0).zip(read(1)).zip(read(2))?;
+    if !same_point(Point3::new(x, y, z), old) || !bytes_fit(stream, xyz_at, 24) {
+        return None;
+    }
+    Some(emitted::ArrayWrite {
+        start: xyz_at,
+        values: vec![
+            metres(new.x, IR_TO_NATIVE),
+            metres(new.y, IR_TO_NATIVE),
+            metres(new.z, IR_TO_NATIVE),
+        ],
+    })
+}
+
+pub(crate) fn patch_point_values(
+    stream: &mut [u8],
+    xyz_at: usize,
+    old: Point3,
+    new: Point3,
+) -> bool {
+    point_patch_write(stream, xyz_at, old, new)
+        .is_some_and(|write| write_values(stream, write.start, &write.values))
 }
 
 pub(crate) struct StreamPatch<'a> {
@@ -186,10 +210,16 @@ impl<'a> StreamPatch<'a> {
         let Some(Some((pos, old))) = nurbs.get_mut(&xmt) else {
             return Ok(false);
         };
-        let patched = patch_nurbs(self.stream, *pos, |bytes, offset| {
+        let Some(wrapper) = self.graph.at_pos(*pos) else {
+            return Ok(false);
+        };
+        let Some(writes) = plan_nurbs_writes(self.stream, wrapper, |bytes, offset| {
             emitted::curve_patch_plan(bytes, offset, old, new, IR_TO_NATIVE)
         })?
-        .is_some();
+        else {
+            return Ok(false);
+        };
+        let patched = apply_writes(self.stream, &writes);
         if patched {
             *old = new.clone();
         }
@@ -197,24 +227,32 @@ impl<'a> StreamPatch<'a> {
     }
 }
 
-fn apply_writes(bytes: &mut [u8], writes: &[emitted::ArrayWrite]) -> bool {
+pub(crate) fn apply_writes(bytes: &mut [u8], writes: &[emitted::ArrayWrite]) -> bool {
     writes
         .iter()
         .all(|write| write_values(bytes, write.start, &write.values))
 }
 
-pub(crate) fn patch_nurbs(
-    bytes: &mut [u8],
-    wrapper_offset: usize,
+pub(crate) fn plan_nurbs_writes(
+    bytes: &[u8],
+    wrapper: &Node,
     plan: impl FnOnce(&[u8], usize) -> Option<Vec<emitted::ArrayWrite>>,
-) -> Result<Option<()>, CodecError> {
+) -> Result<Option<Vec<emitted::ArrayWrite>>, CodecError> {
+    let wrapper_offset = wrapper.pos();
     wrapper_offset
         .checked_add(2)
         .ok_or_else(|| CodecError::malformed("Parasolid patch wrapper offset overflow"))?;
     let Some(writes) = plan(bytes, wrapper_offset) else {
         return Ok(None);
     };
-    Ok(apply_writes(bytes, &writes).then_some(()))
+    let fits = writes.iter().all(|write| {
+        write
+            .values
+            .len()
+            .checked_mul(8)
+            .is_some_and(|len| bytes_fit(bytes, write.start, len))
+    });
+    Ok(fits.then_some(writes))
 }
 
 #[cfg(test)]

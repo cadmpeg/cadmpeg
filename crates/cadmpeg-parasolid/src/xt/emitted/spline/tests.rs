@@ -191,3 +191,68 @@ fn wide_b_curve_resolves_its_nurbs_pointer_without_selecting_other_fields() {
         }
     }
 }
+
+#[test]
+fn patch_plans_refuse_wrong_wrapper_node_tags() {
+    let curve = |height: f64| {
+        NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(500.0, height, 0.0),
+                Point3::new(1000.0, 0.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap()
+    };
+    let mut curve_bytes = crate::test_support::parasolid::nurbs_curve_carrier(10, 40);
+    assert!(curve_patch_plan(&curve_bytes, 0, &curve(1000.0), &curve(2000.0), 0.001).is_some());
+    curve_bytes[..2].copy_from_slice(&crate::records::node_type::SPUN_SURF.to_be_bytes());
+    assert!(curve_patch_plan(&curve_bytes, 0, &curve(1000.0), &curve(2000.0), 0.001).is_none());
+
+    let surface = |z: f64| {
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+        let poles = NurbsPoleGrid::Polynomial {
+            rows: vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1000.0, 0.0)],
+                vec![
+                    Point3::new(1000.0, 0.0, 0.0),
+                    Point3::new(1000.0, 1000.0, z),
+                ],
+            ],
+        };
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            poles,
+            false,
+        )
+        .unwrap()
+    };
+    let mut surface_bytes = crate::test_support::parasolid::nurbs_surface_carrier(20, 50, 60);
+    let wrapper = surface_bytes
+        .windows(2)
+        .position(|w| w == crate::records::node_type::B_SURFACE.to_be_bytes())
+        .expect("B_SURFACE wrapper");
+    let valid = super::surface_patch_plan(
+        &surface_bytes,
+        wrapper,
+        &surface(500.0),
+        &surface(750.0),
+        0.001,
+    );
+    assert!(valid.is_some());
+    surface_bytes[wrapper..wrapper + 2]
+        .copy_from_slice(&crate::records::node_type::PLANE.to_be_bytes());
+    assert!(super::surface_patch_plan(
+        &surface_bytes,
+        wrapper,
+        &surface(500.0),
+        &surface(750.0),
+        0.001,
+    )
+    .is_none());
+}

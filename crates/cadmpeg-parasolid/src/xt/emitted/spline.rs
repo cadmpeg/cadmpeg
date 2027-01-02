@@ -19,6 +19,7 @@ use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 
 use crate::layout::b_curve_short as b_curve;
+use crate::records::node_type;
 use crate::xmt::past_escape;
 use crate::xt::emitted::topology::word_at;
 use crate::xt::encode::length::{curve_homogeneous_poles, grid_homogeneous_poles};
@@ -576,6 +577,10 @@ fn curve_descriptor_link(
         })
 }
 
+fn has_node_tag(bytes: &[u8], offset: usize, tag: u16) -> bool {
+    offset.checked_add(2).and_then(|end| bytes.get(offset..end)) == Some(&tag.to_be_bytes())
+}
+
 /// The retained-array writes that patch `old` to `new` without changing the
 /// stored shape, or `None` when the stored descriptor or arrays do not match.
 pub fn curve_patch_plan(
@@ -585,7 +590,8 @@ pub fn curve_patch_plan(
     new: &NurbsCurve,
     scale: f64,
 ) -> Option<Vec<ArrayWrite>> {
-    if old.degree() != new.degree()
+    if !has_node_tag(bytes, wrapper_offset, node_type::B_CURVE)
+        || old.degree() != new.degree()
         || old.control_points().len() != new.control_points().len()
         || old.weights().is_some() != new.weights().is_some()
         || old.periodic() != new.periodic()
@@ -636,7 +642,8 @@ pub fn surface_patch_plan(
     new: &NurbsSurface,
     scale: f64,
 ) -> Option<Vec<ArrayWrite>> {
-    if old.u_degree() != new.u_degree()
+    if !has_node_tag(bytes, wrapper_offset, node_type::B_SURFACE)
+        || old.u_degree() != new.u_degree()
         || old.v_degree() != new.v_degree()
         || old.u_count() != new.u_count()
         || old.v_count() != new.v_count()
