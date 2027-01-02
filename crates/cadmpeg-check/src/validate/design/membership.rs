@@ -54,7 +54,11 @@ pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut
         }
     }
     let moved = index.records.moved_occurrences();
-    let mut by_eval: Vec<Vec<Finding>> = vec![Vec::new(); ir.design.evaluations.len()];
+    let mut by_eval: Vec<Vec<Finding>> = Vec::new();
+    drop(by_eval.try_reserve_exact(ir.design.evaluations.len()));
+    for _ in 0..ir.design.evaluations.len() {
+        by_eval.push(Vec::new());
+    }
     states.visit_membership(|eval_idx, evaluation, members, poses, instances| {
         let Evaluated::State(position) = &ir.design.evaluations[eval_idx].of else {
             return;

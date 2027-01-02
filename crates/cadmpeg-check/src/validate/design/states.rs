@@ -1022,7 +1022,11 @@ impl<'a> States<'a> {
         }
         let forest = Forest::of_evaluations(evals);
         let (bottoms, children) = forest.branches();
-        let mut visited = vec![false; evals.len()];
+        let mut visited = Vec::new();
+        drop(visited.try_reserve_exact(evals.len()));
+        for _ in 0..evals.len() {
+            visited.push(false);
+        }
         let mut walk = (
             BTreeMap::<&'a str, &'a ProductDefinitionId>::new(),
             BTreeSet::<&'a OccurrencePath>::new(),

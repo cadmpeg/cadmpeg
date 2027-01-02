@@ -161,13 +161,17 @@ pub(in crate::validate) fn check_coedge_pairing(
     statuses
         .try_reserve_exact(n)
         .map_err(|_| CodecError::malformed("coedge status buffer allocation failed"))?;
-    statuses.extend(std::iter::repeat(STATUS_UNCLASSIFIED).take(n));
+    for _ in 0..n {
+        statuses.push(STATUS_UNCLASSIFIED);
+    }
     let mut path: Vec<u32> = Vec::new();
     let mut pos_stamp: Vec<(u32, u32)> = Vec::new();
     pos_stamp
         .try_reserve_exact(n)
         .map_err(|_| CodecError::malformed("coedge stamp buffer allocation failed"))?;
-    pos_stamp.extend(std::iter::repeat((0_u32, 0_u32)).take(n));
+    for _ in 0..n {
+        pos_stamp.push((0_u32, 0_u32));
+    }
     let mut epoch = 0_u32;
     for start in 0..n {
         if statuses[start] != STATUS_UNCLASSIFIED {
@@ -632,7 +636,11 @@ where
             }
         }
     }
-    let mut listed: Vec<Option<&str>> = vec![None; children.len()];
+    let mut listed: Vec<Option<&str>> = Vec::new();
+    drop(listed.try_reserve_exact(children.len()));
+    for _ in 0..children.len() {
+        listed.push(None);
+    }
     for parent in parents {
         let p_id = parent_id(parent);
         on_parent(parent, &mut parent_out);

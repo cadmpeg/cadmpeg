@@ -123,7 +123,11 @@ struct Linked {
 fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
     let node = PointGrid::<_, 3>::of(tolerance, points.iter().copied()).joints();
     let ends: Vec<[usize; 2]> = curves.iter().map(|ends| ends.map(|at| node[at])).collect();
-    let mut degree = vec![0_usize; points.len()];
+    let mut degree = Vec::new();
+    drop(degree.try_reserve_exact(points.len()));
+    for _ in 0..points.len() {
+        degree.push(0_usize);
+    }
     for &at in ends.iter().flatten() {
         if let Some(next) = degree[at].checked_add(1_usize) {
             degree[at] = next;
