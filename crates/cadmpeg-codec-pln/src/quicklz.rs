@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded pure-Rust `QuickLZ` 1.5.0 level-1 decompressor for `ROF FDB ` streams.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
@@ -104,10 +111,8 @@ pub(crate) fn parse_header(src: &[u8]) -> Result<QlzHeader, QlzError> {
 fn hash_triplet(dst: &[u8], pos: usize) -> Option<usize> {
     let end = pos.checked_add(3)?;
     let tri: [u8; 3] = dst.get(pos..end)?.try_into().ok()?;
-    let b0 = u32::from(tri[0]);
-    let b1 = u32::from(tri[1]);
-    let b2 = u32::from(tri[2]);
-    let v = b0 | (b1 << 8) | (b2 << 16);
+    let [b0, b1, b2] = tri;
+    let v = u32::from(b0) | (u32::from(b1) << 8) | (u32::from(b2) << 16);
     Some(index_from_u32(((v >> 12) ^ v) & 0x0FFF))
 }
 
@@ -140,7 +145,7 @@ pub(crate) fn decompress_level1(
     let mut writer = ctx
         .begin_expand(ExpandSpec::Exact(declared_u64))
         .map_err(QlzError::Context)?;
-    let frame = &src[..hdr.compressed_size];
+    let frame = src.get(..hdr.compressed_size).ok_or(QlzError::Truncated)?;
     let dst = if hdr.compressed {
         decode_compressed_body(ctx, frame, hdr.header_len, hdr.decompressed_size)?
     } else {
@@ -171,7 +176,10 @@ fn decode_compressed_body(
     let mut dst = ctx
         .alloc_filled(dsize, 0_u8, "quicklz output")
         .map_err(QlzError::Context)?;
-    let mut ht = vec![0_usize; 4096].into_boxed_slice();
+    let mut ht = ctx
+        .alloc_filled(4096, 0_usize, "quicklz hash table")
+        .map_err(QlzError::Context)?
+        .into_boxed_slice();
     let mut sp = header_len;
     let mut dp = 0_usize;
     let mut cword_val: u32 = 1;

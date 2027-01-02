@@ -3,7 +3,14 @@
 //! subsystem marker classification, publish metadata extraction, and read-only
 //! protection/expiry flag reporting.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_container::compression::{inflate_zlib_member_probe, ZlibMemberProbe};
 use cadmpeg_container::property_set::{
@@ -203,13 +210,9 @@ pub(crate) fn scan_body(
     let body_start = body_offset.min(full.len());
     let total_body_len = full.get(body_start..).map_or(0, <[u8]>::len);
     let scan_len = total_body_len.min(MAX_BODY_SCAN_BYTES);
-    let scan_end = body_start
-        .checked_add(scan_len)
-        .ok_or_else(|| CodecError::Malformed("Navisworks body offset overflows".to_owned()))?;
+    let scan_end = body_start.checked_add(scan_len).unwrap_or(full.len());
 
-    let budget_floor = scan_len
-        .checked_mul(2)
-        .ok_or_else(|| CodecError::Malformed("Navisworks work budget overflows".to_owned()))?;
+    let budget_floor = scan_len.checked_mul(2).unwrap_or(usize::MAX);
     let work = WorkBudget::new(MAX_CONTAINER_WORK.max(budget_floor));
     let mut result = StreamScanResult {
         body_len: total_body_len,
@@ -235,77 +238,95 @@ pub(crate) fn scan_body(
             break;
         }
 
-        let remaining = &full[cursor..scan_end];
-        if remaining.len() >= 6 && is_candidate_zlib_header(remaining[0], remaining[1]) {
-            if result.zlib_streams.len() >= MAX_ZLIB_STREAMS {
-                result.scan_capped = true;
-                break;
-            }
-            if let Some(slice_view) = payload_view.child(cursor, scan_end) {
-                match inflate_zlib_member_probe(ctx, slice_view, ExpandSpec::Unknown)? {
-                    ZlibMemberProbe::Ok { inflated, consumed } if consumed >= 6 => {
-                        if cursor > raw_start {
-                            record_raw_segment(full, raw_start, cursor, &mut result);
-                        }
-                        let inspect_slice = &inflated[..inflated.len().min(MAX_ZLIB_INSPECT_BYTES)];
-                        let mut stream_flags = SubsystemFlags::default();
-                        scan_slice_markers(inspect_slice, &mut stream_flags);
-                        result.subsystems.merge(stream_flags);
-                        extract_ascii_metadata(inspect_slice, &mut result.metadata);
-                        extract_utf16le_metadata(inspect_slice, &mut result.metadata);
+        let Some(remaining) = full.get(cursor..scan_end) else {
+            break;
+        };
+        if let (Some(&cmf), Some(&flg)) = (remaining.first(), remaining.get(1)) {
+            if remaining.len() >= 6 && is_candidate_zlib_header(cmf, flg) {
+                if result.zlib_streams.len() >= MAX_ZLIB_STREAMS {
+                    result.scan_capped = true;
+                    break;
+                }
+                if let Some(slice_view) = payload_view.child(cursor, scan_end) {
+                    match ctx.run_part(|| {
+                        inflate_zlib_member_probe(ctx, slice_view, ExpandSpec::Unknown)
+                    })? {
+                        Ok(ZlibMemberProbe::Ok { inflated, consumed }) if consumed >= 6 => {
+                            if cursor > raw_start {
+                                record_raw_segment(full, raw_start, cursor, &mut result);
+                            }
+                            let inspect_len = inflated.len().min(MAX_ZLIB_INSPECT_BYTES);
+                            let inspect_slice = inflated.get(..inspect_len).unwrap_or(&inflated);
+                            let mut stream_flags = SubsystemFlags::default();
+                            scan_slice_markers(inspect_slice, &mut stream_flags);
+                            result.subsystems.merge(stream_flags);
+                            extract_ascii_metadata(inspect_slice, &mut result.metadata);
+                            extract_utf16le_metadata(inspect_slice, &mut result.metadata);
 
-                        let (role, label) = classify_subsystem_role(stream_flags, true);
-                        let header_hex = format!("{:02x}{:02x}", remaining[0], remaining[1]);
-                        result.zlib_streams.push(ZlibStreamRecord {
-                            offset: cursor,
-                            compressed_len: consumed,
-                            uncompressed_len: inflated.len(),
-                            header_hex,
-                            role,
-                            label,
-                        });
-                        if !work.charge_by(consumed.min(4096)) {
-                            result.scan_capped = true;
-                            break;
+                            let (role, label) = classify_subsystem_role(stream_flags, true);
+                            let header_hex = format!("{cmf:02x}{flg:02x}");
+                            result.zlib_streams.push(ZlibStreamRecord {
+                                offset: cursor,
+                                compressed_len: consumed,
+                                uncompressed_len: inflated.len(),
+                                header_hex,
+                                role,
+                                label,
+                            });
+                            if !work.charge_by(consumed.min(4096)) {
+                                result.scan_capped = true;
+                                break;
+                            }
+                            let Some(next) = cursor.checked_add(consumed) else {
+                                result.scan_capped = true;
+                                break;
+                            };
+                            cursor = next;
+                            raw_start = cursor;
+                            continue;
                         }
-                        let Some(next) = cursor.checked_add(consumed) else {
-                            result.scan_capped = true;
-                            break;
-                        };
-                        cursor = next;
-                        raw_start = cursor;
-                        continue;
-                    }
-                    ZlibMemberProbe::Ok { consumed, .. } => {
-                        let step = consumed.max(1);
-                        if !work.charge_by(step) {
-                            result.scan_capped = true;
-                            break;
+                        Ok(ZlibMemberProbe::Ok { consumed, .. }) => {
+                            let step = consumed.max(1);
+                            if !work.charge_by(step) {
+                                result.scan_capped = true;
+                                break;
+                            }
+                            let Some(next) = cursor.checked_add(step) else {
+                                result.scan_capped = true;
+                                break;
+                            };
+                            cursor = next;
+                            continue;
                         }
-                        let Some(next) = cursor.checked_add(step) else {
-                            result.scan_capped = true;
-                            break;
-                        };
-                        cursor = next;
-                        continue;
-                    }
-                    ZlibMemberProbe::Invalid { consumed } => {
-                        if consumed >= 16 {
+                        Ok(ZlibMemberProbe::Invalid { consumed }) => {
+                            if consumed >= 16 {
+                                if let Some(count) = result.corrupt_zlib_candidates.checked_add(1) {
+                                    result.corrupt_zlib_candidates = count;
+                                }
+                            }
+                            let cost = consumed.clamp(1, 4096);
+                            if !work.charge_by(cost) {
+                                result.scan_capped = true;
+                                break;
+                            }
+                            let Some(next) = cursor.checked_add(1) else {
+                                result.scan_capped = true;
+                                break;
+                            };
+                            cursor = next;
+                            continue;
+                        }
+                        Err(_) => {
                             if let Some(count) = result.corrupt_zlib_candidates.checked_add(1) {
                                 result.corrupt_zlib_candidates = count;
                             }
+                            let Some(next) = cursor.checked_add(1) else {
+                                result.scan_capped = true;
+                                break;
+                            };
+                            cursor = next;
+                            continue;
                         }
-                        let cost = consumed.clamp(1, 4096);
-                        if !work.charge_by(cost) {
-                            result.scan_capped = true;
-                            break;
-                        }
-                        let Some(next) = cursor.checked_add(1) else {
-                            result.scan_capped = true;
-                            break;
-                        };
-                        cursor = next;
-                        continue;
                     }
                 }
             }
@@ -343,8 +364,11 @@ pub(crate) fn scan_body(
 }
 
 fn record_raw_segment(full: &[u8], start: usize, end: usize, result: &mut StreamScanResult) {
-    let slice = &full[start..end];
-    let inspect_slice = &slice[..slice.len().min(MAX_ZLIB_INSPECT_BYTES)];
+    let Some(slice) = full.get(start..end) else {
+        return;
+    };
+    let inspect_len = slice.len().min(MAX_ZLIB_INSPECT_BYTES);
+    let inspect_slice = slice.get(..inspect_len).unwrap_or(slice);
     let mut flags = SubsystemFlags::default();
     scan_slice_markers(inspect_slice, &mut flags);
     result.subsystems.merge(flags);
@@ -447,7 +471,8 @@ fn extract_ascii_metadata(slice: &[u8], meta: &mut PublishMetadata) {
 
 /// Extracts Navisworks publish metadata from bounded UTF-16LE `Key=Value` strings.
 fn extract_utf16le_metadata(slice: &[u8], meta: &mut PublishMetadata) {
-    let capped = &slice[..slice.len().min(MAX_UTF16_SCAN_BYTES)];
+    let capped_len = slice.len().min(MAX_UTF16_SCAN_BYTES);
+    let capped = slice.get(..capped_len).unwrap_or(slice);
     let mut i = 0usize;
     while let Some(min_end) = i.checked_add(8) {
         if min_end > capped.len() {
@@ -464,7 +489,7 @@ fn extract_utf16le_metadata(slice: &[u8], meta: &mut PublishMetadata) {
             break;
         };
         if !preceded_by_ascii
-            && capped[i].is_ascii_alphabetic()
+            && capped.get(i).is_some_and(u8::is_ascii_alphabetic)
             && capped.get(first_hi_idx) == Some(&0)
         {
             let start = i;
@@ -473,8 +498,9 @@ fn extract_utf16le_metadata(slice: &[u8], meta: &mut PublishMetadata) {
                 if hi_idx >= capped.len() || decoded.len() >= MAX_UTF16_LINE_CHARS {
                     break;
                 }
-                let lo = capped[i];
-                let hi = capped[hi_idx];
+                let (Some(&lo), Some(&hi)) = (capped.get(i), capped.get(hi_idx)) else {
+                    break;
+                };
                 if hi == 0 && (0x20..=0x7e).contains(&lo) {
                     decoded.push(char::from(lo));
                     let Some(next) = i.checked_add(2) else {

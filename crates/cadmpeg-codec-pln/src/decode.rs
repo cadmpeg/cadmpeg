@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Graphisoft `ArchiCAD` `.pln` / `.pla` document decode.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -43,9 +52,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             cadmpeg_core::nonblank_const!("pln.container_version"),
             hdr.format_version.to_string(),
         );
+        let [f0, f1] = hdr.flags;
         attributes.insert(
             cadmpeg_core::nonblank_const!("pln.header_flags"),
-            format!("0x{:02x}{:02x}", hdr.flags[0], hdr.flags[1]),
+            format!("0x{f0:02x}{f1:02x}"),
         );
     }
 

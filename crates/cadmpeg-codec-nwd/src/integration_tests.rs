@@ -455,3 +455,39 @@ fn a_stream_with_a_broken_chain_is_given_up() {
         .count();
     assert_eq!(given_up, 1);
 }
+
+#[test]
+fn isolates_part_limit_on_zlib_scan_and_survives_truncation() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let bytes = synthetic_corrupt_zlib_nwd();
+    let mut part_opts = DecodeOptions::default();
+    part_opts.policy.limits.max_decompressed_bytes_per_expand = 8;
+    let decoded = NwdCodec
+        .decode(&mut Cursor::new(&bytes), &part_opts)
+        .expect("per-expand limit during zlib probing must not abort NWD");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| NwdLossCode::CompressedStreamCorrupt.matches(l)));
+
+    let len = bytes.len();
+    for cut in [0, 1, 16, len / 2, len - 1] {
+        // discarded-value: panic-freedom sweep over truncated prefixes
+        let _ = NwdCodec.inspect(&mut Cursor::new(&bytes[..cut]), &InspectOptions::default());
+        // discarded-value: panic-freedom sweep over truncated prefixes
+        let _ = NwdCodec.decode(&mut Cursor::new(&bytes[..cut]), &DecodeOptions::default());
+    }
+
+    let mut session_opts = DecodeOptions::default();
+    session_opts.policy.limits.max_input_bytes = 0;
+    let err = NwdCodec
+        .decode(&mut Cursor::new(&bytes), &session_opts)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

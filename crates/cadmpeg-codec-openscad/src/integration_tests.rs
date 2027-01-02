@@ -906,3 +906,29 @@ mirror([0, 1, 0]) sphere(r = 5);
         );
     }
 }
+
+#[test]
+fn survives_truncation_and_propagates_session_limit() {
+    use cadmpeg_core::decode::LimitScope;
+    use cadmpeg_ir::codec::DecodeFailure;
+
+    let sample = b"cube([10, 20, 30]);";
+    let len = sample.len();
+    for cut in [0, 1, 8, len / 2, len - 1] {
+        // discarded-value: panic-freedom sweep over truncated prefixes
+        let _ = OpenScadCodec.inspect(&mut Cursor::new(&sample[..cut]), &InspectOptions::default());
+        // discarded-value: panic-freedom sweep over truncated prefixes
+        let _ = OpenScadCodec.decode(&mut Cursor::new(&sample[..cut]), &DecodeOptions::default());
+    }
+
+    let mut session_opts = DecodeOptions::default();
+    session_opts.policy.limits.max_input_bytes = 0;
+    let err = OpenScadCodec
+        .decode(&mut Cursor::new(&sample[..]), &session_opts)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

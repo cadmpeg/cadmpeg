@@ -2,7 +2,14 @@
 //! `OpenSCAD` `.csg` and `.scad` content detection, bounded lexer, recursive-descent
 //! parser, and container summary construction.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -160,7 +167,7 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
     let raw = prefix.window();
     let truncated = raw.len() > MAX_DETECT_BYTES;
     let slice = if truncated {
-        &raw[..MAX_DETECT_BYTES]
+        raw.get(..MAX_DETECT_BYTES).unwrap_or(raw)
     } else {
         raw
     };
@@ -196,11 +203,7 @@ pub(crate) fn summary(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
-    let work_bytes = root
-        .window()
-        .len()
-        .checked_mul(4)
-        .ok_or_else(|| CodecError::Malformed("OpenSCAD input length overflow".to_owned()))?;
+    let work_bytes = root.window().len().checked_mul(4).unwrap_or(usize::MAX);
     let work = WorkBudget::new(MAX_PARSE_WORK.max(work_bytes));
     let parsed = parse(ctx, root, &work)?;
     let declared = declared_entries(&parsed);
@@ -378,7 +381,9 @@ fn decode_utf8_prefix(slice: &[u8], truncated: bool) -> Option<&str> {
         Ok(s) => Some(s),
         Err(err) => {
             if truncated && err.error_len().is_none() {
-                std::str::from_utf8(&slice[..err.valid_up_to()]).ok()
+                slice
+                    .get(..err.valid_up_to())
+                    .and_then(|prefix| std::str::from_utf8(prefix).ok())
             } else {
                 None
             }
@@ -401,7 +406,9 @@ fn is_plausible_openscad_text(text: &str) -> bool {
     }
 
     // Reject obvious competing CAD / exchange / markup / data text formats.
-    let first_byte = trimmed.as_bytes()[0];
+    let Some(&first_byte) = trimmed.as_bytes().first() else {
+        return false;
+    };
     if matches!(first_byte, b'<' | b'[' | b'{') {
         return false;
     }
@@ -470,10 +477,10 @@ fn is_iges_or_vda_prefix(text: &str) -> bool {
     if line.len() == 80 {
         let bytes = line.as_bytes();
         // IGES Start/Global section column 73 (0-based 72) is 'S' or 'G' followed by 7-digit seq.
-        if matches!(bytes[72], b'S' | b'G')
-            && bytes[73..80]
-                .iter()
-                .all(|b| b.is_ascii_digit() || *b == b' ')
+        if bytes.get(72).is_some_and(|b| matches!(b, b'S' | b'G'))
+            && bytes
+                .get(73..80)
+                .is_some_and(|seq| seq.iter().all(|b| b.is_ascii_digit() || *b == b' '))
         {
             return true;
         }
@@ -510,7 +517,10 @@ fn classify_detect_tokens(tokens: &[Token], truncated: bool) -> Confidence {
     let mut depth = 0usize;
 
     // First token must be plausible OpenSCAD start.
-    match &tokens[0].kind {
+    let Some(first_tok) = tokens.first() else {
+        return Confidence::No;
+    };
+    match &first_tok.kind {
         TokenKind::Ident(id) if !is_foreign_keyword(id) => {}
         TokenKind::Star
         | TokenKind::Bang
@@ -1940,7 +1950,7 @@ impl<'a> Parser<'a> {
             self.bump_pos(1);
             let next_depth = self.next_depth(depth)?;
             let cond_args = self.parse_call_args(next_depth);
-            if cond_args.len() != 1 || cond_args[0].name.is_some() {
+            if cond_args.len() != 1 || cond_args.first().is_some_and(|arg| arg.name.is_some()) {
                 self.note_syntax("expected single condition expression in list comprehension 'if'");
                 return None;
             }
@@ -2119,11 +2129,9 @@ impl<'a> Parser<'a> {
     }
 
     fn slice_trimmed(&self, start: usize, end: usize) -> String {
-        if start <= end && end <= self.source.len() {
-            self.source[start..end].trim().to_owned()
-        } else {
-            String::new()
-        }
+        self.source
+            .get(start..end)
+            .map_or_else(String::new, |slice| slice.trim().to_owned())
     }
 }
 
