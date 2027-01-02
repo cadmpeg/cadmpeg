@@ -7,6 +7,7 @@
 //! `drawing.fact-unstated` loss. An annotation object is an annotation and no
 //! drawing.
 
+use crate::property_type::{FLOAT_TAG, INTEGER_TAG};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 
@@ -385,7 +386,7 @@ struct Placement {
 
 fn real(owned: &[&PropertyRecord], name: &str) -> Option<FiniteReal> {
     FiniteReal::new(
-        attribute(stored_property(owned, name)?, "Float")?
+        attribute(stored_property(owned, name)?, FLOAT_TAG)?
             .parse()
             .ok()?,
     )
@@ -653,7 +654,7 @@ impl Reader<'_, '_> {
         let iso_count = self
             .facts
             .stored("IsoCount")
-            .and_then(|property| attribute(property, "Integer"))
+            .and_then(|property| attribute(property, INTEGER_TAG))
             .and_then(|text| text.parse().ok());
         if iso_count.is_some() {
             self.facts.consumed.mark("IsoCount");

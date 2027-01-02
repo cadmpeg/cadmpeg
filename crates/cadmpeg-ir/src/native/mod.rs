@@ -2,6 +2,7 @@
 //! Source-format namespaces retained outside the format-neutral model.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::json_text::{replay, Nesting, MAX_NATIVE_NESTING_DEPTH};
 use std::borrow::Cow;
@@ -856,7 +857,10 @@ fn check_depth(ctx: &DecodeContext<'_>, depth: usize) -> Result<(), NativeConver
             Ok(())
         }
         _ => {
-            let mut frames = Vec::with_capacity(depth);
+            let mut frames = Vec::new();
+            frames.try_reserve_exact(depth).map_err(|_| {
+                cadmpeg_core::CodecError::malformed("native nesting guard allocation failed")
+            })?;
             for _ in 0..depth {
                 frames.push(ctx.enter_nested(canon::WORK)?);
             }
@@ -1237,7 +1241,8 @@ impl NativeNamespace {
                 })
             })
             .map_err(|source| stopped_arena(&name, source))?;
-        let mut arena = Vec::with_capacity(records.len());
+        let mut arena = Vec::new();
+        drop(arena.try_reserve_exact(records.len()));
         arena.extend(converted.into_iter().flatten());
         sort_records(&mut arena);
         self.arenas.insert(name, arena);

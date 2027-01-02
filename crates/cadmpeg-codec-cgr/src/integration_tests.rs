@@ -431,3 +431,59 @@ fn unknown_cgr_dialect_reports_source_dialect_unverified() {
         .iter()
         .any(|l| CgrLossCode::SourceDialectUnverified.matches(l)));
 }
+
+#[test]
+fn truncated_prefixes_never_panic_and_zero_input_limit_refuses_session() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let bytes = simple_cgr(b"opaque-scene-graph");
+    for len in [0usize, 1, 8, 16, 64, bytes.len() / 2, bytes.len() - 1] {
+        let slice = bytes.get(..len).unwrap_or(&bytes);
+        drop(CgrCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        drop(CgrCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+    }
+
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_input_bytes = 0;
+    let err = CgrCodec
+        .decode(
+            &mut Cursor::new(bytes.as_slice()),
+            &DecodeOptions {
+                policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}
+
+#[test]
+fn unreadable_property_stream_does_not_abort_preview_or_scene_graph() {
+    let preview = minimal_jpeg_stream(32, 24, 3);
+    let mut bad_props = build_property_sets(
+        false,
+        &[("CATSummaryInformation", &[("Author", 14, b"Writer")])],
+    );
+    bad_props.truncate(4);
+    let cgr = build_v5_container(
+        &[
+            StreamSpec::single("SceneGraph", b"sg-bytes"),
+            StreamSpec::single("CATPropertySets", &bad_props),
+            StreamSpec::single("CATPreview", &preview),
+        ],
+        &[],
+        0xff,
+        true,
+        &[],
+    );
+    let decoded = CgrCodec
+        .decode(&mut Cursor::new(cgr.as_slice()), &DecodeOptions::default())
+        .expect("decode survives damaged property stream");
+    assert_eq!(attr(&decoded, "cgr.preview.width"), Some("32"));
+    assert_eq!(attr(&decoded, "cgr.preview.height"), Some("24"));
+    assert_eq!(attr(&decoded, "cgr.author"), None);
+}

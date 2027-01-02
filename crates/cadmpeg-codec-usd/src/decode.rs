@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Layer decode: classification, parsing, and the neutral model.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};

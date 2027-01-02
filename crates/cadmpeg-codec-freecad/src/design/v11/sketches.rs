@@ -8,6 +8,7 @@
 //! relations from those rows. Each design record keeps the id of the
 //! decoded record it restates.
 
+use crate::property_type::STRING_TAG;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -46,7 +47,8 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
 
 use crate::design::sketch_curve::ReadEntity;
-use crate::design::stored::{StoredParameter, StoredValue};
+use crate::design::stored::StoredParameter;
+use crate::facts::StoredValue;
 
 use super::attached_geometry::{self, AttachedGeometry};
 use super::text_outlines::{Outline, TextOutlines};
@@ -1135,6 +1137,7 @@ fn typed(
                     b: view.end(&id, true)?,
                     along: Some(DistanceAxis::Aligned),
                     doubled: None,
+                    sides: None,
                     value: length,
                 }
             } else if view.is_arc(&id) {
@@ -1151,6 +1154,7 @@ fn typed(
             b: at(1)?,
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value: bind(parameter)?,
         },
         (7 | 8, [_] | [_, _]) => {
@@ -1175,6 +1179,7 @@ fn typed(
                     DistanceAxis::Vertical
                 }),
                 doubled: None,
+                sides: None,
                 value: bind(parameter)?,
             }
         }
@@ -1674,7 +1679,7 @@ fn origins(scope: &Scope<'_>) -> HashMap<String, PickTarget> {
             let role = scope
                 .source
                 .property(object, "Role")
-                .and_then(|property| property.sole_value("String")?.attributes.get("value"))
+                .and_then(|property| property.sole_value(STRING_TAG)?.attributes.get("value"))
                 .map_or(object, String::as_str);
             let entity = [
                 ("XY_Plane", PrincipalEntity::XyPlane),
@@ -1886,7 +1891,8 @@ impl Attached<'_> {
 }
 
 pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
-    attachment_mode(scope, object).is_some() && !support_links(scope.source, object).is_empty()
+    attachment_mode(scope, object).is_some()
+        && support_property(scope.source, object).is_some_and(crate::native::has_link)
 }
 
 fn attachment_mode(scope: &Scope<'_>, object: &str) -> Option<&'static str> {

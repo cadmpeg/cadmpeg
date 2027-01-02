@@ -161,7 +161,8 @@ Evidence is separated across three layers:
 3. **Writing** (`write_part28_xml`): deterministically exports a `CadIr`
    document under the explicit profile binding, producing output that remains
    refused by default un-opted `StepCodec::decode` and round-trips through
-   `decode_part28_xml`.
+   `decode_part28_xml`. A text that holds a character without an XML 1.0 form
+   refuses the write.
 
 ISO/TS 10303-26:2011 defines a binary representation of EXPRESS-driven data
 using HDF5 version 5. The [ISO/TS 10303-26 standard
@@ -533,7 +534,8 @@ the root XML member under `[root files] Names`), the root `<Uos>` XML document
 member per shared leaf part definition that carries geometry bodies. Setting
 `standalone_xml` returns only the root XML bytes and reports
 `step/container.reference-unresolved` for each unbundled external Part 21
-member.
+member. XML 1.0 has no form for most control characters. The root XML omits them
+and the writer reports `step/metadata.text-characters-omitted`.
 
 The XML schema version (`Ap242XmlSchemaVersion`, defaulting to
 `10303-3001-ed-2` for BO-Model and `10303-4442-ed-5` for Domain Model, or

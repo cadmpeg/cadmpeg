@@ -22,7 +22,8 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design::feature::ReadFeature;
 use crate::design::operation::ReadOperation;
-use crate::design::stored::{StoredParameter, StoredValue};
+use crate::design::stored::StoredParameter;
+use crate::facts::StoredValue;
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
 

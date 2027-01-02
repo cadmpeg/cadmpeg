@@ -168,6 +168,7 @@ fn a_compact_sketch_places_its_walked_texts_once() {
             size: TextSize::CapHeight(0.005),
         }),
         on_path: false,
+        path: None,
     }];
     let context = CachedLaneContext {
         exact: Some(&exact),

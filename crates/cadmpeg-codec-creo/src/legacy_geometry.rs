@@ -2,6 +2,7 @@
 //! Geometry records owned by the legacy ASCII persistence object graph.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::legacy::value_index;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
@@ -975,12 +976,12 @@ fn real_array_values(record: &RealRecord) -> Option<Vec<f64>> {
         return None;
     };
     let mut values = Vec::new();
-    values.extend(
-        array
-            .runs()
-            .iter()
-            .flat_map(|run| std::iter::repeat_n(run.value.value(), index_from_u32(run.count))),
-    );
+    for run in array.runs() {
+        let count = index_from_u32(run.count);
+        values.try_reserve(count).ok()?;
+        let value = run.value.value();
+        values.extend((0..count).map(|_| value));
+    }
     Some(values)
 }
 
@@ -1008,7 +1009,7 @@ fn integer_pair(records: &IntegerFieldIndex<'_>, parent: usize, name: &str) -> O
     let mut values = array
         .runs()
         .iter()
-        .flat_map(|run| std::iter::repeat_n(run.value, index_from_u32(run.count)));
+        .flat_map(|run| (0..index_from_u32(run.count)).map(|_| run.value));
     Some([values.next()?, values.next()?])
 }
 
@@ -1034,7 +1035,7 @@ pub(crate) fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
     let values = array
         .runs()
         .iter()
-        .flat_map(|run| std::iter::repeat_n(run.value.value(), index_from_u32(run.count)));
+        .flat_map(|run| (0..index_from_u32(run.count)).map(|_| run.value.value()));
     for (slot, value) in slots.iter_mut().zip(values) {
         *slot = value;
     }

@@ -3,6 +3,7 @@
 //! `ID_ARB8` (including ARB7/ARB6/ARB5/ARB4) and `ID_ARBN`.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::BTreeMap;
@@ -151,7 +152,10 @@ fn emit_planar_convex_solid(
 
     // Build exact CADIR B-rep.
     let mut b = BrepBuilder::new(obj_idx);
-    let mut vert_ids = Vec::with_capacity(verts.len());
+    let mut vert_ids = Vec::new();
+    if vert_ids.try_reserve_exact(verts.len()).is_err() {
+        return Ok(None);
+    }
     for &p in verts {
         let Some(vid) = b.add_vertex(p) else {
             return Ok(None);
@@ -199,7 +203,10 @@ fn emit_planar_convex_solid(
         let loop_id = b.alloc_loop_id();
 
         let n = f.ring.len();
-        let mut loop_coedges = Vec::with_capacity(n);
+        let mut loop_coedges = Vec::new();
+        if loop_coedges.try_reserve_exact(n).is_err() {
+            return Ok(None);
+        }
         for i in 0..n {
             let u = f.ring[i];
             let next_i = i.checked_add(1).map_or(0, |k| if k == n { 0 } else { k });
@@ -267,7 +274,10 @@ fn deduplicate_vertices(raw: &[[f64; 3]], tol: f64) -> (Vec<[f64; 3]>, Vec<usize
 }
 
 fn collapse_ring(raw: &[usize]) -> Vec<usize> {
-    let mut out = Vec::with_capacity(raw.len());
+    let mut out = Vec::new();
+    if out.try_reserve_exact(raw.len()).is_err() {
+        return out;
+    }
     for &idx in raw {
         if out.last().copied() != Some(idx) {
             out.push(idx);
@@ -481,7 +491,10 @@ pub(crate) fn lower_arbn(
     }
 
     // Normalize planes `n . p <= d`.
-    let mut planes = Vec::with_capacity(arbn.planes.len());
+    let mut planes = Vec::new();
+    if planes.try_reserve_exact(arbn.planes.len()).is_err() {
+        return Ok(None);
+    }
     let mut max_d = 1.0_f64;
     for &[nx, ny, nz, d] in &arbn.planes {
         let len = v_len([nx, ny, nz]);
@@ -499,7 +512,13 @@ pub(crate) fn lower_arbn(
     let mut poly = initial_bounding_cube(bound);
 
     for &(normal, d) in &planes {
-        let mut next_faces = Vec::with_capacity(poly.len().checked_add(1).unwrap_or(poly.len()));
+        let mut next_faces = Vec::new();
+        if next_faces
+            .try_reserve_exact(poly.len().checked_add(1).unwrap_or(poly.len()))
+            .is_err()
+        {
+            return Ok(None);
+        }
         let mut cap_points: Vec<[f64; 3]> = Vec::new();
         let mut clipped_any = false;
 
@@ -547,9 +566,15 @@ pub(crate) fn lower_arbn(
     // Deduplicate vertices across all surviving faces.
     let merge_tol = ARBN_MERGE_REL_TOL * max_d;
     let mut grid = cadmpeg_ir::math::point_grid::PointGrid::<[f64; 3], 3>::new(merge_tol);
-    let mut faces = Vec::with_capacity(poly.len());
+    let mut faces = Vec::new();
+    if faces.try_reserve_exact(poly.len()).is_err() {
+        return Ok(None);
+    }
     for face in &poly {
-        let mut raw_ring = Vec::with_capacity(face.verts.len());
+        let mut raw_ring = Vec::new();
+        if raw_ring.try_reserve_exact(face.verts.len()).is_err() {
+            return Ok(None);
+        }
         for &p in &face.verts {
             raw_ring.push(grid.weld(p));
         }
@@ -607,7 +632,13 @@ fn clip_polygon_halfspace(
     eps: f64,
 ) -> (Vec<[f64; 3]>, Vec<[f64; 3]>, bool) {
     let count = verts.len();
-    let mut out = Vec::with_capacity(count.checked_add(1).unwrap_or(count));
+    let mut out = Vec::new();
+    if out
+        .try_reserve_exact(count.checked_add(1).unwrap_or(count))
+        .is_err()
+    {
+        return (out, Vec::new(), false);
+    }
     let mut on_plane = Vec::new();
     let mut dropped_any = false;
 

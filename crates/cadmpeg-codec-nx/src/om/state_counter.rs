@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed operation-state counter rows and trailing `05..4e` row tables.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::discriminators::OperationStateCounterKind;
 use super::number_token::read_short;
@@ -78,8 +80,8 @@ pub(super) fn read_trailing_row_table<Row, const WINDOW: usize>(
             }
         }
     }
-    let (start, Run { end, rows: count }) = best?;
-    let mut rows = Vec::with_capacity(count);
+    let (start, Run { end, .. }) = best?;
+    let mut rows = Vec::new();
     let mut cursor = start;
     while cursor < end {
         let (row, width) = read_row(bytes, cursor)?;

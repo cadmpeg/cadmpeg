@@ -3,10 +3,13 @@
 //! metadata sections (`AcDb:Preview`, `AcDb:SummaryInfo`, `AcDb:AppInfo`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use crate::bits::decode_codepage_bytes;
 use crate::container::{read_logical_section, OpenedDocument, SECURITY_ENCRYPT_PROPERTIES};
@@ -101,6 +104,7 @@ pub(crate) fn extract_preview(
     opened: &OpenedDocument,
     work: &WorkBudget,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<PreviewSummary>, CodecError> {
     if (opened.header.security_flags & SECURITY_ENCRYPT_PROPERTIES) != 0 {
         return Ok(None);
@@ -117,6 +121,7 @@ pub(crate) fn extract_preview(
         },
         work,
         losses,
+        given_up,
     )?
     else {
         return Ok(None);
@@ -235,6 +240,7 @@ pub(crate) fn extract_summary_info(
     opened: &OpenedDocument,
     work: &WorkBudget,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<SummaryInfo>, CodecError> {
     if opened.header.version.generation() == ContainerGeneration::R13ToR15 {
         return Ok(None);
@@ -254,6 +260,7 @@ pub(crate) fn extract_summary_info(
         },
         work,
         losses,
+        given_up,
     )?
     else {
         return Ok(None);
@@ -357,6 +364,7 @@ pub(crate) fn extract_app_info(
     opened: &OpenedDocument,
     work: &WorkBudget,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<AppInfo>, CodecError> {
     if opened.header.version.generation() == ContainerGeneration::R13ToR15 {
         return Ok(None);
@@ -376,6 +384,7 @@ pub(crate) fn extract_app_info(
         },
         work,
         losses,
+        given_up,
     )?
     else {
         return Ok(None);
@@ -500,9 +509,12 @@ fn locate_metadata_section_view<'a>(
     spec: MetadataSectionRef<'_>,
     work: &WorkBudget,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<View<'a>>, CodecError> {
     if opened.header.version.generation() != ContainerGeneration::R13ToR15 {
-        if let Some(view) = read_logical_section(ctx, root, opened, spec.name, work, losses)? {
+        if let Some(view) =
+            read_logical_section(ctx, root, opened, spec.name, work, losses, given_up)?
+        {
             return Ok(Some(view));
         }
     }
@@ -785,8 +797,9 @@ mod tests {
         let mut enc_opened = opened;
         enc_opened.header.security_flags = SECURITY_ENCRYPT_PROPERTIES;
         let mut losses = Vec::new();
+        let mut given_up = Vec::new();
         assert!(
-            extract_app_info(&ctx, root, &enc_opened, &work, &mut losses)
+            extract_app_info(&ctx, root, &enc_opened, &work, &mut losses, &mut given_up)
                 .unwrap()
                 .is_none()
         );

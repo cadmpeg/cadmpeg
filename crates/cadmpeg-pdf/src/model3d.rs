@@ -2,6 +2,7 @@
 //! 3D PDF content detection, annotation/RichMedia/name-tree extraction,
 //! shared stream resolution, attachments, and typed diagnostic emission.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -565,7 +566,11 @@ fn detect_bounded_prefix(
         let rest = bytes.get(body_start..).unwrap_or(&[]);
         let probe_hit = if filters.is_empty() {
             prefix_matches(rest)
-        } else if filters.len() == 1 && matches!(filters[0].name.as_str(), "FlateDecode" | "Fl") {
+        } else if filters.len() == 1
+            && filters
+                .first()
+                .is_some_and(|f| matches!(f.name.as_str(), "FlateDecode" | "Fl"))
+        {
             if crate::filters::is_zlib_header(rest) {
                 if let Some(child) = crate::lex::relative_child(view, body_start, bytes.len()) {
                     ctx.inflate_probe(child, MAX_PDF_PROBE_BYTES, true)?

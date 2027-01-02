@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared `SolidCraft` implicit `BodyN` counter and body-maker tracking.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::is_decimal_digits;
@@ -71,7 +74,7 @@ impl<Id> BodyCounter<Id> {
             return None;
         }
         let mut next = self.last;
-        let mut names = Vec::with_capacity(count);
+        let mut names = Vec::new();
         while names.len() < count {
             next = next.checked_add(1)?;
             let name = format!("Body{next}");

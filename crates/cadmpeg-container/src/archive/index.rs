@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An admitted namespace keeps opaque comment bytes outside dependency selection.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::central_header_at;
 use super::locate::bytes_at;
@@ -37,7 +38,7 @@ impl Read for NamespaceReader<'_> {
                 .checked_sub(start)
                 .and_then(|n| usize::try_from(n).ok())
             {
-                if let Some(byte) = output[..length].get_mut(index) {
+                if let Some(byte) = output.get_mut(..length).and_then(|s| s.get_mut(index)) {
                     *byte = 0;
                 }
             }
@@ -70,7 +71,10 @@ pub(super) fn declaration_name(
         .ok_or_else(|| CodecError::malformed("truncated ZIP central record"))?;
     let size = u32::try_from(length)
         .map_err(|_| CodecError::malformed("ZIP central record size exceeds u32"))?;
-    let mut footer_vec = Vec::with_capacity(end_record::LEN);
+    let mut footer_vec = Vec::new();
+    footer_vec
+        .try_reserve_exact(end_record::LEN)
+        .map_err(|_| CodecError::malformed("ZIP end record buffer allocation failed"))?;
     super::write::push_end_of_central_directory(&mut footer_vec, 1, size, 0);
     let footer: [u8; end_record::LEN] = footer_vec
         .try_into()
@@ -126,7 +130,7 @@ impl Read for DeclarationReader<'_> {
             return Ok(0);
         };
         let source = if start < self.record.len() {
-            &self.record[start..]
+            self.record.get(start..).unwrap_or_default()
         } else {
             start
                 .checked_sub(self.record.len())
@@ -134,7 +138,9 @@ impl Read for DeclarationReader<'_> {
                 .unwrap_or_default()
         };
         let length = output.len().min(source.len());
-        output[..length].copy_from_slice(&source[..length]);
+        if let (Some(dst), Some(src)) = (output.get_mut(..length), source.get(..length)) {
+            dst.copy_from_slice(src);
+        }
         if let Some(extra) = &self.optional_extra {
             let mut at = extra.start;
             while let Some(header_end) = at.checked_add(4) {
@@ -161,7 +167,7 @@ impl Read for DeclarationReader<'_> {
                     for field in [at, tag_end] {
                         if let Some(byte) = field
                             .checked_sub(start)
-                            .and_then(|i| output[..length].get_mut(i))
+                            .and_then(|i| output.get_mut(..length).and_then(|s| s.get_mut(i)))
                         {
                             *byte = 0xff;
                         }

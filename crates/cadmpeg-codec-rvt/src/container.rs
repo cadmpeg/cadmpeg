@@ -2,6 +2,8 @@
 //! Autodesk Revit compound file detection, opening, and container inspection.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -118,9 +120,8 @@ pub(crate) fn read_bounded_stream<'a>(
             entry.path()
         )));
     }
-    match snapshot.open(ctx, entry) {
+    match ctx.run_part(|| snapshot.open(ctx, entry))? {
         Ok(view) => Ok(Ok(view)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => Ok(Err(format!(
             "stream `{}` could not be opened: {error}",
             entry.path()

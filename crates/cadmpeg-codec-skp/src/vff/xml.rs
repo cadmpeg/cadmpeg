@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_container::{ArchiveSnapshot, MemberPath};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, WorkBudget};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{image_media_type, image_media_type_from_bytes};
 
 use crate::model::{
@@ -29,12 +30,13 @@ fn read_archive_xml(
     snapshot: &ArchiveSnapshot<'_>,
     name: &str,
     model: &mut SkpModel,
-) -> Option<String> {
+) -> Result<Option<String>, CodecError> {
     let bytes = match open_optional_member(ctx, snapshot, name, MAX_XML_BYTES, false, true) {
         Ok(bytes) => bytes,
+        Err(MemberOpenError::Fatal(error)) => return Err(error),
         Err(MemberOpenError::Rejected(reason) | MemberOpenError::OverBudget(reason)) => {
             model.push_diagnostic(DiagnosticKind::XmlError, reason, None);
-            return None;
+            return Ok(None);
         }
     };
     let Ok(text) = std::str::from_utf8(bytes.as_slice()) else {
@@ -43,7 +45,7 @@ fn read_archive_xml(
             format!("`{name}` is not valid UTF-8"),
             None,
         );
-        return None;
+        return Ok(None);
     };
     if ctx
         .admit_optional(u64_from_index(text.len()), 0, "skp xml text")
@@ -54,9 +56,9 @@ fn read_archive_xml(
             format!("`{name}` exceeds remaining retained-byte allowance"),
             None,
         );
-        return None;
+        return Ok(None);
     }
-    Some(text.to_owned())
+    Ok(Some(text.to_owned()))
 }
 
 enum CachedTexture {
@@ -78,12 +80,12 @@ fn read_texture_bytes(
     texture_count: &mut usize,
     tex_cache: &mut HashMap<String, CachedTexture>,
     model: &mut SkpModel,
-) -> LoadedTexture {
+) -> Result<LoadedTexture, CodecError> {
     if let Some(cached) = tex_cache.get(member_path) {
-        return match cached {
+        return Ok(match cached {
             CachedTexture::Loaded(mime) => LoadedTexture::Reused(mime.clone()),
             CachedTexture::OverBudget | CachedTexture::Failed => LoadedTexture::Missing,
-        };
+        });
     }
     if *texture_count >= MAX_TEXTURE_MEMBERS {
         if *texture_count == MAX_TEXTURE_MEMBERS {
@@ -96,7 +98,7 @@ fn read_texture_bytes(
                 *texture_count = next;
             }
         }
-        return LoadedTexture::Missing;
+        return Ok(LoadedTexture::Missing);
     }
     if MemberPath::of(member_path) != MemberPath::File {
         model.push_diagnostic(
@@ -105,7 +107,7 @@ fn read_texture_bytes(
             None,
         );
         tex_cache.insert(member_path.to_owned(), CachedTexture::Failed);
-        return LoadedTexture::Missing;
+        return Ok(LoadedTexture::Missing);
     }
     if let Some(next) = texture_count.checked_add(1) {
         *texture_count = next;
@@ -113,15 +115,16 @@ fn read_texture_bytes(
     let payload =
         match open_optional_member(ctx, snapshot, member_path, MAX_TEXTURE_BYTES, true, true) {
             Ok(bytes) => bytes,
+            Err(MemberOpenError::Fatal(error)) => return Err(error),
             Err(MemberOpenError::OverBudget(_)) => {
                 model.over_budget_textures.push(member_path.to_owned());
                 tex_cache.insert(member_path.to_owned(), CachedTexture::OverBudget);
-                return LoadedTexture::Missing;
+                return Ok(LoadedTexture::Missing);
             }
             Err(MemberOpenError::Rejected(reason)) => {
                 model.push_diagnostic(DiagnosticKind::TextureError, reason, None);
                 tex_cache.insert(member_path.to_owned(), CachedTexture::Failed);
-                return LoadedTexture::Missing;
+                return Ok(LoadedTexture::Missing);
             }
         };
     let bytes_len = payload.as_slice().len();
@@ -131,7 +134,7 @@ fn read_texture_bytes(
     {
         model.over_budget_textures.push(member_path.to_owned());
         tex_cache.insert(member_path.to_owned(), CachedTexture::OverBudget);
-        return LoadedTexture::Missing;
+        return Ok(LoadedTexture::Missing);
     }
     model.charged_texture_members.insert(member_path.to_owned());
     let mime = image_media_type_from_bytes(payload.as_slice())
@@ -142,7 +145,7 @@ fn read_texture_bytes(
         MemberBytes::Owned(vec) => vec,
         MemberBytes::Borrowed(view) => view.window().to_vec(),
     };
-    LoadedTexture::Bytes(owned, mime)
+    Ok(LoadedTexture::Bytes(owned, mime))
 }
 
 struct TextureSpec<'a> {
@@ -160,7 +163,7 @@ fn load_material_texture(
     texture_count: &mut usize,
     tex_cache: &mut HashMap<String, CachedTexture>,
     model: &mut SkpModel,
-) -> Texture {
+) -> Result<Texture, CodecError> {
     let member_path = spec
         .rel_path
         .map(|rel| rel.strip_prefix("./").unwrap_or(rel))
@@ -182,7 +185,7 @@ fn load_material_texture(
             }
         });
     let (image_bytes, mime) = if let Some(ref mp) = member_path {
-        match read_texture_bytes(ctx, snapshot, mp, texture_count, tex_cache, model) {
+        match read_texture_bytes(ctx, snapshot, mp, texture_count, tex_cache, model)? {
             LoadedTexture::Bytes(bytes, mime) => (Some(bytes), mime),
             LoadedTexture::Reused(mime) => (None, mime),
             LoadedTexture::Missing => (None, None),
@@ -200,14 +203,14 @@ fn load_material_texture(
             None
         }
     });
-    Texture {
+    Ok(Texture {
         filename,
         member_path,
         width_inches: spec.width_inches,
         height_inches: spec.height_inches,
         mime,
         image_bytes,
-    }
+    })
 }
 
 fn parse_material_xml_doc(
@@ -218,7 +221,7 @@ fn parse_material_xml_doc(
     texture_count: &mut usize,
     tex_cache: &mut HashMap<String, CachedTexture>,
     model: &mut SkpModel,
-) -> Option<ParsedMaterialXml> {
+) -> Result<Option<ParsedMaterialXml>, CodecError> {
     let doc = match roxmltree::Document::parse(xml) {
         Ok(doc) => doc,
         Err(error) => {
@@ -227,12 +230,15 @@ fn parse_material_xml_doc(
                 format!("material XML parse failed: {error}"),
                 None,
             );
-            return None;
+            return Ok(None);
         }
     };
-    let mat_el = doc
+    let Some(mat_el) = doc
         .descendants()
-        .find(|node| node.is_element() && node.tag_name().name() == "material")?;
+        .find(|node| node.is_element() && node.tag_name().name() == "material")
+    else {
+        return Ok(None);
+    };
     let display_name = mat_el
         .attribute("name")
         .and_then(|s| read_utf8_charged(ctx, s.as_bytes(), model, "skp material display name"));
@@ -301,7 +307,7 @@ fn parse_material_xml_doc(
             texture_count,
             tex_cache,
             model,
-        ));
+        )?);
     }
 
     let pbr = if let Some(el) = mat_el
@@ -331,17 +337,20 @@ fn parse_material_xml_doc(
         };
         let pbr_x_scale = parse_pbr_f64("xScale", el.attribute("xScale"));
         let pbr_y_scale = parse_pbr_f64("yScale", el.attribute("yScale"));
-        let mut read_pbr_tex = |tag_name: &str| -> Option<Texture> {
-            let tex_el = el
+        let mut read_pbr_tex = |tag_name: &str| -> Result<Option<Texture>, CodecError> {
+            let Some(tex_el) = el
                 .children()
-                .find(|n| n.is_element() && n.tag_name().name() == tag_name)?;
+                .find(|n| n.is_element() && n.tag_name().name() == tag_name)
+            else {
+                return Ok(None);
+            };
             let filename = tex_el
                 .attribute("file_name")
                 .or_else(|| tex_el.attribute("path"));
             let rel = tex_el
                 .attribute("path")
                 .or_else(|| tex_el.attribute("file_name"));
-            Some(load_material_texture(
+            load_material_texture(
                 ctx,
                 snapshot,
                 &TextureSpec {
@@ -354,12 +363,13 @@ fn parse_material_xml_doc(
                 texture_count,
                 tex_cache,
                 model,
-            ))
+            )
+            .map(Some)
         };
-        let metallic_texture = read_pbr_tex("metallic_texture");
-        let roughness_texture = read_pbr_tex("roughness_texture");
-        let normal_texture = read_pbr_tex("normal_texture");
-        let ao_texture = read_pbr_tex("occlusion_texture");
+        let metallic_texture = read_pbr_tex("metallic_texture")?;
+        let roughness_texture = read_pbr_tex("roughness_texture")?;
+        let normal_texture = read_pbr_tex("normal_texture")?;
+        let ao_texture = read_pbr_tex("occlusion_texture")?;
         let normal_style = child_text("normalMapStyle").and_then(|v| match v.parse::<u32>() {
             Ok(style) => Some(style),
             Err(_) => {
@@ -475,7 +485,7 @@ fn parse_material_xml_doc(
         );
     }
 
-    Some(ParsedMaterialXml {
+    Ok(Some(ParsedMaterialXml {
         display_name,
         color,
         avg_color,
@@ -487,7 +497,7 @@ fn parse_material_xml_doc(
         texture,
         pbr,
         attr_dicts,
-    })
+    }))
 }
 
 fn parse_xml_attr_value(
@@ -678,7 +688,7 @@ pub(super) fn load_material_xmls(
     model: &mut SkpModel,
     xml_count: &mut usize,
     texture_count: &mut usize,
-) {
+) -> Result<(), CodecError> {
     let mut by_folder: HashMap<String, usize> = HashMap::new();
     let mut by_display: HashMap<String, usize> = HashMap::new();
     for (idx, mat) in model.materials.iter().enumerate() {
@@ -720,7 +730,7 @@ pub(super) fn load_material_xmls(
         let Some(folder) = rest.strip_suffix("/material.xml") else {
             continue;
         };
-        let Some(xml) = read_archive_xml(ctx, snapshot, &member, model) else {
+        let Some(xml) = read_archive_xml(ctx, snapshot, &member, model)? else {
             continue;
         };
         let Some(parsed) = parse_material_xml_doc(
@@ -731,7 +741,8 @@ pub(super) fn load_material_xmls(
             texture_count,
             &mut tex_cache,
             model,
-        ) else {
+        )?
+        else {
             continue;
         };
         let target_idx = by_folder.get(folder).copied().or_else(|| {
@@ -767,6 +778,7 @@ pub(super) fn load_material_xmls(
             }
         }
     }
+    Ok(())
 }
 
 pub(super) fn load_style_xmls(
@@ -775,7 +787,7 @@ pub(super) fn load_style_xmls(
     model: &mut SkpModel,
     working_style_name: Option<&str>,
     xml_count: &mut usize,
-) {
+) -> Result<(), CodecError> {
     let mut by_style_name: HashMap<String, Vec<usize>> = HashMap::new();
     for (idx, style) in model.styles.iter().enumerate() {
         by_style_name
@@ -807,7 +819,7 @@ pub(super) fn load_style_xmls(
         }
     }
     for member in members {
-        let Some(xml) = read_archive_xml(ctx, snapshot, &member, model) else {
+        let Some(xml) = read_archive_xml(ctx, snapshot, &member, model)? else {
             continue;
         };
         let Ok(doc) = roxmltree::Document::parse(&xml) else {
@@ -894,4 +906,5 @@ pub(super) fn load_style_xmls(
             target.properties = props;
         }
     }
+    Ok(())
 }

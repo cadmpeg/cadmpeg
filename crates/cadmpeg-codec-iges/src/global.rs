@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Global delimiters, count-driven Hollerith values, units, and metadata.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::card::{counted_string, CardScan, CardWidth, CountedStringFault, Section};
 use crate::loss::IgesLossCode;
@@ -646,7 +647,7 @@ fn parse_bytes(bytes: &[u8]) -> Result<RawOutcome, CodecError> {
         return Ok(RawOutcome::Closed(RawGlobal {
             parameter_delimiter: b',',
             record_delimiter: b';',
-            values: vec![Value::Omitted; 26],
+            values: std::iter::repeat_with(|| Value::Omitted).take(26).collect(),
             field_count: 1,
             unreadable_suffix: None,
             suffix_open: false,
@@ -682,7 +683,7 @@ fn parse_bytes(bytes: &[u8]) -> Result<RawOutcome, CodecError> {
         }
     }
 
-    let mut values = vec![Value::Omitted; 26];
+    let mut values: Vec<Value> = std::iter::repeat_with(|| Value::Omitted).take(26).collect();
     values[0] = Value::String(vec![parameter_delimiter]);
     values[1] = if let Value::String(value) = record_value {
         Value::String(value)

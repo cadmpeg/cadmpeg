@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration-local parameter expressions and stored samples.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
@@ -114,7 +116,7 @@ pub(in crate::design_v11) fn project(
         // Whether the expression of a parameter has a value that rests on no
         // base value of a driven parameter, which another configuration can
         // change without a sample.
-        let mut determined = vec![false; parameters.len()];
+        let mut determined: Vec<bool> = parameters.iter().map(|_| false).collect();
         formulas.settle(|position, evaluated| {
             determined[position] = evaluated.is_some();
             sample(&parameters[position], state, observed).or(evaluated)

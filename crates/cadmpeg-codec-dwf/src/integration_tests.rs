@@ -590,3 +590,59 @@ fn refuses_wrong_format_inputs() {
         ));
     }
 }
+
+#[test]
+fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_dwf_archive() {
+    use cadmpeg_core::decode::LimitScope;
+    use cadmpeg_test_support::zip_fixture::deflate_stored_block;
+
+    let deflated_w2d = deflate_stored_block(W2D_STREAM);
+    let dwf = archive(&[
+        RawEntry::stored("manifest.xml", b"<dwf:Manifest version=\"6.0\"/>"),
+        RawEntry::compressed(
+            "com.autodesk.dwf.ePlot_01/sheet.w2d",
+            8,
+            &deflated_w2d,
+            W2D_STREAM,
+        ),
+    ]);
+    for len in [0usize, 1, 8, 16, dwf.len() / 2, dwf.len() - 1] {
+        let slice = dwf.get(..len).unwrap_or(&dwf);
+        drop(DwfCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        drop(DwfCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+    }
+
+    let mut part_policy = DecodePolicy::default();
+    part_policy.limits.max_decompressed_bytes_per_expand = 8;
+    let decoded = DwfCodec
+        .decode(
+            &mut Cursor::new(&dwf),
+            &DecodeOptions {
+                policy: part_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("per-part expand cap on W2D member must not abort DWF decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| DwfLossCode::W2dGeometryDecodePending.matches(loss)));
+
+    let mut session_policy = DecodePolicy::default();
+    session_policy.limits.max_input_bytes = 0;
+    let err = DwfCodec
+        .decode(
+            &mut Cursor::new(&dwf),
+            &DecodeOptions {
+                policy: session_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

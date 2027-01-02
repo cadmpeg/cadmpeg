@@ -2,6 +2,8 @@
 //! Sketch dimension constraints (`CLSID_JDim`, `docs/formats/solidedge.md` §5.5).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::f64::consts::TAU;
 
@@ -295,7 +297,7 @@ fn read_operands(
     form: &Form,
     count: usize,
 ) -> Option<Vec<OperandEntry>> {
-    let mut operands = Vec::with_capacity(count);
+    let mut operands = Vec::new();
     for row in rows.chunks_exact(form.entry) {
         let entity = View::u32_le_at(row, sketch_dim_operand::ENTITY).filter(|id| *id != 0)?;
         rctx.cluster.object(entity)?;
@@ -785,6 +787,7 @@ fn from_reference_line(
             b: Operand::Entity(point_id),
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(length),
         },
     )?;
@@ -837,6 +840,7 @@ fn project_parallel_lines(
         b: Operand::Entity(id1.clone()),
         along: Some(DistanceAxis::Aligned),
         doubled: None,
+        sides: None,
         value: Dimension::Literal(length),
     };
     rctx.emit(
@@ -889,9 +893,15 @@ fn project_linear(
     let Some(length) = Length::new(v_mm) else {
         return Ok(MemberOutcome::Unread("invalid dimension value"));
     };
-    let op0 = &dim.operands[0];
+    let Some(op0) = dim.operands.first() else {
+        return Ok(MemberOutcome::Unread("unsupported operand count"));
+    };
     let same_line = dim.operands.len() == 1
-        || (dim.operands.len() == 2 && op0.entity == dim.operands[1].entity);
+        || (dim.operands.len() == 2
+            && dim
+                .operands
+                .get(1)
+                .is_some_and(|op1| op0.entity == op1.entity));
     if same_line {
         let Some((_, PlanarCurve::Line { start, end })) = rctx.sketch.curves.get(&op0.entity)
         else {
@@ -934,6 +944,7 @@ fn project_linear(
                 b: Operand::Entity(b_id),
                 along: Some(axis),
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(length),
             },
         )?;
@@ -959,7 +970,9 @@ fn project_linear(
             return Ok(outcome);
         }
     }
-    let op1 = &dim.operands[1];
+    let Some(op1) = dim.operands.get(1) else {
+        return Ok(MemberOutcome::Unread("unsupported operand count"));
+    };
     if [op0, op1]
         .into_iter()
         .any(|op| !rctx.sketch.curves.contains_key(&op.entity))
@@ -1000,6 +1013,7 @@ fn project_linear(
             b: Operand::Entity(b_id),
             along: Some(axis),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(length),
         },
     )?;
@@ -1021,7 +1035,9 @@ fn project_radial(
     if dim.operands.len() != 1 || dim.value <= 0.0 {
         return Ok(MemberOutcome::Unread("unsupported operand count"));
     }
-    let op = &dim.operands[0];
+    let Some(op) = dim.operands.first() else {
+        return Ok(MemberOutcome::Unread("unsupported operand count"));
+    };
     let Some((id, curve)) = rctx.sketch.curves.get(&op.entity) else {
         return Ok(MemberOutcome::Unread("operand not in sketch"));
     };

@@ -1811,6 +1811,7 @@ fn cached_intermediate_states_validate_and_respect_chain_depth_limit() {
 
 mod live_chain;
 mod operation_sizes;
+mod part_isolation;
 mod patterns;
 mod point_clouds;
 mod reader_links;

@@ -612,3 +612,87 @@ fn three_untransferred_pmi_tolerances_carry_their_count() {
     );
     assert!(notes[0].message.contains('3'));
 }
+
+#[test]
+fn route_part_refusal_falls_through_and_clears_fuse() {
+    const ROUTES: &[crate::families::Route] = &[crate::families::Route {
+        name: "the part-limited test route",
+        applicable: |_| true,
+        decode: |ctx, _, _, _| {
+            let _outer = ctx.enter_nested("test outer")?;
+            let _inner = ctx.enter_nested("test inner")?;
+            Ok(None)
+        },
+        standard_face_population: false,
+    }];
+
+    let bytes = standard_catpart();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_recursion_depth = 1;
+    let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
+        .expect("a context over the synthetic container");
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let decoded = super::decode_over_routes(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::CatiaCodec),
+        root,
+        ROUTES,
+        &mut refusal,
+    )
+    .expect("part-scoped route refusal falls through to metadata fallback");
+    assert!(ctx.resource_refusal().is_none());
+    assert!(decoded
+        .body
+        .losses
+        .iter()
+        .any(|loss| { loss.code == crate::loss::CatiaLossCode::SourceRouteFellThrough.kind() }));
+}
+
+#[test]
+fn isolate_section_recovers_part_refusal_and_propagates_session_and_io() {
+    let bytes = standard_catpart();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_recursion_depth = 1;
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
+        .expect("context");
+    let mut losses = Vec::new();
+    let recovered = super::isolate_section(&ctx, &mut losses, "test section", || {
+        let _guard = ctx.enter_nested("test outer")?;
+        let _inner = ctx.enter_nested("test inner")?;
+        Ok::<_, cadmpeg_core::CodecError>(7_u32)
+    })
+    .expect("part refusal must be isolated");
+    assert_eq!(recovered, None);
+    assert!(ctx.resource_refusal().is_none());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        cadmpeg_ir::unknown::part::Cause::Undecoded.kind()
+    );
+
+    let io_err = super::isolate_section(&ctx, &mut losses, "io section", || {
+        Err::<u32, _>(cadmpeg_core::CodecError::Io(std::io::Error::other(
+            "disk error",
+        )))
+    })
+    .expect_err("Io error must stay fatal");
+    assert!(matches!(io_err, cadmpeg_core::CodecError::Io(_)));
+
+    let mut session_policy = cadmpeg_core::decode::DecodePolicy::service();
+    session_policy.limits.max_entities = 0;
+    let (session_ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &session_policy)
+            .expect("session context");
+    let session_err = super::isolate_section(&session_ctx, &mut losses, "session section", || {
+        session_ctx.charge_entities(1, "test entity")?;
+        Ok::<_, cadmpeg_core::CodecError>(1_u32)
+    })
+    .expect_err("Session limit must stay fatal");
+    assert!(matches!(
+        session_err,
+        cadmpeg_core::CodecError::ResourceLimit(limit)
+            if limit.scope == cadmpeg_core::decode::LimitScope::Session
+    ));
+}
