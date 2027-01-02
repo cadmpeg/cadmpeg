@@ -168,6 +168,7 @@ fn a_dimension_without_a_named_operand_or_parameter_is_counted() {
         name: name.to_owned(),
         measure: Some(1),
         operands,
+        sides: None,
     };
     read.row_relations.dimensions = vec![
         dimension("operand", "D1", None),
