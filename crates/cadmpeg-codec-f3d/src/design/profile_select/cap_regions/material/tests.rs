@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{PlaneFrame, Sampled};
-use super::{changed_regions, outlines, Change};
+use super::{changed_regions, outlines, Change, Undecided};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
 use crate::design::profile_select::ring_names::RingNames;
@@ -258,7 +258,7 @@ fn regions_with_names(
     travel: &ExtrudeTravel,
     names: Option<&RingNames>,
 ) -> Option<(Vec<SketchProfileRegion>, usize)> {
-    regions_after(entities, states.into(), travel, names)
+    regions_by(entities, states.into(), travel, (names, Undecided::Refused))
 }
 
 /// As [`regions_with_names`], for a step from the first of `states` to the last
@@ -268,6 +268,17 @@ fn regions_after(
     states: Vec<(AsmHistoricalTopology, Vec<AsmEntityVersion>)>,
     travel: &ExtrudeTravel,
     names: Option<&RingNames>,
+) -> Option<(Vec<SketchProfileRegion>, usize)> {
+    regions_by(entities, states, travel, (names, Undecided::Refused))
+}
+
+/// As [`regions_after`], with the given reading of the regions that the names
+/// decide neither way.
+fn regions_by(
+    entities: &[SketchEntity],
+    states: Vec<(AsmHistoricalTopology, Vec<AsmEntityVersion>)>,
+    travel: &ExtrudeTravel,
+    rings: (Option<&RingNames>, Undecided),
 ) -> Option<(Vec<SketchProfileRegion>, usize)> {
     let last = i64::try_from(states.len()).unwrap();
     let states = (1..)
@@ -306,7 +317,7 @@ fn regions_after(
             },
             (last, 1),
             travel,
-            names,
+            rings,
         )
     })
     .unwrap()?;
@@ -709,6 +720,71 @@ fn an_unread_face_that_the_step_changes_hides_the_change() {
         assert_eq!(
             picked_from([before, after], DesignExtrudeOperation::Cut),
             None
+        );
+    }
+}
+
+/// The top of the middle block with one more loop, of an edge at one point.
+fn with_an_edge_at_one_point(mut topology: AsmHistoricalTopology) -> AsmHistoricalTopology {
+    const TOP: i64 = 12_001;
+    let [ring, edge, vertex] = [90_000, 90_001, 90_002];
+    let point = Point3::new(1.5, 0.5, 2.0);
+    for row in &mut topology.face_loops {
+        if row.owner_ref == TOP {
+            row.member_refs.push(ring);
+        }
+    }
+    topology.loop_coedges.push(AsmHistoricalRelation {
+        owner_ref: ring,
+        member_refs: vec![edge],
+    });
+    topology.coedge_topology.push(AsmHistoricalCoedge {
+        coedge: edge,
+        owner_loop: ring,
+        edge,
+        next: 0,
+        previous: 0,
+        radial_next: 0,
+    });
+    topology.edge_vertices.push(AsmHistoricalEdge {
+        edge,
+        start_vertex: vertex,
+        end_vertex: vertex,
+    });
+    topology.vertex_points.push(AsmHistoricalCarrierBinding {
+        entity: vertex,
+        carrier: vertex + 100,
+    });
+    topology.point_positions.push(AsmHistoricalPoint {
+        point: vertex + 100,
+        position: point,
+    });
+    topology
+        .edge_curves
+        .push(AsmHistoricalOptionalCarrierBinding {
+            entity: edge,
+            carrier: Some(edge + 100),
+        });
+    topology.edge_envelopes.push(AsmHistoricalEnvelope {
+        entity: edge,
+        boundary: Vec::new(),
+        low: point,
+        high: point,
+    });
+    topology
+}
+
+#[test]
+fn an_edge_at_one_point_of_a_face_hides_nothing() {
+    let blocks = row([[-1.0, 2.0]; 2]);
+    let full = with_an_edge_at_one_point(body(&blocks));
+    let open = body(&[blocks[0], blocks[2]]);
+    let mut without_box = full.clone();
+    without_box.edge_envelopes.retain(|_| false);
+    for (full, expected) in [(full, Some(middle_cell())), (without_box, None)] {
+        assert_eq!(
+            picked_from([full, open.clone()], DesignExtrudeOperation::Cut),
+            expected
         );
     }
 }

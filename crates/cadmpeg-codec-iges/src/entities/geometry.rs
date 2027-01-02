@@ -3019,7 +3019,19 @@ pub(crate) fn project_geometry(
             }
         };
     let staged = ctx.try_map_chunks(&type126_entries, TYPE126_CHUNK, |ctx, entry| {
-        stage_type126_entry(entry, &entries, &records, global, ctx)
+        match ctx.run_part(|| stage_type126_entry(entry, &entries, &records, global, ctx))? {
+            Ok(staged) => Ok::<_, CodecError>(staged),
+            Err(error) => {
+                let mut entry_losses = Vec::new();
+                super::push_geometry_loss(
+                    &mut entry_losses,
+                    entry,
+                    Cause::Unreadable.of(&error),
+                    format_args!("{error}"),
+                );
+                Ok((entry_losses, None))
+            }
+        }
     })?;
     for (entry, staged) in type126_entries.iter().zip(staged) {
         commit_type126(entry, staged);
@@ -3250,5 +3262,26 @@ mod curve_ends_overflow_tests {
                 result.report().losses
             );
         }
+    }
+
+    #[test]
+    fn surface_parameter_bounds_recovers_part_scoped_recursion_limit() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+        policy.limits.max_recursion_depth = 0;
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let ir = cadmpeg_ir::CadIr::empty();
+        let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+        let surface_id =
+            cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#0").expect("valid id");
+        assert_eq!(
+            super::super::trimming::surface_parameter_bounds(&index, &surface_id, &ctx).unwrap(),
+            None
+        );
+        assert!(
+            ctx.resource_refusal().is_none(),
+            "part-scoped recursion limit must not fuse the session"
+        );
     }
 }

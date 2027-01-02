@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -75,7 +76,7 @@ impl<'a> FeatureIndex<'a> {
             .filter_map(|(index, feature)| Some((feature.native_ref.as_ref()?.as_str(), index)))
             .collect::<HashMap<_, _>>();
         let mut by_object = HashMap::new();
-        let mut imported = vec![false; features.len()];
+        let mut imported: Vec<bool> = features.iter().map(|_| false).collect();
         for record in histories.iter().flat_map(|history| &history.features) {
             let index = index.get(record.id.as_str()).copied();
             if let Some(index) = index {
@@ -132,10 +133,10 @@ impl<'a> FeatureIndex<'a> {
         let mut objects = objects.into_iter().peekable();
         let mut holder = None;
         let mut nested = Vec::new();
-        let mut assigned = vec![None::<Rank>; self.features.len()];
-        let mut thread_holders = vec![None::<Rank>; self.features.len()];
-        let mut seen_holder = vec![false; self.features.len()];
-        let mut at_rank = vec![None::<usize>; chain.main.len()];
+        let mut assigned: Vec<Option<Rank>> = self.features.iter().map(|_| None).collect();
+        let mut thread_holders: Vec<Option<Rank>> = self.features.iter().map(|_| None).collect();
+        let mut seen_holder: Vec<bool> = self.features.iter().map(|_| false).collect();
+        let mut at_rank: Vec<Option<usize>> = chain.main.iter().map(|_| None).collect();
         let mut unread = Unread::default();
         let mut malformed = Vec::new();
 
@@ -216,8 +217,9 @@ impl<'a> FeatureIndex<'a> {
                 .collect(),
             ..Prefix::default()
         };
-        let mut members = vec![Vec::new(); chain.main.len()];
-        let mut threads = vec![Vec::<(FeatureId, FeatureId)>::new(); chain.main.len()];
+        let mut members: Vec<Vec<_>> = chain.main.iter().map(|_| Vec::new()).collect();
+        let mut threads: Vec<Vec<(FeatureId, FeatureId)>> =
+            chain.main.iter().map(|_| Vec::new()).collect();
         let holder_ranks = assigned.clone();
         for (index, rank) in assigned.into_iter().enumerate() {
             let feature = &self.features[index].id;

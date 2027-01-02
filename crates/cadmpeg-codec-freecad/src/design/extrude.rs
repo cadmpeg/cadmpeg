@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A pad, pocket, or part extrusion as its properties store it.
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -9,6 +8,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroLength, SlopeAngle};
 
 use super::operand::{
     face_maker_class, face_maker_mode, Links, ReadBoolean, ReadProfile, ReadSelection,
+    ReadTermination,
 };
 use super::PropertyRecord;
 
@@ -49,21 +49,6 @@ impl ReadDirection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum ReadTermination {
-    Blind(NonZeroLength),
-    ThroughAll,
-    ToFirst,
-    ToLast,
-    ToFace {
-        selection: ReadSelection,
-        offset: Option<Length>,
-    },
-    ToShape {
-        selection: ReadSelection,
-    },
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SideNames {
     pub(super) length: &'static str,
@@ -95,7 +80,7 @@ const PART_REVERSE: SideNames = SideNames {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ReadSide {
     pub(super) names: SideNames,
-    pub(super) termination: ReadTermination,
+    pub(super) termination: ReadTermination<NonZeroLength>,
     pub(super) draft: Option<SlopeAngle>,
 }
 
@@ -135,7 +120,6 @@ struct ShapeFlags {
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     owner: &str,
     properties: &[&PropertyRecord],
@@ -154,9 +138,9 @@ pub(super) fn read(
         starts_body: links.starts(),
     };
     if kind == "Part::Extrusion" {
-        return part_extrusion(ctx, properties, links, carried);
+        return part_extrusion(properties, links, carried);
     }
-    pad(ctx, kind, class, properties, links, carried)
+    pad(kind, class, properties, links, carried)
 }
 
 fn read_profile(owner: &str, properties: &[&PropertyRecord], links: &Links<'_>) -> ReadProfile {
@@ -171,7 +155,6 @@ fn read_profile(owner: &str, properties: &[&PropertyRecord], links: &Links<'_>) 
 }
 
 fn part_extrusion(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
     carried: Carried,
@@ -182,10 +165,10 @@ fn part_extrusion(
         draft(required!(taper_angle(properties, PART_REVERSE.taper))),
     ];
     let stored_class = match crate::native::property(properties, "FaceMakerClass") {
-        Some(property) => super::string_property_value(ctx, property)?,
+        Some(property) => super::string_property_value(property),
         None => None,
     };
-    let raw_direction = super::vector_property(ctx, properties, "Dir")?;
+    let raw_direction = super::vector_property(properties, "Dir");
     let direction_magnitude = raw_direction.map(|direction| direction.get().norm());
     let direction_mode = required!(super::enumeration_selector(properties, "DirMode", 0));
     let (vector, source) = match direction_mode {
@@ -196,15 +179,17 @@ fn part_extrusion(
             ReadDirectionSource::Custom,
         ),
         1 => {
-            let reference = required!(crate::native::property(properties, "DirLink"));
-            if reference.links().len() != 1 {
-                return Ok(None);
-            }
+            let reference = required!(super::combine::read_selection(
+                properties,
+                links,
+                "DirLink",
+                1..=1
+            ));
             (
                 Some(required!(UnitVector3::normalized(
                     required!(raw_direction).get()
                 ))),
-                ReadDirectionSource::Edge(links.selection(reference)),
+                ReadDirectionSource::Edge(reference),
             )
         }
         2 => (
@@ -223,14 +208,14 @@ fn part_extrusion(
     };
     let forward = required!(length("LengthFwd")?).get();
     let reverse = required!(length("LengthRev")?).get();
-    let symmetric = required!(super::bool_selector(ctx, properties, "Symmetric", false)?);
+    let symmetric = required!(super::bool_selector(properties, "Symmetric", false));
     let (extent, turned) = required!(part_extent(
         [forward, reverse],
         direction_magnitude,
         symmetric,
         drafts,
     ));
-    let reversed = turned ^ required!(super::bool_selector(ctx, properties, "Reversed", false)?);
+    let reversed = turned ^ required!(super::bool_selector(properties, "Reversed", false));
     let direction = match vector {
         Some(vector) => ReadDirection::Explicit {
             vector: if reversed { vector.reversed() } else { vector },
@@ -242,9 +227,10 @@ fn part_extrusion(
     let face_maker = if crate::native::property(properties, "FaceMakerClass").is_some() {
         let class = required!(face_maker_class(stored_class));
         if crate::native::property(properties, "FaceMakerMode").is_some()
-            && required!(u32::try_from(required!(super::integer_property(
+            && required!(u32::try_from(required!(super::enumeration_selector(
                 properties,
-                "FaceMakerMode"
+                "FaceMakerMode",
+                0
             )))
             .ok())
                 != face_maker_mode(&class)
@@ -257,7 +243,7 @@ fn part_extrusion(
     };
     let inner_wire_taper = if crate::native::property(properties, "InnerWireTaper").is_some() {
         Some(
-            match required!(super::integer_property(properties, "InnerWireTaper")) {
+            match required!(super::enumeration_selector(properties, "InnerWireTaper", 0)) {
                 0 => ReadInnerTaper::Inverted,
                 1 => ReadInnerTaper::SameAsOuter,
                 _ => return Ok(None),
@@ -272,9 +258,7 @@ fn part_extrusion(
         direction,
         extent,
         ShapeFlags {
-            solid: Some(required!(super::bool_selector(
-                ctx, properties, "Solid", false
-            )?)),
+            solid: Some(required!(super::bool_selector(properties, "Solid", false))),
             face_maker,
             inner_wire_taper,
             along_profile_normal: None,
@@ -350,7 +334,6 @@ fn part_extent(
 }
 
 fn pad(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     class: ExtrudeClass,
     properties: &[&PropertyRecord],
@@ -363,7 +346,7 @@ fn pad(
         ..
     } = &carried;
     let legacy_two_lengths = legacy_two_lengths(properties);
-    let side = required!(side_type(ctx, properties)?);
+    let side = required!(side_type(properties)?);
     let read_side = |number| {
         Ok::<_, CodecError>(pad_side(
             kind,
@@ -382,12 +365,7 @@ fn pad(
         2 => ReadExtent::Symmetric(required!(read_side(1)?)),
         _ => return Ok(None),
     };
-    let use_custom = required!(super::bool_selector(
-        ctx,
-        properties,
-        "UseCustomVector",
-        false
-    )?);
+    let use_custom = required!(super::bool_selector(properties, "UseCustomVector", false));
     let is_nonempty_link = |link: Option<&crate::native::LinkTarget>| {
         link.is_some_and(|link| link.document().is_some() || link.object().is_some())
     };
@@ -410,14 +388,14 @@ fn pad(
     let mut direction = if use_custom {
         ReadDirection::Explicit {
             vector: required!(UnitVector3::normalized(
-                required!(super::vector_property(ctx, properties, "Direction")?).get(),
+                required!(super::vector_property(properties, "Direction")).get(),
             )),
             source: ReadDirectionSource::Custom,
         }
     } else if let Some(reference_axis) = reference_axis {
         ReadDirection::Explicit {
             vector: required!(UnitVector3::normalized(
-                required!(super::vector_property(ctx, properties, "Direction")?).get(),
+                required!(super::vector_property(properties, "Direction")).get(),
             )),
             source: ReadDirectionSource::Edge(links.selection(reference_axis)),
         }
@@ -443,21 +421,19 @@ fn pad(
     };
     let from_profile_normal = !use_custom && reference_axis.is_none();
     let pocket_flip = kind.contains("Pocket") && side != 2 && from_profile_normal;
-    if pocket_flip ^ required!(super::bool_selector(ctx, properties, "Reversed", false)?) {
+    if pocket_flip ^ required!(super::bool_selector(properties, "Reversed", false)) {
         direction = direction.reversed();
     }
     let along_profile_normal = Some(required!(super::bool_selector(
-        ctx,
         properties,
         "AlongSketchNormal",
         true
-    )?));
+    )));
     let allow_multi_profile_faces = Some(required!(super::bool_selector(
-        ctx,
         properties,
         "AllowMultiFace",
         false
-    )?));
+    )));
     Ok(Some(finish(
         class,
         carried,
@@ -527,7 +503,7 @@ fn termination(
     links: &Links<'_>,
     side: u8,
     legacy_two_lengths: bool,
-) -> Option<ReadTermination> {
+) -> Option<ReadTermination<NonZeroLength>> {
     let suffix = if side == 1 { "" } else { "2" };
     let termination_type = if legacy_two_lengths {
         0
@@ -580,13 +556,10 @@ fn legacy_two_lengths(properties: &[&PropertyRecord]) -> bool {
         && super::enumeration_selector(properties, "Type", 0) == Some(4)
 }
 
-fn side_type(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<u64>, CodecError> {
+fn side_type(properties: &[&PropertyRecord]) -> Result<Option<u64>, CodecError> {
     Ok(if legacy_two_lengths(properties) {
         Some(1)
-    } else if required!(super::bool_selector(ctx, properties, "Midplane", false)?) {
+    } else if required!(super::bool_selector(properties, "Midplane", false)) {
         Some(2)
     } else if crate::native::property(properties, "SideType").is_some() {
         super::enumeration_selector(properties, "SideType", 0)
