@@ -495,7 +495,11 @@ fn conflicting_duplicate_loop_id_keeps_other_face() {
     })
     .expect("parse");
     let graph = graph.expect("conflicting duplicate loop 401 must not discard the whole graph");
-    assert!(graph.faces.iter().any(|face| face.object_id == 500));
+    assert!(graph
+        .topology
+        .faces
+        .iter()
+        .any(|face| face.object_id == 500));
     assert!(
         refusal
             .take_notes()
