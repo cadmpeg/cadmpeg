@@ -418,9 +418,7 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
             body_keys: {
                 let mut keys = Vec::new();
                 for (&key, &count) in &live.bodies {
-                    for _ in 0..count {
-                        keys.push(key);
-                    }
+                    keys.extend((0..count).map(|_| key));
                 }
                 keys
             },

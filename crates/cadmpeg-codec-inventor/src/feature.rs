@@ -2172,10 +2172,15 @@ pub(crate) fn project(
     let unique_work_planes = crate::record_identity::record_index(&inventory.work_planes);
     let unique_transforms = crate::record_identity::record_index(&sketch.transforms);
     let profile_entities = {
-        let capacity = sketch_entities
+        if sketch_entities
             .len()
             .checked_add(open_entities.len())
-            .ok_or_else(|| CodecError::malformed("Inventor sketch entity count overflows"))?;
+            .is_none()
+        {
+            return Err(CodecError::malformed(
+                "Inventor sketch entity count overflows",
+            ));
+        }
         let mut all = Vec::new();
         all.extend_from_slice(sketch_entities);
         all.extend_from_slice(open_entities);

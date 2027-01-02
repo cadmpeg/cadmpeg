@@ -394,12 +394,12 @@ fn occurrence_context(id: &OccurrenceId) -> PickContext {
 }
 
 fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejection> {
-    let capacity = later.len().checked_add(1).ok_or_else(|| {
-        Rejection::new(
+    if later.len().checked_add(1).is_none() {
+        return Err(Rejection::new(
             InventorLossCode::AssemblyConstraintPathNative,
             "a path has too many steps",
-        )
-    })?;
+        ));
+    }
     let mut steps = Vec::new();
     steps.push(PathStep::new(StepRef::Occurrence(id.clone())));
     for step in later {

@@ -557,9 +557,9 @@ fn open_run(edges: &[ProfileEdge]) -> Option<Vec<[Point3; 2]>> {
         if closes(run, near3) {
             return false;
         }
-        let Some(capacity) = run.len().checked_add(1) else {
+        if run.len().checked_add(1).is_none() {
             return false;
-        };
+        }
         let mut visited = Vec::new();
         if let Some(first) = run.first() {
             visited.push(first[0]);
