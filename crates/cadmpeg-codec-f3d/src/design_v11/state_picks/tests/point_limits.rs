@@ -40,6 +40,7 @@ fn resolved_end(limit: &str, slot: Option<i64>) -> (serde_json::Value, Vec<Strin
             ranked: false,
         }),
         point_native_id: None,
+        sketch_scope_record_index: None,
         position: None,
     }];
     let picks = cadmpeg_core::json!({

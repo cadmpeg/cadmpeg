@@ -45,6 +45,7 @@ fn bind_input_in_states(
             record_index: 101,
             entity: Some(entity),
             point_native_id: None,
+            sketch_scope_record_index: None,
             position: None,
         })
         .collect();
@@ -677,6 +678,7 @@ fn a_decal_target_binds_its_face_with_its_own_assumption() {
             record_index: 101,
             entity: Some(checked_face(7, ranked)),
             point_native_id: None,
+            sketch_scope_record_index: None,
             position: None,
         }];
         let operation = json::from_value(cadmpeg_core::json!({

@@ -39,9 +39,9 @@ pub struct DesignDatumEntity {
 }
 
 /// One record that a datum takes as its input, that limits an Extrude at a
-/// point, or that is a target of a Decal. An input that selects neither an entity nor a sketch point is
-/// unresolved.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// point, or that is a target of a Decal. An input that selects no entity, no
+/// sketch point and no Sketch plane is unresolved.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignDatumInput {
     pub record_index: u32,
@@ -59,6 +59,14 @@ pub struct DesignDatumInput {
         deserialize_with = "deserialize_point_native_id"
     )]
     pub point_native_id: Option<String>,
+    /// The record index of the scope of the Sketch whose plane the input
+    /// selects by a profile.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_sketch_scope_record_index"
+    )]
+    pub sketch_scope_record_index: Option<u32>,
     /// The position in millimetres of the vertex that limits an Extrude.
     #[serde(
         default,
@@ -71,4 +79,9 @@ pub struct DesignDatumInput {
 cadmpeg_core::named_optional_field!(deserialize_brep_source, String, "brep_source");
 cadmpeg_core::named_optional_field!(deserialize_datum_entity, DesignDatumEntity, "entity");
 cadmpeg_core::named_optional_field!(deserialize_point_native_id, String, "point_native_id");
+cadmpeg_core::named_optional_field!(
+    deserialize_sketch_scope_record_index,
+    u32,
+    "sketch_scope_record_index"
+);
 cadmpeg_core::named_optional_field!(deserialize_position, FinitePoint3, "position");

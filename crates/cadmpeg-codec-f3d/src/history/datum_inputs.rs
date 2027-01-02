@@ -84,7 +84,9 @@ pub(super) fn prepare_datum_inputs<'a>(
         let sought = match &pick.name {
             DatumInputName::Recipe(recipe) => Sought::Recipe(recipe),
             DatumInputName::Body(body) => Sought::Body(body),
-            DatumInputName::Unread | DatumInputName::SketchPoint(_) => continue,
+            DatumInputName::Unread
+            | DatumInputName::SketchPoint(_)
+            | DatumInputName::SketchPlane(_) => continue,
         };
         let states = states.entry(pick.scope).or_insert_with(|| {
             let Some(scope) = scopes.get(pick.scope) else {
@@ -205,9 +207,12 @@ pub(super) fn finish_datum_inputs(
             .remove(&position)
             .filter(|entities| entities.len() == 1)
             .and_then(|entities| entities.into_iter().next());
-        let point_native_id = match pick.name {
-            DatumInputName::SketchPoint(id) => Some(id),
-            DatumInputName::Unread | DatumInputName::Recipe(_) | DatumInputName::Body(_) => None,
+        let (point_native_id, sketch_scope_record_index) = match pick.name {
+            DatumInputName::SketchPoint(id) => (Some(id), None),
+            DatumInputName::SketchPlane(sketch) => (None, Some(sketch)),
+            DatumInputName::Unread | DatumInputName::Recipe(_) | DatumInputName::Body(_) => {
+                (None, None)
+            }
         };
         let Some(scope) = scopes.get_mut(pick.scope) else {
             continue;
@@ -228,11 +233,13 @@ pub(super) fn finish_datum_inputs(
             None => (None, None),
         };
         let limit = scope.extrude_prologue().is_some();
-        if frame || limit || entity.is_some() || point_native_id.is_some() {
+        let in_sketch = point_native_id.is_some() || sketch_scope_record_index.is_some();
+        if frame || limit || entity.is_some() || in_sketch {
             scope.datum_inputs.push(DesignDatumInput {
                 record_index: pick.record_index,
                 entity,
                 point_native_id,
+                sketch_scope_record_index,
                 position,
             });
         }

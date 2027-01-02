@@ -219,8 +219,28 @@ fn entity(kind: DesignDatumEntityKind, slot: i64, ranked: bool) -> Vec<DesignDat
             ranked,
         }),
         point_native_id: None,
+        sketch_scope_record_index: None,
         position: None,
     }]
+}
+
+#[test]
+fn a_sketch_plane_input_keeps_the_scope_of_its_sketch() {
+    let inputs = read_among(
+        DesignFeatureKind::WorkAxis,
+        &[(HISTORY, vec![(4, state())])],
+        &HistoryDraft::default(),
+        &[MODEL_BLOB],
+        DatumInputName::SketchPlane(77),
+    );
+    assert_eq!(
+        inputs,
+        [DesignDatumInput {
+            record_index: RECORD,
+            sketch_scope_record_index: Some(77),
+            ..DesignDatumInput::default()
+        }]
+    );
 }
 
 #[test]
