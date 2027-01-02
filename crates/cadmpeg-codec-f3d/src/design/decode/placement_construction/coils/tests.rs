@@ -590,3 +590,27 @@ fn a_long_coil_in_a_reflected_support_frame_has_no_placement() {
         LongSupport::Refused
     ));
 }
+
+#[test]
+fn a_coil_that_no_support_places_is_charged_as_unbound() {
+    const DESIGN: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+    let (bytes, scope, mut header, _) = fixture();
+    let mut scope = version_twelve(scope, 578, vec![100, 300, 301, 302, 41, 303, 304, 305]);
+    scope.id = format!("{DESIGN}:design-parameter-scope#1");
+    header.id = format!("{DESIGN}:design-record-header#0");
+    if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
+        let coil = slot.get_or_insert_with(Default::default);
+        coil.transform = Some(DesignCoilTransform {
+            transform: SketchPlacementMatrix::IDENTITY,
+            transform_offset: 77,
+        });
+        coil.extent = Some(MaybeRecordedValue::Located(RecordedValue {
+            value: DesignCoilExtent::RevolutionsPitch,
+            offset: 30,
+        }));
+    }
+    let losses = bind_losses(&bytes, &mut scope, &header, &[]);
+    assert!(scope.coil_transform().is_none());
+    let unbound = F3dLossCode::CoilPlacementUnbound.kind();
+    assert!(losses.iter().any(|loss| loss.code == unbound), "{losses:?}");
+}

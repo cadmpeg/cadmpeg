@@ -347,6 +347,7 @@ pub(crate) fn sole_weight<S>(weights: &[S]) -> Option<&[S]> {
 /// the role `role`.
 pub(crate) fn is_law_role(role: &str) -> bool {
     let read = std::cell::Cell::new(role == "TangencyWeight");
+    // discarded-value: the closure records the answer; the law of no values has no reader.
     let _ = law_of_roles(|roles, _| {
         read.set(read.get() || roles.contains(&role));
         Vec::<u32>::new()
