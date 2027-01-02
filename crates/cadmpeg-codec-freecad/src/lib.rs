@@ -1005,9 +1005,22 @@ impl CodecBackend for FcstdCodec {
                 design::is_design_object,
                 &mut transfer_losses,
             )?;
+            let document_bytes = scan.data.get("Document.xml").map_or(&[][..], View::window);
+            let mut document_given_up = Vec::new();
             let deferred = std::mem::take(&mut product_layer.deferred);
-            let joint_records =
-                joint::transfer(&graph.objects, &graph.properties, &mut transfer_losses)?;
+            let joint_records = run_document_part(
+                ctx,
+                "joint-table",
+                document_bytes,
+                [
+                    cadmpeg_core::decode::ArenaClass::Model,
+                    cadmpeg_core::decode::ArenaClass::Design,
+                ],
+                &mut transfer_losses,
+                &mut document_given_up,
+                |losses| joint::transfer(&graph.objects, &graph.properties, losses),
+            )?
+            .unwrap_or_default();
             let coordinate_systems = graph
                 .objects
                 .iter()
@@ -1064,23 +1077,56 @@ impl CodecBackend for FcstdCodec {
                 namespace.set_arena(ctx, "product_nodes", product_nodes)?;
                 namespace.set_arena(ctx, "joints", &joint_records)?;
             }
-            let drawings = drawing::transfer(&graph.objects, &graph.properties)?;
-            let annotations = annotation::transfer(&graph.objects, &graph.properties);
-            let link_targets = drawing_roles::LinkTargets::new(&drawings)?;
-            let hosts = annotation::hosts::Hosts::new(&drawings, &annotations, &link_targets);
-            transfer_losses.extend(drawing::transfer_neutral(
+            let (drawings, link_targets) = run_document_part(
                 ctx,
-                &mut ir.model,
-                &drawings,
-                &graph.properties,
-                &scan.data,
-                &link_targets,
-                &hosts,
-            )?);
+                "drawing-table",
+                document_bytes,
+                [cadmpeg_core::decode::ArenaClass::Model],
+                &mut transfer_losses,
+                &mut document_given_up,
+                |_| {
+                    let drawings = drawing::transfer(&graph.objects, &graph.properties)?;
+                    let link_targets = drawing_roles::LinkTargets::new(&drawings)?;
+                    Ok((drawings, link_targets))
+                },
+            )?
+            .unwrap_or_default();
+            let annotations = annotation::transfer(&graph.objects, &graph.properties);
+            let hosts = annotation::hosts::Hosts::new(&drawings, &annotations, &link_targets);
+            // discarded-value: failed drawing transfer is recorded via document_given_up
+            let _ = run_document_part(
+                ctx,
+                "drawing-neutral",
+                document_bytes,
+                [cadmpeg_core::decode::ArenaClass::Model],
+                &mut transfer_losses,
+                &mut document_given_up,
+                |losses| {
+                    losses.extend(drawing::transfer_neutral(
+                        ctx,
+                        &mut ir.model,
+                        &drawings,
+                        &graph.properties,
+                        &scan.data,
+                        &link_targets,
+                        &hosts,
+                    )?);
+                    Ok(())
+                },
+            )?;
             if keeps_native {
                 namespace.set_arena(ctx, "drawings", &drawings)?;
             }
-            drawing::content::enrich(ctx, &mut ir.model, &graph.properties, &mut scan.losses)?;
+            // discarded-value: failed drawing content enrichment is recorded via document_given_up
+            let _ = run_document_part(
+                ctx,
+                "drawing-content",
+                document_bytes,
+                [cadmpeg_core::decode::ArenaClass::Model],
+                &mut scan.losses,
+                &mut document_given_up,
+                |losses| drawing::content::enrich(ctx, &mut ir.model, &graph.properties, losses),
+            )?;
             if keeps_native {
                 namespace.set_arena(ctx, "annotations", &annotations)?;
                 application::install(
@@ -1091,8 +1137,19 @@ impl CodecBackend for FcstdCodec {
                     &entry_records,
                 )?;
             }
-            let attachments =
-                attachment::transfer(&graph.objects, &graph.properties, &mut transfer_losses)?;
+            let attachments = run_document_part(
+                ctx,
+                "attachment-graph",
+                document_bytes,
+                [
+                    cadmpeg_core::decode::ArenaClass::Model,
+                    cadmpeg_core::decode::ArenaClass::Design,
+                ],
+                &mut transfer_losses,
+                &mut document_given_up,
+                |losses| attachment::transfer(&graph.objects, &graph.properties, losses),
+            )?
+            .unwrap_or_default();
             if keeps_native {
                 namespace.set_arena(ctx, "attachments", &attachments)?;
             }
@@ -1177,14 +1234,25 @@ impl CodecBackend for FcstdCodec {
                         .collect(),
                 );
             }
-            let measurements = drawing_content::transfer(
+            let measurements = run_document_part(
                 ctx,
-                &mut ir,
-                &graph.objects,
-                &graph.properties,
-                &scan.data,
+                "drawing-measurements",
+                document_bytes,
+                [cadmpeg_core::decode::ArenaClass::Model],
                 &mut transfer_losses,
-            )?;
+                &mut document_given_up,
+                |losses| {
+                    drawing_content::transfer(
+                        ctx,
+                        &mut ir,
+                        &graph.objects,
+                        &graph.properties,
+                        &scan.data,
+                        losses,
+                    )
+                },
+            )?
+            .unwrap_or_default();
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
                 &mut admitted_entities,
@@ -1199,37 +1267,32 @@ impl CodecBackend for FcstdCodec {
                 &mut admitted_entities,
                 "admit FCStd link occurrences",
             )?;
-            let products = match product::transfer_neutral(
+            let products = run_document_part(
                 ctx,
-                &product::Sources {
-                    nodes: &product_layer,
-                    joints: &joint_records,
-                    objects: &graph.objects,
-                    properties: &graph.properties,
-                    payloads: &shape_payloads,
-                    bodies: &ir.geometry.bodies,
-                    tessellations: &ir.model.tessellations,
-                    selections: &link_selections,
-                },
-                deferred,
+                "product-structure",
+                document_bytes,
+                [cadmpeg_core::decode::ArenaClass::Model],
                 &mut transfer_losses,
-            ) {
-                Ok(products) => products,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    let root = native::document_definition_id()?;
-                    transfer_losses.push(
-                        cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                            cadmpeg_ir::ids::Identity::try_from(root.as_str())
-                                .map_err(CodecError::malformed)?,
-                            cadmpeg_ir::unknown::part::Cause::Undecoded,
-                            format_args!("the product structure does not project: {error}"),
-                        )
-                        .loss(),
-                    );
-                    product::Products::default()
-                }
-            };
+                &mut document_given_up,
+                |losses| {
+                    product::transfer_neutral(
+                        ctx,
+                        &product::Sources {
+                            nodes: &product_layer,
+                            joints: &joint_records,
+                            objects: &graph.objects,
+                            properties: &graph.properties,
+                            payloads: &shape_payloads,
+                            bodies: &ir.geometry.bodies,
+                            tessellations: &ir.model.tessellations,
+                            selections: &link_selections,
+                        },
+                        deferred,
+                        losses,
+                    )
+                },
+            )?
+            .unwrap_or_default();
             product::localize_definition_bodies(&products, &mut ir.geometry.bodies);
             ir.model.product_definitions = products.definitions;
             ir.model.occurrences = products.occurrences;
@@ -1268,21 +1331,32 @@ impl CodecBackend for FcstdCodec {
             } else {
                 gui::Graph::default()
             };
-            annotation::pmi::transfer(
+            // discarded-value: failed PMI transfer is recorded via document_given_up
+            let _ = run_document_part(
                 ctx,
-                &mut ir,
-                &mut source_fidelity.annotations,
-                &annotation::pmi::Sources {
-                    records: &annotations,
-                    properties: &graph.properties,
-                    entries: &scan.data,
-                    targets: &link_targets,
-                    hosts: &hosts,
-                    measurements: &measurements,
-                    gui: &gui_graph,
-                    program_version: document.program_version.as_deref(),
-                },
+                "pmi-annotations",
+                document_bytes,
+                [cadmpeg_core::decode::ArenaClass::Model],
                 &mut transfer_losses,
+                &mut document_given_up,
+                |losses| {
+                    annotation::pmi::transfer(
+                        ctx,
+                        &mut ir,
+                        &mut source_fidelity.annotations,
+                        &annotation::pmi::Sources {
+                            records: &annotations,
+                            properties: &graph.properties,
+                            entries: &scan.data,
+                            targets: &link_targets,
+                            hosts: &hosts,
+                            measurements: &measurements,
+                            gui: &gui_graph,
+                            program_version: document.program_version.as_deref(),
+                        },
+                        losses,
+                    )
+                },
             )?;
             if ctx.depth() < DecodeDepth::Design {
                 let displayed = discarded_shapes
@@ -1309,12 +1383,23 @@ impl CodecBackend for FcstdCodec {
                 ));
                 }
             }
-            gui::link_override::project(
-                &mut ir,
-                &mut gui_graph,
-                &graph.objects,
-                &products.parents,
-                gui::color::requires_alpha_conversion(document.program_version.as_deref()),
+            // discarded-value: failed GUI link override projection is recorded via document_given_up
+            let _ = run_document_part(
+                ctx,
+                "gui-link-overrides",
+                document_bytes,
+                [cadmpeg_core::decode::ArenaClass::Model],
+                &mut transfer_losses,
+                &mut document_given_up,
+                |_| {
+                    gui::link_override::project(
+                        &mut ir,
+                        &mut gui_graph,
+                        &graph.objects,
+                        &products.parents,
+                        gui::color::requires_alpha_conversion(document.program_version.as_deref()),
+                    )
+                },
             )?;
             visibility::project(
                 &mut ir,
@@ -1373,14 +1458,25 @@ impl CodecBackend for FcstdCodec {
                     builder.exactness(unfold, cadmpeg_ir::Exactness::Derived);
                 }
                 source_fidelity.annotations = builder.build();
-                let read = process::project(
-                    &mut ir,
-                    graph.schema,
-                    &graph.objects,
-                    &graph.properties,
-                    &entry_records,
+                let read = run_document_part(
+                    ctx,
+                    "process-plan",
+                    document_bytes,
+                    [cadmpeg_core::decode::ArenaClass::Process],
                     &mut transfer_losses,
-                )?;
+                    &mut document_given_up,
+                    |losses| {
+                        process::project(
+                            &mut ir,
+                            graph.schema,
+                            &graph.objects,
+                            &graph.properties,
+                            &entry_records,
+                            losses,
+                        )
+                    },
+                )?
+                .unwrap_or_default();
                 transfer_losses.extend(
                     projection
                         .unheld
@@ -1448,6 +1544,13 @@ impl CodecBackend for FcstdCodec {
                 );
             }
             drop(topology_occurrences);
+            GivenUpPart::commit_all(
+                document_given_up,
+                ctx,
+                &mut ir,
+                &mut source_fidelity,
+                &mut transfer_losses,
+            )?;
             GivenUpPart::commit_all(
                 element_maps_given_up,
                 ctx,
@@ -1766,6 +1869,44 @@ impl cadmpeg_ir::design::walk::Visit<'_> for SelectionPropertyRefs<'_, '_> {
             }
         }
         Ok(())
+    }
+}
+
+fn run_document_part<T, const N: usize>(
+    ctx: &DecodeContext<'_>,
+    kind: &'static str,
+    document_xml: &[u8],
+    classes: [cadmpeg_core::decode::ArenaClass; N],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
+    decode: impl FnOnce(&mut Vec<cadmpeg_ir::report::loss::LossNote>) -> Result<T, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    let mut part_losses = Vec::new();
+    match ctx.run_part(|| decode(&mut part_losses))? {
+        Ok(value) => {
+            losses.extend(part_losses);
+            Ok(Some(value))
+        }
+        Err(error) => {
+            let cause = match error {
+                CodecError::NotImplemented(_) | CodecError::ResourceLimit(_) => {
+                    cadmpeg_ir::unknown::part::Cause::Undecoded
+                }
+                _ => cadmpeg_ir::unknown::part::Cause::Unreadable,
+            };
+            let part = cadmpeg_ir::unknown::part::Part::at(
+                dialect::registry_ids::FORMAT,
+                kind,
+                0,
+                document_xml,
+                classes,
+            )
+            .named("Document.xml")
+            .in_stream(cadmpeg_ir::stream_name!("Document.xml"))
+            .digest_only();
+            given_up.push(ctx.give_up_part(part, cause, error)?);
+            Ok(None)
+        }
     }
 }
 
