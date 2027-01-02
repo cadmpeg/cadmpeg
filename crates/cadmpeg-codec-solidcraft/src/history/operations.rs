@@ -296,7 +296,7 @@ impl Inputs<'_> {
                 if self
                     .scope
                     .eval_json(angle, Kind::Angle)
-                    .is_some_and(|angle| HoleBottom::is_flat_tip_angle(angle)) =>
+                    .is_some_and(HoleBottom::is_flat_tip_angle) =>
             {
                 Some(HoleBottom::Flat)
             }

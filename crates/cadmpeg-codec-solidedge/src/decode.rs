@@ -317,8 +317,7 @@ pub(crate) fn decode(
                         all_design_bodies_read && primary_bodies == 1 && primary_regions == 1;
                     let (links, marks) =
                         project_layer(ctx, &codec, &mut ir, &mut body.losses, |ir, losses| {
-                            let mut marks = crate::extents::FieldMarks::new();
-                            let links = features::project(
+                            let (links, marks) = features::project(
                                 ctx,
                                 &member,
                                 (parsed, *types),
@@ -326,7 +325,6 @@ pub(crate) fn decode(
                                 &stored_bodies,
                                 ir,
                                 losses,
-                                &mut marks,
                             )?;
                             variables::project(ctx, parsed, types, &definition, ir, losses)?;
                             Ok((links, marks))

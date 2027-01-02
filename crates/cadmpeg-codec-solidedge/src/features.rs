@@ -1486,8 +1486,8 @@ pub(crate) fn project<'a>(
     stored: &crate::brep::StoredBodies,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-    marks: &mut crate::extents::FieldMarks,
-) -> Result<crate::face_names::ProducerLinks, CodecError> {
+) -> Result<(crate::face_names::ProducerLinks, crate::extents::FieldMarks), CodecError> {
+    let mut marks = crate::extents::FieldMarks::new();
     let (cluster, types) = psm;
     charge_assembly_copy_reading(ir, losses);
     if types.finite_relations() > 0 {
@@ -1543,7 +1543,7 @@ pub(crate) fn project<'a>(
                      order is not transferred",
                 ));
             }
-            return Ok(crate::face_names::ProducerLinks::default());
+            return Ok((crate::face_names::ProducerLinks::default(), marks));
         }
         Navigator::Unread => {
             losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
@@ -1556,7 +1556,7 @@ pub(crate) fn project<'a>(
                     unread_form(cluster)
                 },
             )));
-            return Ok(crate::face_names::ProducerLinks::default());
+            return Ok((crate::face_names::ProducerLinks::default(), marks));
         }
     };
     if chain_used {
@@ -1600,7 +1600,7 @@ pub(crate) fn project<'a>(
                 "a listed feature has no readable kind; the feature order is not transferred",
             ),
         );
-        return Ok(crate::face_names::ProducerLinks::default());
+        return Ok((crate::face_names::ProducerLinks::default(), marks));
     };
     losses.extend(notes);
     if features.is_empty() {
@@ -1610,7 +1610,7 @@ pub(crate) fn project<'a>(
                     .note("the navigator lists items, but the listed items state no feature"),
             );
         }
-        return Ok(crate::face_names::ProducerLinks::default());
+        return Ok((crate::face_names::ProducerLinks::default(), marks));
     }
     let members: Vec<Member> = features
         .iter()
@@ -1653,7 +1653,7 @@ pub(crate) fn project<'a>(
     crate::sheet_metal::corner::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::lofted::project(cluster, types, &listed, ir, losses);
     crate::lofts::project(cluster, types, &listed, ir, losses);
-    crate::extents::create_first_body(&listed, ir, marks);
+    crate::extents::create_first_body(&listed, ir, &mut marks);
     crate::dressup::project(cluster, types, &listed, ir, losses);
     crate::thread::project(cluster, types, &listed, ir, losses);
     crate::draft_move::project(cluster, types, &listed, ir, losses);
@@ -1703,7 +1703,7 @@ pub(crate) fn project<'a>(
             losses,
         );
         if !one_design_body {
-            crate::body_targets::recorded::project(cluster, types, &listed, ir, losses, marks);
+            crate::body_targets::recorded::project(cluster, types, &listed, ir, losses, &mut marks);
         } else if crate::body_records::older::stores_no_record(cluster, types) {
             crate::body_targets::unrecorded::project(&listed, ir, losses);
         }
@@ -1725,7 +1725,7 @@ pub(crate) fn project<'a>(
              family only"
         )));
     }
-    Ok(producer_links)
+    Ok((producer_links, marks))
 }
 
 #[cfg(test)]

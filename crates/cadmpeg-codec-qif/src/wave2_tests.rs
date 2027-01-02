@@ -392,7 +392,7 @@ fn a_transparency_outside_the_unit_range_is_reported_and_read_as_opaque() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.code == QifLossCode::AppearanceOpacityUnread));
+        .any(|loss| QifLossCode::AppearanceOpacityUnread.matches_kind(&loss.code)));
 }
 
 #[test]

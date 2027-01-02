@@ -762,7 +762,7 @@ fn an_opacity_outside_the_unit_range_is_reported_and_read_as_opaque() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.code == crate::loss::FbxLossCode::AppearanceOpacityUnread));
+        .any(|loss| crate::loss::FbxLossCode::AppearanceOpacityUnread.matches_kind(&loss.code)));
 }
 
 #[test]
