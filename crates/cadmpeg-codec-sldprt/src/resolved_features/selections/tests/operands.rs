@@ -66,6 +66,7 @@ fn stored_by(
         std::slice::from_ref(&history),
         &mut lane,
         cadmpeg_ir::units::Tolerances::default().linear,
+        crate::resolved_features::relation_records::NO_DIMENSION,
     )
     .unwrap();
     (notes, history, lane)

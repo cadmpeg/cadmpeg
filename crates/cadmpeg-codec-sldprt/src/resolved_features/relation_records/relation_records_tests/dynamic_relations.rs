@@ -7,6 +7,7 @@ use super::{
     FeatureInputScalar, NativeOperandTag,
 };
 use crate::records::FeatureInputRelationInstance;
+use crate::resolved_features::relation_records::NO_DIMENSION;
 use crate::test_support::sketch_records::unstated_marker;
 
 fn relation_marker() -> crate::records::SketchInputEntity {
@@ -61,7 +62,7 @@ fn dynamic_tag_scalar(offset: u64, indices: &[u16], value: f64) -> FeatureInputS
 
 #[track_caller]
 fn single_relation(lane: &FeatureInputLane) -> FeatureInputRelationInstance {
-    let instances = relation_instances(&sketch_history(), lane, linear())
+    let instances = relation_instances(&sketch_history(), lane, linear(), NO_DIMENSION)
         .unwrap()
         .instances;
     let [relation] = <[_; 1]>::try_from(instances).expect("one dynamically tagged relation");

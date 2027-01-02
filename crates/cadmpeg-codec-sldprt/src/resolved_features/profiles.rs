@@ -1112,6 +1112,15 @@ impl ExactProfiles {
         owned.collect()
     }
 
+    /// Whether the walk of the lane read the dimension object that holds `offset`.
+    pub(crate) fn reads_dimension(&self, lane: &str, offset: u64) -> bool {
+        let sketches = self.slice(lane, |walk| &walk.sketches).iter();
+        let mut dimensions = sketches.flat_map(|sketch| &sketch.dimensions);
+        dimensions.any(|dimension| {
+            (u64_from_index(dimension.at)..u64_from_index(dimension.end)).contains(&offset)
+        })
+    }
+
     /// Whether the record at `offset` of the lane is the head of an `sgSlot_c` object.
     pub(crate) fn is_slot(&self, lane: &str, offset: u64) -> bool {
         let mut slots = self.slice(lane, |walk| &walk.slots).iter();
