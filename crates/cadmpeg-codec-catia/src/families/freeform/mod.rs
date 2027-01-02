@@ -5057,8 +5057,12 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn consolidated_surface_curve_reuses_one_matching_unresolved_edge_and_keeps_both_faces() {
+    /// One standard edge between the face of a cylinder and a face on the
+    /// surface that `partner` makes from the two edge ends, with the edge block
+    /// whose first parameter curve lies on that cylinder.
+    fn two_face_edge(
+        partner: impl FnOnce([Point3; 2]) -> SurfaceGeometry,
+    ) -> (CadIr, Vec<u8>, CurveId, [SurfaceId; 2]) {
         let mut ir = CadIr::empty();
         let points = [
             Point3::new(1.0, 4.0, 3.0),
@@ -5132,10 +5136,9 @@ mod tests {
         ir.geometry
             .surfaces
             .push(Surface::new(support_ids[0].clone(), cylinder));
-        ir.geometry.surfaces.push(Surface::new(
-            support_ids[1].clone(),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        ));
+        ir.geometry
+            .surfaces
+            .push(Surface::new(support_ids[1].clone(), partner(points)));
         for (side, support_id) in support_ids.iter().enumerate() {
             let face_id =
                 FaceId::mint(format!("catia:test:face#face%23{side}")).expect("identity grammar");
@@ -5193,6 +5196,14 @@ mod tests {
                 },
             ),
         );
+        (ir, bytes, curve_id, support_ids)
+    }
+
+    #[test]
+    fn consolidated_surface_curve_reuses_one_matching_unresolved_edge_and_keeps_both_faces() {
+        let (mut ir, bytes, curve_id, support_ids) = two_face_edge(|_| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
+        });
 
         let attached = with_admission(|admission| {
             append_resolved_consolidated_surface_curves(
@@ -5258,169 +5269,40 @@ mod tests {
         );
     }
 
+    #[test]
     fn a_block_that_binds_a_cylinder_and_a_carrier_writes_both_face_pcurves() {
-        let mut ir = CadIr::empty();
-        let points = [
-            Point3::new(1.0, 4.0, 3.0),
-            Point3::new(2.0, 2.0 + 2.0 * 0.5f64.cos(), 3.0 + 2.0 * 0.5f64.sin()),
-        ];
-        let mut bytes = crate::test_support::test_b2::b2_cylinder_stream();
-        for point in points {
-            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-            for value in [point.x, point.y, point.z] {
-                bytes.extend_from_slice(
-                    &(cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32"))
-                        .to_le_bytes(),
-                );
-            }
-        }
-        let mut edge_run =
-            crate::test_support::test_a5_bound::a5_native_edge_run_stream(6, 139, 142);
-        let second_pcurve = crate::test_support::test_a5a8::a5_pcurve_stream().len();
-        for (offset, value) in [10.0f64, 11.0, 20.0, 21.0].into_iter().enumerate() {
-            let start = second_pcurve + 33 + 8 * offset;
-            edge_run[start..start + 8].copy_from_slice(&value.to_le_bytes());
-        }
-        bytes.extend_from_slice(&edge_run);
-        let cylinder = crate::families::b2::records::b2_cylinders(&bytes)
-            .into_iter()
-            .next()
-            .expect("one exact cylinder")
-            .surface_geometry();
-
-        for (index, position) in points.into_iter().enumerate() {
-            ir.geometry.points.push(Point::new(
-                PointId::mint(format!("catia:test:point#point%23{index}"))
-                    .expect("identity grammar"),
-                cadmpeg_ir::scalar::FinitePoint3::new(position)
-                    .expect("a finite position is a point"),
-                None,
-            ));
-            ir.geometry.vertices.push(Vertex::new(
-                VertexId::mint(format!("catia:test:vertex#vertex%23{index}"))
-                    .expect("identity grammar"),
-                PointId::mint(format!("catia:test:point#point%23{index}"))
-                    .expect("identity grammar"),
-            ));
-        }
-        let curve_id =
-            CurveId::mint("catia:test:curve#standard-curve".to_string()).expect("identity grammar");
-        ir.geometry.curves.push(Curve::new(
-            curve_id.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        ));
-        ir.geometry.edges.push(Edge {
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("catia:test:vertex#vertex%231".to_string())
-                    .expect("identity grammar"),
-                VertexId::mint("catia:test:vertex#vertex%230".to_string())
-                    .expect("identity grammar"),
-            )),
-            ..Edge::new(
-                EdgeId::mint("catia:test:edge#standard-edge".to_string())
-                    .expect("identity grammar"),
-                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 1.0]))
-                    .expect("valid edge carrier"),
-            )
-        });
-        // The second parameter curve runs from (10, 20) to (11, 21) on this
-        // carrier, through the two points that the first one has on the cylinder.
-        let carrier = cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                1,
-                vec![10.0, 10.0, 11.0, 11.0],
-                false,
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                1,
-                vec![20.0, 20.0, 21.0, 21.0],
-                false,
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![
-                    vec![points[0], Point3::new(1.0, 8.0, 3.0)],
-                    vec![Point3::new(6.0, 4.0, 3.0), points[1]],
-                ],
-                None,
-            ),
-            false,
-        )
-        .expect("a bilinear carrier");
-        let support_ids = [
-            SurfaceId::mint("catia:test:surface#support%230".to_string())
-                .expect("identity grammar"),
-            SurfaceId::mint("catia:test:surface#support%231".to_string())
-                .expect("identity grammar"),
-        ];
-        ir.geometry
-            .surfaces
-            .push(Surface::new(support_ids[0].clone(), cylinder));
-        ir.geometry.surfaces.push(Surface::new(
-            support_ids[1].clone(),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(carrier.clone())),
-        ));
-        let carriers = [crate::families::a5a8::records::FreeformSurface {
-            pos: 0,
-            identity: None,
-            geometry: carrier,
-        }];
-        for (side, support_id) in support_ids.iter().enumerate() {
-            let face_id =
-                FaceId::mint(format!("catia:test:face#face%23{side}")).expect("identity grammar");
-            let loop_id =
-                LoopId::mint(format!("catia:test:loop#loop%23{side}")).expect("identity grammar");
-            let coedge_id = CoedgeId::mint(format!("catia:test:coedge#coedge%23{side}"))
-                .expect("identity grammar");
-            ir.geometry.faces.push(Face::new(
-                face_id.clone(),
-                ShellId::mint("catia:test:shell#shell".to_string()).expect("identity grammar"),
-                support_id.clone(),
-                Sense::Forward,
-                cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
-            ));
-            ir.geometry.loops.push(Loop {
-                id: loop_id.clone(),
-                face: face_id,
-                boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                    cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
-                        .expect("valid loop ring"),
+        let mut carriers = Vec::new();
+        let (mut ir, bytes, _, support_ids) = two_face_edge(|points| {
+            // The second parameter curve runs from (10, 20) to (11, 21) on this
+            // carrier, through the two points that the first one has on the cylinder.
+            let carrier = cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                    1,
+                    vec![10.0, 10.0, 11.0, 11.0],
+                    false,
                 ),
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                    1,
+                    vec![20.0, 20.0, 21.0, 21.0],
+                    false,
+                ),
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                    vec![
+                        vec![points[0], Point3::new(1.0, 8.0, 3.0)],
+                        vec![Point3::new(6.0, 4.0, 3.0), points[1]],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .expect("a bilinear carrier");
+            carriers.push(crate::families::a5a8::records::FreeformSurface {
+                pos: 0,
+                identity: None,
+                geometry: carrier.clone(),
             });
-            ir.geometry.coedges.push(Coedge::new(
-                coedge_id.clone(),
-                loop_id,
-                EdgeId::mint("catia:test:edge#standard-edge".to_string())
-                    .expect("identity grammar"),
-                CoedgeId::mint(format!("catia:test:coedge#coedge%23{}", 1 - side))
-                    .expect("identity grammar"),
-                if side == 0 {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                },
-            ));
-        }
-        let _attached = ir.geometry.add_procedural_curve(
-            &curve_id,
-            ProceduralCurve::new(
-                ProceduralCurveId::mint(
-                    "catia:test:proceduralcurve#standard-intersection".to_string(),
-                )
-                .expect("identity grammar"),
-                ProceduralCurveDefinition::Intersection {
-                    context: IntcurveSupportContext::without_discontinuities(
-                        std::array::from_fn(|side| IntcurveSupportSide {
-                            surface: Some(support_ids[side].clone()),
-                            ..IntcurveSupportSide::new()
-                        }),
-                        [0.0, 1.0],
-                    )
-                    .expect("valid IntcurveSupportContext fixture"),
-                    asm: None,
-                    cache: None,
-                },
-            ),
-        );
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(carrier))
+        });
 
         let attached = with_admission(|admission| {
             append_resolved_consolidated_surface_curves(
