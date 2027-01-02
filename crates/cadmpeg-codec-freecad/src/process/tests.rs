@@ -1648,3 +1648,32 @@ fn an_element_before_the_value_of_the_type_is_not_read_for_it() {
         );
     }
 }
+
+#[test]
+fn a_wrong_tag_is_not_read_when_the_type_tag_is_missing() {
+    for (version, bytes) in CAM {
+        let wrong_tag =
+            crate::test_support::test_archive::rewrite_entry(bytes, "Document.xml", |xml| {
+                let text = std::str::from_utf8(xml).unwrap();
+                let mut parts = text.split(r#"name="UseComp""#);
+                let mut out = parts.next().unwrap().to_owned();
+                let mut replaced = false;
+                for part in parts {
+                    out.push_str(r#"name="UseComp""#);
+                    if part.contains("<Bool ") {
+                        replaced = true;
+                        out.push_str(&part.replacen("<Bool ", "<String ", 1));
+                    } else {
+                        out.push_str(part);
+                    }
+                }
+                assert!(replaced);
+                out.into_bytes()
+            });
+        let read = Read::new(version, &wrong_tag);
+        assert_eq!(
+            read.operation("Profile", "/technology/compensation"),
+            Value::Null
+        );
+    }
+}

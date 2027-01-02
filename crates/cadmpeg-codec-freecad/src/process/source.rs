@@ -180,10 +180,7 @@ impl<'a> Graph<'a> {
 }
 
 fn first_value(property: &PropertyRecord) -> Option<&ValueRecord> {
-    let of_type = crate::property_type::property_type(&property.type_name)
-        .and_then(|known| known.root)
-        .filter(|root| property.values().iter().any(|value| value.tag == *root));
-    match of_type {
+    match crate::property_type::property_type(&property.type_name).and_then(|known| known.root) {
         Some(root) => property.unrepeated(root),
         None => property.unrepeated(&property.values().first()?.tag),
     }
