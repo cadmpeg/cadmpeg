@@ -90,9 +90,15 @@ impl<R: Fn(f64) -> Option<Point3>> SpanRows<R> {
 
 fn seeds(knots: impl Iterator<Item = f64>, [lo, hi]: [f64; 2]) -> Vec<f64> {
     let mut points = vec![lo];
+    let mut previous = lo;
     for knot in knots {
-        if knot > lo && knot < hi && points.last() != Some(&knot) {
+        // A trim and a native break may round to adjacent parameters.
+        // Keep the requested endpoints and avoid fitting a whole Bezier
+        // segment where the interior samples round back to its ends.
+        let distinct = |a: f64, b: f64| b - a > 32.0 * f64::EPSILON * a.abs().max(b.abs());
+        if distinct(previous, knot) && distinct(knot, hi) {
             points.push(knot);
+            previous = knot;
         }
     }
     points.push(hi);
@@ -512,6 +518,22 @@ fn fit<const V: usize, R: Fn(f64) -> Option<Point3>>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fit_seeds_keep_the_trim_limits_without_roundoff_spans() {
+        let a = 1.0_f64;
+        let b = 2.0_f64;
+        let knots = [
+            a.next_up(),
+            1.25,
+            1.25_f64.next_up(),
+            b - 1e-10,
+            b.next_down(),
+        ];
+        assert_eq!(
+            super::seeds(knots.into_iter(), [a, b]),
+            [a, 1.25, b - 1e-10, b]
+        );
+    }
     #[test]
     fn a_rolling_ball_fits_a_range_that_ends_at_or_below_zero() {
         use cadmpeg_ir::geometry::blends::{

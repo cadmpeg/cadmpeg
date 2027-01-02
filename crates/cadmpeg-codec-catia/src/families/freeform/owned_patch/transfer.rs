@@ -1304,8 +1304,37 @@ fn append_component(
             ..Vertex::new(vertex_id, point_id)
         });
     }
+    let surfaces = patches
+        .iter()
+        .map(|p| (p.face, &p.surface))
+        .collect::<BTreeMap<_, _>>();
     for (&edge, uses) in edges {
         let side = uses[0].1;
+        let range = side.curve.full_knot_endpoints();
+        let rail = uses.iter().find_map(|&(face, occurrence)| {
+            let candidate = edge_alignment::tip_rail(
+                occurrence,
+                surfaces[&face],
+                range,
+                orders[&(face, edge)],
+            )?;
+            let (candidate, gap) =
+                edge_alignment::pin_ends(&candidate, side.vertices.map(|(id, _)| vertices[&id]))?;
+            if gap > GAP_MM {
+                return None;
+            }
+            for &(other, prior) in uses {
+                if !edge_alignment::rail_matches(
+                    &candidate,
+                    prior,
+                    surfaces[&other],
+                    orders[&(other, edge)],
+                ) {
+                    return None;
+                }
+            }
+            Some(candidate)
+        });
         let curve = id!(CurveId, "curve", edge);
         let edge_id = id!(EdgeId, "edge", edge);
         admit(
@@ -1341,7 +1370,9 @@ fn append_component(
         }
         ir.geometry.curves.push(Curve::new(
             curve.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(side.curve.clone())),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                rail.unwrap_or_else(|| side.curve.clone()),
+            )),
         ));
         ir.geometry.edges.push(Edge {
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(

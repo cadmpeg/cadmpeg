@@ -355,14 +355,21 @@ fn project_bounded(
 
 /// Only clamped curves interpolate their first and last poles.
 pub(super) fn at_vertices(edge: &Use, ends: [Point3; 2]) -> Option<(NurbsCurve, f64)> {
-    let curve = &edge.curve;
+    if edge.vertices[0].0 == edge.vertices[1].0 {
+        return None;
+    }
+    let (fitted, gap) = pin_ends(&edge.curve, ends)?;
+    (gap > ENDPOINT_ROUNDOFF_MM && gap <= cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
+        .then_some((fitted, gap))
+}
+
+pub(super) fn pin_ends(curve: &NurbsCurve, ends: [Point3; 2]) -> Option<(NurbsCurve, f64)> {
     let range = curve.full_knot_endpoints();
     if cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
         curve.degree(),
         curve.knots(),
         curve.pole_count(),
     )? != range
-        || edge.vertices[0].0 == edge.vertices[1].0
     {
         return None;
     }
@@ -378,8 +385,68 @@ pub(super) fn at_vertices(edge: &Use, ends: [Point3; 2]) -> Option<(NurbsCurve, 
         gap = gap.max(point.distance(target));
         target
     })?;
-    (gap > ENDPOINT_ROUNDOFF_MM && gap <= cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
-        .then_some((fitted, gap))
+    Some((fitted, gap))
+}
+
+/// Near a collapsed end, an independently fitted edge can project onto
+/// the opposite rail. Keep the exact isocurve in the shared edge domain.
+pub(super) fn tip_rail(
+    edge: &Use,
+    surface: &SolvedSurfaceGeometry,
+    range: [f64; 2],
+    same: bool,
+) -> Option<NurbsCurve> {
+    let SolvedSurfaceGeometry::Nurbs(spline) = surface else {
+        return None;
+    };
+    let [a, b] = edge.curve.full_knot_endpoints();
+    let uv = |t| evaluate_uv(&edge.pcurve, t).map(|p| [p.u, p.v]);
+    let mut ends = [uv(a)?, uv(b)?];
+    // Only the boundary itself is a rail. Nearby interior trims must
+    // retain their own fitted curve and endpoint offsets.
+    let v = ends[0][1];
+    let knots = spline.v_knots();
+    if v != ends[1][1] || (v != *knots.first()? && v != *knots.last()?) {
+        return None;
+    }
+    let collapsed = |i| {
+        let Some(p) = spline.pole(i, 0) else {
+            return false;
+        };
+        (1..spline.v_count()).all(|j| {
+            spline
+                .pole(i, j)
+                .is_some_and(|q| p.get().distance(q.get()) <= GAP_MM)
+        })
+    };
+    if !collapsed(0) && !collapsed(spline.u_count().checked_sub(1)?) {
+        return None;
+    }
+    if !same {
+        ends.reverse();
+    }
+    crate::nurbs::exact_isocurve(spline, ends, range)
+}
+
+pub(super) fn rail_matches(
+    curve: &NurbsCurve,
+    edge: &Use,
+    surface: &SolvedSurfaceGeometry,
+    same: bool,
+) -> bool {
+    let range = curve.full_knot_endpoints();
+    let local = edge.curve.full_knot_endpoints();
+    (0..=LOCUS_STEPS).all(|step| {
+        let f = f64::from(step) / f64::from(LOCUS_STEPS);
+        let t = interval_parameter(local, if same { f } else { 1. - f });
+        let Some(point) = curve_point(curve, interval_parameter(range, f)) else {
+            return false;
+        };
+        curve_point(&edge.curve, t).is_some_and(|p| p.distance(point) <= GAP_MM)
+            && evaluate_uv(&edge.pcurve, t)
+                .and_then(|uv| solved_lift(surface, uv))
+                .is_some_and(|p| p.distance(point) <= GAP_MM)
+    })
 }
 
 pub(super) fn fits_surface(edge: &Use, surface: &SolvedSurfaceGeometry) -> bool {
@@ -522,6 +589,39 @@ mod tests {
             inferred_accuracy: None,
             lift_error_mm: 0.0,
         }
+    }
+
+    #[test]
+    fn collapsed_rail_preserves_shared_edge_order_and_range() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
+        let patch = |width| {
+            let axis = || NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false);
+            let rows = vec![
+                vec![Point3::new(0., 0., 0.), Point3::new(0., 1., 0.)],
+                vec![Point3::new(1., 0., 0.), Point3::new(1., width, 0.)],
+            ];
+            let grid = NurbsPoleGrid::from_lanes(rows, None).expect("grid");
+            SolvedSurfaceGeometry::Nurbs(
+                NurbsSurface::new(axis(), axis(), grid, false).expect("patch"),
+            )
+        };
+        let side = edge(vec![Point2::new(0.25, 1.), Point2::new(1., 1.)], true);
+        let range = [2., 5.];
+        let rail = tip_rail(&side, &patch(0.), range, false).expect("reversed rail");
+        assert_eq!(rail.full_knot_endpoints(), range);
+        assert_eq!(curve_point(&rail, 2.), Some(Point3::new(1., 0., 0.)));
+        assert_eq!(curve_point(&rail, 5.), Some(Point3::new(0.25, 0.75, 0.)));
+        let mut occurrence = side.clone();
+        occurrence.curve = tip_rail(&side, &patch(0.), [0., 1.], true).expect("local rail");
+        assert!(rail_matches(&rail, &occurrence, &patch(0.), false));
+        assert!(!rail_matches(&rail, &occurrence, &patch(0.), true));
+        assert!(!rail_matches(&rail, &occurrence, &patch(0.01), false));
+        assert!(tip_rail(&side, &patch(1.), range, true).is_none());
+        let inset = 1.0_f64.next_down();
+        let interior = edge(vec![Point2::new(0., inset), Point2::new(1., inset)], true);
+        assert!(tip_rail(&interior, &patch(0.), range, true).is_none());
+        let diagonal = edge(vec![Point2::new(0., 0.), Point2::new(1., 1.)], true);
+        assert!(tip_rail(&diagonal, &patch(0.), range, true).is_none());
     }
 
     #[test]
