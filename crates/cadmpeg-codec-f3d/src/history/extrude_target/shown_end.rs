@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Find the one-sided Extrudes whose termination group selects no face that the
-//! design holds, and take their end from the end face that they make. Where
-//! that face shows no end, keep what names the target in another occurrence.
+//! design holds, and take their end from the end face that they make or from the
+//! face that they move. Where that face shows no end, keep what names the target
+//! in another occurrence.
 
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 
+use super::absent_sketch::CapProfile;
 use super::other_component::LimitFaces;
 use super::{in_group, sole, Targets};
 use crate::design::decode::operands::limit_places::LimitPlaces;
@@ -26,7 +28,7 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
 
 /// The face-extend option that ends an Extrude at the selected face alone,
 /// extended past its bounds.
@@ -50,10 +52,27 @@ pub(crate) struct ShownEnds {
     outside: Vec<(String, DesignExtrudeOutsideTarget)>,
 }
 
+impl ShownEnds {
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.ends.extend(other.ends);
+        self.outside.extend(other.outside);
+    }
+}
+
 /// A termination group and its member, which selects no face.
 struct Lost<'a> {
     group: &'a DesignConstructionOperandGroup,
     operand: &'a DesignFaceOperand,
+}
+
+impl Lost<'_> {
+    fn shown_at(&self, height: FiniteReal) -> DesignExtrudeShownEnd {
+        DesignExtrudeShownEnd {
+            group_record_index: self.group.record_index,
+            record_index: self.operand.record_index(),
+            height,
+        }
+    }
 }
 
 pub(crate) fn read(
@@ -74,14 +93,36 @@ pub(crate) fn read(
             continue;
         };
         if let Some(height) = end_face::height(extrusion, sketch, &inputs.resolution)? {
-            let end = DesignExtrudeShownEnd {
-                group_record_index: lost.group.record_index,
-                record_index: lost.operand.record_index(),
-                height,
-            };
+            let end = lost.shown_at(height);
             found.ends.push((extrusion.scope.id.clone(), end));
         } else if let Some(target) = inputs.outside(&lost, extrusion, sketch) {
             found.outside.push((extrusion.scope.id.clone(), target));
+        }
+    }
+    Ok(found)
+}
+
+/// The ends of the Extrudes whose profile is a face that they move. The made
+/// face shows the target.
+pub(crate) fn of_moved_faces(
+    extrusions: &[Extrusion<'_>],
+    profiles: &[CapProfile],
+    inputs: &Inputs<'_>,
+) -> Result<ShownEnds, CodecError> {
+    let mut found = ShownEnds::default();
+    for profile in profiles {
+        let Some(height) = profile.moved_end() else {
+            continue;
+        };
+        let Some(extrusion) = extrusions
+            .iter()
+            .find(|extrusion| profile.is_of(extrusion.scope))
+        else {
+            continue;
+        };
+        if let Some(lost) = inputs.lost_target(extrusion)? {
+            let end = lost.shown_at(height);
+            found.ends.push((extrusion.scope.id.clone(), end));
         }
     }
     Ok(found)

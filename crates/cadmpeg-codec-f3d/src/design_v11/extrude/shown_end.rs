@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The end of an Extrude whose target face is lost, where the end face that it
-//! makes shows it (f3d.md §3.1).
+//! makes or moves shows it (f3d.md §3.1).
 
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, PlaneValue};
 use cadmpeg_ir::math::Vector3;
@@ -10,24 +10,31 @@ use cadmpeg_ir::Exactness;
 
 use super::super::body::Source;
 use super::super::read::ProfileFrame;
-use super::Group;
+use super::{cap_sketch, Group};
 use crate::loss::F3dLossCode;
 
 /// The plane parallel to the profile plane in which the end face lies that
 /// shows the target of `group`. The stored states and the Sketch have one frame
-/// where the component of the Extrude holds its Sketch.
+/// where the component of the Extrude holds its Sketch. A profile plane that the
+/// states show has their frame.
 pub(super) fn plane(group: &Group, source: &Source<'_>) -> Option<PlaneValue> {
     let (read, scope) = (source.read, source.scope);
     let end = scope
         .extrude_shown_end()
         .filter(|end| end.group_record_index == group.record_index)?;
-    if scope.extrude_opposed_normal().is_some()
-        || read.profile_frame(scope) != ProfileFrame::Shared
-        || !read.profile_in_own_component(scope)
-    {
+    if scope.extrude_opposed_normal().is_some() {
         return None;
     }
-    let profile = read.profile_plane_value(scope)?;
+    let profile = if let Some(shown) = cap_sketch::plane(scope) {
+        shown
+    } else {
+        if read.profile_frame(scope) != ProfileFrame::Shared
+            || !read.profile_in_own_component(scope)
+        {
+            return None;
+        }
+        read.profile_plane_value(scope)?
+    };
     let normal = Vector3::from(profile.normal);
     Some(PlaneValue {
         origin: FinitePoint3::new(profile.origin.get().translated(normal, end.height.get()))?,

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::feature::extrude::cap_profile::DesignExtrudeCapRegion;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_ir::design::construction::{Construction, FrameValue};
+use cadmpeg_ir::design::construction::{Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
@@ -75,6 +75,16 @@ pub(in crate::design_v11) fn owned(
         })
         .collect();
     Some((sketch, entities))
+}
+
+/// The profile plane of `scope`, where the states of its step show it.
+pub(super) fn plane(scope: &DesignParameterScope) -> Option<PlaneValue> {
+    let frame = frame(scope)?;
+    Some(PlaneValue {
+        origin: frame.origin,
+        normal: frame.z_axis,
+        x_axis: frame.x_axis,
+    })
 }
 
 fn frame(scope: &DesignParameterScope) -> Option<FrameValue> {

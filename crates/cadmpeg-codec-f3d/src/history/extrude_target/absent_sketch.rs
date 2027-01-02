@@ -21,7 +21,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteReal, UnitVector3};
 
 use super::changed_faces;
 use crate::design::decode::operands::sketch_profiles::SketchlessProfile;
@@ -78,11 +78,18 @@ pub(crate) struct CapProfile {
     from_cache: bool,
 }
 
+#[derive(Clone)]
 enum Source {
     EndFaces {
         met: bool,
     },
     SameRings(FeatureId),
+    /// The profile of another Extrude whose selection stores the same pieces of
+    /// the same curves, for an Extrude that changes no face.
+    SamePieces {
+        twin: FeatureId,
+        is_turned: bool,
+    },
     /// The holes that a Cut makes in the face that it enters.
     Mouths,
     /// The loops in which drafted walls meet the body in the start plane.
@@ -96,8 +103,9 @@ enum Source {
     /// The face that the step moves as a whole.
     Moved {
         is_turned: bool,
-        /// Whether the Extrude stores no distance from its profile plane.
-        to_target: bool,
+        /// The signed distance of the moved face from the profile plane, where
+        /// the Extrude stores no distance.
+        target: Option<FiniteReal>,
     },
 }
 
@@ -166,6 +174,7 @@ pub(crate) fn read(
         })
         .collect::<Vec<_>>();
     let mut found = Vec::new();
+    let mut read = Vec::new();
     for (at, (selection, extrusion, step)) in steps.iter().enumerate() {
         let shown = match &own[at] {
             Some(shown) => Some((shown.clone(), Source::EndFaces { met: shown.met })),
@@ -204,26 +213,45 @@ pub(crate) fn read(
                 Some((shown, Source::BoundedEnd))
             })
             .or_else(|| {
-                let shown = inputs.moved(selection, extrusion, step)?;
-                let to_target = signed_length(extrusion).is_none();
-                let source = Source::Moved {
-                    is_turned,
-                    to_target,
+                let moved = inputs.moved(selection, extrusion, step)?;
+                let target = match signed_length(extrusion) {
+                    Some(_) => None,
+                    None => Some(FiniteReal::new(moved.end)?),
                 };
-                Some((shown, source))
+                Some((moved.shown, Source::Moved { is_turned, target }))
             });
-        let read = shown.and_then(|(shown, source)| {
-            Some(CapProfile {
-                scope_id: extrusion.scope.id.clone(),
-                feature: extrusion.feature.clone(),
-                profile: record(&shown)?,
-                source,
-                foreign_asset: selection.is_foreign.then(|| selection.asset_guid.clone()),
-                assumed_kind: selection.assumed_kind(),
-                from_cache: selection.cached_faces.is_some(),
+        if let Some((shown, source)) = &shown {
+            found.extend(CapProfile::new(selection, extrusion, shown, source.clone()));
+        }
+        read.push(shown);
+    }
+    for (at, (selection, extrusion, step)) in steps.iter().enumerate() {
+        if read[at].is_some() || !step.keeps_every_face() {
+            continue;
+        }
+        let twins = steps
+            .iter()
+            .zip(&read)
+            .filter(|((other, _, held), _)| {
+                held.history == step.history
+                    && other.is_turned == selection.is_turned
+                    && same_pieces(selection, other)
             })
-        });
-        found.extend(read);
+            .filter_map(|((_, twin, _), read)| {
+                let (shown, source) = read.as_ref()?;
+                source.has_the_profile_plane().then_some((*twin, shown))
+            })
+            .collect::<Vec<_>>();
+        let twin = inputs
+            .shared(&twins)
+            .filter(|(_, shown)| inputs.ends_on_a_face(extrusion, step, shown));
+        if let Some((twin, shown)) = twin {
+            let source = Source::SamePieces {
+                twin: twin.feature.clone(),
+                is_turned: selection.is_turned,
+            };
+            found.extend(CapProfile::new(selection, extrusion, shown, source));
+        }
     }
     found
 }
@@ -239,9 +267,57 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], profiles: Vec<CapProfil
     }
 }
 
+impl Source {
+    /// Whether the step shows the plane of the profile itself. A target gives no
+    /// distance to compare it with.
+    fn has_the_profile_plane(&self) -> bool {
+        matches!(
+            self,
+            Self::EndFaces { .. } | Self::Moved { target: None, .. }
+        )
+    }
+}
+
+impl Step {
+    fn keeps_every_face(&self) -> bool {
+        self.changed.is_empty()
+            && self
+                .before
+                .faces
+                .iter()
+                .all(|face| self.after.faces.contains(face))
+    }
+}
+
 impl CapProfile {
+    fn new(
+        selection: &SketchlessProfile,
+        extrusion: &Extrusion<'_>,
+        shown: &Shown,
+        source: Source,
+    ) -> Option<Self> {
+        Some(Self {
+            scope_id: extrusion.scope.id.clone(),
+            feature: extrusion.feature.clone(),
+            profile: record(shown)?,
+            source,
+            foreign_asset: selection.is_foreign.then(|| selection.asset_guid.clone()),
+            assumed_kind: selection.assumed_kind(),
+            from_cache: selection.cached_faces.is_some(),
+        })
+    }
+
     pub(crate) fn is_of(&self, scope: &DesignParameterScope) -> bool {
         self.scope_id == scope.id
+    }
+
+    /// The signed distance from the profile plane to the face that an Extrude
+    /// to a target moves, along the profile normal.
+    pub(crate) fn moved_end(&self) -> Option<FiniteReal> {
+        match self.source {
+            Source::Moved { target, .. } => target,
+            _ => None,
+        }
     }
 
     /// Whether `loss` says that the profile stays native, because its Sketch
@@ -290,6 +366,10 @@ impl CapProfile {
             Source::SameRings(twin) => format!(
                 "its selection stores the same rings as the selection of {twin}, and the profile of that feature is read as its profile"
             ),
+            Source::SamePieces { twin, is_turned } => {
+                let turned = self.turned(*is_turned, "profile");
+                format!("it changes no face, its selection stores the same pieces of the same curves as the selection of {twin}, and the profile of that feature is read as its profile{turned}")
+            }
             Source::Mouths => {
                 "the holes that it cuts into the face that it enters are read as its profile, and the plane of that face as its profile plane".to_owned()
             }
@@ -303,12 +383,9 @@ impl CapProfile {
                 let turned = self.turned(*is_turned, "floor");
                 format!("the floor that it cuts into the body is read as its profile, which can reach farther where the floor leaves the body{turned}")
             }
-            Source::Moved {
-                is_turned,
-                to_target,
-            } => {
+            Source::Moved { is_turned, target } => {
                 let turned = self.turned(*is_turned, "face");
-                let plane = if *to_target {
+                let plane = if target.is_some() {
                     ", and the plane of that face as the plane that it starts in"
                 } else {
                     ""
@@ -339,6 +416,16 @@ impl CapProfile {
 /// Whether two selections name the same pieces of the same curves of one
 /// Sketch.
 fn same_pick(left: &SketchlessProfile, right: &SketchlessProfile) -> bool {
+    same_rings(left, right, false)
+}
+
+/// Whether two selections name the same pieces of the same curves of one Sketch
+/// in any order. The same pieces close to the same ring.
+fn same_pieces(left: &SketchlessProfile, right: &SketchlessProfile) -> bool {
+    same_rings(left, right, true)
+}
+
+fn same_rings(left: &SketchlessProfile, right: &SketchlessProfile, in_any_order: bool) -> bool {
     let rings = |groups: &[DesignProfileRegionGroup]| {
         groups
             .iter()
@@ -349,13 +436,16 @@ fn same_pick(left: &SketchlessProfile, right: &SketchlessProfile) -> bool {
                         region
                             .iter()
                             .map(|ring| {
-                                let entries = ring
+                                let mut entries = ring
                                     .entries
                                     .iter()
                                     .map(|entry| {
                                         (entry.primary_id, entry.secondary_id, entry.entry_fields)
                                     })
                                     .collect::<Vec<_>>();
+                                if in_any_order {
+                                    entries.sort_unstable();
+                                }
                                 (ring.outer, entries)
                             })
                             .collect::<Vec<_>>()
@@ -829,4 +919,4 @@ fn curve(piece: &PlanarSegment) -> Option<DesignExtrudeCapCurve> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

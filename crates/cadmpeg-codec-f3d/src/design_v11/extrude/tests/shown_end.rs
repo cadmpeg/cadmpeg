@@ -2,8 +2,13 @@
 //! Extrudes whose lost target the end face that they make shows.
 
 use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::scalar::{FinitePoint2, PositiveLength};
 
 use super::*;
+use cadmpeg_f3d_native::records::feature::extrude::cap_profile::{
+    DesignExtrudeCapCurve, DesignExtrudeCapProfile, DesignExtrudeCapRegion,
+};
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeShownEnd;
 use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
@@ -58,6 +63,55 @@ fn a_lost_target_is_the_plane_of_the_end_face() {
         for code in [DIRECTION, WORD, EXTEND] {
             assert!(!stated.noted(code), "{code:?}");
         }
+    }
+}
+
+/// The profile plane that the states show is at the height 5.
+#[test]
+fn a_lost_target_is_the_plane_of_the_face_that_the_extrude_moves() {
+    for (back, height) in [(false, 3.0), (true, -3.0)] {
+        let form = Form {
+            operation: if back {
+                DesignExtrudeOperation::Cut
+            } else {
+                DesignExtrudeOperation::Join
+            },
+            reversed: back,
+            ..to(DesignExtrudeExtent::OneSidedToFace)
+        };
+        let mut document = document(form).groups([end(1, 130, 131)]);
+        let scope = &mut document.records.design_parameter_scopes[0];
+        let extrude = scope.extrude_mut().unwrap();
+        extrude.extrude_cap_profile = Some(DesignExtrudeCapProfile {
+            origin: Point3::new(0.0, 0.0, 5.0),
+            normal: UP,
+            u_axis: Vector3::new(1.0, 0.0, 0.0),
+            regions: vec![DesignExtrudeCapRegion {
+                outer: vec![DesignExtrudeCapCurve {
+                    curve: PlanarCurve::Circle {
+                        center: FinitePoint2::ZERO,
+                        radius: PositiveLength::try_from(2.0).unwrap(),
+                    },
+                    reversed: false,
+                }],
+                holes: Vec::new(),
+            }],
+        });
+        extrude.extrude_shown_end = Some(DesignExtrudeShownEnd {
+            group_record_index: 130,
+            record_index: 131,
+            height: FiniteReal::new(height).unwrap(),
+        });
+        let stated = document.stated();
+        let Limit::ToPlane(plane) = limits(&stated).1 else {
+            panic!("a plane: {:?}", limits(&stated).1)
+        };
+        let resolved = plane.resolved.as_ref().unwrap();
+        assert_eq!(resolved.origin.get(), Point3::new(0.0, 0.0, 5.0 + height));
+        assert_eq!(Vector3::from(resolved.normal), UP);
+        assert_eq!(plane.inputs.len(), 1);
+        assert_eq!(reversed(&stated), Some(back));
+        assert!(stated.noted(SHOWN) && !stated.noted(DIRECTION));
     }
 }
 
