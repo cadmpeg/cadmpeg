@@ -102,13 +102,7 @@ impl ParameterTable {
     pub(crate) fn reals(&self, index: u32) -> Option<Vec<f64>> {
         let slot = self.slot(index)?;
         match &slot.values {
-            None => {
-                let mut zeros = Vec::new();
-                for _ in 0..slot.count {
-                    zeros.push(0.0);
-                }
-                Some(zeros)
-            }
+            None => Some((0..slot.count).map(|_| 0.0).collect()),
             Some(Values::Real(values)) => Some(values.clone()),
             Some(Values::Integer(_)) => None,
         }
