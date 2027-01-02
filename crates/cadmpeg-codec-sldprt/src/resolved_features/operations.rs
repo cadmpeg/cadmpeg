@@ -139,48 +139,52 @@ fn extrusion_operation(class: Option<&str>, code: u32) -> Option<(BooleanOp, boo
     }
 }
 
+/// What each stream that holds `record` gives for it. `read` gets the name of
+/// the record in the stream, and a stream that has no single name for the
+/// record does not read.
+fn operation_readings<'a, T>(
+    record: &Feature,
+    lane_names: &[(&'a FeatureInputLane, FeatureObjectNames<'_>)],
+    read: impl Fn(&FeatureInputLane, &FeatureInputName) -> Option<T>,
+) -> Vec<Reading<'a, T>> {
+    lane_names
+        .iter()
+        .filter(|(_, names)| names.has_candidate(record))
+        .map(|(lane, names)| (*lane, names.of(record).and_then(|name| read(lane, name))))
+        .collect()
+}
+
 pub(crate) fn revolution_operation_of(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
+    votes: &StreamVotes,
 ) -> Option<BooleanOp> {
     let class = record.input_class.as_deref();
     if matches!(class, Some("moRevCut_c" | "moRevCutThin_c")) {
         return Some(BooleanOp::Cut);
     }
-    unanimous(
-        lane_names
-            .iter()
-            .filter(|(_, names)| names.has_candidate(record))
-            .map(|(lane, names)| {
-                let name = names.of(record)?;
-                revolution_operation(
-                    class,
-                    feature_operation_code(lane, name, class, form_padding)?,
-                )
-            }),
-    )
-    .flatten()
+    let readings = operation_readings(record, lane_names, |lane, name| {
+        let code = feature_operation_code(lane, name, class, form_padding)?;
+        revolution_operation(class, code)
+    });
+    votes.decided(&readings).copied()
 }
 
 pub(crate) fn sweep_joins(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
+    votes: &StreamVotes,
 ) -> bool {
-    if record.input_class.as_deref() != Some("moSweep_c") {
+    let class = record.input_class.as_deref();
+    if class != Some("moSweep_c") {
         return false;
     }
-    let mut joins = lane_names
-        .iter()
-        .filter(|(_, names)| names.has_candidate(record))
-        .map(|(lane, names)| {
-            names.of(record).and_then(|name| {
-                feature_operation_code(lane, name, record.input_class.as_deref(), form_padding)
-            }) == Some(15)
-        })
-        .peekable();
-    joins.peek().is_some() && joins.all(|joins| joins)
+    let readings = operation_readings(record, lane_names, |lane, name| {
+        Some(feature_operation_code(lane, name, class, form_padding)? == 15)
+    });
+    votes.decided(&readings) == Some(&true)
 }
 
 fn complete_long_zero_operation_trailer(payload: &[u8], trailer: usize) -> bool {
@@ -372,16 +376,13 @@ fn inline_join_has_class_scope(
             == Some(0)
 }
 
-pub(crate) fn ambiguous_thin_join_operation(
-    feature: &Feature,
-    lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
+fn ambiguous_thin_join_operation(
+    record: &Feature,
+    lane: &FeatureInputLane,
+    name: &FeatureInputName,
 ) -> bool {
-    feature.input_class.as_deref() == Some("moCutThin_c")
-        && lane_names.iter().any(|(lane, names)| {
-            names.of(feature).is_some_and(|name| {
-                feature_inline_operation_fields(lane, name) == Some((0x0140, 0))
-            })
-        })
+    record.input_class.as_deref() == Some("moCutThin_c")
+        && feature_inline_operation_fields(lane, name) == Some((0x0140, 0))
 }
 
 fn lane_operation(
@@ -389,72 +390,66 @@ fn lane_operation(
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
     default_join: bool,
+    votes: &StreamVotes,
 ) -> Option<(BooleanOp, bool)> {
-    if ambiguous_thin_join_operation(record, lane_names) {
-        return None;
-    }
-    let mut operations = Vec::new();
+    let class = record.input_class.as_deref();
+    let mut readings = Vec::new();
     for (lane, names) in lane_names {
         if !names.has_candidate(record) {
             continue;
         }
-        let name = names.of(record)?;
-        if default_join && inline_operation_fields(lane, name, false).is_none() {
+        let name = names.of(record);
+        if default_join
+            && name.is_some_and(|name| inline_operation_fields(lane, name, false).is_none())
+        {
             continue;
         }
-        let operation = if let Some(operation) =
-            feature_inline_operation(lane, name).filter(|operation| {
-                *operation != BooleanOp::Join || inline_join_has_class_scope(record, lane, name)
-            }) {
-            Some((operation, false))
-        } else if default_join {
-            None
-        } else {
-            let class = record.input_class.as_deref();
-            feature_operation_code(lane, name, class, form_padding)
-                .and_then(|code| extrusion_operation(class, code))
-        };
-        operations.push(operation);
+        let operation = name
+            .filter(|name| !ambiguous_thin_join_operation(record, lane, name))
+            .and_then(|name| {
+                let inline = feature_inline_operation(lane, name).filter(|operation| {
+                    *operation != BooleanOp::Join || inline_join_has_class_scope(record, lane, name)
+                });
+                match inline {
+                    Some(operation) => Some((operation, false)),
+                    None if default_join => None,
+                    None => feature_operation_code(lane, name, class, form_padding)
+                        .and_then(|code| extrusion_operation(class, code)),
+                }
+            });
+        readings.push((*lane, operation));
     }
-    let (first, mut assumed) = operations.first().cloned().flatten()?;
-    operations
-        .into_iter()
-        .all(|entry| match entry {
-            Some((operation, lane_assumed)) => {
-                assumed &= lane_assumed;
-                operation == first
-            }
-            None => false,
-        })
-        .then_some((first, assumed))
+    let (operation, assumed) = *votes.decided_by(&readings, |left, right| left.0 == right.0)?;
+    // The stream of the active configuration speaks for itself. Without it,
+    // the operation is assumed only where every stream assumes it.
+    let assumed = if readings.iter().any(|(lane, _)| votes.is_active(lane)) {
+        assumed
+    } else {
+        readings
+            .iter()
+            .all(|(_, reading)| reading.is_some_and(|(_, assumed)| assumed))
+    };
+    Some((operation, assumed))
 }
 
-/// Whether the `moICE_c` extrusion `record` writes form code `11` in every
-/// lane that holds it. The code does not state the operation (§2.3); the
-/// caller reads it as a subtraction only when no other source states one.
+/// Whether the `moICE_c` extrusion `record` writes form code `11` in the
+/// stream of the active configuration, or without that stream in every stream
+/// that holds it. The code does not state the operation (§2.3); the caller
+/// reads it as a subtraction only when no other source states one.
 pub(crate) fn extrusion_form_11_cut(
     record: &Feature,
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
+    votes: &StreamVotes,
 ) -> bool {
     let class = record.input_class.as_deref();
     if class != Some("moICE_c") {
         return false;
     }
-    let mut saw_lane = false;
-    for (lane, names) in lane_names {
-        if !names.has_candidate(record) {
-            continue;
-        }
-        saw_lane = true;
-        let Some(name) = names.of(record) else {
-            return false;
-        };
-        if feature_operation_code(lane, name, class, form_padding) != Some(11) {
-            return false;
-        }
-    }
-    saw_lane
+    let readings = operation_readings(record, lane_names, |lane, name| {
+        Some(feature_operation_code(lane, name, class, form_padding)? == 11)
+    });
+    votes.decided(&readings) == Some(&true)
 }
 
 pub(crate) fn extrusion_operation_of(
@@ -462,9 +457,10 @@ pub(crate) fn extrusion_operation_of(
     records: &[Feature],
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
+    votes: &StreamVotes,
 ) -> Option<BooleanOp> {
     extrude_feature_op(record).or_else(|| {
-        extrusion_lane_operation_of(record, records, lane_names, form_padding)
+        extrusion_lane_operation_of(record, records, lane_names, form_padding, votes)
             .map(|(operation, _)| operation)
     })
 }
@@ -474,12 +470,14 @@ pub(crate) fn extrusion_lane_operation_of(
     records: &[Feature],
     lane_names: &[(&FeatureInputLane, FeatureObjectNames<'_>)],
     form_padding: Option<usize>,
+    votes: &StreamVotes,
 ) -> Option<(BooleanOp, bool)> {
     lane_operation(
         record,
         lane_names,
         form_padding,
         joins_by_default(record, records),
+        votes,
     )
     .filter(|&(_, assumed)| !assumed || extrude_feature_op(record).is_none())
 }

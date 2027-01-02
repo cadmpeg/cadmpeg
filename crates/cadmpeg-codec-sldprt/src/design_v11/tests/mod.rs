@@ -1869,3 +1869,83 @@ mod sketch_groups;
 mod sketch_kinds;
 mod sketch_text;
 pub(crate) mod state_zero;
+
+#[test]
+fn the_stream_of_the_active_configuration_states_the_boolean_operation() {
+    use crate::records::{FeatureHistory, FeatureInputLane, FeatureInputName, ObjectId};
+    use cadmpeg_ir::design::options::BooleanOp;
+
+    // The boss and the revolution state a code that joins in the second
+    // configuration, and another code in the first one.
+    let lane = |slot: u32, codes: [u32; 3]| {
+        let mut payload = vec![0; 96];
+        let names = [("Ice1", 7_u32), ("Revolve1", 8), ("Sweep1", 9)]
+            .into_iter()
+            .zip(codes)
+            .enumerate()
+            .map(|(ordinal, ((value, object), code))| {
+                let name = 20 + 32 * ordinal;
+                payload[name - 14..name - 10].copy_from_slice(&code.to_le_bytes());
+                payload[name - 2..name].copy_from_slice(&0x8001_u16.to_le_bytes());
+                FeatureInputName {
+                    id: format!("name-{slot}-{object}"),
+                    parent: format!("lane-{slot}"),
+                    ordinal: u32::try_from(ordinal).unwrap(),
+                    offset: u64::try_from(name).unwrap(),
+                    value: value.into(),
+                    object_id: ObjectId::from_value(object),
+                }
+            })
+            .collect();
+        FeatureInputLane {
+            id: format!("lane-{slot}"),
+            configuration: Some(slot.to_string()),
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names,
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    };
+    let record = |id: &str, name: &str, kind: &str, class: &str, source: u32| {
+        let mut record = crate::test_support::records::history_feature(id, name, kind, Some(class));
+        record.source_id = crate::records::FeatureSource::from_value(source);
+        record
+    };
+    let histories = [FeatureHistory {
+        features: vec![
+            record("cut", "Ice1", "Extrusion", "moICE_c", 7),
+            record("revolve", "Revolve1", "Revolution", "moRevolution_c", 8),
+            record("sweep", "Sweep1", "Sweep", "moSweep_c", 9),
+        ],
+        id: "history".into(),
+        part_name: None,
+        properties: std::collections::BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+    }];
+    let lanes = [lane(0, [0, 9, 0]), lane(1, [11, 6, 15])];
+
+    let ctx = service_decode_context();
+    let objects = super::read::objects::Objects::read(
+        &ctx,
+        &[],
+        &histories,
+        &lanes,
+        (Some(8), None, None),
+        witnessed(),
+        &mut crate::resolved_features::stream_votes::StreamVotes::new(Some(1)),
+    )
+    .unwrap();
+
+    assert_eq!(objects.operations.get("revolve"), Some(&BooleanOp::Join));
+    assert!(objects.form_11_cuts.contains("cut"));
+    assert!(objects.joined_sweeps.contains("sweep"));
+}

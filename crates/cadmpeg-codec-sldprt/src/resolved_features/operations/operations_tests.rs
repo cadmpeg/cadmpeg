@@ -262,7 +262,13 @@ fn ambiguous_thin_join_carrier_does_not_resolve_an_operation() {
                 )
             })
             .collect::<Vec<_>>();
-        super::extrusion_operation_of(&record, std::slice::from_ref(&record), &names, None)
+        super::extrusion_operation_of(
+            &record,
+            std::slice::from_ref(&record),
+            &names,
+            None,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        )
     };
     assert_eq!(
         read("moExtrusion_c", std::slice::from_ref(&lane)),
@@ -386,11 +392,21 @@ fn revolution_operation_of_rejects_disagreeing_non_join_lane() {
     let join = lane_with_code("join", 6);
     let other = lane_with_code("other", 9);
     assert_eq!(
-        super::revolution_operation_of(&record, &names(std::slice::from_ref(&join)), Some(8)),
+        super::revolution_operation_of(
+            &record,
+            &names(std::slice::from_ref(&join)),
+            Some(8),
+            &crate::resolved_features::stream_votes::StreamVotes::default()
+        ),
         Some(Stated::Join)
     );
     assert_eq!(
-        super::revolution_operation_of(&record, &names(&[join, other]), Some(8)),
+        super::revolution_operation_of(
+            &record,
+            &names(&[join, other]),
+            Some(8),
+            &crate::resolved_features::stream_votes::StreamVotes::default()
+        ),
         None
     );
 }
@@ -462,11 +478,23 @@ fn lane_operation_rejects_disagreeing_unmapped_lane() {
     let cut = lane_with_code("cut", 11);
     let unmapped = lane_with_code("unmapped", 6);
     assert_eq!(
-        super::lane_operation(&record, &names(std::slice::from_ref(&cut)), Some(8), false),
+        super::lane_operation(
+            &record,
+            &names(std::slice::from_ref(&cut)),
+            Some(8),
+            false,
+            &crate::resolved_features::stream_votes::StreamVotes::default()
+        ),
         Some((Stated::Cut, false))
     );
     assert_eq!(
-        super::lane_operation(&record, &names(&[cut, unmapped]), Some(8), false),
+        super::lane_operation(
+            &record,
+            &names(&[cut, unmapped]),
+            Some(8),
+            false,
+            &crate::resolved_features::stream_votes::StreamVotes::default()
+        ),
         None
     );
 }
@@ -542,12 +570,14 @@ fn extrusion_form_11_cut_rejects_unreadable_lane() {
     assert!(super::extrusion_form_11_cut(
         &record,
         &names(std::slice::from_ref(&good)),
-        Some(8)
+        Some(8),
+        &crate::resolved_features::stream_votes::StreamVotes::default()
     ));
     assert!(!super::extrusion_form_11_cut(
         &record,
         &names(&[good, unreadable]),
-        Some(8)
+        Some(8),
+        &crate::resolved_features::stream_votes::StreamVotes::default()
     ));
 }
 

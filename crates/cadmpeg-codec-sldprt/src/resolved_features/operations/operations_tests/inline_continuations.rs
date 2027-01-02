@@ -41,7 +41,14 @@ fn a_lane_that_states_the_operation_keeps_it_stated_beside_a_form_code_one_lane(
             .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
             .collect::<Vec<_>>();
         assert_eq!(
-            super::super::lane_operation(&native, &named, None, false),
+            super::super::lane_operation(
+                &native,
+                &named,
+                None,
+                false,
+                &crate::resolved_features::stream_votes::StreamVotes::default(),
+                &crate::resolved_features::stream_votes::StreamVotes::default()
+            ),
             expected,
             "{codes:?}"
         );

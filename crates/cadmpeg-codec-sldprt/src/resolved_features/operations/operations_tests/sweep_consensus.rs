@@ -62,7 +62,12 @@ fn projected_join(lanes: &[FeatureInputLane]) -> bool {
         .iter()
         .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
         .collect::<Vec<_>>();
-    super::super::sweep_joins(&histories[0].features[0], &lane_names, Some(8))
+    super::super::sweep_joins(
+        &histories[0].features[0],
+        &lane_names,
+        Some(8),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    )
 }
 
 #[test]
