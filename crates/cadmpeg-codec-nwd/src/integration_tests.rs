@@ -474,10 +474,8 @@ fn isolates_part_limit_on_zlib_scan_and_survives_truncation() {
 
     let len = bytes.len();
     for cut in [0, 1, 16, len / 2, len - 1] {
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = NwdCodec.inspect(&mut Cursor::new(&bytes[..cut]), &InspectOptions::default());
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = NwdCodec.decode(&mut Cursor::new(&bytes[..cut]), &DecodeOptions::default());
+        drop(NwdCodec.inspect(&mut Cursor::new(&bytes[..cut]), &InspectOptions::default()));
+        drop(NwdCodec.decode(&mut Cursor::new(&bytes[..cut]), &DecodeOptions::default()));
     }
 
     let mut session_opts = DecodeOptions::default();

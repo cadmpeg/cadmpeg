@@ -915,10 +915,8 @@ fn survives_truncation_and_propagates_session_limit() {
     let sample = b"cube([10, 20, 30]);";
     let len = sample.len();
     for cut in [0, 1, 8, len / 2, len - 1] {
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = OpenScadCodec.inspect(&mut Cursor::new(&sample[..cut]), &InspectOptions::default());
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = OpenScadCodec.decode(&mut Cursor::new(&sample[..cut]), &DecodeOptions::default());
+        drop(OpenScadCodec.inspect(&mut Cursor::new(&sample[..cut]), &InspectOptions::default()));
+        drop(OpenScadCodec.decode(&mut Cursor::new(&sample[..cut]), &DecodeOptions::default()));
     }
 
     let mut session_opts = DecodeOptions::default();

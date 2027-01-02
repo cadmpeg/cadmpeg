@@ -346,10 +346,8 @@ fn survives_truncation_and_propagates_session_limit() {
 
     let len = sample.len();
     for cut in [0, 1, 16, len / 2, len - 1] {
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = PlnCodec.inspect(&mut Cursor::new(&sample[..cut]), &InspectOptions::default());
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = PlnCodec.decode(&mut Cursor::new(&sample[..cut]), &DecodeOptions::default());
+        drop(PlnCodec.inspect(&mut Cursor::new(&sample[..cut]), &InspectOptions::default()));
+        drop(PlnCodec.decode(&mut Cursor::new(&sample[..cut]), &DecodeOptions::default()));
     }
 
     let mut session_opts = DecodeOptions::default();

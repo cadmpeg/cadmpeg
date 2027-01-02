@@ -338,10 +338,8 @@ fn survives_truncation_and_propagates_session_limit() {
     let doc = minimal_document(r#"{"units":{"length":"mm"}}"#, None, None);
     let len = doc.len();
     for cut in [0, 1, 16, len / 2, len - 1] {
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = PlasticityCodec.inspect(&mut Cursor::new(&doc[..cut]), &InspectOptions::default());
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = PlasticityCodec.decode(&mut Cursor::new(&doc[..cut]), &DecodeOptions::default());
+        drop(PlasticityCodec.inspect(&mut Cursor::new(&doc[..cut]), &InspectOptions::default()));
+        drop(PlasticityCodec.decode(&mut Cursor::new(&doc[..cut]), &DecodeOptions::default()));
     }
 
     let mut session_opts = DecodeOptions::default();
