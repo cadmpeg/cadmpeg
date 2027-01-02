@@ -393,11 +393,17 @@ fn placements_that_differ_only_by_a_turn_respect_the_axis_limit() {
 
 #[test]
 fn near_equal_assembly_items_count_as_one_and_keep_a_third_different_item() {
-    assert_answer(
-        &[(AssemblyItem, 25.0), (AssemblyItem, 25.0005)],
-        &At(25.0),
-        &[INFERRED],
-    );
+    for (first, second, expected) in [(25.0, 25.0005, 25.0), (25.0005, 25.0, 25.0005)] {
+        let (a, item_a) = records(AssemblyItem, 100, first);
+        let (b, item_b) = records(AssemblyItem, 110, second);
+        let text = format!("{a}{b}");
+        let items = [item_a.unwrap(), item_b.unwrap()];
+        assert_eq!(
+            answer(&text, &items),
+            (At(expected), BTreeSet::from([INFERRED.kind()])),
+            "({first}, {second})"
+        );
+    }
     assert_answer(
         &[
             (AssemblyItem, 25.0),
