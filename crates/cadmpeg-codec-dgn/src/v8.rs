@@ -2,6 +2,8 @@
 //! Bentley `MicroStation` DGN V8 (OLE2/CFB) detection, inspection, metadata, and preview reader.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -180,9 +182,8 @@ fn read_bounded_stream<'a>(
             entry.path()
         )));
     }
-    match snapshot.open(ctx, entry) {
+    match ctx.run_part(|| snapshot.open(ctx, entry))? {
         Ok(view) => Ok(Ok(view)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => Ok(Err(format!(
             "stream `{}` could not be opened: {error}",
             entry.path()
@@ -209,7 +210,14 @@ fn inflate_dgn_stream(
     let Some(member) = view.child(start, view.end()) else {
         return Ok(Err("stream slice out of bounds".to_owned()));
     };
-    match inflate_zlib_exact_owned(ctx, member, ExpandSpec::Unknown) {
+    match ctx.run_part(|| {
+        inflate_zlib_exact_owned(ctx, member, ExpandSpec::Unknown).map_err(|err| match err {
+            ExactZlibError::Member(error) => error,
+            ExactZlibError::Trailing { declared, actual } => {
+                CodecError::malformed(format!("{actual} of {declared} bytes consumed"))
+            }
+        })
+    })? {
         Ok(buf) => {
             if u64_from_index(buf.len()) > MAX_DECOMPRESSED_HEADER_BYTES {
                 return Ok(Err(format!(
@@ -219,13 +227,7 @@ fn inflate_dgn_stream(
             }
             Ok(Ok(buf))
         }
-        Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => Err(error),
-        Err(ExactZlibError::Member(error)) => {
-            Ok(Err(format!("zlib decompression failed: {error}")))
-        }
-        Err(ExactZlibError::Trailing { declared, actual }) => Ok(Err(format!(
-            "zlib decompression failed: {actual} of {declared} bytes consumed"
-        ))),
+        Err(error) => Ok(Err(format!("zlib decompression failed: {error}"))),
     }
 }
 
@@ -367,10 +369,11 @@ fn parse_model_text_fields(buf: &[u8]) -> Result<ModelTextFields, CodecError> {
                 _ => false,
             };
             if stored && replaced {
-                fields.bad_utf16 = fields
-                    .bad_utf16
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::malformed("malformed text field count overflow"))?;
+                if let Some(next_bad) = fields.bad_utf16.checked_add(1) {
+                    fields.bad_utf16 = next_bad;
+                } else {
+                    break;
+                }
             }
         }
         offset = val_end;
@@ -697,7 +700,9 @@ fn extract_dib_as_bmp(format: u32, payload: &[u8]) -> Result<Vec<u8>, String> {
             "unsupported OLE thumbnail Windows clipboard format ({dib_tag})"
         ));
     }
-    let dib = &payload[4..];
+    let Some(dib) = payload.get(4..) else {
+        return Err("OLE thumbnail clipboard payload is truncated".to_owned());
+    };
     cadmpeg_ir::assets::wrap_dib_as_bmp(dib, MAX_PREVIEW_BYTES).map_err(str::to_owned)
 }
 

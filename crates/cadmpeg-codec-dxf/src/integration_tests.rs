@@ -274,3 +274,33 @@ fn emits_metadata_unreadable_and_body_scan_capped_losses() {
         .iter()
         .any(|l| DxfLossCode::BodyScanCapped.matches(l)));
 }
+
+#[test]
+fn truncated_prefixes_never_panic_and_zero_input_limit_refuses_session() {
+    use cadmpeg_core::decode::{DecodePolicy, LimitScope};
+
+    let bytes =
+        b"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
+    for len in [0usize, 1, 8, 16, bytes.len() / 2, bytes.len() - 1] {
+        let slice = bytes.get(..len).unwrap_or(bytes);
+        let _ = DxfCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        let _ = DxfCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+    }
+
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_input_bytes = 0;
+    let err = DxfCodec
+        .decode(
+            &mut Cursor::new(bytes),
+            &DecodeOptions {
+                policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

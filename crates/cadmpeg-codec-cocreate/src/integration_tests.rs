@@ -545,3 +545,57 @@ short\n";
         DecodeFailure::Codec(CodecError::Malformed(_) | CodecError::WrongFormat(_))
     ));
 }
+
+#[test]
+fn truncated_prefixes_never_panic_and_part_expand_cap_isolates_zip_member() {
+    use cadmpeg_core::decode::LimitScope;
+    use cadmpeg_test_support::zip_fixture::{archive, deflate_stored_block, RawEntry};
+
+    let bytes = zip_single_sdpc_archive();
+    for len in [0usize, 1, 8, 16, bytes.len() / 2, bytes.len() - 1] {
+        let slice = bytes.get(..len).unwrap_or(&bytes);
+        let _ = CoCreateCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        let _ = CoCreateCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+    }
+
+    let big_member =
+        format!("SD-PartContent 4.0\nunits: mm\n{}", "part P1\n".repeat(16)).into_bytes();
+    let deflated = deflate_stored_block(&big_member);
+    let zip = archive(&[
+        RawEntry::stored("contents", b"SD-PartContent 4.0\nunits: mm\n"),
+        RawEntry::compressed("body.sdpc", 8, &deflated, &big_member),
+    ]);
+    let mut part_policy = DecodePolicy::default();
+    part_policy.limits.max_decompressed_bytes_per_expand = 16;
+    let decoded = CoCreateCodec
+        .decode(
+            &mut Cursor::new(&zip),
+            &DecodeOptions {
+                policy: part_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("per-part expand cap on ZIP member must not fuse CoCreate decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| CoCreateLossCode::MemberUnreadable.matches(loss)));
+
+    let mut session_policy = DecodePolicy::default();
+    session_policy.limits.max_input_bytes = 0;
+    let err = CoCreateCodec
+        .decode(
+            &mut Cursor::new(&bytes),
+            &DecodeOptions {
+                policy: session_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

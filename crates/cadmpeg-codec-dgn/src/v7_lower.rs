@@ -2,6 +2,7 @@
 //! Lowering of parsed Bentley `MicroStation` DGN V7 (ISFF) elements into `CadIr`.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -383,12 +384,12 @@ impl Lowerer<'_, '_> {
         let surf_id = SurfaceId::mint(format!("dgn:geometry:surface#{seq}"))
             .map_err(|e| CodecError::Malformed(format!("invalid surface id: {e}")))?;
 
-        let mut vertices = Vec::with_capacity(ring.len());
+        let mut vertices = Vec::new();
         for &pt in ring {
             vertices.push(self.alloc_vertex(pt)?);
         }
 
-        let mut coedge_ids = Vec::with_capacity(ring.len());
+        let mut coedge_ids = Vec::new();
         let count = ring.len();
         for i in 0..count {
             let next = next_ring_index(i, count);
@@ -475,7 +476,7 @@ impl Lowerer<'_, '_> {
         name: &str,
         ring: &[[f64; 3]],
     ) -> Result<(), CodecError> {
-        let mut edges = Vec::with_capacity(ring.len());
+        let mut edges = Vec::new();
         let count = ring.len();
         for i in 0..count {
             let next = next_ring_index(i, count);
@@ -1172,7 +1173,7 @@ impl Lowerer<'_, '_> {
             return Ok(None);
         };
 
-        let mut finite_poles = Vec::with_capacity(poles.len());
+        let mut finite_poles = Vec::new();
         for &p in poles {
             let Some(fp) = FinitePoint3::new(Point3::new(p[0], p[1], p[2])) else {
                 self.bump_failure();
@@ -1186,7 +1187,7 @@ impl Lowerer<'_, '_> {
                 self.bump_failure();
                 return Ok(None);
             };
-            let mut weighted = Vec::with_capacity(poles.len());
+            let mut weighted = Vec::new();
             for (fp, &w) in finite_poles.into_iter().zip(ws.iter()) {
                 let Some(nz) = NonZeroReal::new(w).filter(|_| w > 0.0) else {
                     self.bump_failure();
@@ -1346,10 +1347,14 @@ fn build_knot_vector(
                 let last_int = rk.last().copied().unwrap_or(0.5);
                 let lo = first_int.min(0.0);
                 let hi = last_int.max(1.0);
-                let mut out = Vec::with_capacity(full_len);
-                out.extend(std::iter::repeat_n(lo, order));
+                let mut out = Vec::new();
+                for _ in 0..order {
+                    out.push(lo);
+                }
                 out.extend_from_slice(rk);
-                out.extend(std::iter::repeat_n(hi, order));
+                for _ in 0..order {
+                    out.push(hi);
+                }
                 if is_non_decreasing(&out) && out[order.checked_sub(1)?] < out[num_poles] {
                     return Some(out);
                 }
@@ -1360,13 +1365,17 @@ fn build_knot_vector(
     // Clamped uniform knot vector over [0.0, 1.0].
     let spans = num_poles.checked_sub(order)?.checked_add(1)?;
     let spans_f = u32::try_from(spans).ok().map(f64::from)?;
-    let mut out = Vec::with_capacity(full_len);
-    out.extend(std::iter::repeat_n(0.0, order));
+    let mut out = Vec::new();
+    for _ in 0..order {
+        out.push(0.0);
+    }
     for i in 1..spans {
         let i_f = u32::try_from(i).ok().map(f64::from)?;
         out.push(i_f / spans_f);
     }
-    out.extend(std::iter::repeat_n(1.0, order));
+    for _ in 0..order {
+        out.push(1.0);
+    }
     if out.len() == full_len {
         Some(out)
     } else {
@@ -1409,7 +1418,7 @@ fn eval_bspline_point(
     };
 
     let order = degree.checked_add(1)?;
-    let mut work = Vec::with_capacity(order);
+    let mut work = Vec::new();
     for col_idx in 0..order {
         let pole_idx = span.checked_sub(degree)?.checked_add(col_idx)?;
         let pole = poles[pole_idx];
@@ -1478,7 +1487,7 @@ fn validate_planar_simple_polygon(ring: &[[f64; 3]]) -> Option<([f64; 3], [f64; 
     let u_axis = scale_vec(edge0_proj, 1.0 / u_len);
     let v_axis = vec_cross(normal, u_axis);
     let origin = ring[0];
-    let mut pts2d = Vec::with_capacity(count);
+    let mut pts2d = Vec::new();
     for &p in ring {
         let rel = sub(p, origin);
         if vec_dot(rel, normal).abs() > PLANAR_TOL_MM {
@@ -1537,7 +1546,7 @@ fn segments_intersect_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> 
 }
 
 fn dedup_consecutive(raw: &[[f64; 3]], tol: f64) -> Vec<[f64; 3]> {
-    let mut out: Vec<[f64; 3]> = Vec::with_capacity(raw.len());
+    let mut out: Vec<[f64; 3]> = Vec::new();
     for &p in raw {
         if let Some(&prev) = out.last() {
             if vec_norm(sub(p, prev)) <= tol {

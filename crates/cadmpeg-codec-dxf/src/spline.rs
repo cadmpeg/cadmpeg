@@ -2,6 +2,7 @@
 //! Fit-point B-spline interpolation and DXF `TEXT`/`MTEXT` formatting helpers.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::Point3;
@@ -51,7 +52,7 @@ pub(crate) fn evaluate_nurbs_point(curve: &NurbsCurve, u: f64) -> Option<[f64; 3
 /// Interpolates a clamped cubic B-spline (or degree-1/2 for 2–3 points) through
 /// `fit_points` (already in mm) using chord-length parameterization.
 pub(crate) fn interpolate_fit_points(fit_points: &[[f64; 3]]) -> Option<NurbsCurve> {
-    let mut pts: Vec<[f64; 3]> = Vec::with_capacity(fit_points.len());
+    let mut pts: Vec<[f64; 3]> = Vec::new();
     for &p in fit_points {
         if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
             return None;
@@ -118,13 +119,16 @@ pub(crate) fn interpolate_fit_points(fit_points: &[[f64; 3]]) -> Option<NurbsCur
     let t0 = params[0];
     let t_end = params[last_pt];
     let knot_count = n.checked_add(6)?;
-    let mut knots = Vec::with_capacity(knot_count);
+    let mut knots = Vec::new();
     knots.extend_from_slice(&[t0, t0, t0, t0]);
     knots.extend_from_slice(&params[1..last_pt]);
     knots.extend_from_slice(&[t_end, t_end, t_end, t_end]);
 
     let m = n.checked_add(2)?;
-    let mut rows: Vec<[f64; 3]> = std::iter::repeat_n([0.0_f64; 3], m).collect();
+    let mut rows: Vec<[f64; 3]> = Vec::new();
+    for _ in 0..m {
+        rows.push([0.0_f64; 3]);
+    }
     rows[0][1] = 1.0;
     let d1_start = knots[4] - knots[1];
     let d2_start = knots[5] - knots[2];
@@ -158,9 +162,14 @@ pub(crate) fn interpolate_fit_points(fit_points: &[[f64; 3]]) -> Option<NurbsCur
     rows[m_minus_1][1] = 1.0;
 
     let factors = factor_tridiagonal(rows)?;
-    let mut rx: Vec<f64> = std::iter::repeat_n(0.0_f64, m).collect();
-    let mut ry: Vec<f64> = std::iter::repeat_n(0.0_f64, m).collect();
-    let mut rz: Vec<f64> = std::iter::repeat_n(0.0_f64, m).collect();
+    let mut rx: Vec<f64> = Vec::new();
+    let mut ry: Vec<f64> = Vec::new();
+    let mut rz: Vec<f64> = Vec::new();
+    for _ in 0..m {
+        rx.push(0.0_f64);
+        ry.push(0.0_f64);
+        rz.push(0.0_f64);
+    }
     rx[0] = pts[0][0];
     ry[0] = pts[0][1];
     rz[0] = pts[0][2];
@@ -178,7 +187,7 @@ pub(crate) fn interpolate_fit_points(fit_points: &[[f64; 3]]) -> Option<NurbsCur
     let cy = solve_tridiagonal(&factors, &mut ry)?;
     let cz = solve_tridiagonal(&factors, &mut rz)?;
 
-    let mut poles = Vec::with_capacity(m);
+    let mut poles = Vec::new();
     for ((&x, &y), &z) in cx.iter().zip(&cy).zip(&cz) {
         if !x.is_finite() || !y.is_finite() || !z.is_finite() {
             return None;
@@ -201,7 +210,7 @@ fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn chord_params(pts: &[[f64; 3]]) -> Option<Vec<f64>> {
-    let mut acc = Vec::with_capacity(pts.len());
+    let mut acc = Vec::new();
     acc.push(0.0_f64);
     let mut total = 0.0_f64;
     for pair in pts.windows(2) {
@@ -264,9 +273,14 @@ type TridiagFactors = (Vec<f64>, Vec<[f64; 3]>, Vec<bool>);
 
 fn factor_tridiagonal(mut rows: Vec<[f64; 3]>) -> Option<TridiagFactors> {
     let n = rows.len();
-    let mut l: Vec<f64> = std::iter::repeat_n(0.0_f64, n).collect();
-    let mut u: Vec<[f64; 3]> = std::iter::repeat_n([0.0_f64; 3], n).collect();
-    let mut swapped: Vec<bool> = std::iter::repeat_n(false, n).collect();
+    let mut l: Vec<f64> = Vec::new();
+    let mut u: Vec<[f64; 3]> = Vec::new();
+    let mut swapped: Vec<bool> = Vec::new();
+    for _ in 0..n {
+        l.push(0.0_f64);
+        u.push([0.0_f64; 3]);
+        swapped.push(false);
+    }
     for i in 0..n {
         let mut cur = if i == 0 {
             [rows[0][1], rows[0][2], 0.0]
@@ -313,7 +327,10 @@ fn solve_tridiagonal(factors: &TridiagFactors, rhs: &mut [f64]) -> Option<Vec<f6
         }
         rhs[next_i] -= l[i] * rhs[i];
     }
-    let mut x: Vec<f64> = std::iter::repeat_n(0.0_f64, n).collect();
+    let mut x: Vec<f64> = Vec::new();
+    for _ in 0..n {
+        x.push(0.0_f64);
+    }
     for i in (0..n).rev() {
         let mut sum = rhs[i];
         if let Some(&xi1) = i.checked_add(1).and_then(|idx| x.get(idx)) {

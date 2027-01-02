@@ -4,6 +4,7 @@
 //! streams.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
@@ -757,12 +758,12 @@ impl PlanarLowerState<'_> {
         let loop_id = LoopId::mint(format!("dwf:geometry:loop#{loop_num}"))
             .map_err(|e| CodecError::malformed(format!("invalid DWF loop id: {e}")))?;
 
-        let mut vert_ids = Vec::with_capacity(ring.len());
+        let mut vert_ids = Vec::new();
         for &p in &ring {
             vert_ids.push(self.emit_vertex(p)?);
         }
 
-        let mut coedge_ids = Vec::with_capacity(ring.len());
+        let mut coedge_ids = Vec::new();
         for i in 0..ring.len() {
             let next_i = i
                 .checked_add(1)
@@ -1377,7 +1378,7 @@ impl PlanarLowerState<'_> {
 }
 
 fn dedupe_closed_ring(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
-    let mut out: Vec<[f64; 2]> = Vec::with_capacity(points.len());
+    let mut out: Vec<[f64; 2]> = Vec::new();
     for &p in points {
         if let Some(&last) = out.last() {
             if (p[0] - last[0]).portable_hypot(p[1] - last[1]) <= MIN_CURVE_EXTENT {

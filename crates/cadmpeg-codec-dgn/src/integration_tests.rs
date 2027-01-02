@@ -357,3 +357,49 @@ fn a_v8_stream_with_a_broken_chain_is_given_up_and_reported_once() {
         1
     );
 }
+
+#[test]
+fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_v8_container() {
+    use cadmpeg_core::decode::{DecodePolicy, LimitScope};
+
+    let v8 = synthetic_v8_document(true);
+    for len in [0usize, 1, 8, 64, v8.len() / 2, v8.len() - 1] {
+        let slice = v8.get(..len).unwrap_or(&v8);
+        let _ = DgnCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        let _ = DgnCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+    }
+
+    let mut part_policy = DecodePolicy::default();
+    part_policy.limits.max_decompressed_bytes_per_expand = 8;
+    let decoded = DgnCodec
+        .decode(
+            &mut Cursor::new(&v8),
+            &DecodeOptions {
+                policy: part_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("per-part expand cap must not abort DGN V8 decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| DgnLossCode::MetadataUnreadable.matches(loss)));
+
+    let mut session_policy = DecodePolicy::default();
+    session_policy.limits.max_input_bytes = 0;
+    let err = DgnCodec
+        .decode(
+            &mut Cursor::new(&v8),
+            &DecodeOptions {
+                policy: session_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}
