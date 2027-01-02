@@ -1194,22 +1194,18 @@ fn legacy_product_release(banner: &[u8]) -> Option<String> {
 
 fn legacy_ascii_framing(data: &[u8]) -> Option<LegacyAsciiFraming> {
     let object_offset = if data.starts_with(LEGACY_MAGIC) {
-        let Some((_, after_header)) = legacy::line(data, 0) else {
-            return None;
-        };
+        let (_, after_header) = legacy::line(data, 0)?;
         let Some((b"NULL", after_null)) = legacy::line(data, after_header) else {
             return None;
         };
         after_null
     } else {
-        let Some(offset) = find(data, UGC_HEADER_END, 0)
+        find(data, UGC_HEADER_END, 0)
             .and_then(|offset| offset.checked_add(UGC_HEADER_END.len()))
             .and_then(|offset| offset.checked_add(1))
-            .filter(|offset| offset.checked_sub(1).and_then(|prev| data.get(prev)) == Some(&b'\n'))
-        else {
-            return None;
-        };
-        offset
+            .filter(|offset| {
+                offset.checked_sub(1).and_then(|prev| data.get(prev)) == Some(&b'\n')
+            })?
     };
     let body = data.get(object_offset..)?;
     if !body.starts_with(LEGACY_OBJECT_START) {
