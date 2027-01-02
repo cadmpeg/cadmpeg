@@ -30,6 +30,6 @@
 
 **Question.** Does a stored frame with an empty `%%v` box between two datums give the second datum the third precedence, or the second?
 
-**Known.** A row holds the symbol box, then the tolerance boxes, then the datum boxes. The reader takes each box after the symbol that holds a value or no letters, before the first datum, as a tolerance box, at most two. From there each box is a datum box, and an empty box keeps its place. DWG frames are read with the same rule (DW-5276T).
+**Known.** A row holds the symbol box, then the tolerance boxes, then the datum boxes. The reader takes each box after the symbol that holds a value or no letters, before the first datum, as a tolerance box, at most two. From there each box is a datum box, and an empty box keeps its place. DWG frames are read with the same rule (DW-5276T in dwg-open-items.md).
 
 **Need.** A stored frame string that shows what an empty box between two datums means, with the frame it draws.
