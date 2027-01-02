@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SpaceClaim` / Discovery OPC package metadata and inventory decode.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -263,16 +265,21 @@ fn read_document<'ctx>(
         );
         return Ok(None);
     };
-    let Some(view) = container::read_member_bytes(ctx, snapshot, entry, MAX_DOCUMENT_XML_BYTES)?
-    else {
-        losses.push(ScdocLossCode::DocumentUnreadable.note(
-            "`SpaceClaim/document.xml` exceeds admission bounds, is encrypted, or uses an unsupported method",
-        ));
-        return Ok(None);
+    let view_outcome = ctx.run_part(|| {
+        container::read_member_bytes(ctx, snapshot, entry, MAX_DOCUMENT_XML_BYTES)
+            .and_then(|opt| opt.ok_or_else(|| CodecError::malformed("document unreadable")))
+    })?;
+    let view = match view_outcome {
+        Ok(view) => view,
+        Err(error) => {
+            losses.push(ScdocLossCode::DocumentUnreadable.note(format!(
+                "`SpaceClaim/document.xml` exceeds admission bounds, is encrypted, or uses an unsupported method: {error}"
+            )));
+            return Ok(None);
+        }
     };
-    match xml::parse_document(ctx, view.window()) {
+    match ctx.run_part(|| xml::parse_document(ctx, view.window()))? {
         Ok(inventory) => Ok(Some(inventory)),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
         Err(error) => {
             losses.push(ScdocLossCode::DocumentUnreadable.note(format!(
                 "`SpaceClaim/document.xml` could not be parsed: {error}"
@@ -562,9 +569,9 @@ impl ArchiveInventory {
                     .sab_bytes
                     .checked_add(entry.uncompressed_size)
                     .ok_or_else(|| CodecError::malformed("ACIS geometry byte count overflow"))?;
-                if let Some(head) =
-                    container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)?
-                {
+                if let Ok(Some(head)) = ctx.run_part(|| {
+                    container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)
+                })? {
                     if geometry::probe_acis_sab(&head).valid_magic {
                         inc_count(&mut inv.sab_valid_magic_count, "ACIS valid-magic")?;
                     }
@@ -577,9 +584,9 @@ impl ArchiveInventory {
                     .ok_or_else(|| {
                         CodecError::malformed("Parasolid geometry byte count overflow")
                     })?;
-                if let Some(head) =
-                    container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)?
-                {
+                if let Ok(Some(head)) = ctx.run_part(|| {
+                    container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)
+                })? {
                     let probe = geometry::probe_parasolid_xb(&head);
                     if probe.valid_magic {
                         inc_count(&mut inv.xb_valid_magic_count, "Parasolid valid-magic")?;
@@ -594,17 +601,25 @@ impl ArchiveInventory {
             } else if container::is_discovery_member(&entry.name) {
                 inc_count(&mut inv.discovery_count, "Discovery member")?;
             } else if entry.name.eq_ignore_ascii_case(FACETS_MEMBER) {
-                let valid_magic =
-                    container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)?
-                        .is_some_and(|head| geometry::has_facets_magic(&head));
+                let valid_magic = ctx
+                    .run_part(|| {
+                        container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)
+                    })?
+                    .ok()
+                    .flatten()
+                    .is_some_and(|head| geometry::has_facets_magic(&head));
                 inv.facets = Some(ProbedMember {
                     bytes: entry.uncompressed_size,
                     valid_magic,
                 });
             } else if entry.name.eq_ignore_ascii_case(THUMBNAIL_MEMBER) {
-                let valid_magic =
-                    container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)?
-                        .is_some_and(|head| geometry::has_png_magic(&head));
+                let valid_magic = ctx
+                    .run_part(|| {
+                        container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)
+                    })?
+                    .ok()
+                    .flatten()
+                    .is_some_and(|head| geometry::has_png_magic(&head));
                 inv.thumbnail = Some(ProbedMember {
                     bytes: entry.uncompressed_size,
                     valid_magic,
