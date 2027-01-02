@@ -213,3 +213,13 @@ fn lanes_that_differ_in_a_value_do_not_state_it() {
     assert_eq!(relief.cut, None);
     assert_eq!(relief.bends, Some(both()));
 }
+
+#[test]
+fn a_lane_that_gives_no_cut_leaves_the_cut_that_the_others_give() {
+    let stated = lane(ROUND_CLASS, &round_fields(0.0035));
+    let fields_at = PARAMETERS_AT + DECLARATION_PREFIX + ROUND_CLASS.len();
+    let silent = changed(&stated, fields_at, &1_u32.to_le_bytes());
+    let cut = only(std::slice::from_ref(&stated)).cut;
+    assert!(cut.is_some());
+    assert_eq!(only(&[stated, silent]).cut, cut);
+}

@@ -388,4 +388,15 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn the_stream_of_the_active_configuration_states_the_side() {
+        let mut reversed = stream((0, 0));
+        reversed.configuration = Some("1".into());
+        let mut forward = stream((0, 1));
+        forward.configuration = Some("0".into());
+        let votes = crate::resolved_features::stream_votes::StreamVotes::new(Some(0));
+        let flanges = read(&[sheet()], &[reversed, forward], &votes);
+        assert_eq!(flanges[0].side, Some(Side::Forward));
+    }
 }
