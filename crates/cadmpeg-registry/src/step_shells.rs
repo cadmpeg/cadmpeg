@@ -109,10 +109,7 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
         Err(error) => return undecided(&error),
     };
     let shells = || regions.iter().map(|(_, shells)| *shells);
-    let open: BTreeSet<&ShellId> = match open_shells(&ctx, ir, shells().flatten()) {
-        Ok(open) => open.into_iter().collect(),
-        Err(error) => return undecided(&error),
-    };
+    let open: BTreeSet<&ShellId> = open_shells(ir, shells().flatten()).into_iter().collect();
     let mut meshes = ShellMeshes::new(ir, &ctx);
     let measure = |pass, shells| measure_shells(ir, &ctx, pass, shells);
     let roles = match region_roles(&mut meshes, &open, shells(), measure) {
@@ -152,8 +149,8 @@ const OPEN_SHELL: &str = "a shell of the body is open";
 ///
 /// A region with an open shell has no roles, and its reason names the first
 /// shell in stated order without a certain sign, so no shell after its first
-/// open one is measured. A shell gets the full pass only where the roles of
-/// its region do not follow from the solid pass.
+/// open one is measured. Each measured shell that the solid pass leaves without
+/// a certain sign gets the full pass.
 fn region_roles<'ir>(
     meshes: &mut ShellMeshes<'_, '_>,
     open: &BTreeSet<&ShellId>,
@@ -162,24 +159,17 @@ fn region_roles<'ir>(
 ) -> Result<Vec<Result<ShellRoles, String>>, MeasureError> {
     let read = |shells: &'ir [ShellId]| shells.iter().take_while(|id| !open.contains(id));
     let mut measured = measure(Pass::Solid, regions.clone().flat_map(read).collect())?;
+    let uncertain: Vec<&ShellId> = regions
+        .clone()
+        .flat_map(read)
+        .filter(|id| matches!(measured.get(id), Some(Err(_))))
+        .collect();
+    if !uncertain.is_empty() {
+        measured.extend(measure(Pass::Full, uncertain)?);
+    }
     for id in regions.clone().flatten().filter(|id| open.contains(id)) {
         measured.insert(id, Err(OPEN_SHELL.to_owned().into()));
     }
-    let results: Vec<_> = regions
-        .clone()
-        .map(|shells| roles(shells, &measured, meshes))
-        .collect();
-    let unsettled: Vec<&ShellId> = regions
-        .clone()
-        .zip(&results)
-        .filter(|(_, result)| result.is_err())
-        .flat_map(|(shells, _)| read(shells))
-        .filter(|id| matches!(measured.get(id), Some(Err(_))))
-        .collect();
-    if unsettled.is_empty() {
-        return Ok(results);
-    }
-    measured.extend(measure(Pass::Full, unsettled)?);
     Ok(regions
         .map(|shells| roles(shells, &measured, meshes))
         .collect())

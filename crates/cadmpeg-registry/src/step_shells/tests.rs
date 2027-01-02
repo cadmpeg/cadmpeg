@@ -505,8 +505,7 @@ fn measured_shells(ir: &CadIr) -> Vec<(Pass, Vec<usize>)> {
         0,
     )
     .expect("service context");
-    let open = cadmpeg_measure::open_shells(&ctx, ir, &shells)
-        .expect("edges measured")
+    let open = cadmpeg_measure::open_shells(ir, &shells)
         .into_iter()
         .collect();
     let mut passes = Vec::new();
@@ -602,4 +601,71 @@ fn no_shell_from_the_first_open_one_is_measured() {
             ))
         );
     }
+}
+
+#[test]
+fn an_outer_shell_by_its_box_alone_still_gets_the_full_pass() {
+    let ir = region_of(&[MAIN, CAVITY]);
+    let shells: Vec<ShellId> = ir.geometry.regions[0].stated_shells().cloned().collect();
+    let shell = |positive, low: f64, high: f64| {
+        Ok(MeasuredShell {
+            positive,
+            min: Point3::new(low, low, low),
+            max: Point3::new(high, high, high),
+        })
+    };
+    let uncertain = Err(UncertainShell {
+        reason: "a member has no volume".to_owned(),
+        bounds: Some([Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 10.0, 10.0)]),
+    });
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input(
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        0,
+    )
+    .expect("service context");
+    let mut meshes = super::ShellMeshes::new(&ir, &ctx);
+    let mut first = uncertain;
+    let results = super::region_roles(
+        &mut meshes,
+        &std::collections::BTreeSet::new(),
+        std::iter::once(shells.as_slice()),
+        |pass, measured| {
+            Ok(measured
+                .into_iter()
+                .map(|id| {
+                    let row = match (pass, id == &shells[0]) {
+                        (Pass::Solid, true) => std::mem::replace(&mut first, shell(true, 0.0, 0.0)),
+                        (Pass::Solid, false) => shell(false, 4.0, 6.0),
+                        (Pass::Full, _) => shell(false, 0.0, 10.0),
+                    };
+                    (id, row)
+                })
+                .collect())
+        },
+    )
+    .expect("measured");
+    assert_eq!(
+        results,
+        vec![Err("no shell has a positive volume".to_owned())]
+    );
+}
+
+#[test]
+fn only_an_edge_that_cannot_collapse_proves_a_shell_open() {
+    let mut ir = opened(region_of(&[MAIN, CAVITY]), 1);
+    let shells: Vec<ShellId> = ir.geometry.regions[0].stated_shells().cloned().collect();
+    assert_eq!(cadmpeg_measure::open_shells(&ir, &shells), vec![&shells[1]]);
+    // Each edge becomes one that the measurement can find degenerate on its
+    // surface: between one vertex, with no curve.
+    for edge in &mut ir.geometry.edges {
+        let ends = edge.ends.as_mut().expect("a line edge");
+        ends.end = ends.start.clone();
+        edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(None, None).expect("no carrier");
+    }
+    assert_eq!(
+        cadmpeg_measure::open_shells(&ir, &shells),
+        Vec::<&ShellId>::new()
+    );
 }

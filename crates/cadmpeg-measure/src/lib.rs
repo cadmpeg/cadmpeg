@@ -99,16 +99,14 @@ pub(crate) fn fast_map_with_capacity<K, V>(capacity: usize) -> FastMap<K, V> {
         cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     )
 }
-pub use body::Density;
+pub use body::{open_shells, Density};
 pub use declared::{
     check_findings, check_findings_with_index, compare_declared, compare_declared_with_index,
     declared_findings, declared_findings_with_index, ComparisonResult, ComparisonValue,
     SignedDelta, ValidationComparison,
 };
 pub use select::{FaceFilter, RadiusRange, Selection, SurfaceKind};
-pub use session::{
-    body_boxes, findings, open_shells, MeasureError, MeasureInput, MeasureOptions, Measurer,
-};
+pub use session::{body_boxes, findings, MeasureError, MeasureInput, MeasureOptions, Measurer};
 pub use state::{state_body_boxes, state_document};
 
 /// Distinct bodies placed by active, non-suppressed root assembly instances.

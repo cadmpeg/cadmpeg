@@ -15,15 +15,14 @@ use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, ResourceLimit,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::report::strictness::{code_name, Strictness};
 use cadmpeg_ir::source_fidelity::SourceFidelity;
-use cadmpeg_ir::topology::{Edge, Face, Sense};
+use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use crate::aggregate::{BoxUnion, ReadingSum};
-use crate::body::{shell_closed, BodyInput};
+use crate::body::BodyInput;
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance, WorkProfile};
 use crate::cached_values::Placement;
@@ -187,31 +186,6 @@ pub fn body_boxes(ir: &CadIr) -> Result<Vec<BodyBox>, MeasureError> {
     Ok(boxes)
 }
 
-/// The shells of `shells` that have a face and are open, in their order.
-///
-/// The pass reads only the edges that a shell does not use once in each sense.
-/// [`Measurer::measure_shell_roles`] reports each of these shells as open, and
-/// can report more: a face that reaches a natural domain edge also opens its
-/// shell.
-pub fn open_shells<'ir>(
-    ctx: &DecodeContext<'_>,
-    ir: &'ir CadIr,
-    shells: impl IntoIterator<Item = &'ir ShellId>,
-) -> Result<Vec<&'ir ShellId>, MeasureError> {
-    let input = MeasureInput {
-        ir,
-        fidelity: None,
-        geometry_transferred: true,
-    };
-    let options = MeasureOptions {
-        work: WorkProfile::Service,
-        ..MeasureOptions::default()
-    };
-    MeasureSession::new(input, options)
-        .open_shells(ctx, shells)
-        .map_err(Into::into)
-}
-
 /// Measures the bodies, faces and edges of one document.
 pub struct Measurer<'ir>(MeasureSession<'ir, 'ir>);
 
@@ -336,68 +310,6 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             owners,
         };
         prepared.measure_rows(ctx, selection, rows, reads, work)
-    }
-
-    fn open_shells(
-        &self,
-        ctx: &DecodeContext<'_>,
-        shells: impl IntoIterator<Item = &'ir ShellId>,
-    ) -> Result<Vec<&'ir ShellId>, ResourceLimit> {
-        let owners = &self.owners;
-        let shells: Vec<&'ir ShellId> = shells.into_iter().collect();
-        let mut needed: BTreeMap<&'ir str, &'ir Edge> = BTreeMap::new();
-        for &shell in &shells {
-            let mut uses: BTreeMap<&'ir str, [usize; 2]> = BTreeMap::new();
-            for coedge in owners
-                .stated_shell_faces(shell)
-                .iter()
-                .flat_map(|face| face.loops.stated())
-                .filter_map(|id| owners.loop_(id.as_str()))
-                .flat_map(cadmpeg_ir::topology::Loop::coedges)
-                .filter_map(|id| owners.coedge(id.as_str()))
-            {
-                let sense = usize::from(coedge.sense == Sense::Forward);
-                uses.entry(coedge.edge.as_str()).or_default()[sense] += 1;
-            }
-            needed.extend(
-                uses.into_iter()
-                    .filter(|(_, uses)| *uses != [1, 1])
-                    .filter_map(|(id, _)| Some((id, owners.edge(id)?))),
-            );
-        }
-        let needed: Vec<(&'ir str, &'ir Edge)> = needed.into_iter().collect();
-        let pass = self.pass_items(needed.len(), "shell closure pass allowance")?;
-        let index: &cadmpeg_ir::index::ModelIndex<'ir> = &owners.index;
-        let measured = MeasureRun {
-            ctx,
-            pass: &pass,
-            kind: ItemKind::Edge,
-            workers: cadmpeg_core::parallelism(),
-        }
-        .measure_all(&needed, |ctx, slice, &(_, edge)| {
-            let eval = Eval {
-                ctx,
-                index,
-                work: slice,
-            };
-            let placement = Ok(Placement::identity());
-            measure_edge(&eval, owners, edge, &placement, Work::Orientation)
-        })?;
-        let edges: FastMap<&'ir str, EdgeGeometry<'ir>> = needed
-            .iter()
-            .zip(measured)
-            .map(|(&(id, _), (geometry, _))| (id, geometry))
-            .collect();
-        let no_faces = fast_map();
-        Ok(shells
-            .into_iter()
-            .filter(|id| {
-                owners.shell(id.as_str()).is_some_and(|shell| {
-                    !owners.stated_shell_faces(id).is_empty()
-                        && !shell_closed(owners, &no_faces, &edges, shell)
-                })
-            })
-            .collect())
     }
 
     pub(super) fn sample_procedural(
