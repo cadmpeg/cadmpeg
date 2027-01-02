@@ -433,10 +433,14 @@ pub(crate) fn project(
             losses,
         );
     }
-    let mirrors = component_mirror::Items::new(
+    let mut mirrors = component_mirror::Items::new(
         records,
         &ir.model.product_definitions,
         &ir.model.occurrences,
+    );
+    mirrors.take_positions(
+        &mut stored,
+        &cadmpeg_f3d_native::records::feature::derived_base::timeline_items(timelines),
     );
     let removal_options = removed_occurrences::options(ir, &records.removed_occurrences);
     let mut documents = timeline::project(

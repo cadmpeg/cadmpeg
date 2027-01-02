@@ -134,17 +134,32 @@ fn a_component_mirror_across_an_origin_plane_states_its_seed_and_its_copy() {
             container: None,
         }
     );
-    let copy = result
-        .ir()
-        .design
-        .features
+    let ir = result.ir();
+    assert!(
+        !ir.design
+            .features
+            .iter()
+            .any(|feature| feature.id.as_str().ends_with(":560")),
+        "the Derived Base Feature scope of the copy is part of the mirror"
+    );
+    let found = mirrors(&result);
+    let [(feature, mirror)] = found.as_slice() else {
+        panic!("one component mirror")
+    };
+    assert!(feature.id.as_str().ends_with(":488"), "{}", feature.id);
+    let copy = ir
+        .model
+        .occurrences
         .iter()
-        .find(|feature| feature.id.as_str().ends_with(":560"))
-        .expect("the Derived Base Feature of the copy");
-    assert!(matches!(
-        &copy.definition.operation,
-        FeatureOperation::Stored { bodies: Some(bodies), .. } if bodies.len() == 1
-    ));
+        .find(|occurrence| occurrence.id == mirror.results[0].occurrence)
+        .expect("the copy");
+    let definition = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.id == copy.prototype)
+        .expect("the component of the copy");
+    assert_eq!(definition.bodies.len(), 1);
 }
 
 /// The scope 569 of the mirror names the collection 27 of the root. Named the
@@ -164,19 +179,17 @@ fn a_component_mirror_belongs_to_the_component_that_its_scope_names() {
     let design = edited(&design, &scope(27), &scope(227));
     let result = decode(replaced(archive, DESIGN, &design));
     let ir = result.ir();
-    let step = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str().ends_with(":569"))
-        .expect("the step of the mirror");
+    let found = mirrors(&result);
+    let [(mirror, _)] = found.as_slice() else {
+        panic!("one component mirror")
+    };
     let named = ir
         .model
         .product_definitions
         .iter()
         .find(|definition| definition.source_name.as_deref() == Some("A"))
         .expect("the component A");
-    assert_eq!(step.component.as_ref(), Some(&named.id));
+    assert_eq!(mirror.component.as_ref(), Some(&named.id));
     let root = &ir.design.scopes[0].definition;
     let holder = ir
         .model

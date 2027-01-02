@@ -6,7 +6,8 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::assembly::MirrorComponents;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
@@ -90,6 +91,44 @@ fn the_bodies_of_two_mirrored_components_stand_from_their_mirror_item_on() {
             "{states:?}"
         );
     }
+}
+
+/// The mirror has one derived base scope, whose tail stores the state after the
+/// item.
+#[test]
+fn the_body_of_one_mirrored_component_stands_from_its_mirror_item_on() {
+    let archive = include_bytes!("../../../../corpus/f3d/mirror_component_origin_plane.f3d");
+    let result = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .expect("decode the corpus file");
+    let design = &result.ir().design;
+    let members = design
+        .containers
+        .iter()
+        .find_map(|container| match container {
+            Container::Ordered { members, .. } => Some(members),
+            _ => None,
+        })
+        .expect("a timeline");
+    let mirror = design
+        .features
+        .iter()
+        .find(|feature| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::MirrorComponents(_)
+            )
+        })
+        .map(|feature| Member::Feature(feature.id.clone()))
+        .expect("a component mirror");
+    let at = members
+        .iter()
+        .position(|member| *member == mirror)
+        .expect("the mirror is in the timeline");
+    let (current, states, unread) = bodies(archive);
+    assert!(unread.is_empty(), "{unread:#?}");
+    assert!(states.contains(&(at - 1, current - 1)), "{states:?}");
+    assert!(states.contains(&(at, current)), "{states:?}");
 }
 
 #[test]
@@ -247,7 +286,7 @@ enum First<'a> {
 
 /// The Mirror with its second scope in the source-pair form, whose result body
 /// only a history holds.
-fn with_a_source_pair(first: &First<'_>) -> DecodeResult {
+fn source_pair_archive(first: &First<'_>) -> Vec<u8> {
     const NO_COMPONENT: u64 = 703;
     const FIRST_COLLECTION: u64 = 747;
     const EARLIER_BODY: u64 = 699;
@@ -262,7 +301,7 @@ fn with_a_source_pair(first: &First<'_>) -> DecodeResult {
     const PREVIOUS_HISTORY_STATE: usize = 587;
     const SECOND_STATE: u32 = 3;
 
-    let archive = with_member(
+    with_member(
         include_bytes!("../../../../corpus/f3d/mirror_two_components.f3d"),
         "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat",
         |payload| {
@@ -358,7 +397,11 @@ fn with_a_source_pair(first: &First<'_>) -> DecodeResult {
             }
             payload
         },
-    );
+    )
+}
+
+fn with_a_source_pair(first: &First<'_>) -> DecodeResult {
+    let archive = source_pair_archive(first);
     F3dCodec
         .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
         .expect("decode the edited file")
@@ -376,64 +419,60 @@ fn snapshot_slot(ir: &CadIr) -> Option<i64> {
     snapshot.map(|snapshot| snapshot.body_slot)
 }
 
-/// The one derived base feature of the design, which stands at `scope`.
-fn derived_base<'a>(ir: &'a CadIr, scope: &Scope) -> &'a Feature {
-    let derived = ir
-        .design
-        .features
+/// The one component mirror of the design. It has the timeline position of its
+/// item, and no derived base scope of the item is a feature.
+fn mirror_at_its_item(ir: &CadIr) -> &MirrorComponents {
+    let features = &ir.design.features;
+    assert!(
+        !features
+            .iter()
+            .any(|feature| feature.id.as_str().contains("Derived%20Base%20Feature")),
+        "{features:#?}"
+    );
+    let mirrors = features
         .iter()
-        .filter(|feature| feature.id.as_str().contains("Derived%20Base%20Feature"))
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::MirrorComponents(mirror) => Some((feature, mirror.as_ref())),
+            _ => None,
+        })
         .collect::<Vec<_>>();
-    let [feature] = derived[..] else {
-        panic!("one derived base feature: {derived:#?}");
+    let [(feature, mirror)] = mirrors[..] else {
+        panic!("one component mirror: {mirrors:#?}");
     };
-    let record = format!(":{}", scope.record);
-    assert!(feature.id.as_str().ends_with(&record), "{}", feature.id);
-    feature
-}
-
-#[test]
-fn the_body_that_a_scope_names_gives_its_component_beside_a_source_pair_scope_off_the_timeline() {
-    let result = with_a_source_pair(&First::Mirror {
-        ownerless: &[&SECOND],
-    });
-    let ir = result.ir();
-    assert_eq!(snapshot_slot(ir), None);
-
-    let feature = derived_base(ir, &FIRST);
-    let FeatureOperation::Stored {
-        bodies: Some(bodies),
-        ..
-    } = &feature.definition.operation
-    else {
-        panic!("a stored operation with bodies: {feature:#?}");
-    };
-    let [body] = &bodies[..] else {
-        panic!("the one body that the record names: {bodies:?}");
-    };
-    let owner = ir
-        .model
-        .product_definitions
+    let id = feature.id.as_str();
+    assert!(
+        id.contains("timeline-item#") && id.ends_with(&format!(":{OWNER}")),
+        "{id}"
+    );
+    let members = ir
+        .design
+        .containers
         .iter()
-        .find(|definition| definition.bodies.contains(body))
-        .expect("the component of the body");
-    assert_eq!(feature.component.as_ref(), Some(&owner.id));
+        .find_map(|container| match container {
+            Container::Ordered { members, .. } => Some(members),
+            _ => None,
+        })
+        .expect("a timeline");
+    assert_eq!(members[MIRROR], Member::Feature(feature.id.clone()));
+    mirror
 }
 
+/// The edit names a body of another component as the result of the first scope,
+/// and takes the result body of the second scope out of the current model. No
+/// result of the mirror holds these bodies.
 #[test]
-fn a_source_pair_scope_on_the_timeline_keeps_the_snapshot_of_its_body() {
-    let result = with_a_source_pair(&First::Mirror {
-        ownerless: &[&FIRST, &SECOND],
-    });
-    let ir = result.ir();
-    derived_base(ir, &SECOND);
-    assert_eq!(snapshot_slot(ir), Some(1));
+fn a_mirror_that_holds_neither_result_body_stands_at_its_item() {
+    for (ownerless, snapshot) in [(&[&SECOND][..], None), (&[&FIRST, &SECOND], Some(1))] {
+        let result = with_a_source_pair(&First::Mirror { ownerless });
+        mirror_at_its_item(result.ir());
+        assert_eq!(snapshot_slot(result.ir()), snapshot);
+        }
 }
 
 /// The two scopes of the Mirror are source pairs, and the edit takes the result
 /// body of the second one out of the current model.
 #[test]
-fn the_source_pair_scope_of_a_history_only_body_stands_at_the_owner_of_two() {
+fn a_mirror_stands_at_its_item_where_only_a_history_holds_a_result_body() {
     let bodies_of = |ir: &CadIr| {
         ir.model
             .product_definitions
@@ -449,24 +488,15 @@ fn the_source_pair_scope_of_a_history_only_body_stands_at_the_owner_of_two() {
             &DecodeOptions::default(),
         )
         .expect("decode the corpus file");
+    mirror_at_its_item(unedited.ir());
+
     let result = with_a_source_pair(&First::SourcePair {
         result: FIRST_RESULT_BODY,
         second_source: SOURCE_BODY,
     });
     let ir = result.ir();
     assert_eq!(snapshot_slot(ir), Some(1));
-
-    let feature = derived_base(ir, &SECOND);
-    let items = ir
-        .design
-        .containers
-        .iter()
-        .find_map(|container| match container {
-            Container::Ordered { members, .. } => Some(members),
-            _ => None,
-        })
-        .expect("a timeline");
-    assert_eq!(items[MIRROR], Member::Feature(feature.id.clone()));
+    let mirror = mirror_at_its_item(ir);
 
     let current = bodies_of(ir);
     let emptied = bodies_of(unedited.ir())
@@ -474,59 +504,46 @@ fn the_source_pair_scope_of_a_history_only_body_stands_at_the_owner_of_two() {
         .filter(|(component, count)| current[component] < *count)
         .map(|(component, _)| component)
         .collect::<Vec<_>>();
-    assert_eq!(
-        emptied,
-        feature.component.clone().into_iter().collect::<Vec<_>>()
-    );
-
-    let left_out = format!(
-        "the body {FIRST_RESULT_BODY} of the scope at record {}",
-        FIRST.record
-    );
-    let omitted = result
-        .report()
-        .losses
+    let second = ir
+        .model
+        .occurrences
         .iter()
-        .filter(|loss| loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind())
-        .filter(|loss| loss.is_about(&feature.id) && loss.message.contains(&left_out))
-        .count();
-    assert_eq!(omitted, 1);
+        .find(|occurrence| occurrence.id == mirror.results[1].occurrence)
+        .expect("the copy of the second component");
+    assert_eq!(emptied, std::slice::from_ref(&second.prototype));
 }
 
 /// The second scope names a source body without a row in the Design body map,
 /// so its body is not read from the history.
 #[test]
-fn a_source_pair_scope_keeps_its_position_where_its_body_is_not_captured() {
+fn a_mirror_stands_at_its_item_where_a_body_is_not_captured() {
     let result = with_a_source_pair(&First::SourcePair {
         result: FIRST_RESULT_BODY,
         second_source: PARAMETER_BODY,
     });
     assert_eq!(snapshot_slot(result.ir()), None);
-    derived_base(result.ir(), &SECOND);
+    mirror_at_its_item(result.ir());
 }
 
-/// The first scope names a result body without a row in the Design body map.
+/// The first scope names a result body without a row in the Design body map. The
+/// type of the owner states that each scope belongs to the mirror, so no
+/// assumption about a group applies.
 #[test]
-fn the_group_beside_a_body_without_a_row_reports_the_assumption() {
+fn a_mirror_beside_a_body_without_a_row_assumes_no_group() {
     let result = with_a_source_pair(&First::SourcePair {
         result: PARAMETER_BODY,
         second_source: SOURCE_BODY,
     });
-    let feature = derived_base(result.ir(), &SECOND);
-    let assumed = result
+    mirror_at_its_item(result.ir());
+    assert!(!result
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == F3dLossCode::FeatureDerivedBaseGroupAssumed.kind())
-        .collect::<Vec<_>>();
-    let [loss] = assumed[..] else {
-        panic!("one assumption: {assumed:#?}");
-    };
-    assert!(loss.is_about(&feature.id), "{loss:#?}");
+        .any(|loss| loss.code == F3dLossCode::FeatureDerivedBaseGroupAssumed.kind()));
 }
 
 #[test]
-fn a_scope_of_another_owner_does_not_take_the_feature_of_a_source_pair_scope() {
+fn a_mirror_stands_at_its_item_beside_a_scope_of_another_owner() {
     let result = with_a_source_pair(&First::OfAnotherOwner);
     let native = f3d_native(result.ir());
     let states = |scope: &Scope| {
@@ -538,5 +555,5 @@ fn a_scope_of_another_owner_does_not_take_the_feature_of_a_source_pair_scope() {
     };
     assert_eq!(states(&FIRST), Some((Some(3), None)));
     assert_eq!(states(&SECOND), Some((Some(2), Some(3))));
-    derived_base(result.ir(), &SECOND);
+    mirror_at_its_item(result.ir());
 }

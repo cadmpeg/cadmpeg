@@ -12,8 +12,9 @@
 //! repeats the operation of an item in another component is a member of its own
 //! before the item that follows it, with the name, the suppression and the
 //! rolled-back flag of the item that links it. A component-mirror item is one
-//! feature with the steps that it owns; where another scope takes its position,
-//! the first step that mirrors a component is that feature. An item with no
+//! feature with the steps that it owns, and it takes its position from a derived
+//! base scope of the item; where another scope takes its position, the first
+//! step that mirrors a component is that feature. An item with no
 //! such scope is a feature of the family its record type establishes, or a native feature named
 //! by that type. A timeline group item is no feature: each group is a folder
 //! over the run of its member items.
@@ -297,7 +298,14 @@ pub(super) fn project(
                 rolled_back.push(after_marker);
                 members.push(Member::Feature(feature.id.clone()));
                 let tail_key = stored.map_or_else(
-                    || (stream.to_owned(), record),
+                    || {
+                        let item = item_records
+                            .mirrors
+                            .and_then(|mirrors| mirrors.item(stream, record));
+                        let record =
+                            item.map_or(record, super::component_mirror::Item::state_record);
+                        (stream.to_owned(), record)
+                    },
                     |stored| {
                         (
                             native_stream(&stored.scope.id).unwrap_or(stream).to_owned(),
