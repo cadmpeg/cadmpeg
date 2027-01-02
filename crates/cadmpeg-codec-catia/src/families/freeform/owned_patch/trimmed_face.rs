@@ -64,6 +64,7 @@ const TWO_EDGE_RING_JOIN_MM: f64 = 1.0e-4;
 const PARALLEL_SINE: f64 = 1.0e-10;
 const ROOT_STEPS: u32 = 32;
 const UV_AREA: f64 = 1.0e-10;
+const RECOVERED_JOIN_PRIORITY: u8 = 8;
 const CHART_SLACK: f64 = 1.0e-5;
 const ROLLING_TRANSVERSE_CHART_SLACK: f64 = 5.0e-5;
 const TRIM_STEPS: u32 = 64;
@@ -1810,7 +1811,8 @@ impl DecodedFace<'_> {
                     &context,
                 )
             })?;
-        patch.priority = super::sheet_group::ROLLING_BOUNDARY_RETRY_PRIORITY;
+        // Use the native transverse limits before a recovered join.
+        patch.priority = RECOVERED_JOIN_PRIORITY.checked_sub(1)?;
         Some(patch)
     }
 
@@ -3201,7 +3203,7 @@ fn fit_ring(
         surface_fit: carrier.surface_fit(),
         surface: solved,
         priority: u8::from(recover)
-            .checked_mul(8)?
+            .checked_mul(RECOVERED_JOIN_PRIORITY)?
             .checked_add(u8::from(extended_join_used).checked_mul(6)?)?
             .checked_add(match carrier {
                 Carrier::OwnedRollingBall { .. } | Carrier::OffsetTensor(..) => 4,
