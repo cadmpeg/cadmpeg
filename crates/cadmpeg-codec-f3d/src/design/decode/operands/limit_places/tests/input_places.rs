@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The places that the locators beside the inputs of a `WorkPlane` and beside
-//! the source bodies of a paste name.
+//! The places that the locators beside the inputs of a `WorkPlane`, beside the
+//! source bodies of a paste and behind the selection of a pattern direction name.
 
 use super::super::input_places::{located_members, Inputs, Paste};
 use super::super::{Reader, BODY_SELECTION_TYPE};
@@ -11,6 +11,7 @@ use crate::metastream::IndexedRecordOffsets;
 use crate::test_support::lp_utf16;
 use crate::test_support::work_plane::{placements, scope_named};
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignInputPlaces;
+use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternDirection;
 
 const INPUTS: [u32; 2] = [120, 130];
 
@@ -186,4 +187,73 @@ fn a_source_body_without_locators_or_in_the_component_of_the_paste_has_no_places
         assert_eq!(only.input, SOURCES[1]);
     }
     assert_eq!(paste([Some(COMPONENT); 2], &SOURCES[..1]), None);
+}
+
+const DIRECTION: u32 = 160;
+
+/// The places of the edge [`INPUTS`]`[0]` of the component `context`, which the
+/// direction record [`DIRECTION`] selects. `flagged` is whether the record stores
+/// a flag byte and three numbers before the selection.
+fn direction(
+    flagged: bool,
+    context: &str,
+    locators: [Option<u32>; 2],
+) -> Option<Vec<DesignInputPlaces>> {
+    let [edge, _] = INPUTS;
+    let mut bytes = locator_at(100, 3, None, &[]);
+    bytes.extend(locator_at(110, 3, Some(0.7), &KEYS));
+    let start = bytes.len();
+    header(&mut bytes, "266", DIRECTION);
+    bytes.extend([0; 10]);
+    bytes.extend(8_u32.to_le_bytes());
+    for value in [0.0_f64, 0.0, 0.1, 16.0, 0.0, 0.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0; 16]);
+    bytes.extend(8_u32.to_le_bytes());
+    if flagged {
+        bytes.push(0);
+        for _ in 0..3 {
+            bytes.extend((-1.0_f64).to_le_bytes());
+        }
+    }
+    bytes.extend(1_u32.to_le_bytes());
+    reference(&mut bytes, edge);
+    for locator in locators {
+        match locator {
+            Some(locator) => reference(&mut bytes, locator),
+            None => bytes.push(0),
+        }
+    }
+    selection(&mut bytes, edge, context);
+    let record = DesignRectangularPatternDirection {
+        record_index: DIRECTION,
+        selection_record_index: edge,
+        selection_kind: 8,
+        entity_kind: 8,
+        origin: crate::test_support::reals([0.0, 0.0, 0.1]),
+        origin_offset: u64::try_from(start + 25).unwrap(),
+        displacement: crate::test_support::reals([16.0, 0.0, 0.0]),
+        displacement_offset: u64::try_from(start + 49).unwrap(),
+        selection_entity: None,
+    };
+    let reader = reader(&bytes);
+    let inputs = reader.direction(SCOPE, &record)?;
+    Some(reader.input_places(&inputs))
+}
+
+#[test]
+fn an_edge_of_another_component_takes_the_places_of_its_direction_record() {
+    for flagged in [false, true] {
+        let places = direction(flagged, COMPONENT, [Some(100), Some(110)]).unwrap();
+        let [only] = <[_; 1]>::try_from(places).unwrap();
+        assert_eq!(only.input, INPUTS[0], "{flagged}");
+        assert_eq!(only.places.group_record_index, DIRECTION, "{flagged}");
+        assert_eq!(only.context_id.as_str(), COMPONENT, "{flagged}");
+        assert!(!only.selects_elsewhere, "{flagged}");
+        assert!(only.places.own.keys.is_empty(), "{flagged}");
+        let own = direction(flagged, ROOT, [Some(100), Some(110)]);
+        assert_eq!(own, Some(Vec::new()), "{flagged}");
+        assert_eq!(direction(flagged, COMPONENT, [None; 2]), None, "{flagged}");
+    }
 }

@@ -1353,8 +1353,9 @@ pub struct DesignParameterScope {
     /// record of its tool.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub combine_tool_places: Vec<super::combine::DesignCombineToolPlaces>,
-    /// The components of a `WorkPlane` or of pasted bodies, and of each input
-    /// that selects a body or its entity in another component.
+    /// The components of a `WorkPlane`, of pasted bodies or of a rectangular
+    /// pattern, and of each input that selects a body or its entity in another
+    /// component.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub input_places: Vec<DesignInputPlaces>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

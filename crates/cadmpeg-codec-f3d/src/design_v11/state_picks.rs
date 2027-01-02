@@ -603,7 +603,10 @@ fn walk_feature_in_scope(
         stream,
         scope_record_index,
         asm_move_face_slots: env.inputs.bound_move_faces.contains(&feature.id),
-        is_datum: matches!(feature.definition.operation, FeatureOperation::Datum(_)),
+        states_component: matches!(
+            feature.definition.operation,
+            FeatureOperation::Datum(_) | FeatureOperation::Pattern(_)
+        ),
         datum_picks: DatumPicks::Other,
         datum_face_normal: None,
         assumed_datum: std::cell::Cell::new(false),
@@ -3482,7 +3485,9 @@ struct FeatureWalker<'a, 'b> {
     stream: &'a str,
     scope_record_index: u32,
     asm_move_face_slots: bool,
-    is_datum: bool,
+    /// Whether the context of a native pick of the feature states the component
+    /// that the readings of its record give.
+    states_component: bool,
     datum_picks: DatumPicks,
     /// The direction of the solved axis that the face of the input is normal
     /// to.
@@ -3513,10 +3518,9 @@ struct FeatureWalker<'a, 'b> {
 
 impl FeatureWalker<'_, '_> {
     /// Whether `pick` selects in another component by a context that replaces the
-    /// readings of its record. An input of a datum states the component that
-    /// those readings give.
+    /// readings of its record.
     fn is_elsewhere(&self, pick: &Picked) -> bool {
-        pick.context.is_some() && !self.is_datum
+        pick.context.is_some() && !self.states_component
     }
 
     fn datum_element(&self) -> bool {

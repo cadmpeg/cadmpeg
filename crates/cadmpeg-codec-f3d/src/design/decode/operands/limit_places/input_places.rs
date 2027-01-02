@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The components of a `WorkPlane` or of pasted bodies, and of the bodies that
-//! their inputs select in another component
+//! The components of a `WorkPlane`, of pasted bodies or of a rectangular pattern,
+//! and of the bodies that their inputs select in another component
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -15,20 +15,30 @@ use crate::container::ContainerScan;
 use crate::design::decode::body_consumers::OPERAND_GROUP_TYPE_GUID;
 use crate::design::decode::placement_construction::work_planes::unique_placement;
 use crate::design::decode::scopes::base_feature::PASTE_BODIES_TYPE_GUID;
+use crate::layout::{
+    rectangular_pattern_compact_extent_direction_record as compact,
+    rectangular_pattern_direction_record as direction_frame,
+};
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::{
     DesignInputPlaces, DesignProfilePlaces,
 };
+use cadmpeg_f3d_native::records::feature::patterns::{
+    DesignRectangularPatternConstruction, DesignRectangularPatternDirection,
+};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 
 /// Offset of the presence byte of the property block of a record.
 const PROPERTIES: usize = 20;
+/// Offset of the selection count of a direction record that stores a flag byte
+/// before its three numbers.
+const FLAGGED_COUNT: usize = direction_frame::SELECTION_COUNT + 1;
 
-/// Read the components of each `WorkPlane` and of each paste of copies that
-/// stores two locators behind its inputs.
+/// Read the components of each `WorkPlane`, of each paste of copies and of each
+/// pattern direction that stores two locators behind its inputs.
 pub(crate) fn bind(
     scan: &ContainerScan<'_>,
     scopes: &mut [DesignParameterScope],
@@ -41,7 +51,10 @@ pub(crate) fn bind(
         };
         let plane = Inputs::of_plane(scope, placements);
         let paste = Paste::of(scope);
-        if plane.is_none() && paste.is_none() {
+        let directions = scope
+            .rectangular_pattern_construction()
+            .map_or(&[][..], DesignRectangularPatternConstruction::directions);
+        if plane.is_none() && paste.is_none() && directions.is_empty() {
             continue;
         }
         let reader = match readers.entry(stream) {
@@ -53,8 +66,12 @@ pub(crate) fn bind(
         };
         if let Some(reader) = reader {
             let pasted = paste.and_then(|paste| reader.pasted(&paste));
+            let directions = directions
+                .iter()
+                .filter_map(|direction| reader.direction(scope.record_index, direction));
             let inputs = plane.into_iter().chain(pasted.into_iter().flatten());
             scope.input_places = inputs
+                .chain(directions)
                 .flat_map(|inputs| reader.input_places(&inputs))
                 .collect();
         }
@@ -123,6 +140,31 @@ pub(super) fn located_members(bytes: &[u8], mut at: usize) -> Option<(Vec<u32>, 
 }
 
 impl Reader<'_> {
+    /// The selection of `direction` and the two locators behind it. `holder` is
+    /// the scope of the pattern.
+    pub(super) fn direction(
+        &self,
+        holder: u32,
+        direction: &DesignRectangularPatternDirection,
+    ) -> Option<Inputs> {
+        let origin = usize::try_from(direction.origin_offset).ok()?;
+        let record = self
+            .bytes
+            .get(origin.checked_sub(direction_frame::ORIGIN)?..)?;
+        let selection = direction.selection_record_index;
+        let locators = [compact::SELECTION_COUNT, FLAGGED_COUNT]
+            .into_iter()
+            .filter_map(|count_at| located_members(record, count_at))
+            .find(|(members, _)| *members == [selection])?
+            .1;
+        Some(Inputs {
+            holder,
+            group: direction.record_index,
+            selections: vec![(selection, selection)],
+            locators,
+        })
+    }
+
     /// The body groups of `paste` that store two locators, each with its source
     /// body.
     pub(super) fn pasted(&self, paste: &Paste) -> Option<Vec<Inputs>> {

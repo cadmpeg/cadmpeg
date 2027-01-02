@@ -60,6 +60,60 @@ fn the_places_of_a_plane_belong_to_one_input_and_its_placement_and_differ() {
 }
 
 #[test]
+fn the_places_of_a_pattern_belong_to_a_direction_record_and_its_selection() {
+    use cadmpeg_f3d_native::records::feature::patterns::{
+        DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
+        DesignRectangularPatternDirection,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+
+    let hold = |places: &[(u32, u32, &[&str])]| {
+        let construction = DesignRectangularPatternConstruction::try_from(
+            DesignRectangularPatternConstructionWire {
+                u_count: 2,
+                v_count: 1,
+                u_extent: 1.5,
+                v_extent: 0.0,
+                owner_record_indices: [11, 12, 13, 14],
+                value_offsets: [100, 108, 116, 124],
+                instances: None,
+                instance_search_cap: None,
+                directions: vec![DesignRectangularPatternDirection {
+                    record_index: 20,
+                    selection_record_index: 23,
+                    selection_kind: 8,
+                    entity_kind: 8,
+                    origin: crate::test_support::reals([0.0; 3]),
+                    origin_offset: 25,
+                    displacement: crate::test_support::reals([1.0, 0.0, 0.0]),
+                    displacement_offset: 49,
+                    selection_entity: None,
+                }],
+                secondary_direction: None,
+                distribution: None,
+            },
+        )
+        .unwrap();
+        let mut scope = DesignParameterScope::try_empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#40",
+            DesignScopePayload::RPattern(Some(construction)),
+            40,
+        )
+        .unwrap();
+        scope.input_places = places
+            .iter()
+            .map(|(input, group, source)| located(*input, *group, source))
+            .collect();
+        input_places_hold(&scope)
+    };
+    assert!(hold(&[(23, 20, &["1"])]));
+    assert!(!hold(&[(23, 20, &["1"]), (23, 20, &["2"])]));
+    assert!(!hold(&[(23, 21, &["1"])]));
+    assert!(!hold(&[(24, 20, &["1"])]));
+    assert!(!hold(&[(23, 20, &[])]));
+}
+
+#[test]
 fn the_places_of_a_paste_belong_to_a_source_body_and_to_one_body_group() {
     use cadmpeg_f3d_native::records::feature::base_feature::{
         DesignBaseFeatureConstruction, DesignPasteSource,
