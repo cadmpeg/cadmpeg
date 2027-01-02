@@ -630,6 +630,9 @@ pub(crate) enum SldprtLossCode {
     /// Fillets of two distances whose sides the decoder takes from the order of
     /// the distances.
     DesignFilletDistanceSideAssumed => ("design.fillet-distance-side-assumed", Warning, DecodeDiagnostic),
+    /// Fillets and chamfers that name loops, which the decoder takes for all the edges of each
+    /// loop, by the faces that the reference of the loop names.
+    DesignLoopEdgesAssumed => ("design.loop-edges-assumed", Warning, DecodeDiagnostic),
     /// Split lines whose projection the decoder takes to run both ways or one way
     /// along the normal of the sketch, by one byte.
     DesignSplitLineDirectionAssumed => ("design.split-line-direction-assumed", Warning, DecodeDiagnostic),
@@ -1244,6 +1247,7 @@ mod tests {
                 "design.composite-curve-list-assumed",
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
+                "design.loop-edges-assumed",
                 "design.split-line-direction-assumed",
                 "design.draft-side-native",
                 "design.draft-pull-sense-assumed",
