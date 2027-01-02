@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record identities and located payloads with flat wire fields.
 
+use cadmpeg_core::text::is_lower_hex_digit;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
@@ -30,11 +31,7 @@ impl TryFrom<String> for RecordTypeId {
     type Error = &'static str;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if value.len() == 32
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
+        if value.len() == 32 && value.bytes().all(is_lower_hex_digit) {
             Ok(Self(value))
         } else {
             Err("type_id must contain 32 lowercase hexadecimal digits")

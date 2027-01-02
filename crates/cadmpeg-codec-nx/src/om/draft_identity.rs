@@ -6,6 +6,7 @@
 use super::compact::{CompactIndexAtom, NullableCompactIndex};
 use super::discriminators::DraftIdentityBranch;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::text::is_lower_hex_digit;
 use serde::Serialize;
 
 /// Decoded prefix fields used only at the native wire boundary.
@@ -149,7 +150,7 @@ impl DraftIdentityFrame {
         let tail = bytes.get(start..)?;
         let len = tail
             .iter()
-            .take_while(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+            .take_while(|&&byte| is_lower_hex_digit(byte))
             .count();
         if len == 0 || tail.get(len) != Some(&b'?') {
             return None;
@@ -178,11 +179,7 @@ impl DraftIdentityFrame {
         if parsed.form() != form {
             return Err("form disagrees with prefix");
         }
-        if identity.is_empty()
-            || !identity
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
+        if identity.is_empty() || !identity.bytes().all(is_lower_hex_digit) {
             return Err("identity must contain nonempty lowercase hexadecimal digits");
         }
         let identity_offset = super::checked_relocate(offset, parsed.byte_len())

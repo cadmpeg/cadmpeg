@@ -7,6 +7,7 @@
 //! keyed to the document, `plugins/` the data of application plugins, and
 //! `provenance/` the signed save log.
 
+use cadmpeg_core::text::is_lower_hex_digit;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::ArchiveSnapshot;
@@ -87,11 +88,7 @@ impl BlobName {
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let (digest, extension) = name.strip_prefix(BLOB_PREFIX)?.split_once('.')?;
         let kind = BlobKind::of_extension(extension)?;
-        (digest.len() == BLOB_DIGEST_LEN
-            && digest
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
-        .then(|| Self {
+        (digest.len() == BLOB_DIGEST_LEN && digest.bytes().all(is_lower_hex_digit)).then(|| Self {
             digest: digest.to_owned(),
             kind,
         })

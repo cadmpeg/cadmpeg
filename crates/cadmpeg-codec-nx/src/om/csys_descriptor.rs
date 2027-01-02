@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::is_lower_hex_digit;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -18,7 +19,7 @@ impl Serialize for CsysIdentity {
 impl TryFrom<String> for CsysIdentity {
     type Error = &'static str;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if !(30..=32).contains(&value.len()) || !value.bytes().all(is_identity_byte) {
+        if !(30..=32).contains(&value.len()) || !value.bytes().all(is_lower_hex_digit) {
             return Err("identity must contain 30 through 32 lowercase hexadecimal digits");
         }
         Ok(Self(value))
@@ -29,10 +30,6 @@ impl CsysIdentity {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
-}
-
-fn is_identity_byte(byte: u8) -> bool {
-    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,12 +45,12 @@ impl CsysDescriptor {
         super::unique_candidate(
             std::iter::from_fn(|| {
                 let tail = bytes.get(at..)?;
-                let rel_start = tail.iter().position(|&b| is_identity_byte(b))?;
+                let rel_start = tail.iter().position(|&b| is_lower_hex_digit(b))?;
                 let start = at.checked_add(rel_start)?;
                 let run_len = tail
                     .get(rel_start..)?
                     .iter()
-                    .take_while(|&&b| is_identity_byte(b))
+                    .take_while(|&&b| is_lower_hex_digit(b))
                     .count();
                 let end = start.checked_add(run_len)?;
                 at = end;

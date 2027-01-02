@@ -353,6 +353,11 @@ pub fn stored_guid_text(bytes: [u8; 16]) -> String {
     guid_text(swap_guid_fields(bytes))
 }
 
+/// Whether `byte` is a decimal digit or a lowercase hexadecimal letter.
+pub const fn is_lower_hex_digit(byte: u8) -> bool {
+    matches!(byte, b'0'..=b'9' | b'a'..=b'f')
+}
+
 /// The value of one hexadecimal digit of either case.
 pub const fn hex_value(byte: u8) -> Option<u8> {
     let (first, value) = match byte {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed-width lowercase hexadecimal identities.
 
+use cadmpeg_core::text::is_lower_hex_digit;
 use serde::{Deserialize, Serialize};
 
 /// A saved-toggle identity encoded as 32 lowercase hexadecimal digits.
@@ -48,10 +49,7 @@ impl std::fmt::Display for ToggleId {
 }
 
 fn is_lowercase_hex(value: &str, digits: usize) -> bool {
-    value.len() == digits
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    value.len() == digits && value.bytes().all(is_lower_hex_digit)
 }
 
 #[cfg(test)]

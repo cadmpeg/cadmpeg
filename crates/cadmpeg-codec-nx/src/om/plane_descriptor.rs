@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::compact::CompactIndexAtom;
+use cadmpeg_core::text::is_lower_hex_digit;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PlaneDescriptor {
@@ -19,11 +20,7 @@ impl PlaneDescriptor {
         }
         let delimiter = bytes.iter().position(|byte| *byte == b'?')?;
         let identity = bytes.get(..delimiter)?;
-        if identity.is_empty()
-            || !identity
-                .iter()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
-        {
+        if identity.is_empty() || !identity.iter().all(|&byte| is_lower_hex_digit(byte)) {
             return None;
         }
         let suffix = bytes.get(delimiter..)?;

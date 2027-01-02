@@ -4,7 +4,7 @@
 use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_core::text::hex_number;
+use cadmpeg_core::text::{hex_number, is_lower_hex_digit};
 use cadmpeg_core::CodecError;
 
 use base64::Engine;
@@ -259,7 +259,9 @@ impl Reader<'_> {
         let end = self
             .rest
             .char_indices()
-            .take_while(|(i, c)| matches!(c, '0'..='9' | 'a'..='f') || (*i == 0 && *c == '-'))
+            .take_while(|(i, c)| {
+                u8::try_from(*c).is_ok_and(is_lower_hex_digit) || (*i == 0 && *c == '-')
+            })
             .last()
             .and_then(|(i, _)| i.checked_add(1))
             .ok_or_else(refused)?;

@@ -14,6 +14,7 @@
 //! concatenated with its owning occurrence's reference.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::is_lower_hex_digit;
 use std::collections::BTreeMap;
 
 use crate::model::common::Uuid128;
@@ -68,10 +69,7 @@ pub(super) fn identifier_of(node_name: &str) -> Option<&str> {
     if suffix.len() < 2 || (suffix.len() & 1) != 0 {
         return None;
     }
-    if suffix
-        .bytes()
-        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-    {
+    if suffix.bytes().all(is_lower_hex_digit) {
         Some(suffix)
     } else {
         None

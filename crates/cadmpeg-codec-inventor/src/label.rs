@@ -3,6 +3,7 @@
 //! and the linked header that joins a label to its owner.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::{hex_array, is_lower_hex_digit};
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{unique_index, DecodeContext, View};
@@ -53,28 +54,12 @@ impl TryFrom<String> for ClassId {
     type Error = String;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if value.len() != 32
-            || !value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
-            return Err("class_id must contain 32 lowercase hexadecimal digits".into());
-        }
-        let mut bytes = [0; 16];
-        for (byte, digits) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
-            let digit = |digit: u8| match digit {
-                b'0'..=b'9' => digit.checked_sub(b'0'),
-                b'a'..=b'f' => digit.checked_sub(b'a').and_then(|v| v.checked_add(10)),
-                _ => None,
-            };
-            let hi = digit(digits[0]).ok_or_else(|| {
-                "class_id must contain 32 lowercase hexadecimal digits".to_owned()
-            })?;
-            let lo = digit(digits[1]).ok_or_else(|| {
-                "class_id must contain 32 lowercase hexadecimal digits".to_owned()
-            })?;
-            *byte = (hi << 4) | lo;
-        }
+        let bytes = value
+            .bytes()
+            .all(is_lower_hex_digit)
+            .then(|| hex_array::<16>(value.as_bytes()))
+            .flatten()
+            .ok_or_else(|| "class_id must contain 32 lowercase hexadecimal digits".to_owned())?;
         Ok(Self(bytes.into()))
     }
 }

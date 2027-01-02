@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::text::push_lower_hex;
+use cadmpeg_core::text::{is_lower_hex_digit, push_lower_hex};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// A SHA-256 digest spelled as exactly 64 lowercase hexadecimal characters.
@@ -70,11 +70,7 @@ impl TryFrom<String> for Sha256Digest {
     type Error = InvalidSha256Digest;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        if text.len() == 64
-            && text
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-        {
+        if text.len() == 64 && text.bytes().all(is_lower_hex_digit) {
             Ok(Self(text))
         } else {
             Err(InvalidSha256Digest)
