@@ -65,10 +65,7 @@ pub(super) fn state(
     }
     let reach = sole.and_then(|places| source.read.profile_reach(places, source.component, picks));
     let Some(reach) = reach else {
-        if !source
-            .read
-            .profiles_stand(stored, source.component, picks, agree)
-        {
+        if !needs_no_context(stored, picks, source) {
             source.unread.push(HOLDER);
         }
         return;
@@ -123,6 +120,15 @@ fn coincides(places: &DesignProfilePlaces) -> bool {
         .source
         .placement_in(&places.own)
         .is_some_and(|picked| agree(Transform::identity(), picked))
+}
+
+/// Whether `picks` need no context: the component of each one and the component
+/// of the feature had one frame at the pick, and they have it now.
+fn needs_no_context(stored: &[DesignProfilePlaces], picks: &[Picked], source: &Source<'_>) -> bool {
+    stored.iter().all(coincides)
+        && source
+            .read
+            .profiles_stand(stored, source.component, picks, agree)
 }
 
 /// The record that names `pick`.
@@ -274,11 +280,7 @@ pub(in crate::design_v11) fn state_revolve(
             .all(|places| stands(places, source)),
         None => {
             stored.iter().all(|places| stands(places, source))
-                && (held.is_empty()
-                    || picks.is_empty()
-                    || source
-                        .read
-                        .profiles_stand(&held, source.component, &picks, agree))
+                && (held.is_empty() || picks.is_empty() || needs_no_context(&held, &picks, source))
         }
     };
     if !stands {
@@ -336,10 +338,7 @@ pub(in crate::design_v11) fn state_split(
     let places = stored.find(|places| places.group_record_index == record)?;
     let Some(reach) = source.read.profile_reach(places, source.component, picks) else {
         let stored = std::slice::from_ref(places);
-        if !source
-            .read
-            .profiles_stand(stored, source.component, picks, agree)
-        {
+        if !needs_no_context(stored, picks, source) {
             source.unread.push(OPERAND_HOLDER);
         }
         return Some(record);

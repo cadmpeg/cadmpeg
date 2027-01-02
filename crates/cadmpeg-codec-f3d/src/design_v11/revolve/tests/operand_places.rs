@@ -176,21 +176,21 @@ fn a_profile_and_an_axis_of_different_components_state_no_placement() {
             .operand_places
             .remove(0);
     };
-    let cases: [(Change, f64, bool); 9] = [
-        (profile_alone, 10.0, false),
-        (profile_alone, 30.0, true),
-        (axis_alone, 30.0, true),
-        (other_component, 30.0, true),
-        (other_placement, 10.0, true),
-        (no_component, 10.0, false),
-        (no_component, 30.0, true),
-        (own_sketch, 10.0, false),
-        (own_sketch, 30.0, true),
+    let cases: [(Change, f64); 9] = [
+        (profile_alone, 10.0),
+        (profile_alone, 30.0),
+        (axis_alone, 30.0),
+        (other_component, 30.0),
+        (other_placement, 10.0),
+        (no_component, 10.0),
+        (no_component, 30.0),
+        (own_sketch, 10.0),
+        (own_sketch, 30.0),
     ];
-    for (change, z, charged) in cases {
+    for (change, z) in cases {
         let mut document = of_root_sketch(z);
         change(&mut document);
-        assert_charged_alone(&document.stated(), charged);
+        assert_charged_alone(&document.stated(), true);
     }
 }
 
