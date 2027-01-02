@@ -909,7 +909,7 @@ fn sweep_orientation_charges_one_eval_along_v_while_moments_use_quadrature() {
             work: &slice,
         };
         let frame = FluxFrame {
-            chart: &chart,
+            chart,
             origin: Point3::new(0.0, 0.0, 0.0),
             scale: 20.0,
             reach: 20.0,
