@@ -109,9 +109,9 @@ pub(crate) fn scan(bytes: &[u8]) -> Vec<DatumIndexLane> {
         let Some(mut at) = start.checked_add(2_usize) else {
             continue;
         };
-        if declared_count.checked_sub(1_u8).is_none() {
+        let Some(expected) = declared_count.checked_sub(1_u8) else {
             continue;
-        }
+        };
         let mut indices = Vec::new();
         let mut complete = true;
         for _ in 1..declared_count {

@@ -80,7 +80,7 @@ pub(super) fn read_trailing_row_table<Row, const WINDOW: usize>(
             }
         }
     }
-    let (start, Run { end, rows: count }) = best?;
+    let (start, Run { end, .. }) = best?;
     let mut rows = Vec::new();
     let mut cursor = start;
     while cursor < end {
