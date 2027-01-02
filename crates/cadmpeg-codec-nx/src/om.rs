@@ -262,10 +262,10 @@ pub(crate) fn checked_relocate(base: u64, offset: usize) -> Option<u64> {
     base.checked_add(cadmpeg_core::decode::u64_from_index(offset))
 }
 
-pub(super) fn read_fixed_array<T, const N: usize>(
-    bytes: &[u8],
+pub(super) fn read_fixed_array<'a, T, const N: usize>(
+    bytes: &'a [u8],
     at: &mut usize,
-    mut read_one: impl FnMut(&[u8], usize) -> Option<(T, usize)>,
+    mut read_one: impl FnMut(&'a [u8], usize) -> Option<(T, usize)>,
 ) -> Option<[T; N]> {
     let mut out = Vec::with_capacity(N);
     for _ in 0..N {
@@ -3272,7 +3272,9 @@ pub(crate) fn counted_record_references(
     let mut at: usize = 0;
     while at < bytes.len() {
         let list = compact::read_counted(bytes, at, |at, tail| {
-            let &[0x90, high, low] = tail.first_chunk()?;
+            let &[0x90, high, low] = tail.first_chunk()? else {
+                return None;
+            };
             let value = u16::from_be_bytes([high, low]);
             (usize::from(value) < record_count).then_some(())?;
             let offset = base_offset.checked_add(at)?;

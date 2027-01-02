@@ -134,11 +134,7 @@ pub(in crate::native) fn feature_surface_construction_branches(
     collect_operation_records(
         container,
         "surface-construction-branch",
-        |_section,
-         record,
-         entry_offset,
-         (section_key, operation_ordinal),
-         (id, operation_label)| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let mut branches = Vec::new();
             let Some(group) = surface_feature_payload_branches(record.payload_view()) else {
                 return Ok(Vec::new());

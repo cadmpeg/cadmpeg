@@ -65,7 +65,7 @@ use crate::native::om::{
 };
 use crate::native::segments::{segment_om_links, SegmentBodyBinding, SegmentOmLink};
 use crate::om::binary64_pair::{
-    Binary64Pair, DatumPlanePairForm, ObjectPairForm, SketchBinary64PairForm,
+    Binary64Pair, DatumPlanePairForm, ObjectPairForm, SketchPairLayout,
 };
 use crate::om::compact::CompactIndexAtom;
 use crate::om::compact::CountedIndexMembers;
@@ -1215,7 +1215,7 @@ impl TryFrom<FeaturePayloadScalarPairWire> for FeaturePayloadScalarPair {
             } => FeatureScalarPairPayload::Construction {
                 construction_payload,
                 frame: frame(
-                    SketchBinary64PairForm::try_from(discriminator.as_slice())?,
+                    SketchPairLayout::try_from(discriminator.as_slice())?,
                     wire.payload_offset,
                     atoms,
                     wire.value_payload_offsets,
@@ -1278,7 +1278,7 @@ pub(super) enum FeatureScalarPairPayload {
     },
     Construction {
         construction_payload: String,
-        frame: Binary64Pair<SketchBinary64PairForm, u64>,
+        frame: Binary64Pair<SketchPairLayout, u64>,
     },
     SurfaceConstruction {
         surface_construction_payload: String,
@@ -4700,11 +4700,7 @@ pub(super) fn feature_operation_common_frames(
     collect_operation_records(
         container,
         "operation-common-frame",
-        |_section,
-         record,
-         entry_offset,
-         (section_key, operation_ordinal),
-         (id, operation_label)| {
+        |_section, record, entry_offset, (section_key, operation_ordinal), (id, _)| {
             let mut frames = Vec::new();
             let decoded = crate::om::operation_common_frames(record.payload_view());
             for (ordinal, frame) in decoded.into_iter().enumerate() {
@@ -4860,11 +4856,7 @@ pub(super) fn feature_payload_strings(
     collect_operation_records(
         container,
         "payload-string",
-        |_section,
-         record,
-         entry_offset,
-         (section_key, operation_ordinal),
-         (id, operation_label)| {
+        |_section, record, entry_offset, (section_key, operation_ordinal), (id, _)| {
             let mut strings = Vec::new();
             let values = crate::om::operation_payload_strings(record.payload_view());
             for (ordinal, value) in values.into_iter().enumerate() {
@@ -4907,11 +4899,7 @@ where
     collect_operation_records(
         container,
         id_kind,
-        |_section,
-         record,
-         entry_offset,
-         (section_key, operation_ordinal),
-         (id, operation_label)| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let mut references = Vec::new();
             for (ordinal, reference) in extract(record.body_view()) {
                 let ordinal_u32 = match ordinal {
@@ -5138,11 +5126,7 @@ pub(super) fn feature_input_blocks(
     collect_operation_records(
         container,
         "input-block",
-        |_section,
-         record,
-         entry_offset,
-         (section_key, operation_ordinal),
-         (id, operation_label)| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let mut inputs = Vec::new();
             let label = record.label();
             for (input_slot, object) in HeaderSlot::ALL.into_iter().zip(label.header.objects().0) {
@@ -5828,11 +5812,7 @@ fn collect_resolved_feature_references<E, R>(
     collect_operation_records(
         container,
         id_kind,
-        |_section,
-         record,
-         entry_offset,
-         (section_key, operation_ordinal),
-         (id, operation_label)| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let mut references = Vec::new();
             let Some(decoded) = decode(record.payload_view(), entry_offset)? else {
                 return Ok(Vec::new());

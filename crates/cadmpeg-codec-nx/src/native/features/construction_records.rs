@@ -639,11 +639,7 @@ pub(in crate::native) fn feature_operation_body_scalar_triples(
     collect_operation_records(
         container,
         "operation-body-scalar-triple",
-        |_section,
-         record,
-         entry_offset,
-         (section_key, operation_ordinal),
-         (id, operation_label)| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let mut triples = Vec::new();
             let rows =
                 crate::om::body_scalar_triple::operation_body_scalar_triples(record.body_view());
@@ -673,11 +669,7 @@ pub(in crate::native) fn feature_operation_body_members(
     collect_operation_records(
         container,
         "operation-body-member",
-        |_section,
-         record,
-         entry_offset,
-         (section_key, operation_ordinal),
-         (id, operation_label)| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let mut members = Vec::new();
             let groups = crate::om::operation_body_members(record.body_view());
             for group in groups {
@@ -776,11 +768,7 @@ pub(in crate::native) fn feature_operation_body_11_continuations(
     collect_operation_records(
         container,
         "trim-body-11-continuation",
-        |_section,
-         record,
-         entry_offset,
-         (section_key, operation_ordinal),
-         (id, operation_label)| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let mut continuations = Vec::new();
             let rows = crate::om::operation_body_11_continuations(record.body_view());
             for continuation in rows {
@@ -820,11 +808,7 @@ pub(in crate::native) fn feature_operation_body_reference_lanes(
     collect_operation_records(
         container,
         "operation-body-reference-lane",
-        |_section,
-         record,
-         entry_offset,
-         (section_key, operation_ordinal),
-         (id, operation_label)| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let mut lanes = Vec::new();
             let parsed = crate::om::operation_body_reference_lanes(record.body_view());
             for lane in parsed {
