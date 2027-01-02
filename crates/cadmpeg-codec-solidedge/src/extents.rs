@@ -839,8 +839,7 @@ fn extrude(
         .ok_or_else(|| format!("the extent kind {kind} is not 13, 14, 16 or 72"))?;
         match (limit, both) {
             (Limit::Amount(amount), true) => Span::symmetric(amount, SymmetricMeasure::Total),
-            (limit @ Limit::ThroughAll, true) => Span::each_side(limit),
-            (limit, true) => Span::symmetric_limit(limit),
+            (limit, true) => Span::each_side(limit),
             (limit, false) => Span::one_side(limit),
         }
     };

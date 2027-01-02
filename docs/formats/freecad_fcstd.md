@@ -3537,7 +3537,8 @@ Stored `Angle` and `Angle2` values use degrees. Let `A = Angle*pi/180` and
 `B = Angle2*pi/180`. Neutral angular extents and endpoints use radians.
 PartDesign `Type=0` uses `A`. With `Midplane=false`, the side starts at zero and ends at `A`.
 With `Midplane=true`, the sides start at zero and end at `A/2` and `-A/2`; the symmetric
-extent stores the total angle `A`. `Type=4` uses two independent sides: the first starts at
+extent stores the total angle `A`. For `Type` 1, 2 and 3, `Midplane=true` mirrors the termination
+at the sketch plane, and a groove through all stays one full turn. `Type=4` uses two independent sides: the first starts at
 zero and ends at `A`; the second starts at zero and ends at `-B`.
 These signed endpoints use the neutral axis after reversal. Part `Symmetric` uses the same
 symmetric total-angle convention. Neutral fixed angular magnitudes are strictly positive and

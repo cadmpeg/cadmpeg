@@ -2062,7 +2062,10 @@ fn extrude(
                     measure,
                 )
             }
-            None => Span::between(termination()?, termination()?),
+            None => match termination()? {
+                Limit::ThroughAll => Span::each_side(Limit::ThroughAll),
+                other => Span::symmetric_limit(other),
+            },
         }
     } else if let Some(second) = second {
         let second = second?;
