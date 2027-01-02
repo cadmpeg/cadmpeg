@@ -257,14 +257,6 @@ impl RevolvedForm {
             across if across <= EPS_ON_AXIS * largest => 0.0,
             across => across,
         };
-        // A point within rounding of the center of a sphere or of the tube of a
-        // torus has no nearest direction.
-        if let RevolvedProfile::Circular { offset, radius } = self.profile {
-            let center = sheet_center(offset, radius, height, across);
-            if (across - center).portable_hypot(height) <= EPS_ON_AXIS * largest {
-                return None;
-            }
-        }
         let foot = self.meridian_foot(height, across, nappe);
         // The foot is a correction of `point`, so that an origin far from the
         // point adds no rounding to it.
@@ -514,6 +506,14 @@ mod tests {
                 "{point:?}: {distance}"
             );
         }
+    }
+
+    #[test]
+    fn a_ball_centre_beside_the_circle_of_a_tube_keeps_a_foot() {
+        // A ball as large as the tube rolls with its centre on that circle.
+        let centre = Point3::new(70.7 + 3.0e-14, 0.0, 0.0);
+        let foot = torus(70.7, 0.7).foot(centre, None).expect("a foot").get();
+        assert!((foot.distance(centre) - 0.7).abs() <= 1.0e-12, "{foot:?}");
     }
 
     #[test]

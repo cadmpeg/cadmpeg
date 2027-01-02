@@ -539,7 +539,7 @@ fn a_foot_on_a_spindle_torus_is_on_the_nearer_sheet() {
 }
 
 #[test]
-fn a_point_within_rounding_of_an_axis_or_center_has_no_foot() {
+fn a_point_within_rounding_of_an_axis_or_at_a_center_has_no_foot() {
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     let (axis, reference) = axis_frame();
@@ -555,7 +555,7 @@ fn a_point_within_rounding_of_an_axis_or_center_has_no_foot() {
         None
     );
     assert_eq!(
-        super::analytic_surface_foot(&sphere, Point3::new(10.0, 1.0e-15, 0.0)),
+        super::analytic_surface_foot(&sphere, Point3::new(10.0, 0.0, 0.0)),
         None
     );
 }
