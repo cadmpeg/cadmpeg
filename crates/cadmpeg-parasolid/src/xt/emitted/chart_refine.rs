@@ -765,11 +765,13 @@ fn track_point(
     point: Point3,
 ) -> Option<(Point3, Vector3)> {
     blend.allow_station();
+    super::blend_fit::probe::add(super::blend_fit::probe::CHART_TRACK, 1);
     blend.track_point(side, point)
 }
 
 fn pipe_foot(blend: &BlendGeometry<'_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
     blend.allow_station();
+    super::blend_fit::probe::add(super::blend_fit::probe::CHART_PIPE, 1);
     blend.pipe_foot(point)
 }
 

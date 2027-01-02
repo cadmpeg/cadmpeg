@@ -30,6 +30,208 @@ use super::blend_patches::{
 use super::replay_solves::{Budget, CompactInputKey, KeySink, Memo};
 use super::spine_samples::{closed_form_parameter, gap_squared, SpineSamples, SPINE_SECTION_STEPS};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FilletMode {
+    Old,
+    Direct,
+    Joint,
+    JointSpineOpt,
+    JointNoCache,
+    Compare,
+}
+
+impl FilletMode {
+    pub(crate) fn current() -> Self {
+        static MODE: std::sync::OnceLock<FilletMode> = std::sync::OnceLock::new();
+        *MODE.get_or_init(|| match std::env::var("FILLET_MODE").as_deref() {
+            Ok("direct") => Self::Direct,
+            Ok("joint") => Self::Joint,
+            Ok("joint_spineopt") => Self::JointSpineOpt,
+            Ok("joint_nocache") => Self::JointNoCache,
+            Ok("compare") => Self::Compare,
+            _ => Self::Old,
+        })
+    }
+}
+
+pub(crate) mod probe {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    pub(crate) const SOLVES: usize = 0;
+    pub(crate) const EXACT_HIT: usize = 1;
+    pub(crate) const UNCOVERED: usize = 2;
+    pub(crate) const MISSING: usize = 3;
+    pub(crate) const CAPPED: usize = 4;
+    pub(crate) const SOLVE_SPINE: usize = 5;
+    pub(crate) const SPINE_SOLVES: usize = 6;
+    pub(crate) const PIPE_FOOT: usize = 7;
+    pub(crate) const EDGE_FOOT: usize = 8;
+    pub(crate) const BLEND_SIDE: usize = 9;
+    pub(crate) const NURBS_FOOT: usize = 10;
+    pub(crate) const NEWTON: usize = 11;
+    pub(crate) const FITS: usize = 12;
+    pub(crate) const SECTIONS: usize = 13;
+    pub(crate) const NONPOLY_GEOM: usize = 14;
+    pub(crate) const POLY_GEOM: usize = 15;
+    pub(crate) const CHART_PIPE: usize = 16;
+    pub(crate) const CHART_TRACK: usize = 17;
+    pub(crate) const SHARED_SPINE_CALL: usize = 18;
+    pub(crate) const SOLVE_SPINE_EMPTY: usize = 19;
+    pub(crate) const FB_OK: usize = 20;
+    pub(crate) const FB_FAIL: usize = 21;
+    pub(crate) const NURBS_IN_SOLVE: usize = 22;
+    pub(crate) const NURBS_IN_MEMBER: usize = 23;
+    pub(crate) const NURBS_IN_MEMBER_SIDE: usize = 24;
+    pub(crate) const NURBS_IN_CONTACT: usize = 25;
+    pub(crate) const NURBS_IN_EXACT_TRACK: usize = 26;
+    pub(crate) const NURBS_IN_CLOSING: usize = 27;
+    pub(crate) const NURBS_IN_TRACK_FD: usize = 28;
+    pub(crate) const NURBS_IN_JOINT: usize = 29;
+    pub(crate) const NURBS_IN_DIRECT_PIPE: usize = 30;
+    pub(crate) const NURBS_IN_DIRECT_TRACK: usize = 31;
+    pub(crate) const ANALYTIC_FOOT: usize = 32;
+    pub(crate) const CONTACT_REUSED: usize = 33;
+    pub(crate) const DIRECT_PIPE_OK: usize = 34;
+    pub(crate) const DIRECT_PIPE_STEPS: usize = 35;
+    pub(crate) const DIRECT_PIPE_FB_DEGEN: usize = 36;
+    pub(crate) const DIRECT_PIPE_FB_FAIL: usize = 37;
+    pub(crate) const DIRECT_PIPE_ENDPOINT: usize = 38;
+    pub(crate) const DIRECT_PIPE_SWITCH: usize = 39;
+    pub(crate) const DIRECT_TRACK_OK: usize = 40;
+    pub(crate) const DIRECT_TRACK_STEPS: usize = 41;
+    pub(crate) const DIRECT_TRACK_FB: usize = 42;
+    pub(crate) const JOINT_OK: usize = 43;
+    pub(crate) const JOINT_STEPS: usize = 44;
+    pub(crate) const JOINT_FB: usize = 45;
+    pub(crate) const EXACT_NEWTON_OK: usize = 46;
+    pub(crate) const EXACT_NEWTON_STEPS: usize = 47;
+    pub(crate) const CMP_PIPE_BOTH: usize = 48;
+    pub(crate) const CMP_PIPE_OLD_ONLY: usize = 49;
+    pub(crate) const CMP_PIPE_NEW_ONLY: usize = 50;
+    pub(crate) const CMP_PIPE_NONE: usize = 51;
+    pub(crate) const CMP_PIPE_GT_1E5: usize = 52;
+    pub(crate) const CMP_PIPE_GT_1E7: usize = 53;
+    pub(crate) const CMP_PIPE_GT_1E9: usize = 54;
+    pub(crate) const CMP_PIPE_WORSE_RES: usize = 55;
+    pub(crate) const CMP_TRACK_BOTH: usize = 56;
+    pub(crate) const CMP_TRACK_OLD_ONLY: usize = 57;
+    pub(crate) const CMP_TRACK_NEW_ONLY: usize = 58;
+    pub(crate) const CMP_TRACK_GT_1E5: usize = 59;
+    pub(crate) const CMP_TRACK_GT_1E7: usize = 60;
+    pub(crate) const CMP_JOINT_BOTH: usize = 61;
+    pub(crate) const CMP_JOINT_OLD_ONLY: usize = 62;
+    pub(crate) const CMP_JOINT_NEW_ONLY: usize = 63;
+    pub(crate) const CMP_JOINT_GT_1E5: usize = 64;
+    pub(crate) const CMP_JOINT_GT_1E7: usize = 65;
+    pub(crate) const NURBS_IN_TRACK_OLD: usize = 66;
+    pub(crate) const NURBS_IN_PAIR: usize = 67;
+    pub(crate) const TRACK_FOOT_CALLS: usize = 68;
+    pub(crate) const MEMBER_CALLS: usize = 69;
+    pub(crate) const MEMBER_SIDE_CALLS: usize = 70;
+    pub(crate) const MEMBER_SIDE_POINTS: usize = 71;
+    pub(crate) const EXACT_HIT_MULTI: usize = 72;
+    pub(crate) const JOINT_CALLS: usize = 74;
+    pub(crate) const NURBS_IN_ENDPOINT: usize = 75;
+    pub(crate) const EXACT_NEWTON_FB: usize = 76;
+    pub(crate) const MAX_PIPE_DISP: usize = 77;
+    pub(crate) const MAX_PIPE_RES_OLD: usize = 78;
+    pub(crate) const MAX_PIPE_RES_NEW: usize = 79;
+    pub(crate) const MAX_TRACK_DISP: usize = 80;
+    pub(crate) const MAX_JOINT_DISP: usize = 81;
+    pub(crate) const CMP_JOINT_GT_1E9: usize = 82;
+    pub(crate) const CMP_TRACK_GT_1E9: usize = 83;
+    pub(crate) const LEN: usize = 84;
+
+    pub(crate) static C: [AtomicU64; LEN] = [const { AtomicU64::new(0) }; LEN];
+    std::thread_local! {
+        pub(crate) static NURBS_CTX: std::cell::Cell<usize> = const { std::cell::Cell::new(NURBS_IN_SOLVE) };
+    }
+
+    pub(crate) fn enabled() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("FILLET_PROBE").is_ok_and(|v| v != "0"))
+    }
+
+    #[inline]
+    pub(crate) fn add(i: usize, n: u64) {
+        if enabled() {
+            C[i].fetch_add(n, Relaxed);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn max_f64(i: usize, value: f64) {
+        if !enabled() || !value.is_finite() {
+            return;
+        }
+        let bits = value.max(0.0).to_bits();
+        let mut cur = C[i].load(Relaxed);
+        while bits > cur {
+            match C[i].compare_exchange_weak(cur, bits, Relaxed, Relaxed) {
+                Ok(_) => break,
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    pub(crate) fn with_nurbs_ctx<R>(tag: usize, f: impl FnOnce() -> R) -> R {
+        if !enabled() {
+            return f();
+        }
+        NURBS_CTX.with(|c| {
+            let prev = c.replace(tag);
+            let out = f();
+            c.set(prev);
+            out
+        })
+    }
+
+    pub(crate) fn dump() {
+        if !enabled() {
+            return;
+        }
+        let v: Vec<u64> = C.iter().map(|c| c.load(Relaxed)).collect();
+        let f = |i: usize| f64::from_bits(v[i]);
+        eprintln!(
+            "FPROBE mode={:?} solves={} newton={} exact_hit={} exact_hit_multi={} uncovered={} missing={} capped={} \
+             solve_spine={} spine_solves={} spine_empty={} shared_spine={} \
+             pipe_foot={} edge_foot={} blend_side={} chart_pipe={} chart_track={} track_calls={} \
+             fits={} sections={} contact_reused={} fb_ok={} fb_fail={} \
+             nurbs={} n_solve={} n_member={} n_mside={} n_contact={} n_etrack={} n_closing={} n_tfd={} n_joint={} n_dpipe={} n_dtrack={} n_told={} n_pair={} n_end={} \
+             analytic={} m_calls={} mside_calls={} mside_pts={} poly={} nonpoly={} \
+             dp_ok={} dp_steps={} dp_degen={} dp_fail={} dp_end={} dp_sw={} \
+             dt_ok={} dt_steps={} dt_fb={} \
+             j_calls={} j_ok={} j_steps={} j_fb={} en_ok={} en_steps={} en_fb={} \
+             cp_both={} cp_old={} cp_new={} cp_none={} cp_gt5={} cp_gt7={} cp_gt9={} cp_wres={} cp_maxd={:e} cp_rold={:e} cp_rnew={:e} \
+             ct_both={} ct_old={} ct_new={} ct_gt5={} ct_gt7={} ct_gt9={} ct_maxd={:e} \
+             cj_both={} cj_old={} cj_new={} cj_gt5={} cj_gt7={} cj_gt9={} cj_maxd={:e}",
+            match super::FilletMode::current() {
+                super::FilletMode::Old => "old",
+                super::FilletMode::Direct => "direct",
+                super::FilletMode::Joint => "joint",
+                super::FilletMode::JointSpineOpt => "joint_spineopt",
+                super::FilletMode::JointNoCache => "joint_nocache",
+                super::FilletMode::Compare => "compare",
+            },
+            v[SOLVES], v[NEWTON], v[EXACT_HIT], v[EXACT_HIT_MULTI], v[UNCOVERED], v[MISSING], v[CAPPED],
+            v[SOLVE_SPINE], v[SPINE_SOLVES], v[SOLVE_SPINE_EMPTY], v[SHARED_SPINE_CALL],
+            v[PIPE_FOOT], v[EDGE_FOOT], v[BLEND_SIDE], v[CHART_PIPE], v[CHART_TRACK], v[TRACK_FOOT_CALLS],
+            v[FITS], v[SECTIONS], v[CONTACT_REUSED], v[FB_OK], v[FB_FAIL],
+            v[NURBS_FOOT], v[NURBS_IN_SOLVE], v[NURBS_IN_MEMBER], v[NURBS_IN_MEMBER_SIDE], v[NURBS_IN_CONTACT],
+            v[NURBS_IN_EXACT_TRACK], v[NURBS_IN_CLOSING], v[NURBS_IN_TRACK_FD], v[NURBS_IN_JOINT],
+            v[NURBS_IN_DIRECT_PIPE], v[NURBS_IN_DIRECT_TRACK], v[NURBS_IN_TRACK_OLD], v[NURBS_IN_PAIR], v[NURBS_IN_ENDPOINT],
+            v[ANALYTIC_FOOT], v[MEMBER_CALLS], v[MEMBER_SIDE_CALLS], v[MEMBER_SIDE_POINTS], v[POLY_GEOM], v[NONPOLY_GEOM],
+            v[DIRECT_PIPE_OK], v[DIRECT_PIPE_STEPS], v[DIRECT_PIPE_FB_DEGEN], v[DIRECT_PIPE_FB_FAIL], v[DIRECT_PIPE_ENDPOINT], v[DIRECT_PIPE_SWITCH],
+            v[DIRECT_TRACK_OK], v[DIRECT_TRACK_STEPS], v[DIRECT_TRACK_FB],
+            v[JOINT_CALLS], v[JOINT_OK], v[JOINT_STEPS], v[JOINT_FB], v[EXACT_NEWTON_OK], v[EXACT_NEWTON_STEPS], v[EXACT_NEWTON_FB],
+            v[CMP_PIPE_BOTH], v[CMP_PIPE_OLD_ONLY], v[CMP_PIPE_NEW_ONLY], v[CMP_PIPE_NONE], v[CMP_PIPE_GT_1E5], v[CMP_PIPE_GT_1E7], v[CMP_PIPE_GT_1E9], v[CMP_PIPE_WORSE_RES],
+            f(MAX_PIPE_DISP), f(MAX_PIPE_RES_OLD), f(MAX_PIPE_RES_NEW),
+            v[CMP_TRACK_BOTH], v[CMP_TRACK_OLD_ONLY], v[CMP_TRACK_NEW_ONLY], v[CMP_TRACK_GT_1E5], v[CMP_TRACK_GT_1E7], v[CMP_TRACK_GT_1E9], f(MAX_TRACK_DISP),
+            v[CMP_JOINT_BOTH], v[CMP_JOINT_OLD_ONLY], v[CMP_JOINT_NEW_ONLY], v[CMP_JOINT_GT_1E5], v[CMP_JOINT_GT_1E7], v[CMP_JOINT_GT_1E9], f(MAX_JOINT_DISP),
+        );
+    }
+}
+
 const BLEND_FIT_TOLERANCE_MM: f64 = 1.0e-5;
 const BLEND_FIT_LIMIT_MM: f64 = 1.0e-3;
 /// How far the distance of a ball's center from an edge can be from the radius
@@ -111,6 +313,30 @@ type MemberSideEntry = ((usize, usize), Option<f64>);
 
 type SavedNurbsSeed = (usize, usize, cadmpeg_ir::math::Point2, Option<[usize; 2]>);
 
+#[derive(Clone, Copy)]
+struct LastCenter {
+    query: Option<Point3>,
+    center: Point3,
+    s: f64,
+    members: [usize; 2],
+    tangent: cadmpeg_ir::math::Vector3,
+}
+
+#[derive(Clone, Copy)]
+struct LastTrack {
+    side: usize,
+    query: Point3,
+    center: Point3,
+    s: f64,
+    members: [usize; 2],
+    tangent: cadmpeg_ir::math::Vector3,
+}
+
+type EndpointEntry = (
+    (usize, usize),
+    [Option<(Point3, cadmpeg_ir::math::Vector3)>; 2],
+);
+
 pub(crate) struct BlendGeometry<'a, 'ctx> {
     ctx: &'a DecodeContext<'ctx>,
     spine: &'a CurveGeometry,
@@ -121,6 +347,9 @@ pub(crate) struct BlendGeometry<'a, 'ctx> {
     center_solves: Cell<usize>,
     fallback_solves: Cell<usize>,
     last_parameter: RefCell<Option<f64>>,
+    last_center: RefCell<Option<LastCenter>>,
+    last_track: RefCell<Option<LastTrack>>,
+    endpoint_centers: RefCell<Vec<EndpointEntry>>,
     nurbs_seeds: RefCell<Vec<NurbsSeedEntry>>,
     exact_spines: RefCell<Vec<ExactSpineEntry>>,
     exact_tracks: RefCell<Vec<ExactTrackEntry>>,
@@ -279,6 +508,131 @@ impl ExactSpineRun {
     fn point(&self, s: f64) -> Option<Point3> {
         hermite_spine_point_by(&self.knots, |&knot| knot, &self.nodes, s)
     }
+
+    fn point_and_derivs(
+        &self,
+        index: usize,
+        s: f64,
+    ) -> Option<(
+        Point3,
+        cadmpeg_ir::math::Vector3,
+        cadmpeg_ir::math::Vector3,
+    )> {
+        let start = self.nodes.get(index)?;
+        let end = self.nodes.get(index + 1).unwrap_or(start);
+        let span = end.0 - start.0;
+        if !(span > 0.0 && span.is_finite()) {
+            return Some((
+                start.1,
+                start.2[1],
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 0.0),
+            ));
+        }
+        let f = (s - start.0) / span;
+        let f2 = f * f;
+        let f3 = f2 * f;
+        let two_f3 = 2.0 * f3;
+        let three_f2 = 3.0 * f2;
+        let h00 = two_f3 - three_f2 + 1.0;
+        let h10_s = (f3 - 2.0 * f2 + f) * span;
+        let h01 = -two_f3 + three_f2;
+        let h11_s = (f3 - f2) * span;
+        let d00 = (6.0 * f2 - 6.0 * f) / span;
+        let d10 = 3.0 * f2 - 4.0 * f + 1.0;
+        let d01 = -d00;
+        let d11 = 3.0 * f2 - 2.0 * f;
+        let inv_span = 1.0 / span;
+        let dd00 = (12.0 * f - 6.0) * inv_span * inv_span;
+        let dd10 = (6.0 * f - 4.0) * inv_span;
+        let dd01 = -dd00;
+        let dd11 = (6.0 * f - 2.0) * inv_span;
+        let lane = |a: f64, da: f64, b: f64, db: f64| (
+            h00 * a + h10_s * da + h01 * b + h11_s * db,
+            d00 * a + d10 * da + d01 * b + d11 * db,
+            dd00 * a + dd10 * da + dd01 * b + dd11 * db,
+        );
+        let (x, dx, ddx) = lane(start.1.x, start.2[1].x, end.1.x, end.2[0].x);
+        let (y, dy, ddy) = lane(start.1.y, start.2[1].y, end.1.y, end.2[0].y);
+        let (z, dz, ddz) = lane(start.1.z, start.2[1].z, end.1.z, end.2[0].z);
+        Some((
+            Point3::new(x, y, z),
+            cadmpeg_ir::math::Vector3::new(dx, dy, dz),
+            cadmpeg_ir::math::Vector3::new(ddx, ddy, ddz),
+        ))
+    }
+
+    fn nearest_from(
+        &self,
+        mut s: f64,
+        point: Point3,
+        [lower, upper]: [f64; 2],
+    ) -> Option<(f64, Point3, cadmpeg_ir::math::Vector3)> {
+        let (&first, &last) = (self.knots.first()?, self.knots.last()?);
+        if !(first..=last).contains(&s) {
+            return None;
+        }
+        let lo = first.max(lower);
+        let hi = last.min(upper);
+        let mut index = self
+            .knots
+            .partition_point(|&knot| knot <= s)
+            .checked_sub(1)?;
+        let last_seg = self.nodes.len().saturating_sub(2);
+        if index > last_seg {
+            index = last_seg;
+        }
+        let mut prev: Option<(f64, f64)> = None;
+        for step_index in 0..MAX_NEAREST_STEPS + MAX_NEAREST_SECANT_STEPS {
+            while index > 0 && s < self.knots[index] {
+                index -= 1;
+            }
+            while index < last_seg && s > self.knots[index + 1] {
+                index += 1;
+            }
+            let (at, deriv, dderiv) = self.point_and_derivs(index, s)?;
+            let speed_sq = deriv.dot(deriv);
+            if !(speed_sq > 0.0 && speed_sq.is_finite()) {
+                return None;
+            }
+            let speed = speed_sq.sqrt();
+            let offset = point.vector_from(at);
+            let numer = deriv.dot(offset);
+            let tangential = (numer / speed).abs();
+            let outward = (s >= hi && numer > 0.0) || (s <= lo && numer < 0.0);
+            let rounding = super::evaluate::rounding_scale(at)
+                .max(super::evaluate::rounding_scale(point))
+                .max(16.0 * f64::EPSILON * offset.norm());
+            if outward || tangential <= NEAREST_STEP_TOLERANCE_MM.max(rounding) {
+                probe::add(probe::EXACT_NEWTON_STEPS, u64_from_index(step_index + 1));
+                return Some((s, at, deriv));
+            }
+            let curv_denom = speed_sq - offset.dot(dderiv);
+            let reach = offset.norm() / speed;
+            let mut delta = if curv_denom.is_finite() && curv_denom > 0.05 * speed_sq {
+                (numer / curv_denom).clamp(-reach, reach)
+            } else {
+                (numer / speed_sq).clamp(-reach, reach)
+            };
+            if let Some((last_s, last_numer)) = prev {
+                if numer.is_sign_negative() != last_numer.is_sign_negative() {
+                    let sec = numer * (s - last_s) / (last_numer - numer);
+                    if sec.is_finite() {
+                        delta = sec.clamp(-reach, reach);
+                    }
+                }
+            }
+            let next = (s + delta).clamp(lo, hi);
+            if (next - s).abs() * speed <= NEAREST_STEP_TOLERANCE_MM.max(rounding) {
+                let (at_n, deriv_n, _) = self.point_and_derivs(index, next)?;
+                probe::add(probe::EXACT_NEWTON_STEPS, u64_from_index(step_index + 1));
+                return Some((next, at_n, deriv_n));
+            }
+            prev = Some((s, numer));
+            s = next;
+        }
+        probe::add(probe::EXACT_NEWTON_FB, 1);
+        None
+    }
 }
 
 struct ExactSpine {
@@ -295,11 +649,52 @@ impl ExactSpine {
     fn point(&self, s: f64) -> Option<Point3> {
         self.runs.iter().find_map(|run| run.point(s))
     }
+
+    fn nearest_from(
+        &self,
+        s: f64,
+        point: Point3,
+        bounds: [f64; 2],
+    ) -> Option<(f64, Point3, cadmpeg_ir::math::Vector3)> {
+        let run = self.runs.iter().find(|run| {
+            run.knots
+                .first()
+                .zip(run.knots.last())
+                .is_some_and(|(&lo, &hi)| (lo..=hi).contains(&s))
+        })?;
+        run.nearest_from(s, point, bounds)
+    }
 }
 
 pub(crate) struct SolvedSpines {
     memo: RwLock<Memo<Arc<SolvedSpine>>>,
     budget: Budget,
+}
+
+impl Drop for SolvedSpines {
+    fn drop(&mut self) {
+        let ord = std::sync::atomic::Ordering::Relaxed;
+        if probe::enabled()
+            && (probe::C[probe::SOLVES].load(ord) > 0
+                || probe::C[probe::JOINT_CALLS].load(ord) > 0
+                || probe::C[probe::PIPE_FOOT].load(ord) > 0
+                || probe::C[probe::SECTIONS].load(ord) > 0)
+        {
+            static PRINTED: std::sync::Mutex<(u64, u64, u64, u64)> =
+                std::sync::Mutex::new((0, 0, 0, 0));
+            let key = (
+                probe::C[probe::SOLVES].load(ord),
+                probe::C[probe::JOINT_CALLS].load(ord),
+                probe::C[probe::PIPE_FOOT].load(ord),
+                probe::C[probe::SECTIONS].load(ord),
+            );
+            let mut last = PRINTED.lock().unwrap();
+            if *last != key {
+                *last = key;
+                probe::dump();
+            }
+        }
+    }
 }
 
 impl Default for SolvedSpines {
@@ -891,6 +1286,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             center_solves,
             fallback_solves,
             last_parameter,
+            last_center,
+            last_track,
+            endpoint_centers: _,
             nurbs_seeds,
             exact_spines,
             exact_tracks,
@@ -906,6 +1304,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if center_solves.get() != 0
             || fallback_solves.get() != 0
             || last_parameter.borrow().is_some()
+            || last_center.borrow().is_some()
+            || last_track.borrow().is_some()
             || !nurbs_seeds.borrow().is_empty()
             || !exact_spines.borrow().is_empty()
             || !exact_tracks.borrow().is_empty()
@@ -971,6 +1371,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             Ok(closed) => (closed, None),
             Err(error) => (false, Some(error)),
         };
+        let polyline = SpinePolyline::of(spine);
+        probe::add(
+            if polyline.is_some() {
+                probe::POLY_GEOM
+            } else {
+                probe::NONPOLY_GEOM
+            },
+            1,
+        );
         Self {
             ctx,
             spine,
@@ -981,13 +1390,16 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             center_solves: Cell::new(0),
             fallback_solves: Cell::new(0),
             last_parameter: RefCell::new(None),
+            last_center: RefCell::new(None),
+            last_track: RefCell::new(None),
+            endpoint_centers: RefCell::new(Vec::new()),
             nurbs_seeds: RefCell::new(Vec::new()),
             exact_spines: RefCell::new(Vec::new()),
             exact_tracks: RefCell::new(Vec::new()),
             member_sides: RefCell::new(Vec::new()),
             solved_spines,
             spine_samples: OnceCell::new(),
-            polyline: SpinePolyline::of(spine),
+            polyline,
             closed_spline,
             failure: Cell::new(None),
             foot_miss: Cell::new(None),
@@ -1003,6 +1415,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
 
     pub(crate) fn reset_seed(&self) {
         *self.last_parameter.borrow_mut() = None;
+        *self.last_center.borrow_mut() = None;
+        *self.last_track.borrow_mut() = None;
         self.nurbs_seeds.borrow_mut().clear();
         self.center_solves.set(0);
         self.fallback_solves.set(0);
@@ -1105,9 +1519,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if candidates.len() == 1 {
             return Some(0);
         }
+        probe::add(probe::MEMBER_CALLS, 1);
         let mut best: Option<(f64, usize)> = None;
         for index in 0..candidates.len() {
-            let Some((foot, _)) = self.side_normal_at(side, index, point) else {
+            let Some((foot, _)) =
+                probe::with_nurbs_ctx(probe::NURBS_IN_MEMBER, || self.side_normal_at(side, index, point))
+            else {
                 continue;
             };
             let gap = (foot.distance(point) - self.radius).abs();
@@ -1328,6 +1745,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     /// The nearest point of the spine itself and the direction from it to
     /// `point`. The whole spine is searched each time.
     fn edge_foot(&self, point: Point3) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        probe::add(probe::EDGE_FOOT, 1);
         self.reset_seed();
         let (_, foot, _) = self.nearest_on(point, |s| self.spine_point(s))?;
         let offset = point.vector_from(foot);
@@ -1335,24 +1753,610 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         (length > 0.0 && length.is_finite()).then(|| (foot, offset.scale(1.0 / length)))
     }
 
-    pub(crate) fn pipe_foot(&self, point: Point3) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
-        let (_, center, _) = self.nearest_on(point, |s| self.center(s))?;
-        let offset = point.vector_from(center);
-        let length = offset.norm();
-        if !(length > 0.0 && length.is_finite()) {
+    fn spine_domain_bounds(&self) -> [f64; 2] {
+        match self.spine {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                    .map_or([f64::NEG_INFINITY, f64::INFINITY], |domain| {
+                        domain.endpoints()
+                    })
+            }
+            _ => [f64::NEG_INFINITY, f64::INFINITY],
+        }
+    }
+
+    fn spine_direction(&self, s: f64) -> Option<cadmpeg_ir::math::Vector3> {
+        if let Some(polyline) = &self.polyline {
+            let last = polyline.parameters.len().checked_sub(1)?;
+            if last == 0 {
+                return None;
+            }
+            let index = polyline
+                .parameters
+                .partition_point(|&p| p <= s)
+                .clamp(1, last)
+                - 1;
+            let dir = polyline.points[index + 1].vector_from(polyline.points[index]);
+            let len = dir.norm();
+            return (len > 0.0 && len.is_finite()).then(|| dir.scale(1.0 / len));
+        }
+        let [lower, upper] = self.spine_domain_bounds();
+        let step = TRACK_DIFFERENCE_STEP;
+        let (before, after) = ((s - step).max(lower), (s + step).min(upper));
+        let span = after - before;
+        if !(span > 0.0 && span.is_finite()) {
             return None;
         }
-        let normal =
-            cadmpeg_ir::math::Vector3::new(offset.x / length, offset.y / length, offset.z / length);
-        let foot = Point3::new(
-            center.x + normal.x * self.radius,
-            center.y + normal.y * self.radius,
-            center.z + normal.z * self.radius,
-        );
-        Some((foot, normal))
+        let dir = self
+            .spine_point(after)?
+            .vector_from(self.spine_point(before)?);
+        let len = dir.norm();
+        (len > 0.0 && len.is_finite()).then(|| dir.scale(1.0 / len))
+    }
+
+    fn single_candidate(&self) -> bool {
+        self.sides[0].len() == 1 && self.sides[1].len() == 1
+    }
+
+    fn hoisted_pair(&self, members: [usize; 2]) -> [Option<&super::evaluate::HoistedFoot>; 2] {
+        [
+            self.surface_feet[0]
+                .get(members[0])
+                .and_then(Option::as_ref),
+            self.surface_feet[1]
+                .get(members[1])
+                .and_then(Option::as_ref),
+        ]
+    }
+
+    fn support_foot_with_hoisted(
+        &self,
+        _slot: usize,
+        member: &Side<'a, 'ctx>,
+        hoisted: Option<&super::evaluate::HoistedFoot>,
+        point: Point3,
+    ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        match (hoisted, member) {
+            (Some(hoisted), Side::Surface(surface)) => {
+                probe::add(probe::ANALYTIC_FOOT, 1);
+                hoisted.foot(surface, point)
+            }
+            (Some(hoisted), Side::Offset { base, distance }) => {
+                probe::add(probe::ANALYTIC_FOOT, 1);
+                offset_foot(base, hoisted.foot(base, point), *distance)
+            }
+            _ => self.side_normal(member, point),
+        }
+    }
+
+    fn endpoint_center(
+        &self,
+        members: [usize; 2],
+        end: usize,
+    ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        let key = (members[0], members[1]);
+        if let Some((_, pair)) = self
+            .endpoint_centers
+            .borrow()
+            .iter()
+            .find(|(known, _)| *known == key)
+        {
+            return pair[end];
+        }
+        let [lower, upper] = self.spine_domain_bounds();
+        if !lower.is_finite() || !upper.is_finite() {
+            return None;
+        }
+        let sides = self.candidates(members)?;
+        let hoisted = self.hoisted_pair(members);
+        let solve_end = |s: f64| -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+            let saved_seeds = self.nurbs_seeds.borrow().clone();
+            let center = probe::with_nurbs_ctx(probe::NURBS_IN_ENDPOINT, || {
+                self.solve_center_with_feet_old(s, sides, hoisted)
+            })?;
+            let foot0 = probe::with_nurbs_ctx(probe::NURBS_IN_ENDPOINT, || {
+                self.support_foot_with_hoisted(0, sides[0], hoisted[0], center)
+            })?;
+            let foot1 = probe::with_nurbs_ctx(probe::NURBS_IN_ENDPOINT, || {
+                self.support_foot_with_hoisted(1, sides[1], hoisted[1], center)
+            })?;
+            self.nurbs_seeds.replace(saved_seeds);
+            let mut t = NormalPair::new([foot0.1, foot1.1]).tangent()?;
+            let dir = self.spine_direction(s)?;
+            if t.dot(dir) < 0.0 {
+                t = t.scale(-1.0);
+            }
+            Some((center, t))
+        };
+        let entry = [solve_end(lower), solve_end(upper)];
+        self.endpoint_centers.borrow_mut().push((key, entry));
+        entry[end]
+    }
+
+    pub(crate) fn pipe_foot(&self, point: Point3) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        probe::add(probe::PIPE_FOOT, 1);
+        match FilletMode::current() {
+            FilletMode::Old => self.pipe_foot_old(point),
+            FilletMode::Direct | FilletMode::Joint => {
+                self.pipe_foot_direct(point, false)
+            }
+            FilletMode::JointSpineOpt => self.pipe_foot_direct(point, true),
+            FilletMode::JointNoCache => self.pipe_foot_direct_nocache(point),
+            FilletMode::Compare => self.pipe_foot_compare(point),
+        }
+    }
+
+    fn pipe_foot_old(&self, point: Point3) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        let (_, center, _) = self.nearest_on(point, |s| self.center(s))?;
+        pipe_result(center, point, self.radius)
+    }
+
+    fn pipe_foot_direct_nocache(
+        &self,
+        point: Point3,
+    ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        if let Some((center, _)) = self.nearest_center_direct(point, false) {
+            return pipe_result(center, point, self.radius);
+        }
+        None
+    }
+
+    fn pipe_foot_direct(
+        &self,
+        point: Point3,
+        use_exact_newton: bool,
+    ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        if use_exact_newton {
+            if let Some(center) = self.exact_pipe_center_newton(point) {
+                return pipe_result(center, point, self.radius);
+            }
+        }
+        if let Some((center, _)) = self.nearest_center_direct(point, use_exact_newton) {
+            return pipe_result(center, point, self.radius);
+        }
+        self.pipe_foot_old(point)
+    }
+
+    fn exact_pipe_center_newton(&self, point: Point3) -> Option<Point3> {
+        let s_seed = self.nearest_spine_parameter(point)?;
+        let members = if self.single_candidate() {
+            [0, 0]
+        } else {
+            self.members_at(s_seed)?
+        };
+        let exact = self.exact_spine(members)?;
+        let bounds = self.spine_domain_bounds();
+        let (s_out, center, deriv) = exact.nearest_from(s_seed, point, bounds)?;
+        if !self.closed_spline && bounds[0].is_finite() && bounds[1].is_finite() {
+            let run = exact.runs.iter().find(|run| {
+                run.knots
+                    .first()
+                    .zip(run.knots.last())
+                    .is_some_and(|(&lo, &hi)| (lo..=hi).contains(&s_out))
+            })?;
+            let (r_lo, r_hi) = (*run.knots.first()?, *run.knots.last()?);
+            let numer = deriv.dot(point.vector_from(center));
+            if (s_out <= r_lo && r_lo > bounds[0] && numer < 0.0)
+                || (s_out >= r_hi && r_hi < bounds[1] && numer > 0.0)
+            {
+                return None;
+            }
+        }
+        if !self.single_candidate() && self.members_at(s_out) != Some(members) {
+            return None;
+        }
+        let len = deriv.norm();
+        if len > 0.0 && len.is_finite() {
+            *self.last_parameter.borrow_mut() = Some(s_out);
+            *self.last_center.borrow_mut() = Some(LastCenter {
+                query: Some(point),
+                center,
+                s: s_out,
+                members,
+                tangent: deriv.scale(1.0 / len),
+            });
+        }
+        probe::add(probe::EXACT_NEWTON_OK, 1);
+        Some(center)
+    }
+
+    fn nearest_center_direct(
+        &self,
+        point: Point3,
+        use_exact_seed: bool,
+    ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        let [lower, upper] = self.spine_domain_bounds();
+        let bounded = !self.closed_spline && lower.is_finite() && upper.is_finite();
+        let domain_span = if bounded {
+            (upper - lower).max(1.0e-12)
+        } else {
+            f64::INFINITY
+        };
+        let last_c = *self.last_center.borrow();
+        let single = self.single_candidate();
+        let can_skip_s = last_c.is_some_and(|lc| {
+            single
+                && lc.query.is_some_and(|q| q.distance(point) <= 0.05 * self.radius)
+                && (!bounded
+                    || (lc.s > lower + 0.01 * domain_span && lc.s < upper - 0.01 * domain_span))
+        });
+        let (s_seed, mut members, mut current, mut prev_t) = if let (true, Some(lc)) =
+            (can_skip_s, last_c)
+        {
+            (lc.s, lc.members, lc.center, Some(lc.tangent))
+        } else {
+            let s_seed = self.nearest_spine_parameter(point)?;
+            let members = if single {
+                [0, 0]
+            } else {
+                self.members_at(s_seed)?
+            };
+            if bounded {
+                let end_eps = WINDOW_BOUNDARY_FRACTION * domain_span;
+                if s_seed <= lower + end_eps {
+                    if let Some((c_lo, t_lo)) = self.endpoint_center(members, 0) {
+                        if point.vector_from(c_lo).dot(t_lo) <= 0.0 {
+                            probe::add(probe::DIRECT_PIPE_ENDPOINT, 1);
+                            *self.last_parameter.borrow_mut() = Some(lower);
+                            *self.last_center.borrow_mut() = Some(LastCenter {
+                                query: Some(point),
+                                center: c_lo,
+                                s: lower,
+                                members,
+                                tangent: t_lo,
+                            });
+                            return Some((c_lo, t_lo));
+                        }
+                    }
+                } else if s_seed >= upper - end_eps {
+                    if let Some((c_hi, t_hi)) = self.endpoint_center(members, 1) {
+                        if point.vector_from(c_hi).dot(t_hi) >= 0.0 {
+                            probe::add(probe::DIRECT_PIPE_ENDPOINT, 1);
+                            *self.last_parameter.borrow_mut() = Some(upper);
+                            *self.last_center.borrow_mut() = Some(LastCenter {
+                                query: Some(point),
+                                center: c_hi,
+                                s: upper,
+                                members,
+                                tangent: t_hi,
+                            });
+                            return Some((c_hi, t_hi));
+                        }
+                    }
+                }
+            }
+            let warm = last_c.filter(|lc| {
+                lc.members == members
+                    && (lc
+                        .query
+                        .is_some_and(|q| q.distance(point) <= 0.5 * self.radius)
+                        || (bounded && (s_seed - lc.s).abs() <= 0.05 * domain_span))
+            });
+            let (start, pt) = if let Some(lc) = warm {
+                (lc.center, Some(lc.tangent))
+            } else if use_exact_seed {
+                let cached = self
+                    .exact_spines
+                    .borrow()
+                    .iter()
+                    .find(|(k, _)| *k == (members[0], members[1]))
+                    .and_then(|(_, sp)| sp.as_ref().and_then(|sp| sp.point(s_seed)));
+                (cached.or_else(|| self.spine_point(s_seed))?, None)
+            } else {
+                (self.spine_point(s_seed)?, None)
+            };
+            (s_seed, members, start, pt)
+        };
+        let mut s_ref = s_seed;
+        for switch_idx in 0..=2 {
+            let sides = self.candidates(members)?;
+            let hoisted = self.hoisted_pair(members);
+            let stored_sides = [0, 1].map(|slot| self.member_side(slot, sides[slot]));
+            let mut prev_state: Option<(Point3, cadmpeg_ir::math::Vector3, f64)> = None;
+            let mut converged = None;
+            let mut degen = false;
+            for iter in 0..MAX_CENTER_STEPS {
+                let Some(foot0) = probe::with_nurbs_ctx(probe::NURBS_IN_DIRECT_PIPE, || {
+                    self.support_foot_with_hoisted(0, sides[0], hoisted[0], current)
+                }) else {
+                    break;
+                };
+                let Some(foot1) = probe::with_nurbs_ctx(probe::NURBS_IN_DIRECT_PIPE, || {
+                    self.support_foot_with_hoisted(1, sides[1], hoisted[1], current)
+                }) else {
+                    break;
+                };
+                let side0 = stored_sides[0]
+                    .unwrap_or_else(|| normal_side(current.vector_from(foot0.0), foot0.1));
+                let side1 = stored_sides[1]
+                    .unwrap_or_else(|| normal_side(current.vector_from(foot1.0), foot1.1));
+                let r0 = foot0.1.dot(foot0.0.vector_from(current)) + side0 * self.radius;
+                let r1 = foot1.1.dot(foot1.0.vector_from(current)) + side1 * self.radius;
+                let pair = NormalPair::new([foot0.1, foot1.1]);
+                let cross = pair.cross();
+                let cross_sq = cross.dot(cross);
+                if !(cross_sq >= MIN_CENTER_TRANSVERSALITY && cross_sq.is_finite()) {
+                    degen = true;
+                    break;
+                }
+                let cross_len = cross_sq.sqrt();
+                let mut t = cross.scale(1.0 / cross_len);
+                if let Some(pt) = prev_t {
+                    if t.dot(pt) < 0.0 {
+                        t = t.scale(-1.0);
+                    }
+                } else if let Some(dir) = self.spine_direction(s_ref) {
+                    if t.dot(dir) < 0.0 {
+                        t = t.scale(-1.0);
+                    }
+                }
+                prev_t = Some(t);
+                let Some(step_perp) = pair.least_step([r0, r1], MIN_CENTER_TRANSVERSALITY) else {
+                    degen = true;
+                    break;
+                };
+                let offset = point.vector_from(current);
+                let h = offset.dot(t);
+                let perp_tol =
+                    CENTER_STEP_TOLERANCE_MM.max(super::evaluate::rounding_scale(current));
+                let tang_tol = NEAREST_STEP_TOLERANCE_MM
+                    .max(super::evaluate::rounding_scale(point))
+                    .max(super::evaluate::rounding_scale(current))
+                    .max(16.0 * f64::EPSILON * offset.norm());
+                let reach = offset.norm().max(self.radius);
+                let exact_dt = (|| {
+                    let (_, dn0) =
+                        analytic_offset_step(sides[0], hoisted[0], foot0, side0 * self.radius, t)?;
+                    let (_, dn1) =
+                        analytic_offset_step(sides[1], hoisted[1], foot1, side1 * self.radius, t)?;
+                    let d_cross = dn0.cross(foot1.1) + foot0.1.cross(dn1);
+                    let d_cross_s = d_cross.scale(1.0 / cross_len);
+                    let dt = d_cross_s - t.scale(t.dot(d_cross_s));
+                    Some(1.0 - offset.dot(dt))
+                })();
+                let alpha = if let Some(denom) = exact_dt {
+                    if denom.is_finite() && denom > 0.05 {
+                        (h / denom).clamp(-reach, reach)
+                    } else if let Some((pc, pt_prev, ph)) = prev_state {
+                        let ds = current.vector_from(pc).dot(t);
+                        if h.is_sign_negative() != ph.is_sign_negative() && ds.is_finite() {
+                            let sec = -h * ds / (h - ph);
+                            if sec.is_finite() {
+                                sec.clamp(-reach, reach)
+                            } else {
+                                h.clamp(-reach, reach)
+                            }
+                        } else {
+                            let _ = pt_prev;
+                            h.clamp(-reach, reach)
+                        }
+                    } else {
+                        h.clamp(-reach, reach)
+                    }
+                } else if let Some((pc, _, ph)) = prev_state {
+                    let ds = current.vector_from(pc).dot(t);
+                    if h.is_sign_negative() != ph.is_sign_negative() && ds.is_finite() {
+                        let sec = -h * ds / (h - ph);
+                        if sec.is_finite() {
+                            sec.clamp(-reach, reach)
+                        } else {
+                            h.clamp(-reach, reach)
+                        }
+                    } else if ds.is_finite() && ds.abs() > 1.0e-12 {
+                        let denom = -(h - ph) / ds;
+                        if denom.is_finite() && denom > 0.05 {
+                            (h / denom).clamp(-reach, reach)
+                        } else {
+                            h.clamp(-reach, reach)
+                        }
+                    } else {
+                        h.clamp(-reach, reach)
+                    }
+                } else {
+                    h.clamp(-reach, reach)
+                };
+                if step_perp.norm() <= perp_tol
+                    && r0.abs().max(r1.abs()) <= perp_tol * 10.0
+                    && h.abs() <= tang_tol
+                {
+                    probe::add(probe::DIRECT_PIPE_STEPS, u64_from_index(iter + 1));
+                    converged = Some((current, t));
+                    break;
+                }
+                let delta = step_perp + t.scale(alpha);
+                let next = current.translated(delta, 1.0);
+                if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
+                    break;
+                }
+                let moved = next.distance(current);
+                prev_state = Some((current, t, h));
+                current = next;
+                if moved <= perp_tol && r0.abs().max(r1.abs()) <= perp_tol * 10.0 {
+                    probe::add(probe::DIRECT_PIPE_STEPS, u64_from_index(iter + 1));
+                    converged = Some((current, t));
+                    break;
+                }
+            }
+            let Some((mut found, mut tangent)) = converged else {
+                probe::add(
+                    if degen {
+                        probe::DIRECT_PIPE_FB_DEGEN
+                    } else {
+                        probe::DIRECT_PIPE_FB_FAIL
+                    },
+                    1,
+                );
+                return None;
+            };
+            let s_found = if can_skip_s && found.distance(last_c.unwrap().center) <= 0.1 * self.radius
+            {
+                s_ref
+            } else {
+                self.nearest_spine_parameter(found).unwrap_or(s_ref)
+            };
+            if bounded {
+                let end_eps = WINDOW_BOUNDARY_FRACTION * domain_span;
+                if s_found <= lower + end_eps {
+                    if let Some((c_lo, t_lo)) = self.endpoint_center(members, 0) {
+                        if found.vector_from(c_lo).dot(t_lo) <= 0.0
+                            && point.vector_from(c_lo).dot(t_lo) <= 0.0
+                        {
+                            found = c_lo;
+                            tangent = t_lo;
+                            probe::add(probe::DIRECT_PIPE_ENDPOINT, 1);
+                        }
+                    }
+                } else if s_found >= upper - end_eps {
+                    if let Some((c_hi, t_hi)) = self.endpoint_center(members, 1) {
+                        if found.vector_from(c_hi).dot(t_hi) >= 0.0
+                            && point.vector_from(c_hi).dot(t_hi) >= 0.0
+                        {
+                            found = c_hi;
+                            tangent = t_hi;
+                            probe::add(probe::DIRECT_PIPE_ENDPOINT, 1);
+                        }
+                    }
+                }
+            }
+            if !single {
+                let actual = self.members_at(s_found)?;
+                if actual != members {
+                    if switch_idx < 2 {
+                        probe::add(probe::DIRECT_PIPE_SWITCH, 1);
+                        members = actual;
+                        s_ref = s_found;
+                        current = found;
+                        continue;
+                    }
+                    probe::add(probe::DIRECT_PIPE_FB_FAIL, 1);
+                    return None;
+                }
+            }
+            *self.last_parameter.borrow_mut() = Some(s_found);
+            *self.last_center.borrow_mut() = Some(LastCenter {
+                query: Some(point),
+                center: found,
+                s: s_found,
+                members,
+                tangent,
+            });
+            probe::add(probe::DIRECT_PIPE_OK, 1);
+            return Some((found, tangent));
+        }
+        None
+    }
+
+    fn pipe_foot_compare(&self, point: Point3) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        let saved_param = *self.last_parameter.borrow();
+        let saved_center = *self.last_center.borrow();
+        let saved_seeds = self.nurbs_seeds.borrow().clone();
+        let saved_fb = self.fallback_solves.get();
+        let saved_cs = self.center_solves.get();
+        let saved_miss = self.foot_miss.get();
+        let saved_fail = self.failure.get();
+
+        let old = self.pipe_foot_old(point);
+
+        let post_param = *self.last_parameter.borrow();
+        let post_seeds = self.nurbs_seeds.borrow().clone();
+        let post_fb = self.fallback_solves.get();
+        let post_cs = self.center_solves.get();
+        let post_miss = self.foot_miss.get();
+        let post_fail = self.failure.get();
+
+        *self.last_parameter.borrow_mut() = saved_param;
+        *self.last_center.borrow_mut() = saved_center;
+        self.nurbs_seeds.replace(saved_seeds);
+        self.fallback_solves.set(saved_fb);
+        self.center_solves.set(saved_cs);
+        self.foot_miss.set(saved_miss);
+        self.failure.set(saved_fail);
+
+        let new = self.nearest_center_direct(point, false).and_then(|(c, t)| {
+            pipe_result(c, point, self.radius).map(|(f, n)| (f, n, c, t))
+        });
+
+        match (old, new) {
+            (Some((of, on)), Some((nf, nn, nc, nt))) => {
+                probe::add(probe::CMP_PIPE_BOTH, 1);
+                let disp = of.distance(nf);
+                probe::max_f64(probe::MAX_PIPE_DISP, disp);
+                if disp > 1.0e-5 {
+                    probe::add(probe::CMP_PIPE_GT_1E5, 1);
+                }
+                if disp > 1.0e-7 {
+                    probe::add(probe::CMP_PIPE_GT_1E7, 1);
+                }
+                if disp > 1.0e-9 {
+                    probe::add(probe::CMP_PIPE_GT_1E9, 1);
+                }
+                let oc = of.translated(on, -self.radius);
+                let r_old = self.center_residual(oc, point, Some(nt));
+                let r_new = self.center_residual(nc, point, Some(nt));
+                let _ = nn;
+                if let (Some(ro), Some(rn)) = (r_old, r_new) {
+                    probe::max_f64(probe::MAX_PIPE_RES_OLD, ro);
+                    probe::max_f64(probe::MAX_PIPE_RES_NEW, rn);
+                    if rn > ro + 1.0e-10 {
+                        probe::add(probe::CMP_PIPE_WORSE_RES, 1);
+                    }
+                }
+            }
+            (Some(_), None) => probe::add(probe::CMP_PIPE_OLD_ONLY, 1),
+            (None, Some(_)) => probe::add(probe::CMP_PIPE_NEW_ONLY, 1),
+            (None, None) => probe::add(probe::CMP_PIPE_NONE, 1),
+        }
+
+        *self.last_parameter.borrow_mut() = post_param;
+        self.nurbs_seeds.replace(post_seeds);
+        self.fallback_solves.set(post_fb);
+        self.center_solves.set(post_cs);
+        self.foot_miss.set(post_miss);
+        self.failure.set(post_fail);
+        old
+    }
+
+    fn center_residual(
+        &self,
+        center: Point3,
+        _query: Point3,
+        _tangent: Option<cadmpeg_ir::math::Vector3>,
+    ) -> Option<f64> {
+        let s = self.nearest_spine_parameter(center)?;
+        let members = if self.single_candidate() {
+            [0, 0]
+        } else {
+            self.members_at(s)?
+        };
+        let sides = self.candidates(members)?;
+        let hoisted = self.hoisted_pair(members);
+        let saved_seeds = self.nurbs_seeds.borrow().clone();
+        let f0 = self.support_foot_with_hoisted(0, sides[0], hoisted[0], center)?;
+        let f1 = self.support_foot_with_hoisted(1, sides[1], hoisted[1], center)?;
+        self.nurbs_seeds.replace(saved_seeds);
+        let e0 = (f0.0.distance(center) - self.radius).abs();
+        let e1 = (f1.0.distance(center) - self.radius).abs();
+        Some(e0.max(e1))
     }
 
     pub(crate) fn track_point(
+        &self,
+        side: usize,
+        point: Point3,
+    ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        probe::add(probe::TRACK_FOOT_CALLS, 1);
+        match FilletMode::current() {
+            FilletMode::Old => self.track_point_old(side, point),
+            FilletMode::Direct | FilletMode::Joint | FilletMode::JointSpineOpt => {
+                self.track_point_direct(side, point)
+                    .or_else(|| self.track_point_old(side, point))
+            }
+            FilletMode::JointNoCache => self.track_point_direct(side, point),
+            FilletMode::Compare => self.track_point_compare(side, point),
+        }
+    }
+
+    fn track_point_old(
         &self,
         side: usize,
         point: Point3,
@@ -1361,10 +2365,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             let members = self.members_at(s)?;
             let center = self.center_with(s, members)?;
             let member = *members.get(side)?;
-            self.side_normal_at(side, member, center)
-                .map(|(foot, _)| foot)
+            probe::with_nurbs_ctx(probe::NURBS_IN_TRACK_OLD, || {
+                self.side_normal_at(side, member, center).map(|(foot, _)| foot)
+            })
         };
-        let seed_s = if self.sides[0].len() == 1 && self.sides[1].len() == 1 {
+        let seed_s = if self.single_candidate() {
             self.exact_track([0, 0], side)
                 .and_then(|track_cache| self.nearest_on(point, |s| track_cache.point(s)))
                 .map(|(s, _, _)| s)
@@ -1390,14 +2395,327 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         })
     }
 
+    fn track_point_direct(
+        &self,
+        side: usize,
+        point: Point3,
+    ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        let [lower, upper] = self.spine_domain_bounds();
+        let bounded = !self.closed_spline && lower.is_finite() && upper.is_finite();
+        let domain_span = if bounded {
+            (upper - lower).max(1.0e-12)
+        } else {
+            f64::INFINITY
+        };
+        let single = self.single_candidate();
+        let s_seed = self.nearest_spine_parameter(point)?;
+        let mut members = if single {
+            [0, 0]
+        } else {
+            self.members_at(s_seed)?
+        };
+        let last_t = *self.last_track.borrow();
+        let warm = last_t.filter(|lt| {
+            lt.side == side
+                && lt.members == members
+                && (lt.query.distance(point) <= 0.5 * self.radius
+                    || (bounded && (s_seed - lt.s).abs() <= 0.05 * domain_span))
+        });
+        let (mut current, mut prev_t) = match warm {
+            Some(lt) => (lt.center, Some(lt.tangent)),
+            None => (self.spine_point(s_seed)?, None),
+        };
+        let mut s_ref = s_seed;
+        for switch_idx in 0..=2 {
+            let sides = self.candidates(members)?;
+            let hoisted = self.hoisted_pair(members);
+            let stored_sides = [0, 1].map(|slot| self.member_side(slot, sides[slot]));
+            let mut prev_state: Option<(Point3, cadmpeg_ir::math::Vector3, Point3, f64)> = None;
+            let mut converged = None;
+            for iter in 0..MAX_CENTER_STEPS {
+                let Some(foot0) = probe::with_nurbs_ctx(probe::NURBS_IN_DIRECT_TRACK, || {
+                    self.support_foot_with_hoisted(0, sides[0], hoisted[0], current)
+                }) else {
+                    break;
+                };
+                let Some(foot1) = probe::with_nurbs_ctx(probe::NURBS_IN_DIRECT_TRACK, || {
+                    self.support_foot_with_hoisted(1, sides[1], hoisted[1], current)
+                }) else {
+                    break;
+                };
+                let side0 = stored_sides[0]
+                    .unwrap_or_else(|| normal_side(current.vector_from(foot0.0), foot0.1));
+                let side1 = stored_sides[1]
+                    .unwrap_or_else(|| normal_side(current.vector_from(foot1.0), foot1.1));
+                let r0 = foot0.1.dot(foot0.0.vector_from(current)) + side0 * self.radius;
+                let r1 = foot1.1.dot(foot1.0.vector_from(current)) + side1 * self.radius;
+                let pair = NormalPair::new([foot0.1, foot1.1]);
+                let cross = pair.cross();
+                let cross_sq = cross.dot(cross);
+                if !(cross_sq >= MIN_CENTER_TRANSVERSALITY && cross_sq.is_finite()) {
+                    break;
+                }
+                let mut t = cross.scale(1.0 / cross_sq.sqrt());
+                if let Some(pt) = prev_t {
+                    if t.dot(pt) < 0.0 {
+                        t = t.scale(-1.0);
+                    }
+                } else if let Some(dir) = self.spine_direction(s_ref) {
+                    if t.dot(dir) < 0.0 {
+                        t = t.scale(-1.0);
+                    }
+                }
+                prev_t = Some(t);
+                let Some(step_perp) = pair.least_step([r0, r1], MIN_CENTER_TRANSVERSALITY) else {
+                    break;
+                };
+                let (contact, side_offset) = if side == 0 {
+                    (foot0, side0 * self.radius)
+                } else {
+                    (foot1, side1 * self.radius)
+                };
+                let dq_ds = analytic_offset_step(sides[side], hoisted[side], contact, side_offset, t)
+                    .map(|(dq, _)| dq)
+                    .or_else(|| {
+                        prev_state.and_then(|(pc, _, pq, _)| {
+                            let ds = current.vector_from(pc).dot(t);
+                            (ds.is_finite() && ds.abs() > 1.0e-10)
+                                .then(|| contact.0.vector_from(pq).scale(1.0 / ds))
+                        })
+                    });
+                let q_vec = dq_ds.unwrap_or(t);
+                let speed = q_vec.norm();
+                if !(speed > 1.0e-12 && speed.is_finite()) {
+                    break;
+                }
+                let q_unit = q_vec.scale(1.0 / speed);
+                let offset = point.vector_from(contact.0);
+                let h = offset.dot(q_unit);
+                let perp_tol =
+                    CENTER_STEP_TOLERANCE_MM.max(super::evaluate::rounding_scale(current));
+                let tang_tol = NEAREST_STEP_TOLERANCE_MM
+                    .max(super::evaluate::rounding_scale(point))
+                    .max(super::evaluate::rounding_scale(contact.0))
+                    .max(16.0 * f64::EPSILON * offset.norm());
+                let reach = (offset.norm() / speed).max(self.radius);
+                let alpha = if let Some((pc, _, _, ph)) = prev_state {
+                    let ds = current.vector_from(pc).dot(t);
+                    if h.is_sign_negative() != ph.is_sign_negative() && ds.is_finite() {
+                        let sec = -h * ds / (h - ph);
+                        if sec.is_finite() {
+                            sec.clamp(-reach, reach)
+                        } else {
+                            (h / speed).clamp(-reach, reach)
+                        }
+                    } else if ds.is_finite() && ds.abs() > 1.0e-12 {
+                        let denom = -(h - ph) / ds;
+                        if denom.is_finite() && denom > 0.05 * speed {
+                            (h / denom).clamp(-reach, reach)
+                        } else {
+                            (h / speed).clamp(-reach, reach)
+                        }
+                    } else {
+                        (h / speed).clamp(-reach, reach)
+                    }
+                } else {
+                    (h / speed).clamp(-reach, reach)
+                };
+                if step_perp.norm() <= perp_tol
+                    && r0.abs().max(r1.abs()) <= perp_tol * 10.0
+                    && h.abs() <= tang_tol
+                {
+                    probe::add(probe::DIRECT_TRACK_STEPS, u64_from_index(iter + 1));
+                    converged = Some((current, t, contact.0, q_unit, side_offset));
+                    break;
+                }
+                let next = current.translated(step_perp + t.scale(alpha), 1.0);
+                if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
+                    break;
+                }
+                let moved = next.distance(current);
+                prev_state = Some((current, t, contact.0, h));
+                current = next;
+                if moved <= perp_tol && r0.abs().max(r1.abs()) <= perp_tol * 10.0 {
+                    probe::add(probe::DIRECT_TRACK_STEPS, u64_from_index(iter + 1));
+                    converged = Some((current, t, contact.0, q_unit, side_offset));
+                    break;
+                }
+            }
+            let Some((mut found_c, mut found_t, mut found_q, mut q_dir, side_offset)) = converged
+            else {
+                probe::add(probe::DIRECT_TRACK_FB, 1);
+                return None;
+            };
+            if !is_analytic_offset(sides[side], hoisted[side]) {
+                let eps = TRACK_DIFFERENCE_STEP;
+                let saved_seeds = self.nurbs_seeds.borrow().clone();
+                let after = probe::with_nurbs_ctx(probe::NURBS_IN_TRACK_FD, || {
+                    self.support_foot_with_hoisted(
+                        side,
+                        sides[side],
+                        hoisted[side],
+                        found_c.translated(found_t, eps),
+                    )
+                });
+                let before = probe::with_nurbs_ctx(probe::NURBS_IN_TRACK_FD, || {
+                    self.support_foot_with_hoisted(
+                        side,
+                        sides[side],
+                        hoisted[side],
+                        found_c.translated(found_t, -eps),
+                    )
+                });
+                self.nurbs_seeds.replace(saved_seeds);
+                if let (Some((a, _)), Some((b, _))) = (after, before) {
+                    let dv = a.vector_from(b);
+                    let len = dv.norm();
+                    if len > 0.0 && len.is_finite() {
+                        q_dir = dv.scale(1.0 / len);
+                    }
+                }
+            }
+            let s_found = self.nearest_spine_parameter(found_c).unwrap_or(s_ref);
+            if bounded {
+                let end_eps = WINDOW_BOUNDARY_FRACTION * domain_span;
+                for (end, sign) in [(0, -1.0_f64), (1, 1.0_f64)] {
+                    let at_end = if end == 0 {
+                        s_found <= lower + end_eps
+                    } else {
+                        s_found >= upper - end_eps
+                    };
+                    if !at_end {
+                        continue;
+                    }
+                    if let Some((c_end, t_end)) = self.endpoint_center(members, end) {
+                        let saved_seeds = self.nurbs_seeds.borrow().clone();
+                        let end_foot = self.support_foot_with_hoisted(
+                            side,
+                            sides[side],
+                            hoisted[side],
+                            c_end,
+                        );
+                        self.nurbs_seeds.replace(saved_seeds);
+                        if let Some(end_foot) = end_foot {
+                            let end_q = analytic_offset_step(
+                                sides[side],
+                                hoisted[side],
+                                end_foot,
+                                side_offset,
+                                t_end,
+                            )
+                            .and_then(|(dq, _)| {
+                                let len = dq.norm();
+                                (len > 0.0 && len.is_finite()).then(|| dq.scale(1.0 / len))
+                            })
+                            .unwrap_or(t_end);
+                            if sign * found_c.vector_from(c_end).dot(t_end) >= 0.0
+                                && sign * point.vector_from(end_foot.0).dot(end_q) >= 0.0
+                            {
+                                found_c = c_end;
+                                found_t = t_end;
+                                found_q = end_foot.0;
+                                q_dir = end_q;
+                            }
+                        }
+                    }
+                }
+            }
+            if !single {
+                let actual = self.members_at(s_found)?;
+                if actual != members {
+                    if switch_idx < 2 {
+                        members = actual;
+                        s_ref = s_found;
+                        current = found_c;
+                        continue;
+                    }
+                    probe::add(probe::DIRECT_TRACK_FB, 1);
+                    return None;
+                }
+            }
+            *self.last_parameter.borrow_mut() = Some(s_found);
+            *self.last_track.borrow_mut() = Some(LastTrack {
+                side,
+                query: point,
+                center: found_c,
+                s: s_found,
+                members,
+                tangent: found_t,
+            });
+            probe::add(probe::DIRECT_TRACK_OK, 1);
+            return Some((found_q, q_dir));
+        }
+        None
+    }
+
+    fn track_point_compare(
+        &self,
+        side: usize,
+        point: Point3,
+    ) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        let saved_param = *self.last_parameter.borrow();
+        let saved_track = *self.last_track.borrow();
+        let saved_seeds = self.nurbs_seeds.borrow().clone();
+        let saved_fb = self.fallback_solves.get();
+        let saved_cs = self.center_solves.get();
+
+        let old = self.track_point_old(side, point);
+
+        let post_param = *self.last_parameter.borrow();
+        let post_seeds = self.nurbs_seeds.borrow().clone();
+        let post_fb = self.fallback_solves.get();
+        let post_cs = self.center_solves.get();
+
+        *self.last_parameter.borrow_mut() = saved_param;
+        *self.last_track.borrow_mut() = saved_track;
+        self.nurbs_seeds.replace(saved_seeds);
+        self.fallback_solves.set(saved_fb);
+        self.center_solves.set(saved_cs);
+
+        let new = self.track_point_direct(side, point);
+
+        match (old, new) {
+            (Some((of, _)), Some((nf, _))) => {
+                probe::add(probe::CMP_TRACK_BOTH, 1);
+                let disp = of.distance(nf);
+                probe::max_f64(probe::MAX_TRACK_DISP, disp);
+                if disp > 1.0e-5 {
+                    probe::add(probe::CMP_TRACK_GT_1E5, 1);
+                }
+                if disp > 1.0e-7 {
+                    probe::add(probe::CMP_TRACK_GT_1E7, 1);
+                }
+                if disp > 1.0e-9 {
+                    probe::add(probe::CMP_TRACK_GT_1E9, 1);
+                }
+            }
+            (Some(_), None) => probe::add(probe::CMP_TRACK_OLD_ONLY, 1),
+            (None, Some(_)) => probe::add(probe::CMP_TRACK_NEW_ONLY, 1),
+            (None, None) => {}
+        }
+
+        *self.last_parameter.borrow_mut() = post_param;
+        self.nurbs_seeds.replace(post_seeds);
+        self.fallback_solves.set(post_fb);
+        self.center_solves.set(post_cs);
+        old
+    }
+
     fn exact_track(&self, members: [usize; 2], side: usize) -> Option<Arc<ExactSpine>> {
+        if FilletMode::current() == FilletMode::JointNoCache {
+            return None;
+        }
         let key = (members[0], members[1], side);
         if let Some((_, track)) = self.exact_tracks.borrow().iter().find(|(k, _)| *k == key) {
             return track.clone();
         }
         let spine = self.exact_spine(members)?;
         let candidate = self.candidates(members)?.get(side).copied()?;
-        let contact_s = |s: f64| self.side_normal(candidate, spine.point(s)?).map(|(f, _)| f);
+        let contact_s = |s: f64| {
+            probe::with_nurbs_ctx(probe::NURBS_IN_EXACT_TRACK, || {
+                self.side_normal(candidate, spine.point(s)?).map(|(f, _)| f)
+            })
+        };
         let mut runs = Vec::with_capacity(spine.runs.len());
         for spine_run in &spine.runs {
             let spine_nodes = &spine_run.nodes;
@@ -1488,13 +2806,17 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 low + (high - low) * f64_from_index(index)? / f64_from_index(PAIR_STATIONS - 1)?;
             let center = self.spine_point(s)?;
             let gaps = [
-                self.side_normal(&self.sides[0][0], center)?
-                    .0
-                    .distance(center)
+                probe::with_nurbs_ctx(probe::NURBS_IN_PAIR, || {
+                    self.side_normal(&self.sides[0][0], center)
+                })?
+                .0
+                .distance(center)
                     - self.radius,
-                self.side_normal(&self.sides[1][0], center)?
-                    .0
-                    .distance(center)
+                probe::with_nurbs_ctx(probe::NURBS_IN_PAIR, || {
+                    self.side_normal(&self.sides[1][0], center)
+                })?
+                .0
+                .distance(center)
                     - self.radius,
             ];
             for member in 0..2 {
@@ -1548,6 +2870,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 offset_foot(base, foot, *distance)
             }
             Side::Blend(blend) => {
+                probe::add(probe::BLEND_SIDE, 1);
                 let foot = blend.pipe_foot(point);
                 if let Some(limit) = blend.take_refusal() {
                     self.refusal.borrow_mut().get_or_insert(limit);
@@ -1602,6 +2925,10 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface else {
             return None;
         };
+        probe::add(probe::NURBS_FOOT, 1);
+        if probe::enabled() {
+            probe::NURBS_CTX.with(|c| probe::add(c.get(), 1));
+        }
         let key = std::ptr::from_ref(nurbs);
         let (seed, mut span_hint) = self
             .nurbs_seeds
@@ -1699,6 +3026,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
 
     fn fit(&self, points: FacePoints<'_>) -> Option<BlendFit> {
         self.failure.set(None);
+        probe::add(probe::FITS, 1);
         if !(self.radius > 0.0 && self.radius.is_finite() && self.supports_foot()) {
             self.fail(FitFailure::Unsupported);
             return None;
@@ -1948,32 +3276,51 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     }
 
     fn center(&self, s: f64) -> Option<Point3> {
+        if self.single_candidate() {
+            return self.center_with(s, [0, 0]);
+        }
         self.center_with(s, self.members_at(s)?)
     }
 
     fn center_with(&self, s: f64, members: [usize; 2]) -> Option<Point3> {
-        if let ExactSpineSample::Point(point) = self.exact_spine_point(members, s) {
-            return Some(point);
+        match self.exact_spine_point(members, s) {
+            ExactSpineSample::Point(point) => {
+                probe::add(probe::EXACT_HIT, 1);
+                if !self.single_candidate() {
+                    probe::add(probe::EXACT_HIT_MULTI, 1);
+                }
+                return Some(point);
+            }
+            ExactSpineSample::Uncovered => probe::add(probe::UNCOVERED, 1),
+            ExactSpineSample::Missing => probe::add(probe::MISSING, 1),
         }
         if self.polyline.is_some() {
             let fallback = self.fallback_solves.get() + 1;
             self.fallback_solves.set(fallback);
             if fallback > self.fallback_cap() {
+                probe::add(probe::CAPPED, 1);
                 return None;
             }
         }
-        let hoisted = [
-            self.surface_feet[0]
-                .get(members[0])
-                .and_then(Option::as_ref),
-            self.surface_feet[1]
-                .get(members[1])
-                .and_then(Option::as_ref),
-        ];
-        self.solve_center_with_feet(s, self.candidates(members)?, hoisted)
+        let hoisted = self.hoisted_pair(members);
+        let result = self.solve_center_with_feet(s, self.candidates(members)?, hoisted);
+        if self.polyline.is_some() {
+            probe::add(
+                if result.is_some() {
+                    probe::FB_OK
+                } else {
+                    probe::FB_FAIL
+                },
+                1,
+            );
+        }
+        result
     }
 
     fn exact_spine_point(&self, members: [usize; 2], s: f64) -> ExactSpineSample {
+        if FilletMode::current() == FilletMode::JointNoCache {
+            return ExactSpineSample::Missing;
+        }
         let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = self.spine else {
             return ExactSpineSample::Missing;
         };
@@ -2003,6 +3350,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     }
 
     fn exact_spine(&self, members: [usize; 2]) -> Option<Arc<ExactSpine>> {
+        if FilletMode::current() == FilletMode::JointNoCache {
+            return None;
+        }
         let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = self.spine else {
             return None;
         };
@@ -2014,8 +3364,10 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             return spine.clone();
         }
         let sides = self.candidates(members)?;
-        for (slot, member) in sides.into_iter().enumerate() {
-            self.member_side(slot, member);
+        if FilletMode::current() != FilletMode::JointSpineOpt {
+            for (slot, member) in sides.into_iter().enumerate() {
+                self.member_side(slot, member);
+            }
         }
         let solved = self.shared_spine(nurbs, sides);
         self.exact_spines.borrow_mut().push((key, solved.clone()));
@@ -2041,6 +3393,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let Some(key) = self.spine_key(members) else {
             return self.solve_spine(nurbs, members).map(Arc::new);
         };
+        probe::add(probe::SHARED_SPINE_CALL, 1);
         let unrefused = || self.refusal.borrow().is_none();
         let (before, clean) = (self.center_solves.get(), unrefused());
         let run = || -> Result<Arc<SolvedSpine>, Option<Arc<ExactSpine>>> {
@@ -2177,6 +3530,27 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
         members: [&Side<'a, 'ctx>; 2],
     ) -> Option<ExactSpine> {
+        probe::add(probe::SOLVE_SPINE, 1);
+        struct SpineGuard<'x>(&'x Cell<usize>, usize);
+        impl Drop for SpineGuard<'_> {
+            fn drop(&mut self) {
+                probe::add(
+                    probe::SPINE_SOLVES,
+                    u64_from_index(self.0.get().saturating_sub(self.1)),
+                );
+            }
+        }
+        let _guard = SpineGuard(&self.center_solves, self.center_solves.get());
+        let reset_inner = FilletMode::current() == FilletMode::JointSpineOpt;
+        let allow_inner = || {
+            if reset_inner {
+                for member in members {
+                    if let Side::Blend(blend) = member {
+                        blend.allow_station();
+                    }
+                }
+            }
+        };
         let [lower, upper] =
             cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints();
         let mut knots: Vec<f64> = nurbs.knots().as_slice().to_vec();
@@ -2199,6 +3573,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         ];
         let hoisted_refs = [hoisted_storage[0].as_ref(), hoisted_storage[1].as_ref()];
         let node = |s: f64| -> Option<SpineNode> {
+            allow_inner();
             let (before, after) = ((s - step).max(lower), (s + step).min(upper));
             let difference = self
                 .solve_center_with_feet(after, members, hoisted_refs)?
@@ -2216,8 +3591,10 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             ))
         };
         let knot_node = |s: f64| -> Option<SpineNode> {
+            allow_inner();
             let center = self.solve_center_with_feet(s, members, hoisted_refs)?;
             let side = |toward: f64| -> Option<cadmpeg_ir::math::Vector3> {
+                allow_inner();
                 let (near, far) = (s + toward * step, s + toward * 2.0 * step);
                 if !(lower..=upper).contains(&far) {
                     return None;
@@ -2243,6 +3620,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             Some((s, center, [arriving, leaving]))
         };
         let closing = |end: SpineNode, inner: SpineNode| -> Option<SpineNode> {
+            allow_inner();
             let span = end.0 - inner.0;
             let chord = end.1.vector_from(inner.1);
             let from = inner.2[usize::from(span > 0.0)];
@@ -2260,13 +3638,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             for fraction in CHECK_FRACTIONS {
                 let center = hermite_spine_point(&piece, inner.0 + fraction * span)?;
                 for (member, hoisted) in members.into_iter().zip(hoisted_refs) {
-                    let (foot, _) = match (hoisted, member) {
+                    let (foot, _) = probe::with_nurbs_ctx(probe::NURBS_IN_CLOSING, || match (
+                        hoisted, member,
+                    ) {
                         (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, center),
                         (Some(hoisted), Side::Offset { base, distance }) => {
                             offset_foot(base, hoisted.foot(base, center), *distance)
                         }
                         _ => self.side_normal(member, center),
-                    }?;
+                    })?;
                     let miss = (foot.distance(center) - self.radius).abs();
                     let touches = miss <= CONTACT_RADIUS_RELATIVE * self.radius;
                     if !touches {
@@ -2339,6 +3719,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if run.len() > 1 {
             runs.push(run);
         }
+        if runs.is_empty() {
+            probe::add(probe::SOLVE_SPINE_EMPTY, 1);
+        }
         (!runs.is_empty()).then(|| ExactSpine::from_runs(runs))
     }
 
@@ -2357,6 +3740,13 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             let mut err = 0.0_f64;
             for fraction in CHECK_FRACTIONS {
                 let parameter = start.0 + (end.0 - start.0) * fraction;
+                if FilletMode::current() == FilletMode::JointSpineOpt {
+                    for member in members {
+                        if let Side::Blend(blend) = member {
+                            blend.allow_station();
+                        }
+                    }
+                }
                 let exact = self.solve_center_with_feet(parameter, members, hoisted_feet)?;
                 err = err.max(hermite_spine_point(&[start, end], parameter)?.distance(exact));
             }
@@ -2394,11 +3784,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         {
             return *side;
         }
+        probe::add(probe::MEMBER_SIDE_CALLS, 1);
         let seeds = self.nurbs_seeds.take();
         let mut side = None;
         let mut turns = false;
         for &center in &polyline.points {
-            let Some((foot, normal)) = self.side_normal(member, center) else {
+            probe::add(probe::MEMBER_SIDE_POINTS, 1);
+            let Some((foot, normal)) = probe::with_nurbs_ctx(probe::NURBS_IN_MEMBER_SIDE, || {
+                self.side_normal(member, center)
+            }) else {
                 continue;
             };
             let gap = center.vector_from(foot);
@@ -2444,7 +3838,159 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         members: [&Side<'a, 'ctx>; 2],
         hoisted_feet: [Option<&super::evaluate::HoistedFoot>; 2],
     ) -> Option<Point3> {
+        match FilletMode::current() {
+            FilletMode::Old | FilletMode::Direct => {
+                self.solve_center_with_feet_old(s, members, hoisted_feet)
+            }
+            FilletMode::Joint | FilletMode::JointSpineOpt | FilletMode::JointNoCache => self
+                .solve_center_and_feet(s, members, hoisted_feet)
+                .map(|(center, _)| center),
+            FilletMode::Compare => self.solve_center_compare(s, members, hoisted_feet),
+        }
+    }
+
+    fn solve_center_and_feet(
+        &self,
+        s: f64,
+        members: [&Side<'a, 'ctx>; 2],
+        hoisted_feet: [Option<&super::evaluate::HoistedFoot>; 2],
+    ) -> Option<(Point3, [Option<Point3>; 2])> {
+        let has_blend = members.iter().any(|m| matches!(m, Side::Blend(_)));
+        if has_blend {
+            probe::add(probe::JOINT_CALLS, 1);
+            if let Some(found) = self.solve_center_joint(s, members, hoisted_feet) {
+                probe::add(probe::JOINT_OK, 1);
+                return Some(found);
+            }
+            probe::add(probe::JOINT_FB, 1);
+        }
+        let center = self.solve_center_with_feet_old(s, members, hoisted_feet)?;
+        Some((center, [None, None]))
+    }
+
+    fn solve_center_compare(
+        &self,
+        s: f64,
+        members: [&Side<'a, 'ctx>; 2],
+        hoisted_feet: [Option<&super::evaluate::HoistedFoot>; 2],
+    ) -> Option<Point3> {
+        let has_blend = members.iter().any(|m| matches!(m, Side::Blend(_)));
+        if !has_blend {
+            return self.solve_center_with_feet_old(s, members, hoisted_feet);
+        }
+        let saved_seeds = self.nurbs_seeds.borrow().clone();
+        let saved_cs = self.center_solves.get();
+        let saved_miss = self.foot_miss.get();
+        let old = self.solve_center_with_feet_old(s, members, hoisted_feet);
+        let post_seeds = self.nurbs_seeds.borrow().clone();
+        let post_cs = self.center_solves.get();
+        let post_miss = self.foot_miss.get();
+
+        self.nurbs_seeds.replace(saved_seeds);
+        self.center_solves.set(saved_cs);
+        self.foot_miss.set(saved_miss);
+        let new = self
+            .solve_center_joint(s, members, hoisted_feet)
+            .map(|(c, _)| c);
+        match (old, new) {
+            (Some(oc), Some(nc)) => {
+                probe::add(probe::CMP_JOINT_BOTH, 1);
+                let disp = oc.distance(nc);
+                probe::max_f64(probe::MAX_JOINT_DISP, disp);
+                if disp > 1.0e-5 {
+                    probe::add(probe::CMP_JOINT_GT_1E5, 1);
+                }
+                if disp > 1.0e-7 {
+                    probe::add(probe::CMP_JOINT_GT_1E7, 1);
+                }
+                if disp > 1.0e-9 {
+                    probe::add(probe::CMP_JOINT_GT_1E9, 1);
+                }
+            }
+            (Some(_), None) => probe::add(probe::CMP_JOINT_OLD_ONLY, 1),
+            (None, Some(_)) => probe::add(probe::CMP_JOINT_NEW_ONLY, 1),
+            (None, None) => {}
+        }
+        self.nurbs_seeds.replace(post_seeds);
+        self.center_solves.set(post_cs);
+        self.foot_miss.set(post_miss);
+        old
+    }
+
+    fn solve_center_joint(
+        &self,
+        s: f64,
+        members: [&Side<'a, 'ctx>; 2],
+        hoisted_feet: [Option<&super::evaluate::HoistedFoot>; 2],
+    ) -> Option<(Point3, [Option<Point3>; 2])> {
         self.foot_miss.set(None);
+        let solves = self.center_solves.get() + 1;
+        self.center_solves.set(solves);
+        if solves > MAX_CENTER_SOLVES {
+            return None;
+        }
+        let member_indices = [
+            self.sides[0]
+                .iter()
+                .position(|c| std::ptr::eq(c, members[0]))?,
+            self.sides[1]
+                .iter()
+                .position(|c| std::ptr::eq(c, members[1]))?,
+        ];
+        let [lower, upper] = self.spine_domain_bounds();
+        let bounded = !self.closed_spline && lower.is_finite() && upper.is_finite();
+        let warm_root = self.last_center.borrow().filter(|lc| {
+            lc.query.is_none()
+                && lc.members == member_indices
+                && bounded
+                && (s - lc.s).abs() <= 0.05 * (upper - lower).max(1.0e-12)
+        });
+        let start = match warm_root {
+            Some(lc) => lc.center,
+            None => self.spine_point(s)?,
+        };
+        let mut root =
+            JointNode::build(self, s, member_indices, members, hoisted_feet, start, false, 0)?;
+        for iter in 0..MAX_CENTER_STEPS {
+            let Some(([a0, a1], [r0, r1])) = root.build_constraints(None, iter) else {
+                return None;
+            };
+            let pair = NormalPair::new([a0, a1]);
+            let Some(delta_root) = pair.least_step([r0, r1], MIN_CENTER_TRANSVERSALITY) else {
+                return None;
+            };
+            let step_len = delta_root.norm();
+            let root_tol = CENTER_STEP_TOLERANCE_MM.max(super::evaluate::rounding_scale(root.center));
+            let converged = step_len <= root_tol && root.all_within_tol(None);
+            if converged {
+                let mut root_tangent = pair.tangent();
+                if let (Some(t), Some(dir)) = (root_tangent, self.spine_direction(s)) {
+                    if t.dot(dir) < 0.0 {
+                        root_tangent = Some(t.scale(-1.0));
+                    }
+                }
+                if !root.verify_members() {
+                    return None;
+                }
+                root.save_last_centers(None, root_tangent);
+                probe::add(probe::JOINT_STEPS, u64_from_index(iter + 1));
+                return Some((root.center, root.leaf_feet));
+            }
+            if !root.apply_step(delta_root, None) {
+                return None;
+            }
+        }
+        None
+    }
+
+    fn solve_center_with_feet_old(
+        &self,
+        s: f64,
+        members: [&Side<'a, 'ctx>; 2],
+        hoisted_feet: [Option<&super::evaluate::HoistedFoot>; 2],
+    ) -> Option<Point3> {
+        self.foot_miss.set(None);
+        probe::add(probe::SOLVES, 1);
         let solves = self.center_solves.get() + 1;
         self.center_solves.set(solves);
         if solves > MAX_CENTER_SOLVES {
@@ -2454,15 +4000,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let mut current = self.spine_point(s)?;
         let mut last_step = f64::INFINITY;
         for _ in 0..MAX_CENTER_STEPS {
+            probe::add(probe::NEWTON, 1);
             let mut planes = [(current, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 0.0)); 2];
             for slot in 0..2 {
-                let foot_res = match (hoisted_feet[slot], members[slot]) {
-                    (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, current),
-                    (Some(hoisted), Side::Offset { base, distance }) => {
-                        offset_foot(base, hoisted.foot(base, current), *distance)
-                    }
-                    _ => self.side_normal(members[slot], current),
-                };
+                let foot_res = probe::with_nurbs_ctx(probe::NURBS_IN_SOLVE, || {
+                    self.support_foot_with_hoisted(slot, members[slot], hoisted_feet[slot], current)
+                });
                 let Some((foot, normal)) = foot_res else {
                     self.foot_miss.set(Some(slot));
                     return None;
@@ -2526,22 +4069,93 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     /// The section at `s`. Each station allows the fallback solves anew to the
     /// balls that this ball rolls on, because one fit has many stations.
     fn section(&self, s: f64) -> Option<SectionPoles> {
+        probe::add(probe::SECTIONS, 1);
         self.foot_miss.set(None);
         for side in self.sides.iter().flatten() {
             if let Side::Blend(blend) = side {
                 blend.allow_station();
             }
         }
-        let Some(center) = self.center(s) else {
-            self.fail(match self.foot_miss.get() {
-                Some(side) => FitFailure::Foot { side, s },
-                None => FitFailure::Center { s },
-            });
-            return None;
+        let mode = FilletMode::current();
+        let reuse_feet = matches!(
+            mode,
+            FilletMode::Joint | FilletMode::JointSpineOpt | FilletMode::JointNoCache
+        );
+        let (center, reused) = if reuse_feet {
+            let members = if self.single_candidate() {
+                [0, 0]
+            } else {
+                match self.members_at(s) {
+                    Some(m) => m,
+                    None => {
+                        self.fail(match self.foot_miss.get() {
+                            Some(side) => FitFailure::Foot { side, s },
+                            None => FitFailure::Center { s },
+                        });
+                        return None;
+                    }
+                }
+            };
+            let hit = match self.exact_spine_point(members, s) {
+                ExactSpineSample::Point(point) => {
+                    probe::add(probe::EXACT_HIT, 1);
+                    Some((point, [None, None]))
+                }
+                ExactSpineSample::Uncovered => {
+                    probe::add(probe::UNCOVERED, 1);
+                    None
+                }
+                ExactSpineSample::Missing => {
+                    probe::add(probe::MISSING, 1);
+                    None
+                }
+            };
+            let solved = match hit {
+                Some(h) => Some(h),
+                None => {
+                    if self.polyline.is_some() && mode != FilletMode::JointNoCache {
+                        let fallback = self.fallback_solves.get() + 1;
+                        self.fallback_solves.set(fallback);
+                        if fallback > self.fallback_cap() {
+                            probe::add(probe::CAPPED, 1);
+                            self.fail(FitFailure::Center { s });
+                            return None;
+                        }
+                    }
+                    let hoisted = self.hoisted_pair(members);
+                    let candidates = self.candidates(members)?;
+                    self.solve_center_and_feet(s, candidates, hoisted)
+                }
+            };
+            let Some((center, feet)) = solved else {
+                self.fail(match self.foot_miss.get() {
+                    Some(side) => FitFailure::Foot { side, s },
+                    None => FitFailure::Center { s },
+                });
+                return None;
+            };
+            (center, feet)
+        } else {
+            let Some(center) = self.center(s) else {
+                self.fail(match self.foot_miss.get() {
+                    Some(side) => FitFailure::Foot { side, s },
+                    None => FitFailure::Center { s },
+                });
+                return None;
+            };
+            (center, [None, None])
         };
         let mut contacts = [center; 2];
         for (side, contact) in contacts.iter_mut().enumerate() {
-            let Some(found) = self.contact(side, center) else {
+            let found = if let Some(cached) = reused[side] {
+                probe::add(probe::CONTACT_REUSED, 1);
+                ((cached.distance(center) - self.radius).abs()
+                    <= CONTACT_RADIUS_RELATIVE * self.radius)
+                    .then_some(cached)
+            } else {
+                probe::with_nurbs_ctx(probe::NURBS_IN_CONTACT, || self.contact(side, center))
+            };
+            let Some(found) = found else {
                 self.fail(FitFailure::Contact { side, s });
                 return None;
             };
@@ -2644,6 +4258,609 @@ fn normal_side(gap: cadmpeg_ir::math::Vector3, normal: cadmpeg_ir::math::Vector3
 fn arc_point(section: &SectionPoles, t: f64) -> Point3 {
     let [x, y, z, weight] = value(section, t);
     Point3::new(x / weight, y / weight, z / weight)
+}
+
+fn pipe_result(
+    center: Point3,
+    point: Point3,
+    radius: f64,
+) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+    let offset = point.vector_from(center);
+    let length = offset.norm();
+    if !(length > 0.0 && length.is_finite()) {
+        return None;
+    }
+    let normal =
+        cadmpeg_ir::math::Vector3::new(offset.x / length, offset.y / length, offset.z / length);
+    let foot = Point3::new(
+        center.x + normal.x * radius,
+        center.y + normal.y * radius,
+        center.z + normal.z * radius,
+    );
+    Some((foot, normal))
+}
+
+fn is_analytic_offset(
+    side: &Side<'_, '_>,
+    hoisted: Option<&super::evaluate::HoistedFoot>,
+) -> bool {
+    use super::evaluate::HoistedFoot as H;
+    let Some(hoisted) = hoisted else {
+        return false;
+    };
+    if !matches!(side, Side::Surface(_) | Side::Offset { .. }) {
+        return false;
+    }
+    match *hoisted {
+        H::Plane { orthonormal, .. }
+        | H::Cylinder { orthonormal, .. }
+        | H::Sphere { orthonormal, .. } => orthonormal,
+        H::Cone {
+            ratio,
+            cos_alpha,
+            orthonormal,
+            ..
+        } => orthonormal && ratio == 1.0 && cos_alpha > 0.0,
+        H::Torus {
+            minor,
+            reversed,
+            orthonormal,
+            ..
+        } => orthonormal && !reversed && minor > 0.0,
+    }
+}
+
+/// Given a foot `(foot, normal)` on `side` (already shifted by `distance` for
+/// `Side::Offset`), ball signed offset `ball_offset = side_sign * radius`, and
+/// center velocity `tangent` orthogonal to `normal`, returns `(dQ/ds, dn/ds)`.
+fn analytic_offset_step(
+    side: &Side<'_, '_>,
+    hoisted: Option<&super::evaluate::HoistedFoot>,
+    (foot, normal): (Point3, cadmpeg_ir::math::Vector3),
+    ball_offset: f64,
+    tangent: cadmpeg_ir::math::Vector3,
+) -> Option<(cadmpeg_ir::math::Vector3, cadmpeg_ir::math::Vector3)> {
+    use super::evaluate::HoistedFoot as H;
+    use cadmpeg_ir::math::Vector3;
+    let hoisted = hoisted?;
+    let base_dist = match side {
+        Side::Surface(_) => 0.0,
+        Side::Offset { distance, .. } => *distance,
+        _ => return None,
+    };
+    let total_offset = base_dist + ball_offset;
+    let pair_step = |e1: Vector3, k1: f64, e2: Vector3, k2: f64| -> Option<(Vector3, Vector3)> {
+        let d1 = 1.0 + total_offset * k1;
+        let d2 = 1.0 + total_offset * k2;
+        if !(d1.is_finite() && d2.is_finite() && d1.abs() >= 1.0e-6 && d2.abs() >= 1.0e-6) {
+            return None;
+        }
+        let c1 = tangent.dot(e1) / d1;
+        let c2 = tangent.dot(e2) / d2;
+        let q1 = c1 * (1.0 + base_dist * k1);
+        let q2 = c2 * (1.0 + base_dist * k2);
+        let n1 = c1 * k1;
+        let n2 = c2 * k2;
+        Some((
+            e1.scale(q1) + e2.scale(q2),
+            e1.scale(n1) + e2.scale(n2),
+        ))
+    };
+    match *hoisted {
+        H::Plane {
+            orthonormal: true, ..
+        } => Some((tangent, Vector3::new(0.0, 0.0, 0.0))),
+        H::Cylinder {
+            axis,
+            radius,
+            orthonormal: true,
+            ..
+        } if radius > 0.0 => {
+            let e2 = axis.cross(normal);
+            pair_step(axis, 0.0, e2, 1.0 / radius)
+        }
+        H::Sphere {
+            radius,
+            orthonormal: true,
+            ..
+        } if radius > 0.0 => {
+            let k = 1.0 / radius;
+            let d = 1.0 + total_offset * k;
+            if !(d.is_finite() && d.abs() >= 1.0e-6) {
+                return None;
+            }
+            Some((
+                tangent.scale((1.0 + base_dist * k) / d),
+                tangent.scale(k / d),
+            ))
+        }
+        H::Cone {
+            base,
+            axis,
+            ratio,
+            cos_alpha,
+            orthonormal: true,
+            ..
+        } if ratio == 1.0 && cos_alpha > 0.0 => {
+            let foot_base = foot.translated(normal, -base_dist);
+            let rel = foot_base.vector_from(base);
+            let axial = rel.dot(axis);
+            let radial = rel - axis.scale(axial);
+            let local_r = radial.norm();
+            if !(local_r > 0.0 && local_r.is_finite()) {
+                return None;
+            }
+            let e_r = radial.scale(1.0 / local_r);
+            let e2 = axis.cross(e_r);
+            let e1 = e2.cross(normal);
+            let k2 = normal.dot(e_r) / local_r;
+            pair_step(e1, 0.0, e2, k2)
+        }
+        H::Torus {
+            base,
+            axis,
+            major,
+            minor,
+            reversed: false,
+            orthonormal: true,
+            ..
+        } if minor > 0.0 => {
+            let foot_base = foot.translated(normal, -base_dist);
+            let rel = foot_base.vector_from(base);
+            let axial = rel.dot(axis);
+            let radial = rel - axis.scale(axial);
+            let rho = radial.norm();
+            if !(rho > 0.0 && rho.is_finite()) {
+                return None;
+            }
+            let e_r = radial.scale(1.0 / rho);
+            let e1 = axis.cross(e_r);
+            let e2 = e1.cross(normal);
+            let k1 = normal.dot(e_r) / rho;
+            let tube_center = base.translated(e_r, major);
+            let sign = if foot_base.vector_from(tube_center).dot(normal) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            pair_step(e1, k1, e2, sign / minor)
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ChildStep {
+    p_in: cadmpeg_ir::math::Vector3,
+    t: cadmpeg_ir::math::Vector3,
+    h_in: f64,
+    denom: f64,
+    pinned: bool,
+    reach: f64,
+}
+
+struct JointNode<'g, 'a, 'ctx> {
+    blend: &'g BlendGeometry<'a, 'ctx>,
+    s_ref: f64,
+    member_indices: [usize; 2],
+    members: [&'g Side<'a, 'ctx>; 2],
+    hoisted: [Option<&'g super::evaluate::HoistedFoot>; 2],
+    stored_sides: [Option<f64>; 2],
+    center: Point3,
+    prev_t: Option<cadmpeg_ir::math::Vector3>,
+    prev_center_t: Option<(Point3, cadmpeg_ir::math::Vector3)>,
+    pinned_end: Option<(f64, Point3, cadmpeg_ir::math::Vector3)>,
+    bounded: bool,
+    bounds: [f64; 2],
+    is_root: bool,
+    leaf_feet: [Option<Point3>; 2],
+    leaf_normals: [Option<cadmpeg_ir::math::Vector3>; 2],
+    residuals: [f64; 2],
+    h_residual: f64,
+    last_dist: f64,
+    step_data: Option<ChildStep>,
+    children: [Option<Box<JointNode<'g, 'a, 'ctx>>>; 2],
+}
+
+impl<'g, 'a, 'ctx> JointNode<'g, 'a, 'ctx> {
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        blend: &'g BlendGeometry<'a, 'ctx>,
+        s_ref: f64,
+        member_indices: [usize; 2],
+        members: [&'g Side<'a, 'ctx>; 2],
+        hoisted: [Option<&'g super::evaluate::HoistedFoot>; 2],
+        start: Point3,
+        is_child: bool,
+        depth: usize,
+    ) -> Option<Self> {
+        if depth > 16 {
+            return None;
+        }
+        let stored_sides = [0, 1].map(|slot| blend.member_side(slot, members[slot]));
+        let bounds = blend.spine_domain_bounds();
+        let bounded = !blend.closed_spline && bounds[0].is_finite() && bounds[1].is_finite();
+        let mut children: [Option<Box<JointNode<'g, 'a, 'ctx>>>; 2] = [None, None];
+        for (slot, member) in members.into_iter().enumerate() {
+            if let Side::Blend(inner) = member {
+                let inner_bounds = inner.spine_domain_bounds();
+                let inner_bounded = !inner.closed_spline
+                    && inner_bounds[0].is_finite()
+                    && inner_bounds[1].is_finite();
+                let inner_s = inner.nearest_spine_parameter(start)?;
+                let inner_idx = if inner.single_candidate() {
+                    [0, 0]
+                } else {
+                    inner.members_at(inner_s)?
+                };
+                let inner_sides = inner.candidates(inner_idx)?;
+                let inner_hoisted = inner.hoisted_pair(inner_idx);
+                let warm = inner.last_center.borrow().filter(|lc| {
+                    lc.members == inner_idx
+                        && (lc
+                            .query
+                            .is_some_and(|q| q.distance(start) <= 0.5 * inner.radius)
+                            || (inner_bounded
+                                && (inner_s - lc.s).abs()
+                                    <= 0.05 * (inner_bounds[1] - inner_bounds[0]).max(1.0e-12)))
+                });
+                let (mut inner_start, mut pinned_end, mut inner_pt) = match warm {
+                    Some(lc) => (lc.center, None, Some(lc.tangent)),
+                    None => (inner.spine_point(inner_s)?, None, None),
+                };
+                if inner_bounded {
+                    let end_eps =
+                        WINDOW_BOUNDARY_FRACTION * (inner_bounds[1] - inner_bounds[0]).max(1.0e-12);
+                    if inner_s <= inner_bounds[0] + end_eps {
+                        if let Some((c_lo, t_lo)) = inner.endpoint_center(inner_idx, 0) {
+                            if start.vector_from(c_lo).dot(t_lo) <= 0.0 {
+                                inner_start = c_lo;
+                                pinned_end = Some((-1.0, c_lo, t_lo));
+                                inner_pt = Some(t_lo);
+                            }
+                        }
+                    } else if inner_s >= inner_bounds[1] - end_eps {
+                        if let Some((c_hi, t_hi)) = inner.endpoint_center(inner_idx, 1) {
+                            if start.vector_from(c_hi).dot(t_hi) >= 0.0 {
+                                inner_start = c_hi;
+                                pinned_end = Some((1.0, c_hi, t_hi));
+                                inner_pt = Some(t_hi);
+                            }
+                        }
+                    }
+                }
+                let mut child = JointNode::build(
+                    inner,
+                    inner_s,
+                    inner_idx,
+                    inner_sides,
+                    inner_hoisted,
+                    inner_start,
+                    true,
+                    depth + 1,
+                )?;
+                child.pinned_end = pinned_end;
+                child.prev_t = inner_pt;
+                children[slot] = Some(Box::new(child));
+            }
+        }
+        Some(Self {
+            blend,
+            s_ref,
+            member_indices,
+            members,
+            hoisted,
+            stored_sides,
+            center: start,
+            prev_t: None,
+            prev_center_t: None,
+            pinned_end: None,
+            bounded,
+            bounds,
+            is_root: !is_child,
+            leaf_feet: [None, None],
+            leaf_normals: [None, None],
+            residuals: [f64::INFINITY; 2],
+            h_residual: 0.0,
+            last_dist: 0.0,
+            step_data: None,
+            children,
+        })
+    }
+
+    fn build_constraints(
+        &mut self,
+        target: Option<Point3>,
+        iter: usize,
+    ) -> Option<([cadmpeg_ir::math::Vector3; 2], [f64; 2])> {
+        let mut eq_normals = [cadmpeg_ir::math::Vector3::new(0.0, 0.0, 0.0); 2];
+        let mut eq_rhs = [0.0; 2];
+        for slot in 0..2 {
+            if let Some(child) = self.children[slot].as_mut() {
+                let ([ca0, ca1], [cr0, cr1]) = child.build_constraints(Some(self.center), iter)?;
+                let pair = NormalPair::new([ca0, ca1]);
+                let cross = pair.cross();
+                let cross_sq = cross.dot(cross);
+                if !(cross_sq >= MIN_CENTER_TRANSVERSALITY && cross_sq.is_finite()) {
+                    return None;
+                }
+                let cross_len = cross_sq.sqrt();
+                let mut t = cross.scale(1.0 / cross_len);
+                if let Some(pt) = child.prev_t {
+                    if t.dot(pt) < 0.0 {
+                        t = t.scale(-1.0);
+                    }
+                } else if let Some(dir) = child.blend.spine_direction(child.s_ref) {
+                    if t.dot(dir) < 0.0 {
+                        t = t.scale(-1.0);
+                    }
+                }
+                let p_in = pair.least_step([cr0, cr1], MIN_CENTER_TRANSVERSALITY)?;
+                let offset = self.center.vector_from(child.center);
+                let dist_sq = offset.dot(offset);
+                if !dist_sq.is_normal() {
+                    return None;
+                }
+                let dist = dist_sq.sqrt();
+                let u = offset.scale(1.0 / dist);
+                let foot = child.center.translated(u, child.blend.radius);
+                let side_sign = self.stored_sides[slot]
+                    .unwrap_or_else(|| normal_side(self.center.vector_from(foot), u));
+                let r = u.dot(foot.vector_from(self.center)) + side_sign * self.blend.radius;
+                self.leaf_feet[slot] = Some(foot);
+                self.leaf_normals[slot] = Some(u);
+                self.residuals[slot] = r;
+                child.last_dist = dist;
+
+                let mut pinned = false;
+                if let Some((end_sign, c_end, t_end)) = child.pinned_end {
+                    if end_sign * self.center.vector_from(c_end).dot(t_end) >= 0.0 {
+                        pinned = true;
+                        let p_pin = c_end.vector_from(child.center);
+                        eq_normals[slot] = u;
+                        eq_rhs[slot] = r + u.dot(p_pin);
+                        child.h_residual = 0.0;
+                        child.step_data = Some(ChildStep {
+                            p_in: p_pin,
+                            t,
+                            h_in: 0.0,
+                            denom: 1.0,
+                            pinned: true,
+                            reach: 0.0,
+                        });
+                    } else {
+                        child.pinned_end = None;
+                    }
+                }
+                if !pinned {
+                    let h_in = offset.dot(t);
+                    child.h_residual = h_in;
+                    let exact_denom = if child.children[0].is_none() && child.children[1].is_none()
+                    {
+                        let (Some(f0), Some(n0), Some(f1), Some(n1)) = (
+                            child.leaf_feet[0],
+                            child.leaf_normals[0],
+                            child.leaf_feet[1],
+                            child.leaf_normals[1],
+                        ) else {
+                            return None;
+                        };
+                        let s0 = child.stored_sides[0]
+                            .unwrap_or_else(|| normal_side(child.center.vector_from(f0), n0));
+                        let s1 = child.stored_sides[1]
+                            .unwrap_or_else(|| normal_side(child.center.vector_from(f1), n1));
+                        let step0 = analytic_offset_step(
+                            child.members[0],
+                            child.hoisted[0],
+                            (f0, n0),
+                            s0 * child.blend.radius,
+                            t,
+                        );
+                        let step1 = analytic_offset_step(
+                            child.members[1],
+                            child.hoisted[1],
+                            (f1, n1),
+                            s1 * child.blend.radius,
+                            t,
+                        );
+                        step0.zip(step1).map(|((_, dn0), (_, dn1))| {
+                            let d_cross = (dn0.cross(n1) + n0.cross(dn1)).scale(1.0 / cross_len);
+                            let dt = d_cross - t.scale(t.dot(d_cross));
+                            1.0 - offset.dot(dt)
+                        })
+                    } else {
+                        None
+                    };
+                    let denom = if let Some(d) = exact_denom {
+                        if d.is_finite() && d > 0.1 {
+                            d
+                        } else {
+                            1.0
+                        }
+                    } else if let Some((pc, pt)) = child.prev_center_t {
+                        let ds = child.center.vector_from(pc).dot(t);
+                        if ds.is_finite() && ds.abs() > 1.0e-10 {
+                            let dt = (t - pt).scale(1.0 / ds);
+                            let d = 1.0 - offset.dot(dt);
+                            if d.is_finite() && d > 0.15 && d < 10.0 {
+                                d
+                            } else {
+                                1.0
+                            }
+                        } else {
+                            1.0
+                        }
+                    } else {
+                        1.0
+                    };
+                    let coeff = u.dot(t) / denom;
+                    let a_raw = u - t.scale(coeff);
+                    let a_len = a_raw.norm();
+                    if !(a_len > 1.0e-8 && a_len.is_finite()) {
+                        return None;
+                    }
+                    eq_normals[slot] = a_raw.scale(1.0 / a_len);
+                    eq_rhs[slot] = (r + u.dot(p_in) + coeff * h_in) / a_len;
+                    child.step_data = Some(ChildStep {
+                        p_in,
+                        t,
+                        h_in,
+                        denom,
+                        pinned: false,
+                        reach: dist.max(child.blend.radius),
+                    });
+                }
+                child.prev_center_t = Some((child.center, t));
+                child.prev_t = Some(t);
+            } else {
+                let foot_res = probe::with_nurbs_ctx(probe::NURBS_IN_JOINT, || {
+                    self.blend.support_foot_with_hoisted(
+                        slot,
+                        self.members[slot],
+                        self.hoisted[slot],
+                        self.center,
+                    )
+                });
+                let Some((foot, normal)) = foot_res else {
+                    self.blend.foot_miss.set(Some(slot));
+                    return None;
+                };
+                let side_sign = self.stored_sides[slot]
+                    .unwrap_or_else(|| normal_side(self.center.vector_from(foot), normal));
+                let r = normal.dot(foot.vector_from(self.center)) + side_sign * self.blend.radius;
+                self.leaf_feet[slot] = Some(foot);
+                self.leaf_normals[slot] = Some(normal);
+                self.residuals[slot] = r;
+                eq_normals[slot] = normal;
+                eq_rhs[slot] = r;
+            }
+        }
+        let _ = target;
+        Some((eq_normals, eq_rhs))
+    }
+
+    fn all_within_tol(&self, parent: Option<Point3>) -> bool {
+        let tol = CENTER_STEP_TOLERANCE_MM.max(super::evaluate::rounding_scale(self.center));
+        if self.residuals[0].abs().max(self.residuals[1].abs()) > tol * 10.0 {
+            return false;
+        }
+        if let Some(target) = parent {
+            if self.pinned_end.is_none() {
+                let tang_tol = NEAREST_STEP_TOLERANCE_MM
+                    .max(super::evaluate::rounding_scale(target))
+                    .max(super::evaluate::rounding_scale(self.center))
+                    .max(16.0 * f64::EPSILON * self.last_dist);
+                if self.h_residual.abs() > tang_tol {
+                    return false;
+                }
+            }
+        }
+        self.children.iter().all(|child| match child {
+            Some(child) => child.all_within_tol(Some(self.center)),
+            None => true,
+        })
+    }
+
+    fn apply_step(&mut self, delta: cadmpeg_ir::math::Vector3, parent: Option<Point3>) -> bool {
+        let next = self.center.translated(delta, 1.0);
+        if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
+            return false;
+        }
+        self.center = next;
+        let _ = parent;
+        for slot in 0..2 {
+            if let Some(child) = self.children[slot].as_mut() {
+                let Some(sd) = child.step_data else {
+                    return false;
+                };
+                let d_in = if sd.pinned {
+                    sd.p_in
+                } else {
+                    let alpha = ((sd.h_in + sd.t.dot(delta)) / sd.denom).clamp(-sd.reach, sd.reach);
+                    sd.p_in + sd.t.scale(alpha)
+                };
+                if !child.apply_step(d_in, Some(self.center)) {
+                    return false;
+                }
+                if child.bounded && child.pinned_end.is_none() {
+                    let end_eps = WINDOW_BOUNDARY_FRACTION
+                        * (child.bounds[1] - child.bounds[0]).max(1.0e-12);
+                    let s_c = child
+                        .blend
+                        .nearest_spine_parameter(child.center)
+                        .unwrap_or(child.s_ref);
+                    if s_c <= child.bounds[0] + end_eps {
+                        if let Some((c_lo, t_lo)) =
+                            child.blend.endpoint_center(child.member_indices, 0)
+                        {
+                            if child.center.vector_from(c_lo).dot(t_lo) <= 0.0
+                                && self.center.vector_from(c_lo).dot(t_lo) <= 0.0
+                            {
+                                child.center = c_lo;
+                                child.pinned_end = Some((-1.0, c_lo, t_lo));
+                                child.prev_t = Some(t_lo);
+                            }
+                        }
+                    } else if s_c >= child.bounds[1] - end_eps {
+                        if let Some((c_hi, t_hi)) =
+                            child.blend.endpoint_center(child.member_indices, 1)
+                        {
+                            if child.center.vector_from(c_hi).dot(t_hi) >= 0.0
+                                && self.center.vector_from(c_hi).dot(t_hi) >= 0.0
+                            {
+                                child.center = c_hi;
+                                child.pinned_end = Some((1.0, c_hi, t_hi));
+                                child.prev_t = Some(t_hi);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    fn verify_members(&self) -> bool {
+        if !self.is_root && !self.blend.single_candidate() {
+            let Some(s_c) = self.blend.nearest_spine_parameter(self.center) else {
+                return false;
+            };
+            if self.blend.members_at(s_c) != Some(self.member_indices) {
+                return false;
+            }
+        }
+        self.children.iter().all(|child| match child {
+            Some(child) => child.verify_members(),
+            None => true,
+        })
+    }
+
+    fn save_last_centers(
+        &self,
+        query: Option<Point3>,
+        root_tangent: Option<cadmpeg_ir::math::Vector3>,
+    ) {
+        let s = if self.is_root {
+            self.s_ref
+        } else {
+            self.blend
+                .nearest_spine_parameter(self.center)
+                .unwrap_or(self.s_ref)
+        };
+        if let Some(t) = self.prev_t.or(root_tangent) {
+            *self.blend.last_parameter.borrow_mut() = Some(s);
+            *self.blend.last_center.borrow_mut() = Some(LastCenter {
+                query,
+                center: self.center,
+                s,
+                members: self.member_indices,
+                tangent: t,
+            });
+        }
+        for child in self.children.iter().flatten() {
+            child.save_last_centers(Some(self.center), None);
+        }
+    }
 }
 
 pub(super) fn offset_foot(
@@ -4754,5 +6971,478 @@ mod tests {
             let exact = fraction + fraction.powi(2) * (1.0 - fraction).powi(2) * (fraction - 0.5);
             assert!((point.y - exact).abs() <= super::BLEND_FIT_TOLERANCE_MM);
         }
+    }
+
+    #[test]
+    fn analytic_offset_step_matches_finite_differences() {
+        use cadmpeg_ir::geometry::analytic::{
+            ConeSurface, CylinderSurface, SphereSurface, TorusSurface,
+        };
+        use cadmpeg_ir::math::Vector3;
+        use cadmpeg_ir::scalar::{Angle, PositiveLength};
+
+        let cyl = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(1.0, -2.0, 0.5),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        ));
+        let sph = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(
+                Point3::new(-1.0, 2.0, 3.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                6.0,
+            )
+            .unwrap(),
+        ));
+        let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                PositiveLength::new(4.0).unwrap().get(),
+                1.0,
+                Angle::new(0.4).unwrap().get(),
+            )
+            .unwrap(),
+        ));
+        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+                2.5,
+            )
+            .unwrap(),
+        ));
+        let floor = floor_plane();
+
+        let cases: Vec<(Side<'_, '_>, &SurfaceGeometry, f64, Point3, f64)> = vec![
+            (Side::Surface(&floor), &floor, 0.0, Point3::new(1.0, 2.0, 1.5), 1.5),
+            (Side::Surface(&cyl), &cyl, 0.0, Point3::new(8.0, -2.0, 2.0), 2.0),
+            (Side::Surface(&cyl), &cyl, 0.0, Point3::new(4.0, -2.0, 2.0), -2.0),
+            (
+                Side::Offset { base: &cyl, distance: 1.0 },
+                &cyl,
+                1.0,
+                Point3::new(9.0, -2.0, 2.0),
+                2.0,
+            ),
+            (Side::Surface(&sph), &sph, 0.0, Point3::new(5.0, 6.0, 5.0), 2.0),
+            (Side::Surface(&sph), &sph, 0.0, Point3::new(2.0, 4.0, 4.0), -2.0),
+            (
+                Side::Offset { base: &sph, distance: -1.0 },
+                &sph,
+                -1.0,
+                Point3::new(4.0, 6.0, 5.0),
+                2.0,
+            ),
+            (Side::Surface(&cone), &cone, 0.0, Point3::new(6.0, 3.0, 2.0), 1.5),
+            (Side::Surface(&torus), &torus, 0.0, Point3::new(14.0, 2.0, 1.0), 1.5),
+            (Side::Surface(&torus), &torus, 0.0, Point3::new(6.0, 2.0, 0.5), 1.2),
+        ];
+        let eps = 1.0e-6;
+        for (idx, (side, base, dist, center, ball_off)) in cases.iter().enumerate() {
+            let hoisted = super::super::evaluate::HoistedFoot::new(base).unwrap();
+            let foot_at = |p: Point3| {
+                if *dist == 0.0 {
+                    hoisted.foot(base, p).unwrap()
+                } else {
+                    super::offset_foot(base, hoisted.foot(base, p), *dist).unwrap()
+                }
+            };
+            let (foot, normal) = foot_at(*center);
+            let actual_ball_off = center.vector_from(foot).dot(normal);
+            let _ = ball_off;
+            let raw = Vector3::new(0.3, -0.8, 0.5);
+            let proj = raw - normal.scale(raw.dot(normal));
+            let t = proj.scale(1.0 / proj.norm());
+            let (dq, dn) =
+                super::analytic_offset_step(side, Some(&hoisted), (foot, normal), actual_ball_off, t)
+                    .unwrap_or_else(|| panic!("case {idx} returned None"));
+            let (fp, np) = foot_at(center.translated(t, eps));
+            let (fm, nm) = foot_at(center.translated(t, -eps));
+            let dq_fd = fp.vector_from(fm).scale(1.0 / (2.0 * eps));
+            let dn_fd = (np - nm).scale(1.0 / (2.0 * eps));
+            assert!(
+                (dq - dq_fd).norm() < 1.0e-5,
+                "case {idx} dq mismatch: {dq:?} vs {dq_fd:?}"
+            );
+            assert!(
+                (dn - dn_fd).norm() < 1.0e-5,
+                "case {idx} dn mismatch: {dn:?} vs {dn_fd:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ball_on_ball_on_two_planes_matches_closed_form() {
+        let floor = floor_plane();
+        let wall = wall_plane();
+        let r_in = 2.0_f64;
+        let r_out = 3.0_f64;
+        let dx_12 = ((r_in + r_out) * (r_in + r_out) - (r_out - r_in) * (r_out - r_in)).sqrt();
+        let inner_spine = polyline(
+            &[0.0, 10.0],
+            &[
+                Point3::new(r_in + 0.15, 0.0, r_in - 0.1),
+                Point3::new(r_in - 0.1, 10.0, r_in + 0.12),
+            ],
+        );
+        let outer_spine = polyline(
+            &[0.0, 10.0],
+            &[
+                Point3::new(r_in + dx_12 + 0.15, 0.0, r_out + 0.1),
+                Point3::new(r_in + dx_12 - 0.12, 10.0, r_out - 0.1),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let inner = Rc::new(
+            super::BlendGeometry::new(
+                &ctx,
+                &inner_spine,
+                [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+                r_in,
+                &solved_spines,
+            )
+            .unwrap(),
+        );
+        let outer = super::BlendGeometry::new(
+            &ctx,
+            &outer_spine,
+            [
+                vec![Side::Blend(Rc::clone(&inner))],
+                vec![Side::Surface(&floor)],
+            ],
+            r_out,
+            &solved_spines,
+        )
+        .unwrap();
+        let hoisted = outer.hoisted_pair([0, 0]);
+        let members = outer.candidates([0, 0]).unwrap();
+        for y in [1.0_f64, 3.5, 5.2, 8.7] {
+            let expected_in = Point3::new(r_in, y, r_in);
+            let expected_out = Point3::new(r_in + dx_12, y, r_out);
+            let (got_in, _) = inner.nearest_center_direct(expected_out, false).unwrap();
+            assert!(
+                got_in.distance(expected_in) < 1.0e-10,
+                "pipe y={y}: {got_in:?} vs {expected_in:?}"
+            );
+            let (got_q, got_t) = inner.track_point_direct(0, Point3::new(2.3, y, 0.4)).unwrap();
+            assert!(got_q.distance(Point3::new(r_in, y, 0.0)) < 1.0e-10);
+            assert!((got_t.y - 1.0).abs() < 1.0e-9);
+            let (got_out, feet) = outer.solve_center_joint(y, members, hoisted).unwrap();
+            assert!(
+                got_out.distance(expected_out) < 1.0e-10,
+                "joint y={y}: {got_out:?} vs {expected_out:?}"
+            );
+            assert!(feet[0].is_some() && feet[1].is_some());
+            assert!((feet[0].unwrap().distance(got_out) - r_out).abs() < 1.0e-10);
+            assert!(feet[1].unwrap().distance(Point3::new(expected_out.x, y, 0.0)) < 1.0e-10);
+        }
+    }
+
+    #[test]
+    fn three_level_nested_ball_converges_jointly_to_closed_form() {
+        let floor = floor_plane();
+        let wall = wall_plane();
+        let (r1, r2, r3) = (2.0_f64, 3.0_f64, 1.5_f64);
+        let x1 = r1;
+        let x2 = x1 + ((r1 + r2).powi(2) - (r2 - r1).powi(2)).sqrt();
+        let x3 = x2 + ((r2 + r3).powi(2) - (r3 - r2).powi(2)).sqrt();
+        let s1 = polyline(
+            &[0.0, 10.0],
+            &[
+                Point3::new(x1 + 0.1, 0.0, r1 - 0.08),
+                Point3::new(x1 - 0.1, 10.0, r1 + 0.08),
+            ],
+        );
+        let s2 = polyline(
+            &[0.0, 10.0],
+            &[
+                Point3::new(x2 + 0.1, 0.0, r2 + 0.08),
+                Point3::new(x2 - 0.1, 10.0, r2 - 0.08),
+            ],
+        );
+        let s3 = polyline(
+            &[0.0, 10.0],
+            &[
+                Point3::new(x3 + 0.1, 0.0, r3 - 0.06),
+                Point3::new(x3 - 0.1, 10.0, r3 + 0.06),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let b1 = Rc::new(
+            super::BlendGeometry::new(
+                &ctx,
+                &s1,
+                [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+                r1,
+                &solved_spines,
+            )
+            .unwrap(),
+        );
+        let b2 = Rc::new(
+            super::BlendGeometry::new(
+                &ctx,
+                &s2,
+                [vec![Side::Blend(Rc::clone(&b1))], vec![Side::Surface(&floor)]],
+                r2,
+                &solved_spines,
+            )
+            .unwrap(),
+        );
+        let b3 = super::BlendGeometry::new(
+            &ctx,
+            &s3,
+            [vec![Side::Blend(Rc::clone(&b2))], vec![Side::Surface(&floor)]],
+            r3,
+            &solved_spines,
+        )
+        .unwrap();
+        let hoisted = b3.hoisted_pair([0, 0]);
+        let members = b3.candidates([0, 0]).unwrap();
+        for y in [2.0_f64, 5.0, 7.5] {
+            let expected = Point3::new(x3, y, r3);
+            let (got, feet) = b3.solve_center_joint(y, members, hoisted).unwrap();
+            assert!(
+                got.distance(expected) < 1.0e-9,
+                "3-level y={y}: {got:?} vs {expected:?}"
+            );
+            assert!(feet[0].is_some() && feet[1].is_some());
+        }
+    }
+
+    #[test]
+    fn direct_pipe_and_track_follow_a_spine_with_a_kink() {
+        let floor = floor_plane();
+        let wall_x = wall_plane();
+        let wall_y = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let spine = polyline(
+            &[0.0, 6.0, 12.0],
+            &[
+                Point3::new(1.0, -5.0, 1.0),
+                Point3::new(1.0, 1.0, 1.0),
+                Point3::new(-5.0, 1.0, 1.0),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let wedge = Side::Wedge(Box::new(super::Wedge {
+            members: [&wall_x, &wall_y],
+            feet: [&wall_x, &wall_y].map(super::super::evaluate::HoistedFoot::new),
+            outside: [1.0, 1.0],
+        }));
+        let inner = super::BlendGeometry::new(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![wedge]],
+            1.0,
+            &solved_spines,
+        )
+        .unwrap();
+        let (c_leg1, _) = inner.nearest_center_direct(Point3::new(3.0, -2.5, 1.2), false).unwrap();
+        assert!(c_leg1.distance(Point3::new(1.0, -2.5, 1.0)) < 1.0e-9, "{c_leg1:?}");
+        let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
+        let (c_corner, _) = inner.nearest_center_direct(Point3::new(3.0, 3.0, 1.0), false).unwrap();
+        assert!(
+            c_corner.distance(Point3::new(inv_s2, inv_s2, 1.0)) < 1.0e-9,
+            "{c_corner:?}"
+        );
+        let (c_leg2, _) = inner.nearest_center_direct(Point3::new(-3.0, 3.0, 1.1), false).unwrap();
+        assert!(c_leg2.distance(Point3::new(-3.0, 1.0, 1.0)) < 1.0e-9, "{c_leg2:?}");
+        let (q_corner, _) = inner.track_point_direct(0, Point3::new(2.0, 2.0, 0.0)).unwrap();
+        assert!(
+            q_corner.distance(Point3::new(inv_s2, inv_s2, 0.0)) < 1.0e-9,
+            "{q_corner:?}"
+        );
+    }
+
+    #[test]
+    fn direct_pipe_and_joint_wrap_across_a_closed_inner_spine_seam() {
+        use std::f64::consts::TAU;
+
+        let floor = floor_plane();
+        let boss = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        ));
+        let angles: Vec<f64> = (0..=48).map(|i| f64::from(i) * TAU / 48.0).collect();
+        let mut pts: Vec<Point3> = angles
+            .iter()
+            .map(|&a| Point3::new(12.0 * a.cos(), 12.0 * a.sin(), 2.0))
+            .collect();
+        pts[48] = pts[0];
+        let inner_spine = polyline(&angles, &pts);
+        let outer_spine = polyline(
+            &[0.0, 1.0],
+            &[
+                Point3::new(15.5 * (TAU - 0.02).cos(), 15.5 * (TAU - 0.02).sin(), 1.5),
+                Point3::new(15.5 * 0.02_f64.cos(), 15.5 * 0.02_f64.sin(), 1.5),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let inner = Rc::new(
+            super::BlendGeometry::new(
+                &ctx,
+                &inner_spine,
+                [vec![Side::Surface(&floor)], vec![Side::Surface(&boss)]],
+                2.0,
+                &solved_spines,
+            )
+            .unwrap(),
+        );
+        assert!(inner.closed_spline);
+        for theta in [TAU - 0.03, 0.03, TAU - 0.02, 0.02] {
+            let query = Point3::new(15.0 * theta.cos(), 15.0 * theta.sin(), 2.0);
+            let (got, _) = inner.nearest_center_direct(query, false).unwrap();
+            let want = Point3::new(12.0 * theta.cos(), 12.0 * theta.sin(), 2.0);
+            assert!(
+                got.distance(want) < 1.0e-9,
+                "theta={theta}: {got:?} vs {want:?}"
+            );
+        }
+        let outer = super::BlendGeometry::new(
+            &ctx,
+            &outer_spine,
+            [
+                vec![Side::Blend(Rc::clone(&inner))],
+                vec![Side::Surface(&floor)],
+            ],
+            1.5,
+            &solved_spines,
+        )
+        .unwrap();
+        let hoisted = outer.hoisted_pair([0, 0]);
+        let members = outer.candidates([0, 0]).unwrap();
+        let r_out_expected = 12.0 + (3.5_f64 * 3.5 - 0.5 * 0.5).sqrt();
+        for s in [0.0_f64, 0.5, 1.0] {
+            let (got, _) = outer.solve_center_joint(s, members, hoisted).unwrap();
+            assert!((got.x.hypot(got.y) - r_out_expected).abs() < 1.0e-9, "{got:?}");
+            assert!((got.z - 1.5).abs() < 1.0e-9, "{got:?}");
+        }
+    }
+
+    #[test]
+    fn direct_pipe_switches_when_inner_supports_change() {
+        let floor = floor_plane();
+        let wall_a = wall_plane();
+        let theta = 20.0_f64.to_radians();
+        let (sin_t, cos_t) = theta.sin_cos();
+        let wall_b = plane(
+            Point3::new(0.0, 5.0, 0.0),
+            Vector3::new(cos_t, -sin_t, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        );
+        let y_join = 5.0 - (0.5 * theta).tan();
+        let spine = polyline(
+            &[0.0, y_join, 10.0],
+            &[
+                Point3::new(1.0, 0.0, 1.0),
+                Point3::new(1.0, y_join, 1.0),
+                Point3::new(1.0 / cos_t + 5.0 * theta.tan(), 10.0, 1.0),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let inner = super::BlendGeometry::new(
+            &ctx,
+            &spine,
+            [
+                vec![Side::Surface(&floor)],
+                vec![Side::Surface(&wall_a), Side::Surface(&wall_b)],
+            ],
+            1.0,
+            &solved_spines,
+        )
+        .unwrap();
+        let (c0, _) = inner.nearest_center_direct(Point3::new(3.0, 1.0, 1.0), false).unwrap();
+        assert!(c0.distance(Point3::new(1.0, 1.0, 1.0)) < 1.0e-9, "{c0:?}");
+        let q1 = Point3::new(4.0, 9.0, 1.0);
+        let (c1, _) = inner.nearest_center_direct(q1, false).unwrap();
+        let d_floor = (c1.z - 1.0).abs();
+        let d_b = (c1.x * cos_t - (c1.y - 5.0) * sin_t - 1.0).abs();
+        assert!(d_floor < 1.0e-9 && d_b < 1.0e-9, "{c1:?} {d_floor} {d_b}");
+        assert!(c1.y > y_join, "expected switch past join {y_join}, got {c1:?}");
+        let tan_b = Vector3::new(sin_t, cos_t, 0.0);
+        assert!(q1.vector_from(c1).dot(tan_b).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn direct_pipe_and_joint_clamp_at_open_inner_spine_endpoints() {
+        let floor = floor_plane();
+        let wall = wall_plane();
+        let inner_spine = polyline(
+            &[0.0, 4.0],
+            &[Point3::new(2.0, 0.0, 2.0), Point3::new(2.0, 4.0, 2.0)],
+        );
+        let outer_spine = polyline(
+            &[0.0, 1.0],
+            &[
+                Point3::new(2.0 + 23.0_f64.sqrt(), 5.0, 3.0),
+                Point3::new(2.0 + 23.0_f64.sqrt(), 5.0, 3.0),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let inner = Rc::new(
+            super::BlendGeometry::new(
+                &ctx,
+                &inner_spine,
+                [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+                2.0,
+                &solved_spines,
+            )
+            .unwrap(),
+        );
+        let (c_hi, _) = inner.nearest_center_direct(Point3::new(5.0, 6.0, 3.0), false).unwrap();
+        assert!(c_hi.distance(Point3::new(2.0, 4.0, 2.0)) < 1.0e-10, "{c_hi:?}");
+        let (c_lo, _) = inner.nearest_center_direct(Point3::new(5.0, -2.0, 3.0), false).unwrap();
+        assert!(c_lo.distance(Point3::new(2.0, 0.0, 2.0)) < 1.0e-10, "{c_lo:?}");
+        let outer = super::BlendGeometry::new(
+            &ctx,
+            &outer_spine,
+            [
+                vec![Side::Blend(Rc::clone(&inner))],
+                vec![Side::Surface(&floor)],
+            ],
+            3.0,
+            &solved_spines,
+        )
+        .unwrap();
+        let hoisted = outer.hoisted_pair([0, 0]);
+        let members = outer.candidates([0, 0]).unwrap();
+        let (got, _) = outer.solve_center_joint(0.0, members, hoisted).unwrap();
+        let want = Point3::new(2.0 + 23.0_f64.sqrt(), 5.0, 3.0);
+        assert!(got.distance(want) < 1.0e-9, "{got:?} vs {want:?}");
     }
 }
