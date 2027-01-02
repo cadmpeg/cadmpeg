@@ -442,16 +442,16 @@ See [`formats/siemens_nx.md`](formats/siemens_nx.md), [`formats/siemens_nx-cover
 
 **Ladder: L3.**
 
-| Dialect                           | Read                   | Write |
-| --------------------------------- | ---------------------- | ----- |
-| `catia:standard-nested`           | L1                     | none  |
-| `catia:fbb-only`                  | L1                     | none  |
-| `catia:e5-stream`                 | L1                     | none  |
-| `catia:zero-entity`               | L1                     | none  |
-| `catia:float-packed-inner-no-fbb` | L1                     | none  |
-| `catia:inner-no-directory`        | L1                     | none  |
-| `catia:no-geometry-store`         | detected               | none  |
-| `catia:unknown`                   | unclassified-recovered | none  |
+| Dialect                           | Read                   | Write     |
+| --------------------------------- | ---------------------- | --------- |
+| `catia:standard-nested`           | L1                     | preserved |
+| `catia:fbb-only`                  | L1                     | preserved |
+| `catia:e5-stream`                 | L1                     | preserved |
+| `catia:zero-entity`               | L1                     | preserved |
+| `catia:float-packed-inner-no-fbb` | L1                     | preserved |
+| `catia:inner-no-directory`        | L1                     | preserved |
+| `catia:no-geometry-store`         | detected               | preserved |
+| `catia:unknown`                   | unclassified-recovered | preserved |
 
 <!-- /generated: dialects catia -->
 
@@ -464,7 +464,7 @@ Exact geometry and connected B-rep topology on standard-nested and FBB-only layo
 - **Design intent (Partial):** Transfers closed scalar formula graphs (`LENGTH`, `ANGLE`, `Real`, `Integer`), standalone principal reference planes, and legacy named scalars. Sketches, remaining feature families, and configurations remain open.
 - **Presentation and metadata (Partial):** Transfers summary JPEG previews, the names and the visibility of bodies, the display colors of faces, bodies, and design records, and material names with their density. Line styles, other display properties, and textures remain open.
 - **Tessellation and product structure (Partial):** A complete standard face run emits a display tessellation from a unique indexed visualization-point table, with triangle groups in trim-record order and feature edges from edge-table polylines. Faces key to a transferred body when one standard face-ordinal group matches the run. Face meshes outside that chain remain open. A product object graph transfers the root product, the sub-assemblies that the document stores, and each component instance with its component document and placement. The part number of an external component is the number that its instance recorded at insertion, under a loss. Products without that graph remain open.
-- **Write:** None.
+- **Write:** Replay an unchanged `.CATPart` from a design-depth decode with retained source bytes. Edits, new parts, products, and drawings are unsupported.
 
 See [`formats/catia.md`](formats/catia.md), [`formats/catia-coverage.md`](formats/catia-coverage.md), and [`formats/catia-open-items.md`](formats/catia-open-items.md).
 

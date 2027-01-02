@@ -44,7 +44,7 @@ mod tests {
                     DecodeDemand::at(DecodeDepth::Geometry)
                 }
                 "cadir" => DecodeDemand::everything(),
-                "f3d" | "sldprt" | "fcstd" | "solidcraft" | "qif" => {
+                "catia" | "f3d" | "sldprt" | "fcstd" | "solidcraft" | "qif" => {
                     DecodeDemand::at(DecodeDepth::Design)
                 }
                 "usd" | "mjcf" | "urdf" => {
@@ -65,7 +65,7 @@ mod tests {
                 "step" | "iges" | "rhino" | "xt" | "usd" | "brep" | "qif" | "mjcf" | "urdf" => {
                     EditSupport::EvaluatedOnly
                 }
-                "f3d" | "sldprt" | "fcstd" => EditSupport::UnverifiedHistory,
+                "catia" | "f3d" | "sldprt" | "fcstd" => EditSupport::UnverifiedHistory,
                 "cadir" | "solidcraft" => EditSupport::VerifiedHistory,
                 other => panic!("{other}: no pinned edit support"),
             };

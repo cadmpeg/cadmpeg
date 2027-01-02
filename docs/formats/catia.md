@@ -4268,3 +4268,7 @@ No CATIA code carries a strict floor (CADIR §3.2).
 ## 14. Decode depth
 
 A geometry-depth decode, which the STEP, IGES, and Rhino writers request, reads the same native records as a design-depth decode and transfers the same neutral model, without the display colors of design records (§7.4). It stores in `native.catia` only the records that a `native_ref` of the model names, for example the `7C0B` value block (§7.4) of a display-color binding. A decode note gives the number of stored records and the number of records that the decode read. The losses that count native records state them as records that the CATIA source holds.
+
+A design-depth decode of a document classified as a CATPart retains the complete file at offset zero in the source fidelity record `catia:native:source-image#0`. A geometry-depth decode omits this record.
+
+The CATPart writer replays the file only when the document is unchanged, the retained bytes match the source digest and classify as a CATPart, and the target dialect matches the source. It refuses other requests before writing any bytes.

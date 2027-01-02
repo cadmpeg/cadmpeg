@@ -24,10 +24,14 @@ reader!(C3D, cadmpeg_ir::format_id!("c3d"), &["c3d"], || Box::new(
     cadmpeg_codec_c3d::C3dCodec
 ));
 #[cfg(feature = "catia")]
-reader!(
+writable!(
     CATIA,
+    CATIA_OUTPUT,
     cadmpeg_ir::format_id!("catia"),
     &["catpart", "catproduct", "catdrawing"],
+    || Box::new(cadmpeg_codec_catia::CatiaCodec),
+    &["catpart"],
+    super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_catia::CatiaCodec)
 );
 #[cfg(feature = "catiav4")]

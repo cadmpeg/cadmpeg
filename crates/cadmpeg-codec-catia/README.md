@@ -1,6 +1,6 @@
 # cadmpeg-codec-catia
 
-`cadmpeg-codec-catia` decodes CATIA V5 `.CATPart` files into [`cadmpeg-ir`][ir] (read-only).
+`cadmpeg-codec-catia` decodes CATIA V5 `.CATPart` files into [`cadmpeg-ir`][ir]. A design-depth decode retains the original CATPart for byte-for-byte replay. The writer refuses edits, missing source bytes, and conversion from other formats.
 
 Recognizes the `V5_CFV2` container layouts used by `.CATPart` documents and decodes supported analytic and NURBS geometry, B-rep topology, scalar formula parameters, design records, and presentation attributes.
 
@@ -15,6 +15,14 @@ Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-s
 ```sh
 cargo add cadmpeg-codec-catia cadmpeg-ir
 ```
+
+## Replay an unchanged part
+
+```sh
+cadmpeg convert part.CATPart -o copy.CATPart
+```
+
+For a round trip through CADIR, keep the `.cadir.fidelity.json` sidecar beside the unchanged `.cadir` file. The sidecar contains the complete original file. Geometry-only decodes do not retain the replay image.
 
 ## Decode
 

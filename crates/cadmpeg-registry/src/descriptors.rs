@@ -320,6 +320,8 @@ impl Format {
     pub(crate) fn descriptor(self) -> (&'static FormatDescriptor, &'static OutputDescriptor) {
         match self {
             Self::Cadir => (&CADIR, &CADIR_OUTPUT),
+            #[cfg(feature = "catia")]
+            Self::Catia => (&formats::CATIA, &formats::CATIA_OUTPUT),
             #[cfg(feature = "step")]
             Self::Step => (&STEP, &STEP_OUTPUT),
             #[cfg(feature = "fcstd")]

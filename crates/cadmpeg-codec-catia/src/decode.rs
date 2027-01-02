@@ -1775,6 +1775,20 @@ fn decode_result(
     }
     let mut source_fidelity =
         SourceFidelity::with_annotations(annotations, Sha256Digest::digest(&scan.data));
+    if ctx.depth() == cadmpeg_core::decode::DecodeDepth::Design
+        && scan.document_kind == crate::V5DocumentKind::CatPart
+    {
+        let image = ctx.retained_copy(&scan.data, "retain CATPart source image")?;
+        source_fidelity.retain_unknown_records(
+            "catia",
+            [UnknownRecord::retained(
+                crate::writer::source_image_id(),
+                0,
+                image,
+                Vec::new(),
+            )],
+        )?;
+    }
     source_fidelity.attach_native_unknown_records(&mut ir, "catia", unknowns, ctx)?;
     GivenUpPart::commit_all(
         given_up,

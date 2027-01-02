@@ -171,7 +171,7 @@ pub trait EncoderBackend {
     /// The domain this backend's targets come from.
     type Target: TargetDomain;
 
-    /// The domain value: [`DialectFree`] or a [`target::Catalog`] of this format's
+    /// The domain value: [`DialectFree`], [`target::ReplayOnly`], or a [`target::Catalog`] of this format's
     /// output flavors.
     const TARGET: Self::Target;
 
