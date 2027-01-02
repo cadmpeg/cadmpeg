@@ -272,3 +272,70 @@ fn incremental_part_body_tracking_detects_deletes_and_reaches_without_rescan() {
     assert_eq!(effect.get(feature), Some(&StepEffect::ChangesSolid));
     assert_eq!(closed.take_cut(), []);
 }
+
+#[test]
+fn part_reach_reuses_across_unrelated_changes_and_invalidates_when_needed() {
+    use std::collections::{BTreeMap, HashMap};
+
+    let mut archive = HashMap::new();
+    archive.insert(
+        0,
+        record(
+            0,
+            "body",
+            vec![
+                Token::Ref(-1),
+                Token::Long(7),
+                Token::Long(0),
+                Token::Ref(1),
+            ],
+        ),
+    );
+    archive.insert(1, face(-1, 2));
+    archive.insert(2, face(-1, 99));
+    archive.insert(3, face(-1, -1));
+    archive.insert(4, face(-1, -1));
+
+    let roots = slots(&[0]);
+    let versions = BTreeMap::from([(0, 0), (1, 1), (3, 3)]);
+    let mut reach = super::PartReach::new(8);
+    reach.rebuild(&roots, &versions, &archive);
+
+    assert!(reach.valid);
+    assert_eq!(reach.len, 2);
+    assert!(reach.contains(0));
+    assert!(reach.contains(1));
+    assert!(!reach.contains(3));
+    assert!(reach.dangling.contains(&2));
+
+    // Unrelated insert, update, and delete keep the cached reach valid.
+    reach.invalidate_for_undo(
+        &[
+            EntityChange::Insert { new: 3 },
+            EntityChange::Update { old: 4, new: 3 },
+            EntityChange::Delete { old: 4 },
+        ],
+        false,
+    );
+    assert!(reach.valid);
+
+    // Restoring a dangling reference invalidates the cached reach.
+    reach.invalidate_for_undo(&[EntityChange::Delete { old: 2 }], false);
+    assert!(!reach.valid);
+
+    // Rebuilding with slot 2 present includes slot 2 and clears the dangling ref.
+    let versions = BTreeMap::from([(0, 0), (1, 1), (2, 2), (3, 3)]);
+    reach.rebuild(&roots, &versions, &archive);
+    assert_eq!(reach.len, 3);
+    assert!(reach.contains(2));
+    assert!(reach.dangling.is_empty());
+
+    // Updating a reachable slot invalidates the cached reach.
+    reach.invalidate_for_undo(&[EntityChange::Update { old: 4, new: 1 }], false);
+    assert!(!reach.valid);
+
+    // Root membership changes always invalidate the cached reach.
+    reach.rebuild(&roots, &versions, &archive);
+    reach.invalidate_for_undo(&[], true);
+    assert!(!reach.valid);
+}
