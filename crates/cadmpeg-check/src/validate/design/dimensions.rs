@@ -31,7 +31,7 @@ pub(super) fn check_dimensions(
     index: &DesignRecords<'_>,
     held: &[Held<'_>],
     findings: &mut Vec<Finding>,
-) -> Result<(), CodecError> {
+) {
     for held in held {
         let holder = held.holder.record();
         let scope = match held.holder {
@@ -52,7 +52,7 @@ pub(super) fn check_dimensions(
         .iter()
         .any(|parameter| matches!(parameter.definition, ParameterDefinition::Driven));
     if has_driven {
-        let other = other_bindings(index)?;
+        let other = other_bindings(index);
         let mut bound: BTreeSet<&str> = other.iter().map(String::as_str).collect();
         bound.extend(
             held.iter()
@@ -87,7 +87,6 @@ pub(super) fn check_dimensions(
         |id| id.as_str(),
         findings,
     );
-    Ok(())
 }
 
 pub(super) fn sketch_constraint_bindings<'a>(
@@ -123,7 +122,7 @@ pub(super) fn resolve_dimension<'a, T: Bound + Clone>(
     from_cache(lookup(parameter)?, negated)
 }
 
-fn other_bindings(index: &DesignRecords<'_>) -> Result<Vec<String>, CodecError> {
+fn other_bindings(index: &DesignRecords<'_>) -> Vec<String> {
     let ir = index.ir;
     let mut found = Vec::new();
     for annotation in &ir.model.pmi {
@@ -149,7 +148,7 @@ fn other_bindings(index: &DesignRecords<'_>) -> Result<Vec<String>, CodecError> 
             }
         }
     }
-    Ok(found)
+    found
 }
 
 pub(super) struct ValueType {

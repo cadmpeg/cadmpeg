@@ -31,8 +31,6 @@ use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 #[identities(none)]
 pub struct CodecName(String);
 
-nodes_wrapper!(CodecName);
-
 /// A static `codec:name` whose form was admitted during const evaluation:
 /// a codec id, `:`, and a name that starts with an ASCII character that is
 /// not white space.

@@ -288,6 +288,14 @@ impl Nodes for cadmpeg_core::text::NonBlankString {
     }
 }
 
+impl Nodes for crate::design::names::CodecName {
+    fn fields<V: Visit>(&mut self, _: &mut V) {}
+    fn look_fields<L: Look>(&self, _: &mut L) {}
+    fn key(&self) -> Option<&str> {
+        Some(std::borrow::Borrow::borrow(self))
+    }
+}
+
 impl Nodes for f32 {
     fn fields<V: Visit>(&mut self, visit: &mut V) {
         visit.f32(self);

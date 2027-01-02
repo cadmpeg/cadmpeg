@@ -565,5 +565,21 @@ fn expand_nodes(item: &Item, trait_name: &str) -> String {
     } else {
         format!("where {clause}")
     };
-    format!("#[automatically_derived] impl{declared} {trait_name} for {name}{arguments} {clause} {{ fn fields<__V: ::cadmpeg_ir::nodes::Visit>(&mut self, __visit: &mut __V) {{ match {subject} {{ {changing} }} }} fn look_fields<__L: ::cadmpeg_ir::nodes::Look>(&self, __visit: &mut __L) {{ match {subject} {{ {reading} }} }} fn nodes<__V: ::cadmpeg_ir::nodes::Visit>(&mut self, __visit: &mut __V) {{ if ::cadmpeg_ir::nodes::Visit::node(__visit, self) {{ {trait_name}::fields(self, __visit) }} }} fn look<__L: ::cadmpeg_ir::nodes::Look>(&self, __visit: &mut __L) {{ if ::cadmpeg_ir::nodes::Look::node(__visit, self) {{ {trait_name}::look_fields(self, __visit) }} }} }}")
+    // An enum of names alone stands as its name where it keys a map.
+    let key = match body {
+        Body::Enum(variants)
+            if !variants.is_empty()
+                && variants
+                    .iter()
+                    .all(|(_, fields)| matches!(fields, Fields::Unit)) =>
+        {
+            let arms: String = variants
+                .iter()
+                .map(|(variant, _)| format!("Self::{variant} => {:?},", snake(variant)))
+                .collect();
+            format!("fn key(&self) -> ::core::option::Option<&str> {{ ::core::option::Option::Some(match self {{ {arms} }}) }}")
+        }
+        _ => String::new(),
+    };
+    format!("#[automatically_derived] impl{declared} {trait_name} for {name}{arguments} {clause} {{ fn fields<__V: ::cadmpeg_ir::nodes::Visit>(&mut self, __visit: &mut __V) {{ match {subject} {{ {changing} }} }} fn look_fields<__L: ::cadmpeg_ir::nodes::Look>(&self, __visit: &mut __L) {{ match {subject} {{ {reading} }} }} fn nodes<__V: ::cadmpeg_ir::nodes::Visit>(&mut self, __visit: &mut __V) {{ if ::cadmpeg_ir::nodes::Visit::node(__visit, self) {{ {trait_name}::fields(self, __visit) }} }} fn look<__L: ::cadmpeg_ir::nodes::Look>(&self, __visit: &mut __L) {{ if ::cadmpeg_ir::nodes::Look::node(__visit, self) {{ {trait_name}::look_fields(self, __visit) }} }} {key} }}")
 }
