@@ -12,10 +12,7 @@ use crate::om::datum_plane_header::{
     self, DatumPlaneBranch, DatumPlaneFrame, DoubleForm, SingleForm,
 };
 use crate::om::reference_index::PayloadIndexToken;
-use serde::{
-    ser::{SerializeMap, SerializeSeq},
-    Deserialize, Serialize,
-};
+use serde::{ser::SerializeMap, Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native) struct FeatureDatumPlaneHeader {
@@ -156,51 +153,8 @@ struct HeaderWire {
     source_offset: u64,
 }
 
-#[derive(Clone, Copy)]
-struct Column<'a> {
-    value: u32,
-    raw: &'a [u8],
-    block: Option<&'a str>,
-    source_offset: u64,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ColumnField {
-    Value,
-    Raw,
-    Block,
-    SourceOffset,
-}
-
-struct ColumnList<'a> {
-    columns: &'a [Option<Column<'a>>],
-    field: ColumnField,
-}
-
-impl Serialize for ColumnList<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let len = self
-            .columns
-            .iter()
-            .flatten()
-            .filter(|column| self.field != ColumnField::Block || column.block.is_some())
-            .count();
-        let mut items = serializer.serialize_seq(Some(len))?;
-        for column in self.columns.iter().flatten() {
-            match self.field {
-                ColumnField::Value => items.serialize_element(&column.value)?,
-                ColumnField::Raw => items.serialize_element(&NativeBytes::from(column.raw))?,
-                ColumnField::Block => {
-                    if let Some(block) = column.block {
-                        items.serialize_element(block)?;
-                    }
-                }
-                ColumnField::SourceOffset => items.serialize_element(&column.source_offset)?,
-            }
-        }
-        items.end()
-    }
-}
+/// The value, raw bytes, data block and source offset of one index.
+type Column<'a> = (u32, &'a [u8], Option<&'a str>, u64);
 
 impl Serialize for FeatureDatumPlaneHeader {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -219,45 +173,29 @@ impl Serialize for FeatureDatumPlaneHeader {
                 ),
                 Construction::Unresolved(branch) => {
                     let (count, tag) = branch.header();
-                    let descriptor = branch.descriptor().map(|(token, (), offset)| Column {
-                        value: token.value(),
-                        raw: token.raw(),
-                        block: None,
-                        source_offset: offset,
-                    });
+                    let descriptor = branch
+                        .descriptor()
+                        .map(|(token, (), offset)| (token.value(), token.raw(), None, offset));
                     let mut source = branch.objects();
                     let objects = [source.next(), source.next()].map(|item| {
-                        item.map(|(token, (), offset)| Column {
-                            value: token.value(),
-                            raw: token.raw(),
-                            block: None,
-                            source_offset: offset,
-                        })
+                        item.map(|(token, (), offset)| (token.value(), token.raw(), None, offset))
                     });
                     (count, tag, branch.origin(), descriptor, objects)
                 }
                 Construction::Resolved(branch) => {
                     let (count, tag) = branch.header();
-                    let descriptor = branch.descriptor().map(|(token, block, offset)| Column {
-                        value: token.value(),
-                        raw: token.raw(),
-                        block: Some(block.as_str()),
-                        source_offset: offset,
+                    let descriptor = branch.descriptor().map(|(token, block, offset)| {
+                        (token.value(), token.raw(), Some(block.as_str()), offset)
                     });
                     let mut source = branch.objects();
                     let objects = [source.next(), source.next()].map(|item| {
-                        item.map(|(token, block, offset)| Column {
-                            value: token.value(),
-                            raw: token.raw(),
-                            block: Some(block.as_str()),
-                            source_offset: offset,
+                        item.map(|(token, block, offset)| {
+                            (token.value(), token.raw(), Some(block.as_str()), offset)
                         })
                     });
                     (count, tag, branch.origin(), descriptor, objects)
                 }
             };
-        let descriptor_columns = [descriptor];
-        let has_objects = objects.iter().any(Option::is_some);
         let mut fields = serializer.serialize_map(None)?;
         super::borrowed_wires::serialize_feature_header(
             &mut fields,
@@ -267,76 +205,43 @@ impl Serialize for FeatureDatumPlaneHeader {
         fields.serialize_entry("control", &self.control)?;
         fields.serialize_entry("declared_count", &declared_count)?;
         fields.serialize_entry("branch_tag", &branch_tag)?;
-        if descriptor.is_some() {
-            fields.serialize_entry(
-                "descriptor_indices",
-                &ColumnList {
-                    columns: &descriptor_columns,
-                    field: ColumnField::Value,
-                },
-            )?;
-            fields.serialize_entry(
-                "raw_descriptor_indices",
-                &ColumnList {
-                    columns: &descriptor_columns,
-                    field: ColumnField::Raw,
-                },
-            )?;
-        }
-        if has_objects {
-            fields.serialize_entry(
-                "object_indices",
-                &ColumnList {
-                    columns: &objects,
-                    field: ColumnField::Value,
-                },
-            )?;
-            fields.serialize_entry(
-                "raw_object_indices",
-                &ColumnList {
-                    columns: &objects,
-                    field: ColumnField::Raw,
-                },
-            )?;
-        }
-        if descriptor.is_some_and(|column| column.block.is_some()) {
-            fields.serialize_entry(
-                "descriptor_data_blocks",
-                &ColumnList {
-                    columns: &descriptor_columns,
-                    field: ColumnField::Block,
-                },
-            )?;
-        }
-        if objects
-            .iter()
-            .flatten()
-            .any(|column| column.block.is_some())
-        {
-            fields.serialize_entry(
-                "object_data_blocks",
-                &ColumnList {
-                    columns: &objects,
-                    field: ColumnField::Block,
-                },
-            )?;
-        }
-        if descriptor.is_some() {
-            fields.serialize_entry(
-                "descriptor_source_offsets",
-                &ColumnList {
-                    columns: &descriptor_columns,
-                    field: ColumnField::SourceOffset,
-                },
-            )?;
-        }
-        if has_objects {
-            fields.serialize_entry(
-                "object_source_offsets",
-                &ColumnList {
-                    columns: &objects,
-                    field: ColumnField::SourceOffset,
-                },
+        for (keys, columns) in [
+            (
+                (
+                    "descriptor_indices",
+                    "raw_descriptor_indices",
+                    "descriptor_data_blocks",
+                    "descriptor_source_offsets",
+                ),
+                &[descriptor][..],
+            ),
+            (
+                (
+                    "object_indices",
+                    "raw_object_indices",
+                    "object_data_blocks",
+                    "object_source_offsets",
+                ),
+                &objects[..],
+            ),
+        ] {
+            let columns = columns.iter().flatten().copied();
+            if columns.clone().next().is_none() {
+                continue;
+            }
+            let (values, raw_values, blocks, offsets) = keys;
+            let resolved = columns.clone().any(|(_, _, block, _)| block.is_some());
+            super::borrowed_wires::serialize_located_tokens(
+                &mut fields,
+                (
+                    values,
+                    raw_values,
+                    resolved.then_some(blocks),
+                    Some(offsets),
+                ),
+                columns.map(|(value, raw, block, offset)| {
+                    (value, NativeBytes::from(raw), block, offset)
+                }),
             )?;
         }
         fields.serialize_entry("source_offset", &source_offset)?;

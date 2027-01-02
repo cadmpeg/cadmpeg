@@ -37,12 +37,11 @@ impl serde::Serialize for super::FeatureOperationBody11Continuation {
         )?;
         wire.serialize_entry("body_reference_ordinal", &self.body_reference_ordinal)?;
         wire.serialize_entry("body_object_index", &self.body_object_index)?;
-        super::borrowed_wires::serialize_token_pair(
+        super::borrowed_wires::serialize_compact_index(
             &mut wire,
             "continuation_index",
             "raw_continuation_index",
-            self.continuation.atom.value(),
-            self.continuation.atom.raw(),
+            self.continuation.atom,
         )?;
         wire.serialize_entry("continuation_source_offset", &self.continuation.offset)?;
         super::borrowed_wires::serialize_token_pair(

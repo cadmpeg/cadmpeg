@@ -21,8 +21,7 @@ fn serialize_target_and_indices<M: SerializeMap>(
     indices: &[PositionedIndex<'_, String, u64>; 3],
 ) -> Result<(), M::Error> {
     let fields = TargetFieldsWire::from_borrowed(target, indices);
-    wire.serialize_entry("target_index", &fields.target_index)?;
-    wire.serialize_entry("raw_target_index", &fields.raw_target_index)?;
+    serialize_compact_index(wire, "target_index", "raw_target_index", target.atom)?;
     wire.serialize_entry("indices", &fields.indices)?;
     wire.serialize_entry("raw_indices", &fields.raw_indices)?;
     wire.serialize_entry(

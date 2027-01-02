@@ -3,7 +3,6 @@
 
 use super::{DataBlockAbrReferenceLane, DataBlockCountedIndexLane};
 use crate::om::compact::{CompactIndexAtom, RawCompactIndex};
-use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -39,7 +38,7 @@ impl Serialize for DataBlockCountedIndexLane {
                 "member_indices",
                 "raw_member_indices",
                 Some("member_data_blocks"),
-                None,
+                Some("member_source_offsets"),
             ),
             self.frame.members().map(|index| {
                 (
@@ -52,10 +51,6 @@ impl Serialize for DataBlockCountedIndexLane {
         )?;
         wire.serialize_entry("source_offset", &self.frame.offset())?;
         wire.serialize_entry("anchor_source_offset", &anchor.offset)?;
-        wire.serialize_entry(
-            "member_source_offsets",
-            &IterWire(self.frame.members().map(|index| index.offset)),
-        )?;
         wire.end()
     }
 }

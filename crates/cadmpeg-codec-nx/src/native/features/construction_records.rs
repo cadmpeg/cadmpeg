@@ -16,9 +16,8 @@ use super::{
     build_construction_payloads, build_point_groups, collect_operation_lanes,
     collect_operation_records, collect_resolved_feature_references, construction_payload_names,
     construction_payload_scalar_lanes, construction_payload_scalar_pairs,
-    construction_payload_strings, construction_printable_strings, format_feature_history_id,
-    offset_data_block_bytes, resolve_payload_points, try_visit_feature_history_operation_records,
-    visit_feature_history_operation_records, FeatureBlockConstruction, FeatureBlockDimension,
+    construction_payload_strings, construction_printable_strings, offset_data_block_bytes,
+    resolve_payload_points, FeatureBlockConstruction, FeatureBlockDimension,
     FeatureBlockDimensions, FeatureBlockPayloadNamedRecord, FeatureBlockPayloadPoint,
     FeatureBlockPayloadPointGroup, FeatureBodyReference, FeatureConstructionMember,
     FeatureConstructionOwner, FeatureConstructionPayload, FeatureExtrudeConstructionProfile,
@@ -637,26 +636,23 @@ pub(in crate::native) fn feature_extrude_payload_headers(
 pub(in crate::native) fn feature_operation_body_scalar_triples(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyScalarTriple>, cadmpeg_core::CodecError> {
-    let mut triples = Vec::new();
-    visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "operation-body-scalar-triple",
+        |_section,
+         record,
+         entry_offset,
+         (section_key, operation_ordinal),
+         (id, operation_label)| {
+            let mut triples = Vec::new();
             let rows =
                 crate::om::body_scalar_triple::operation_body_scalar_triples(record.body_view());
             for triple in rows {
                 let Some(scalars) = triple.scalars.relocate(entry_offset) else {
                     continue;
                 };
-                let id = format!(
-                    "nx:feature-history:operation-body-scalar-triple#{section_key}-{operation_ordinal:010}-{}",
-                    triple.body_reference_ordinal
-                );
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
+                let id = format!("{id}-{}", triple.body_reference_ordinal);
+                let operation_label = operation_label.clone();
                 triples.push(FeatureOperationBodyScalarTriple {
                     id,
                     operation_label,
@@ -666,32 +662,31 @@ pub(in crate::native) fn feature_operation_body_scalar_triples(
                     scalars,
                 });
             }
+            Ok(triples)
         },
-    )?;
-    Ok(triples)
+    )
 }
 
 pub(in crate::native) fn feature_operation_body_members(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyMember>, cadmpeg_core::CodecError> {
-    let mut members = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "operation-body-member",
+        |_section,
+         record,
+         entry_offset,
+         (section_key, operation_ordinal),
+         (id, operation_label)| {
+            let mut members = Vec::new();
             let groups = crate::om::operation_body_members(record.body_view());
             for group in groups {
                 for (ordinal, member) in group.members.into_iter().enumerate() {
                     let ordinal = u32::try_from(ordinal).map_err(|_| {
                         CodecError::malformed("NX operation body member ordinal exceeds u32")
                     })?;
-                    let id = format!("nx:feature-history:operation-body-member#{section_key}-{operation_ordinal:010}-{}-{ordinal}",
-                                group.body_reference_ordinal);
-                    let operation_label = format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    );
+                    let id = format!("{id}-{}-{ordinal}", group.body_reference_ordinal);
+                    let operation_label = operation_label.clone();
                     let member = member.relocate(entry_offset).ok_or_else(|| {
                         CodecError::malformed("NX operation body member source offset overflows")
                     })?;
@@ -706,10 +701,9 @@ pub(in crate::native) fn feature_operation_body_members(
                     });
                 }
             }
-            Ok(())
+            Ok(members)
         },
-    )?;
-    Ok(members)
+    )
 }
 
 pub(in crate::native) fn feature_operation_body_operands(
@@ -779,20 +773,19 @@ pub(in crate::native) fn feature_operation_body_operands(
 pub(in crate::native) fn feature_operation_body_11_continuations(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBody11Continuation>, cadmpeg_core::CodecError> {
-    let mut continuations = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "trim-body-11-continuation",
+        |_section,
+         record,
+         entry_offset,
+         (section_key, operation_ordinal),
+         (id, operation_label)| {
+            let mut continuations = Vec::new();
             let rows = crate::om::operation_body_11_continuations(record.body_view());
             for continuation in rows {
-                let id = format!("nx:feature-history:trim-body-11-continuation#{section_key}-{operation_ordinal:010}-{}",
-                            continuation.body_reference_ordinal);
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
+                let id = format!("{id}-{}", continuation.body_reference_ordinal);
+                let operation_label = operation_label.clone();
                 let relocated = continuation
                     .continuation
                     .relocate(entry_offset)
@@ -815,20 +808,24 @@ pub(in crate::native) fn feature_operation_body_11_continuations(
                     terminal_source_offset,
                 });
             }
-            Ok(())
+            Ok(continuations)
         },
-    )?;
-    Ok(continuations)
+    )
 }
 
 pub(in crate::native) fn feature_operation_body_reference_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyReferenceLane>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut lanes = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "operation-body-reference-lane",
+        |_section,
+         record,
+         entry_offset,
+         (section_key, operation_ordinal),
+         (id, operation_label)| {
+            let mut lanes = Vec::new();
             let parsed = crate::om::operation_body_reference_lanes(record.body_view());
             for lane in parsed {
                 let references = match lane.values {
@@ -875,14 +872,8 @@ pub(in crate::native) fn feature_operation_body_reference_lanes(
                         FeatureOperationBodyReferences::PayloadObjectIndex(references)
                     }
                 };
-                let id = format!("nx:feature-history:operation-body-reference-lane#{section_key}-{operation_ordinal:010}-{}",
-                        lane.body_reference_ordinal);
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
+                let id = format!("{id}-{}", lane.body_reference_ordinal);
+                let operation_label = operation_label.clone();
 
                 lanes.push(FeatureOperationBodyReferenceLane {
                     id,
@@ -893,10 +884,9 @@ pub(in crate::native) fn feature_operation_body_reference_lanes(
                     references,
                 });
             }
-            Ok(())
+            Ok(lanes)
         },
-    )?;
-    Ok(lanes)
+    )
 }
 
 pub(in crate::native) fn feature_extrude_construction_profiles(

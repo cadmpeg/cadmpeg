@@ -263,6 +263,11 @@ pub(super) fn threads<'a>(
         return Ok(result);
     }
     let groups = cylinder_groups(ctx, ir)?;
+    let sole_threads = cadmpeg_core::decode::unique_index(
+        threads
+            .iter()
+            .map(|thread| (thread.operation_label.as_str(), thread)),
+    );
     for thread in threads {
         let Some(construction) = &thread.construction else {
             continue;
@@ -270,11 +275,11 @@ pub(super) fn threads<'a>(
         let Some(designation) = thread.designation() else {
             continue;
         };
-        if threads
-            .iter()
-            .filter(|other| other.operation_label == thread.operation_label)
-            .count()
-            != 1
+        if sole_threads
+            .get(thread.operation_label.as_str())
+            .copied()
+            .flatten()
+            .is_none()
         {
             continue;
         }

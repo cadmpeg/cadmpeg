@@ -64,15 +64,14 @@ pub(super) fn serialize_feature_header<M: SerializeMap>(
     wire.serialize_entry("operation_label", operation_label)
 }
 
-pub(in crate::native) fn serialize_column<'a, M, T, V>(
+pub(in crate::native) fn serialize_column<M, T, V>(
     wire: &mut M,
     key: &str,
-    items: impl IntoIterator<Item = &'a T, IntoIter: Clone>,
-    map: impl Fn(&'a T) -> V + Clone,
+    items: impl IntoIterator<Item = T, IntoIter: Clone>,
+    map: impl Fn(T) -> V + Clone,
 ) -> Result<(), M::Error>
 where
     M: SerializeMap,
-    T: 'a,
     V: Serialize,
 {
     wire.serialize_entry(key, &IterWire(items.into_iter().map(map)))
@@ -498,23 +497,25 @@ impl Serialize for FeatureSketchPayloadScalarLane {
             &NativeBytes::from(self.lane.form().discriminator()),
         )?;
         let entries = || self.lane.iter();
-        wire.serialize_entry(
-            "values",
-            &IterWire(entries().map(|(_, scalar, _)| scalar.value().get())),
-        )?;
-        wire.serialize_entry(
-            "raw_values",
-            &IterWire(entries().map(|(_, scalar, _)| NativeBytes::from(scalar.raw()))),
-        )?;
-        wire.serialize_entry(
+        serialize_column(&mut wire, "values", entries(), |(_, scalar, _)| {
+            scalar.value().get()
+        })?;
+        serialize_column(&mut wire, "raw_values", entries(), |(_, scalar, _)| {
+            NativeBytes::from(scalar.raw())
+        })?;
+        serialize_column(
+            &mut wire,
             "value_payload_offsets",
-            &IterWire(entries().map(|(offset, _, _)| offset)),
+            entries(),
+            |(offset, _, _)| offset,
         )?;
         wire.serialize_entry("terminator_payload_offset", &self.lane.end())?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
+        serialize_column(
+            &mut wire,
             "value_source_offsets",
-            &IterWire(entries().map(|(_, _, source)| *source)),
+            entries(),
+            |(_, _, source)| *source,
         )?;
         wire.serialize_entry("terminator_source_offset", &self.terminator_source_offset)?;
         wire.end()
@@ -586,12 +587,11 @@ impl Serialize for FeatureOperationBodyMember {
         wire.serialize_entry("body_reference_ordinal", &self.body_reference_ordinal)?;
         wire.serialize_entry("body_object_index", &self.body_object_index)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
-        serialize_token_pair(
+        serialize_compact_index(
             &mut wire,
             "member_index",
             "raw_member_index",
-            self.member.atom.value(),
-            self.member.atom.raw(),
+            self.member.atom,
         )?;
         wire.serialize_entry("source_offset", &self.member.offset)?;
         wire.end()
@@ -605,12 +605,11 @@ impl Serialize for FeatureOperationBodyOperand {
         wire.serialize_entry("body_object_index", &self.body_object_index)?;
         wire.serialize_entry("body_reference_ordinal", &self.body_reference_ordinal)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
-        serialize_token_pair(
+        serialize_compact_index(
             &mut wire,
             "operand_object_index",
             "raw_operand_object_index",
-            self.operand.atom.value(),
-            self.operand.atom.raw(),
+            self.operand.atom,
         )?;
         if let Some(value) = &self.operand_data_block {
             wire.serialize_entry("operand_data_block", value)?;

@@ -3638,55 +3638,6 @@ pub(super) fn feature_history_sections<'a>(
     }))
 }
 
-fn try_visit_feature_history_operation_records(
-    container: &Container,
-    mut visit: impl FnMut(
-        &crate::om::Section<'_>,
-        &str,
-        u64,
-        usize,
-        crate::om::operation_record::OperationRecord<'_>,
-    ) -> Result<(), CodecError>,
-) -> Result<(), CodecError> {
-    visit_feature_history_sections(container, |section, key, entry_offset| {
-        for (ordinal, record) in section.operation_records_with_label_ordinals() {
-            let record = if let Some(core) =
-                crate::om::operation_core::core_for_decode(record.payload_view(), &section.types)
-            {
-                record.bound_payload(core.byte_len()).ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "{} exceeds its local bound",
-                        "NX operation core bound"
-                    ))
-                })?
-            } else {
-                record
-            };
-            visit(section, key, entry_offset, ordinal, record)?;
-        }
-        Ok(())
-    })
-}
-
-fn visit_feature_history_operation_records(
-    container: &Container,
-    mut visit: impl FnMut(
-        &crate::om::Section<'_>,
-        &str,
-        u64,
-        usize,
-        crate::om::operation_record::OperationRecord<'_>,
-    ),
-) -> Result<(), CodecError> {
-    try_visit_feature_history_operation_records(
-        container,
-        |section, key, entry_offset, ordinal, record| {
-            visit(section, key, entry_offset, ordinal, record);
-            Ok(())
-        },
-    )
-}
-
 fn visit_feature_history_unlabeled_operation_records(
     container: &Container,
     mut visit: impl FnMut(
@@ -4358,10 +4309,11 @@ pub(super) fn feature_operation_body_writes(
     container: &Container,
 ) -> Result<Vec<FeatureOperationBodyWrite>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut writes = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |section, section_key, entry_offset, operation_ordinal, record| {
+        "operation-body-write",
+        |section, record, entry_offset, (section_key, operation_ordinal), (id, operation_label)| {
+            let mut writes = Vec::new();
             let decoded = if let Some(crate::om::operation_core::CoreView::MoveFace(core)) =
                 crate::om::operation_core::core_for_decode(record.payload_view(), &section.types)
             {
@@ -4382,18 +4334,8 @@ pub(super) fn feature_operation_body_writes(
                 })?;
                 ctx.charge_entities(1, "NX operation body write")?;
                 writes.push(FeatureOperationBodyWrite {
-                    id: format_feature_history_id(
-                        "operation-body-write",
-                        section_key,
-                        operation_ordinal,
-                        Some(ordinal),
-                    ),
-                    operation_label: Some(format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    )),
+                    id: format_feature_child_id(&id, "-", ordinal),
+                    operation_label: Some(operation_label.clone()),
                     operation_record: format_feature_history_id(
                         "operation-record",
                         section_key,
@@ -4408,10 +4350,9 @@ pub(super) fn feature_operation_body_writes(
                     frame,
                 });
             }
-            Ok(())
+            Ok(writes)
         },
-    )?;
-    Ok(writes)
+    )
 }
 
 fn sole_plain_bindings_by_alias(
@@ -4740,10 +4681,15 @@ pub(super) fn feature_operation_object_references(
 pub(super) fn feature_operation_common_frames(
     container: &Container,
 ) -> Result<Vec<FeatureOperationCommonFrame>, cadmpeg_core::CodecError> {
-    let mut frames = Vec::new();
-    visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "operation-common-frame",
+        |_section,
+         record,
+         entry_offset,
+         (section_key, operation_ordinal),
+         (id, operation_label)| {
+            let mut frames = Vec::new();
             let decoded = crate::om::operation_common_frames(record.payload_view());
             for (ordinal, frame) in decoded.into_iter().enumerate() {
                 let Some(offset) = crate::om::checked_relocate(entry_offset, frame.offset()) else {
@@ -4763,12 +4709,7 @@ pub(super) fn feature_operation_common_frames(
                 };
 
                 frames.push(FeatureOperationCommonFrame {
-                    id: format_feature_history_id(
-                        "operation-common-frame",
-                        section_key,
-                        operation_ordinal,
-                        Some(ordinal),
-                    ),
+                    id: format_feature_child_id(&id, "-", ordinal),
                     operation_record: format_feature_history_id(
                         "operation-record",
                         section_key,
@@ -4779,9 +4720,9 @@ pub(super) fn feature_operation_common_frames(
                     frame,
                 });
             }
+            Ok(frames)
         },
-    )?;
-    Ok(frames)
+    )
 }
 
 pub(super) fn feature_operation_terminal_frames(
@@ -4900,10 +4841,15 @@ pub(super) fn feature_operation_state_journal_uses(
 pub(super) fn feature_payload_strings(
     container: &Container,
 ) -> Result<Vec<FeaturePayloadString>, cadmpeg_core::CodecError> {
-    let mut strings = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "payload-string",
+        |_section,
+         record,
+         entry_offset,
+         (section_key, operation_ordinal),
+         (id, operation_label)| {
+            let mut strings = Vec::new();
             let values = crate::om::operation_payload_strings(record.payload_view());
             for (ordinal, value) in values.into_iter().enumerate() {
                 let Some(ordinal_u32) = u32::try_from(ordinal).ok() else {
@@ -4916,12 +4862,7 @@ pub(super) fn feature_payload_strings(
 
                 let text = value.value.as_str().to_owned();
                 strings.push(FeaturePayloadString {
-                    id: format_feature_history_id(
-                        "payload-string",
-                        section_key,
-                        operation_ordinal,
-                        Some(ordinal),
-                    ),
+                    id: format_feature_child_id(&id, "-", ordinal),
                     operation_record: format_feature_history_id(
                         "operation-record",
                         section_key,
@@ -4934,10 +4875,9 @@ pub(super) fn feature_payload_strings(
                     source_offset,
                 });
             }
-            Ok(())
+            Ok(strings)
         },
-    )?;
-    Ok(strings)
+    )
 }
 
 fn collect_feature_body_references<I>(
@@ -4948,10 +4888,15 @@ fn collect_feature_body_references<I>(
 where
     I: IntoIterator<Item = (Option<usize>, crate::om::OperationBodyReference)>,
 {
-    let mut references = Vec::new();
-    visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        id_kind,
+        |_section,
+         record,
+         entry_offset,
+         (section_key, operation_ordinal),
+         (id, operation_label)| {
+            let mut references = Vec::new();
             for (ordinal, reference) in extract(record.body_view()) {
                 let ordinal_u32 = match ordinal {
                     Some(index) => {
@@ -4969,20 +4914,18 @@ where
                 };
                 references.push(FeatureBodyReference {
                     ordinal: ordinal_u32,
-                    id: format_feature_history_id(id_kind, section_key, operation_ordinal, ordinal),
-                    operation_label: format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
+                    id: ordinal.map_or_else(
+                        || id.clone(),
+                        |ordinal| format_feature_child_id(&id, "-", ordinal),
                     ),
+                    operation_label: operation_label.clone(),
                     body: reference.object_index.into(),
                     source_offset,
                 });
             }
+            Ok(references)
         },
-    )?;
-    Ok(references)
+    )
 }
 
 pub(super) fn feature_body_references(
@@ -5176,10 +5119,15 @@ pub(super) fn feature_input_blocks(
     container: &Container,
 ) -> Result<Vec<FeatureInputBlock>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut inputs = Vec::new();
-    visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "input-block",
+        |_section,
+         record,
+         entry_offset,
+         (section_key, operation_ordinal),
+         (id, operation_label)| {
+            let mut inputs = Vec::new();
             let label = record.label();
             for (input_slot, object) in HeaderSlot::ALL.into_iter().zip(label.header.objects().0) {
                 let Some(object) = object else {
@@ -5196,27 +5144,17 @@ pub(super) fn feature_input_blocks(
                 };
 
                 inputs.push(FeatureInputBlock {
-                    id: format_feature_history_id(
-                        "input-block",
-                        section_key,
-                        operation_ordinal,
-                        Some(input_slot.index()),
-                    ),
-                    operation_label: format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
+                    id: format_feature_child_id(&id, "-", input_slot.index()),
+                    operation_label: operation_label.clone(),
                     input_slot,
                     object,
                     data_block,
                     source_offset,
                 });
             }
+            Ok(inputs)
         },
-    )?;
-    Ok(inputs)
+    )
 }
 
 pub(super) fn feature_input_block_identity_groups(
@@ -5767,7 +5705,9 @@ fn build_payload_scalar(
     })
 }
 
-pub(super) fn collect_operation_records<R>(
+/// One walk over the records of the feature history. `decode` states what a
+/// record holds: nothing, one item or several.
+pub(super) fn collect_operation_records<R, I: IntoIterator<Item = R>>(
     container: &Container,
     id_kind: &'static str,
     mut decode: impl FnMut(
@@ -5776,27 +5716,36 @@ pub(super) fn collect_operation_records<R>(
         u64,
         (&str, usize),
         (String, String),
-    ) -> Result<Option<R>, CodecError>,
+    ) -> Result<I, CodecError>,
 ) -> Result<Vec<R>, CodecError> {
     let mut out = Vec::new();
-    try_visit_feature_history_operation_records(
-        container,
-        |section, section_key, entry_offset, operation_ordinal, record| {
+    visit_feature_history_sections(container, |section, section_key, entry_offset| {
+        for (operation_ordinal, record) in section.operation_records_with_label_ordinals() {
+            let record = if let Some(core) =
+                crate::om::operation_core::core_for_decode(record.payload_view(), &section.types)
+            {
+                record.bound_payload(core.byte_len()).ok_or_else(|| {
+                    CodecError::malformed(format_args!(
+                        "{} exceeds its local bound",
+                        "NX operation core bound"
+                    ))
+                })?
+            } else {
+                record
+            };
             let id = format_feature_history_id(id_kind, section_key, operation_ordinal, None);
             let operation_label =
                 format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            if let Some(item) = decode(
+            out.extend(decode(
                 section,
                 record,
                 entry_offset,
                 (section_key, operation_ordinal),
                 (id, operation_label),
-            )? {
-                out.push(item);
-            }
-            Ok(())
-        },
-    )?;
+            )?);
+        }
+        Ok(())
+    })?;
     Ok(out)
 }
 
@@ -5860,26 +5809,21 @@ fn collect_resolved_feature_references<E, R>(
     mut build: impl FnMut(String, String, u32, E, Option<String>, u64) -> R,
 ) -> Result<Vec<R>, CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut references = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        id_kind,
+        |_section,
+         record,
+         entry_offset,
+         (section_key, operation_ordinal),
+         (id, operation_label)| {
+            let mut references = Vec::new();
             let Some(decoded) = decode(record.payload_view(), entry_offset)? else {
-                return Ok(());
+                return Ok(Vec::new());
             };
             for (ordinal, (token, source_offset)) in decoded.into_iter().enumerate() {
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                let id = format_feature_history_id(
-                    id_kind,
-                    section_key,
-                    operation_ordinal,
-                    Some(ordinal),
-                );
+                let operation_label = operation_label.clone();
+                let id = format_feature_child_id(&id, "-", ordinal);
                 let ordinal =
                     u32::try_from(ordinal).map_err(|_| CodecError::malformed(ordinal_err))?;
                 let data_block = unique_offset_data_block_id(&indexed, token_of(&token));
@@ -5892,10 +5836,9 @@ fn collect_resolved_feature_references<E, R>(
                     source_offset,
                 ));
             }
-            Ok(())
+            Ok(references)
         },
-    )?;
-    Ok(references)
+    )
 }
 
 fn construction_payload_frames<'a, P, I, S, R>(

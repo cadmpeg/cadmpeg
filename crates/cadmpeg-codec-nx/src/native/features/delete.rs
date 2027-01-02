@@ -9,7 +9,6 @@ use crate::container::Container;
 use crate::om::branch_items::BranchItems;
 use crate::om::delete_references::DeleteReferences;
 use crate::om::reference_index::PayloadIndexToken;
-use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -80,9 +79,11 @@ impl Serialize for FeatureDeleteReferenceField {
             }),
         )?;
         wire.serialize_entry("source_offset", &self.references.offset())?;
-        wire.serialize_entry(
+        super::borrowed_wires::serialize_column(
+            &mut wire,
             "object_index_source_offsets",
-            &IterWire(self.references.reference_offsets()),
+            self.references.reference_offsets(),
+            |offset| offset,
         )?;
         wire.end()
     }

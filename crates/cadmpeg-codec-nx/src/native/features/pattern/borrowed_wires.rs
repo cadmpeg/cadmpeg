@@ -14,7 +14,6 @@ use super::{
     FeaturePatternCountedReferenceLane,
 };
 use crate::om::compact::RawCompactIndex;
-use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -44,9 +43,11 @@ impl Serialize for FeaturePatternCountedReferenceLane {
             }),
         )?;
         wire.serialize_entry("source_offset", &self.references.offset())?;
-        wire.serialize_entry(
+        serialize_column(
+            &mut wire,
             "object_index_source_offsets",
-            &IterWire(self.references.iter().map(|(offset, _, _)| offset)),
+            self.references.iter(),
+            |(offset, _, _)| offset,
         )?;
         wire.end()
     }
@@ -195,40 +196,24 @@ impl Serialize for super::FeaturePatternTransformLane {
             rows: &self.rows,
             at: 0,
         };
-        wire.serialize_entry(
-            "encodings",
-            &IterWire(scalars.clone().map(|value| value.encoding)),
-        )?;
-        wire.serialize_entry(
-            "values",
-            &IterWire(scalars.clone().map(|value| value.value)),
-        )?;
-        wire.serialize_entry(
-            "raw_values",
-            &IterWire(scalars.clone().map(RawPatternScalar)),
-        )?;
+        serialize_column(&mut wire, "encodings", scalars.clone(), |value| {
+            value.encoding
+        })?;
+        serialize_column(&mut wire, "values", scalars.clone(), |value| value.value)?;
+        serialize_column(&mut wire, "raw_values", scalars.clone(), RawPatternScalar)?;
         let ends = self.rows.instances();
-        wire.serialize_entry(
-            "places",
-            &IterWire(ends.iter().map(|end| end.instance.place())),
-        )?;
-        wire.serialize_entry("keys", &IterWire(ends.iter().map(|end| end.instance.key())))?;
-        wire.serialize_entry(
-            "raw_instances",
-            &IterWire(
-                ends.iter()
-                    .map(|end| cadmpeg_ir::native::bytes::NativeBytes::from(end.instance.raw())),
-            ),
-        )?;
+        serialize_column(&mut wire, "places", ends.iter(), |end| end.instance.place())?;
+        serialize_column(&mut wire, "keys", ends.iter(), |end| end.instance.key())?;
+        serialize_column(&mut wire, "raw_instances", ends.iter(), |end| {
+            cadmpeg_ir::native::bytes::NativeBytes::from(end.instance.raw())
+        })?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
-            "value_source_offsets",
-            &IterWire(scalars.map(|value| value.offset)),
-        )?;
-        wire.serialize_entry(
-            "instance_source_offsets",
-            &IterWire(ends.iter().map(|end| end.offset)),
-        )?;
+        serialize_column(&mut wire, "value_source_offsets", scalars, |value| {
+            value.offset
+        })?;
+        serialize_column(&mut wire, "instance_source_offsets", ends.iter(), |end| {
+            end.offset
+        })?;
         wire.end()
     }
 }
@@ -262,7 +247,7 @@ impl Serialize for super::FeatureMultiInstanceOutputLane {
             .len()
             .checked_add(2)
             .ok_or_else(|| serde::ser::Error::custom("multi-instance row_indices overflow"))?;
-        wire.serialize_entry("row_indices", &IterWire(2..row_indices_end))?;
+        serialize_column(&mut wire, "row_indices", 2..row_indices_end, |index| index)?;
         let instance_count = references
             .len()
             .checked_add(1)

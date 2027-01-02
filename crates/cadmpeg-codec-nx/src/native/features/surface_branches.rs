@@ -6,10 +6,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::branch_reference::{check_references, take_branch_items, BranchReference};
-use super::{
-    format_feature_history_id, try_visit_feature_history_operation_records,
-    unique_offset_data_block_id,
-};
+use super::{collect_operation_records, format_feature_child_id, unique_offset_data_block_id};
 use crate::container::Container;
 use crate::om::discriminators::SurfaceBranchMode;
 use crate::om::surface_branches::{
@@ -134,12 +131,17 @@ pub(in crate::native) fn feature_surface_construction_branches(
     container: &Container,
 ) -> Result<Vec<FeatureSurfaceConstructionBranch>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut branches = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "surface-construction-branch",
+        |_section,
+         record,
+         entry_offset,
+         (section_key, operation_ordinal),
+         (id, operation_label)| {
+            let mut branches = Vec::new();
             let Some(group) = surface_feature_payload_branches(record.payload_view()) else {
-                return Ok(());
+                return Ok(Vec::new());
             };
             let family = group.family;
             let header_code = group.header_code;
@@ -154,18 +156,8 @@ pub(in crate::native) fn feature_surface_construction_branches(
                 }) else {
                     continue;
                 };
-                let id = format_feature_history_id(
-                    "surface-construction-branch",
-                    section_key,
-                    operation_ordinal,
-                    Some(ordinal),
-                );
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
+                let id = format_feature_child_id(&id, "-", ordinal);
+                let operation_label = operation_label.clone();
                 ctx.charge_entities(1, "NX surface construction branch")?;
 
                 branches.push(FeatureSurfaceConstructionBranch {
@@ -177,10 +169,9 @@ pub(in crate::native) fn feature_surface_construction_branches(
                     references,
                 });
             }
-            Ok(())
+            Ok(branches)
         },
-    )?;
-    Ok(branches)
+    )
 }
 
 #[cfg(test)]

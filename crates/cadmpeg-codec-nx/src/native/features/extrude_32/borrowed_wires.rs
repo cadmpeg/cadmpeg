@@ -8,7 +8,6 @@ use super::super::borrowed_wires::{
 };
 use super::FeatureExtrudePayload32Branch;
 use crate::om::compact::RawCompactIndex;
-use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -20,61 +19,51 @@ impl Serialize for FeatureExtrudePayload32Branch {
         wire.serialize_entry("body_object_index", &frame.terminal().value())?;
         wire.serialize_entry("scalar", &frame.scalar().value().get())?;
         wire.serialize_entry("raw_scalar", &NativeBytes::from(frame.scalar().raw()))?;
-        wire.serialize_entry(
-            "atoms_be",
-            &IterWire(frame.atoms().map(|(token, _, _)| token.raw())),
-        )?;
-        wire.serialize_entry(
-            "atom_source_offsets",
-            &IterWire(frame.atoms().map(|(_, _, offset)| offset)),
-        )?;
-        wire.serialize_entry(
-            "atom_indices",
-            &IterWire(frame.atoms().map(|(token, _, _)| token.value())),
-        )?;
-        wire.serialize_entry(
-            "atom_data_blocks",
-            &IterWire(frame.atoms().map(|(_, binding, _)| binding.as_deref())),
+        serialize_located_tokens(
+            &mut wire,
+            (
+                "atom_indices",
+                "atoms_be",
+                Some("atom_data_blocks"),
+                Some("atom_source_offsets"),
+            ),
+            frame.atoms().map(|(token, binding, offset)| {
+                (token.value(), token.raw(), binding.as_deref(), offset)
+            }),
         )?;
         serialize_located_tokens(
             &mut wire,
             (
                 "first_indices",
                 "raw_first_indices",
-                None,
+                Some("first_data_blocks"),
                 Some("first_index_source_offsets"),
             ),
-            frame
-                .first_indices()
-                .map(|(token, _, offset)| (token.value(), RawCompactIndex(token), None, offset)),
-        )?;
-        wire.serialize_entry(
-            "first_data_blocks",
-            &IterWire(
-                frame
-                    .first_indices()
-                    .map(|(_, binding, _)| binding.as_deref()),
-            ),
+            frame.first_indices().map(|(token, binding, offset)| {
+                (
+                    token.value(),
+                    RawCompactIndex(token),
+                    binding.as_deref(),
+                    offset,
+                )
+            }),
         )?;
         serialize_located_tokens(
             &mut wire,
             (
                 "second_indices",
                 "raw_second_indices",
-                None,
+                Some("second_data_blocks"),
                 Some("second_index_source_offsets"),
             ),
-            frame
-                .second_indices()
-                .map(|(token, _, offset)| (token.value(), RawCompactIndex(token), None, offset)),
-        )?;
-        wire.serialize_entry(
-            "second_data_blocks",
-            &IterWire(
-                frame
-                    .second_indices()
-                    .map(|(_, binding, _)| binding.as_deref()),
-            ),
+            frame.second_indices().map(|(token, binding, offset)| {
+                (
+                    token.value(),
+                    RawCompactIndex(token),
+                    binding.as_deref(),
+                    offset,
+                )
+            }),
         )?;
         serialize_token_pair(
             &mut wire,

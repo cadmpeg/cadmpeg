@@ -1756,6 +1756,11 @@ fn attach_feature_operations(
                 .extend(writes.iter().copied());
         }
     }
+    let records_by_operation = cadmpeg_core::decode::unique_index(
+        operation_records
+            .iter()
+            .map(|record| (record.operation_label.as_str(), record)),
+    );
     for label in chronological_labels.iter().copied() {
         let source_id = feature_ids_by_operation
             .get(label.id.as_str())
@@ -1903,7 +1908,10 @@ fn attach_feature_operations(
                 [(_, data_block)] => Some(data_block.as_str()),
                 _ => None,
             });
-        let record = operation_record(label.id.as_str(), operation_records);
+        let record = records_by_operation
+            .get(label.id.as_str())
+            .copied()
+            .flatten();
         let operation_payload_string_records = payload_strings_by_operation
             .get(label.id.as_str())
             .map_or([].as_slice(), Vec::as_slice);
@@ -3344,17 +3352,6 @@ fn stream_prefix(ordinal: u32, body_marker: bool) -> Result<([u8; 20], usize), C
         },
     )?;
     Ok((prefix, prefix_len))
-}
-
-fn operation_record<'a>(
-    operation_label: &str,
-    records: &'a [crate::native::features::operation_record::FeatureOperationRecord],
-) -> Option<&'a crate::native::features::operation_record::FeatureOperationRecord> {
-    crate::om::unique_candidate(
-        records
-            .iter()
-            .filter(|record| record.operation_label == operation_label),
-    )
 }
 
 fn linked_face_tables(
