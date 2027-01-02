@@ -355,3 +355,48 @@ fn separate_picks_of_a_chain_leave_the_side_of_the_thickness_unstated() {
         );
     }
 }
+
+/// cadir-v11.md §5.8: a pick without a context lies in the component of the
+/// feature.
+#[test]
+fn a_contour_flange_names_the_component_of_its_profile_where_it_stands_as_at_the_pick() {
+    use crate::design_v11::extrude::tests::profile_place::{component, path, place, raised};
+    use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+    use cadmpeg_ir::design::selection::{DefinitionRef, PickContext};
+
+    for (z, stands) in [(10.0, true), (30.0, false)] {
+        let stored = current_contour_flange("one_side", "side_one", None, false);
+        let mut document = typed_document(stored).occurrences(&["1"]);
+        document.records.design_sheet_metal_settings = vec![settings(Some(0.2))];
+        document.occurrences[0].prototype = component("n");
+        document.occurrences[0].transform = raised(z);
+        document.component = Some(component("n"));
+        document.records.design_parameter_scopes[0].operand_places = vec![DesignProfilePlaces {
+            group_record_index: 100,
+            own: place(&["1"], 1.0),
+            source: place(&[], 0.0),
+        }];
+        let stated = document.stated();
+        let SheetMetalKind::ContourFlange { profile, .. } = &sheet(&stated).kind else {
+            panic!("expected a contour flange")
+        };
+        let Picks::Named(picks) = &profile.picks else {
+            panic!("expected named picks")
+        };
+        let [pick] = picks.as_slice() else {
+            panic!("expected one pick")
+        };
+        let context = stands.then(|| PickContext::InContext {
+            assembly: DefinitionRef::new(crate::tree::file_root_id()),
+            own: Some(path(&["1"])),
+            target: None,
+        });
+        assert_eq!(pick.context, context, "{z}");
+        assert_eq!(
+            stated.lost("the component that holds a selection of the feature"),
+            !stands,
+            "{z}: {:?}",
+            stated.losses
+        );
+    }
+}

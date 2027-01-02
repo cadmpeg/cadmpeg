@@ -99,6 +99,9 @@ pub(super) struct Source<'a> {
     charged_links: RefCell<BTreeSet<UnboundLink>>,
     pub(super) bound_move_faces: bool,
     absent_limits: bool,
+    /// The operand groups that select Sketch geometry and store two places, and
+    /// whether the picks of each one name its component.
+    pub(super) sketch_groups: BTreeMap<u32, bool>,
 }
 
 /// The readings of a stored value whose frame is assumed.
@@ -125,6 +128,7 @@ impl<'a> Source<'a> {
             charged_links: RefCell::default(),
             bound_move_faces: false,
             absent_limits: true,
+            sketch_groups: BTreeMap::new(),
         }
     }
 
@@ -833,6 +837,7 @@ fn project_feature<'s>(
         charged_links: RefCell::default(),
         bound_move_faces: false,
         absent_limits: false,
+        sketch_groups: BTreeMap::new(),
     };
     let mut losses = Vec::new();
     let mut marks = Vec::new();
