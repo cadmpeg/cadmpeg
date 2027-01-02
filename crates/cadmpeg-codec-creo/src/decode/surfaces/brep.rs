@@ -825,6 +825,8 @@ struct OwnedBodyComponents {
     unowned_faces: Vec<u32>,
     non_body_faces: Vec<u32>,
     owned_curves: BTreeSet<u32>,
+    /// Curves of the components that stay native.
+    native_curves: BTreeSet<u32>,
 }
 
 fn inferred_owner_loss(
@@ -1125,7 +1127,17 @@ fn surface_owned_body_components(
     let mut unowned_faces = Vec::new();
     let mut non_body_faces = Vec::new();
     let mut owned_curves = BTreeSet::new();
+    let mut native_curves = BTreeSet::new();
     let twin_partners = periodic_twin_partners(scan);
+    let owner_row = |face: u32| match twin_partners.get(&face) {
+        Some(partner) if !visible_rows.contains_key(&face) => *partner,
+        _ => face,
+    };
+    let has_no_body_owner = |face: u32| {
+        let row_face = owner_row(face);
+        face_is_non_body_row(row_face)
+            || owners.get(&row_face) == Some(&Some(SurfaceOwner::Unowned))
+    };
     let half_edge_incidence: BTreeMap<_, _> = scan
         .topology
         .half_edge_vertex_incidence
@@ -1151,10 +1163,22 @@ fn surface_owned_body_components(
         }
     }
     for (component, spec) in admitted_components.iter().zip(body_components) {
+        let faces = component.face_ids();
         if spec.faces.is_empty() && spec.wire_curves.is_empty() {
+            let body_owned = |face: &u32| {
+                matches!(
+                    owners.get(&owner_row(*face)),
+                    Some(Some(SurfaceOwner::Body(_)))
+                )
+            };
+            let has_visible_row = faces.iter().any(|face| visible_rows.contains_key(face));
+            let has_no_body =
+                !faces.iter().any(body_owned) && faces.iter().any(|face| has_no_body_owner(*face));
+            if has_no_body || !has_visible_row {
+                native_curves.extend(component.curve_ids());
+            }
             continue;
         }
-        let faces = component.face_ids();
         if faces.iter().all(|face| !visible_rows.contains_key(face)) {
             let retained = if faces.iter().all(|face| face_is_non_body_row(*face)) {
                 &mut non_body_faces
@@ -1162,6 +1186,7 @@ fn surface_owned_body_components(
                 &mut unowned_faces
             };
             retained.extend(spec.faces.iter().map(|face| face.source));
+            native_curves.extend(component.curve_ids());
             continue;
         }
         let mut body = None;
@@ -1231,6 +1256,7 @@ fn surface_owned_body_components(
                 &mut unowned_faces
             };
             retained.extend(spec.faces.iter().map(|face| face.source));
+            native_curves.extend(component.curve_ids());
             continue;
         }
         let excluded_sources = if carrier_sources.is_empty() {
@@ -1272,6 +1298,7 @@ fn surface_owned_body_components(
             .copied()
             .collect();
         non_body_faces.extend(excluded_sources.iter().copied());
+        native_curves.extend(&dropped_curves);
         let group = groups.entry(body?).or_insert_with(|| NeutralShellSpec {
             faces: Vec::new(),
             wire_curves: BTreeSet::new(),
@@ -1311,6 +1338,7 @@ fn surface_owned_body_components(
         unowned_faces,
         non_body_faces,
         owned_curves,
+        native_curves,
     })
 }
 
@@ -3243,6 +3271,21 @@ impl BrepEligibleFaceIndexes {
     }
 }
 
+/// In the legacy ASCII layout, only a curve of an admitted face gives an edge.
+fn layout_gives_edge(
+    scan: &ContainerScan,
+    curve_id: u32,
+    curve_faces: &BTreeMap<u32, [u32; 2]>,
+    eligible_face_ids: &BTreeSet<u32>,
+) -> bool {
+    !matches!(
+        scan.framing.layout,
+        crate::container::Layout::LegacyAscii(_)
+    ) || curve_faces
+        .get(&curve_id)
+        .is_some_and(|faces| faces.iter().any(|face| eligible_face_ids.contains(face)))
+}
+
 struct BrepBodyIndexes {
     neutral_edge_curves: BTreeSet<u32>,
     body_components: Vec<NeutralShellSpec>,
@@ -3262,14 +3305,7 @@ impl BrepBodyIndexes {
             .iter()
             .flat_map(|component| component.curve_ids().iter().copied())
             .filter(|curve_id| admitted_edge_curves.contains(curve_id))
-            .filter(|curve_id| {
-                !matches!(
-                    scan.framing.layout,
-                    crate::container::Layout::LegacyAscii(_)
-                ) || curve_faces
-                    .get(curve_id)
-                    .is_some_and(|faces| faces.iter().any(|face| eligible_face_ids.contains(face)))
-            })
+            .filter(|curve_id| layout_gives_edge(scan, *curve_id, curve_faces, eligible_face_ids))
         {
             neutral_edge_curves.insert(curve_id);
         }
@@ -4690,6 +4726,34 @@ pub(in super::super) fn transfer_native_brep(
         )
     })
     .flatten();
+    let edges_without_position: Vec<_> = {
+        let component_curves: BTreeSet<u32> = admitted_components
+            .iter()
+            .flat_map(|component| component.curve_ids().iter().copied())
+            .collect();
+        crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id)
+            .into_iter()
+            .map(|row| row.id)
+            .filter(|curve_id| {
+                !edge_vertices.contains_key(curve_id)
+                    && component_curves.contains(curve_id)
+                    && layout_gives_edge(scan, *curve_id, &curve_faces, &eligible_face_ids)
+                    && (!non_boundary_curves.contains(curve_id)
+                        || body_loop_curves.contains(curve_id))
+                    && curve_belongs_to_material_body(
+                        *curve_id,
+                        &curve_faces,
+                        &unowned_loop_curves,
+                        &body_loop_curves,
+                        &unowned_face_ids,
+                    )
+                    && owned_grouping
+                        .as_ref()
+                        .is_none_or(|grouping| !grouping.native_curves.contains(curve_id))
+            })
+            .map(|curve_id| curve_id.to_string())
+            .collect()
+    };
     let owner_grouped = owned_grouping.is_some();
     let (mut body_components, empty_component_count) = if let Some(grouping) = owned_grouping {
         losses.extend(grouping.native_face_losses());
@@ -4758,6 +4822,14 @@ pub(in super::super) fn transfer_native_brep(
             diagnostics,
             ..NativeBrepTransferSummary::default()
         });
+    }
+    if !edges_without_position.is_empty() {
+        losses.push(
+            crate::loss::CreoLossCode::TopologyEdgeEndsUnresolved.note(format!(
+                "Visible curve rows give no edge, because an end of each has no certain vertex with a known position: {}",
+                edges_without_position.join(", ")
+            )),
+        );
     }
     let material_body_count = body_components.len();
     diagnostics.admitted_face_count = diagnostics

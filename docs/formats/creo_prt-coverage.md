@@ -1691,7 +1691,11 @@ Endpoint, named endpoint, counted, and replay paths read token-boundary `0d`
 as positive one quarter, including its bounded repeats. Synthetic tests cover
 complete bodies, partial rows, truncated literals, and excess repeats.
 
-The remaining scalar-lane unification, topology-based suffix selection,
+If no body is complete, the rows of the next edges can replace a face by a longer
+identifier. `topology.curve-face-contradicted` reports each replacement and each
+face that stays in doubt.
+
+The remaining scalar-lane unification, other topology-based suffix selection,
 raw-type-05 endpoint admission, and divided cap-circle body classification
 remain outside this coverage. Face admission and arc interval selection use
 the existing chart and boundary checks. No support level changes.

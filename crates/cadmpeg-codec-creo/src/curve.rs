@@ -16,7 +16,7 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, index_from_u32};
-use cadmpeg_core::text::number_length;
+use cadmpeg_core::text::{number_length, NamedCount};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::circle;
@@ -6416,6 +6416,26 @@ struct FramedRow {
     reference_geometry: [Option<u32>; 2],
     counted_body: bool,
     bare_matrix_body: bool,
+    face_doubt: FaceDoubt,
+}
+
+/// What the next edges of a row say against its faces. A row without a doubt has
+/// the default value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct FaceDoubt {
+    /// The faces of the suffix that a longer one replaced.
+    replaced: Option<[Option<NonZeroU32>; 2]>,
+    /// The sides that keep a face, although another one is possible.
+    contradicted: [bool; 2],
+}
+
+/// What the next edges of a row decide about its suffix.
+#[derive(Debug, Clone, Copy)]
+enum FaceDecision {
+    Replace(TopologySuffixCandidate),
+    /// The suffix stays. These sides are contradicted, and another suffix has
+    /// another face there.
+    Keep([bool; 2]),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -6664,6 +6684,7 @@ fn framed_rows_with_losses(
             segments.drain(next_index..=last);
         }
         let known_face_ids = known_curve_face_ids(payload, face_ids, &segments);
+        let namespace_rows = result.len();
         let mut list_count = segments.first().and_then(|&(start, end, _)| {
             let linkage = payload
                 .get(start..end)?
@@ -6782,6 +6803,7 @@ fn framed_rows_with_losses(
             first_new = result.len();
             result.extend(added);
         }
+        confirm_face_references(payload, &mut result[namespace_rows..], &mut neighbors);
         for &(start, end, anchored) in &segments {
             if !anchored || starts.contains(&start) {
                 continue;
@@ -6965,6 +6987,7 @@ fn declared_bare_curve_frame(
                     reference_geometry: candidate.reference_geometry,
                     counted_body: false,
                     bare_matrix_body: true,
+                    face_doubt: FaceDoubt::default(),
                 });
             }
         }
@@ -7022,6 +7045,7 @@ fn framed_segment_with_topology(
                     reference_geometry: suffix.reference_geometry,
                     counted_body: false,
                     bare_matrix_body: false,
+                    face_doubt: FaceDoubt::default(),
                 });
             }
         }
@@ -7030,6 +7054,141 @@ fn framed_segment_with_topology(
         return None;
     };
     Some(*row)
+}
+
+/// Whether the unique row of each next edge names the face on its side. A side
+/// without a face is not named when its next edge has two faces. A next edge
+/// without a unique row gives `None` on its side.
+fn next_edges_name_faces(
+    faces: [Option<NonZeroU32>; 2],
+    next_edges: [u32; 2],
+    neighbors: &HashMap<u32, Option<CurveTopologyRow>>,
+) -> [Option<bool>; 2] {
+    [0, 1].map(|side| {
+        let next = neighbors.get(&next_edges[side])?.as_ref()?;
+        match faces[side] {
+            Some(face) => Some(next.faces.contains(&Some(face))),
+            None => next.faces.iter().all(Option::is_some).then_some(false),
+        }
+    })
+}
+
+/// Corrects the face references of the rows of one namespace that the next edges
+/// contradict.
+///
+/// The last byte of a two-byte identifier is also a one-byte identifier. When
+/// the two-byte one names a surface row that does not read, the choice by known
+/// faces can take the last byte alone. So only a suffix that starts earlier can
+/// replace the chosen one. Each correction can settle the rows before it.
+fn confirm_face_references(
+    payload: &[u8],
+    rows: &mut [FramedRow],
+    neighbors: &mut HashMap<u32, Option<CurveTopologyRow>>,
+) {
+    let mut pending = Vec::new();
+    let mut previous = HashMap::<u32, Vec<usize>>::new();
+    for (index, row) in rows.iter().enumerate() {
+        if row.bare_matrix_body {
+            continue;
+        }
+        let [_, _, e0, e1] = row.suffix;
+        previous.entry(e0).or_default().push(index);
+        if e1 != e0 {
+            previous.entry(e1).or_default().push(index);
+        }
+        pending.push(index);
+    }
+    while let Some(index) = pending.pop() {
+        let row = &mut rows[index];
+        row.face_doubt.contradicted = [false; 2];
+        let Some((id, decision)) = decide_faces(payload, row, neighbors) else {
+            continue;
+        };
+        let candidate = match decision {
+            FaceDecision::Keep(sides) => {
+                row.face_doubt.contradicted = sides;
+                continue;
+            }
+            FaceDecision::Replace(candidate) => candidate,
+        };
+        let [f0, f1, _, _] = row.suffix;
+        let first = row.face_doubt.replaced;
+        row.face_doubt.replaced = first.or(Some([f0, f1].map(NonZeroU32::new)));
+        row.suffix_start = candidate.start;
+        row.suffix = candidate.stored_references();
+        row.reference_geometry = candidate.reference_geometry;
+        if let Some(Some(neighbor)) = neighbors.get_mut(&id) {
+            neighbor.faces = candidate.faces;
+            neighbor.next_edges = candidate.next_edges;
+            // Only a unique row confirms or contradicts the rows before it.
+            pending.extend(previous.get(&id).into_iter().flatten());
+        }
+    }
+}
+
+/// The identifier of `row` and what its next edges decide, if they contradict a
+/// face and another suffix is possible. An empty or complete parameter body
+/// leaves no other suffix.
+fn decide_faces(
+    payload: &[u8],
+    row: &FramedRow,
+    neighbors: &HashMap<u32, Option<CurveTopologyRow>>,
+) -> Option<(u32, FaceDecision)> {
+    let [f0, f1, e0, e1] = row.suffix;
+    let chosen = [f0, f1].map(NonZeroU32::new);
+    let chosen_named = next_edges_name_faces(chosen, [e0, e1], neighbors);
+    chosen_named.contains(&Some(false)).then_some(())?;
+    let bytes = payload.get(row.start..row.end)?;
+    let prefix = topology_prefix_fields(bytes, 0)?;
+    let fixed = row.suffix_start == prefix.end || body_fixes_suffix(bytes, row.suffix_start);
+    (!fixed).then_some(())?;
+    let others = topology_suffix_candidates(bytes)?
+        .into_iter()
+        .flatten()
+        .filter(|other| {
+            other.start >= prefix.end
+                && other.start != row.suffix_start
+                && other.next_edges == [e0, e1]
+        })
+        .map(|other| {
+            let named = next_edges_name_faces(other.faces, other.next_edges, neighbors);
+            (other, named)
+        });
+    let confirmed = others.clone().filter(|(other, named)| {
+        [0, 1].into_iter().all(|side| {
+            if other.faces[side] == chosen[side] {
+                // A side without a face has nothing to confirm.
+                named[side] == Some(true) || chosen[side].is_none()
+            } else {
+                named[side] == Some(true) && chosen_named[side] != Some(true)
+            }
+        })
+    });
+    if let Some((candidate, _)) = cadmpeg_core::decode::exactly_one(confirmed) {
+        if candidate.start < row.suffix_start {
+            return Some((prefix.id, FaceDecision::Replace(candidate)));
+        }
+    }
+    // The last byte of each longer identifier gives a shorter suffix, so that one
+    // counts only if the next edge names its face.
+    let sides = [0, 1].map(|side| {
+        chosen_named[side] == Some(false)
+            && others.clone().any(|(other, named)| {
+                other.faces[side] != chosen[side]
+                    && (other.start < row.suffix_start || named[side] == Some(true))
+            })
+    });
+    sides
+        .contains(&true)
+        .then_some((prefix.id, FaceDecision::Keep(sides)))
+}
+
+/// Whether the parameter body before `suffix_start` is complete. Such a body
+/// leaves no byte for a longer face identifier.
+fn body_fixes_suffix(row: &[u8], suffix_start: usize) -> bool {
+    let cache = scalar::ScalarCache::default();
+    counted_body_is_complete(row, suffix_start, &cache)
+        || sampled_body_is_complete(row, suffix_start, &cache)
 }
 
 fn framed_segment_with_face_ids(
@@ -7091,6 +7250,7 @@ fn framed_segment_with_face_ids(
                 reference_geometry,
                 counted_body,
                 bare_matrix_body: false,
+                face_doubt: FaceDoubt::default(),
             });
         }
         let eligible = prefixes.partition_point(|(_, prefix_end)| *prefix_end <= suffix_start);
@@ -7104,6 +7264,7 @@ fn framed_segment_with_face_ids(
                 reference_geometry,
                 counted_body,
                 bare_matrix_body: false,
+                face_doubt: FaceDoubt::default(),
             });
         }
     }
@@ -7640,6 +7801,33 @@ fn two_chart_frame_body(body: &[u8]) -> Option<&[u8]> {
     (suffix[0] == 0xc0 && suffix[3] == 0xc0 && suffix[6] == 0xc0).then_some(body.get(..body_end)?)
 }
 
+/// One loss for the rows of `sections` whose next edges contradict a face, if
+/// there are any. It says which face is used.
+pub(crate) fn face_contradiction_loss<'a>(
+    sections: impl Iterator<Item = &'a CurveSection<'a>>,
+    namespace: &str,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let mut replaced = NamedCount::default();
+    let mut kept = NamedCount::default();
+    for section in sections {
+        section.name_face_doubts(&mut replaced, &mut kept);
+    }
+    let parts: Vec<_> = [
+        ("a longer face identifier is used for curves", replaced),
+        ("the face is kept for curves", kept),
+    ]
+    .into_iter()
+    .filter(|(_, rows)| !rows.is_empty())
+    .map(|(what, rows)| format!("{what} {rows}"))
+    .collect();
+    (!parts.is_empty()).then(|| {
+        crate::loss::CreoLossCode::TopologyCurveFaceContradicted.note(format!(
+            "The next edges of {namespace} curve rows do not name the face that a row reads: {}",
+            parts.join("; ")
+        ))
+    })
+}
+
 pub(crate) struct CurveSection<'a> {
     payload: &'a [u8],
     scalars: &'a scalar::ScalarCache,
@@ -7667,6 +7855,40 @@ impl<'a> CurveSection<'a> {
             framing_losses,
             two_chart_frames,
             two_chart_losses,
+        }
+    }
+
+    /// Adds the rows whose faces their next edges put in doubt: to `replaced` each
+    /// row that reads a longer suffix instead of the chosen one, and to `kept` each
+    /// row that keeps a contradicted face.
+    fn name_face_doubts(&self, replaced: &mut NamedCount, kept: &mut NamedCount) {
+        for row in &self.framed {
+            let doubt = row.face_doubt;
+            let bytes = self.payload.get(row.start..row.end);
+            let Some(prefix) = bytes.and_then(|bytes| topology_prefix_fields(bytes, 0)) else {
+                continue;
+            };
+            let [f0, f1, _, _] = row.suffix;
+            let faces = [f0, f1].map(NonZeroU32::new);
+            let word = |face: Option<NonZeroU32>| {
+                face.map_or_else(|| "no face".to_string(), |face| face.to_string())
+            };
+            if let Some(before) = doubt.replaced {
+                let changes: Vec<_> = [0, 1]
+                    .into_iter()
+                    .filter(|&side| faces[side] != before[side])
+                    .map(|side| format!("{}, not {}", word(faces[side]), word(before[side])))
+                    .collect();
+                replaced.push(format_args!("{} ({})", prefix.id, changes.join("; ")));
+            }
+            if doubt.contradicted.contains(&true) {
+                let sides: Vec<_> = [0, 1]
+                    .into_iter()
+                    .filter(|&side| doubt.contradicted[side])
+                    .map(|side| word(faces[side]))
+                    .collect();
+                kept.push(format_args!("{} ({})", prefix.id, sides.join(" and ")));
+            }
         }
     }
 
@@ -8872,16 +9094,10 @@ fn topology_suffix_with_face_ids(
     }
     let legacy = topology_suffix_by_face_ids(&candidates, materialized_face_ids, known_face_ids);
     let cache = scalar::ScalarCache::default();
-    let mut complete_counts = candidates.iter().flatten().filter(|candidate| {
-        let Some(prefix) = topology_prefix(row, 0, candidate.start) else {
-            return false;
-        };
-        let body = &row[prefix.end..candidate.start];
-        body.first() == Some(&0xfc)
-            && compact_int(body, 1).is_some_and(|(count, start)| {
-                two_chart_sample_count(body, start, count, &cache).is_some()
-            })
-    });
+    let mut complete_counts = candidates
+        .iter()
+        .flatten()
+        .filter(|candidate| counted_body_is_complete(row, candidate.start, &cache));
     match (complete_counts.next(), complete_counts.next()) {
         (Some(candidate), None) => return Some((*candidate, legacy != Some(*candidate))),
         (Some(_), Some(_)) => return None,
@@ -8897,16 +9113,33 @@ fn topology_suffix_by_complete_body(
     candidates: &[Option<TopologySuffixCandidate>],
     cache: &scalar::ScalarCache,
 ) -> Option<TopologySuffixCandidate> {
-    let complete = candidates.iter().flatten().copied().filter(|candidate| {
-        let Some(prefix) = topology_prefix(row, 0, candidate.start) else {
-            return false;
-        };
-        matches!(prefix.type_byte, 0x00 | 0x01 | 0x06 | 0x08)
-            && row
-                .get(prefix.end..candidate.start)
-                .is_some_and(|bytes| body::complete_samples(bytes, cache))
-    });
+    let complete = candidates
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|candidate| sampled_body_is_complete(row, candidate.start, cache));
     cadmpeg_core::decode::exactly_one(complete)
+}
+
+fn counted_body_is_complete(row: &[u8], suffix_start: usize, cache: &scalar::ScalarCache) -> bool {
+    let Some(prefix) = topology_prefix(row, 0, suffix_start) else {
+        return false;
+    };
+    let body = &row[prefix.end..suffix_start];
+    body.first() == Some(&0xfc)
+        && compact_int(body, 1).is_some_and(|(count, start)| {
+            two_chart_sample_count(body, start, count, cache).is_some()
+        })
+}
+
+fn sampled_body_is_complete(row: &[u8], suffix_start: usize, cache: &scalar::ScalarCache) -> bool {
+    let Some(prefix) = topology_prefix(row, 0, suffix_start) else {
+        return false;
+    };
+    matches!(prefix.type_byte, 0x00 | 0x01 | 0x06 | 0x08)
+        && row
+            .get(prefix.end..suffix_start)
+            .is_some_and(|bytes| body::complete_samples(bytes, cache))
 }
 
 fn topology_suffix_by_face_ids(

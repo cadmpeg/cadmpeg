@@ -1618,7 +1618,9 @@ Intrinsic edge endpoints and incident carrier intersections supply further
 constraints. A point requires one consistent candidate. Sketch
 `vert_tab.vertex_id` belongs to a separate trim namespace and does not bind a
 B-rep orbit. The defined suffix grammar does not establish a direct stored
-vertex-coordinate fallback in another record family.
+vertex-coordinate fallback in another record family. A visible
+curve row without a certain and placed vertex at each end gives no edge, and
+`topology.edge-ends-unresolved` names it.
 
 **Need.** We must know any additional owner-qualified coordinate selector to
 place an orbit whose existing evidence does not select one point. For plane

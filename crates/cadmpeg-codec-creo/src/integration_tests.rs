@@ -8,6 +8,7 @@ mod blend_edges;
 mod construction_planes;
 mod cylinder_rows;
 mod datum_steps;
+mod edge_ends;
 mod general_tolerance;
 mod hole_places;
 mod metadata;

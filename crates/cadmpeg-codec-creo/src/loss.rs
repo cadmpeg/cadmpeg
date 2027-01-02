@@ -204,6 +204,12 @@ pub(crate) enum CreoLossCode {
     TopologyNonBodyComponent => ("topology.non-body-component", Blocking, TopologyNotTransferred),
     TopologyExplicitUnownedSurface => ("topology.explicit-unowned-surface", Blocking, TopologyNotTransferred),
     TopologyRowOwnersInferred => ("topology.row-owners-inferred", Warning, DecodeDiagnostic),
+    /// A next edge of a curve row does not name the face that the row reads. A
+    /// longer identifier replaces the face, or the face is kept in doubt.
+    TopologyCurveFaceContradicted => ("topology.curve-face-contradicted", Warning, DecodeDiagnostic),
+    /// An end of a visible curve row has no certain vertex with a known position,
+    /// and so the row gives no edge.
+    TopologyEdgeEndsUnresolved => ("topology.edge-ends-unresolved", Warning, TopologyNotTransferred),
     TopologyVertexIdentifierUnstatable => ("topology.vertex-identifier-unstatable", Blocking, TopologyNotTransferred),
     TopologyFaceBoundaryUnstated => ("topology.face-boundary-unstated", Warning, TopologyNotTransferred),
     TopologyRulingSlitNative => ("topology.ruling-slit-native", Warning, TopologyNotTransferred),
@@ -548,6 +554,8 @@ mod tests {
                 "topology.non-body-component",
                 "topology.explicit-unowned-surface",
                 "topology.row-owners-inferred",
+                "topology.curve-face-contradicted",
+                "topology.edge-ends-unresolved",
                 "topology.vertex-identifier-unstatable",
                 "topology.face-boundary-unstated",
                 "topology.ruling-slit-native",
