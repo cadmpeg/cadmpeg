@@ -920,7 +920,6 @@
             }
           },
           "id": "dwg:note:pmi#dim-l16-5",
-          "name": "DIM_ALIGNED",
           "native_options": {
             "dwg:user_text": {
               "kind": "text",
@@ -1005,7 +1004,6 @@
             ]
           },
           "id": "dwg:note:pmi#dim-pres-l16-5",
-          "name": "DIM_ALIGNED",
           "native_options": {
             "dwg:user_text": {
               "kind": "text",

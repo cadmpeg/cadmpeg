@@ -412,7 +412,6 @@
             }
           },
           "id": "dwg:note:pmi#text-l16-1",
-          "name": "TEXT",
           "native_options": {
             "dwg:raw_text": {
               "kind": "text",

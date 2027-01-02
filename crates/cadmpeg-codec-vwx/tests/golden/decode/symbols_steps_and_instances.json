@@ -515,6 +515,7 @@
           ],
           "source_object": {
             "format": "vwx",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "u102030405060708090a0b0c0d0e0000b"
           }
@@ -1097,6 +1098,7 @@
           },
           "source_object": {
             "format": "vwx",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "u102030405060708090a0b0c0d0e0000b"
           }
@@ -1110,6 +1112,7 @@
           },
           "source_object": {
             "format": "vwx",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "u102030405060708090a0b0c0d0e0000b"
           }

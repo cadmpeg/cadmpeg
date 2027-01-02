@@ -542,7 +542,6 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
     assert!(
         report.losses.iter().all(
             |loss| accepts_procedural_reduction_loss(loss.code.taxonomy())
-                || loss.code == IgesLossCode::WriterSupportEdgeNotRepresented.kind()
                 || loss.code == IgesLossCode::WriterSupportGeometryNotRepresented.kind()
         ),
         "{:#?}",
@@ -557,16 +556,18 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
         4
     );
 
-    let support_edge_losses = report
-        .losses
-        .iter()
-        .filter(|loss| loss.code == IgesLossCode::WriterSupportEdgeNotRepresented.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(support_edge_losses.len(), 2);
-
     let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.surfaces.len(), 1);
-    assert!(round_trip.ir().geometry.curves.is_empty());
+    // The two rails are stated as independent, so each is written on its own.
+    let independent = round_trip
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .filter_map(|curve| curve.source_object.as_ref())
+        .filter(|source| source.geometry_role == Some(cadmpeg_ir::SourceGeometryRole::Independent))
+        .count();
+    assert_eq!(independent, 2);
     assert_lossless_and_valid(&round_trip);
 }
 

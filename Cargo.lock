@@ -537,6 +537,7 @@ dependencies = [
  "cadmpeg-codec-usd",
  "cadmpeg-container",
  "cadmpeg-core",
+ "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-lower",
  "cadmpeg-measure",
@@ -990,6 +991,7 @@ dependencies = [
  "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
+ "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-lower",
  "cadmpeg-measure",
@@ -1268,6 +1270,7 @@ name = "cadmpeg-measure"
 version = "0.7.19"
 dependencies = [
  "cadmpeg-core",
+ "cadmpeg-derive",
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
