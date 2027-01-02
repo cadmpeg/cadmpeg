@@ -99,8 +99,9 @@ impl Mirror {
     }
 
     fn image(self, point: [f64; 3]) -> [f64; 3] {
-        let height = dot(sub(point, self.origin), self.normal);
-        sub(point, scale(self.normal, 2.0 * height))
+        Point3::from(point)
+            .reflected(Point3::from(self.origin), Vector3::from(self.normal))
+            .into()
     }
 
     fn frame(self) -> Option<PlaneFrame> {
