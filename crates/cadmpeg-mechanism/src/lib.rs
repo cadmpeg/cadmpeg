@@ -126,10 +126,12 @@ pub fn complete(
             losses.push(code.note(format!("{} {what}: {}", ids.len(), ids.join(", "))));
         }
     }
-    if !assembly.unresolved.is_empty() {
+    if !assembly.open_by.is_empty() {
+        let reasons: Vec<_> = assembly.open_by.iter().map(String::as_str).collect();
         losses.push(MechanismLossCode::StateUnresolved.note(format!(
-            "the current state does not resolve in full: {}",
-            assembly.unresolved.join("; ")
+            "the document leaves the values of components open, and the model takes what the \
+             records hold: {}",
+            reasons.join("; ")
         )));
     }
     let colliders = ir.model.colliders.iter();

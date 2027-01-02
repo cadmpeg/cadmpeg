@@ -464,7 +464,7 @@ impl CadIr {
         }
         let Some(configuration) = configuration.into() else {
             let levels = Levels {
-                arrangements: self.design.arrangements_in_force(scope, None)?,
+                arrangements: self.design.arrangements_in_force(scope, None, &[])?,
                 chain: Vec::new(),
             };
             return Ok((levels, None));
@@ -534,7 +534,7 @@ impl CadIr {
         }
         let arrangements = self
             .design
-            .arrangements_in_force(scope, Some(configuration))?;
+            .arrangements_in_force(scope, Some(configuration), &[])?;
         let levels = Levels {
             arrangements,
             chain,
