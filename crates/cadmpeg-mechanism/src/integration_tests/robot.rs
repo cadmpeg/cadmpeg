@@ -986,3 +986,308 @@ fn a_distance_between_two_frames_is_reported() {
     let (_, codes) = robot(&ir);
     assert_eq!(codes, ["mechanism/joint.not-in-model"]);
 }
+
+fn turn_about(axis: [f64; 3], angle: f64) -> Transform {
+    about([0.0; 3], axis, angle)
+}
+
+#[test]
+fn a_hinge_and_coupling_on_an_unequally_scaled_part_stay_in_the_model() {
+    for child_first in [false, true] {
+        let mut ir = assembly(&[
+            ("", "base", "cube", Transform::identity()),
+            (
+                "",
+                "arm",
+                "spare",
+                Transform::affine([
+                    [2.0, 0.0, 0.0, 15.0],
+                    [0.0, -1.0, 0.0, 20.0],
+                    [0.0, 0.0, -1.0, 10.0],
+                ])
+                .unwrap(),
+            ),
+            ("", "sled", "spare", translation(50.0, 20.0, 0.0)),
+        ]);
+        ground(&mut ir, "", "base");
+        let on_arm = Transform::affine([
+            [1.0, 0.0, 0.0, 5.0],
+            [0.0, -1.0, 0.0, 5.0],
+            [0.0, 0.0, -1.0, 0.0],
+        ])
+        .unwrap();
+        let on_base = translation(20.0, 15.0, 10.0);
+        let mut hinge_sides = [("base", on_base), ("arm", on_arm)];
+        if child_first {
+            hinge_sides.reverse();
+        }
+        joint(
+            &mut ir,
+            "hinge",
+            hinge_sides,
+            JointMotion::Revolute { axis: FrameAxis::Z },
+            Vec::new(),
+            Vec::new(),
+        );
+        joint(
+            &mut ir,
+            "slide",
+            [
+                ("sled", translation(5.0, 5.0, 10.0)),
+                ("base", translation(55.0, 25.0, 10.0)),
+            ],
+            JointMotion::Slider { axis: FrameAxis::Z },
+            Vec::new(),
+            Vec::new(),
+        );
+        let rack = Coupling::RackPinion {
+            ratio: FiniteReal::new(0.1).map(Dimension::Literal),
+            pitch_radius: None,
+        };
+        couple(&mut ir, rack, ["hinge", "slide"]);
+
+        let (robot, mut codes) = robot(&ir);
+        codes.retain(|code| {
+            !matches!(
+                code.as_str(),
+                "mechanism/mass.unmeasured" | "mechanism/mass.assumed"
+            )
+        });
+        assert!(codes.is_empty(), "child_first={child_first}: {codes:?}");
+        assert_eq!(robot.links.len(), 3);
+        assert_eq!(robot.followers.len(), 1);
+        for link in &robot.links[1..] {
+            let held = hold(link);
+            assert_eq!(held.parent, Some(0));
+            assert_eq!(held.joint.freedoms.len(), 1);
+            let [framed, moved] = both_ways(held, 0.25);
+            assert_same(framed, moved);
+        }
+        let follower = robot.followers[0];
+        let at = |at: At| robot.freedom(at).unwrap().at;
+        let rest = at(follower.follower) - follower.rate * at(follower.leader);
+        assert!(close(follower.offset, rest), "{follower:?}");
+    }
+}
+
+#[test]
+fn an_angled_hinge_on_a_stretched_part_turns_about_the_stretched_axis() {
+    let inv = std::f64::consts::FRAC_1_SQRT_2;
+    // Connector with z along (1, 1, 0)/sqrt(2) at local point (5, 3, 2).
+    let local_connector = Transform::affine([
+        [0.0, inv, inv, 5.0],
+        [0.0, -inv, inv, 3.0],
+        [1.0, 0.0, 0.0, 2.0],
+    ])
+    .unwrap();
+    let stretch = scale_xyz(2.0, 1.0, 1.0);
+    let stretched_origin = [10.0, 3.0, 2.0];
+    let stretched_axis = [2.0 / 5.0_f64.sqrt(), 1.0 / 5.0_f64.sqrt(), 0.0];
+    let start_angle = 0.6;
+    let turned = about(stretched_origin, stretched_axis, start_angle);
+
+    for (motion, extra_slide) in [
+        (JointMotion::Revolute { axis: FrameAxis::Z }, 0.0),
+        (JointMotion::Cylindrical { axis: FrameAxis::Z }, 4.0),
+    ] {
+        let slide_shift = translation(
+            stretched_axis[0] * extra_slide,
+            stretched_axis[1] * extra_slide,
+            stretched_axis[2] * extra_slide,
+        );
+        let place_b = chain(&[slide_shift, turned, stretch]);
+        let mut ir = assembly(&[("", "a", "cube", stretch), ("", "b", "spare", place_b)]);
+        ground(&mut ir, "", "a");
+        joint(
+            &mut ir,
+            "angled",
+            [("a", local_connector), ("b", local_connector)],
+            motion.clone(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let (robot, mut codes) = robot(&ir);
+        codes.retain(|code| {
+            !matches!(
+                code.as_str(),
+                "mechanism/mass.unmeasured"
+                    | "mechanism/mass.assumed"
+                    | "mechanism/placement.not-rigid"
+            )
+        });
+        assert!(codes.is_empty(), "{motion:?}: {codes:?}");
+        let held = hold(&robot.links[1]);
+        let turn_freedom = held
+            .joint
+            .freedoms
+            .iter()
+            .find(|f| f.motion == Motion::Turn)
+            .unwrap();
+        assert!(
+            (turn_freedom.at - start_angle).abs() < 1e-9,
+            "{turn_freedom:?}"
+        );
+        let world_b = frame(&hold(&robot.links[0]).place)
+            .compose(frame(&held.place))
+            .unwrap();
+        let along = world_b
+            .apply_vector(cadmpeg_ir::math::Vector3::from(turn_freedom.along))
+            .unwrap()
+            .get();
+        let expected_axis = cadmpeg_ir::math::Vector3::from(stretched_axis);
+        assert!((along - expected_axis).norm() < 1e-9, "{along:?}");
+        // Starts at the document pose and moves consistently along the stretched axis.
+        let [framed0, moved0] = both_ways(held, 0.0);
+        assert_same(framed0, moved0);
+        let [framed1, moved1] = both_ways(held, 0.35);
+        assert_same(framed1, moved1);
+        // Check pure Revolute motion equals turning about stretched_axis through stretched_origin.
+        if matches!(motion, JointMotion::Revolute { .. }) {
+            let expected_turn = about(stretched_origin.map(|v| v * MM), stretched_axis, 0.35)
+                .compose(moved0)
+                .unwrap();
+            assert_same(moved1, expected_turn);
+        }
+    }
+}
+
+#[test]
+fn limits_on_a_stretched_part_keep_their_place_and_coupling_offset() {
+    let stretch = scale_xyz(2.0, 1.0, 1.0);
+    // Revolute about Z with connector rotated 30 deg in the stretched part, and
+    // the part itself turned 0.4 rad from zero; limits [0.0, 1.2].
+    let local_rot = turn_about([0.0, 0.0, 1.0], std::f64::consts::FRAC_PI_6);
+    let start_angle = 0.4;
+    let place_b = chain(&[
+        translation(10.0, 0.0, 0.0),
+        turn_about([0.0, 0.0, 1.0], start_angle),
+        stretch,
+    ]);
+    // Slider along X on a stretched part: local connector at (5, 0, 0) becomes
+    // (10, 0, 0) under scale (2, 1, 1), plus translation (10, 0, 0) -> 20 mm.
+    let place_c = chain(&[translation(10.0, 0.0, 0.0), stretch]);
+    let mut ir = assembly(&[
+        ("", "a", "cube", Transform::identity()),
+        ("", "b", "spare", place_b),
+        ("", "c", "spare", place_c),
+    ]);
+    ground(&mut ir, "", "a");
+    let millimetres = |value| Some(Dimension::Literal(Length::new(value).unwrap()));
+    let slide_limits = AxisLimits::Translation {
+        axis: FrameAxis::X,
+        limits: Some(Bounds {
+            min: millimetres(0.0),
+            max: millimetres(50.0),
+            ..Bounds::new()
+        }),
+        rest: None,
+    };
+    joint(
+        &mut ir,
+        "hinge",
+        [
+            ("a", chain(&[translation(10.0, 0.0, 0.0), local_rot])),
+            ("b", local_rot),
+        ],
+        JointMotion::Revolute { axis: FrameAxis::Z },
+        vec![angles(FrameAxis::Z, [0.0, 1.2])],
+        Vec::new(),
+    );
+    joint(
+        &mut ir,
+        "slide",
+        [
+            ("a", Transform::identity()),
+            ("c", translation(5.0, 0.0, 0.0)),
+        ],
+        JointMotion::Slider { axis: FrameAxis::X },
+        vec![slide_limits],
+        Vec::new(),
+    );
+    let rack = Coupling::RackPinion {
+        ratio: FiniteReal::new(0.1).map(Dimension::Literal),
+        pitch_radius: None,
+    };
+    couple(&mut ir, rack, ["hinge", "slide"]);
+
+    let (robot, mut codes) = robot(&ir);
+    codes.retain(|code| {
+        !matches!(
+            code.as_str(),
+            "mechanism/mass.unmeasured" | "mechanism/mass.assumed"
+        )
+    });
+    assert!(codes.is_empty(), "{codes:?}");
+    let hinge_hold = hold(&robot.links[1]);
+    let hinge_freedom = &hinge_hold.joint.freedoms[0];
+    assert!(close(hinge_freedom.at, start_angle), "{hinge_freedom:?}");
+    assert_eq!(hinge_freedom.limits, [Some(0.0), Some(1.2)]);
+    // Moving back by -start_angle reaches zero (aligned with part a).
+    let [at_zero, _] = both_ways(hinge_hold, -start_angle);
+    assert_same(at_zero, translation(10.0 * MM, 0.0, 0.0));
+
+    let slide_hold = hold(&robot.links[2]);
+    let slide_freedom = &slide_hold.joint.freedoms[0];
+    assert!(close(slide_freedom.at, 20.0 * MM), "{slide_freedom:?}");
+    assert_eq!(slide_freedom.limits, [Some(0.0), Some(50.0 * MM)]);
+
+    let [follower] = robot.followers.as_slice() else {
+        panic!("{:?}", robot.followers);
+    };
+    let at = |at: At| robot.freedom(at).unwrap().at;
+    let expected_offset = at(follower.follower) - follower.rate * at(follower.leader);
+    assert!(close(follower.offset, expected_offset), "{follower:?}");
+}
+
+#[test]
+fn a_multi_axis_joint_whose_stretched_axes_shear_stays_unwritten() {
+    let stretch = scale_xyz(2.0, 1.0, 1.0);
+    let rot_z = turn_about([0.0, 0.0, 1.0], std::f64::consts::FRAC_PI_4);
+    let rot_y = turn_about([0.0, 1.0, 0.0], std::f64::consts::FRAC_PI_4);
+
+    let pin_slot = JointMotion::PinSlot {
+        axis: FrameAxis::Z,
+        slide: FrameAxis::X,
+    };
+    let planar = JointMotion::Planar { axis: FrameAxis::Z };
+    for (motion, connector, accepted) in [
+        (planar.clone(), Transform::identity(), true),
+        (planar, rot_z, false),
+        (pin_slot.clone(), Transform::identity(), true),
+        (pin_slot.clone(), rot_z, true),
+        (pin_slot, rot_y, false),
+        (JointMotion::Ball, Transform::identity(), true),
+        (JointMotion::Ball, rot_z, false),
+        (JointMotion::Rigid, Transform::identity(), true),
+        (JointMotion::Rigid, rot_z, false),
+    ] {
+        let mut ir = assembly(&[
+            ("", "a", "cube", Transform::identity()),
+            (
+                "",
+                "b",
+                "spare",
+                chain(&[translation(30.0, 0.0, 0.0), stretch]),
+            ),
+        ]);
+        ground(&mut ir, "", "a");
+        joint(
+            &mut ir,
+            "held",
+            [("a", translation(30.0, 0.0, 0.0)), ("b", connector)],
+            motion.clone(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let (robot, codes) = robot(&ir);
+        let dropped = codes
+            .iter()
+            .any(|code| code == "mechanism/joint.not-in-model");
+        assert_eq!(dropped, !accepted, "{motion:?}: {codes:?}");
+        assert_eq!(
+            matches!(robot.links[1].held, Held::By(_)),
+            accepted,
+            "{motion:?}"
+        );
+    }
+}
