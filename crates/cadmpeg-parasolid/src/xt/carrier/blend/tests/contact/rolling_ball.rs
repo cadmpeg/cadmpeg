@@ -962,7 +962,9 @@ fn a_blend_whose_spine_leaves_its_locus_recenters_the_ball_on_analytic_supports(
 #[test]
 fn a_ball_within_the_fit_tolerance_of_its_spine_keeps_the_spine_center() {
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::{legacy_cache::LegacyCache, ProceduralCurve};
+    use cadmpeg_ir::geometry::{
+        legacy_cache::LegacyCache, procedural_curves::ProceduralCurveDefinition, ProceduralCurve,
+    };
     use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
 
     crate::test_support::with_decode_context(|geometry_ctx| {

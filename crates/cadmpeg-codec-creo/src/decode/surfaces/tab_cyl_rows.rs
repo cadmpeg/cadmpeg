@@ -9,13 +9,13 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::{bezier, NurbsCurve, NurbsSurface};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::polynomial::{quadratic_roots, Coefficient};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::positional::{add_transferred, admit_tabulated_extrusion, TabulatedExtrusion};
 use super::prototypes::relative_records;
 use crate::container::ContainerScan;
-use crate::decode::quadratic::{real_roots, Coefficient};
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::loss::CreoLossCode;
 use crate::surface::tab_cyl_rows::{control_point_rows, ControlPointRow};
@@ -170,7 +170,7 @@ fn coordinate_range([p0, p1, p2, p3]: [f64; 4], interval: [f64; 2]) -> [f64; 2] 
         let w = 1.0 - u;
         w * w * w * p0 + 3.0 * w * w * u * p1 + 3.0 * w * u * u * p2 + u * u * u * p3
     };
-    real_roots(
+    quadratic_roots(
         sum([p3, -3.0 * p2, 3.0 * p1, -p0]),
         sum([2.0 * p2, -4.0 * p1, 2.0 * p0, 0.0]),
         sum([p1, -p0, 0.0, 0.0]),
