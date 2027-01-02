@@ -854,43 +854,19 @@ impl<'ir> FaceInput<'_, 'ir> {
         Ok(result)
     }
 
-    pub(crate) fn unresolved_chart(
-        &self,
-        face: &'ir Face,
-    ) -> Result<Option<Missing>, ResourceLimit> {
+    pub(crate) fn clearly_unchartable(&self, face: &'ir Face) -> Option<Missing> {
         let placement = match &self.placement {
             Ok(placement) => *placement,
-            Err(missing) => return Ok(Some(missing.clone())),
+            Err(missing) => return Some(missing.clone()),
         };
         let Some(surface) = self.owners.surface(face.surface.as_str()) else {
-            return Ok(Some(Missing {
+            return Some(Missing {
                 reason: UnavailableReason::CarrierUnresolved,
                 entity: Some(face.surface.as_str().to_owned()),
                 message: "the face's surface does not resolve".to_owned(),
-            }));
+            });
         };
-        let carrier = settle(
-            Carrier::resolve_in(self.owners, surface, placement)
-                .map_err(|failure| failure.at(face.id.as_str())),
-        )?;
-        match carrier {
-            Err(missing) => Ok(Some(missing)),
-            Ok(carrier) => {
-                if matches!(
-                    carrier.leaf,
-                    Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Polygonal(_))
-                ) {
-                    return Ok(None);
-                }
-                Ok(settle(
-                    carrier
-                        .chart()
-                        .map(|_| ())
-                        .map_err(|failure| failure.at(face.id.as_str())),
-                )?
-                .err())
-            }
-        }
+        clearly_unchartable_surface(self.owners, surface, placement, true)
     }
 
     fn boundary(
@@ -1927,4 +1903,117 @@ fn radius_of(carrier: &CarrierMeasures) -> Option<f64> {
         _ => return None,
     };
     radius.measured().map(|radius| radius.value().value.get())
+}
+
+fn nurbs_domain_empty(surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface) -> bool {
+    let valid = |degree, knots: &[f64], count| {
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(degree, knots, count)
+            .is_some_and(|[low, high]| high > low)
+    };
+    !valid(surface.u_degree(), surface.u_knots(), surface.u_count())
+        || !valid(surface.v_degree(), surface.v_knots(), surface.v_count())
+}
+
+fn clearly_unchartable_surface(
+    owners: &Owners<'_, '_>,
+    surface: &cadmpeg_ir::geometry::Surface,
+    placement: Placement,
+    follow_support: bool,
+) -> Option<Missing> {
+    use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+
+    if owners
+        .sampled
+        .is_some_and(|items| items.contains_key(surface.id.as_str()))
+    {
+        return None;
+    }
+    let entity = || Some(surface.id.as_str().to_owned());
+    match &surface.geometry {
+        SurfaceGeometry::Solved(geometry) => match geometry.unplaced() {
+            SolvedSurfaceGeometry::Unknown { .. } => Some(Missing {
+                reason: UnavailableReason::CarrierUnknown,
+                entity: entity(),
+                message: "the carrier is stored as an unknown shape".to_owned(),
+            }),
+            SolvedSurfaceGeometry::Nurbs(nurbs) if nurbs_domain_empty(nurbs) => Some(Missing {
+                reason: UnavailableReason::CarrierUnknown,
+                entity: entity(),
+                message: "the NURBS carrier has an empty knot domain".to_owned(),
+            }),
+            SolvedSurfaceGeometry::Polygonal(_) | SolvedSurfaceGeometry::Nurbs(_) => None,
+            SolvedSurfaceGeometry::Transformed(_) => Some(Missing {
+                reason: UnavailableReason::CarrierUnknown,
+                entity: entity(),
+                message: "the carrier is stored as an unknown shape".to_owned(),
+            }),
+            _ if !placement.is_similarity() => Some(Missing {
+                reason: UnavailableReason::PlacementNonSimilarity,
+                entity: entity(),
+                message: "the composed placement is not a similarity".to_owned(),
+            }),
+            _ => None,
+        },
+        SurfaceGeometry::Procedural {
+            construction,
+            cache,
+        } => {
+            let procedural = owners.procedural_surface(construction.as_str());
+            let definition = procedural.map(ProceduralSurface::definition);
+            match definition {
+                Some(ProceduralSurfaceDefinition::CurveBounded { support, .. }) => {
+                    if !follow_support {
+                        return None;
+                    }
+                    let Some(support_surface) = owners.surface(support.as_str()) else {
+                        return Some(Missing {
+                            reason: UnavailableReason::CarrierUnresolved,
+                            entity: Some(support.as_str().to_owned()),
+                            message: "the curve-bounded construction's support does not resolve"
+                                .to_owned(),
+                        });
+                    };
+                    clearly_unchartable_surface(owners, support_surface, placement, false)
+                }
+                Some(ProceduralSurfaceDefinition::Blend(blend)) if blend.native().is_none() => {
+                    let is_const = matches!(
+                        (blend.radius(), blend.cross_section()),
+                        (
+                            BlendRadiusLaw::Constant { signed_radius },
+                            BlendCrossSection::Circular
+                        ) if signed_radius.get().abs() > 0.0
+                    );
+                    (!is_const).then(|| Missing {
+                        reason: UnavailableReason::CarrierProceduralUnevaluated,
+                        entity: entity(),
+                        message: "the blend is not a nonzero constant-radius circular blend"
+                            .to_owned(),
+                    })
+                }
+                Some(
+                    ProceduralSurfaceDefinition::LinearSweep(_)
+                    | ProceduralSurfaceDefinition::Extrusion(_)
+                    | ProceduralSurfaceDefinition::AxisRevolution(_)
+                    | ProceduralSurfaceDefinition::DegenerateTorus { .. },
+                ) => None,
+                Some(definition) if definition.uniform_offset().is_some() => None,
+                _ => {
+                    let has_admitted_cache = cache.is_some()
+                        && (matches!(definition, Some(ProceduralSurfaceDefinition::Exact(_)))
+                            || procedural
+                                .and_then(ProceduralSurface::cache_fit_tolerance)
+                                .is_some());
+                    (!has_admitted_cache).then(|| Missing {
+                        reason: UnavailableReason::CarrierProceduralUnevaluated,
+                        entity: entity(),
+                        message:
+                            "the procedural carrier has no admitted chart or sampled evaluator result"
+                                .to_owned(),
+                    })
+                }
+            }
+        }
+    }
 }
