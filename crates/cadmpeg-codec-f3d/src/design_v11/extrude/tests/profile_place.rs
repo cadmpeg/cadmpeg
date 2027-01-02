@@ -420,7 +420,7 @@ fn a_member_component_that_contradicts_its_path_states_no_placement() {
 }
 
 #[test]
-fn a_member_profile_with_two_groups_of_places_states_no_placement() {
+fn a_member_profile_with_two_places_for_one_group_states_no_placement() {
     for (z, charged) in [(0.0, false), (1.0, true)] {
         let mut document = of_member(10.0);
         let extrude = document.records.design_parameter_scopes[0].extrude_mut();
