@@ -255,13 +255,7 @@ impl<S: Sink> Measure<S> {
         clear_balanced();
         Self {
             inner,
-            pending: {
-                let mut bytes = Vec::new();
-                for _ in 0..PENDING_BYTES {
-                    bytes.push(0_u8);
-                }
-                bytes
-            },
+            pending: (0..PENDING_BYTES).map(|_| 0_u8).collect(),
             held: 0,
             scan: Scan::default(),
             line: Line::Read,

@@ -452,9 +452,7 @@ impl<'text> Doctype<'text> {
         roots
             .try_reserve_exact(declared.len())
             .map_err(|_| Stop::Unbounded)?;
-        for _ in 0..declared.len() {
-            roots.push(Roots::default());
-        }
+        roots.extend((0..declared.len()).map(|_| Roots::default()));
         Ok(Some(Self {
             range: start..end,
             unread,

@@ -178,9 +178,7 @@ impl NativeChunk {
         for (at, record) in records.iter().enumerate() {
             if at > 0 {
                 text.push_str(",\n");
-                for _ in 0..const { 2 * NATIVE_RECORD_INDENT_LEVEL } {
-                    text.push(' ');
-                }
+                text.extend((0..const { 2 * NATIVE_RECORD_INDENT_LEVEL }).map(|_| ' '));
             }
             let record =
                 pretty_format_record(record.borrow(), NATIVE_RECORD_INDENT_LEVEL, &mut text);

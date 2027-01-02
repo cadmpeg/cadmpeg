@@ -51,9 +51,7 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
 ) -> Cycles<usize> {
     let mut order: Vec<usize> = Vec::new();
     drop(order.try_reserve_exact(count));
-    for _ in 0..count {
-        order.push(0_usize);
-    }
+    order.extend((0..count).map(|_| 0_usize));
     let mut to_cycle = Vec::new();
     let mut reached = 0;
     let mut incomplete = Vec::new();
@@ -111,9 +109,7 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
                     set.sort_unstable();
                     if let Some(need) = count.checked_sub(to_cycle.len()) {
                         drop(to_cycle.try_reserve_exact(need));
-                        for _ in 0..need {
-                            to_cycle.push(false);
-                        }
+                        to_cycle.extend((0..need).map(|_| false));
                     }
                     for &member in &set {
                         order[member] = COMPLETE;
@@ -182,9 +178,7 @@ pub fn dependency_order<T: IntoIterator<Item = usize>, P: Ord>(
 ) -> Vec<usize> {
     let mut readers: Vec<Vec<usize>> = Vec::new();
     drop(readers.try_reserve_exact(count));
-    for _ in 0..count {
-        readers.push(Vec::new());
-    }
+    readers.extend((0..count).map(|_| Vec::new()));
     let mut waiting = Vec::new();
     let mut ready = BinaryHeap::new();
     for node in 0..count {

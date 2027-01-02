@@ -37,9 +37,7 @@ pub fn no_body_before(effects: impl IntoIterator<Item = BodyEffect>) -> bool {
 pub fn single_body_before(steps: &[BodyEffect], final_count: Option<usize>) -> Vec<bool> {
     let mut backward = Vec::new();
     drop(backward.try_reserve_exact(steps.len()));
-    for _ in 0..steps.len() {
-        backward.push(None);
-    }
+    backward.extend((0..steps.len()).map(|_| None));
     let mut end = final_count;
     for (i, effect) in steps.iter().enumerate().rev() {
         end = match effect {

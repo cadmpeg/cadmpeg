@@ -926,9 +926,7 @@ fn stream_bound_value<T: Serialize + ?Sized>(
             prefix
                 .try_reserve_exact(prefix_cap)
                 .map_err(|_| write_err(std::io::Error::other("JSON prefix allocation failed")))?;
-            for _ in 0..indent_bytes {
-                prefix.push(b' ');
-            }
+            prefix.extend((0..indent_bytes).map(|_| b' '));
             prefix.push(b'"');
             prefix.extend_from_slice(key.as_bytes());
             prefix.extend_from_slice(b"\": ");
@@ -1018,9 +1016,7 @@ fn stream_bound_value<T: Serialize + ?Sized>(
                 .len()
                 .checked_add(indent)
                 .ok_or_else(|| write_err(std::io::Error::other("JSON closing buffer overflow")))?;
-            for _ in 0..indent {
-                close.push(b' ');
-            }
+            close.extend((0..indent).map(|_| b' '));
             close.push(b'}');
             self.writer.write_all(&close).map_err(write_err)
         }
@@ -1104,9 +1100,7 @@ fn write_retained_records_streaming(
     suffix
         .try_reserve_exact(suffix_cap)
         .map_err(|_| write_err(std::io::Error::other("JSON suffix allocation failed")))?;
-    for _ in 0..indent_bytes {
-        suffix.push(b' ');
-    }
+    suffix.extend((0..indent_bytes).map(|_| b' '));
     suffix.push(b'}');
     writer.write_all(&suffix).map_err(write_err)?;
     Ok(())
@@ -1146,9 +1140,7 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
                 .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
             out.try_reserve(indent_bytes)
                 .map_err(|_| write_err(std::io::Error::other("JSON indent allocation failed")))?;
-            for _ in 0..indent_bytes {
-                out.push(b' ');
-            }
+            out.extend((0..indent_bytes).map(|_| b' '));
             batch
                 .render_serialize_at(0, out, key)
                 .map_err(CanonicalJsonError::from)?;
@@ -1293,9 +1285,7 @@ fn write_retained_record_streaming(
             .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
         buf.try_reserve(spaces)
             .map_err(|_| write_err(std::io::Error::other("JSON indent allocation failed")))?;
-        for _ in 0..spaces {
-            buf.push(b' ');
-        }
+        buf.extend((0..spaces).map(|_| b' '));
         Ok(())
     };
     let mut head = Vec::new();
@@ -1384,9 +1374,7 @@ fn write_map_parallel<K: Serialize + Sync, V: Serialize + Sync>(
     suffix
         .try_reserve_exact(suffix_cap)
         .map_err(|_| write_err(std::io::Error::other("JSON suffix allocation failed")))?;
-    for _ in 0..indent_bytes {
-        suffix.push(b' ');
-    }
+    suffix.extend((0..indent_bytes).map(|_| b' '));
     suffix.push(b'}');
     writer.write_all(&suffix).map_err(write_err)?;
     Ok(())
