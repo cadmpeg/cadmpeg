@@ -5,9 +5,8 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::numeric::planar::{
-    align_polygons_periodic, holes_nest_once, polygon_boundaries_intersect,
-};
+use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, polygon_sides};
+use cadmpeg_ir::numeric::planar::{align_polygons_periodic, holes_nest_once, polygon_is_simple};
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
 const EPS_AXIS_NEIGHBORHOOD: f64 = 1.0e-8;
@@ -127,9 +126,9 @@ fn outer_polygon(mut polygons: Vec<Vec<Point2>>, periodic_u: bool) -> OuterBound
     }
     match unique_largest(&areas, area_tolerance) {
         Some(outer)
-            if !polygons
+            if polygons
                 .iter()
-                .any(|own| polygon_boundaries_intersect(own, own, coordinate_tolerance, true))
+                .all(|own| polygon_is_simple(own, coordinate_tolerance))
                 && holes_nest_once(&polygons, outer, coordinate_tolerance) =>
         {
             OuterBoundary::At(outer)
@@ -178,13 +177,17 @@ fn unique_largest(areas: &[f64], area_tolerance: f64) -> Option<usize> {
 }
 
 /// Whether the holes `polygons[1..]` lie inside the outer boundary
-/// `polygons[0]`, apart from one another.
+/// `polygons[0]`, apart from one another. A polygon that crosses itself
+/// decides no containment, so the holes are not refused there.
 pub(crate) fn holes_lie_inside(mut polygons: Vec<Vec<Point2>>, periods: [Option<f64>; 2]) -> bool {
     if align_polygons_periodic(&mut polygons, 0, periods).is_err() {
         return false;
     }
     let (tolerance, _, _) = polygon_metrics(&polygons);
     holes_nest_once(&polygons, 0, tolerance)
+        || polygons
+            .iter()
+            .any(|polygon| loop_crosses_itself(&polygon_sides(polygon), tolerance))
 }
 
 fn project_axial(
@@ -658,6 +661,19 @@ mod tests {
             reversed < 0.0 && (reversed + 1.0e-6).abs() < 1.0e-9,
             "got {reversed}"
         );
+    }
+
+    #[test]
+    fn an_outline_that_crosses_itself_refuses_no_hole() {
+        let p = |[u, v]: [f64; 2]| super::Point2::new(u, v);
+        let bow = [[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 6.0]].map(p);
+        let square = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]].map(p);
+        let outside = [[20.0, 0.0], [22.0, 0.0], [22.0, 2.0], [20.0, 2.0]].map(p);
+        let holes_of = |outer: &[super::Point2]| {
+            super::holes_lie_inside(vec![outer.to_vec(), outside.to_vec()], [None, None])
+        };
+        assert!(!holes_of(&square));
+        assert!(holes_of(&bow));
     }
 
     #[test]

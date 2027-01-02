@@ -30,6 +30,7 @@ use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_lower::edits::dropped_edits;
 
 use super::parametric::edits::ParameterEdits;
+use super::parametric::Refused;
 use super::{recover, write, Omissions, WriteOutcome};
 use crate::dialect::FcstdDialect;
 use crate::framing::{self, ARCHIVE_FRAMING_ID};
@@ -291,14 +292,17 @@ fn construct(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<ExportBo
     if !super::parametric::has_history(ir) {
         return super::synthesis::plan(ctx, input);
     }
-    let reason = match super::parametric::plan(ctx, ir) {
-        Err(CodecError::NotImplemented(reason)) => reason,
-        planned => return planned,
+    let (at, reason) = match super::parametric::plan(ctx, ir) {
+        Err(Refused {
+            at,
+            error: CodecError::NotImplemented(reason),
+        }) => (at, reason),
+        planned => return planned.map_err(|refused| refused.error),
     };
     if super::design::exceeds_parametric(ir) {
         return super::synthesis::plan_with_design(ctx, input, &reason);
     }
-    if let Some((at, reason)) = super::parametric::refusal(ctx, ir) {
+    if let Some(at) = at {
         if let Some(body) = super::parametric::plan_over_stored(ctx, ir, at, &reason)? {
             return Ok(body);
         }
@@ -313,7 +317,7 @@ fn construct_complete(
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
     if super::parametric::has_history(input.ir()) {
-        super::parametric::plan(ctx, input.ir())
+        super::parametric::plan(ctx, input.ir()).map_err(|refused| refused.error)
     } else {
         super::synthesis::plan_every_body(ctx, input)
     }

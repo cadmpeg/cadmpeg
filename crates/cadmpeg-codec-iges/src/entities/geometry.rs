@@ -21,6 +21,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::polygon_is_simple;
 use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
@@ -50,60 +51,19 @@ pub(crate) fn curve_is_line(curve: &Curve) -> bool {
         .is_some_and(|geometry| matches!(geometry.unplaced(), SolvedCurveGeometry::Line(_)))
 }
 
-pub(super) fn planar_polyline_has_self_intersection(points: &[[f64; 2]]) -> bool {
-    if points.len() < 3 {
-        return false;
-    }
-    let Some(last) = points.len().checked_sub(1) else {
-        return false;
-    };
-    let point_at = |index: usize| {
-        if index == last {
-            points[0]
-        } else {
-            points[index]
-        }
-    };
-    for first_index in 0..last {
-        let Some(first_next) = first_index.checked_add(1) else {
-            return false;
-        };
-        for second_index in first_next..last {
-            let Some(second_next) = second_index.checked_add(1) else {
-                return false;
-            };
-            let allowed_endpoint = if second_index == first_next {
-                Some(point_at(second_index))
-            } else if first_index == 0 && second_next == last {
-                Some(points[0])
-            } else {
-                None
-            };
-            if planar_segments_intersect_beyond_endpoint(
-                [point_at(first_index), point_at(first_next)],
-                [point_at(second_index), point_at(second_next)],
-                allowed_endpoint,
-            ) {
-                return true;
-            }
-        }
-    }
-    false
+/// The distance within which two planar points of these coordinates meet.
+pub(super) fn planar_contact(points: &[[f64; 2]]) -> f64 {
+    let scale = points.iter().flatten().map(|value| value.abs());
+    16.0 * f64::EPSILON * scale.fold(0.0_f64, f64::max)
 }
 
-pub(super) fn planar_polylines_intersect(first: &[[f64; 2]], second: &[[f64; 2]]) -> bool {
-    for first_segment in first.windows(2) {
-        for second_segment in second.windows(2) {
-            if planar_segments_intersect_beyond_endpoint(
-                [first_segment[0], first_segment[1]],
-                [second_segment[0], second_segment[1]],
-                None,
-            ) {
-                return true;
-            }
-        }
-    }
-    false
+/// Whether the closed polyline, whose last point is its first, is not simple.
+pub(super) fn planar_polyline_has_self_intersection(points: &[[f64; 2]]) -> bool {
+    let Some((_, ring)) = points.split_last() else {
+        return false;
+    };
+    let corners = ring.iter().map(|&point| point.into()).collect::<Vec<_>>();
+    points.len() >= 3 && !polygon_is_simple(&corners, planar_contact(points))
 }
 
 pub(super) fn closed_polyline_has_duplicate<T>(
@@ -239,10 +199,6 @@ pub(super) fn admit_planar_pairs(budget: &cadmpeg_core::decode::WorkBudget, poin
         .is_some_and(|pairs| budget.charge_if_affordable(pairs))
 }
 
-pub(super) fn planar_segments_contain_point(point: [f64; 2], segment: [[f64; 2]; 2]) -> bool {
-    planar_point_on_segment(point, segment[0], segment[1])
-}
-
 pub(super) fn plane_coordinates(
     points: &[Point3],
     plane: (Point3, Vector3),
@@ -361,76 +317,6 @@ pub(super) fn linear_nurbs_parameters(
             .chain(interior)
             .chain(std::iter::once(range[1])),
     )
-}
-
-fn planar_cross(left: [f64; 2], right: [f64; 2], point: [f64; 2]) -> f64 {
-    (right[0] - left[0]) * (point[1] - left[1]) - (right[1] - left[1]) * (point[0] - left[0])
-}
-
-fn planar_point_on_segment(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> bool {
-    let scale = [point[0], point[1], start[0], start[1], end[0], end[1]]
-        .into_iter()
-        .map(f64::abs)
-        .fold(0.0_f64, f64::max);
-    let tolerance = 16.0 * f64::EPSILON * scale;
-    let (Some(point), Some(start), Some(end)) = (
-        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(point[0], point[1])),
-        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(start[0], start[1])),
-        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(end[0], end[1])),
-    ) else {
-        return false;
-    };
-    cadmpeg_ir::numeric::planar::point_segment_distance(point, start, end) <= tolerance
-}
-
-fn planar_segments_intersect_beyond_endpoint(
-    first: [[f64; 2]; 2],
-    second: [[f64; 2]; 2],
-    allowed_endpoint: Option<[f64; 2]>,
-) -> bool {
-    let [a, b] = first;
-    let [c, d] = second;
-    let scale = [a, b, c, d]
-        .into_iter()
-        .flatten()
-        .map(f64::abs)
-        .fold(0.0_f64, f64::max);
-    let tolerance = 16.0 * f64::EPSILON * scale;
-    let sign = |left: [f64; 2], right: [f64; 2], point: [f64; 2]| -> i8 {
-        let len = (right[0] - left[0]).hypot(right[1] - left[1]);
-        let cross = planar_cross(left, right, point);
-        if cross.abs() <= tolerance * len {
-            0
-        } else if cross > 0.0 {
-            1
-        } else {
-            -1
-        }
-    };
-    let orientations = [sign(a, b, c), sign(a, b, d), sign(c, d, a), sign(c, d, b)];
-    let straddles = |first: i8, second: i8| first != 0 && second != 0 && first != second;
-    if straddles(orientations[0], orientations[1]) && straddles(orientations[2], orientations[3]) {
-        return true;
-    }
-
-    let is_allowed = |point: [f64; 2]| {
-        allowed_endpoint.is_some_and(|allowed| {
-            (point[0] - allowed[0]).hypot(point[1] - allowed[1]) <= tolerance
-        })
-    };
-    let contacts = [(c, orientations[0]), (d, orientations[1])]
-        .into_iter()
-        .filter_map(|(point, orientation)| {
-            (orientation == 0 && planar_point_on_segment(point, a, b)).then_some(point)
-        })
-        .chain(
-            [(a, orientations[2]), (b, orientations[3])]
-                .into_iter()
-                .filter_map(|(point, orientation)| {
-                    (orientation == 0 && planar_point_on_segment(point, c, d)).then_some(point)
-                }),
-        );
-    contacts.into_iter().any(|point| !is_allowed(point))
 }
 
 fn point_display_symbol_type_allowed(entity_type: i64, global_table: GlobalTable) -> bool {

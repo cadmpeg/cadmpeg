@@ -34,8 +34,11 @@ use sketch_references::SketchReferenceField;
 pub(crate) mod block_construction;
 pub(crate) mod body_write;
 pub(crate) mod boolean_bodies;
+pub(crate) mod class_fields;
+mod class_record;
 pub(crate) mod common_frame;
 mod core_reader;
+pub(crate) mod datum_definitions;
 pub(crate) mod direct_reference;
 pub(crate) mod edge_picks;
 mod extrude_labels;
@@ -133,8 +136,12 @@ use pattern::{
     LocatedPatternInstance, PatternAtom, PatternInstance, PatternRow, PatternRows, PatternTerminal,
     PatternValue, PatternWide, PatternWideValues,
 };
+pub(crate) mod materials;
 pub(crate) mod number_token;
+mod object_fields;
+pub(crate) mod occurrences;
 pub(crate) mod scalar;
+pub(crate) mod section_frame;
 pub(crate) mod swp104_state;
 use scalar::{
     LocatedBinary64, PayloadScalarAtom, RepeatedScalar, ShiftedBinary32, ShiftedBinary64,

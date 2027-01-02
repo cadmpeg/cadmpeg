@@ -14,8 +14,9 @@ use crate::topology::HalfEdgeId;
 
 use super::super::NativeCurveEvidence;
 use super::{
-    arcs_cross, group_polygons, outer_region, partition, segment_arc_crosses, simple_polygon,
-    CircularArc, PolygonExtent, PolygonGroupMode, EPS_REGION,
+    arcs_cross, crosses_itself, group_polygons, outer_region, partition, segment_arc_crosses,
+    simple_polygon, straight_loop_crosses_itself, CircularArc, PolygonExtent, PolygonGroupMode,
+    EPS_REGION,
 };
 
 #[test]
@@ -268,6 +269,105 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
     }
 }
 
+/// Whether the one loop through `corners` on a plane is told to cross itself.
+/// The side from corner `at` has a line, or else a circle without a range.
+fn straight_loop_crosses(corners: &[[f64; 2]], straight: impl Fn(usize) -> bool) -> bool {
+    let count = u32::try_from(corners.len()).expect("corners");
+    let mut curves = Vec::new();
+    let mut vertices = BTreeMap::new();
+    let mut bindings = Vec::new();
+    let mut half_edges = Vec::new();
+    for (at, (index, corner)) in (1_u32..).zip(corners).enumerate() {
+        let edge = HalfEdgeId {
+            curve_id: index,
+            side: crate::topology::Side::Zero,
+        };
+        half_edges.push(edge);
+        vertices.insert(index, [corner[0], corner[1], 0.0]);
+        bindings.push(crate::topology::HalfEdgeVertexIncidence {
+            half_edge: edge,
+            start_vertex_id: NonZeroU32::new(index).expect("vertex"),
+            end_vertex_id: NonZeroU32::new(index % count + 1),
+        });
+        let next = corners[(at + 1) % corners.len()];
+        let start = Point3::new(corner[0], corner[1], 0.0);
+        let geometry = if straight(at) {
+            let direction = Point3::new(next[0], next[1], 0.0)
+                .vector_from(start)
+                .unit()
+                .expect("direction");
+            SolvedCurveGeometry::Line(LineCurve::try_new(start, direction).expect("line"))
+        } else {
+            SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    corner[0].hypot(corner[1]),
+                )
+                .expect("circle"),
+            )
+        };
+        curves.push(Curve::new(
+            CurveId::compose(&crate::identity::VISIBGEOM_CURVE, index),
+            CurveGeometry::Solved(geometry),
+        ));
+    }
+    let lp = crate::test_support::closed_loop(NonZeroU32::new(1), half_edges);
+    let map = bindings
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect();
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    straight_loop_crosses_itself(
+        &lp,
+        &super::super::FaceBoundary {
+            face_id: 1,
+            surface: &surface,
+            incidence: &map,
+            vertices: &vertices,
+            native_pcurves: &NativePcurveCandidates::new(),
+            chart_paths: &crate::curve::ChartPaths::default(),
+            curves: NativeCurveEvidence {
+                model_curves: &curves,
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
+                    curves.iter().map(|curve| curve.id.as_str()),
+                    "creo:visibgeom:curve#",
+                ),
+                source_carriers: &carriers,
+            },
+        },
+    )
+}
+
+#[test]
+fn only_a_loop_of_straight_sides_is_told_to_cross_itself() {
+    let square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 3.0]];
+    let bowtie = [[0.0, 0.0], [4.0, 4.0], [4.0, 0.0], [0.0, 3.0]];
+    assert!(!straight_loop_crosses(&square, |_| true));
+    assert!(straight_loop_crosses(&bowtie, |_| true));
+    // A thin C-shaped wall: the chords between the ends of its arcs cross, the
+    // arcs do not.
+    let on = |radius: f64, degrees: f64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        [radius * cos, radius * sin]
+    };
+    let wall = [
+        on(10.0, 10.0),
+        on(10.0, 90.0),
+        on(10.0, 350.0),
+        on(9.9, 350.0),
+        on(9.9, 10.0),
+    ];
+    assert!(straight_loop_crosses(&wall, |_| true));
+    assert!(!straight_loop_crosses(&wall, |at| at == 2 || at == 4));
+}
+
 #[test]
 fn disjoint_regions_require_simple_boundaries() {
     let concave = [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [1.5, 1.0], [0.0, 3.0]];
@@ -278,6 +378,8 @@ fn disjoint_regions_require_simple_boundaries() {
     assert!(!simple_polygon(&crossed));
     assert!(!simple_polygon(&touching));
     assert!(!simple_polygon(&reversed_edge));
+    assert!(crosses_itself(&crossed));
+    assert!(!crosses_itself(&touching));
 }
 
 #[test]
@@ -627,7 +729,7 @@ fn nested_same_winding_planar_loop_becomes_its_own_region() {
 }
 
 #[test]
-fn group_polygons_handles_shared_exact_edge_and_rejects_partial_or_identical_overlap() {
+fn group_polygons_keeps_polygons_that_share_sides_and_rejects_identical_ones() {
     let bottom = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [1.0, 2.0], [0.0, 2.0]];
     let top = vec![[0.0, 2.0], [1.0, 2.0], [4.0, 2.0], [4.0, 4.0], [0.0, 4.0]];
     // Two disjoint polygons sharing exact boundary segments along v = 2.0.
@@ -645,10 +747,13 @@ fn group_polygons_handles_shared_exact_edge_and_rejects_partial_or_identical_ove
     );
     // Identical polygons share every edge and must remain rejected.
     assert!(group_polygons(&[bottom.clone(), bottom], PolygonGroupMode::DisjointOnly).is_none());
-    // Partial edge overlap (unmatched vertex) must remain rejected.
+    // A side that only part of another side lies on is a touch.
     let left = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]];
     let right_partial = vec![[1.0, 2.0], [5.0, 2.0], [5.0, 4.0], [1.0, 4.0]];
-    assert!(group_polygons(&[left, right_partial], PolygonGroupMode::DisjointOnly).is_none());
+    assert_eq!(
+        group_polygons(&[left, right_partial], PolygonGroupMode::DisjointOnly),
+        Some(vec![vec![0], vec![1]])
+    );
     // Nested polygon flush with one outer edge must stay rejected in DisjointOnly.
     let flush_hole = vec![[1.0, 0.0], [3.0, 0.0], [3.0, 1.0], [1.0, 1.0]];
     let outer = vec![

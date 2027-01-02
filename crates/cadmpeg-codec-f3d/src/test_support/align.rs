@@ -74,6 +74,17 @@ pub(crate) fn align_archive(
     refused: bool,
     constructor_refused: bool,
 ) -> Vec<u8> {
+    align_archive_with(form, refused, constructor_refused, &[], |_| {})
+}
+
+/// [`align_archive`] with `types` registered and `append` after its records.
+pub(crate) fn align_archive_with(
+    form: DesignAlignForm,
+    refused: bool,
+    constructor_refused: bool,
+    types: &[(&str, &str, u32, &str, &[u64])],
+    append: impl FnOnce(&mut Vec<u8>),
+) -> Vec<u8> {
     use std::io::{Cursor, Write};
     let (mut bytes, _) = align_prefix_fixture(form);
     let shift = bytes.len() - compact::LEN;
@@ -111,6 +122,7 @@ pub(crate) fn align_archive(
         constructor[crate::layout::align_constructor::FIRST_MARKER] = 0;
     }
     bytes.extend_from_slice(&constructor);
+    append(&mut bytes);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     super::manifest_fixture::write_synthetic_manifests(&mut zip, options);
@@ -119,7 +131,7 @@ pub(crate) fn align_archive(
     zip.write_all(&bytes).unwrap();
     zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", options)
         .unwrap();
-    zip.write_all(&super::streams_fixture::design_metastream(&[]))
+    zip.write_all(&super::streams_fixture::design_metastream(types))
         .unwrap();
     zip.finish().unwrap().into_inner()
 }

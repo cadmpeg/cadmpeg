@@ -329,7 +329,7 @@ fn verify(
         return Ok(None);
     };
     let boundary = match swept {
-        Some(swept) => match swept.boundary(&tool.geometry) {
+        Some(swept) => match swept.boundary(ctx, &tool.geometry)? {
             Some(boundary) if boundary.bounds(ctx, &tool.geometry)? => Some(boundary),
             _ => None,
         },

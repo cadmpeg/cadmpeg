@@ -3,7 +3,7 @@
 //! pieces between them.
 
 use super::ScopedExtrudeProfileResolution;
-use crate::design::geometry::{analytic_segment_intersections, atomic_sketch_regions};
+use crate::design::geometry::atomic_sketch_regions;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_core::CodecError;
@@ -115,7 +115,7 @@ fn cross(segments: &[PlanarSegment], tolerance: f64) -> bool {
     segments.iter().enumerate().any(|(index, left)| {
         segments[..index].iter().any(|right| {
             let [(a, b), (c, d)] = [left.ends(), right.ends()];
-            analytic_segment_intersections(left, right)
+            left.intersections(right)
                 .into_iter()
                 .flatten()
                 .flatten()

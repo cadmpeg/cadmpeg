@@ -70,3 +70,29 @@ fn the_outermost_loop_is_the_only_one_that_no_loop_holds() {
     assert_eq!(within((-2.0, 2.0)), None);
     assert_eq!(Nesting::new(2, |_, _| true).outermost(), None);
 }
+
+#[test]
+fn the_largest_loop_is_outer_where_it_holds_the_rest_and_no_two_cross() {
+    let outer = |inside: bool, cross: bool| {
+        let Ok(outer) = super::outer_of_all(
+            &[1.0, -9.0, 2.0],
+            |_, outer| Ok::<_, std::convert::Infallible>(inside && outer == 1),
+            |_, _| Ok(cross),
+        );
+        outer
+    };
+    assert_eq!(outer(true, false), Some(1));
+    assert_eq!(outer(false, false), None);
+    assert_eq!(outer(true, true), None);
+}
+
+#[test]
+fn the_nearest_owner_is_the_smallest_outer_that_holds() {
+    let mut outers = [9.0_f64, 1.0, 4.0];
+    let Ok(owner) = Nesting::nearest_owner(
+        &mut outers,
+        |&area| area,
+        |&area| Ok::<_, std::convert::Infallible>((area > 2.0).then_some(())),
+    );
+    assert_eq!(owner, Some((&4.0, ())));
+}

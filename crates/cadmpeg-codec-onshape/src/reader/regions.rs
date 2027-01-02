@@ -12,10 +12,11 @@ use serde_json::Value;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops, path, Path};
-use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, EntityRole};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::rings::admit_simple_ring;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::numeric::planar::{circle_intersections, circle_touch, ray_crosses};
 

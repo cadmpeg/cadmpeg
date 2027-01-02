@@ -4495,6 +4495,18 @@
           "code": {
             "kind": "namespaced",
             "value": {
+              "code": "feature.datum-input-unread",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder does not read what these NX datums state. DATUM_CSYS (1): the class declarations do not read; DATUM_PLANE (1): the class declarations do not read.",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
               "code": "container.offset-store-control-untyped",
               "kind": "record_not_typed",
               "namespace": "nx"

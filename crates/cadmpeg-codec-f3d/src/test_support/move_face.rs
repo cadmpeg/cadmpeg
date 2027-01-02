@@ -78,6 +78,41 @@ fn push_typed_reference(bytes: &mut Vec<u8>, target: u32, guid: &str) {
     typed_local_reference(bytes, u64::from(target), guid);
 }
 
+/// The indexed frame of the rigid transform `record`.
+pub(crate) fn push_transform_frame(bytes: &mut Vec<u8>, record: u32, frame: &MoveFaceFrame) {
+    let start = bytes.len();
+    indexed_header(bytes, frame.class, record);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&0_f64.to_le_bytes());
+    for ordinal in 0..6_u32 {
+        if ordinal == 5 {
+            bytes.extend_from_slice(&0_u32.to_le_bytes());
+        }
+        if frame.form == 2 && ordinal >= 2 {
+            push_marked_reference(bytes, 90 + ordinal);
+        } else {
+            bytes.push(0);
+        }
+    }
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&frame.form.to_le_bytes());
+    bytes.push(if frame.malformed { 7 } else { 0 });
+    for value in frame.matrix.into_iter().flatten() {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    let length = match frame.form {
+        0 => 283,
+        1 => 273,
+        2 => 293,
+        _ => 253,
+    };
+    let length = frame
+        .length
+        .unwrap_or(length + 3 * usize::from(frame.version_3_length));
+    bytes.resize(start + length, 0);
+    indexed_header(bytes, *b"259", record);
+}
+
 impl MoveFaceFixture {
     pub(crate) fn archive(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -136,37 +171,7 @@ impl MoveFaceFixture {
         }
         indexed_header(&mut bytes, *b"259", 17);
         for frame in &self.frames {
-            let start = bytes.len();
-            indexed_header(&mut bytes, frame.class, 71);
-            bytes.extend_from_slice(&[0; 10]);
-            bytes.extend_from_slice(&0_f64.to_le_bytes());
-            for ordinal in 0..6_u32 {
-                if ordinal == 5 {
-                    bytes.extend_from_slice(&0_u32.to_le_bytes());
-                }
-                if frame.form == 2 && ordinal >= 2 {
-                    push_marked_reference(&mut bytes, 90 + ordinal);
-                } else {
-                    bytes.push(0);
-                }
-            }
-            bytes.extend_from_slice(&0_u32.to_le_bytes());
-            bytes.extend_from_slice(&frame.form.to_le_bytes());
-            bytes.push(if frame.malformed { 7 } else { 0 });
-            for value in frame.matrix.into_iter().flatten() {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-            let length = match frame.form {
-                0 => 283,
-                1 => 273,
-                2 => 293,
-                _ => 253,
-            };
-            let length = frame
-                .length
-                .unwrap_or(length + 3 * usize::from(frame.version_3_length));
-            bytes.resize(start + length, 0);
-            indexed_header(&mut bytes, *b"259", 71);
+            push_transform_frame(&mut bytes, 71, frame);
         }
         if let Some(role) = self.group_role {
             indexed_header(&mut bytes, *b"260", 50);

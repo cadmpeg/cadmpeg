@@ -86,8 +86,9 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::rings::loop_crosses_itself;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::scalar::{FiniteVector3, UnitVector3};
@@ -1112,6 +1113,17 @@ impl ExactProfiles {
         owned.collect()
     }
 
+    /// Whether a sketch of the lane, where the walk reached its end, has the dimension object that
+    /// holds `offset`.
+    pub(crate) fn reads_dimension(&self, lane: &str, offset: u64) -> bool {
+        let sketches = self.walked_sketches(lane).into_iter().flatten();
+        let sketches = sketches.filter(|sketch| !sketch.origin);
+        let mut dimensions = sketches.flat_map(|sketch| &sketch.dimensions);
+        dimensions.any(|dimension| {
+            (u64_from_index(dimension.at)..u64_from_index(dimension.end)).contains(&offset)
+        })
+    }
+
     /// Whether the record at `offset` of the lane is the head of an `sgSlot_c` object.
     pub(crate) fn is_slot(&self, lane: &str, offset: u64) -> bool {
         let mut slots = self.slice(lane, |walk| &walk.slots).iter();
@@ -2063,34 +2075,19 @@ enum CompactLoop {
 
 fn compact_loop(segments: &[(Point2, Point2)]) -> CompactLoop {
     const CROSSING_DISTANCE_TOLERANCE: f64 = 1.0e-8;
-    let side = |a: Point2, b: Point2, p: Point2| {
-        let du = b.u - a.u;
-        let dv = b.v - a.v;
-        let length = du.hypot(dv);
-        ((du * (p.v - a.v) - dv * (p.u - a.u)) / length, length)
-    };
-    let opposite =
-        |a: f64, b: f64| Side::of_values([a, b], CROSSING_DISTANCE_TOLERANCE) == Side::Both;
     if segments.len() < 3
         || !segments.iter().all(|&(a, b)| {
-            let (_, length) = side(a, b, a);
+            let length = (b.u - a.u).hypot(b.v - a.v);
             length.is_finite() && length > CROSSING_DISTANCE_TOLERANCE
         })
     {
         return CompactLoop::Rejected;
     }
-    let crossing = segments.iter().enumerate().any(|(index, &(a, b))| {
-        index
-            .checked_add(1)
-            .and_then(|next| segments.get(next..))
-            .is_some_and(|rest| {
-                rest.iter().any(|&(c, d)| {
-                    opposite(side(a, b, c).0, side(a, b, d).0)
-                        && opposite(side(c, d, a).0, side(c, d, b).0)
-                })
-            })
-    });
-    if crossing {
+    let sides: Vec<_> = segments
+        .iter()
+        .map(|&(start, end)| PlanarSegment::Line { start, end })
+        .collect();
+    if loop_crosses_itself(&sides, CROSSING_DISTANCE_TOLERANCE) {
         CompactLoop::Crossing
     } else {
         CompactLoop::Simple

@@ -349,15 +349,31 @@ fn wanted(document: &DecodeResult) -> Vec<(ProductDefinitionId, Option<String>, 
         .collect()
 }
 
+/// The factories of table-driven members that no occurrence places. They are
+/// no components.
+fn unplaced_factories(ir: &CadIr) -> BTreeSet<&ProductDefinitionId> {
+    let occurrences = ir.model.occurrences.iter();
+    let placed: BTreeSet<_> = occurrences
+        .map(|occurrence| &occurrence.prototype)
+        .collect();
+    let definitions = ir.model.product_definitions.iter();
+    definitions
+        .filter_map(|definition| definition.generated_from.as_ref()?.definition.as_ref())
+        .filter(|factory| !placed.contains(factory))
+        .collect()
+}
+
 /// The external definitions of `document` that [`wanted`] leaves out, and why.
 fn not_shown(document: &DecodeResult) -> Vec<String> {
     let wanted: BTreeSet<_> = wanted(document).into_iter().map(|(id, ..)| id).collect();
+    let factories = unplaced_factories(document.ir());
     document
         .ir()
         .model
         .product_definitions
         .iter()
         .filter(|definition| !wanted.contains(&definition.id))
+        .filter(|definition| !factories.contains(&definition.id))
         .filter_map(|definition| {
             let Storage::External(external) = &definition.storage else {
                 return None;

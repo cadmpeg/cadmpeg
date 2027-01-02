@@ -399,6 +399,92 @@ AddCurve\n\n",
 }
 
 #[test]
+fn keeps_a_hole_inside_a_hole_and_reports_it() {
+    let mut out = b"\xb1\xb2\xb3SolveSpaceREVa\n\n".to_vec();
+    let mut text = String::new();
+    let mut trims = Vec::new();
+    let mut handle = 1;
+    for (low, high) in [(0.0, 20.0), (2.0, 18.0), (6.0, 14.0)] {
+        let corners = [
+            [low, low, 0.0],
+            [high, low, 0.0],
+            [high, high, 0.0],
+            [low, high, 0.0],
+        ];
+        for (&from, &to) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+            push_line_curve(&mut text, handle, from, to, 1, 0);
+            trims.push((handle, false, from, to));
+            handle += 1;
+        }
+    }
+    push_quad_surface(
+        &mut text,
+        1,
+        0x0080_8080,
+        0x8003_0020,
+        [
+            [0.0, 0.0, 0.0],
+            [0.0, 20.0, 0.0],
+            [20.0, 0.0, 0.0],
+            [20.0, 20.0, 0.0],
+        ],
+        &trims,
+    );
+    out.extend_from_slice(text.as_bytes());
+
+    let report = decode_slvs(&out);
+    assert_eq!(report.ir().geometry.faces.len(), 1);
+    match &report.ir().geometry.faces[0].loops {
+        FaceLoops::Classified { inner, .. } => assert_eq!(inner.len(), 2),
+        other => panic!("expected classified loops with 2 inner holes, got {other:?}"),
+    }
+    assert!(report
+        .report()
+        .losses
+        .iter()
+        .any(|loss| SlvsLossCode::HoleInsideHole.matches(loss)));
+}
+
+#[test]
+fn refuses_a_trim_loop_that_crosses_itself() {
+    let mut out = b"\xb1\xb2\xb3SolveSpaceREVa\n\n".to_vec();
+    let mut text = String::new();
+    let corners = [
+        [0.0, 0.0, 0.0],
+        [20.0, 20.0, 0.0],
+        [20.0, 0.0, 0.0],
+        [0.0, 14.0, 0.0],
+    ];
+    let mut trims = Vec::new();
+    for (handle, (&from, &to)) in (1..).zip(corners.iter().zip(corners.iter().cycle().skip(1))) {
+        push_line_curve(&mut text, handle, from, to, 1, 0);
+        trims.push((handle, false, from, to));
+    }
+    push_quad_surface(
+        &mut text,
+        1,
+        0x0080_8080,
+        0x8003_0020,
+        [
+            [0.0, 0.0, 0.0],
+            [0.0, 20.0, 0.0],
+            [20.0, 0.0, 0.0],
+            [20.0, 20.0, 0.0],
+        ],
+        &trims,
+    );
+    out.extend_from_slice(text.as_bytes());
+
+    let report = decode_slvs(&out);
+    assert!(report.ir().geometry.faces.is_empty());
+    assert!(report
+        .report()
+        .losses
+        .iter()
+        .any(|loss| SlvsLossCode::SurfacePending.matches(loss)));
+}
+
+#[test]
 fn reports_pending_losses_for_unsupported_surface_and_curve_records() {
     let mut out = b"\xb1\xb2\xb3SolveSpaceREVa\n\n".to_vec();
     out.extend_from_slice(

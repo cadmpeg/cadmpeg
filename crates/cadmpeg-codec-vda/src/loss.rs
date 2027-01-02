@@ -15,6 +15,7 @@ pub(crate) enum VdaLossCode {
     SurfaceDiscontinuous,
     ConsNotTransferred,
     FaceTrimmingNotTransferred,
+    HoleInsideHole,
     TopAdjacencyNotTransferred,
     StandaloneTransformNotTransferred,
     UnsupportedEntity,
@@ -45,6 +46,7 @@ impl VdaLossCode {
                 "face.trimming-not-transferred",
                 LossTaxonomy::GeometryNotTransferred,
             ),
+            Self::HoleInsideHole => ("face.hole-inside-hole", LossTaxonomy::DecodeDiagnostic),
             Self::TopAdjacencyNotTransferred => (
                 "top.adjacency-not-transferred",
                 LossTaxonomy::TopologyNotTransferred,
@@ -89,6 +91,7 @@ mod tests {
                 VdaLossCode::FaceTrimmingNotTransferred,
                 "face.trimming-not-transferred",
             ),
+            (VdaLossCode::HoleInsideHole, "face.hole-inside-hole"),
             (
                 VdaLossCode::TopAdjacencyNotTransferred,
                 "top.adjacency-not-transferred",

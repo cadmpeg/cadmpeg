@@ -151,6 +151,17 @@ type BoxFaceDef = ([f64; 3], [f64; 3], [f64; 3], i64, [usize; 4]);
 /// Builds a closed 2 x 3 x 4 ft axis-aligned box with token-only backreference
 /// pointers (`class_tag == None`) and circular `Edge -> EdgeLoop` rings.
 fn build_box_graph(width: f64, depth: f64, height: f64) -> ObjectGraph {
+    build_box_graph_with(width, depth, height, |_, vertex| vertex)
+}
+
+/// As [`build_box_graph`], where a face states the parameters of the vertex
+/// `stated(face, vertex)` for `vertex`.
+fn build_box_graph_with(
+    width: f64,
+    depth: f64,
+    height: f64,
+    stated: impl Fn(usize, usize) -> usize,
+) -> ObjectGraph {
     let mut builder = GraphBuilder::new();
     let root = builder.push(node("GElement", 0, vec![]));
     let geom = builder.push(node("Geometry", 1, vec![]));
@@ -302,8 +313,14 @@ fn build_box_graph(width: f64, depth: f64, height: f64) -> ObjectGraph {
         builder.set_field(e_idx, "m_pFace", FieldValue::Array(vec![p0, p1].into()));
         let ends = FieldValue::Array(
             vec![
-                uv_pair(proj_uv(f0, verts[a]), proj_uv(f1, verts[a])),
-                uv_pair(proj_uv(f0, verts[c]), proj_uv(f1, verts[c])),
+                uv_pair(
+                    proj_uv(f0, verts[stated(f0, a)]),
+                    proj_uv(f1, verts[stated(f1, a)]),
+                ),
+                uv_pair(
+                    proj_uv(f0, verts[stated(f0, c)]),
+                    proj_uv(f1, verts[stated(f1, c)]),
+                ),
             ]
             .into(),
         );
@@ -415,6 +432,39 @@ fn plane_box_solid_is_closed_and_validates() {
         .filter(|i| i.severity == cadmpeg_ir::report::Severity::Error)
         .collect();
     assert!(errors.is_empty(), "validation errors: {errors:#?}");
+}
+
+#[test]
+fn a_trim_loop_that_crosses_itself_is_reported() {
+    // The last face states two of its corners for each other.
+    let graph = build_box_graph_with(2.0, 3.0, 4.0, |face, vertex| match (face, vertex) {
+        (5, 1) => 2,
+        (5, 2) => 1,
+        _ => vertex,
+    });
+    let mut ir = CadIr::empty();
+    let def_id = ids::inplace_definition_id(DocKey::Main, 1001);
+    let mut losses = Vec::new();
+    decode_element_geometry(
+        &ElementGeomCtx {
+            doc: DocKey::Main,
+            elem_id: 1001,
+            owner_class: "SWall",
+            owner_def: &def_id,
+            gstyle_categories: None,
+        },
+        &graph,
+        &mut ir,
+        &mut GeometryStats::default(),
+        &mut losses,
+    );
+
+    assert!(
+        losses
+            .iter()
+            .any(|loss| RvtLossCode::SolidMalformed.matches(loss)),
+        "{losses:?}"
+    );
 }
 
 #[test]

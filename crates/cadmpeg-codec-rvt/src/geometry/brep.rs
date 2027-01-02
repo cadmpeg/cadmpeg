@@ -2,6 +2,9 @@
 //! Conversion of Revit `Geometry` B-rep records into exact CADIR solid/sheet
 //! topology, surfaces, 3D line carriers, and parameter-space pcurves.
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, loops_cross, polygon_sides};
 use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -665,20 +668,34 @@ pub(crate) fn emit_geometry_solid(
             // `eval_normal` flips `cross(dS/du, dS/dv)` when `(!orient_flag) ^ face_flip`.
             let flip_outward =
                 (!pf.revt_surf.orient_flag()) ^ face_flip ^ face_normal_flip_adjust[p_idx];
+            let nesting = nest_by_area(
+                &loops
+                    .iter()
+                    .map(|(_, area, poly)| (area.abs(), poly.as_slice()))
+                    .collect::<Vec<_>>(),
+            );
+            let sides: Vec<_> = loops
+                .iter()
+                .map(|(_, _, poly)| {
+                    polygon_sides(&poly.iter().copied().map(Point2::from).collect::<Vec<_>>())
+                })
+                .collect();
+            if sides.iter().enumerate().any(|(at, first)| {
+                loop_crosses_itself(first, 0.0)
+                    || sides
+                        .iter()
+                        .skip(at + 1)
+                        .any(|second| loops_cross(first, second, 0.0))
+            }) {
+                losses.push(RvtLossCode::SolidMalformed.note(format!(
+                    "element {elem_id}: trim loops of a face cross; outer and inner roles are assumed from their sizes"
+                )));
+            }
             for (i, &(draft_li, area_uv, ref poly_i)) in loops.iter().enumerate() {
                 if !area_uv.is_finite() || area_uv.abs() <= MIN_LOOP_UV_AREA || poly_i.is_empty() {
                     continue;
                 }
-                let probe = poly_i[0];
-                let mut depth = 0_usize;
-                for (j, &(_, other_area, ref poly_j)) in loops.iter().enumerate() {
-                    if i == j || other_area.abs() <= area_uv.abs() {
-                        continue;
-                    }
-                    if point_in_uv_poly(probe, poly_j) {
-                        depth += 1;
-                    }
-                }
+                let depth = nesting.around(i).len();
                 let is_outer = depth.is_multiple_of(2);
                 let want_positive = is_outer != flip_outward;
                 if (area_uv > 0.0) != want_positive {
@@ -872,6 +889,18 @@ enum Shared {
     Vertex(usize),
 }
 
+/// The nesting of trim loops, each its area and its polygon: a loop holds a
+/// smaller one of which it encloses the first corner.
+fn nest_by_area(loops: &[(f64, &[[f64; 2]])]) -> Nesting {
+    Nesting::new(loops.len(), |outer, inner| {
+        loops[outer].0 > loops[inner].0
+            && loops[inner]
+                .1
+                .first()
+                .is_some_and(|&probe| encloses(loops[outer].1.iter().copied(), probe))
+    })
+}
+
 fn signed_uv_area(poly: &[[f64; 2]]) -> f64 {
     let n = poly.len();
     if n < 3 {
@@ -884,24 +913,6 @@ fn signed_uv_area(poly: &[[f64; 2]]) -> f64 {
         sum += a[0] * b[1] - b[0] * a[1];
     }
     0.5 * sum
-}
-
-fn point_in_uv_poly(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
-    let n = poly.len();
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut prev = poly[n - 1];
-    for &cur in poly {
-        if ((cur[1] > pt[1]) != (prev[1] > pt[1]))
-            && (pt[0] < (prev[0] - cur[0]) * (pt[1] - cur[1]) / (prev[1] - cur[1]) + cur[0])
-        {
-            inside = !inside;
-        }
-        prev = cur;
-    }
-    inside
 }
 
 enum FacePrep {
@@ -1148,22 +1159,18 @@ fn face_net_area_ft2(graph: &ObjectGraph, pf: &PreparedFace) -> Option<f64> {
     if loops.is_empty() {
         return None;
     }
+    let nesting = nest_by_area(
+        &loops
+            .iter()
+            .map(|(area, _, poly)| (*area, poly.as_slice()))
+            .collect::<Vec<_>>(),
+    );
     let mut net = 0.0_f64;
-    for (i, &(uv_i, area3_i, ref poly_i)) in loops.iter().enumerate() {
-        let probe = poly_i[0];
-        let mut depth = 0_usize;
-        for (j, &(uv_j, _, ref poly_j)) in loops.iter().enumerate() {
-            if i == j || uv_j <= uv_i {
-                continue;
-            }
-            if point_in_uv_poly(probe, poly_j) {
-                depth += 1;
-            }
-        }
-        if depth.is_multiple_of(2) {
-            net += area3_i;
+    for (i, &(_, area3, _)) in loops.iter().enumerate() {
+        if nesting.around(i).len().is_multiple_of(2) {
+            net += area3;
         } else {
-            net -= area3_i;
+            net -= area3;
         }
     }
     Some(net.abs())

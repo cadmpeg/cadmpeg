@@ -8,7 +8,9 @@ mod owner_index;
 use crate::word::short_class_index;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
-use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses, segments_intersect};
+use cadmpeg_ir::numeric::planar::{
+    point_segment_distance, ray_crosses, segments_intersect, strictly_inside_polygon,
+};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
 
@@ -2650,45 +2652,35 @@ fn planar_trim(
         {
             return None;
         }
-        let mut outer_index = None;
-        for (index, outer) in polygons.iter().enumerate() {
-            let mut contains_all = true;
-            for (inner_index, inner) in polygons.iter().enumerate() {
-                if index == inner_index {
-                    continue;
-                }
-                if !polygon_inside_polygon(inner, outer, sampling_tolerance, work)? {
-                    contains_all = false;
-                    break;
-                }
-            }
-            if contains_all {
-                for circle in &circles {
-                    if !work.charge_by(outer.points.len()) {
-                        return None;
-                    }
-                    if !circle_inside_polygon(&outer.points, *circle, sampling_tolerance) {
-                        contains_all = false;
-                        break;
-                    }
-                }
-            }
-            if contains_all && outer_index.replace(index).is_some() {
+        let areas: Vec<f64> = polygons
+            .iter()
+            .map(|polygon| {
+                cadmpeg_ir::numeric::planar::polygon_area_twice(&polygon.points)
+                    .map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get)
+            })
+            .collect();
+        let outer_index = cadmpeg_ir::design::regions::nesting::outer_of_all(
+            &areas,
+            |inner, outer| {
+                polygon_inside_polygon(&polygons[inner], &polygons[outer], sampling_tolerance, work)
+                    .ok_or(())
+            },
+            |left, right| {
+                polygons_overlap(&polygons[left], &polygons[right], sampling_tolerance, work)
+                    .ok_or(())
+            },
+        )
+        .ok()??;
+        let outer_trim = polygons.remove(outer_index);
+        let polygon_holes = polygons;
+        for circle in &circles {
+            if !work.charge_by(outer_trim.points.len())
+                || !circle_inside_polygon(&outer_trim.points, *circle, sampling_tolerance)
+            {
                 return None;
             }
         }
-        let outer_index = outer_index?;
-        let outer_trim = polygons.remove(outer_index);
-        let polygon_holes = polygons;
-        for (index, left) in polygon_holes.iter().enumerate() {
-            let rest = index
-                .checked_add(1)
-                .and_then(|next| polygon_holes.get(next..))?;
-            for right in rest {
-                if polygons_overlap(left, right, sampling_tolerance, work)? {
-                    return None;
-                }
-            }
+        for left in &polygon_holes {
             for circle in &circles {
                 if !work.charge_by(left.points.len())
                     || circle_overlaps_polygon(*circle, &left.points, sampling_tolerance)
@@ -3163,7 +3155,6 @@ fn signed_area_twice(left: Point2, middle: Point2, right: Point2) -> f64 {
 
 #[derive(Debug, Clone)]
 struct SweptEdge {
-    index: usize,
     start: Point2,
     end: Point2,
     u: (f64, f64),
@@ -3175,9 +3166,7 @@ impl SweptEdge {
         let mut edges = polygon
             .iter()
             .zip(polygon.iter().cycle().skip(1))
-            .enumerate()
-            .map(|(index, (&start, &end))| Self {
-                index,
+            .map(|(&start, &end)| Self {
                 start,
                 end,
                 u: (start.u.min(end.u), start.u.max(end.u)),
@@ -3200,26 +3189,10 @@ impl SweptEdge {
     }
 }
 
-fn is_simple_polygon(polygon: &[Point2], edges: &[SweptEdge], tolerance: f64) -> bool {
-    if polygon.len() < 3
-        || cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
-            .is_none_or(|area| area.get().abs() <= tolerance * tolerance)
-    {
-        return false;
-    }
-    let adjacent = |left: usize, right: usize| {
-        let (low, high) = (left.min(right), left.max(right));
-        high.checked_sub(low) == Some(1) || (low == 0 && high.checked_add(1) == Some(polygon.len()))
-    };
-    edges.iter().enumerate().all(|(place, edge)| {
-        place
-            .checked_add(1)
-            .and_then(|next| edges.get(next..))
-            .is_some_and(|rest| {
-                edge.reached(rest, tolerance)
-                    .all(|other| adjacent(edge.index, other.index) || !edge.meets(other, tolerance))
-            })
-    })
+fn is_simple_polygon(polygon: &[Point2], tolerance: f64) -> bool {
+    cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
+        .is_some_and(|area| area.get().abs() > tolerance * tolerance)
+        && cadmpeg_ir::numeric::planar::polygon_is_simple(polygon, tolerance)
 }
 
 fn triangulate_polygon(
@@ -3334,7 +3307,7 @@ fn triangulate_polygon(
                             && !triangle_box
                                 .as_ref()
                                 .is_some_and(|bounds| bounds.excludes(point))
-                            && polygon_strictly_contains(&triangle, point, tolerance);
+                            && strictly_inside_polygon(point, &triangle, tolerance);
                         if inside || diag_blocked(r, next[r]) {
                             Some((r, next[r]))
                         } else if diag_blocked(prev[r], r) {
@@ -3511,7 +3484,7 @@ impl TrimPolygon {
 
     fn is_simple(&self, tolerance: f64) -> bool {
         let key = tolerance.to_bits();
-        let test = || is_simple_polygon(&self.points, &self.edges, tolerance);
+        let test = || is_simple_polygon(&self.points, tolerance);
         let cached = self.simple_at.get_or_init(|| (key, test()));
         if cached.0 == key {
             cached.1
@@ -3831,11 +3804,6 @@ fn polygon_contains_triangle(boundary: &[Point2], triangle: [Point2; 3], toleran
     let boundary = TrimPolygon::new(boundary.to_vec());
     CheckedPlanarPolygon::new(&boundary, tolerance, &work)
         .is_some_and(|polygon| polygon.contains_triangle(triangle))
-}
-
-fn polygon_strictly_contains(polygon: &[Point2], point: Point2, tolerance: f64) -> bool {
-    crossings_odd(polygon, 0..polygon.len(), point)
-        && !polygon_boundary_within(polygon, point, tolerance)
 }
 
 fn triangle_bounds_2d([a, b, c]: [Point2; 3]) -> (Point2, Point2) {
@@ -4219,7 +4187,7 @@ fn triangle_crosses_hole(
 }
 
 fn circle_overlaps_polygon(circle: CircularHole, polygon: &[Point2], tolerance: f64) -> bool {
-    polygon_strictly_contains(polygon, circle.center, tolerance)
+    strictly_inside_polygon(circle.center, polygon, tolerance)
         || polygon
             .iter()
             .any(|point| point_distance(*point, circle.center) < circle.radius + tolerance)

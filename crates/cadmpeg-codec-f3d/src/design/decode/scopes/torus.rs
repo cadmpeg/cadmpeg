@@ -83,7 +83,8 @@ pub(super) fn decode(
                     let at = references_at[ordinal];
                     let target = if typed {
                         let (target, guid) = typed_local_reference(data, at)?;
-                        (guid == REFERENCE_TYPES[ordinal]).then_some(target)
+                        guid.eq_ignore_ascii_case(REFERENCE_TYPES[ordinal])
+                            .then_some(target)
                     } else {
                         marked_record_reference(data, at)
                     };

@@ -5,9 +5,9 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
-    analytic_segment_intersections, certified_curve_pieces, certified_pieces_separated,
-    nested_or_apart, padded_bounds, profile_boundaries, provably_disjoint, strict_nesting,
-    CertifiedPiece, ProfileBoundary, ProfileGeometryWork,
+    certified_curve_pieces, certified_pieces_separated, nested_or_apart, padded_bounds,
+    profile_boundaries, provably_disjoint, strict_nesting, CertifiedPiece, ProfileBoundary,
+    ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
@@ -71,19 +71,10 @@ pub(in crate::design) fn atomic_loop_regions(
         let related = (0..boundaries.len())
             .filter(|candidate| *candidate == outer || nesting.contains(outer, *candidate))
             .collect::<Vec<_>>();
-        let covered = related
-            .iter()
-            .copied()
-            .filter(|candidate| {
-                !holes
-                    .iter()
-                    .any(|hole| candidate == hole || nesting.contains(*hole, *candidate))
-            })
-            .collect::<Vec<_>>();
-        let atomic_region = covered == [outer] && {
-            holes.sort_unstable();
-            holes == nesting.inside(outer)
-        };
+        holes.sort_unstable();
+        let faces = nesting.faces(outer, &holes).collect::<Vec<_>>();
+        let atomic_region =
+            matches!(faces[..], [(face, inside)] if face == outer && holes == inside);
         if atomic_region {
             push_distinct(&mut atomic, region.clone());
             continue;
@@ -100,17 +91,17 @@ pub(in crate::design) fn atomic_loop_regions(
             return LoopDivision::Unchanged;
         }
         outers.push(outer);
-        for face in covered {
+        for (face, inside) in faces {
             let Some(face_index) = u32::try_from(face).ok() else {
                 return LoopDivision::Unchanged;
             };
-            let mut children = Vec::new();
-            for child in nesting.inside(face) {
-                let Some(child) = u32::try_from(*child).ok() else {
-                    return LoopDivision::Unchanged;
-                };
-                children.push(child);
-            }
+            let Ok(children) = inside
+                .iter()
+                .map(|&child| u32::try_from(child))
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                return LoopDivision::Unchanged;
+            };
             let Some(face_region) = SketchProfileRegion::loops(face_index, children).ok() else {
                 return LoopDivision::Unchanged;
             };
@@ -216,7 +207,7 @@ fn piece_enters_boundary(piece: &CertifiedPiece, boundary: &ProfileBoundary) -> 
         let CertifiedPiece::Exact(other_seg) = other else {
             return true;
         };
-        let Some(hits) = analytic_segment_intersections(segment, other_seg) else {
+        let Some(hits) = segment.intersections(other_seg) else {
             return true;
         };
         for point in hits.into_iter().flatten() {

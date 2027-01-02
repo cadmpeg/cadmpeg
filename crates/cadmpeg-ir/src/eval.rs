@@ -5076,7 +5076,7 @@ fn surface_on_pcurve_differential(
         Ok(uv) => uv.get(),
         Err(uv) => uv,
     };
-    let jet = model_surface_jet(
+    let jet = model_surface_jet::<false>(
         admission,
         index,
         surface,
@@ -6542,46 +6542,155 @@ fn sweep_tail_interval_contains(interval: [Option<FiniteReal>; 2], parameter: Fi
         && interval[1].is_none_or(|upper| parameter <= upper)
 }
 
-fn unit_vector_derivative_with(
+fn unit_vector_derivative_with<const PLAIN: bool>(
     vector: FiniteVector3,
     cubed_length: [crate::scalar::NonZeroReal; 4],
     derivative: Result<FiniteVector3, EvaluationFailure<()>>,
-) -> Option<Result<Vector3, EvaluationFailure<()>>> {
+) -> Result<Vector3, EvaluationFailure<()>> {
     let vector = vector.get();
     let components = [vector.x, vector.y, vector.z];
-    let denominator = crate::scalar::sum::ScaledValue::product_of_nonzero(cubed_length)?;
-    let unit_derivative = derivative.and_then(|derivative| {
+    derivative.and_then(|derivative| {
         let derivative = derivative.get();
         let derivatives = [derivative.x, derivative.y, derivative.z];
-        // (|v|² d - v(v·d)) / |v|³. Exact products keep parallel derivatives
-        // zero and postpone range checks until the normalized result is
-        // formed.
-        let component = |index: usize| {
-            let mut numerator = ExactSignedSum::default();
-            for other in 0..3 {
-                if other != index {
-                    numerator.add_factors([
-                        components[other],
-                        components[other],
-                        derivatives[index],
-                    ]);
-                    numerator.add_factors([
-                        -components[index],
-                        components[other],
-                        derivatives[other],
-                    ]);
+        if PLAIN {
+            let (vx, vy, vz) = (components[0], components[1], components[2]);
+            let (dx, dy, dz) = (derivatives[0], derivatives[1], derivatives[2]);
+            let max_v = vx.abs().max(vy.abs()).max(vz.abs());
+            let max_d = dx.abs().max(dy.abs()).max(dz.abs());
+            if (1.0e-60..=1.0e60).contains(&max_v) {
+                if max_d == 0.0 {
+                    return Ok(Vector3::new(0.0, 0.0, 0.0));
+                }
+                if (1.0e-60..=1.0e60).contains(&max_d) {
+                    let p_xx = vx * vx;
+                    let p_yy = vy * vy;
+                    let p_zz = vz * vz;
+                    let p_xy = vx * vy;
+                    let p_xz = vx * vz;
+                    let p_yz = vy * vz;
+                    let square = (p_xx + p_yy) + p_zz;
+                    let cube = square * square.sqrt();
+                    let normal_product = |a: f64, b: f64, p: f64| {
+                        a == 0.0 || b == 0.0 || p.abs() >= f64::MIN_POSITIVE
+                    };
+                    if cube.is_normal()
+                        && normal_product(vx, vx, p_xx)
+                        && normal_product(vy, vy, p_yy)
+                        && normal_product(vz, vz, p_zz)
+                        && normal_product(vx, vy, p_xy)
+                        && normal_product(vx, vz, p_xz)
+                        && normal_product(vy, vz, p_yz)
+                    {
+                        let try_component = |a0_l: f64,
+                                             a0_r: f64,
+                                             a1_l: f64,
+                                             a1_r: f64,
+                                             b0_l: f64,
+                                             b0_r: f64,
+                                             b1_l: f64,
+                                             b1_r: f64|
+                         -> Option<f64> {
+                            let t0 = a0_l * a0_r;
+                            let t1 = a1_l * a1_r;
+                            let t2 = b0_l * b0_r;
+                            let t3 = b1_l * b1_r;
+                            if !(normal_product(a0_l, a0_r, t0)
+                                && normal_product(a1_l, a1_r, t1)
+                                && normal_product(b0_l, b0_r, t2)
+                                && normal_product(b1_l, b1_r, t3))
+                            {
+                                return None;
+                            }
+                            let mag = (t0.abs() + t1.abs()) + (t2.abs() + t3.abs());
+                            if mag == 0.0 {
+                                return Some(0.0);
+                            }
+                            let num = (t0 - t1) + (t2 - t3);
+                            if num.abs() >= 1.0e-3 * mag {
+                                let q = num / cube;
+                                if q.is_normal() {
+                                    return Some(q);
+                                }
+                            }
+                            None
+                        };
+                        let c0 = try_component(p_yy, dx, p_xy, dy, p_zz, dx, p_xz, dz);
+                        let c1 = try_component(p_xx, dy, p_xy, dx, p_zz, dy, p_yz, dz);
+                        let c2 = try_component(p_xx, dz, p_xz, dx, p_yy, dz, p_yz, dy);
+                        if let (Some(x), Some(y), Some(z)) = (c0, c1, c2) {
+                            return Ok(Vector3::new(x, y, z));
+                        }
+                        let Some(denominator) =
+                            crate::scalar::sum::ScaledValue::product_of_nonzero(cubed_length)
+                        else {
+                            return Err(EvaluationFailure::NonFinite(()));
+                        };
+                        let exact_component = |index: usize| {
+                            exact_unit_vector_derivative_component(
+                                components,
+                                derivatives,
+                                denominator,
+                                index,
+                            )
+                        };
+                        let x = match c0 {
+                            Some(value) => value,
+                            None => exact_component(0)?,
+                        };
+                        let y = match c1 {
+                            Some(value) => value,
+                            None => exact_component(1)?,
+                        };
+                        let z = match c2 {
+                            Some(value) => value,
+                            None => exact_component(2)?,
+                        };
+                        return Ok(Vector3::new(x, y, z));
+                    }
                 }
             }
-            numerator.finish().map_or(Ok(0.0), |value| {
-                value
-                    .quotient(denominator)
-                    .map(FiniteReal::get)
-                    .map_err(|_| EvaluationFailure::NonFinite(()))
-            })
+        }
+        let Some(denominator) = crate::scalar::sum::ScaledValue::product_of_nonzero(cubed_length)
+        else {
+            return Err(EvaluationFailure::NonFinite(()));
         };
-        Ok(Vector3::new(component(0)?, component(1)?, component(2)?))
-    });
-    Some(unit_derivative)
+        exact_unit_vector_derivative(components, derivatives, denominator)
+    })
+}
+
+fn exact_unit_vector_derivative(
+    components: [f64; 3],
+    derivatives: [f64; 3],
+    denominator: crate::scalar::sum::ScaledValue,
+) -> Result<Vector3, EvaluationFailure<()>> {
+    Ok(Vector3::new(
+        exact_unit_vector_derivative_component(components, derivatives, denominator, 0)?,
+        exact_unit_vector_derivative_component(components, derivatives, denominator, 1)?,
+        exact_unit_vector_derivative_component(components, derivatives, denominator, 2)?,
+    ))
+}
+
+// (|v|² d - v(v·d)) / |v|³. Exact products keep parallel derivatives zero
+// and postpone range checks until the normalized result is formed.
+fn exact_unit_vector_derivative_component(
+    components: [f64; 3],
+    derivatives: [f64; 3],
+    denominator: crate::scalar::sum::ScaledValue,
+    index: usize,
+) -> Result<f64, EvaluationFailure<()>> {
+    let mut numerator = ExactSignedSum::default();
+    for other in 0..3 {
+        if other != index {
+            numerator.add_factors([components[other], components[other], derivatives[index]]);
+            numerator.add_factors([-components[index], components[other], derivatives[other]]);
+        }
+    }
+    numerator.finish().map_or(Ok(0.0), |value| {
+        value
+            .quotient(denominator)
+            .map(FiniteReal::get)
+            .map_err(|_| EvaluationFailure::NonFinite(()))
+    })
 }
 
 fn unit_vector_with_derivative(
@@ -6589,7 +6698,16 @@ fn unit_vector_with_derivative(
     derivative: Result<FiniteVector3, EvaluationFailure<()>>,
 ) -> Option<(Vector3, Result<Vector3, EvaluationFailure<()>>)> {
     let (unit, cubed_length) = vector.unit_with_cubed_length()?;
-    let unit_derivative = unit_vector_derivative_with(vector, cubed_length, derivative)?;
+    let denominator = crate::scalar::sum::ScaledValue::product_of_nonzero(cubed_length)?;
+    let raw = vector.get();
+    let unit_derivative = derivative.and_then(|derivative| {
+        let derivative = derivative.get();
+        exact_unit_vector_derivative(
+            [raw.x, raw.y, raw.z],
+            [derivative.x, derivative.y, derivative.z],
+            denominator,
+        )
+    });
     Some((unit, unit_derivative))
 }
 
@@ -7702,7 +7820,7 @@ impl<'index, 'ir> ModelSurfaceEvaluator<'index, 'ir> {
         u: f64,
         v: f64,
     ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-        eval_model_surface(
+        eval_model_surface::<false, _>(
             admission,
             self.index,
             self.id,
@@ -7720,7 +7838,7 @@ impl<'index, 'ir> ModelSurfaceEvaluator<'index, 'ir> {
         u: f64,
         v: f64,
     ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-        eval_model_surface(
+        eval_model_surface::<false, _>(
             admission,
             self.index,
             self.id,
@@ -7732,7 +7850,7 @@ impl<'index, 'ir> ModelSurfaceEvaluator<'index, 'ir> {
     }
 }
 
-fn eval_model_surface<'ir, T>(
+fn eval_model_surface<'ir, const PLAIN: bool, T>(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'ir>,
     surface: &crate::ids::SurfaceId,
@@ -7742,7 +7860,8 @@ fn eval_model_surface<'ir, T>(
     finish: impl FnOnce(SurfaceJet) -> Result<T, EvaluationFailure<Point3>>,
 ) -> Result<T, EvaluationFailure<Point3>> {
     admission.within_model(|admission| {
-        model_surface_jet(admission, index, surface, u, v, order, selected).and_then(finish)
+        model_surface_jet::<PLAIN>(admission, index, surface, u, v, order, selected)
+            .and_then(finish)
     })
 }
 
@@ -7754,7 +7873,7 @@ pub fn model_surface_point_by_id(
     u: f64,
     v: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
-    eval_model_surface(
+    eval_model_surface::<false, _>(
         admission,
         index,
         surface,
@@ -7783,7 +7902,29 @@ pub fn model_surface_partials_by_id(
     u: f64,
     v: f64,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    eval_model_surface(
+    eval_model_surface::<false, _>(
+        admission,
+        index,
+        surface,
+        [u, v],
+        SurfaceOrder::First,
+        None,
+        |jet| jet.first_order().partials(),
+    )
+}
+
+/// Evaluates the same surface and first partial derivatives as
+/// [`model_surface_partials_by_id`], using guarded plain `f64` arithmetic for
+/// offset normal derivatives and falling back to exact summation outside the
+/// safe range, on cancellation, or on non-normal intermediate values.
+pub fn model_surface_partials_by_id_plain(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'_>,
+    surface: &crate::ids::SurfaceId,
+    u: f64,
+    v: f64,
+) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    eval_model_surface::<true, _>(
         admission,
         index,
         surface,
@@ -7800,7 +7941,7 @@ pub fn offset_surface_partials(
     support: SurfaceSecondPartials<FinitePoint3, FiniteVector3>,
     distance: f64,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    offset_surface_jet(
+    offset_surface_jet::<false>(
         SurfaceJet {
             point: support.point,
             first: Ok([support.du, support.dv]),

@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::f64::consts::{PI, TAU};
 
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
@@ -32,7 +33,6 @@ use cadmpeg_ir::scalar::FinitePoint2;
 use super::{distance, LoopCurve, LoopRegion, ProfileIndex, EPS_PROFILE_WIRE_POINT_MM};
 use crate::sketch::read::{CurveUse, ReadEntity, ReadSketch};
 
-const SPLIT_LOOP_LIMIT: usize = 128;
 const EPS_PARALLEL_SINE: f64 = 1.0e-12;
 
 enum SplitCurve {
@@ -361,20 +361,16 @@ impl ProfileIndex<'_> {
             return Some(RegionSplit::Refused);
         };
         let local_holes = (1..=hole_idxs.len()).collect::<Vec<_>>();
-        let local_free =
-            (1_usize.checked_add(hole_idxs.len())?..local_indices.len()).collect::<Vec<_>>();
-        let local_faces = faces_of(&local_nesting, 0, &local_holes, &local_free)?;
-        let mut mapped = Vec::new();
-        for face in local_faces {
-            let outer =
-                u32::try_from(*local_indices.get(usize::try_from(face.outer).ok()?)?).ok()?;
-            let holes = face
-                .holes
-                .into_iter()
-                .map(|hole| u32::try_from(*local_indices.get(usize::try_from(hole).ok()?)?).ok())
-                .collect::<Option<Vec<_>>>()?;
-            mapped.push(LoopRegion { outer, holes });
-        }
+        let selected_of = |local: &usize| u32::try_from(*local_indices.get(*local)?).ok();
+        let mapped = local_nesting
+            .faces(0, &local_holes)
+            .map(|(face, inside)| {
+                Some(LoopRegion {
+                    outer: selected_of(&face)?,
+                    holes: inside.iter().map(selected_of).collect::<Option<Vec<_>>>()?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
         Some(RegionSplit::Split(mapped))
     }
 
@@ -436,11 +432,15 @@ impl ProfileIndex<'_> {
         nested: &[(usize, Vec<usize>)],
         incomplete: &[Option<LoopCurve>],
     ) -> Option<Vec<LoopRegion>> {
-        let count = table.len();
         let selected_loops = selected.iter().copied().collect::<HashSet<_>>();
-        if count > SPLIT_LOOP_LIMIT {
-            self.split_limit_hits
-                .set(self.split_limit_hits.get().checked_add(1)?);
+        // Each curve is compared with each other one. A refused charge stays
+        // with the decode context, which refuses the decode.
+        let curve_count = u64_from_index(table.iter().map(Vec::len).sum());
+        let pairs = curve_count
+            .checked_mul(curve_count)?
+            .checked_sub(curve_count)?
+            / 2;
+        if self.charge.is_some_and(|charge| !charge(pairs)) {
             return None;
         }
         let rings = table
@@ -532,29 +532,6 @@ fn clear_points<'a>(
     ring.iter()
         .flat_map(|curve| [0.0, 0.25, 0.5, 0.75, 1.0].map(|t| curve.sample(t)))
         .filter(|point| !outer.iter().any(|curve| curve.touches(*point)))
-}
-
-fn faces_of(
-    nesting: &Nesting,
-    outer: usize,
-    holes: &[usize],
-    free: &[usize],
-) -> Option<Vec<LoopRegion>> {
-    std::iter::once(&outer)
-        .chain(free)
-        .map(|face| {
-            let holes = holes
-                .iter()
-                .chain(free)
-                .filter(|member| nesting.parent(**member) == Some(*face))
-                .map(|member| u32::try_from(*member).ok())
-                .collect::<Option<Vec<_>>>()?;
-            Some(LoopRegion {
-                outer: u32::try_from(*face).ok()?,
-                holes,
-            })
-        })
-        .collect()
 }
 
 fn loops_meet(left: &[SplitCurve], right: &[SplitCurve]) -> bool {

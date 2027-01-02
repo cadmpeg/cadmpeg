@@ -41,6 +41,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, polygon_sides};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
@@ -1882,6 +1883,13 @@ fn outer_boundary_by_containment(
         .flat_map(|p| [p.u.abs(), p.v.abs()])
         .fold(1.0_f64, f64::max);
     let tolerance = EPS_TOPOLOGY_READ_DEGENERATE * scale;
+    // An outline that crosses itself decides no containment.
+    if polygons
+        .iter()
+        .any(|polygon| loop_crosses_itself(&polygon_sides(polygon), tolerance))
+    {
+        return None;
+    }
     cadmpeg_ir::numeric::planar::holes_nest_once(&polygons, outer, tolerance).then_some(outer)
 }
 

@@ -599,6 +599,54 @@ fn an_edge_record_inside_a_bend_child_belongs_to_the_flange() {
     assert!(owners("moExtrusion_c").is_empty());
 }
 
+/// `docs/formats/sldprt.md` §2.3: two classes whose bodies open with the same back-reference to the
+/// object that holds them.
+#[test]
+fn the_open_object_that_a_body_names_chooses_between_two_classes_of_one_opening() {
+    const OWNER: u32 = 20;
+    const TAG_INDEX: u32 = 28;
+    let class = |name: &str| Arc::<str>::from(name);
+    let opening = [21, 0, 5, 0x80, 7, 0];
+    let mut bytes = vec![28, 0x80];
+    bytes.extend(opening);
+    for (owner_at, owner_open, run, chosen) in [
+        (OWNER, true, None, Some("moSurfaceIdRep_c")),
+        (OWNER - 2, true, None, Some("moFilletSurfIdRep_c")),
+        (OWNER - 1, true, None, None),
+        (OWNER, false, None, None),
+        // Objects that an earlier tag showed, before the open object and between it and the class.
+        (OWNER, true, Some(OWNER), Some("moSurfaceIdRep_c")),
+        (OWNER, true, Some(OWNER + 1), None),
+        (OWNER, true, Some(27), None),
+    ] {
+        let ctx = service_decode_context();
+        let known = HashMap::from([
+            (25, class("moFilletSurfIdRep_c")),
+            (27, class("moSurfaceIdRep_c")),
+        ]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, 30, None);
+        reader.declared_openings.insert(25, opening);
+        reader.declared_openings.insert(27, opening);
+        reader.positions.insert(owner_at, 100);
+        reader.passed_runs.extend(run.map(|start| (start, 1)));
+        if owner_open {
+            reader.open.push(("VarFillet_c".into(), 100));
+        }
+        let found = reader.passed_class(TAG_INDEX, 0);
+        assert_eq!(found.as_deref(), chosen, "{owner_at} {owner_open} {run:?}");
+        if chosen.is_some() {
+            assert_eq!(reader.positions.get(&21), Some(&100));
+            assert_eq!(reader.known.get(&TAG_INDEX).map(|name| &**name), chosen);
+            assert_eq!(reader.counter, 30 + 21 - owner_at);
+            assert_eq!(reader.layout_assumptions.len(), 1);
+        } else {
+            assert_eq!(reader.positions.get(&owner_at), Some(&100));
+            assert_eq!(reader.counter, 30);
+            assert!(reader.layout_assumptions.is_empty());
+        }
+    }
+}
+
 #[test]
 fn a_flat_pattern_fixes_the_first_of_two_faces() {
     let face = |list: &[u32]| WalkedEntity::Face(list.to_vec());
@@ -930,6 +978,41 @@ fn a_sketch_refers_to_an_entity_of_a_block_by_its_identifier() {
     assert_eq!(blocks(36), Some(vec![651, 699]));
     assert_eq!(blocks(0), Some(vec![651, 699]));
     assert_eq!(blocks(-1), None);
+}
+
+/// `docs/formats/sldprt.md` §2.3: a passed object that a later declaration showed is not counted
+/// again where the tag of a class declared before it shows it too.
+#[test]
+fn a_passed_object_that_two_class_tags_show_counts_once() {
+    let moved = |shifts: &[(u32, u32)]| {
+        let ctx = service_decode_context();
+        let known = [10, 20, 30].map(|index| (index, Arc::<str>::from(format!("moAt{index}_c"))));
+        let mut reader = Reader::new(&ctx, &[], 0, HashMap::from(known), 40, None);
+        for &(below, shift) in shifts {
+            assert!(reader.shift_passed(below, shift));
+        }
+        let index = |class: &str| {
+            (0..60).find(|index| {
+                reader
+                    .known
+                    .get(index)
+                    .is_some_and(|known| &**known == class)
+            })
+        };
+        let indices = ["moAt10_c", "moAt20_c", "moAt30_c"].map(|class| index(class).expect(class));
+        (indices, reader.counter)
+    };
+    assert_eq!(moved(&[(20, 1)]), ([10, 21, 31], 41));
+    // The class before it: the same object, so nothing behind it moves again.
+    assert_eq!(moved(&[(20, 1), (10, 1)]), ([11, 21, 31], 41));
+    // Two objects before the first class: one of them is new.
+    assert_eq!(moved(&[(20, 1), (10, 2)]), ([12, 22, 32], 42));
+    // One of two objects stood before the first class.
+    assert_eq!(moved(&[(20, 2), (10, 1)]), ([11, 22, 32], 42));
+    assert_eq!(moved(&[(20, 2), (10, 1), (11, 1)]), ([12, 22, 32], 42));
+    // A class behind it: a further object.
+    assert_eq!(moved(&[(10, 1), (21, 1)]), ([11, 22, 32], 42));
+    assert_eq!(moved(&[(30, 1), (20, 1), (10, 2)]), ([12, 22, 32], 42));
 }
 
 #[test]

@@ -8,9 +8,10 @@
 use crate::reader::MM_PER_METRE;
 use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
 use cadmpeg_ir::design::regions::linear_form::Side;
-use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::admit_simple_ring;
 use serde_json::Value;
 
 use super::super::intersection::{coordinate_roundoff, ROUNDOFF};

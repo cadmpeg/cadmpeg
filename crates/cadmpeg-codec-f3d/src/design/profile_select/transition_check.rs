@@ -14,9 +14,8 @@ use super::{
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
-    analytic_segment_intersections, boundary_use_carrier, boundary_use_samples, detached_curves,
-    entities_share_carrier, profile_nesting, run_together, sketch_entity_endpoints,
-    sketch_geometry_parameter_range,
+    boundary_use_carrier, boundary_use_samples, detached_curves, entities_share_carrier,
+    profile_nesting, run_together, sketch_entity_endpoints, sketch_geometry_parameter_range,
 };
 use crate::design::profiles::{PlanarProfileRef, RegionRing, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
@@ -1104,7 +1103,8 @@ pub(super) fn joins_boundary_inside(
     };
     let meets_between = |segment: &PlanarSegment| {
         let (start, end) = segment.ends();
-        analytic_segment_intersections(piece, segment)
+        piece
+            .intersections(segment)
             .into_iter()
             .flatten()
             .flatten()

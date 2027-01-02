@@ -7,9 +7,8 @@ pub(in crate::design) mod named_pieces;
 
 use super::curve_pieces::CurvePieces;
 use super::{
-    collinear_line_segments, on_same_circle, point_distance, sketch_geometry_point,
-    ArrangementCurveKind, ArrangementRing, CodecError, Point2, ProfileGeometryWork,
-    FULL_CIRCLE_SPAN_TOLERANCE,
+    collinear_line_segments, point_distance, sketch_geometry_point, ArrangementCurveKind,
+    ArrangementRing, CodecError, Point2, ProfileGeometryWork, FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
@@ -666,7 +665,7 @@ fn collect_coincident_cuts(
             end_angle,
             ..
         } => {
-            if !on_same_circle(left, right, tolerance) {
+            if !left.on_same_circle(right, tolerance) {
                 return false;
             }
             if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {

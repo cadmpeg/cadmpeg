@@ -12951,6 +12951,8 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 108 B
 
+Offsets hold without the block of forty zero bytes that can stand between `flag` and `group_count`. With the block, `group_count` is at offset 144.
+
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
 

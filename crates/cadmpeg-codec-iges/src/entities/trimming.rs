@@ -2,15 +2,16 @@
 //! Face-local trimmed-surface projection.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::composite::{
     bounded_nurbs_for_curve, curve_carrier_id, CompositeIndex, Type142CurveSpace,
 };
 use super::curve_uses::range_ends_at;
 use super::geometry::{
-    curve_is_line, linear_nurbs_points, linear_samples, planar_polylines_intersect,
-    plane_coordinates, source_object, BoundaryEndpoint, BoundaryVertexDerivation,
-    BoundaryVertexSourceEndpoint, DeclaredInterval, ProjectionOutcome,
+    curve_is_line, linear_nurbs_points, linear_samples, plane_coordinates, source_object,
+    BoundaryEndpoint, BoundaryVertexDerivation, BoundaryVertexSourceEndpoint, DeclaredInterval,
+    ProjectionOutcome,
 };
 use super::{affine_parameter_map, directrix_file_interval, point_position, pointer};
 use crate::directory::{DirectoryEntry, UseFlag};
@@ -44,7 +45,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::{holes_nest_once, polygons_bound_separate_areas};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -1298,26 +1299,25 @@ impl SimpleRing {
         Ok(Self(points))
     }
 
-    fn first(&self) -> [f64; 2] {
-        self.0[0]
-    }
-
     fn interior(&self) -> &[[f64; 2]] {
         self.0.split_last().map_or(&[], |(_, rest)| rest)
     }
 
-    fn points(&self) -> &[[f64; 2]] {
-        &self.0
+    /// The corners, the first not repeated.
+    fn corners(&self) -> Vec<Point2> {
+        self.interior().iter().copied().map(Point2::from).collect()
     }
 }
 
-fn planar_point_is_strictly_inside(point: [f64; 2], ring: &SimpleRing) -> bool {
-    for segment in ring.points().windows(2) {
-        if super::geometry::planar_segments_contain_point(point, [segment[0], segment[1]]) {
-            return false;
-        }
-    }
-    encloses(ring.interior().iter().copied(), point)
+/// The corners of each ring, with the distance within which all of them meet.
+fn corners_and_contact<'a>(
+    rings: impl Iterator<Item = &'a SimpleRing> + Clone,
+) -> (Vec<Vec<Point2>>, f64) {
+    let contact = rings
+        .clone()
+        .map(|ring| super::geometry::planar_contact(ring.interior()))
+        .fold(0.0_f64, f64::max);
+    (rings.map(SimpleRing::corners).collect(), contact)
 }
 
 fn linear_boundary_ring_points(
@@ -1361,34 +1361,13 @@ fn linear_boundary_rings(
 }
 
 fn rings_are_disjoint(rings: &[SimpleRing]) -> bool {
-    for (left_index, left) in rings.iter().enumerate() {
-        let Some(rest) = left_index.checked_add(1).and_then(|next| rings.get(next..)) else {
-            continue;
-        };
-        for right in rest {
-            if planar_polylines_intersect(left.points(), right.points())
-                || planar_point_is_strictly_inside(left.first(), right)
-                || planar_point_is_strictly_inside(right.first(), left)
-            {
-                return false;
-            }
-        }
-    }
-    true
+    let (rings, contact) = corners_and_contact(rings.iter());
+    polygons_bound_separate_areas(&rings, contact)
 }
 
 fn inner_boundaries_are_disjoint_and_inside(outer: &SimpleRing, inners: &[SimpleRing]) -> bool {
-    for inner in inners {
-        if planar_polylines_intersect(outer.points(), inner.points()) {
-            return false;
-        }
-        for point in inner.interior() {
-            if !planar_point_is_strictly_inside(*point, outer) {
-                return false;
-            }
-        }
-    }
-    rings_are_disjoint(inners)
+    let (rings, contact) = corners_and_contact(std::iter::once(outer).chain(inners));
+    holes_nest_once(&rings, 0, contact)
 }
 
 fn linear_boundary_relationship_is_valid(
@@ -1789,7 +1768,13 @@ struct ArcShiftSearch<'s, 'a, 'idx, 'entry> {
 
 impl ArcShiftSearch<'_, '_, '_, '_> {
     fn find_unique(&mut self, ctx: &DecodeContext<'_>) -> Result<Option<PcurveRemap>, CodecError> {
-        let mut collected_boundaries = Vec::with_capacity(self.boundary_sequences.len());
+        let mut collected_boundaries = Vec::new();
+        if collected_boundaries
+            .try_reserve_exact(self.boundary_sequences.len())
+            .is_err()
+        {
+            return Ok(None);
+        }
         for (boundary_index, sequence) in self.boundary_sequences.iter().copied().enumerate() {
             let Some(boundary) = self.shared_ctx.boundaries.get(&sequence) else {
                 return Ok(None);
@@ -1799,7 +1784,10 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
             }
             let (expanded, boundary_tolerance) =
                 (self.shared_ctx).boundary_segments(boundary, self.reading_agreement, ctx)?;
-            let mut segments = Vec::with_capacity(expanded.len());
+            let mut segments = Vec::new();
+            if segments.try_reserve_exact(expanded.len()).is_err() {
+                return Ok(None);
+            }
             for segment in expanded {
                 let mut pcurves = Vec::new();
                 for pcurve_id in &segment.pcurves {
@@ -1879,7 +1867,13 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
                     continue;
                 }
                 saw_pcurve = true;
-                let mut shifted_pcurves = Vec::with_capacity(raw_pcurves.len());
+                let mut shifted_pcurves = Vec::new();
+                if shifted_pcurves
+                    .try_reserve_exact(raw_pcurves.len())
+                    .is_err()
+                {
+                    return Ok(false);
+                }
                 for (geometry, range) in raw_pcurves {
                     let Some(shifted) = remap_pcurve(geometry, remap) else {
                         return Ok(false);
@@ -2005,12 +1999,18 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
             }
             _ => Vec::new(),
         };
-        let mut polylines = Vec::with_capacity(ranges.len());
+        let mut polylines = Vec::new();
+        if polylines.try_reserve_exact(ranges.len()).is_err() {
+            return Ok(false);
+        }
         for [start, end] in ranges {
             let params_cap = 257_usize
                 .checked_add(interior_knots.len())
                 .ok_or_else(|| CodecError::malformed("curve sample count overflows usize"))?;
-            let mut params = Vec::with_capacity(params_cap);
+            let mut params = Vec::new();
+            if params.try_reserve_exact(params_cap).is_err() {
+                return Ok(false);
+            }
             for step in 0..=MODEL_SAMPLES {
                 params.push(start + (end - start) * (f64::from(step) / f64::from(MODEL_SAMPLES)));
             }
@@ -2021,7 +2021,10 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
             }
             params.sort_by(f64::total_cmp);
             params.dedup();
-            let mut pts = Vec::with_capacity(params.len());
+            let mut pts = Vec::new();
+            if pts.try_reserve_exact(params.len()).is_err() {
+                return Ok(false);
+            }
             for t in params {
                 if let Some(pt) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                     cadmpeg_ir::eval::decode::curve_point(ctx, &curve.geometry, t),
@@ -2645,7 +2648,7 @@ fn select_boundary_edge_from_resolved(
         ctx,
     )
     .map_err(BoundaryEdgeSelectionError::Resource)?;
-    let mut orders = Vec::with_capacity(candidates.len());
+    let mut orders = Vec::new();
     for &(edge, start, end) in &candidates {
         let Some((first, last)) = chain else {
             orders.push(None);
@@ -3077,7 +3080,10 @@ fn evaluate_pcurve_endpoints(
     [resolution, tolerance]: [f64; 2],
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(FinitePoint3, FinitePoint3)>, CodecError> {
-    let mut mapped = Vec::with_capacity(pcurves.len());
+    let mut mapped = Vec::new();
+    if mapped.try_reserve_exact(pcurves.len()).is_err() {
+        return Ok(None);
+    }
     for pcurve in pcurves {
         let Some(ends) = mapped_pcurve_ends(index, surface_id, pcurve, resolution, ctx)? else {
             return Ok(None);
@@ -3148,7 +3154,10 @@ fn pcurve_joins_on_support(
     if segments.len() < 2 || segments.iter().any(|segment| !segment.same_sense) {
         return Ok(SupportJoin::Disjoined);
     }
-    let mut mapped = Vec::with_capacity(segments.len());
+    let mut mapped = Vec::new();
+    if mapped.try_reserve_exact(segments.len()).is_err() {
+        return Ok(SupportJoin::Disjoined);
+    }
     for segment in segments {
         let piece = match pcurve_geometry_for_curve_id(
             carrier_index,
@@ -3207,7 +3216,10 @@ fn pcurve_chain_gap(
     resolution: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<f64, CodecError> {
-    let mut mapped = Vec::with_capacity(pcurves.len());
+    let mut mapped = Vec::new();
+    if mapped.try_reserve_exact(pcurves.len()).is_err() {
+        return Ok(0.0);
+    }
     for pcurve in pcurves {
         let Some(ends) = mapped_pcurve_ends(index, surface_id, pcurve, resolution, ctx)? else {
             return Ok(0.0);
@@ -3287,7 +3299,7 @@ fn type102_child_curve_ids(
     }
     let record = records.get(&sequence).copied()?;
     let count = record.count(1).filter(|count| *count > 0)?;
-    let mut children = Vec::with_capacity(count);
+    let mut children = Vec::new();
     for offset in 0..count {
         let child_sequence = offset
             .checked_add(2)
@@ -4607,7 +4619,11 @@ fn stage_trimmed_entry_reading<'entry>(
             ctx,
         )?
     } else {
-        vec![winding::BoundaryWinding::Kept; drafts.len()]
+        ctx.alloc_filled(
+            drafts.len(),
+            winding::BoundaryWinding::Kept,
+            "iges_boundary_windings",
+        )?
     };
     for ((boundary_index, sequence, items, sewing_tolerance), winding) in
         drafts.into_iter().zip(windings)

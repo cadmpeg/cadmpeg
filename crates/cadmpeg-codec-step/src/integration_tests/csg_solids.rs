@@ -265,6 +265,50 @@ fn an_extruded_area_sweeps_its_boundary() {
 }
 
 #[test]
+fn a_swept_boundary_that_crosses_itself_is_refused() {
+    let decoded = decode_inline(&exchange(
+        "#30",
+        "#30=EXTRUDED_AREA_SOLID('extrusion',#31,#21,3.);\n\
+         #31=CURVE_BOUNDED_SURFACE('',#32,(#34),.F.);\n\
+         #32=PLANE('',#33);\n\
+         #33=AXIS2_PLACEMENT_3D('',#40,#21,#22);\n\
+         #34=BOUNDARY_CURVE('',(#35,#36,#37,#38),.F.);\n\
+         #35=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#50);\n\
+         #36=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#51);\n\
+         #37=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#52);\n\
+         #38=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#53);\n\
+         #40=CARTESIAN_POINT('',(0.,0.,0.));\n\
+         #41=CARTESIAN_POINT('',(2.,2.,0.));\n\
+         #42=CARTESIAN_POINT('',(2.,0.,0.));\n\
+         #43=CARTESIAN_POINT('',(0.,1.,0.));\n\
+         #44=DIRECTION('',(1.,1.,0.));\n\
+         #45=DIRECTION('',(0.,-1.,0.));\n\
+         #46=DIRECTION('',(-2.,1.,0.));\n\
+         #47=VECTOR('',#44,1.);\n\
+         #48=VECTOR('',#45,1.);\n\
+         #49=VECTOR('',#46,1.);\n\
+         #54=LINE('',#40,#47);\n\
+         #55=LINE('',#41,#48);\n\
+         #56=LINE('',#42,#49);\n\
+         #57=LINE('',#43,#48);\n\
+         #50=TRIMMED_CURVE('',#54,(#40),(#41),.T.,.CARTESIAN.);\n\
+         #51=TRIMMED_CURVE('',#55,(#41),(#42),.T.,.CARTESIAN.);\n\
+         #52=TRIMMED_CURVE('',#56,(#42),(#43),.T.,.CARTESIAN.);\n\
+         #53=TRIMMED_CURVE('',#57,(#43),(#40),.T.,.CARTESIAN.);\n",
+    ));
+    assert!(decoded.ir().geometry.bodies.is_empty());
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == StepLossCode::CsgSolidUnsynthesized.kind()),
+        "{:?}",
+        decoded.report().losses
+    );
+}
+
+#[test]
 fn a_revolved_area_obeys_pappus() {
     let ir = decode(
         "#30",

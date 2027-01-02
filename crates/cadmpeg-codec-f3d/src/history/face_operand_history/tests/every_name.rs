@@ -153,9 +153,9 @@ fn sized_scopes() -> [DesignParameterScope; 3] {
             }
             DesignScopePayloadMut::Shell(stored) => {
                 *stored = Some(DesignShellOperation {
-                    thickness: PositiveReal::new(0.2).unwrap(),
+                    thickness: Some(PositiveReal::new(0.2).unwrap()),
                     thickness_record_index: 300,
-                    thickness_offset: 0,
+                    thickness_offset: Some(0),
                     outward: false,
                     outward_offset: 0,
                     tangent_chain: false,

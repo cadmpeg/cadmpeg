@@ -10,8 +10,8 @@ use cadmpeg_ir::design::names::{
     CodecName, GenerationRole, Generator, NameKind, NativeName, NativeNameValue, TopoName,
 };
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, Operand, Planar,
-    PlanarCurve, SketchConstraint, SketchEntity, SketchOffset, SketchRelation, SketchSpace,
+    DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, EntityRole, Operand,
+    Planar, PlanarCurve, SketchConstraint, SketchEntity, SketchOffset, SketchRelation, SketchSpace,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, OrderedSelection, PickTarget, Picked, Selection, Witness,
@@ -53,6 +53,9 @@ const PIECE_SAMPLES: u32 = 32;
 
 /// The code of a row whose first entity is the projection of the second.
 pub(super) const USE_EDGE: u32 = 32;
+
+/// The code of a row whose two curves have one centre.
+const CONCENTRIC: u32 = 10;
 
 /// The end of the id of the second relation of a point at an intersection.
 const SECOND_CURVE_TAIL: &str = "second";
@@ -181,8 +184,10 @@ pub(in crate::design_v11) fn rows(
             let relation = row.relation.clone();
             stated.derived.push((relation, entity, derivation));
         } else {
-            let statement = if let Some(ends) = halved(context.entities, row.code, &operands) {
-                Some(Statement::Relations(ends, Vec::new()))
+            let named = halved(context.entities, row.code, &operands)
+                .or_else(|| centred(context.entities, row.code, &operands));
+            let statement = if let Some(named) = named {
+                Some(Statement::Relations(named, Vec::new()))
             } else {
                 relation(row.code, operands)
             };
@@ -273,6 +278,34 @@ fn halved(
     })
 }
 
+/// A concentric relation of a curve outside the sketch and a point of the sketch that is the centre
+/// of a curve of the sketch, by that curve. `Concentric` takes no point.
+fn centred(
+    entities: &[SketchEntity<Planar>],
+    code: u32,
+    operands: &[(ArrayKind, Operand<Planar>)],
+) -> Option<SketchRelation<Planar>> {
+    use ArrayKind::{Arc, Ellipse, Point};
+    let (
+        CONCENTRIC,
+        [(Point, Operand::Entity(point)), (Arc | Ellipse, curve)]
+        | [(Arc | Ellipse, curve), (Point, Operand::Entity(point))],
+    ) = (code, operands)
+    else {
+        return None;
+    };
+    if !matches!(curve, Operand::Model(_)) {
+        return None;
+    }
+    let point = entities.iter().find(|entity| &entity.id == point)?;
+    let centre = |role: &&EntityRole<Planar>| role.role == DefiningRole::Center;
+    let own = point.roles.iter().find(centre)?;
+    Some(SketchRelation::Concentric {
+        a: Operand::Entity(own.of.clone()),
+        b: curve.clone(),
+    })
+}
+
 /// The entity of the sketch and the model entity that a use-edge row names.
 pub(super) fn projection<S: SketchSpace>(
     operands: Vec<(ArrayKind, Operand<S>)>,
@@ -333,7 +366,7 @@ pub(super) fn relation<S: SketchSpace + Clone>(
             a: stored.next()?,
             b: stored.next()?,
         }),
-        (10, [Arc | Ellipse, Arc | Ellipse]) => one(SketchRelation::Concentric {
+        (CONCENTRIC, [Arc | Ellipse, Arc | Ellipse]) => one(SketchRelation::Concentric {
             a: stored.next()?,
             b: stored.next()?,
         }),
@@ -1020,26 +1053,48 @@ mod tests {
         );
     }
 
+    /// The point `name` that has the role `role` of the curve `of`.
+    fn defining_point(name: &str, of: &str, role: DefiningRole) -> SketchEntity<Planar> {
+        let place = PlanarCurve::Point(cadmpeg_ir::scalar::FinitePoint2::ZERO);
+        let sketch = mint("sldprt:model:sketch#test");
+        let of = entity(of);
+        SketchEntity {
+            roles: vec![EntityRole { of, role }],
+            ..SketchEntity::new(entity(name), sketch, EntityDefinition::Free(place))
+        }
+    }
+
+    #[test]
+    fn a_curve_concentric_with_a_center_point_is_concentric_with_its_curve() {
+        use ArrayKind::{Arc, Point};
+
+        let points = [
+            defining_point("center", "circle", DefiningRole::Center),
+            defining_point("end", "line", DefiningRole::End),
+        ];
+        let concentric = SketchRelation::Concentric {
+            a: own("circle"),
+            b: model(),
+        };
+        let centred = |code, operands: &[_]| centred(&points, code, operands);
+        let center = || (Point, own("center"));
+        assert_eq!(
+            centred(10, &[center(), (Arc, model())]),
+            Some(concentric.clone())
+        );
+        assert_eq!(centred(10, &[(Arc, model()), center()]), Some(concentric));
+        assert_eq!(centred(10, &[center(), (Arc, own("circle"))]), None);
+        assert_eq!(centred(10, &[(Point, own("end")), (Arc, model())]), None);
+        assert_eq!(centred(9, &[center(), (Arc, model())]), None);
+    }
+
     #[test]
     fn a_line_halved_by_a_point_outside_the_sketch_has_its_ends_symmetric_about_it() {
-        use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityRole};
-        use cadmpeg_ir::scalar::FinitePoint2;
         use ArrayKind::{Line, Point};
 
-        let point = |name: &str, role| {
-            let place = PlanarCurve::Point(FinitePoint2::ZERO);
-            let sketch = mint("sldprt:model:sketch#test");
-            SketchEntity {
-                roles: vec![EntityRole {
-                    of: entity("line"),
-                    role,
-                }],
-                ..SketchEntity::new(entity(name), sketch, EntityDefinition::Free(place))
-            }
-        };
         let ends = [
-            point("first", DefiningRole::Start),
-            point("last", DefiningRole::End),
+            defining_point("first", "line", DefiningRole::Start),
+            defining_point("last", "line", DefiningRole::End),
         ];
         let line = || (Line, own("line"));
         let symmetric = SketchRelation::Symmetric {

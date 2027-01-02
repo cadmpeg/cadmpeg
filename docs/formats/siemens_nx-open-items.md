@@ -226,33 +226,33 @@ or assign its semantic role.
 
 ### OM-03. `DATUM_PLANE` parametric inputs and matrix-free planes
 
-**Question.** Which serialized relations identify the parametric construction inputs of `DATUM_PLANE` / `EXTRACT_DATUM_PLANE` operations, and how is an in-plane axis stored on `DatumPlane` records that omit `e0 40 01 00 61`?
+**Question.** How do the constraints of a `DATUM_PLANE` other than one distance construct the plane, what does an `EXTRACT_DATUM_PLANE` copy, and how is an in-plane axis stored on `DatumPlane` records that omit `e0 40 01 00 61`?
 
-**Known.** `siemens_nx.md` §7.1 defines the `feature_history` -> `model` join that states the resolved `PlaneValue` (`origin`, `normal`, and stored `UGS::MATRIX` `x_axis`) for `DATUM_PLANE` and `EXTRACT_DATUM_PLANE`, while keeping construction inputs `Unread`. `siemens_nx.md` §7.1 also defines the `DATUM_PLANE` scalar-pair and 40-byte descriptor lanes.
+**Known.** `siemens_nx.md` §7.1 "**Inputs of a datum plane.**" defines the parameter object of a `DATUM_PLANE` and a plane at a distance from a plane or a face. §7.1 also defines the `feature_history` -> `model` join that states the resolved `PlaneValue` (`origin`, `normal`, and stored `UGS::MATRIX` `x_axis`), and the `DATUM_PLANE` scalar-pair and 40-byte descriptor lanes. Other constraints are objects of other children of `UGS::CONSTR_PARMS` in the same list, and a plane can have more than one. The number of `UGS::DATUM_PARMS` goes with the constraints. It is 19 for one distance. The short of `UGS::DATUM_PARMS` can be 2. In an `EXTRACT_DATUM_PLANE`, the link of `UGS::DATUM_extract_parms` is null and its id names the result.
 
-**Need.** We must identify the parametric input references (support faces, offset distances, angles, parent datums) and any stored in-plane axis record for `DatumPlane` objects without `e0 40 01 00 61`.
+**Need.** Make a datum plane at an angle about an edge, one in the middle between two faces, and one tangent to a cylinder. Save each, change one option (the angle, the alternate solution, the direction of the normal), save again, and compare the two `UGS::DPLANE_CONSTR_PARMS`. For the copy, extract a datum plane from a second feature and compare which object of the record names the source.
 
 **Conflict.** The control and branch bytes are section-local class selectors; descriptor blocks carry an identity, schema index, and label without establishing parametric input roles.
 
 ### OM-04. `DATUM_CSYS` parametric inputs
 
-**Question.** Which serialized relations identify the parametric construction inputs (references, offsets, and orientation rules) of a `DATUM_CSYS` operation?
+**Question.** How do the rules of a coordinate system construct it that are neither a plane with a direction and a point nor a point with two directions, in which direction does an edge run, and what does the parameter of a point on an edge measure?
 
-**Known.** `siemens_nx.md` §7.1 defines the eight-reference `DATUM_CSYS` lane whose slots 0 and 1 resolve to a `UGS::CSYS` frame and whose slots 2, 3, and 4 resolve through the external-object link table to `model`-section `DatumAxis` objects stating the resolved `FrameValue`, while keeping construction inputs `Unread`.
+**Known.** `siemens_nx.md` §7.1 "**Inputs of a coordinate system.**" defines the path from a `DATUM_CSYS` to the object whose class is the rule, and two rules. §7.1 also defines the eight-reference `DATUM_CSYS` lane whose slots state the resolved `FrameValue`. Another rule is an object of another child of `UGS::XFORM_parms`. The truth of `UGS::DIRR_line_parms` is 0 or 1 for an edge, and the vector can run with or against the direction from the start to the end of the edge in the stored body for each of the two. The parameter of a point on an edge is a `UGS::SCALAR` with a value such as 0, 1, or 0.5. Newer releases hold a version object in `UGS::SO_parms`, whose class `UGS::System::NativeVersioningService` has a field list that is not known, so the definition does not read there.
 
-**Need.** We must identify how the remaining slots, descriptor blocks, and scalar pairs specify the parametric inputs and constraints that construct the frame.
+**Need.** Make a block and a coordinate system with its X axis along an edge and its origin at the end of this edge. Save it. Then reverse the X axis, save, and take the other end, and save. Compare the `UGS::DIRR_line_parms`, the `UGS::SCALAR`, and the FIN senses of the edge. For the other rules, make a coordinate system that is offset from another one, change one distance and then one angle, and compare the objects that the `UGS::XFORM` names.
 
 **Conflict.** Scalar fields, scalar pairs, fixed pairs, and descriptor lanes have separate frames and no serialized input-role relation.
 
-### OM-06. OM registry signature and storage semantics
+### OM-06. Field lists and storage semantics of a class
 
-**Question.** How is the eight-byte class signature constructed, and what semantic domains do class and field storage values represent?
+**Question.** How is the first half of the eight-byte class signature constructed, what own fields does a class have whose field list is not known, and what semantic domains do class and field storage values represent?
 
-**Known.** `siemens_nx.md` §3.3 "A complete `UGS::` class declaration has one storage token, one base token," and §3.3 "The class reference token is a one-based ordinal into the maximal contiguous" define the complete token grammar, opaque signature, section-local reference join, and independently framed plain-name fields.
+**Known.** `siemens_nx.md` §3.3 "A complete `UGS::` class declaration has one storage token, one base token," and §3.3 "The class reference token is a one-based ordinal into the maximal contiguous" define the complete token grammar, section-local reference join, and independently framed plain-name fields. §3.4 "**Field lists.**" defines the second half of the signature, and the field lists of some classes.
 
-**Need.** We must know the complete inputs and algorithm for the class signature and the serialized or runtime relations that assign a storage value to type, cardinality, visibility, access, or object-record binding. A controlled class-registration trace or primary schema definition must supply those relations.
+**Need.** For a class without a field list, save a part before and after one change to an object of the class, compare the fields of its record, and find the lists that agree with the record and the hash. For the storage values, a controlled class-registration trace or primary schema definition must supply the relations that assign them to type, cardinality, visibility, access, or object-record binding.
 
-**Conflict.** A class name can have different signatures, so the name alone does not determine the bytes. Equal storage values and names do not identify one declaration or establish a value grammar. The reference ordinal and field owner ordinal provide structural joins only.
+**Conflict.** A class name can have different signatures, so the name alone does not determine the bytes. Two classes with equal own fields have equal hashes of them. Equal storage values and names do not identify one declaration. The reference ordinal and field owner ordinal provide structural joins only.
 
 ### OM-08. Blend-created faces
 
@@ -322,7 +322,7 @@ prove absence from an earlier construction state.
 
 **Question.** Which bounded native carriers join an assembly, arrangement, and component occurrence to the suppression-control flag, suppression state, optional controlling expression, and arrangement-specific positioning constraints?
 
-**Known.** `siemens_nx.md` §2 "`/Root/part/arrangements` has an `Arrangements` root." defines arrangement identity, default flag, and child order. The unique part-owned `NX_Arrangement` string attribute forms an active-name identity relation. Arrangement state has component occurrences as subjects; expressions remain in the part's current global parameter graph. Positioning constraints can have arrangement-specific state in assemblies.
+**Known.** `siemens_nx.md` §2 "`/Root/part/arrangements` has an `Arrangements` root." defines arrangement identity, default flag, and child order. The unique part-owned `NX_Arrangement` string attribute forms an active-name identity relation. Arrangement state has component occurrences as subjects; expressions remain in the part's current global parameter graph. Positioning constraints can have arrangement-specific state in assemblies. `siemens_nx.md` §7.1 "**Occurrences.** The segment of type 6 holds" gives the state of each component at the last save.
 
 **Need.** We must know the carrier framing, identity references, suppression-control flag, suppression-state discriminator, expression reference, and positioning-constraint relation to construct arrangement-specific component state.
 
@@ -851,6 +851,46 @@ journal rows and the audit rows.
 **Need.** Save one part again in each of several releases, and compare the number of each
 new entry with the release and with the message of its chain.
 
+### OM-6585. Other words of the header record
+
+**Question.** What do the other words of the record behind the HEADER directory state, and which name does each status have?
+
+**Known.** `siemens_nx.md` §2 "The record has 270 words." gives the marks of a part family, the status, and the description. The marks `2` and `4` are on in each part, and `8`, `0x0010`, `0x0800`, and `0x8000` are on in some parts. The status takes the values 0, 1, and 2. The 134 bytes at `+168` have the size of a second length and text, and are zero. The record does not state the encoding of the description.
+
+**Need.** Save a part with each status that the program offers, and compare the word. Save a part with a description in letters behind ASCII on machines with two code pages, and compare the bytes.
+
+### OM-6585A. Values of a material
+
+**Question.** Which unit has a value of a material, such as the density?
+
+**Known.** `siemens_nx.md` §7.1 "**Materials.** A `UGS::PHYS_material`" gives the name, the library, and the bodies. The table holds named `UGS::Part::PropTableEntity::Property` objects. The property `MassDensityConstant` links to a `UGS::Part::Field::ScalarBridge`. This object links to a `UGS::Part::Field::ScalarValue` with a real and a link to a `UGS::Part::Unit::SystemType`, or it holds a row that leads to an expression. The reals of one property have different units in tables of different libraries.
+
+**Need.** Save a part with a material that was made in the part. Change its density, and then the unit of the density, with one change for each save. Compare the value, its unit objects, and the expression.
+
+### OM-6585B. Place of a picture in the part
+
+**Question.** Which fields of a `UGS::Display::RasterImage` place its picture in the model?
+
+**Known.** `siemens_nx.md` §2.3 "A `/Root/display/images/<name>` file entry, where" gives the picture. The display root links to a `UGS::Display::ImageDataTable`. A `UGS::Display::ImageData` holds the path of the source file as a text, and a `UGS::Display::RasterImage` holds a matrix, reals with the size, and colors.
+
+**Need.** Save a part with one picture. Move it, turn it, and change its size, with one change for each save, and compare the record. Save a part with a JPEG and a TIFF picture, and compare the form of each entry with its source file.
+
+### OM-6585C. Row of a part family
+
+**Question.** Which field of a part that was made from a part family names its row in the family table?
+
+**Known.** `siemens_nx.md` §7.1 "A `UGS::PART_family_instance` states that the part" gives the link to the family. The meaning of its two numbers and of its second row is not known.
+
+**Need.** Save two members of one family with three rows, and change the order of the rows in the family. Compare the two numbers, the second row, and the `UGS::FAM_table` of the family part.
+
+### OM-6585D. Other overrides of an instance
+
+**Question.** What does a `UGS::Assy::Core::BasicInstanceOverride` state besides the suppression of its instance, and does an assembly state the suppression that the file of its subassembly makes?
+
+**Known.** `siemens_nx.md` §7.1 "A `UGS::Assy::Core::BasicInstanceOverride` records that" gives its matrices and its path. A `UGS::CONFG_suppress_state` with a number, 1 for suppressed and 0 for not suppressed, states the suppression for an arrangement. An attribute that the assembly gives to the component makes no override. No known record has a deeper occurrence that is suppressed without an override.
+
+**Need.** Save an assembly with a subassembly that suppresses one of its own components, and read that occurrence. Move a component of the subassembly from the assembly, and then suppress it in one of two arrangements, with one change for each save. Compare the two matrices, the numbers behind the path, and the last bytes of the occurrence.
+
 ## 3. Assembly and material data
 
 ### AM-01. Fast-load structure stream
@@ -950,7 +990,7 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Which serialized relation binds a physical material to a Parasolid face identity?
 
-**Known.** `siemens_nx.md` §2.3 "Each `/Root/materialsTif/<name>` file entry contains one TIFF stream." and `siemens_nx.md` §9.4 "The type-81 definition reference selects an attribute class when it equals" define preview and texture assets, the material-texture catalog, and topology-owned Parasolid attributes. `siemens_nx.md` §7.1 "An explicit display-color assignment remains native source metadata." defines the display-color relation; a palette color is not a physical-material assignment.
+**Known.** `siemens_nx.md` §2.3 "Each `/Root/materialsTif/<name>` file entry contains one TIFF stream." and `siemens_nx.md` §9.4 "The type-81 definition reference selects an attribute class when it equals" define preview and texture assets, the material-texture catalog, and topology-owned Parasolid attributes. `siemens_nx.md` §7.1 "An explicit display-color assignment remains native source metadata." defines the display-color relation; a palette color is not a physical-material assignment. `siemens_nx.md` §7.1 "**Materials.** A `UGS::PHYS_material`" binds a material to a body.
 
 **Need.** We must know the relation to assign physical-material state to neutral faces without treating a display color, texture asset, or topology attribute as a material identity.
 ### AM-11. JT 9 high-degree lane count
@@ -982,11 +1022,11 @@ A document with a non-9 major version, non-little-endian byte order, or a segmen
 
 ### AM-13. Material and appearance loss vocabulary
 
-**Question.** Which loss code records the drop of a JT material attribute channel or a physical-material binding that has no neutral transfer?
+**Question.** Which loss code records the drop of a JT material attribute channel that has no neutral transfer?
 
-**Known.** `jt.md` §4 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and `siemens_nx.md` §2.3 transfers the effective diffuse RGBA value to the tessellation source-object color. Material version 1 also transfers ambient, specular, emission, and shininess into `Appearance.properties` using ISO 14306 inhibit bits 0, 2, 3, and 4 (independent of diffuse color). Material version 2 keeps only diffuse RGBA and emits `attribute.display-color-unresolved` because the version-2 inhibit bit positions for ambient, specular, emission, shininess, and reflectivity are not yet established in `jt.md` §4. AM-10 records the missing physical-material binding.
+**Known.** `jt.md` §4 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and `siemens_nx.md` §2.3 transfers the effective diffuse RGBA value to the tessellation source-object color. Material version 1 also transfers ambient, specular, emission, and shininess into `Appearance.properties` using ISO 14306 inhibit bits 0, 2, 3, and 4 (independent of diffuse color). Material version 2 keeps only diffuse RGBA and emits `attribute.display-color-unresolved` because the version-2 inhibit bit positions for ambient, specular, emission, shininess, and reflectivity are not yet established in `jt.md` §4. The codes `material.*` record the drops of a physical material of a body.
 
-**Need.** We must add the code before a dropped emission, specular, or material binding becomes a silent loss.
+**Need.** We must add the code before a dropped emission or specular channel becomes a silent loss.
 
 ### AM-4065. External component source directory resolution
 
