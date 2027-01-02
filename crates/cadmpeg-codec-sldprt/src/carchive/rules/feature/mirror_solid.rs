@@ -1,6 +1,7 @@
 //! The mirrored body feature (`moMirrorSolid_c`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::super::super::reader::{bad, Reader, Res, WalkedMirror, V};
 use super::super::{contact, with_flag};
@@ -98,7 +99,7 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
     // The first word is i32 `-1` or u32 `0`.
     selector_with_zero_words(r, "mirror body tail")?;
     let slots = r.u32()?;
-    let mut tail = vec![0; 6];
+    let mut tail = [0; 6].to_vec();
     tail.extend_from_slice(&[1, 1]);
     tail.extend_from_slice(&[0; 9]);
     let bare =

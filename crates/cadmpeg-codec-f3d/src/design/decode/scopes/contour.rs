@@ -1,7 +1,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::parameter_scope::ParameterScopeSources;
-use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed};
+use super::sheet_metal_rule::{linked_settings_rule, local, rule_values};
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
     sheet_metal_contour_compact_carrier as carrier_layout,
@@ -51,7 +51,7 @@ fn slot(
         };
         if !versions
             .iter()
-            .any(|version| typed(types, reference.value, guid, *version))
+            .any(|version| types.version_of(reference.value, guid) == Some(*version))
             || !scope.names_record(reference.value)
         {
             continue;
@@ -94,10 +94,7 @@ fn distance_owner(
     {
         return Some(false);
     }
-    types
-        .get(u64::from(index))
-        .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(OWNER_GUID))
-        .then_some(true)
+    types.is(index, OWNER_GUID).then_some(true)
 }
 
 fn travel(
@@ -184,12 +181,12 @@ fn operation(
     if scope.kind() != DesignFeatureKind::ContourFlange {
         return None;
     }
-    if typed(types, scope.record_index, CONTOUR_GUID, current::VERSION) {
+    if types.version_of(scope.record_index, CONTOUR_GUID) == Some(current::VERSION) {
         return current::operation(bytes, records, scope, types, sources);
     }
     if ![3, 4, 6]
         .into_iter()
-        .any(|version| typed(types, scope.record_index, CONTOUR_GUID, version))
+        .any(|version| types.version_of(scope.record_index, CONTOUR_GUID) == Some(version))
     {
         return None;
     }

@@ -4,6 +4,8 @@
 //!
 //! `siemens_nx.md` §7.1 "**Combined bodies.**" states them.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::BTreeSet;
 
 use super::core_reader::literal;
@@ -42,7 +44,10 @@ pub(crate) fn operation_bodies(
     operations: &[(usize, OperationPayload<'_>)],
 ) -> Vec<OperationBodies> {
     let Some(objects) = ObjectStarts::read(section) else {
-        return vec![OperationBodies::default(); operations.len()];
+        return operations
+            .iter()
+            .map(|_| OperationBodies::default())
+            .collect();
     };
     let is_body = |body: &usize| {
         objects

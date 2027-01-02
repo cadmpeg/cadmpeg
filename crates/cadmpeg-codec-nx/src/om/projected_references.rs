@@ -2,6 +2,7 @@
 //! Complete projected-curve storage graphs in serialized reference order.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
@@ -44,7 +45,7 @@ fn read_projected(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveRef
     let max_pairs = remaining.checked_div(31_usize)?;
     (pairs > 0 && pairs <= max_pairs).then_some(())?;
     let element_leader = leader.checked_add(1)?;
-    let mut references = Vec::with_capacity(pairs.checked_mul(2)?.checked_add(1)?);
+    let mut references = Vec::new();
     for _ in 0..pairs {
         r.fixed(&[element_leader])?;
         r.fixed(&CPROJ_ELEMENT_PREFIX)?;

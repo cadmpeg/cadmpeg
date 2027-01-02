@@ -2,6 +2,8 @@
 //! Terminal datum-plane index lanes with derived token positions.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::compact::{
     byte_len_sum, CheckedOffset, CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex,

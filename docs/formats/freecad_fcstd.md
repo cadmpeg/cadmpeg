@@ -3021,11 +3021,11 @@ FreeCAD rejects a pitch outside [-90, 90] degrees, so an expression that gives
 Validation checks support identity, finite matrices, and the native effective-frame rule. Each named attachment
 carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList` with one
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
-FreeCAD before 1.0 names the property `Support`. An object with `MapMode` can use that name in
-place of `AttachmentSupport`, with the same carrier grammar or as an `App::PropertyLinkSub`
-with one `LinkSub` value, which is a list of one link. A sketch of an early version has such a
-link and no `MapMode`: the link names the flat face of the sketch, and the mode is `FlatFace`. An
-object that has both names restores them in file order (`src/App/PropertyContainer.cpp`,
+FreeCAD before 1.0 names the property `Support`. An object that FreeCAD can attach uses that
+name in place of `AttachmentSupport`, with the same carrier grammar or as an
+`App::PropertyLinkSub` with one `LinkSub` value, which is a list of one link. Such a link with no
+`MapMode` names a flat face, and the mode is `FlatFace`, for a sketch and for each other type
+that has the attach extension. An object that has both names restores them in file order (`src/App/PropertyContainer.cpp`,
 `Restore`; `src/Mod/Part/App/AttachExtension.cpp`, `extensionHandleChangedPropertyName`): a
 non-dynamic legacy `Support` of type `PropertyLinkSub` or `PropertyLinkSubList` overwrites
 `AttachmentSupport` only when it is non-empty (and a `PropertyLinkSub` form also sets `MapMode`

@@ -8,6 +8,9 @@ use std::f64::consts::PI;
 const TOLERANCE: f64 = 1.0e-9;
 const MAJOR: f64 = 8.0;
 const MINOR: f64 = 3.0;
+const RADII: [f64; 2] = [MAJOR, MINOR];
+/// The radii of a torus that meets itself on its axis.
+const WIDE_TUBE: [f64; 2] = [3.0, 4.0];
 const STEPS: u32 = 80;
 
 /// The axis and the reference direction of a torus about (5, -3, 10).
@@ -25,33 +28,47 @@ fn center() -> Point3 {
     Point3::new(5.0, -3.0, 10.0)
 }
 
-fn torus([axis, reference]: Axes, minor: f64) -> TorusSurface {
-    TorusSurface::try_new(center(), axis, reference, MAJOR, minor).unwrap()
+fn torus(axes: Axes, minor: f64) -> TorusSurface {
+    torus_of([MAJOR, minor], axes)
+}
+
+fn torus_of([major, minor]: [f64; 2], [axis, reference]: Axes) -> TorusSurface {
+    TorusSurface::try_new(center(), axis, reference, major, minor).unwrap()
 }
 
 fn radial([axis, reference]: Axes, turn: f64) -> Vector3 {
     reference.scale(turn.cos()) + axis.cross(reference).scale(turn.sin())
 }
 
-fn point(axes: Axes, turn: f64, tube: f64) -> Point3 {
+fn point([major, minor]: [f64; 2], axes: Axes, turn: f64, tube: f64) -> Point3 {
     center()
-        .translated(radial(axes, turn), MAJOR + MINOR * tube.cos())
-        .translated(axes[0], MINOR * tube.sin())
+        .translated(radial(axes, turn), major + minor * tube.cos())
+        .translated(axes[0], minor * tube.sin())
 }
 
 /// The four arcs around the patch over `turn` and `tube`, counterclockwise
 /// about the normal out of the tube, or against it.
 fn sides(axes: Axes, turn: [f64; 2], tube: [f64; 2], is_reversed: bool) -> Vec<Side> {
+    sides_of(RADII, axes, [turn, tube], is_reversed)
+}
+
+fn sides_of(
+    radii: [f64; 2],
+    axes: Axes,
+    [turn, tube]: [[f64; 2]; 2],
+    is_reversed: bool,
+) -> Vec<Side> {
+    let [major, minor] = radii;
     let about = |at: f64| {
-        let middle = center().translated(axes[0], MINOR * at.sin());
-        CircleCurve::try_new(middle, axes[0], axes[1], MAJOR + MINOR * at.cos()).unwrap()
+        let middle = center().translated(axes[0], minor * at.sin());
+        CircleCurve::try_new(middle, axes[0], axes[1], major + minor * at.cos()).unwrap()
     };
     let around = |at: f64| {
         let out = radial(axes, at);
-        let middle = center().translated(out, MAJOR);
-        CircleCurve::try_new(middle, out.cross(axes[0]), out, MINOR).unwrap()
+        let middle = center().translated(out, major);
+        CircleCurve::try_new(middle, out.cross(axes[0]), out, minor).unwrap()
     };
-    let corner = |i: usize, k: usize| point(axes, turn[i], tube[k]);
+    let corner = |i: usize, k: usize| point(radii, axes, turn[i], tube[k]);
     let ends = [
         (about(tube[0]), turn, [corner(0, 0), corner(1, 0)]),
         (around(turn[1]), tube, [corner(1, 0), corner(1, 1)]),
@@ -81,21 +98,21 @@ fn bounds(points: impl IntoIterator<Item = Point3>) -> [[f64; 3]; 2] {
     [low, high]
 }
 
-fn assert_bounds(axes: Axes, turn: [f64; 2], tube: [f64; 2]) {
+fn assert_bounds(radii: [f64; 2], axes: Axes, turn: [f64; 2], tube: [f64; 2]) {
     let grid = |turns: Vec<f64>, tubes: Vec<f64>| {
         turns
             .into_iter()
             .flat_map(move |turn| {
                 let at = tubes.clone().into_iter();
-                at.map(move |tube| point(axes, turn, tube))
+                at.map(move |tube| point(radii, axes, turn, tube))
             })
             .collect::<Vec<_>>()
     };
     let patch = bounds(grid(spread(turn).collect(), spread(tube).collect()));
     let mut points = grid(turn.to_vec(), spread(tube).collect());
     points.extend(grid(spread(turn).collect(), tube.to_vec()));
-    let sides = sides(axes, turn, tube, false);
-    points.extend(extremes(&torus(axes, MINOR), Sense::Forward, &sides).unwrap());
+    let sides = sides_of(radii, axes, [turn, tube], false);
+    points.extend(extremes(&torus_of(radii, axes), Sense::Forward, &sides).unwrap());
     let stated = bounds(points);
     for index in 0..3 {
         let low = patch[0][index] - stated[0][index];
@@ -114,10 +131,27 @@ fn a_patch_lies_in_the_box_of_its_sides_and_its_extreme_points() {
     for axes in [level(), slanted()] {
         for turn in [[PI, 2.0 * PI], [0.3, 1.2], [-2.0, 2.5]] {
             for tube in [[PI, 1.5 * PI], [-0.7, 0.9], [0.5, 4.0], [-2.5, 2.5]] {
-                assert_bounds(axes, turn, tube);
+                assert_bounds(RADII, axes, turn, tube);
             }
         }
     }
+}
+
+#[test]
+fn a_patch_off_the_axis_of_a_torus_that_meets_itself_has_its_own_box() {
+    for axes in [level(), slanted()] {
+        for turn in [[0.3, 1.2], [-2.0, 2.5]] {
+            for tube in [[0.0, 0.5 * PI], [-0.7, 0.9], [0.5, 2.2]] {
+                assert_bounds(WIDE_TUBE, axes, turn, tube);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_patch_through_the_axis_of_a_torus_states_no_points() {
+    let sides = sides_of(WIDE_TUBE, level(), [[0.3, 1.2], [0.9, 3.9]], false);
+    assert!(extremes(&torus_of(WIDE_TUBE, level()), Sense::Forward, &sides).is_none());
 }
 
 /// The patch lies between the center circle of the torus and its inner side,
@@ -153,16 +187,16 @@ fn a_loop_that_leaves_the_patch_out_states_no_points() {
 #[test]
 fn sides_that_do_not_close_a_patch_state_no_points() {
     let (turn, tube) = ([0.3, 1.2], [PI, 1.5 * PI]);
-    let sides_of = |turn, tube| sides(level(), turn, tube, false);
+    let around = |turn, tube| sides(level(), turn, tube, false);
     let shown = |sides: &[Side]| extremes(&torus(level(), MINOR), Sense::Forward, sides).is_some();
-    let whole = sides_of(turn, tube);
+    let whole = around(turn, tube);
     assert!(shown(&whole));
     assert!(!shown(&whole[..3]));
     for (index, foreign) in [
-        (1, sides_of([0.3, 1.1], tube)),
-        (2, sides_of(turn, [PI, 1.6 * PI])),
+        (1, around([0.3, 1.1], tube)),
+        (2, around(turn, [PI, 1.6 * PI])),
     ] {
-        let mut mixed = sides_of(turn, tube);
+        let mut mixed = around(turn, tube);
         mixed[index] = foreign.into_iter().nth(index).unwrap();
         assert!(!shown(&mixed), "{index}");
     }

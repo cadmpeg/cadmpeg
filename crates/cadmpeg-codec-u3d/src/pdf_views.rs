@@ -6,6 +6,8 @@
 //! (`/N`). Fuzzy matching or spatial proximity is never used.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -187,15 +189,15 @@ pub(crate) fn convert_pdf_matrix_12(m: [f64; 12], scale_to_mm: f64) -> Option<Tr
     if !scale_to_mm.is_finite() || scale_to_mm <= 0.0 || !m.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
-        + m[2] * (m[3] * m[7] - m[4] * m[6]);
+    let [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11] = m;
+    let det = m0 * (m4 * m8 - m5 * m7) - m1 * (m3 * m8 - m5 * m6) + m2 * (m3 * m7 - m4 * m6);
     if !det.is_finite() || det.abs() < MIN_AFFINE_DET {
         return None;
     }
     let rows = [
-        [m[0], m[3], m[6], m[9] * scale_to_mm],
-        [m[1], m[4], m[7], m[10] * scale_to_mm],
-        [m[2], m[5], m[8], m[11] * scale_to_mm],
+        [m0, m3, m6, m9 * scale_to_mm],
+        [m1, m4, m7, m10 * scale_to_mm],
+        [m2, m5, m8, m11 * scale_to_mm],
     ];
     Transform::affine(rows)
 }

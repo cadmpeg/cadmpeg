@@ -6,6 +6,7 @@
 //! them.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,7 +77,7 @@ pub(crate) fn pattern_members(
         .then(|| History::read(section, operations))
         .flatten();
     let Some(history) = history else {
-        return vec![None; operations.len()];
+        return operations.iter().map(|_| None).collect();
     };
     operations
         .iter()

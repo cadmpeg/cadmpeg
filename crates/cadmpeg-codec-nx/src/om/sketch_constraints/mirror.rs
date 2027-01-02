@@ -2,6 +2,7 @@
 //! Parser and verifier for entity-list-free `(0x27, 0x2a)` mirror sketch
 //! constraints and shared symmetry verification for `(0x0c, 0x1d)`.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::design::ids::SketchEntityId;

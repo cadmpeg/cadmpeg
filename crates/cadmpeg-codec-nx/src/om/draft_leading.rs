@@ -2,6 +2,8 @@
 //! Draft leading index frames with token positions derived from their encodings.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::compact::{
     CheckedOffset, CompactIndexAtom, CompactIndexTarget, CountedIndexMembers, PositionedIndex,
@@ -116,4 +118,24 @@ pub(crate) fn scan(record: OperationPayload<'_>) -> Option<DraftLeadingLane> {
     r.fixed(&[0x01, 0x02])?;
 
     DraftLeadingLane::<(), usize>::new(indices, record.payload_offset())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Reader;
+
+    #[test]
+    fn reader_rejects_truncated_and_oversized_counts_without_panicking() {
+        let sample = [0x01_u8, 0xff, 0x01, 0x02];
+        for end in 0..sample.len() {
+            let mut r = Reader {
+                bytes: &sample[..end],
+                at: 0,
+            };
+            assert!(r.fixed(&sample).is_none());
+        }
+        let mut r = Reader { bytes: &[], at: 0 };
+        assert!(r.byte().is_none());
+        assert!(r.compact().is_none());
+    }
 }

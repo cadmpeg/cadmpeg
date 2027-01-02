@@ -322,7 +322,7 @@ prove absence from an earlier construction state.
 
 **Question.** Which bounded native carriers join an assembly, arrangement, and component occurrence to the suppression-control flag, suppression state, optional controlling expression, and arrangement-specific positioning constraints?
 
-**Known.** `siemens_nx.md` §2 "`/Root/part/arrangements` has an `Arrangements` root." defines arrangement identity, default flag, and child order. The unique part-owned `NX_Arrangement` string attribute forms an active-name identity relation. Arrangement state has component occurrences as subjects; expressions remain in the part's current global parameter graph. Positioning constraints can have arrangement-specific state in assemblies.
+**Known.** `siemens_nx.md` §2 "`/Root/part/arrangements` has an `Arrangements` root." defines arrangement identity, default flag, and child order. The unique part-owned `NX_Arrangement` string attribute forms an active-name identity relation. Arrangement state has component occurrences as subjects; expressions remain in the part's current global parameter graph. Positioning constraints can have arrangement-specific state in assemblies. `siemens_nx.md` §7.1 "**Occurrences.** The segment of type 6 holds" gives the state of each component at the last save.
 
 **Need.** We must know the carrier framing, identity references, suppression-control flag, suppression-state discriminator, expression reference, and positioning-constraint relation to construct arrangement-specific component state.
 
@@ -864,6 +864,46 @@ reads the native object records with that form and the model objects from byte 1
 **Need.** Save a part with a drawing and an assembly. Read each object table both ways, and
 compare the records, the object IDs and the references that resolve.
 
+### OM-6585. Other words of the header record
+
+**Question.** What do the other words of the record behind the HEADER directory state, and which name does each status have?
+
+**Known.** `siemens_nx.md` §2 "The record has 270 words." gives the marks of a part family, the status, and the description. The marks `2` and `4` are on in each part, and `8`, `0x0010`, `0x0800`, and `0x8000` are on in some parts. The status takes the values 0, 1, and 2. The 134 bytes at `+168` have the size of a second length and text, and are zero. The record does not state the encoding of the description.
+
+**Need.** Save a part with each status that the program offers, and compare the word. Save a part with a description in letters behind ASCII on machines with two code pages, and compare the bytes.
+
+### OM-6585A. Values of a material
+
+**Question.** Which unit has a value of a material, such as the density?
+
+**Known.** `siemens_nx.md` §7.1 "**Materials.** A `UGS::PHYS_material`" gives the name, the library, and the bodies. The table holds named `UGS::Part::PropTableEntity::Property` objects. The property `MassDensityConstant` links to a `UGS::Part::Field::ScalarBridge`. This object links to a `UGS::Part::Field::ScalarValue` with a real and a link to a `UGS::Part::Unit::SystemType`, or it holds a row that leads to an expression. The reals of one property have different units in tables of different libraries.
+
+**Need.** Save a part with a material that was made in the part. Change its density, and then the unit of the density, with one change for each save. Compare the value, its unit objects, and the expression.
+
+### OM-6585B. Place of a picture in the part
+
+**Question.** Which fields of a `UGS::Display::RasterImage` place its picture in the model?
+
+**Known.** `siemens_nx.md` §2.3 "A `/Root/display/images/<name>` file entry, where" gives the picture. The display root links to a `UGS::Display::ImageDataTable`. A `UGS::Display::ImageData` holds the path of the source file as a text, and a `UGS::Display::RasterImage` holds a matrix, reals with the size, and colors.
+
+**Need.** Save a part with one picture. Move it, turn it, and change its size, with one change for each save, and compare the record. Save a part with a JPEG and a TIFF picture, and compare the form of each entry with its source file.
+
+### OM-6585C. Row of a part family
+
+**Question.** Which field of a part that was made from a part family names its row in the family table?
+
+**Known.** `siemens_nx.md` §7.1 "A `UGS::PART_family_instance` states that the part" gives the link to the family. The meaning of its two numbers and of its second row is not known.
+
+**Need.** Save two members of one family with three rows, and change the order of the rows in the family. Compare the two numbers, the second row, and the `UGS::FAM_table` of the family part.
+
+### OM-6585D. Other overrides of an instance
+
+**Question.** What does a `UGS::Assy::Core::BasicInstanceOverride` state besides the suppression of its instance, and does an assembly state the suppression that the file of its subassembly makes?
+
+**Known.** `siemens_nx.md` §7.1 "A `UGS::Assy::Core::BasicInstanceOverride` records that" gives its matrices and its path. A `UGS::CONFG_suppress_state` with a number, 1 for suppressed and 0 for not suppressed, states the suppression for an arrangement. An attribute that the assembly gives to the component makes no override. No known record has a deeper occurrence that is suppressed without an override.
+
+**Need.** Save an assembly with a subassembly that suppresses one of its own components, and read that occurrence. Move a component of the subassembly from the assembly, and then suppress it in one of two arrangements, with one change for each save. Compare the two matrices, the numbers behind the path, and the last bytes of the occurrence.
+
 ## 3. Assembly and material data
 
 ### AM-01. Fast-load structure stream
@@ -963,7 +1003,7 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Which serialized relation binds a physical material to a Parasolid face identity?
 
-**Known.** `siemens_nx.md` §2.3 "Each `/Root/materialsTif/<name>` file entry contains one TIFF stream." and `siemens_nx.md` §9.4 "The type-81 definition reference selects an attribute class when it equals" define preview and texture assets, the material-texture catalog, and topology-owned Parasolid attributes. `siemens_nx.md` §7.1 "An explicit display-color assignment remains native source metadata." defines the display-color relation; a palette color is not a physical-material assignment.
+**Known.** `siemens_nx.md` §2.3 "Each `/Root/materialsTif/<name>` file entry contains one TIFF stream." and `siemens_nx.md` §9.4 "The type-81 definition reference selects an attribute class when it equals" define preview and texture assets, the material-texture catalog, and topology-owned Parasolid attributes. `siemens_nx.md` §7.1 "An explicit display-color assignment remains native source metadata." defines the display-color relation; a palette color is not a physical-material assignment. `siemens_nx.md` §7.1 "**Materials.** A `UGS::PHYS_material`" binds a material to a body.
 
 **Need.** We must know the relation to assign physical-material state to neutral faces without treating a display color, texture asset, or topology attribute as a material identity.
 ### AM-11. JT 9 high-degree lane count
@@ -995,11 +1035,11 @@ A document with a non-9 major version, non-little-endian byte order, or a segmen
 
 ### AM-13. Material and appearance loss vocabulary
 
-**Question.** Which loss code records the drop of a JT material attribute channel or a physical-material binding that has no neutral transfer?
+**Question.** Which loss code records the drop of a JT material attribute channel that has no neutral transfer?
 
-**Known.** `jt.md` §4 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and `siemens_nx.md` §2.3 transfers the effective diffuse RGBA value to the tessellation source-object color. Material version 1 also transfers ambient, specular, emission, and shininess into `Appearance.properties` using ISO 14306 inhibit bits 0, 2, 3, and 4 (independent of diffuse color). Material version 2 keeps only diffuse RGBA and emits `attribute.display-color-unresolved` because the version-2 inhibit bit positions for ambient, specular, emission, shininess, and reflectivity are not yet established in `jt.md` §4. AM-10 records the missing physical-material binding.
+**Known.** `jt.md` §4 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and `siemens_nx.md` §2.3 transfers the effective diffuse RGBA value to the tessellation source-object color. Material version 1 also transfers ambient, specular, emission, and shininess into `Appearance.properties` using ISO 14306 inhibit bits 0, 2, 3, and 4 (independent of diffuse color). Material version 2 keeps only diffuse RGBA and emits `attribute.display-color-unresolved` because the version-2 inhibit bit positions for ambient, specular, emission, shininess, and reflectivity are not yet established in `jt.md` §4. The codes `material.*` record the drops of a physical material of a body.
 
-**Need.** We must add the code before a dropped emission, specular, or material binding becomes a silent loss.
+**Need.** We must add the code before a dropped emission or specular channel becomes a silent loss.
 
 ### AM-4065. External component source directory resolution
 

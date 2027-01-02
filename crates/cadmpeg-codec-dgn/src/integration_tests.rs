@@ -8,13 +8,14 @@ use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, InspectOption
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetContent;
-use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::ContainerKind;
 
 use crate::loss::DgnLossCode;
 use crate::test_support::{
-    build_cfb, build_ole_property_set, build_v7_tcb, build_v8_header_stream, f64_to_vax_d_float,
-    synthetic_v7_document, synthetic_v8_document, vt_cf_dib, vt_i2, zlib_compress, CfbNode,
+    build_cfb, build_ole_property_set, build_v7_element, build_v7_tcb, build_v8_header_stream,
+    f64_to_vax_d_float, synthetic_v7_document, synthetic_v8_document, vt_cf_dib, vt_i2,
+    zlib_compress, CfbNode,
 };
 use crate::v7::vax_d_float_to_f64;
 use crate::DgnCodec;
@@ -355,5 +356,86 @@ fn a_v8_stream_with_a_broken_chain_is_given_up_and_reported_once() {
             .filter(|note| note.code.local_code() == "record.unreadable")
             .count(),
         1
+    );
+}
+
+#[test]
+fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_v8_container() {
+    use cadmpeg_core::decode::{DecodePolicy, LimitScope};
+
+    let v8 = synthetic_v8_document(true);
+    for len in [0usize, 1, 8, 64, v8.len() / 2, v8.len() - 1] {
+        let slice = v8.get(..len).unwrap_or(&v8);
+        drop(DgnCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        drop(DgnCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+    }
+
+    let mut part_policy = DecodePolicy::default();
+    part_policy.limits.max_decompressed_bytes_per_expand = 8;
+    let decoded = DgnCodec
+        .decode(
+            &mut Cursor::new(&v8),
+            &DecodeOptions {
+                policy: part_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("per-part expand cap must not abort DGN V8 decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| DgnLossCode::MetadataUnreadable.matches(loss)));
+
+    let mut session_policy = DecodePolicy::default();
+    session_policy.limits.max_input_bytes = 0;
+    let err = DgnCodec
+        .decode(
+            &mut Cursor::new(&v8),
+            &DecodeOptions {
+                policy: session_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}
+
+#[test]
+fn detects_and_decodes_v7_tcb_with_high_word0_flags() {
+    let mut tcb = build_v7_tcb(true, 10, 100, *b"mm", *b"su", [0.0, 0.0, 0.0]);
+    tcb[0] = 0xC8;
+    let mut doc = tcb;
+    doc.extend_from_slice(&build_v7_element(8, 0, false, 176));
+    doc.extend_from_slice(&0xFFFF_u16.to_le_bytes());
+
+    assert_eq!(detect_bytes(&doc), Confidence::High);
+    let decoded = decode_bytes(&doc, DecodeDepth::Design);
+    let source = decoded.ir().source.as_ref().expect("source meta");
+    assert_eq!(
+        source.dialects().unwrap().primary().dialect().as_str(),
+        "dgn:v7"
+    );
+    assert_eq!(
+        source.attributes.get("dgn.version").map(String::as_str),
+        Some("v7")
+    );
+    assert_eq!(
+        source
+            .attributes
+            .get("dgn.v7.dimension")
+            .map(String::as_str),
+        Some("3")
+    );
+    assert_eq!(
+        source
+            .attributes
+            .get("dgn.v7.has_eof_sentinel")
+            .map(String::as_str),
+        Some("true")
     );
 }

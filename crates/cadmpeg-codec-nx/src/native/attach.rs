@@ -36,6 +36,7 @@ pub(super) mod expressions;
 pub(super) mod feature_projection;
 mod lineage;
 mod model_projection;
+mod part_images;
 mod pattern_records;
 mod saved_views;
 mod sketch_frame;
@@ -150,7 +151,7 @@ fn attach_container_payloads(
         )?;
     }
     attach_jpeg_preview_assets(ctx, ir, scan, annotations, unknowns, losses)?;
-    Ok(())
+    part_images::attach(ctx, ir, scan, annotations, unknowns, losses)
 }
 
 fn attach_indexed_om_unknowns(
@@ -229,7 +230,9 @@ pub(super) fn attach(
     losses: &mut Vec<LossNote>,
 ) -> Result<(History, Vec<GivenUpPart>), CodecError> {
     let snapshot = AttachSnapshot::capture(ir, annotations, unknowns, losses);
-    match attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses) {
+    match ctx
+        .run_part(|| attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses))?
+    {
         Ok(history) => {
             let mut given_up = Vec::new();
             for (entry, kind, refusal, label) in [
@@ -276,7 +279,6 @@ pub(super) fn attach(
             }
             Ok((history, given_up))
         }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
             let attached = snapshot.attached_records(token, ir, unknowns);
             snapshot.restore(ir, annotations, unknowns, losses);
@@ -490,7 +492,7 @@ fn attach_records(
         losses,
         TypedNative::Available,
     )?;
-    assembly_occurrences::attach(ctx, ir, model, losses)?;
+    assembly_occurrences::attach(ctx, ir, (model, scan), losses)?;
     for section in &model.om.object_record_identity_bounded_sections {
         losses.push(section.loss());
     }

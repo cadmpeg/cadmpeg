@@ -5,6 +5,7 @@
 //! `siemens_nx.md` §7.1 "**Edge names.**" and "**Picked edges.**" state them.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::BTreeMap;
 
@@ -56,7 +57,7 @@ pub(crate) fn picked_edges(
         .then(|| ObjectStarts::read(section))
         .flatten();
     let Some(objects) = objects else {
-        return vec![None; operations.len()];
+        return operations.iter().map(|_| None).collect();
     };
     let holders = operations
         .iter()

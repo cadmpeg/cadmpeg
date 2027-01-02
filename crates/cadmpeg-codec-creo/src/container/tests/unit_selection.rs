@@ -3,7 +3,7 @@ use super::super::{binary_principal_unit_in_sections, scan_sections, BinaryUnitS
 
 fn select_from_sections(sections: &[(&str, Vec<u8>)]) -> BinaryUnitSelection {
     let bytes = crate::test_support::build_prt("test", sections);
-    let parsed = scan_sections(&bytes, 0).expect("scan fixture sections");
+    let parsed = scan_sections(&bytes, 0);
     binary_principal_unit_in_sections(&parsed)
 }
 

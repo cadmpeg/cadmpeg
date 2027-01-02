@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prefix-anchored FSET compact-index lanes, without a target namespace.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::compact::{CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex};
 use super::operation_record::OperationPayload;

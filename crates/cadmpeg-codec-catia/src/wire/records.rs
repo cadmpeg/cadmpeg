@@ -7,6 +7,7 @@
 //! degree-5 UV jet decoder (`parse_consolidated_pcurve`). Nothing here depends
 //! on a `families` module; the family decoders consume it downward.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -911,7 +912,8 @@ impl LogicalExtents {
     }
 
     pub(crate) fn from_ranges(ranges: Vec<Range<usize>>) -> Option<Self> {
-        let mut starts = Vec::with_capacity(ranges.len());
+        let mut starts = Vec::new();
+        starts.try_reserve_exact(ranges.len()).ok()?;
         let mut length = 0usize;
         for range in &ranges {
             starts.push(length);
@@ -1090,7 +1092,10 @@ fn stream_bytes_inner<'a>(
     if let Some((ctx, operation)) = charge {
         ctx.retain_bytes(u64_from_index(length), operation)?;
     }
-    let mut bytes = Vec::with_capacity(length);
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|_| CodecError::malformed("CATIA logical range allocation failed"))?;
     bytes.extend_from_slice(first);
     if append_ranges(&mut bytes, data, pieces).is_none() || bytes.len() != length {
         return Ok(None);

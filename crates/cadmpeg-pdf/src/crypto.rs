@@ -195,10 +195,9 @@ impl Md5 {
         let mut words = [0_u32; 16];
         for (i, slot) in words.iter_mut().enumerate() {
             if let Some(start) = i.checked_mul(4) {
-                if let Some(slice) = block.get(start..).and_then(|s| s.get(..4)) {
-                    let arr = [slice[0], slice[1], slice[2], slice[3]];
+                if let Some(&[b0, b1, b2, b3]) = block.get(start..).and_then(|s| s.get(..4)) {
                     // endian-exception: reconstructed-scalar
-                    *slot = u32::from_le_bytes(arr);
+                    *slot = u32::from_le_bytes([b0, b1, b2, b3]);
                 }
             }
         }

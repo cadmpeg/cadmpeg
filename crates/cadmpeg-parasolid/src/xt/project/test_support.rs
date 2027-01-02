@@ -62,12 +62,7 @@ pub fn orient_edge_range(
             geometry,
             curve,
             range,
-            ends: EdgeEnds::new(
-                [start, end],
-                edge_tolerance,
-                None,
-                ir.tolerances.linear.get(),
-            ),
+            ends: EdgeEnds::new([start, end], edge_tolerance, None, ir.tolerances.linear),
             procedural_curve,
         },
         &mut curve_point_cache,

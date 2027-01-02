@@ -2,6 +2,8 @@
 //! Compressed stream frame.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::compression::inflate_zlib_exact;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View};
@@ -74,7 +76,11 @@ pub(crate) fn payload<'a>(
     let mut remaining = available;
     for block in &blocks {
         let take = remaining.min(block.window().len());
-        writer.write(&block.window()[..take])?;
+        let slice = block
+            .window()
+            .get(..take)
+            .ok_or_else(|| CodecError::Malformed("frame block shorter than slice length".into()))?;
+        writer.write(slice)?;
         remaining = remaining
             .checked_sub(take)
             .ok_or_else(|| CodecError::Malformed("frame write exceeded remaining bytes".into()))?;

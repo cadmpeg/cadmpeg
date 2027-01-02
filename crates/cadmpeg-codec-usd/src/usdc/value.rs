@@ -7,6 +7,8 @@
 //! whose scalar and array values use the value syntax of the text grammar.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeSet;
 
@@ -312,7 +314,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
     }
 
     fn element(&self, view: &mut View<'_>, kind: ValueType) -> Result<Value, CodecError> {
-        let mut components = Vec::with_capacity(kind.shape.components());
+        let mut components = Vec::new();
         for _ in 0..kind.shape.components() {
             components.push(self.component(view, kind.component)?);
         }
@@ -320,10 +322,10 @@ impl<'s, 'a> Unpacker<'s, 'a> {
     }
 
     fn inline_component(&self, bits: u32, component: Component) -> Result<Value, CodecError> {
-        let bytes = bits.to_le_bytes();
+        let [first_byte, ..] = bits.to_le_bytes();
         Ok(match component {
-            Component::Bool => bool_value(bytes[0] != 0),
-            Component::U8 => integer(i128::from(bytes[0])),
+            Component::Bool => bool_value(first_byte != 0),
+            Component::U8 => integer(i128::from(first_byte)),
             Component::I32 => integer(i128::from(bits.cast_signed())),
             Component::U32 => integer(i128::from(bits)),
             Component::I64 => integer(i128::from(bits.cast_signed())),
@@ -363,10 +365,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 ),
                 Shape::Matrix(order) => {
                     let rows = order.rows();
-                    let total = rows
-                        .checked_mul(rows)
-                        .ok_or_else(|| malformed("a matrix size overflows"))?;
-                    let mut components = Vec::with_capacity(total);
+                    let mut components = Vec::new();
                     for row in 0..rows {
                         for column in 0..rows {
                             components.push(if row == column {
