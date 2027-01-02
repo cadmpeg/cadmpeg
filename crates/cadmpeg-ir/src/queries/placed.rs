@@ -16,7 +16,7 @@ use crate::document::Model;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::{ProductDefinition, Storage};
 use crate::queries::presence::Absence;
-use crate::queries::{EditError, Placement, Shows};
+use crate::queries::{Placement, Shows, Standing};
 use crate::transform::Transform;
 
 /// The most occurrence paths and the most placed bodies that a walk of an
@@ -108,15 +108,6 @@ pub enum Visited<'path, 'ir> {
         /// The reason.
         absence: Absence,
     },
-    /// A part of the current state that the document does not state in full:
-    /// below `chain`, the values under it show.
-    Unresolved {
-        /// The occurrences from the root definition to the first instance
-        /// that the reason holds for.
-        chain: &'path [&'ir OccurrenceId],
-        /// The reason.
-        error: &'path EditError,
-    },
 }
 
 /// Why the instances of a document do not resolve.
@@ -154,17 +145,17 @@ pub struct EnumerationFailure {
 /// The bodies of a document that the walk has placed.
 struct Placed<'ir> {
     held: BTreeMap<&'ir str, &'ir BodyId>,
-    instances: Vec<PlacedInstance<'ir>>,
+    instances: Vec<Standing<'ir, PlacedInstance<'ir>>>,
 }
 
 impl<'ir> Placed<'ir> {
     fn add(
         &mut self,
-        bodies: &[BodyId],
+        bodies: Standing<'ir, &[BodyId]>,
         chain: &[&'ir OccurrenceId],
         placement: Place<'ir>,
     ) -> Result<(), EnumerationFailure> {
-        for body in bodies {
+        for body in bodies.or_as_held() {
             let Some(&body) = self.held.get(body.as_str()) else {
                 continue;
             };
@@ -175,27 +166,30 @@ impl<'ir> Placed<'ir> {
                     entity: Some(last.unwrap_or(body.as_str()).to_owned()),
                 });
             }
-            self.instances.push(PlacedInstance {
+            let instance = PlacedInstance {
                 body,
                 chain: chain.to_vec(),
                 placement,
-            });
+            };
+            self.instances
+                .push(Standing::new(instance, bodies.reason()));
         }
         Ok(())
     }
 }
 
 /// Every placed instance of a body in the current state of `ir`. `visit` sees
-/// what the state leaves unresolved, and then each instance of a definition
-/// and each absent occurrence, an outer one before those inside it.
+/// each instance of a definition and each absent occurrence, an outer one
+/// before those inside it. An instance that the document leaves open is placed,
+/// or absent, as the records hold it.
 ///
 /// # Errors
 ///
 /// Refuses a placement that does not resolve.
 pub fn placed_instances<'ir>(
     ir: &'ir CadIr,
-    visit: &mut dyn FnMut(Visited<'_, 'ir>),
-) -> Result<Vec<PlacedInstance<'ir>>, EnumerationFailure> {
+    visit: &mut dyn FnMut(Standing<'ir, Visited<'_, 'ir>>),
+) -> Result<Vec<Standing<'ir, PlacedInstance<'ir>>>, EnumerationFailure> {
     let origin = Place::At(Transform::identity());
     let bodies = &ir.geometry.bodies;
     let mut placed = Placed {
@@ -209,12 +203,10 @@ pub fn placed_instances<'ir>(
         .flat_map(ProductDefinition::listed_bodies)
         .collect();
     for body in bodies.iter().filter(|body| !listed.contains(&body.id)) {
-        placed.add(std::slice::from_ref(&body.id), &[], origin)?;
+        let alone = Standing::Settled(std::slice::from_ref(&body.id));
+        placed.add(alone, &[], origin)?;
     }
     let products = ir.current_products();
-    for (chain, error) in &products.unresolved {
-        visit(Visited::Unresolved { chain, error });
-    }
     let mut walked = 0_usize;
     let mut chain: Vec<&OccurrenceId> = Vec::new();
     for root in (products.tops.iter())
@@ -222,14 +214,14 @@ pub fn placed_instances<'ir>(
         .filter(|top| top.stored.is_root())
     {
         chain.clear();
-        visit(Visited::Placed(PlacedDefinition {
+        visit(Standing::Settled(Visited::Placed(PlacedDefinition {
             chain: &chain,
             definition: &root.stored.id,
             placement: origin,
             visible: true,
             grounded: None,
             held: true,
-        }));
+        })));
         placed.add(root.bodies, &chain, origin)?;
         let children = root.occurrences.iter().rev();
         let mut pending: Vec<_> = children.map(|child| (0, child, origin, true)).collect();
@@ -244,12 +236,14 @@ pub fn placed_instances<'ir>(
             }
             chain.truncate(depth);
             chain.push(&occurrence.stored.id);
-            let child = match occurrence.shows {
+            let (state, reason) = (occurrence.state.or_as_held(), occurrence.state.reason());
+            let child = match state.shows {
                 Shows::Nothing(absence) => {
-                    visit(Visited::Absent {
+                    let absent = Visited::Absent {
                         chain: &chain,
                         absence,
-                    });
+                    };
+                    visit(Standing::new(absent, reason));
                     continue;
                 }
                 Shows::Cyclic => return Err(refused(PlacementRefusal::Cycle)),
@@ -261,7 +255,7 @@ pub fn placed_instances<'ir>(
                 (above.or_from_origins().compose(step))
                     .map_err(|_| refused(PlacementRefusal::NonFinite))
             };
-            let placement = match (occurrence.placement, above.unstated()) {
+            let placement = match (state.placement, above.unstated()) {
                 (Placement::At(step), None) => Place::At(compose(step)?),
                 (Placement::At(step), Some(unstated)) => Place::Unstated {
                     occurrence: unstated,
@@ -272,15 +266,16 @@ pub fn placed_instances<'ir>(
                     from_origins: above.or_from_origins(),
                 },
             };
-            let visible = shown && occurrence.visible != Some(false);
-            visit(Visited::Placed(PlacedDefinition {
+            let visible = shown && state.visible != Some(false);
+            let instance = Visited::Placed(PlacedDefinition {
                 chain: &chain,
-                definition: occurrence.prototype,
+                definition: state.prototype,
                 placement,
                 visible,
-                grounded: occurrence.grounded,
+                grounded: state.grounded,
                 held: child.is_some(),
-            }));
+            });
+            visit(Standing::new(instance, reason));
             let Some(child) = child else {
                 continue;
             };

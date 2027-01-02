@@ -4,6 +4,8 @@
 //! and auxiliary per-handle records such as PNG thumbnails.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -11,6 +13,7 @@ use std::ops::Range;
 use cadmpeg_core::decode::{index_from_u32, index_from_u64, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use crate::container::{read_logical_section, OpenedDocument};
 use crate::loss::DwgLossCode;
@@ -181,9 +184,17 @@ pub(crate) fn read_acds_section<'a>(
     opened: &OpenedDocument,
     work: &WorkBudget,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<AcdsStorage<'a>>, CodecError> {
-    let Some(view) =
-        read_logical_section(ctx, root, opened, "AcDb:AcDsPrototype_1b", work, losses)?
+    let Some(view) = read_logical_section(
+        ctx,
+        root,
+        opened,
+        "AcDb:AcDsPrototype_1b",
+        work,
+        losses,
+        given_up,
+    )?
     else {
         return Ok(None);
     };
@@ -255,7 +266,7 @@ pub(crate) fn parse_acds<'a>(
     };
 
     let mut segidx_view = View::over_retained(segidx_bytes);
-    let mut segments: Vec<Option<AcdsSegment>> = Vec::with_capacity(seg_count.min(256));
+    let mut segments: Vec<Option<AcdsSegment>> = Vec::new();
     let mut segment_count = 0_usize;
     for idx in 0..seg_count {
         if !work.charge() {
@@ -537,7 +548,7 @@ fn parse_schemas(
         return (schema_strings, schemas, uprops);
     }
 
-    let mut prop_descs = Vec::with_capacity(num_props.min(64));
+    let mut prop_descs = Vec::new();
     for _ in 0..num_props {
         if !work.charge() {
             break;
@@ -1081,7 +1092,7 @@ fn assemble_blob(
         "dwg acds blob01 buffer",
     )?;
     let mut out = ctx.alloc_filled(total_len, 0_u8, "dwg acds blob01 buffer")?;
-    let mut intervals: Vec<(usize, usize)> = Vec::with_capacity(num_pages.min(64));
+    let mut intervals: Vec<(usize, usize)> = Vec::new();
     let mut tv = View::over_retained(table_slice);
     for page_i in 0..num_pages {
         if !work.charge() {

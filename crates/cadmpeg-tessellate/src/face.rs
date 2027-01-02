@@ -9,7 +9,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::{CoedgeId, FaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Edge, Face, FaceLoops, LoopBoundary, Sense};
+use cadmpeg_ir::topology::{Edge, Face, FaceLoops, LoopBoundary};
 
 use crate::boundary::{trace, EdgeCache, Sampler, TracedLoop};
 use crate::domain::{clockwise_on_open_carrier, regions, reversed, Frame, Node, Region, Ring};
@@ -159,12 +159,7 @@ pub(crate) fn tessellate_within(
         .ok_or_else(|| Refusal::new(format!("the face {face_id} is not in the model")))?;
     let work = WorkBudget::new(limit);
     let carrier = Carrier::new(index, &work, scope.admission, &face.surface)?;
-    let sense = if face.sense == Sense::Reversed {
-        -1.0
-    } else {
-        1.0
-    };
-    let mut orientation = sense * carrier.normal_sign;
+    let mut orientation = face.sense.sign() * carrier.normal_sign;
     let sampler = Sampler {
         index,
         work: &work,

@@ -16,10 +16,10 @@ fn an_instance_of_an_inactive_definition_places_nothing() {
     part.bodies.push(body.clone());
     ir.model.product_definitions = vec![assembly, part];
     ir.model.occurrences = vec![Occurrence::new(placed, id("part"), None)];
-    let world = super::world_instances(&ir).unwrap();
+    let world = super::world_instances(&ir).unwrap().placed;
     assert_eq!(world[body.as_str()].len(), 1);
     ir.model.product_definitions[1].active = Some(false);
-    let world = super::world_instances(&ir).unwrap();
+    let world = super::world_instances(&ir).unwrap().placed;
     assert!(!world.contains_key(body.as_str()), "{world:?}");
 }
 

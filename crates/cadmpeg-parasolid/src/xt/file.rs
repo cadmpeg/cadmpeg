@@ -6,7 +6,14 @@
 //! end-of-header line. [`read`] frames the preamble and states where the
 //! transmit stream starts, and [`write()`] states a preamble that it frames. The binary stream after it is the neutral-binary
 //! form that [`crate::stream`] reads.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::borrow::Cow;
 
@@ -250,7 +257,9 @@ const WRITTEN_SECTIONS: u32 = 3;
 pub fn write(entries: &[PreambleEntry<'_>]) -> Vec<u8> {
     let banner = |head: &[u8]| {
         let mut line = head.to_vec();
-        line.resize(BANNER_WIDTH, b'*');
+        if let Some(pad) = BANNER_WIDTH.checked_sub(line.len()) {
+            line.extend((0..pad).map(|_| b'*'));
+        }
         line
     };
     let mut out = Vec::new();
@@ -283,7 +292,9 @@ pub fn write(entries: &[PreambleEntry<'_>]) -> Vec<u8> {
 fn is_banner(line: &[u8], head: &[u8]) -> bool {
     line.len() == BANNER_WIDTH
         && line.starts_with(head)
-        && line[head.len()..].iter().all(|byte| *byte == b'*')
+        && line
+            .get(head.len()..)
+            .is_some_and(|rest| rest.iter().all(|byte| *byte == b'*'))
 }
 
 fn is_end_of_header(line: &[u8]) -> bool {

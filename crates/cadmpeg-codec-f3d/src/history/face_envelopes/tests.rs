@@ -60,6 +60,30 @@ fn a_signed_weight_or_extrapolated_nurbs_has_no_hull_certificate() {
 }
 
 #[test]
+fn an_edge_at_one_point_is_bounded_by_the_point() {
+    use cadmpeg_ir::geometry::analytic::DegenerateCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, EdgeId};
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+
+    let point = Point3::new(1.0, 2.0, 3.0);
+    let curve = Curve::new(
+        CurveId::mint("test:brep:curve#2").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+            DegenerateCurve::try_new(point).unwrap(),
+        )),
+    );
+    let edge = Edge::new(
+        EdgeId::mint("test:brep:edge#1").unwrap(),
+        EdgeCarrier::new(Some(curve.id.clone()), None).unwrap(),
+    );
+    let curves = super::FastMap::from_iter([(&curve.id, Some(&curve))]);
+    let mut shapes = super::FastMap::default();
+    let bound = super::edge_envelope(&edge, &curves, &mut shapes, Some([point; 2])).unwrap();
+    assert_eq!([bound.low, bound.high], [point; 2]);
+}
+
+#[test]
 fn circular_envelope_contains_interior_coordinate_extrema() {
     let bounds = envelope(
         1,

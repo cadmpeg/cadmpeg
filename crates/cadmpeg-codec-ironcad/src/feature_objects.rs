@@ -3,6 +3,7 @@
 //! that define them (`ironcad.md` §6.2).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::insert_unique;
@@ -363,7 +364,7 @@ fn children(objects: &[ObjectItems], at: usize, node: &AccessNode) -> Option<(Ve
         .map(|child| (child.id, child))
         .collect();
     (left.len() == node.children.len()).then_some(())?;
-    let mut own = Vec::with_capacity(left.len());
+    let mut own = Vec::new();
     let mut next = at;
     while !left.is_empty() {
         next = next.checked_sub(1)?;
@@ -709,7 +710,7 @@ fn curve(bytes: &[u8], legacy: bool) -> Option<Curve> {
     }
     let bulge = match table.reals(CURVE_BULGE) {
         Some(bulge) => bulge,
-        None if first_edge != ARC_EDGE => vec![0.0; x.len()],
+        None if first_edge != ARC_EDGE => x.iter().map(|_| 0.0).collect(),
         None => return None,
     };
     let edges = points
@@ -749,7 +750,7 @@ impl Edge {
 fn rounded(mut edges: Vec<Edge>) -> Option<Vec<Segment>> {
     let leading = edges.iter().take_while(|edge| edge.is_empty()).count();
     edges.rotate_left(leading);
-    let mut segments: Vec<Segment> = Vec::with_capacity(edges.len());
+    let mut segments: Vec<Segment> = Vec::new();
     let mut corner = None;
     for edge in edges {
         let Edge { segment, radius } = edge;

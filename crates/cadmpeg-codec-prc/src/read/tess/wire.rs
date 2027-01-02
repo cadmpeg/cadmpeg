@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reader and polyline decoder for `PRC_TYPE_TESS_3D_Wire` (`175`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::bits::{BitError, BitReader};
 use crate::model::common::prc_type;
@@ -156,7 +158,10 @@ pub(crate) fn decode_wire_polylines(wire: &Tess3dWire) -> Result<Vec<WirePolylin
 
     let mut polylines = Vec::new();
     if wire.wire_indices.is_empty() {
-        let mut points = Vec::with_capacity(point_count);
+        let mut points = Vec::new();
+        points
+            .try_reserve_exact(point_count)
+            .map_err(|_| BitError::invalid(0, "wire points allocation failed"))?;
         for i in 0..point_count {
             let base = i
                 .checked_mul(3)

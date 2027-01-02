@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The helix feature (`moHelix_c`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::{displays, f64s, feature, isblob, len_v, list, ptrs, sketch, BLOB_MARK};
 use crate::carchive::reader::{bad, HelixWords, Reader, Res, V};
@@ -40,7 +41,7 @@ pub(super) fn helix_table(reader: &mut Reader<'_>) -> Res<Vec<Vec<f64>>> {
         if !matches!(count, 1 | 2) {
             return Err(bad("helix table record"));
         }
-        let mut values = Vec::with_capacity(usize::try_from(count).unwrap_or(2));
+        let mut values = Vec::new();
         for _ in 0..count {
             values.push(reader.f64()?);
         }

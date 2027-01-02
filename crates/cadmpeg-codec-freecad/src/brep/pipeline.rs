@@ -22,7 +22,13 @@ use super::{
 pub(crate) fn costs_one_shape(error: &CodecError) -> bool {
     matches!(
         error,
-        CodecError::Malformed(_) | CodecError::Truncated { .. } | CodecError::NotImplemented(_)
+        CodecError::Malformed(_)
+            | CodecError::Truncated { .. }
+            | CodecError::NotImplemented(_)
+            | CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit {
+                scope: cadmpeg_core::decode::LimitScope::Part,
+                ..
+            })
     )
 }
 
@@ -232,9 +238,11 @@ pub(crate) fn read<'p>(
     let workers = parallelism().min(jobs.jobs.len());
     let checkpoint = ctx.checkpoint();
     let run = |worker: &DecodeContext<'_>, job: &PayloadJob<'_, '_>| {
-        let payload = job.record(job.parse()?);
-        let result = transfer(worker, &payload, &job.property.owner, false);
-        Ok::<_, CodecError>((payload.into_meta(), result))
+        worker.run_part(|| {
+            let payload = job.record(job.parse()?);
+            let item = transfer(worker, &payload, &job.property.owner, false)?;
+            Ok((payload.into_meta(), item))
+        })
     };
     let mut refused = None;
     stream(
@@ -261,12 +269,12 @@ pub(crate) fn read<'p>(
                 run(ctx, job)
             };
             let failed = match result {
-                Ok((meta, Ok(item))) => {
+                Ok(Ok((meta, item))) => {
                     output.shapes.push(meta);
                     output.merge(item);
                     return true;
                 }
-                Ok((_, Err(error))) | Err(error) => error,
+                Ok(Err(error)) | Err(error) => error,
             };
             let loss = if costs_one_shape(&failed) {
                 shape_given_up(job.payload_id(), job.property, &failed)

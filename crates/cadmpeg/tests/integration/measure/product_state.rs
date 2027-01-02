@@ -3,7 +3,6 @@
 //! their stored occurrences show.
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::topology::Unstated;
 use cadmpeg_test_support::product_state::{
     self, configuration, documents, occurrence, Extent, State,
 };
@@ -54,7 +53,7 @@ fn a_named_state_shows_the_product_it_states() {
             let (report, warnings) = measured(path, &[named[0], named[1], "--json"]);
             let expected = product_state::extents(instances);
             assert_eq!(extents(&report), expected, "{} {state:?}", stated.name);
-            assert!(!warnings.contains("does not resolve"), "{warnings}");
+            assert!(!warnings.contains("as the records hold"), "{warnings}");
         }
     }
 }
@@ -112,17 +111,16 @@ fn the_text_and_the_table_name_an_occurrence_without_a_placement() {
 
 /// The active configuration, which suppresses `tall-1`, is marked, so what it
 /// states of `tall-1` is not known (`cadir-v11.md` §5.11), nor whether a body
-/// is seen (`measurement.md`, Body visibility).
+/// is seen (`measurement.md`, Body visibility). Each row names the
+/// configuration (`measurement.md`, Placement space).
 #[test]
-fn a_state_that_the_document_states_in_part_is_named_in_a_warning() {
+fn a_state_that_the_document_states_in_part_is_named_in_each_row_and_in_a_warning() {
     let mut documents = documents().into_iter();
     let mut stated = documents
         .find(|stated| stated.name == "suppressed by the active configuration")
         .expect("the document");
     let active = configuration("open");
-    let mut configurations = stated.ir.design.configurations.iter_mut();
-    let marked = configurations.find(|held| held.id == active);
-    marked.expect("the configuration").unstated = Some(Unstated::Members);
+    product_state::mark(&mut stated.ir, "open");
     let dir = tempfile::tempdir().expect("a folder");
     let path = dir.path().join("marked.cadir.json");
     std::fs::write(&path, stated.ir.to_canonical_json().expect("cadir")).expect("write");
@@ -138,6 +136,27 @@ fn a_state_that_the_document_states_in_part_is_named_in_a_warning() {
     let report: Value = json::from_slice(report.as_bytes()).expect("json");
     let rows = report["measure"]["bodies"].as_array().expect("bodies");
     assert!(rows.iter().all(|row| row["visible"].is_null()), "{report}");
-    assert!(warnings.contains("does not resolve in full"), "{warnings}");
-    assert!(warnings.contains(active.as_str()), "{warnings}");
+    for row in rows {
+        assert_eq!(row["placement"]["unsettled_by"], active.as_str(), "{row}");
+    }
+    let caveats = report["measure"]["caveats"].as_array().expect("caveats");
+    let open: Vec<_> = caveats
+        .iter()
+        .filter(|caveat| caveat["code"] == "instance.unsettled")
+        .map(|caveat| &caveat["entity"])
+        .collect();
+    assert_eq!(open, [active.as_str()]);
+    assert_eq!(warnings.matches(active.as_str()).count(), 1, "{warnings}");
+
+    let path = path.to_str().expect("a path");
+    let (table, _) = measured(path, &["--tsv"]);
+    let mut lines = table.lines().map(|line| line.split('\t'));
+    let column = lines
+        .find_map(|mut cells| cells.position(|cell| cell == "unsettled_by"))
+        .expect("the column");
+    let cells: Vec<_> = lines
+        .take(rows.len())
+        .map(|mut cells| cells.nth(column))
+        .collect();
+    assert_eq!(cells, vec![Some(active.as_str()); rows.len()]);
 }

@@ -1614,11 +1614,16 @@ pub fn parse_text(bytes: &[u8]) -> Result<(ShapeSet, TextTopologyVersion), Codec
     let tshapes = read_tshapes(&mut cursor, &rows, layout)?;
     let mut roots = Vec::new();
     while !cursor.is_empty() {
+        cursor.skip_nul_padding();
+        if cursor.is_empty() || cursor.take_root_terminator() {
+            break;
+        }
         let Some(root) = read_shape_use(&mut cursor, &rows)? else {
             break;
         };
         roots.push(root);
     }
+    cursor.skip_nul_padding();
     if !cursor.is_empty() {
         return Err(CodecError::Malformed(
             "text B-rep contains tokens after root shape terminator".into(),
@@ -1704,6 +1709,7 @@ fn binary_root(
 ) -> Result<Option<TextShapeUse>, CodecError> {
     match cursor.remaining() {
         0 => return Ok(None),
+        9 => return read_shape_use(cursor, rows),
         12 => {}
         _ => {
             return Err(CodecError::Malformed(

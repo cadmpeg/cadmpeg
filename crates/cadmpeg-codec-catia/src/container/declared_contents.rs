@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve declaration metadata to its explicitly named content stream.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::{Descriptor, InnerDir};
 use crate::layout::{container_property_header as header, container_property_record as record};
@@ -102,7 +104,8 @@ fn text_records(data: &[u8]) -> Option<Vec<&[u8]>> {
         data.len().checked_sub(header::LEN)?,
     )?;
     let mut at = header::LEN;
-    let mut texts = Vec::with_capacity(count);
+    let mut texts = Vec::new();
+    texts.try_reserve_exact(count).ok()?;
     for _ in 0..count {
         let size = index_from_u32(View::u32_be_at(data, at.checked_add(record::SIZE)?)?);
         let kind = View::u16_be_at(data, at.checked_add(record::VALUE_TYPE)?)?;
@@ -133,10 +136,13 @@ fn printable_name(text: &[u8]) -> Option<String> {
     (!text.is_empty()
         && text
             .chunks_exact(2)
-            .all(|pair| pair[0] == 0 && pair[1].is_ascii_graphic()))
+            .all(|pair| matches!(pair, [0, byte] if byte.is_ascii_graphic())))
     .then(|| {
         text.chunks_exact(2)
-            .map(|pair| char::from(pair[1]))
+            .filter_map(|pair| match pair {
+                [0, byte] => Some(char::from(*byte)),
+                _ => None,
+            })
             .collect()
     })
 }

@@ -8,6 +8,8 @@
 //! four admissions the plain value serializer does not make: a NaN or
 //! infinite number is refused by its member path, where `serde_json::to_value`
 //! writes `null`; object keys must be distinct; an object key that begins with
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 //! the name of `RawValue`'s struct protocol is refused, because `serde_json`
 //! refuses raw JSON text that holds such an object; and a `RawValue` payload
 //! is read through one-container replay, so a record nested deeper than the
@@ -66,7 +68,7 @@ fn write_json_str(out: &mut Vec<u8>, text: &str) -> serde_json::Result<()> {
     let bytes = text.as_bytes();
     if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
         if let Some(needed) = bytes.len().checked_add(2) {
-            out.reserve(needed);
+            drop(out.try_reserve(needed));
         }
         out.push(b'"');
         out.extend_from_slice(bytes);
@@ -207,11 +209,17 @@ fn reorder<'m>(
     let Some(aside_cap) = body.len().checked_sub(longest_text.len()) else {
         return;
     };
-    let mut aside = Vec::with_capacity(aside_cap);
+    let mut aside = Vec::new();
+    if aside.try_reserve_exact(aside_cap).is_err() {
+        return;
+    }
     let mut target = body.start;
     for (index, text) in order.clone().enumerate() {
         if index != longest {
-            aside.extend_from_slice(&out[text.clone()]);
+            let Some(slice) = out.get(text.clone()) else {
+                return;
+            };
+            aside.extend_from_slice(slice);
         }
         if index < longest {
             let Some(step) = text.len().checked_add(1) else {
@@ -411,7 +419,7 @@ fn open_map<'a, 'o>(
     depth: usize,
     out: &'o mut Vec<u8>,
     mut nesting: Option<&'o mut Nesting>,
-    len: Option<usize>,
+    _len: Option<usize>,
 ) -> Result<CanonMap<'a, 'o>, Error> {
     let (depth, nested) = enter(ctx, depth, &mut nesting)?;
     let start = out.len();
@@ -423,7 +431,7 @@ fn open_map<'a, 'o>(
         nesting,
         members: Members {
             start,
-            entries: Vec::with_capacity(len.unwrap_or(0).min(32)),
+            entries: Vec::new(),
             unsorted: None,
             in_order: true,
         },

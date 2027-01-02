@@ -116,8 +116,10 @@ pub(in crate::validate) fn check_coedge_pairing(
         }
     };
     let resolve_slice = |slice: &[cadmpeg_ir::topology::Coedge]| {
-        let mut nexts = Vec::with_capacity(slice.len());
-        let mut same = Vec::with_capacity(slice.len());
+        let mut nexts = Vec::new();
+        drop(nexts.try_reserve_exact(slice.len()));
+        let mut same = Vec::new();
+        drop(same.try_reserve_exact(slice.len()));
         for coedge in slice {
             match by_id.get(coedge.radial_next.as_str()).copied() {
                 Some(next_idx) => {
@@ -138,8 +140,13 @@ pub(in crate::validate) fn check_coedge_pairing(
         let chunks = run_indexed_chunks(n, 4096, workers, |start, end| {
             resolve_slice(&coedges[start..end])
         });
-        let mut nexts = Vec::with_capacity(n);
-        let mut same = Vec::with_capacity(n);
+        let mut nexts = Vec::new();
+        nexts
+            .try_reserve_exact(n)
+            .map_err(|_| CodecError::malformed("coedge radial index allocation failed"))?;
+        let mut same = Vec::new();
+        same.try_reserve_exact(n)
+            .map_err(|_| CodecError::malformed("coedge edge flag allocation failed"))?;
         for (mut c_nexts, mut c_same) in chunks {
             nexts.append(&mut c_nexts);
             same.append(&mut c_same);
@@ -150,9 +157,17 @@ pub(in crate::validate) fn check_coedge_pairing(
     };
     drop(by_id);
 
-    let mut statuses: Vec<u8> = std::iter::repeat_n(STATUS_UNCLASSIFIED, n).collect();
+    let mut statuses: Vec<u8> = Vec::new();
+    statuses
+        .try_reserve_exact(n)
+        .map_err(|_| CodecError::malformed("coedge status buffer allocation failed"))?;
+    statuses.extend((0..n).map(|_| STATUS_UNCLASSIFIED));
     let mut path: Vec<u32> = Vec::new();
-    let mut pos_stamp: Vec<(u32, u32)> = std::iter::repeat_n((0, 0), n).collect();
+    let mut pos_stamp: Vec<(u32, u32)> = Vec::new();
+    pos_stamp
+        .try_reserve_exact(n)
+        .map_err(|_| CodecError::malformed("coedge stamp buffer allocation failed"))?;
+    pos_stamp.extend((0..n).map(|_| (0_u32, 0_u32)));
     let mut epoch = 0_u32;
     for start in 0..n {
         if statuses[start] != STATUS_UNCLASSIFIED {
@@ -617,7 +632,9 @@ where
             }
         }
     }
-    let mut listed: Vec<Option<&str>> = vec![None; children.len()];
+    let mut listed: Vec<Option<&str>> = Vec::new();
+    drop(listed.try_reserve_exact(children.len()));
+    listed.extend((0..children.len()).map(|_| None));
     for parent in parents {
         let p_id = parent_id(parent);
         on_parent(parent, &mut parent_out);
@@ -652,9 +669,9 @@ pub(in crate::validate) fn check_child_list_reciprocity(
     workers: Option<usize>,
 ) {
     let run_regions_shells = || {
-        let mut small = Vec::with_capacity(8);
+        let mut small = Vec::new();
         let mut large: FastSet<&str> = FastSet::default();
-        let mut member_small = Vec::with_capacity(8);
+        let mut member_small = Vec::new();
         let mut member_large: FastSet<&str> = FastSet::default();
         check_reciprocity(
             (&ir.geometry.regions, &ir.geometry.shells),
@@ -727,7 +744,7 @@ pub(in crate::validate) fn check_child_list_reciprocity(
     };
 
     let run_faces_loops = || {
-        let mut small = Vec::with_capacity(8);
+        let mut small = Vec::new();
         let mut large: FastSet<&str> = FastSet::default();
         check_reciprocity(
             (&ir.geometry.faces, &ir.geometry.loops),
