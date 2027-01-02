@@ -25,28 +25,34 @@ struct ClassOffsetLayout {
 }
 
 pub(crate) const fn type_id(hex: &str) -> [u8; 16] {
-    let digits = hex.as_bytes();
-    let mut result = [0_u8; 16];
-    let mut index = 0_usize;
+    let mut digits = hex.as_bytes();
+    let mut value = 0_u128;
+    let mut index = 0_u8;
     while index < 16 {
-        let Some(even) = index.checked_mul(2) else {
+        let [hi, lo, rest @ ..] = digits else {
             break;
         };
-        let Some(odd) = even.checked_add(1) else {
+        let byte = (nibble(*hi) << 4) | nibble(*lo);
+        let Some(shifted) = value.checked_shl(8) else {
             break;
         };
-        let (Some(&hi), Some(&lo), Some(slot)) =
-            (digits.get(even), digits.get(odd), result.get_mut(index))
-        else {
-            break;
-        };
-        *slot = (nibble(hi) << 4) | nibble(lo);
+        value = shifted | u128::from_be_bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, byte]);
+        digits = rest;
         let Some(next) = index.checked_add(1) else {
             break;
         };
         index = next;
     }
-    result
+    let Some(remaining) = 16_u8.checked_sub(index) else {
+        return value.to_be_bytes();
+    };
+    let Some(bits) = u32::from_be_bytes([0, 0, 0, remaining]).checked_mul(8) else {
+        return value.to_be_bytes();
+    };
+    match value.checked_shl(bits) {
+        Some(aligned) => aligned.to_be_bytes(),
+        None => [0_u8; 16],
+    }
 }
 
 const fn nibble(digit: u8) -> u8 {
