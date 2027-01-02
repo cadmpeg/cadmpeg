@@ -1295,6 +1295,7 @@ fn finalize_result(
         &mut body.notes,
     )?;
     crate::design_v11::derived_context::unite(&mut ir, true, &mut body.losses)?;
+    projected.derived_bases.charge(&ir, &mut body.losses);
     crate::design_v11::exactness::annotate(
         &ir,
         &mut source_fidelity.annotations,

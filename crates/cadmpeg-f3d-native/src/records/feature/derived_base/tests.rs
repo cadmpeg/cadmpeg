@@ -9,6 +9,7 @@ use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
+use crate::records::identity::ReferenceRun;
 use cadmpeg_core::serde_erase::json;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -106,6 +107,12 @@ fn only_a_derived_base_that_changes_no_state_states_that_it_has_no_body() {
 fn the_owner_of_a_frame_without_a_body_is_read_back_and_named() {
     let reads = |without_bodies: bool, value: u32, offset: u64| {
         let mut scope = derived(10, 5, 5, None);
+        scope
+            .try_edit(|draft| {
+                draft.reference_members = ReferenceRun::unlocated(vec![40, 41]);
+                draft.layout_fixture_frame();
+            })
+            .unwrap();
         scope.derived_base_without_bodies = without_bodies;
         scope.derived_base_bodiless_owner = Some(Located {
             value,
@@ -293,11 +300,11 @@ fn owner_scopes(scopes: &[DesignParameterScope], bodies: &[DesignBodyBinding]) -
 fn left_out(
     scopes: &[DesignParameterScope],
     bodies: &[DesignBodyBinding],
-) -> Vec<(u32, u64, LeftOutReason)> {
+) -> Vec<(u32, LeftOutReason)> {
     derived_base_groups(scopes, bodies)
         .into_values()
         .flat_map(|group| group.left_out)
-        .map(|other| (other.record_index, other.result_body, other.reason))
+        .map(|other| (other.record_index, other.reason))
         .collect()
 }
 
@@ -317,7 +324,7 @@ fn a_source_pair_scope_has_no_part_in_the_operation_of_a_repeated_owner_scope() 
                 assert_eq!(owner_scopes(&scopes, &bodies), [72]);
                 assert_eq!(
                     left_out(&scopes, &bodies),
-                    [(73, result_body(73), LeftOutReason::BesideRepeatedOwner)]
+                    [(73, LeftOutReason::BesideRepeatedOwner)]
                 );
             }
         }
@@ -399,10 +406,7 @@ fn the_one_source_pair_scope_of_a_history_only_body_takes_the_position_of_an_own
             ),
         ] {
             assert_eq!(owner_scopes(&scopes, &bodies), [taker]);
-            assert_eq!(
-                left_out(&scopes, &bodies),
-                [(other, result_body(other), reason)]
-            );
+            assert_eq!(left_out(&scopes, &bodies), [(other, reason)]);
         }
     }
 }

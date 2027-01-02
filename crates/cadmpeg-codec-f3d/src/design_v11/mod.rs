@@ -42,6 +42,7 @@ mod component_mirror;
 pub(crate) mod configurations;
 mod datum;
 mod datum_contexts;
+pub(crate) mod derived_bases;
 pub(crate) mod derived_context;
 mod draft;
 mod emboss;
@@ -197,6 +198,8 @@ pub(crate) struct Projected {
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
     /// The features whose changed bodies the stored states give.
     pub(crate) stated_outputs: StatedOutputs,
+    /// The derived base scopes of a decode with modeling history.
+    pub(crate) derived_bases: derived_bases::DerivedBases,
     pub(crate) loaded_records: Option<records::Records>,
 }
 
@@ -320,6 +323,11 @@ pub(crate) fn project(
         (None, None) => return Ok(Projected::default()),
     };
     let history = ctx.depth() < DecodeDepth::Design || ctx.wants(Product::ModelingHistory);
+    let derived_bases = if history {
+        derived_bases::DerivedBases::new(records)
+    } else {
+        derived_bases::DerivedBases::default()
+    };
     let timelines = &records.design_feature_timelines;
     let scope_records = records.design_parameter_scopes.as_slice();
     let mut ordinals = features::ordinals(scope_records, records.order_records());
@@ -373,6 +381,7 @@ pub(crate) fn project(
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected {
             modeling_history_omitted,
+            derived_bases,
             ..Projected::default()
         });
     }
@@ -422,6 +431,7 @@ pub(crate) fn project(
         losses.extend(joint::unbound(scope_joints, &ir.design.features));
         return Ok(Projected {
             modeling_history_omitted,
+            derived_bases,
             ..Projected::default()
         });
     }
@@ -1248,6 +1258,7 @@ pub(crate) fn project(
         incomplete,
         native_incomplete,
         stated_outputs,
+        derived_bases,
         loaded_records: merged_records
             .filter(|_| retain_member_scopes)
             .map(Records::without_histories),

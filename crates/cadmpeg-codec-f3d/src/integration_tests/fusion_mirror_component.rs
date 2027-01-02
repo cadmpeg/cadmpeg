@@ -179,17 +179,19 @@ fn a_component_mirror_belongs_to_the_component_that_its_scope_names() {
     let design = edited(&design, &scope(27), &scope(227));
     let result = decode(replaced(archive, DESIGN, &design));
     let ir = result.ir();
-    let found = mirrors(&result);
-    let [(mirror, _)] = found.as_slice() else {
-        panic!("one component mirror")
-    };
+    let step = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id.as_str().ends_with(":569"))
+        .expect("the step of the mirror");
     let named = ir
         .model
         .product_definitions
         .iter()
         .find(|definition| definition.source_name.as_deref() == Some("A"))
         .expect("the component A");
-    assert_eq!(mirror.component.as_ref(), Some(&named.id));
+    assert_eq!(step.component.as_ref(), Some(&named.id));
     let root = &ir.design.scopes[0].definition;
     let holder = ir
         .model

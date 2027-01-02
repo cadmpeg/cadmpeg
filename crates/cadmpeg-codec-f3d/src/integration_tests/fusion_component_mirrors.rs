@@ -4,12 +4,13 @@
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use cadmpeg_core::decode::DecodePolicy;
+use cadmpeg_core::decode::{DecodeDemand, DecodePolicy, Product};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::assembly::MirrorComponents;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 
 use crate::layout::{
@@ -457,22 +458,48 @@ fn mirror_at_its_item(ir: &CadIr) -> &MirrorComponents {
     mirror
 }
 
+/// The records of the scopes of each loss about result bodies that no feature
+/// states.
+fn unstated(result: &DecodeResult) -> Vec<Vec<u32>> {
+    let native = f3d_native(result.ir());
+    let record = |id: &str| {
+        native
+            .design_parameter_scopes
+            .iter()
+            .find(|scope| scope.id.as_str() == id)
+            .map(|scope| scope.record_index)
+            .expect("the loss names a scope")
+    };
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureDerivedBaseResultUnstated.kind())
+        .map(|loss| {
+            let mut records = loss.subjects().map(record).collect::<Vec<_>>();
+            records.sort_unstable();
+            records
+        })
+        .collect()
+}
+
 /// The edit names a body of another component as the result of the first scope,
 /// and takes the result body of the second scope out of the current model. No
 /// result of the mirror holds these bodies.
 #[test]
-fn a_mirror_that_holds_neither_result_body_stands_at_its_item() {
+fn a_mirror_that_holds_neither_result_body_reports_both_scopes() {
     for (ownerless, snapshot) in [(&[&SECOND][..], None), (&[&FIRST, &SECOND], Some(1))] {
         let result = with_a_source_pair(&First::Mirror { ownerless });
         mirror_at_its_item(result.ir());
         assert_eq!(snapshot_slot(result.ir()), snapshot);
-        }
+        assert_eq!(unstated(&result), [[FIRST.record, SECOND.record]]);
+    }
 }
 
 /// The two scopes of the Mirror are source pairs, and the edit takes the result
 /// body of the second one out of the current model.
 #[test]
-fn a_mirror_stands_at_its_item_where_only_a_history_holds_a_result_body() {
+fn a_mirror_reports_the_scope_whose_result_body_only_a_history_holds() {
     let bodies_of = |ir: &CadIr| {
         ir.model
             .product_definitions
@@ -489,6 +516,7 @@ fn a_mirror_stands_at_its_item_where_only_a_history_holds_a_result_body() {
         )
         .expect("decode the corpus file");
     mirror_at_its_item(unedited.ir());
+    assert!(unstated(&unedited).is_empty());
 
     let result = with_a_source_pair(&First::SourcePair {
         result: FIRST_RESULT_BODY,
@@ -497,6 +525,7 @@ fn a_mirror_stands_at_its_item_where_only_a_history_holds_a_result_body() {
     let ir = result.ir();
     assert_eq!(snapshot_slot(ir), Some(1));
     let mirror = mirror_at_its_item(ir);
+    assert_eq!(unstated(&result), [[SECOND.record]]);
 
     let current = bodies_of(ir);
     let emptied = bodies_of(unedited.ir())
@@ -516,25 +545,27 @@ fn a_mirror_stands_at_its_item_where_only_a_history_holds_a_result_body() {
 /// The second scope names a source body without a row in the Design body map,
 /// so its body is not read from the history.
 #[test]
-fn a_mirror_stands_at_its_item_where_a_body_is_not_captured() {
+fn a_mirror_reports_a_scope_whose_body_is_not_captured() {
     let result = with_a_source_pair(&First::SourcePair {
         result: FIRST_RESULT_BODY,
         second_source: PARAMETER_BODY,
     });
     assert_eq!(snapshot_slot(result.ir()), None);
     mirror_at_its_item(result.ir());
+    assert_eq!(unstated(&result), [[SECOND.record]]);
 }
 
 /// The first scope names a result body without a row in the Design body map. The
 /// type of the owner states that each scope belongs to the mirror, so no
 /// assumption about a group applies.
 #[test]
-fn a_mirror_beside_a_body_without_a_row_assumes_no_group() {
+fn a_mirror_reports_a_scope_whose_body_has_no_row_and_assumes_no_group() {
     let result = with_a_source_pair(&First::SourcePair {
         result: PARAMETER_BODY,
         second_source: SOURCE_BODY,
     });
     mirror_at_its_item(result.ir());
+    assert_eq!(unstated(&result), [[FIRST.record, SECOND.record]]);
     assert!(!result
         .report()
         .losses
@@ -543,7 +574,7 @@ fn a_mirror_beside_a_body_without_a_row_assumes_no_group() {
 }
 
 #[test]
-fn a_mirror_stands_at_its_item_beside_a_scope_of_another_owner() {
+fn a_mirror_reports_its_own_scope_beside_a_scope_of_another_owner() {
     let result = with_a_source_pair(&First::OfAnotherOwner);
     let native = f3d_native(result.ir());
     let states = |scope: &Scope| {
@@ -556,4 +587,78 @@ fn a_mirror_stands_at_its_item_beside_a_scope_of_another_owner() {
     assert_eq!(states(&FIRST), Some((Some(3), None)));
     assert_eq!(states(&SECOND), Some((Some(2), Some(3))));
     mirror_at_its_item(result.ir());
+    assert_eq!(unstated(&result), [[SECOND.record]]);
+}
+
+/// The suppressed or rolled-back mirror stores no result body.
+#[test]
+fn a_rolled_back_mirror_reports_no_scope() {
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(include_bytes!(
+                "../../../../corpus/f3d/mirror_two_components_rolled.f3d"
+            )),
+            &DecodeOptions::default(),
+        )
+        .expect("decode the corpus file");
+    assert!(unstated(&result).is_empty());
+}
+
+/// Each of two member documents has the same scopes, and the loss names each
+/// scope once.
+#[test]
+fn an_archive_reports_the_scopes_of_each_member_once() {
+    let part = source_pair_archive(&First::SourcePair {
+        result: FIRST_RESULT_BODY,
+        second_source: SOURCE_BODY,
+    });
+    let whole = include_bytes!("../../../../corpus/f3d/mirror_two_components.f3d");
+    let root = f3d_without_brep(
+        "assembly-design",
+        "root.f3d",
+        &[
+            ("a.f3d", XREF_ROLE),
+            ("b.f3d", XREF_ROLE),
+            ("whole.f3d", XREF_ROLE),
+        ],
+    );
+    let archive = f3z_archive(
+        "root.f3d",
+        &[
+            ("root.f3d", &root),
+            ("a.f3d", &part),
+            ("b.f3d", &part),
+            ("whole.f3d", whole),
+        ],
+    );
+    let result = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .expect("decode the archive");
+    assert_eq!(unstated(&result), [[SECOND.record], [SECOND.record]]);
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureDerivedBaseResultUnstated.kind())
+        .flat_map(LossNote::subjects)
+        .collect::<Vec<_>>();
+    assert!(
+        losses[0].contains("a.f3d@") && losses[1].contains("b.f3d@"),
+        "{losses:?}"
+    );
+}
+
+#[test]
+fn a_decode_without_modeling_history_reports_no_scope() {
+    let archive = source_pair_archive(&First::Mirror {
+        ownerless: &[&FIRST, &SECOND],
+    });
+    let options = DecodeOptions {
+        demand: DecodeDemand::everything().without(Product::ModelingHistory),
+        ..DecodeOptions::default()
+    };
+    let result = F3dCodec
+        .decode(&mut Cursor::new(archive), &options)
+        .expect("decode the edited file");
+    assert!(unstated(&result).is_empty());
 }

@@ -272,18 +272,13 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
     Some(operation)
 }
 
-/// Names the scopes that the group of a derived base feature leaves out. The
-/// group places the feature, so this holds without an operation too.
-pub(super) fn left_out(source: &mut Source<'_>, losses: &mut Vec<LossNote>) {
+/// Charges what the decoder assumes about the scopes that the group of a derived
+/// base feature leaves out. The group places the feature, so this holds without
+/// an operation too.
+pub(super) fn assumed_group(source: &Source<'_>, losses: &mut Vec<LossNote>) {
     let Some(group) = source.read.derived_bases(source.scope) else {
         return;
     };
-    for other in &group.left_out {
-        source.unstated(format!(
-            "the body {} of the scope at record {}, which names the same owner",
-            other.result_body, other.record_index
-        ));
-    }
     for (reason, why) in [
         (
             LeftOutReason::BodyHoldNotKnown,
