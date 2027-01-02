@@ -124,6 +124,33 @@ fn typed_owners_stand_before_or_after_the_face_group_pairs() {
 }
 
 #[test]
+fn a_zero_block_can_stand_before_the_count_of_typed_face_groups() {
+    let [first, first_member, second, second_member] = PAIRS;
+    let references = [OFFSET, LENGTH, first, first_member, second, second_member];
+    let groups = [first, second];
+    let with_block = |zeros: usize| {
+        let mut bytes = scope_bytes([LENGTH, OFFSET], &groups);
+        let count_at = bytes.len() - groups.len() * TYPED_LOCAL_REFERENCE_LEN - 4;
+        bytes.splice(count_at..count_at, std::iter::repeat_n(0, zeros));
+        bytes
+    };
+    let read_form = Ok((DesignThreadForm::StandardOwnersLeading, groups.to_vec()));
+    let mut block = with_block(40);
+    assert_eq!(read_bytes(&block, &references), read_form);
+    for zeros in [4, 39, 41, 80] {
+        assert_eq!(
+            read_bytes(&with_block(zeros), &references),
+            Err(ThreadRefusal::Payload),
+            "{zeros}"
+        );
+    }
+
+    // The owner-marked prologue.
+    block.splice(20..21, [1, 0, 0, 0, 0]);
+    assert_eq!(read_bytes(&block, &references), read_form);
+}
+
+#[test]
 fn typed_owners_in_another_place_or_order_are_refused() {
     let [first, first_member, second, second_member] = PAIRS;
     for references in [
