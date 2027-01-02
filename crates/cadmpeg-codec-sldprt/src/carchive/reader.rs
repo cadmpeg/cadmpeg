@@ -393,17 +393,28 @@ fn ends_stored_value(bytes: &[u8], end: usize) -> bool {
 const ZERO_LOW_BYTES: usize = 2;
 
 /// Whether the class tag at `at` lies in one of two such values that stand side by side, as the coordinates of a point
-/// do.
+/// do, or is the top bytes of such a value beside a zero, as a direction holds them.
 fn in_stored_values(bytes: &[u8], at: usize) -> bool {
     let whole = |end: Option<usize>| end.is_some_and(|end| ends_stored_value(bytes, end));
+    let zero = |end: Option<usize>| end.is_some_and(|end| is_zero_value(bytes, end));
     (TAG_LEN..=size_of::<f64>()).any(|rest| {
         let end = at.checked_add(rest);
         let beside = [
             end.and_then(|end| end.checked_sub(size_of::<f64>())),
             end.and_then(|end| end.checked_add(size_of::<f64>())),
         ];
-        whole(end) && beside.into_iter().any(whole)
+        whole(end)
+            && beside
+                .into_iter()
+                .any(|side| whole(side) || rest == TAG_LEN && zero(side))
     })
+}
+
+/// Whether the eight bytes before `end` are the f64 zero, of either sign.
+fn is_zero_value(bytes: &[u8], end: usize) -> bool {
+    end.checked_sub(size_of::<f64>())
+        .and_then(|at| View::u64_le_at(bytes, at))
+        .is_some_and(|bits| bits << 1 == 0)
 }
 
 const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";

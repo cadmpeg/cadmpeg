@@ -205,6 +205,27 @@ fn a_jump_takes_the_bytes_of_a_stored_value_as_no_class_tag() {
     assert_eq!(count([0; 5]), 1, "a field word after a tag opens an object");
 }
 
+/// The top bytes of an f64 read as a tag before the zero f64 that follows it.
+#[test]
+fn a_jump_takes_the_top_bytes_of_a_value_beside_a_zero_as_no_class_tag() {
+    const INDEX: u16 = 0x3f8d;
+    let count = |before: [u8; 6]| {
+        let mut bytes = vec![0; 8];
+        bytes.extend_from_slice(&before);
+        bytes.extend_from_slice(&(0x8000 | INDEX).to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let known = HashMap::from([(u32::from(INDEX), "mxTagged_c".into())]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, 0x4000, None);
+        reader.jump(bytes.len()).expect("the jump moves");
+        reader.counter - 0x4000
+    };
+    assert_eq!(count([0x19, 0x04, 0x56, 0x0e, 0x2d, 0xb2]), 0);
+    assert_eq!(count([0; 6]), 1, "the bytes before the tag close no value");
+}
+
 /// The first bytes of a coordinate read as a tag before a number below the counter.
 #[test]
 fn a_jump_takes_the_bytes_of_a_coordinate_as_no_class_tag() {
