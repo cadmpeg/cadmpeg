@@ -15,7 +15,7 @@ use cadmpeg_ir::document::CadIr;
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
 
-use crate::writer::raw_member;
+use crate::raw_member;
 use crate::FcstdCodec;
 
 /// One XML value element in a source-less `FCStd` property.
