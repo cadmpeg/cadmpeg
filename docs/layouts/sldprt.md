@@ -3970,6 +3970,31 @@ Parsed by:
 | 84 | 4 | `trailer` | `u32` | little | spec | All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
 | 88 | 4 | `record_id` | `u32` | little | spec | a little-endian u32 record identifier: 92 bytes for a line |
 
+## `sketch_parabola_record`
+
+Spec §Sketch objects · layout: byte offsets · size: 124 B
+
+A curve record that names its focus and its vertex in place of a curve type.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 64 | `head` | `bytes[64]` | little | spec | Every record opens with a 64-byte head |
+| 64 | 2 | `start` | `u16` | little | spec | the endpoint indices stand at +64 and +66 |
+| 66 | 2 | `end` | `u16` | little | spec | the endpoint indices stand at +64 and +66 |
+| 68 | 4 | `word` | `u32` | little | spec | two little-endian u16 endpoint indices at +64, a little-endian u32 |
+| 72 | 8 | `minus_one` | `f64` | little | spec | little-endian f64 `-1` at +72 |
+| 80 | 4 | `focus` | `u32` | little | spec | two little-endian u32 point indices, those of its focus and its vertex, two i32 `-2`, two f64 and u16 `1` |
+| 84 | 4 | `vertex` | `u32` | little | spec | two little-endian u32 point indices, those of its focus and its vertex, two i32 `-2`, two f64 and u16 `1` |
+| 88 | 8 | `minus_two` | `i32[2]` | little | spec | two little-endian u32 point indices, those of its focus and its vertex, two i32 `-2`, two f64 and u16 `1` |
+| 96 | 16 | `values` | `f64[2]` | little | spec | two little-endian u32 point indices, those of its focus and its vertex, two i32 `-2`, two f64 and u16 `1` |
+| 112 | 2 | `one` | `u16` | little | spec | two little-endian u32 point indices, those of its focus and its vertex, two i32 `-2`, two f64 and u16 `1` |
+| 114 | 2 | `tail_word` | `u16` | little | spec | All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
+| 116 | 4 | `trailer` | `u32` | little | spec | All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
+| 120 | 4 | `record_id` | `u32` | little | spec | All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier |
+
 ## `sketch_arc_record`
 
 Spec §Sketch objects · layout: byte offsets · size: 112 B

@@ -159,6 +159,7 @@ pub(super) fn resolve_two_center_semicircle_profile(
                 | SketchGeometryDefinition::Arc { .. }
                 | SketchGeometryDefinition::Circle { .. }
                 | SketchGeometryDefinition::Ellipse { .. }
+                | SketchGeometryDefinition::Parabola { .. }
                 | SketchGeometryDefinition::Nurbs { .. }
                 | SketchGeometryDefinition::Native { .. }
         ) {
@@ -1212,6 +1213,7 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
                     bounds: Some(_),
                     ..
                 }
+                | SketchGeometryDefinition::Parabola { .. }
                 | SketchGeometryDefinition::Nurbs { .. }
         );
         if let ([start, end], true) = (entity.endpoint_refs.as_slice(), joins) {

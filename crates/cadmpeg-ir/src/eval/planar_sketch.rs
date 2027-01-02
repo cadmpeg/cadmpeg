@@ -9,7 +9,7 @@ use crate::design::ops::sketch::{DefiningRole, PlanarCurve};
 use crate::design::stated_relation::CurvePoint;
 use crate::eval::sketch_offset::EndFrames;
 use crate::eval::{finite_or_refusal, nurbs_pcurve_contains_point, nurbs_pcurve_uv};
-use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
+use crate::geometry::nurbs::{nurbs_pcurve_parameter_domain, NurbsPoles};
 use crate::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::{portable::Portable, Point2};
@@ -228,6 +228,39 @@ impl PlanarCurve {
         })
     }
 
+    /// The quadratic spline that a bounded parabola is, over the same parameter range. `None` for
+    /// every other curve.
+    #[must_use]
+    pub fn parabola_spline(&self) -> Option<PcurveNurbs> {
+        let Self::Parabola {
+            vertex,
+            axis,
+            focal,
+            range: Some([start, end]),
+        } = self
+        else {
+            return None;
+        };
+        let (start, end) = (start.get(), end.get());
+        if start >= end {
+            return None;
+        }
+        let [cos, sin] = axis.get();
+        let pole = |first: f64, second: f64| {
+            let (x, y) = (
+                first * second / (4.0 * focal.get()),
+                f64::midpoint(first, second),
+            );
+            FinitePoint2::new(Point2 {
+                u: vertex.u + x * cos - y * sin,
+                v: vertex.v + x * sin + y * cos,
+            })
+        };
+        let poles = vec![pole(start, start)?, pole(start, end)?, pole(end, end)?];
+        let knots = vec![start, start, start, end, end, end];
+        PcurveNurbs::new(2, knots, NurbsPoles::Polynomial { points: poles }, false).ok()
+    }
+
     /// The end frames of a clamped spline or of a part of an ellipse. `None`
     /// for every other curve.
     #[must_use]
@@ -252,8 +285,8 @@ impl PlanarCurve {
     }
 
     /// Whether `point` lies within `tolerance` of the curve and of its bounds.
-    /// A curve without an end, a parabola, a hyperbola and a spatial curve have
-    /// no answer here and give `false`.
+    /// A curve without an end, a hyperbola and a spatial curve have no answer
+    /// here and give `false`.
     #[must_use]
     pub fn passes_through(&self, point: Point2, tolerance: f64) -> bool {
         let gap = |other: Point2| (point.u - other.u).portable_hypot(point.v - other.v);
@@ -299,10 +332,10 @@ impl PlanarCurve {
                 )
             }
             Self::Nurbs(spline) => spline.passes_through(point, tolerance),
-            Self::InfiniteLine { .. }
-            | Self::Parabola { .. }
-            | Self::Hyperbola { .. }
-            | Self::Spatial(_) => false,
+            Self::Parabola { .. } => self
+                .parabola_spline()
+                .is_some_and(|spline| spline.passes_through(point, tolerance)),
+            Self::InfiniteLine { .. } | Self::Hyperbola { .. } | Self::Spatial(_) => false,
         }
     }
 

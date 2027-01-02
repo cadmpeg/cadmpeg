@@ -1002,6 +1002,7 @@ pub(super) fn sketch_entity_contains_point(entity: &SketchEntity, point: Point2)
         | SketchGeometryDefinition::Arc { radius, .. } => radius.get(),
         SketchGeometryDefinition::Ellipse { radii, .. } => radii.major().get(),
         SketchGeometryDefinition::Line { .. }
+        | SketchGeometryDefinition::Parabola { .. }
         | SketchGeometryDefinition::Nurbs { .. }
         | SketchGeometryDefinition::Native { .. } => 1.0,
     };

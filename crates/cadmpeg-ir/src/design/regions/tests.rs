@@ -4,7 +4,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 use super::*;
 use crate::design::ops::sketch::EntityDefinition;
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::scalar::{Angle, PositiveLength};
+use crate::scalar::{Angle, FiniteReal, PositiveLength};
 use crate::scalar::{FinitePoint2, UnitVector2};
 
 mod faces;
@@ -1237,6 +1237,23 @@ fn a_spline_and_a_line_cut_a_region_from_each_other() {
         vec![Some(false), Some(true)]
     );
     assert!(arrangement.cover(0, [0.25, 0.7]).is_err());
+}
+
+#[test]
+fn a_bounded_parabola_is_cut_at_its_own_parameters() {
+    let bounded = entity(
+        "bend",
+        PlanarCurve::Parabola {
+            vertex: point((0.0, 0.0)),
+            axis: UnitVector2::new([0.0, 1.0]).expect("the axis"),
+            focal: PositiveLength::new(2.5).expect("the focal distance"),
+            range: Some([-10.0, 10.0].map(|end| FiniteReal::new(end).expect("an end"))),
+        },
+    );
+    let lid = line("lid", (-10.0, 2.5), (10.0, 2.5));
+    let arrangement = arrange(&[bounded, lid]);
+    assert_found(arrangement.cuts(0), &[-5.0, 5.0]);
+    assert_found(arrangement.cuts(1), &[0.25, 0.75]);
 }
 
 #[test]

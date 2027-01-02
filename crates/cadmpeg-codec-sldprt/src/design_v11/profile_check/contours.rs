@@ -14,6 +14,7 @@ use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::regions::{Arrangement, Face, FaceUse, TrimmedUse};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
 use cadmpeg_ir::math::{array, Point2};
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::super::ops::agreement::Track;
 use super::{arrange_all, face_region, faces, rings, taken, Curves};
@@ -322,9 +323,10 @@ fn interval(curve: &PlanarCurve, ends: Option<[Point2; 2]>) -> Option<[f64; 2]> 
             ];
             ends.map_or(Some(whole), |_| turned(start.get()))
         }
-        PlanarCurve::Nurbs(_) if ends.is_some() => {
+        PlanarCurve::Nurbs(_) | PlanarCurve::Parabola { .. } if ends.is_some() => {
             Track::of_planar(curve)?.piece(ends?.map(|end| [end.u, end.v, 0.0]))
         }
+        PlanarCurve::Parabola { range, .. } => range.map(|range| range.map(FiniteReal::get)),
         PlanarCurve::Nurbs(curve) => {
             let knots = curve.knots().as_slice();
             let degree = usize::try_from(curve.degree()).ok()?;

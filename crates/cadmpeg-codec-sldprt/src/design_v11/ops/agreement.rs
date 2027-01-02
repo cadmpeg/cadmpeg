@@ -310,6 +310,9 @@ impl Track {
                 };
                 Self::spline(curve.knots().to_vec(), points.iter().map(flat).collect())?
             }
+            PlanarCurve::Parabola { .. } => {
+                return Self::of_planar(&PlanarCurve::Nurbs(curve.parabola_spline()?));
+            }
             _ => return None,
         })
     }

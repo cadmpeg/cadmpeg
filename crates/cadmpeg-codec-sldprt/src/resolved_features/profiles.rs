@@ -89,7 +89,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::scalar::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::AnnotationBuilder;
@@ -5004,7 +5004,8 @@ struct BlockCopy {
 
 impl BlockCopy {
     /// Whether the copy of `geometry` runs against the image of `geometry`:
-    /// a mirror turns the counterclockwise sweep of an arc.
+    /// a mirror turns the counterclockwise sweep of an arc, and the side that
+    /// the parameters of a parabola count to.
     fn reverses(&self, geometry: &SketchGeometry) -> bool {
         self.placed.mirrored
             && matches!(
@@ -5014,6 +5015,7 @@ impl BlockCopy {
                         bounds: Some(_),
                         ..
                     }
+                    | SketchGeometryDefinition::Parabola { .. }
             )
     }
 
@@ -5102,6 +5104,20 @@ impl BlockCopy {
                     bounds => bounds,
                 },
             },
+            SketchGeometryDefinition::Parabola {
+                vertex,
+                focus,
+                bounds: [start, end],
+            } => {
+                let side = if mirrored { -scale.get() } else { scale.get() };
+                let bounds = if mirrored { [end, start] } else { [start, end] };
+                let [start, end] = bounds.map(|bound| FiniteReal::new(bound.get() * side));
+                SketchGeometryDefinition::Parabola {
+                    vertex: point(*vertex)?,
+                    focus: point(*focus)?,
+                    bounds: [start?, end?],
+                }
+            }
             SketchGeometryDefinition::Nurbs { curve } => {
                 let mut copied = curve.clone();
                 copied

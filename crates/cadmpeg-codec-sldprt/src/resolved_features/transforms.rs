@@ -710,6 +710,7 @@ pub(super) fn sketch_entity_locus_points(
         | SketchGeometryDefinition::Ellipse { center, .. }
         | SketchGeometryDefinition::Arc { center, .. } => Some(center.get()),
         SketchGeometryDefinition::Line { .. }
+        | SketchGeometryDefinition::Parabola { .. }
         | SketchGeometryDefinition::Nurbs { .. }
         | SketchGeometryDefinition::Native { .. } => None,
     };

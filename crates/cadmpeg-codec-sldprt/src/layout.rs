@@ -3377,6 +3377,30 @@ pub(crate) mod sketch_line_record {
     pub(crate) const RECORD_ID: usize = 88;
 }
 
+/// Byte offsets for the `sketch_parabola_record` record.
+///
+/// Spec §Sketch objects. Record length 124 B.
+///
+/// ```text
+/// A curve record that names its focus and its vertex in place of a curve type.
+/// ```
+pub(crate) mod sketch_parabola_record {
+    /// Record length in bytes. Spec §Sketch objects.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 124;
+    /// Offset of `start` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const START: usize = 64;
+    /// Offset of `focus` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const FOCUS: usize = 80;
+    /// Offset of `vertex` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const VERTEX: usize = 84;
+    /// Offset of `minus_two` (`i32[2]`, little-endian). Spec §Sketch objects.
+    pub(crate) const MINUS_TWO: usize = 88;
+    /// Offset of `one` (`u16`, little-endian). Spec §Sketch objects.
+    #[cfg(test)]
+    pub(crate) const ONE: usize = 112;
+}
+
 /// Byte offsets for the `sketch_arc_record` record.
 ///
 /// Spec §Sketch objects. Record length 112 B.

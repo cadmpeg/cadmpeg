@@ -804,6 +804,60 @@ fn an_ellipse_record_names_its_center_and_the_ends_of_its_axes() {
     assert_eq!(off, Some(Err(ChordConflict::Ellipse)));
 }
 
+/// Four point records, the focus, the vertex and the two ends, and the record of a parabola between
+/// the ends of the indices `ends`. The records of the focus and of index `focus` change places.
+fn parabola_sample(focus: u16, ends: [u16; 2], last: [f64; 2]) -> (Vec<u8>, [usize; 4], usize) {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 4);
+    let mut places = [[0.015, 0.01], [0.015, 0.005], [0.005, 0.01], last];
+    places.swap(0, usize::from(focus));
+    let mut points = places.map(|[u, v]| point(&mut payload, u, v));
+    points.swap(0, usize::from(focus));
+    let index = |of: u16| match of {
+        0 => focus,
+        of if of == focus => 0,
+        of => of,
+    };
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let record = curve(&mut payload, index(ends[0]), index(ends[1]), 0, None);
+    payload.resize(record + parabola::LEN, 0);
+    let mut write = |at: usize, bytes: &[u8]| {
+        payload[record + at..record + at + bytes.len()].copy_from_slice(bytes);
+    };
+    write(parabola::FOCUS, &u32::from(focus).to_le_bytes());
+    write(parabola::VERTEX, &u32::from(index(1)).to_le_bytes());
+    write(parabola::MINUS_TWO, &[I32_MINUS_TWO; 2].concat());
+    write(parabola::ONE, &1_u16.to_le_bytes());
+    (payload, points, record)
+}
+
+/// `docs/formats/sldprt.md`, "Sketch objects": the record of a parabola names its focus and its
+/// vertex. The index of the focus stands in place of the curve type, and can equal the type of a
+/// line, an arc or a spline. The parameter of CADIR counts from the axis, to the left of the
+/// direction to the focus.
+#[test]
+fn a_parabola_record_names_its_focus_and_its_vertex() {
+    for (focus, ends) in [(0, [2, 3]), (0, [3, 2]), (1, [2, 3]), (2, [3, 2])] {
+        let (payload, points, record) = parabola_sample(focus, ends, [0.025, 0.01]);
+        let entity = read(&payload, record, &millimetres).unwrap().unwrap();
+        assert_eq!(entity.endpoints, Some([points[3], points[2]]));
+        let SketchGeometryDefinition::Parabola {
+            vertex,
+            focus,
+            bounds,
+        } = entity.geometry.definition()
+        else {
+            panic!("a parabola")
+        };
+        let near = |value: f64, stated: f64| (value - stated).abs() <= EPS_ELLIPSE_TEST;
+        assert!(near(vertex.u, 15.0) && near(vertex.v, 5.0));
+        assert!(near(focus.u, 15.0) && near(focus.v, 10.0));
+        assert!(near(bounds[0].get(), -10.0) && near(bounds[1].get(), 10.0));
+    }
+    let (payload, _, record) = parabola_sample(0, [2, 3], [0.025, 0.011]);
+    assert!(read(&payload, record, &millimetres).unwrap().is_err());
+}
+
 /// A line handle counts the projected lines too. The arcs after the lines are no part of the run.
 #[test]
 fn the_line_records_of_a_sketch_include_the_projected_ones() {

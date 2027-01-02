@@ -1320,6 +1320,7 @@ fn entity_kind(geometry: &sketches::SketchGeometry) -> &str {
         Geometry::Circle { .. } => "circle",
         Geometry::Arc { .. } => "arc",
         Geometry::Ellipse { .. } => "ellipse",
+        Geometry::Parabola { .. } => "parabola",
         Geometry::Nurbs { .. } => "nurbs",
     }
 }

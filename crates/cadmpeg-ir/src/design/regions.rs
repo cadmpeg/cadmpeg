@@ -323,8 +323,11 @@ impl Curve {
                 Some(spans) => Self::Spline(Arc::new(spans)).boxed(source),
                 None => Kind::Unread(source.bounds()),
             },
+            PlanarCurve::Parabola { .. } => match source.parabola_spline() {
+                Some(spline) => Self::of(Some(&PlanarCurve::Nurbs(spline)), near),
+                None => Kind::Unread(None),
+            },
             PlanarCurve::InfiniteLine { .. }
-            | PlanarCurve::Parabola { .. }
             | PlanarCurve::Hyperbola { .. }
             | PlanarCurve::Spatial(_) => Kind::Unread(None),
         }
