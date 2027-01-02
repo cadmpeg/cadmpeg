@@ -21,7 +21,7 @@ pub(super) fn generate(ir: &CadIr) -> serde_json::Value {
 pub(crate) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::body::PatternSeeds;
-    use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
+    use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
     let source = json!({"format":"solidcraft/87", "name":"Operations", "units":"mm",
         "params":[{"name":"n","expr":"2","model":false}],
         "features":[{"id":1,"name":"Box","type":"box","corner":[0,0,0],"length":"10 mm","width":"10 mm","height":"5 mm","operation":"new_body"}, operation]});
@@ -1058,9 +1058,7 @@ fn revolve_of(sketch: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::swept::Revolve;
 
-    use cadmpeg_ir::design::selection::{
-        Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
-    };
+    use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, PrincipalEntity, Selection};
     let source = json!({"format":"solidcraft/87", "name":"Revolve", "units":"mm",
         "params":[{"name":"a","expr":"180 deg","unit":"deg","model":false}],
         "features":[
@@ -1185,9 +1183,7 @@ pub(super) fn shell_ir() -> CadIr {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::names::{NameKind, TopoName};
     use cadmpeg_ir::design::options::Thickness;
-    use cadmpeg_ir::design::selection::{
-        Anchor, Members, PickTarget, Picked, Picks, Selection, Witness,
-    };
+    use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection, Witness};
     let source = json!({"format":"solidcraft/87","name":"Shell","units":"mm",
         "params":[{"name":"t","expr":"2 mm","unit":"mm","model":false}],
         "features":[{"id":1,"name":"Box","type":"box","corner":[0,0,0],"length":"20 mm","width":"20 mm","height":"20 mm","operation":"new_body"},
@@ -1543,9 +1539,7 @@ fn generated_dressup_and_reversed_origin_conventions() {
 pub(super) fn isolated_fillet_ir() -> CadIr {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::dressup::FilletSet;
-    use cadmpeg_ir::design::selection::{
-        Anchor, Members, PickTarget, Picked, Picks, Selection, Witness,
-    };
+    use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection, Witness};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::FinitePoint3;
     let source = json!({"format":"solidcraft/87", "name":"Fillets", "units":"mm", "params":[], "features":[

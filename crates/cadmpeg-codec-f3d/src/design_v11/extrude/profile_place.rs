@@ -314,7 +314,7 @@ pub(in crate::design_v11) fn state_split(
     if !are_curves || lacks_component(picks, source) {
         return None;
     }
-    let record = picked_record(picks.first()?)?;
+    let record = picks.first()?.single_native_u32()?;
     let group = source.read.groups(source.scope).iter().find(|group| {
         let mut members = group.members().iter();
         members.any(|member| member.value == record)

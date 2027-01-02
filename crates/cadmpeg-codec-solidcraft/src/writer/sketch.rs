@@ -5,6 +5,8 @@ mod held;
 mod offset;
 mod pattern;
 
+use pattern::unit_direction;
+
 use crate::history::POINT_ROLE_AGREEMENT_MM;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{

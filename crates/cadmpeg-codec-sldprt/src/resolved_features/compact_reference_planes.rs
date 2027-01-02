@@ -796,7 +796,7 @@ pub(crate) fn principal_sketch_frame(plane: PrincipalPlane) -> (Point3, Vector3,
         PrincipalPlane::Right => Vector3::new(0.0, 0.0, -1.0),
     };
     let normal = plane.entity().plane_normal().unwrap_or(UnitVector3::Z_AXIS);
-    (Point3::new(0.0, 0.0, 0.0), normal.get(), u_axis)
+    (Point3::new(0.0, 0.0, 0.0), Vector3::from(normal), u_axis)
 }
 
 /// How a profile sketch's support frame was chosen (open items DI-73 and

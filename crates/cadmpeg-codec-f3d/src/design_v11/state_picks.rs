@@ -3732,16 +3732,17 @@ impl FeatureWalker<'_, '_> {
         {
             return None;
         }
+        let value = pick.single_native_u32()?;
         let body = self
             .identities?
-            .get(&(self.stream.to_owned(), pick.single_native_u32()?))?
+            .get(&(self.stream.to_owned(), value))?
             .as_ref()?;
         let body_identity::StoredBody::Held(body) = body else {
             return None;
         };
         let body = body_identity::bound(body, &self.states.pool, stored)?;
         self.assumed_identity.set(true);
-        self.absent_operands.borrow_mut().remove(&value);
+        self.absent_operands.borrow_mut().remove(&i64::from(value));
         Some((vec![EntityRef::Body(body)], Exactness::Inferred))
     }
 

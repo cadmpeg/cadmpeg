@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, SetSelection};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, SetSelection};
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use cadmpeg_ir::design::units::Quantity;

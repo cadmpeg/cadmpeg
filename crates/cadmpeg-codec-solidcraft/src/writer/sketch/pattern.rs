@@ -460,7 +460,7 @@ pub(super) fn lower(
     Ok(record)
 }
 
-fn unit_direction(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
+pub(super) fn unit_direction(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
     let du = to[0] - from[0];
     let dv = to[1] - from[1];
     let len = du.hypot(dv);

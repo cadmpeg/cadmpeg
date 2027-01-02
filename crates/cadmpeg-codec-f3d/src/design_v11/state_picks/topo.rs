@@ -204,7 +204,7 @@ impl<'a> TopoIndex<'a> {
         }
         let surface = self.row(|layer| &layer.surfaces, face.surface.as_str())?;
         Some((
-            cadmpeg_ir::design::selection::Witness::of_face(face, &surface.geometry),
+            cadmpeg_ir::design::selection::Witness::of_face(face, surface),
             curves,
         ))
     }

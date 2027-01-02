@@ -7,6 +7,7 @@ use crate::feature::{PmDcFeatureEnumFamily, PmDcFeatureReferenceFamily};
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::sheet_metal::{feature, list, property, reference};
 use crate::test_support::test_fixtures::{content_at, parse};
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_test_support::bytes::push_fields;
 

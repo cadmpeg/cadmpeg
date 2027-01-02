@@ -47,7 +47,6 @@ use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, RadialMeasur
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::scalar_close;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
@@ -6780,7 +6779,7 @@ fn pair_holds(
     relation: impl FnOnce(
         Operand<Planar>,
         Operand<Planar>,
-    ) -> cadmpeg_ir::design::stated_relation::SketchRelation<Planar>,
+    ) -> cadmpeg_ir::design::ops::sketch::SketchRelation<Planar>,
 ) -> bool {
     let [a, b] = entities.map(|entity| Operand::Entity(entity.id().clone()));
     let shape = |operand: &Operand<Planar>| {
@@ -6820,7 +6819,7 @@ fn exact_centered_entity_relation(
     if first_radius.is_some()
         && second_radius.is_some()
         && pair_holds([first, second], linear_tolerance, |a, b| {
-            cadmpeg_ir::design::stated_relation::SketchRelation::Equal {
+            cadmpeg_ir::design::ops::sketch::SketchRelation::Equal {
                 members: vec![a, b],
             }
         })
@@ -6897,7 +6896,7 @@ fn exact_counted_dimension_relation_at_tolerance(
     let (first_id, second_id) = (first.id().clone(), second.id().clone());
     if first_line.sine(second_line) <= EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9 {
         let on_one_carrier = pair_holds([first, second], linear_tolerance, |a, b| {
-            cadmpeg_ir::design::stated_relation::SketchRelation::Collinear { a, b }
+            cadmpeg_ir::design::ops::sketch::SketchRelation::Collinear { a, b }
         });
         return Some(if on_one_carrier {
             Definition::Collinear {

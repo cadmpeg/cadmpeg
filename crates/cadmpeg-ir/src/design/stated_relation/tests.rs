@@ -2,6 +2,7 @@
 use super::*;
 use crate::design::ids::{SketchConstraintId, SketchId};
 use crate::design::ops::sketch::Planar;
+use crate::design::selection::Picks;
 
 fn entity(key: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("test:design:entity#{key}")).expect("entity")

@@ -20,6 +20,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, Coupling, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
@@ -408,7 +409,7 @@ impl Operand<'_> {
             .name
             .clone()
             .or_else(|| self.lost.then(|| self.instance.clone()).flatten())
-            .and_then(native_name);
+            .and_then(|name| NativeName::from_text(cadmpeg_ir::codec_id!("sldprt"), name));
         if native.is_none() && witness.is_none() {
             return None;
         }
