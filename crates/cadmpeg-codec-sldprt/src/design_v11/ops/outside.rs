@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The rows of the sketch relation tables that name entities outside their sketch.
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
-use cadmpeg_ir::design::names::{CodecName, GenerationRole, Generator, NameKind, TopoName};
+use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::names::{
+    CodecName, GenerationRole, Generator, NameKind, NativeName, NativeNameValue, TopoName,
+};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchConstraint,
-    SketchEntity, SketchOffset, SketchRelation, SketchSpace,
+    DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, Operand, Planar,
+    PlanarCurve, SketchConstraint, SketchEntity, SketchOffset, SketchRelation, SketchSpace,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, OrderedSelection, PickTarget, Picked, Selection, Witness,
@@ -24,12 +27,13 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, Length, UnitVector3};
 
+use super::super::sketch::block_entity;
 use super::super::swept::Context;
 use super::agreement::{agrees, Reach};
 use super::picks::TEMPORARY_AXIS_CLASS;
 use super::sizes::{Value, LENGTH};
 use super::{Out, Reader};
-use crate::carchive::reader::{HeldCopy, WalkedCopy, WalkedEntity, WalkedProjection};
+use crate::carchive::reader::{HeldCopy, SilhouettePlace, WalkedEntity, WalkedProjection};
 use crate::design_read::relations::{ArrayKind, RowRelations};
 use crate::resolved_features::relation_table::{
     EQUAL_CURVATURE, EQUAL_TANGENT, INTERSECTION, OFFSET_EDGE, SKETCH_OFFSET,
@@ -529,6 +533,26 @@ fn piece_of(piece: &PcurveNurbs, whole: &PcurveNurbs) -> bool {
     })
 }
 
+/// The native name `name` of a silhouette, with its place on its face.
+fn placed(name: Option<NativeName>, place: SilhouettePlace) -> Option<NativeName> {
+    let name = name?;
+    let text = match &name.value {
+        NativeNameValue::Text(text) => text.as_str().to_owned(),
+        NativeNameValue::Integers(words) => {
+            let words = words.iter().map(i64::to_string).collect::<Vec<_>>();
+            words.join(",")
+        }
+        NativeNameValue::Bytes(_) => return Some(name),
+    };
+    let [u, v] = place.parameters;
+    let end = place.end.map_or_else(String::new, |end| format!(",{end}"));
+    let text = NonBlankString::new(format!("{text};place={u},{v}{end}"))?;
+    Some(NativeName {
+        value: NativeNameValue::Text(text),
+        ..name
+    })
+}
+
 /// The geometry that `held` states in a sketch whose frame is `frame`.
 fn witness(frame: Option<&FrameValue>, held: &HeldCopy) -> Option<Witness> {
     let place = |[u, v, w]: [f64; 3]| {
@@ -562,6 +586,27 @@ fn witness(frame: Option<&FrameValue>, held: &HeldCopy) -> Option<Witness> {
         }
     }
     Some(witness)
+}
+
+/// The form that defines `entity`, where its curve alone does not.
+fn form(entity: &SketchEntity<Planar>) -> Option<&EntityForm<Planar>> {
+    match &entity.definition {
+        EntityDefinition::Defined { form, .. } => Some(form),
+        EntityDefinition::Free(_) => None,
+    }
+}
+
+/// The one entity of `entities` that the block instance `instance` places from a source that
+/// `is_source` accepts.
+fn placed_copy<'a>(
+    entities: impl Iterator<Item = &'a SketchEntity<Planar>>,
+    instance: &SketchEntityId,
+    is_source: impl Fn(&SketchEntityId) -> bool,
+) -> Option<&'a SketchEntity<Planar>> {
+    crate::sole::sole(entities.filter(|entity| {
+        matches!(form(entity), Some(EntityForm::Instanced { instance: by, of })
+            if by == instance && is_source(of))
+    }))
 }
 
 impl Reader<'_> {
@@ -611,21 +656,31 @@ impl Reader<'_> {
         projection: &WalkedProjection,
         read: &RowRelations,
     ) -> Option<Picked> {
-        if let Some(copied) = &projection.copied {
-            return self.copied(copied);
+        if let Some(foreign) = &projection.foreign {
+            let witness = self.backed_up(projection);
+            let picked = self.foreign_copy(foreign, witness.is_some())?;
+            return Some(Picked { witness, ..picked });
         }
         let entity = projection.entity.as_ref()?;
         match entity {
-            WalkedEntity::SketchPoint { sketch, slot, .. } => self
-                .vertex_entity(entity, None)
-                .or_else(|| self.sketch_record(*sketch, ArrayKind::Point, (*slot)?, read)),
+            WalkedEntity::SketchPoint { sketch, slot, .. } => match &projection.blocks {
+                Some(blocks) => {
+                    self.block_record(*sketch, blocks, ArrayKind::Point, (*slot)?, read)
+                }
+                None => self
+                    .vertex_entity(entity, None)
+                    .or_else(|| self.sketch_record(*sketch, ArrayKind::Point, (*slot)?, read)),
+            },
             WalkedEntity::SketchCurve {
                 sketch,
                 handle,
                 slot,
             } => {
                 let kind = crate::resolved_features::relation_table::class_kind(handle)?;
-                self.sketch_record(*sketch, kind, *slot, read)
+                match &projection.blocks {
+                    Some(blocks) => self.block_record(*sketch, blocks, kind, *slot, read),
+                    None => self.sketch_record(*sketch, kind, *slot, read),
+                }
             }
             WalkedEntity::Face(list) if projection.axis => {
                 let (_, feature) = self.preceding(*list.get(1)?)?;
@@ -644,21 +699,66 @@ impl Reader<'_> {
                 picked.native = face.native;
                 Some(picked)
             }
+            WalkedEntity::Axis(_) if projection.axis => self.entity(entity),
+            WalkedEntity::Axis(_) => None,
             _ if projection.axis => None,
+            WalkedEntity::Silhouette { .. } | WalkedEntity::FacetVertex { .. } => {
+                let mut picked = self.entity(entity)?;
+                let witness = self.backed_up(projection);
+                if let Some(place) = projection.place {
+                    picked.native = placed(picked.native, place);
+                }
+                if witness.is_none() {
+                    self.out.silhouettes.push(self.feature.id.clone());
+                }
+                Some(Picked { witness, ..picked })
+            }
             _ => self.entity(entity),
         }
     }
 
-    /// The entity of another document that a reference of this sketch names, with the copy of its
-    /// geometry that the reference keeps.
-    fn copied(&mut self, copied: &WalkedCopy) -> Option<Picked> {
+    /// The copy of its entity that a reference of this sketch keeps.
+    fn backed_up(&self, projection: &WalkedProjection) -> Option<Witness> {
+        let frame = self.context.sketch_of.get(&self.feature.id);
+        let frame = frame.and_then(|sketch| self.context.frames.get(sketch));
+        witness(frame, projection.held.as_ref()?)
+    }
+
+    /// The sketch of the earlier feature with the number `source`.
+    fn sketch_numbered(&self, source: u32) -> Option<&SketchId> {
         let context = self.context;
-        let frame = context.sketch_of.get(&self.feature.id);
-        let frame = frame.and_then(|sketch| context.frames.get(sketch));
-        let held = copied.held.as_ref();
-        let witness = held.and_then(|held| witness(frame, held));
-        let picked = self.foreign_copy(&copied.component, witness.is_some())?;
-        Some(Picked { witness, ..picked })
+        let (_, feature) = self.preceding(source)?;
+        let owner = context.sketch_aliases.get(feature).unwrap_or(feature);
+        context.sketch_of.get(owner)
+    }
+
+    /// The entity that one of the block instances `instances` places in the sketch `source`, by
+    /// the record at `slot` of the records of `kind` of the block definition.
+    fn block_record(
+        &self,
+        source: u32,
+        instances: &[u32],
+        kind: ArrayKind,
+        slot: u16,
+        read: &RowRelations,
+    ) -> Option<Picked> {
+        let context = self.context;
+        let host = self.sketch_numbered(source)?;
+        let entities = || context.entities.iter().filter(|one| &one.sketch == host);
+        let instances = instances.iter().filter_map(|instance| {
+            let record = context.read.record_of_source(*instance)?;
+            let id = block_entity(context.features.get(&record.id)?)?;
+            entities().find(|entity| entity.id == id)
+        });
+        let instance = crate::sole::sole(instances)?;
+        let EntityForm::BlockInstance(stated) = form(instance)? else {
+            return None;
+        };
+        let defined = read.slots.get(&(stated.block.clone(), kind, slot))?;
+        let copy = placed_copy(entities(), &instance.id, |source| {
+            kept(context, source) == kept(context, defined)
+        })?;
+        Some(Picked::new(PickTarget::SketchEntity(copy.id.clone())))
     }
 
     /// The entity of the record at `slot` of the records of `kind` of the sketch `source`.
@@ -670,9 +770,7 @@ impl Reader<'_> {
         read: &RowRelations,
     ) -> Option<Picked> {
         let context = self.context;
-        let (_, feature) = self.preceding(source)?;
-        let owner = context.sketch_aliases.get(feature).unwrap_or(feature);
-        let sketch = context.sketch_of.get(owner)?;
+        let sketch = self.sketch_numbered(source)?;
         let entity = read.slots.get(&(sketch.clone(), kind, slot))?;
         let entity = kept(context, entity);
         let stated = context.entities.iter().any(|stated| &stated.id == entity);
@@ -694,9 +792,66 @@ mod tests {
         Operand::Entity(entity(name))
     }
 
+    #[test]
+    fn an_entity_of_a_block_is_found_in_the_instance_that_places_it() {
+        let copy = |id: &str, instance: &str, of: &str| {
+            let form = EntityForm::Instanced {
+                instance: entity(instance),
+                of: entity(of),
+            };
+            let definition = EntityDefinition::Defined {
+                form: Box::new(form),
+                solved: None,
+            };
+            SketchEntity::new(entity(id), mint("sldprt:model:sketch#host"), definition)
+        };
+        let copies = [
+            copy("first-line", "first", "line"),
+            copy("first-arc", "first", "arc"),
+            copy("second-line", "second", "line"),
+            copy("second-twice", "second", "arc"),
+            copy("second-again", "second", "arc"),
+        ];
+        let placed = |instance: &str, of: &str| {
+            placed_copy(copies.iter(), &entity(instance), |source| {
+                *source == entity(of)
+            })
+            .map(|copy| copy.id.clone())
+        };
+        assert_eq!(placed("first", "line"), Some(entity("first-line")));
+        assert_eq!(placed("second", "line"), Some(entity("second-line")));
+        assert_eq!(placed("third", "line"), None);
+        assert_eq!(placed("second", "arc"), None);
+    }
+
     fn model() -> Operand<Planar> {
         let pick = Picked::new(PickTarget::Native { within: None });
         Operand::Model(Box::new(Selection::one(Anchor::Input, pick)))
+    }
+
+    #[test]
+    fn a_silhouette_keeps_its_place_in_its_native_name() {
+        let text = |text: &str| NativeNameValue::Text(NonBlankString::new(text).unwrap());
+        for (value, end, expected) in [
+            (
+                NativeNameValue::Integers(vec![74, 7, 1]),
+                Some(2),
+                "74,7,1;place=1.5,-0.25,2",
+            ),
+            (
+                text("sldprt:identity"),
+                None,
+                "sldprt:identity;place=1.5,-0.25",
+            ),
+        ] {
+            let place = SilhouettePlace {
+                parameters: [1.5, -0.25],
+                end,
+            };
+            let codec = cadmpeg_ir::codec_id!("sldprt");
+            let name = placed(Some(NativeName { codec, value }), place).unwrap();
+            assert_eq!(name.value, text(expected));
+        }
     }
 
     #[test]

@@ -854,6 +854,11 @@ fn project_feature<'s>(
             "the operands of each construction group that does not close, at the records {records:?}"
         ));
     }
+    let mut operation = operation;
+    let standing = match &mut operation {
+        Some(operation) => super::datum_contexts::state(ctx, operation, &mut source)?,
+        None => BTreeSet::new(),
+    };
     if let Some(FeatureOperation::Extrude(extrude)) = &operation {
         if let Some(reading) = AbsentLimit::read(extrude, &losses, &source) {
             absent_limit = Some((feature.id.clone(), reading));
@@ -862,7 +867,7 @@ fn project_feature<'s>(
     }
     if let Some(operation) = &operation {
         if !matches!(operation, FeatureOperation::Revolve(_)) {
-            super::extrude::profile_place::charge(&mut source);
+            super::extrude::profile_place::charge(&standing, &mut source);
         }
         let mut selected = exactness::selected(operation, read.groups(scope))?;
         if let FeatureOperation::Extrude(extrude) = operation {

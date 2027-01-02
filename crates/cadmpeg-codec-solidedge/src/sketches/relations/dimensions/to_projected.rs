@@ -13,10 +13,12 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 
 use super::super::origin_proxy::{self, ProjectedCurve2d, RefPlaneLine};
-use super::super::{constraint_id, projected, MemberOutcome, PointPlan, RelationCtx, SEL_MIDPOINT};
+use super::super::{
+    constraint_id, extreme_points, projected, MemberOutcome, PointPlan, RelationCtx, SEL_MIDPOINT,
+};
 use super::{
-    axis_between, saved_line, AngleSide, OperandEntry, ParsedDim, ANGLE_OPERAND, EPS_DIM_MM,
-    KIND_TO_REFERENCE, NOT_AN_OPERAND, NOT_A_LINE, NO_POINT,
+    axis_between, count_assumed, saved_line, AngleSide, OperandEntry, ParsedDim, ANGLE_OPERAND,
+    EPS_DIM_MM, KIND_TO_REFERENCE, NOT_AN_OPERAND, NOT_A_LINE, NO_POINT,
 };
 use crate::units::MM_PER_M;
 
@@ -57,9 +59,9 @@ impl Target {
         }
         let held = projected::resolve(rctx, proxy)?;
         let straight = saved_line(&held.curve);
-        let line = match curve? {
+        let line = match curve.as_ref()? {
             ProjectedCurve2d::Line { start, end } => {
-                RefPlaneLine::between(start, end, held.operand)
+                RefPlaneLine::between(*start, *end, held.operand)
             }
             _ => None,
         };
@@ -134,9 +136,63 @@ fn first_is_curve(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> bool {
         .is_some_and(|operand| rctx.sketch.curves.contains_key(&operand.entity))
 }
 
+fn names_extreme(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> bool {
+    dim.operands
+        .iter()
+        .any(|operand| extreme_points::selects(rctx, operand.entity, operand.selector))
+}
+
+/// [`measure_selected`], with the centre of a curve in place of its extreme
+/// point where both have the measured distance.
+fn measure(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> Result<Reading, MemberOutcome> {
+    if !names_extreme(rctx, dim) {
+        return measure_selected(rctx, dim);
+    }
+    let mut centered = dim.clone();
+    for operand in &mut centered.operands {
+        operand.selector = stated_selector(rctx, operand);
+    }
+    let from_line = dim
+        .reference_line
+        .is_some_and(|line| dim.operands.iter().any(|operand| operand.entity == line));
+    let other_axis = || MemberOutcome::Unread(extreme_points::OTHER_AXIS);
+    let reading = measure_selected(rctx, &centered).map_err(|outcome| match outcome {
+        MemberOutcome::Disagrees(_) if !from_line && dim.flag_axis().is_none() => other_axis(),
+        MemberOutcome::Disagrees(_) => MemberOutcome::Unread(extreme_points::OTHER_VALUE),
+        outcome => outcome,
+    })?;
+    let (curve_op, proxy_op) = order(dim, first_is_curve(rctx, dim)).ok_or_else(other_axis)?;
+    let line = match (&reading.curve, &reading.projected) {
+        (CurvePart::Point(_), ProjectedPart::Point(_)) => None,
+        (CurvePart::Whole(_), _) => Some(
+            rctx.sketch
+                .curves
+                .get(&curve_op.entity)
+                .and_then(|(_, curve)| saved_line(curve)),
+        ),
+        (_, ProjectedPart::Whole(_)) => {
+            Some(Target::resolve(rctx, proxy_op.entity).and_then(|target| target.straight))
+        }
+    };
+    let along_axis = match line {
+        None => dim.flag_axis().is_some(),
+        Some(line) => line
+            .and_then(extreme_points::normal_axis)
+            .is_some_and(|axis| from_line || dim.flag_axis() == Some(axis)),
+    };
+    if !along_axis {
+        return Err(other_axis());
+    }
+    Ok(reading)
+}
+
+fn stated_selector(rctx: &RelationCtx<'_, '_>, operand: &OperandEntry) -> u32 {
+    extreme_points::stated_selector(rctx, operand.entity, operand.selector)
+}
+
 /// The distance that `dim` states between its sketch curve and its projected
 /// curve, in the order of §5.5.
-fn measure(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> Result<Reading, MemberOutcome> {
+fn measure_selected(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> Result<Reading, MemberOutcome> {
     let proxy_first = !first_is_curve(rctx, dim);
     let Some((curve_op, proxy_op)) = order(dim, !proxy_first) else {
         return Err(MemberOutcome::Unread("unsupported operand count"));
@@ -201,6 +257,7 @@ fn measure(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> Result<Reading, Membe
     };
 
     let saved = saved_line(curve);
+    let whole_only = target.curve.is_none();
     let point = target.curve.and_then(|curve| {
         origin_proxy::point_operand(&rctx.sketch.frame, curve, proxy_op.selector)
     });
@@ -213,7 +270,7 @@ fn measure(rctx: &RelationCtx<'_, '_>, dim: &ParsedDim) -> Result<Reading, Membe
     let lines = line.is_some() && saved.is_some();
     // A zero selector names the whole curve, so it leaves no point to compare.
     let curve_known = selected.is_some() || curve_op.selector == 0;
-    let point_known = point.is_some() || proxy_op.selector == 0 || target.curve.is_none();
+    let point_known = point.is_some() || proxy_op.selector == 0 || whole_only;
     let refused = |known: bool, compared: bool| {
         if known && compared {
             MemberOutcome::Disagrees(DISAGREES)
@@ -305,12 +362,18 @@ pub(super) fn project_distance(
         Ok(reading) => reading,
         Err(outcome) => return Ok(outcome),
     };
+    let by_assumed_index =
+        order(dim, first_is_curve(rctx, dim)).is_some_and(|(curve_op, proxy_op)| {
+            (matches!(curve, CurvePart::Point(_)) && curve_op.index_assumed)
+                || (matches!(projected, ProjectedPart::Point(_)) && proxy_op.index_assumed)
+        });
     let curve = match curve {
         CurvePart::Whole(id) => id,
         CurvePart::Point(plan) => rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?,
     };
     let curve = Operand::Entity(curve);
     let (ProjectedPart::Whole(projected) | ProjectedPart::Point(projected)) = projected;
+    projected::count_spline(rctx, &projected)?;
     let (a, b) = if projected_first {
         (projected, curve)
     } else {
@@ -329,6 +392,12 @@ pub(super) fn project_distance(
     )?;
     if assumed {
         projected::count_operand(rctx)?;
+    }
+    if names_extreme(rctx, dim) {
+        extreme_points::count(rctx)?;
+    }
+    if by_assumed_index {
+        count_assumed(&mut rctx.out.assumed_indices)?;
     }
     projected::count_tag(rctx, older_tag)?;
     Ok(MemberOutcome::Emitted)
@@ -360,9 +429,9 @@ pub(super) fn points_are_assumed(
             return false;
         };
         let differs = (matches!(stated.curve, CurvePart::Point(_))
-            && curve.selector != other_curve.selector)
+            && stated_selector(rctx, curve) != stated_selector(rctx, other_curve))
             || (matches!(stated.projected, ProjectedPart::Point(_))
-                && proxy.selector != other_proxy.selector);
+                && stated_selector(rctx, proxy) != stated_selector(rctx, other_proxy));
         differs && measure(rctx, other).is_ok()
     })
 }
