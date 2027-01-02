@@ -290,13 +290,13 @@ pub(crate) fn decode_part<'a>(
         ctx,
         token,
         classification,
-        (
-            kernel.as_ref(),
+        KernelInput {
+            kernel: kernel.as_ref(),
             brep,
-            sab.as_ref().map(|view| view.window()),
-            &sab_stream,
-            &mut given_up,
-        ),
+            sab_bytes: sab.as_ref().map(|view| view.window()),
+            sab_stream: &sab_stream,
+            given_up: &mut given_up,
+        },
         losses,
         digest,
         (
@@ -410,17 +410,25 @@ struct PartDocumentMeta {
     settings: Settings,
 }
 
+struct KernelInput<'a> {
+    kernel: Option<&'a KernelStream>,
+    brep: Option<AsmBrep>,
+    sab_bytes: Option<&'a [u8]>,
+    sab_stream: &'a cadmpeg_ir::StreamName,
+    given_up: &'a mut Vec<GivenUpPart>,
+}
+
 fn from_kernel(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     classification: Classification,
-    (kernel, brep, sab_bytes, sab_stream, given_up): (
-        Option<&KernelStream>,
-        Option<AsmBrep>,
-        Option<&[u8]>,
-        &cadmpeg_ir::StreamName,
-        &mut Vec<GivenUpPart>,
-    ),
+    KernelInput {
+        kernel,
+        brep,
+        sab_bytes,
+        sab_stream,
+        given_up,
+    }: KernelInput<'_>,
     mut losses: Vec<LossNote>,
     digest: Sha256Digest,
     (history, doc_meta): (Option<(&History, Option<Autograph>)>, PartDocumentMeta),
