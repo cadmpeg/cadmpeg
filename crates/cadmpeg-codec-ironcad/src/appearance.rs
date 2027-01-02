@@ -463,7 +463,7 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
         let vertex_bytes = n_vertices.checked_mul(FACET_VERTEX_LEN)?;
         let vertex_slice = take_at(bytes, &mut pos, vertex_bytes)?;
         let base_vertex = u32::try_from(vertices.len()).ok()?;
-        let face_verts = parse_facet_vertices(vertex_slice, n_vertices)?;
+        let face_verts = parse_facet_vertices(vertex_slice)?;
 
         // Validate the display triangle-strip cache without decoding it.
         let strip_words = usize::try_from(View::u32_le_at(bytes, pos)?).ok()?;
@@ -504,7 +504,7 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
             if next > n_poly_words {
                 return None;
             }
-            let mut polygon = Vec::with_capacity(arity);
+            let mut polygon = Vec::new();
             let slot_start = cursor.checked_add(1)?;
             for slot in slot_start..next {
                 let raw = View::u32_le_at(poly_words, slot.checked_mul(4)?)?;
@@ -554,8 +554,8 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
     })
 }
 
-fn parse_facet_vertices(vertex_slice: &[u8], n_vertices: usize) -> Option<Vec<ShadedVertex>> {
-    let mut face_verts = Vec::with_capacity(n_vertices);
+fn parse_facet_vertices(vertex_slice: &[u8]) -> Option<Vec<ShadedVertex>> {
+    let mut face_verts = Vec::new();
     for chunk in vertex_slice.chunks_exact(FACET_VERTEX_LEN) {
         let px = f64::from(View::f32_le_at(chunk, 0)?) * M_TO_MM;
         let py = f64::from(View::f32_le_at(chunk, 4)?) * M_TO_MM;
@@ -673,7 +673,7 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
         let vertex_bytes = n_vertices.checked_mul(FACET_VERTEX_LEN)?;
         let vertex_slice = take_at(bytes, &mut pos, vertex_bytes)?;
         let base_vertex = u32::try_from(vertices.len()).ok()?;
-        let face_verts = parse_facet_vertices(vertex_slice, n_vertices)?;
+        let face_verts = parse_facet_vertices(vertex_slice)?;
 
         let poly_words_bytes = n_poly_words.checked_mul(2)?;
         let poly_words = take_at(bytes, &mut pos, poly_words_bytes)?;
@@ -692,7 +692,7 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
             if next > n_poly_words {
                 return None;
             }
-            let mut polygon = Vec::with_capacity(arity);
+            let mut polygon = Vec::new();
             let slot_start = cursor.checked_add(1)?;
             for slot in slot_start..next {
                 let raw = View::u16_le_at(poly_words, slot.checked_mul(2)?)?;
@@ -792,16 +792,19 @@ fn ear_clip_polygon(
     if polygon.len() < 3 {
         return Vec::new();
     }
-    if polygon.len() == 3 {
-        return vec![[polygon[0], polygon[1], polygon[2]]];
+    if let [a, b, c] = polygon {
+        return vec![[*a, *b, *c]];
     }
-    let ring: Vec<cadmpeg_ir::math::Point3> = polygon
+    let Some(ring) = polygon
         .iter()
         .map(|&idx| {
-            let p = verts[idx].position;
-            cadmpeg_ir::math::Point3::new(p.x, p.y, p.z)
+            let p = verts.get(idx)?.position;
+            Some(cadmpeg_ir::math::Point3::new(p.x, p.y, p.z))
         })
-        .collect();
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Vec::new();
+    };
     let mut local: Vec<[usize; 3]> = Vec::new();
     if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
         if let Some(next) = off_outline.checked_add(1) {
@@ -810,7 +813,7 @@ fn ear_clip_polygon(
     }
     local
         .into_iter()
-        .map(|[a, b, c]| [polygon[a], polygon[b], polygon[c]])
+        .filter_map(|[a, b, c]| Some([*polygon.get(a)?, *polygon.get(b)?, *polygon.get(c)?]))
         .collect()
 }
 

@@ -289,9 +289,11 @@ fn encode_bmp24(
         .take(height_usize)
     {
         for (spx, dpx) in src.chunks_exact(3).zip(dst.chunks_exact_mut(3)) {
-            dpx[0] = spx[2];
-            dpx[1] = spx[1];
-            dpx[2] = spx[0];
+            if let ([r, g, b], [db, dg, dr]) = (spx, dpx) {
+                *db = *b;
+                *dg = *g;
+                *dr = *r;
+            }
         }
     }
     Ok(out)

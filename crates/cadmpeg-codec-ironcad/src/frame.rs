@@ -76,7 +76,11 @@ pub(crate) fn payload<'a>(
     let mut remaining = available;
     for block in &blocks {
         let take = remaining.min(block.window().len());
-        writer.write(&block.window()[..take])?;
+        let slice = block
+            .window()
+            .get(..take)
+            .ok_or_else(|| CodecError::Malformed("frame block shorter than slice length".into()))?;
+        writer.write(slice)?;
         remaining = remaining
             .checked_sub(take)
             .ok_or_else(|| CodecError::Malformed("frame write exceeded remaining bytes".into()))?;
