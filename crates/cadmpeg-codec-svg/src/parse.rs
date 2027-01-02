@@ -309,15 +309,15 @@ pub(crate) fn parse_svg(
     walker.inspect_filters_and_events(svg_root);
 
     let root_transform = Affine2::FLIP_Y.concat(root_matrix);
-    walker.walk_children(
-        svg_root,
-        root_transform,
-        root_viewport,
-        &root_style,
-        0,
-        &mut root_group,
-        &mut given_up,
-    )?;
+    let root_frame = WalkFrame {
+        matrix: root_transform,
+        viewport: root_viewport,
+        style: &root_style,
+        depth: 0,
+        from_use: false,
+        use_override_size: None,
+    };
+    walker.walk_children(svg_root, &root_frame, &mut root_group, &mut given_up)?;
 
     fold_style_diagnostics(walker.style_diags, walker.counts);
 
@@ -629,10 +629,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
     fn walk_children(
         &mut self,
         parent: Node<'a, 'doc>,
-        matrix: Affine2,
-        viewport: ViewportSize,
-        parent_style: &ResolvedStyle,
-        depth: usize,
+        frame: &WalkFrame<'_>,
         group: &mut SvgGroup,
         given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), CodecError> {
@@ -640,11 +637,11 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             if self.counts.work_capped {
                 break;
             }
-            let frame = WalkFrame {
-                matrix,
-                viewport,
-                style: parent_style,
-                depth,
+            let child_frame = WalkFrame {
+                matrix: frame.matrix,
+                viewport: frame.viewport,
+                style: frame.style,
+                depth: frame.depth,
                 from_use: false,
                 use_override_size: None,
             };
@@ -652,7 +649,9 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             let text = self.text;
             let bom_len = self.bom_len;
             let mut fragment = SvgGroup::default();
-            match ctx.run_part(|| self.walk_element(child, &frame, &mut fragment, given_up))? {
+            match ctx
+                .run_part(|| self.walk_element(child, &child_frame, &mut fragment, given_up))?
+            {
                 Ok(()) => group.append_fragment(fragment),
                 Err(error) => {
                     let kind = match child.tag_name().name() {
@@ -742,15 +741,15 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     let next_depth = depth.checked_add(1).ok_or_else(|| {
                         CodecError::Malformed("SVG nesting depth overflow".into())
                     })?;
-                    self.walk_children(
-                        node,
-                        elem_matrix,
+                    let child_frame = WalkFrame {
+                        matrix: elem_matrix,
                         viewport,
-                        &elem_style,
-                        next_depth,
-                        group,
-                        given_up,
-                    )?;
+                        style: &elem_style,
+                        depth: next_depth,
+                        from_use: false,
+                        use_override_size: None,
+                    };
+                    self.walk_children(node, &child_frame, group, given_up)?;
                 } else {
                     self.inventory_defs_losses(node);
                 }
@@ -767,15 +766,15 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 let next_depth = depth
                     .checked_add(1)
                     .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
-                self.walk_children(
-                    node,
-                    elem_matrix,
+                let child_frame = WalkFrame {
+                    matrix: elem_matrix,
                     viewport,
-                    &elem_style,
-                    next_depth,
-                    &mut child_group,
-                    given_up,
-                )?;
+                    style: &elem_style,
+                    depth: next_depth,
+                    from_use: false,
+                    use_override_size: None,
+                };
+                self.walk_children(node, &child_frame, &mut child_group, given_up)?;
                 if !child_group.is_empty_recursive() || child_group.has_layers_recursive() {
                     group.children.push(child_group);
                 }
@@ -784,15 +783,15 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 let next_depth = depth
                     .checked_add(1)
                     .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
-                self.walk_children(
-                    node,
-                    elem_matrix,
+                let child_frame = WalkFrame {
+                    matrix: elem_matrix,
                     viewport,
-                    &elem_style,
-                    next_depth,
-                    group,
-                    given_up,
-                )?;
+                    style: &elem_style,
+                    depth: next_depth,
+                    from_use: false,
+                    use_override_size: None,
+                };
+                self.walk_children(node, &child_frame, group, given_up)?;
             }
             "svg" => {
                 let (nested_matrix, nested_viewport) =
@@ -807,29 +806,29 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 let next_depth = depth
                     .checked_add(1)
                     .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
-                self.walk_children(
-                    node,
-                    nested_matrix,
-                    nested_viewport,
-                    &elem_style,
-                    next_depth,
-                    &mut child_group,
-                    given_up,
-                )?;
+                let child_frame = WalkFrame {
+                    matrix: nested_matrix,
+                    viewport: nested_viewport,
+                    style: &elem_style,
+                    depth: next_depth,
+                    from_use: false,
+                    use_override_size: None,
+                };
+                self.walk_children(node, &child_frame, &mut child_group, given_up)?;
                 if !child_group.is_empty_recursive() || child_group.has_layers_recursive() {
                     group.children.push(child_group);
                 }
             }
             "use" => {
-                self.expand_use(
-                    node,
-                    elem_matrix,
+                let use_frame = WalkFrame {
+                    matrix: elem_matrix,
                     viewport,
-                    &elem_style,
+                    style: &elem_style,
                     depth,
-                    group,
-                    given_up,
-                )?;
+                    from_use: false,
+                    use_override_size: None,
+                };
+                self.expand_use(node, &use_frame, group, given_up)?;
             }
             "line" => self.lower_line(node, elem_matrix, viewport, appearance, group),
             "rect" => self.lower_rect(
@@ -1144,13 +1143,14 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
     fn expand_use(
         &mut self,
         node: Node<'a, 'doc>,
-        matrix: Affine2,
-        viewport: ViewportSize,
-        use_style: &ResolvedStyle,
-        depth: usize,
+        frame: &WalkFrame<'_>,
         group: &mut SvgGroup,
         given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), CodecError> {
+        let matrix = frame.matrix;
+        let viewport = frame.viewport;
+        let use_style = frame.style;
+        let depth = frame.depth;
         let href = node
             .attribute("href")
             .or_else(|| node.attribute((XLINK_NS, "href")))

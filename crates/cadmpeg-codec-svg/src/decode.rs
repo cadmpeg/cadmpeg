@@ -355,7 +355,7 @@ impl LowerState<'_> {
         }
     }
 
-    fn rollback(&mut self, snap: IrSnapshot) {
+    fn rollback(&mut self, snap: &IrSnapshot) {
         self.ir.geometry.bodies.truncate(snap.bodies);
         self.ir.geometry.regions.truncate(snap.regions);
         self.ir.geometry.shells.truncate(snap.shells);
@@ -529,7 +529,7 @@ impl LowerState<'_> {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    self.rollback(snap);
+                    self.rollback(&snap);
                     given_up.push(ctx.give_up_part(
                         group_part(source, group, "group-geometry"),
                         Cause::Unreadable,
@@ -542,7 +542,7 @@ impl LowerState<'_> {
                 match ctx.run_part(|| self.emit_planar_sketch(group))? {
                     Ok(feature_id) => members.push(Member::Feature(feature_id)),
                     Err(error) => {
-                        self.rollback(snap);
+                        self.rollback(&snap);
                         given_up.push(ctx.give_up_part(
                             group_part(source, group, "group-sketch"),
                             Cause::Unreadable,
@@ -558,7 +558,7 @@ impl LowerState<'_> {
             match ctx.run_part(|| self.emit_planar_sketch(group))? {
                 Ok(feature_id) => members.push(Member::Feature(feature_id)),
                 Err(error) => {
-                    self.rollback(snap);
+                    self.rollback(&snap);
                     given_up.push(ctx.give_up_part(
                         group_part(source, group, "group-sketch"),
                         Cause::Unreadable,
@@ -603,7 +603,7 @@ impl LowerState<'_> {
                     }
                 }
                 Err(error) => {
-                    self.rollback(snap);
+                    self.rollback(&snap);
                     given_up.push(ctx.give_up_part(
                         group_part(source, child, "group"),
                         Cause::Unreadable,
@@ -655,7 +655,7 @@ impl LowerState<'_> {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    self.rollback(snap);
+                    self.rollback(&snap);
                     given_up.push(ctx.give_up_part(
                         group_part(source, group, "curve").named(format!("curve-{idx}")),
                         Cause::Unreadable,
