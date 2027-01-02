@@ -7941,7 +7941,25 @@ pub fn offset_surface_partials(
     support: SurfaceSecondPartials<FinitePoint3, FiniteVector3>,
     distance: f64,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    offset_surface_jet::<false>(
+    offset_surface_partials_with::<false>(support, distance)
+}
+
+/// Evaluates the same offset surface point and first partials as
+/// [`offset_surface_partials`], using guarded plain `f64` arithmetic for
+/// normal derivatives and falling back to exact summation outside the safe
+/// range, on cancellation, or on non-normal intermediate values.
+pub fn offset_surface_partials_plain(
+    support: SurfaceSecondPartials<FinitePoint3, FiniteVector3>,
+    distance: f64,
+) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    offset_surface_partials_with::<true>(support, distance)
+}
+
+fn offset_surface_partials_with<const PLAIN: bool>(
+    support: SurfaceSecondPartials<FinitePoint3, FiniteVector3>,
+    distance: f64,
+) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    offset_surface_jet::<PLAIN>(
         SurfaceJet {
             point: support.point,
             first: Ok([support.du, support.dv]),
