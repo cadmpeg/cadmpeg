@@ -43,6 +43,8 @@ use crate::tolerance::{
 // resource-cap: MAX_CANAL_CENTRE_STEPS = 4
 const MAX_CANAL_CENTRE_STEPS: usize = 32;
 
+const CANAL_CENTRE_STEP_WORK: usize = 8;
+
 // resource-cap: MAX_CANAL_FOOT_STEPS = 4
 const MAX_CANAL_FOOT_STEPS: usize = 32;
 
@@ -300,7 +302,14 @@ fn nearest_parameter(
         trials: CANAL_FOOT_TRIALS,
         reach: 0.0,
     };
+    let is_conic = matches!(
+        curve.shape,
+        crate::canonical::curve::CurveShape::Conic { .. }
+    );
     let foot = curve_foot_plain(&search, point, seed, |t| {
+        if is_conic {
+            eval.charge(1)?;
+        }
         let (point, tangent) = curve.point_and_tangent(eval, t.get())?;
         Ok::<_, MeasureFailure>(FinitePoint3::new(point).map(|point| FootJet {
             partials: FiniteVector3::new(tangent).map(|tangent| [tangent]),
@@ -588,6 +597,7 @@ impl<'ir> CanalChart<'ir> {
         let mut previous = f64::INFINITY;
         let seeded = [self.seeded(0), self.seeded(1)];
         for _ in 0..MAX_CANAL_CENTRE_STEPS {
+            eval.charge(CANAL_CENTRE_STEP_WORK)?;
             let feet = [
                 self.foot_with_cache(eval, 0, centre, seeds[0], &mut support_caches[0])?,
                 self.foot_with_cache(eval, 1, centre, seeds[1], &mut support_caches[1])?,
@@ -2085,5 +2095,202 @@ mod tests {
         let mid = grid_parameter(-1.0e308, 1.0e308, 1, 2);
         assert!(mid.is_finite(), "mid={mid}");
         assert!(mid.abs() < 1.0e292, "expected midpoint near 0, got {mid}");
+    }
+
+    #[test]
+    fn centre_solve_charges_each_step_and_stops_when_budget_runs_out() {
+        use crate::test_support::builders::Builder;
+        use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::topology::BodyKind;
+
+        let mut builder = Builder::new();
+        let floor = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let wall = builder.cylinder(crate::test_support::builders::Frame::z_up([0.0; 3]), 10.0);
+        let v0 = builder.vertex([0.0, 0.0, 0.0]);
+        let v1 = builder.vertex([1.0, 0.0, 0.0]);
+        let e = builder.line(&v0, &v1);
+        builder.face(
+            &floor,
+            cadmpeg_ir::topology::Sense::Forward,
+            &[vec![(e, cadmpeg_ir::topology::Sense::Forward)]],
+            true,
+        );
+        let _ = wall;
+        let spine_curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::from_lanes(
+                vec![Point3::new(8.0, 0.0, 2.0), Point3::new(0.0, 8.0, 2.0)],
+                None,
+            )
+            .unwrap(),
+            false,
+        )
+        .unwrap();
+        let mut ir = builder.finish(BodyKind::Sheet);
+        let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#brake").unwrap();
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
+            ),
+        ));
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(floor_plane)) =
+            &ir.geometry.surfaces[0].geometry
+        else {
+            panic!("plane floor");
+        };
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(wall_cyl)) =
+            &ir.geometry.surfaces[1].geometry
+        else {
+            panic!("cylinder wall");
+        };
+        let floor_chart = Chart::Plane(PlaneChart {
+            origin: floor_plane.origin().get(),
+            eu: *floor_plane.frame().reference().as_raw(),
+            ev: floor_plane
+                .frame()
+                .axis()
+                .as_raw()
+                .cross(*floor_plane.frame().reference().as_raw()),
+            h: 1.0,
+        });
+        let wall_chart = Chart::Cylinder(CylinderChart {
+            origin: wall_cyl.origin().get(),
+            e1: *wall_cyl.frame().reference().as_raw(),
+            e2: wall_cyl
+                .frame()
+                .axis()
+                .as_raw()
+                .cross(*wall_cyl.frame().reference().as_raw()),
+            axis: *wall_cyl.frame().axis().as_raw(),
+            radius: wall_cyl.radius().get(),
+            h: 1.0,
+        });
+        let spine_record = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|c| c.id == spine_id)
+            .unwrap();
+        let canal = CanalChart {
+            blend: 17,
+            spine: CurveChart::new(
+                &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
+                spine_record,
+                Placement::identity(),
+            )
+            .unwrap(),
+            supports: [
+                CanalSupport::Surface(Box::new(SupportChart::of(&floor_chart).unwrap())),
+                CanalSupport::Surface(Box::new(SupportChart::of(&wall_chart).unwrap())),
+            ],
+            radius: 2.0,
+            placement: Placement::identity(),
+            normal_reversed: false,
+        };
+        let ctx = service_context();
+        let owners = Owners::new(&ir);
+
+        let full_pass = PassAllowance::new(1 << 22);
+        let full_slice = full_pass.face_slice();
+        let full_eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &full_slice,
+        };
+        let spine_pass = PassAllowance::new(1 << 22);
+        let spine_slice = spine_pass.face_slice();
+        let spine_eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &spine_slice,
+        };
+        let _ = canal
+            .spine()
+            .point_and_tangent(&spine_eval, 0.5)
+            .expect("spine");
+        let spine_cost = spine_pass.used();
+        let Ok(_) = canal.frame_with_cache(&full_eval, 0.5, [None, None]) else {
+            panic!("expected converged frame");
+        };
+        let step_cost = full_pass.used() - spine_cost;
+        assert!(
+            step_cost >= CANAL_CENTRE_STEP_WORK && step_cost % CANAL_CENTRE_STEP_WORK == 0,
+            "expected a nonzero multiple of {CANAL_CENTRE_STEP_WORK}, got {step_cost}"
+        );
+
+        let tight_pass = PassAllowance::new(spine_cost + CANAL_CENTRE_STEP_WORK - 1);
+        let tight_slice = tight_pass.face_slice();
+        let tight_eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &tight_slice,
+        };
+        match canal.frame_with_cache(&tight_eval, 0.5, [None, None]) {
+            Err(MeasureFailure::Unavailable { reason, .. }) => {
+                assert_eq!(reason, UnavailableReason::EvaluationWorkExhausted);
+            }
+            Err(other) => panic!("expected EvaluationWorkExhausted, got {other:?}"),
+            Ok(_) => panic!("expected EvaluationWorkExhausted, got Ok"),
+        }
+        assert!(tight_slice.exhausted());
+
+        let cone_chart = Chart::Cone(super::ConeChart {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            e1: Vector3::new(1.0, 0.0, 0.0),
+            e2: Vector3::new(0.0, 1.0, 0.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+            rho0: 10.0,
+            tau: 0.2,
+            ratio: 0.7,
+            h: 1.0,
+        });
+        let mut cone_cache = RefineCache::default();
+        let cone_pass = PassAllowance::new(1 << 22);
+        let cone_slice = cone_pass.face_slice();
+        let cone_eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &cone_slice,
+        };
+        let refined = refine(
+            &cone_chart,
+            &cone_eval,
+            Point3::new(8.0, 3.0, 2.0),
+            [0.3, 2.0],
+            [FootAxis::Free; 2],
+            0.0,
+            &mut cone_cache,
+        )
+        .expect("cone refine");
+        assert!(refined.is_some());
+        let cone_cost = cone_pass.used();
+        assert!(cone_cost > 0, "cone refine must charge each evaluation");
+
+        let zero_pass = PassAllowance::new(0);
+        let zero_slice = zero_pass.face_slice();
+        let zero_eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &zero_slice,
+        };
+        match refine(
+            &cone_chart,
+            &zero_eval,
+            Point3::new(8.0, 3.0, 2.0),
+            [0.3, 2.0],
+            [FootAxis::Free; 2],
+            0.0,
+            &mut cone_cache,
+        ) {
+            Err(MeasureFailure::Unavailable { reason, .. }) => {
+                assert_eq!(reason, UnavailableReason::EvaluationWorkExhausted);
+            }
+            Err(other) => panic!("expected EvaluationWorkExhausted, got {other:?}"),
+            Ok(_) => panic!("expected EvaluationWorkExhausted, got Ok"),
+        }
+        assert!(zero_slice.exhausted());
+        ctx.finish_session().expect("session");
     }
 }

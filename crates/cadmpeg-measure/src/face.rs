@@ -412,13 +412,10 @@ impl<'ir> FaceInput<'_, 'ir> {
         let chart = match (chart, &boundary) {
             (Ok(chart @ Chart::Canal(_)), Ok(boundary)) => {
                 let resettled = settle(
-                    boundary_parameter_ranges(eval, &chart, &boundary.resolved).and_then(
-                        |[u, _]| {
-                            if u.min <= u.max {
-                                chart.clone().settled_at(eval, 0.5 * (u.min + u.max))
-                            } else {
-                                Ok(chart.clone())
-                            }
+                    boundary_u_midpoint(eval, &chart, &boundary.resolved).and_then(
+                        |mid| match mid {
+                            Some(mid) => chart.clone().settled_at(eval, mid),
+                            None => Ok(chart.clone()),
                         },
                     ),
                 )?;
@@ -1886,4 +1883,35 @@ fn radius_of(carrier: &CarrierMeasures) -> Option<f64> {
         _ => return None,
     };
     radius.measured().map(|radius| radius.value().value.get())
+}
+
+pub(crate) fn boundary_u_midpoint(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    resolved: &ResolvedFace<'_>,
+) -> Measure<Option<f64>> {
+    let mut bounds: Option<[f64; 2]> = None;
+    for resolution in &resolved.loops {
+        let resolved_loop = resolution.outcome.as_ref().map_err(Clone::clone)?;
+        for piece in &resolved_loop.pieces {
+            for [u, _] in [piece.start_uv(eval, chart)?, piece.end_uv(eval, chart)?] {
+                bounds = Some(match bounds {
+                    Some([min_u, max_u]) => [min_u.min(u), max_u.max(u)],
+                    None => [u, u],
+                });
+            }
+        }
+    }
+    let Some([min_u, max_u]) = bounds else {
+        return Ok(None);
+    };
+    let resolution = match chart {
+        Chart::Canal(canal) => canal.parameter_resolution()[0],
+        _ => 0.0,
+    };
+    if max_u - min_u > resolution {
+        return Ok(Some(0.5 * (min_u + max_u)));
+    }
+    let [u, _] = boundary_parameter_ranges(eval, chart, resolved)?;
+    Ok((u.min <= u.max).then_some(0.5 * (u.min + u.max)))
 }
