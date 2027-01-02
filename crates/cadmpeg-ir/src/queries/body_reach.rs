@@ -257,8 +257,10 @@ impl<'a> BodyIndex<'a> {
         reached
     }
 
-    /// The records with `identities`, as [`Topology::subset`] gives them. The
-    /// cost is that of the chosen records, not of the topology.
+    /// The records with `identities`, as [`Topology::subset`] gives them. Of
+    /// records of one arena that share an identity, this keeps the last and
+    /// [`Topology::subset`] keeps all. The cost is that of the chosen records,
+    /// not of the topology.
     #[must_use]
     pub fn subset(&self, identities: &ReachedIds<'_>) -> Topology {
         let records = self.records();

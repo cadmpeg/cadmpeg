@@ -574,6 +574,8 @@ impl<'a, T: Clone> ByRecord<'a, T> {
             .copied()
             .collect::<Vec<_>>();
         held.sort_unstable();
+        // `identities` repeats the id of each record that shares it.
+        held.dedup();
         held.into_iter().map(|at| self.all[at].clone()).collect()
     }
 }
@@ -815,6 +817,7 @@ mod tests {
         });
         let mut part = ir.geometry.clone();
         part.faces.retain(|face| face.id == faces[1]);
+        part.faces.push(part.faces[0].clone());
         assert_eq!(
             bindings.of(&part),
             [0, 2].map(|at| ir.model.appearance_bindings[at].clone())
