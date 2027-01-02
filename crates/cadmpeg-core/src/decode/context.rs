@@ -450,11 +450,21 @@ impl<'a> DecodeContext<'a> {
         })
     }
 
-    fn admit_total_expand(&self, amount: u64, operation: &'static str) -> Result<(), CodecError> {
-        if self
-            .decompression_allowance()
-            .checked_sub(self.budget.decompressed_used())
-            .is_none_or(|remaining| amount > remaining)
+    /// When the session ceiling still has room, a single oversized request
+    /// above `per_expand_allowance` remains `LimitScope::Part` so `run_part`
+    /// can isolate a corrupt entry declaration. Once the session ceiling is
+    /// exhausted (or starved to zero), any non-zero expansion must surface as
+    /// `LimitScope::Session` even when `per_expand_allowance` is also zero.
+    fn admit_session_remaining(
+        &self,
+        amount: u64,
+        operation: &'static str,
+    ) -> Result<(), CodecError> {
+        if amount > 0
+            && self
+                .decompression_allowance()
+                .checked_sub(self.budget.decompressed_used())
+                .is_none_or(|remaining| remaining == 0)
         {
             return Err(self.fuse(
                 ResourceFailure::BudgetExceeded,
@@ -471,12 +481,24 @@ impl<'a> DecodeContext<'a> {
             return Err(CodecError::ResourceLimit(limit));
         }
         if let ExpandSpec::Exact(size) = spec {
-            self.admit_total_expand(size, "begin_expand")?;
+            self.admit_session_remaining(size, "begin_expand")?;
             let per_expand = self.per_expand_allowance();
             if size > per_expand {
                 return Err(self.fuse(
                     ResourceFailure::BudgetExceeded,
                     ExpansionAllowance::PerExpand,
+                    size,
+                    "begin_expand",
+                ));
+            }
+            if self
+                .decompression_allowance()
+                .checked_sub(self.budget.decompressed_used())
+                .is_none_or(|remaining| size > remaining)
+            {
+                return Err(self.fuse(
+                    ResourceFailure::BudgetExceeded,
+                    ExpansionAllowance::Total,
                     size,
                     "begin_expand",
                 ));
@@ -644,7 +666,7 @@ impl<'a> ExpandWriter<'_, 'a> {
             }
             _ => {}
         }
-        self.ctx.admit_total_expand(len, "expand_write")?;
+        self.ctx.admit_session_remaining(len, "expand_write")?;
         let per_expand = self.ctx.per_expand_allowance();
         if new_written > per_expand {
             return Err(self.ctx.fuse(
