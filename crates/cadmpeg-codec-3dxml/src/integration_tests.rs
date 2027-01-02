@@ -959,6 +959,52 @@ fn missing_refs_duplicate_instance_and_bad_techrep_field_are_reported() {
 }
 
 #[test]
+fn empty_techrep_scalars_and_valid_unique_product_structure_stay_silent() {
+    let model = br#"<?xml version="1.0" encoding="utf-8" ?>
+<Model_3dxml xmlns="http://www.3ds.com/xsd/3DXML" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+	<ProductStructure root="1">
+		<Reference3D xsi:type="Reference3DType" id="1" name="Root"/>
+		<Reference3D xsi:type="Reference3DType" id="2" name="Child"/>
+		<Instance3D xsi:type="Instance3DType" id="10" name="I1">
+			<IsAggregatedBy>1</IsAggregatedBy>
+			<IsInstanceOf>2</IsInstanceOf>
+		</Instance3D>
+	</ProductStructure>
+</Model_3dxml>"#;
+    let bytes = stored_archive(&[
+        ("Manifest.xml", MINIMAL_MANIFEST),
+        ("Assembly.3dxml", model),
+    ]);
+    let result = decode_with_depth(&bytes, DecodeDepth::Design);
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| ThreeDxmlLossCode::ProductStructureIncomplete.matches(loss)),
+        "{:?}",
+        result.report().losses
+    );
+
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .unwrap();
+    let parsed = crate::material_xml::parse_techrep_xml(
+        &ctx,
+        br#"<?xml version="1.0"?><Material><Transparency/><Opacity>   </Opacity><Parameter name="roughness" value=""/><Parameter name="metallic" value="0.5"/></Material>"#,
+    )
+    .unwrap()
+    .expect("empty optional scalars must stay silent");
+    assert_eq!(parsed.metallic, Some(0.5));
+    assert!(parsed.unreadable_fields.is_empty());
+    ctx.finish_session().unwrap();
+}
+
+#[test]
 fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_root_metadata() {
     use cadmpeg_core::decode::LimitScope;
     use cadmpeg_test_support::zip_fixture::deflate_stored_block;

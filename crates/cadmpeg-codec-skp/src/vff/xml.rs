@@ -323,7 +323,11 @@ fn parse_material_xml_doc(
         let mat_label = display_name.as_deref().unwrap_or(folder);
         let mut parse_pbr_f64 = |name: &str, raw: Option<&str>| -> Option<f64> {
             let raw = raw?;
-            match raw.trim().parse::<f64>() {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            match trimmed.parse::<f64>() {
                 Ok(v) if v.is_finite() => Some(v),
                 _ => {
                     model.push_diagnostic(
@@ -370,17 +374,19 @@ fn parse_material_xml_doc(
         let roughness_texture = read_pbr_tex("roughness_texture")?;
         let normal_texture = read_pbr_tex("normal_texture")?;
         let ao_texture = read_pbr_tex("occlusion_texture")?;
-        let normal_style = child_text("normalMapStyle").and_then(|v| match v.parse::<u32>() {
-            Ok(style) => Some(style),
-            Err(_) => {
-                model.push_diagnostic(
-                    DiagnosticKind::XmlError,
-                    format!("material `{mat_label}` `<pbrMR>` field `normalMapStyle` is unreadable: `{v}`"),
-                    None,
-                );
-                None
-            }
-        });
+        let normal_style = child_text("normalMapStyle")
+            .filter(|v| !v.is_empty())
+            .and_then(|v| match v.parse::<u32>() {
+                Ok(style) => Some(style),
+                Err(_) => {
+                    model.push_diagnostic(
+                        DiagnosticKind::XmlError,
+                        format!("material `{mat_label}` `<pbrMR>` field `normalMapStyle` is unreadable: `{v}`"),
+                        None,
+                    );
+                    None
+                }
+            });
         Some(PbrProperties {
             metallic_enabled: child_text("enable_metalness").map(|v| v == "1"),
             metallic_factor: parse_pbr_f64("metallicFactor", child_text("metallicFactor")),

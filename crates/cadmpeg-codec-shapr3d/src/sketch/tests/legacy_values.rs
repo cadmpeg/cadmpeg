@@ -299,3 +299,82 @@ fn null_or_absent_flags_are_silent_while_non_boolean_flags_are_reported() {
     assert!(!notes.iter().any(|m| m.contains("IsBroken")), "{notes:?}");
     assert!(!notes.iter().any(|m| m.contains("isBroken")), "{notes:?}");
 }
+
+#[test]
+fn sql_null_and_absent_optional_flags_emit_no_unreadable_loss() {
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(100),
+                    Field::Text("S"),
+                    Field::Null,
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(1.0),
+                    Field::Float(1.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                ],
+            )],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: super::CURVES_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(10),
+                    Field::Int(100),
+                    Field::Text(
+                        r#"{"type":3,"controlPoints":[{"x":0.0,"y":0.0},{"x":1.0,"y":0.0}],"degree":1,"knots":[0.0,1.0],"multiplicities":[2,2]}"#,
+                    ),
+                    Field::Null,
+                ],
+            )],
+        },
+        TableData {
+            name: "ConstraintPointProperties",
+            sql: CPP_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(100),
+                    Field::Text(r#"{"locked":[],"groups":[{"id":1,"points":[1,2]}]}"#),
+                ],
+            )],
+        },
+        TableData {
+            name: "Constraints",
+            sql: CONSTR_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(5),
+                    Field::Int(100),
+                    Field::Text(r#"{"type":1,"point1":1,"point2":2}"#),
+                    Field::Null,
+                ],
+            )],
+        },
+    ]);
+    assert!(
+        !decoded
+            .report()
+            .losses
+            .iter()
+            .any(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l)),
+        "{:?}",
+        decoded.report().losses
+    );
+}

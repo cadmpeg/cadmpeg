@@ -1225,3 +1225,39 @@ fn unreadable_pbr_xml_fields_without_pbr_struct_are_reported() {
             && l.message.contains("yScale")
     }));
 }
+
+#[test]
+fn empty_pbr_xml_attributes_and_base_color_factor_stay_silent() {
+    let mut b = ModelBuilder::new(SkpFamily::Vff, "25.0.1");
+    let mat_idx = b.add_material(
+        44,
+        "EmptyPbrXml",
+        Rgba {
+            r: 100,
+            g: 100,
+            b: 100,
+            a: 255,
+        },
+    );
+    let mut model = b.build();
+    let mat = &mut model.materials[mat_idx.index()];
+    mat.pbr = None;
+    mat.xml = Some(
+        r#"<materialDocument><mat:material name="EmptyPbrXml" workflow="1"><mat:pbrMR xScale="" yScale="  "><mat:baseColorFactor/></mat:pbrMR></mat:material></materialDocument>"#
+            .to_owned(),
+    );
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    super::apply(&ctx, SkpCodec.native_token(), &model, &mut ir, &mut losses).unwrap();
+    ctx.finish_session().unwrap();
+
+    assert!(
+        !losses
+            .iter()
+            .any(|l| SkpLossCode::LooksRecordDamaged.matches(l)),
+        "{losses:?}"
+    );
+}

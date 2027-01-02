@@ -856,4 +856,29 @@ mod tests {
             ctx.finish_session().unwrap();
         }
     }
+
+    #[test]
+    fn empty_and_valid_previews_emit_no_metadata_unreadable() {
+        let valid_png = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 0, 0];
+        let cases: &[(&[u8], u8, u32, u32, bool)] = &[
+            (b"", 6, 0, 0, false),
+            (&valid_png, 6, 0, 10, true),
+            (b"wmf!", 3, 0, 4, true),
+        ];
+        for &(bytes, code, start, len, expect_some) in cases {
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
+            let mut losses = Vec::new();
+            let got = extract_preview_payload(&ctx, root, code, start, len, &mut losses);
+            assert_eq!(got.is_some(), expect_some, "code {code} len {len}");
+            assert!(
+                !losses
+                    .iter()
+                    .any(|note| DwgLossCode::MetadataUnreadable.matches(note)),
+                "ordinary preview code {code} len {len} should stay silent: {losses:?}"
+            );
+            ctx.finish_session().unwrap();
+        }
+    }
 }

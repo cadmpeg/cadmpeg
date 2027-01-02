@@ -470,82 +470,29 @@ pub(crate) fn parse_techrep_xml(
                 parse_color_slot_node(node, ColorSlot::Emissive, &mut params);
             }
             "Transparency" => {
-                if let Some(t) = parse_scalar_value(node) {
-                    if (0.0..=1.0).contains(&t) {
-                        params.opacity = Some(1.0 - t);
-                        params.decoded_any = true;
-                    } else {
-                        params.had_error = true;
-                        params.unreadable_fields.push("Transparency".to_owned());
-                    }
-                } else {
-                    params.had_error = true;
-                    params.unreadable_fields.push("Transparency".to_owned());
-                }
+                apply_scalar_node(node, "Transparency", true, &mut params, |p, t| {
+                    p.opacity = Some(1.0 - t);
+                });
             }
             "Opacity" => {
-                if let Some(o) = parse_scalar_value(node) {
-                    if (0.0..=1.0).contains(&o) {
-                        params.opacity = Some(o);
-                        params.decoded_any = true;
-                    } else {
-                        params.had_error = true;
-                        params.unreadable_fields.push("Opacity".to_owned());
-                    }
-                } else {
-                    params.had_error = true;
-                    params.unreadable_fields.push("Opacity".to_owned());
-                }
+                apply_scalar_node(node, "Opacity", true, &mut params, |p, o| {
+                    p.opacity = Some(o);
+                });
             }
             "Roughness" => {
-                if let Some(r) = parse_scalar_value(node) {
-                    if (0.0..=1.0).contains(&r) {
-                        params.roughness = Some(r);
-                        params.decoded_any = true;
-                    } else {
-                        params.had_error = true;
-                        params.unreadable_fields.push("Roughness".to_owned());
-                    }
-                } else {
-                    params.had_error = true;
-                    params.unreadable_fields.push("Roughness".to_owned());
-                }
+                apply_scalar_node(node, "Roughness", true, &mut params, |p, r| {
+                    p.roughness = Some(r);
+                });
             }
             "Shininess" | "Glossiness" => {
-                if let Some(s) = parse_scalar_value(node) {
-                    if s >= 0.0 {
-                        params.shininess = Some(s);
-                        params.decoded_any = true;
-                    } else {
-                        params.had_error = true;
-                        params
-                            .unreadable_fields
-                            .push(node.tag_name().name().to_owned());
-                    }
-                } else {
-                    params.had_error = true;
-                    params
-                        .unreadable_fields
-                        .push(node.tag_name().name().to_owned());
-                }
+                apply_scalar_node(node, node.tag_name().name(), false, &mut params, |p, s| {
+                    p.shininess = Some(s);
+                });
             }
             "Metallic" | "Metalness" => {
-                if let Some(m) = parse_scalar_value(node) {
-                    if (0.0..=1.0).contains(&m) {
-                        params.metallic = Some(m);
-                        params.decoded_any = true;
-                    } else {
-                        params.had_error = true;
-                        params
-                            .unreadable_fields
-                            .push(node.tag_name().name().to_owned());
-                    }
-                } else {
-                    params.had_error = true;
-                    params
-                        .unreadable_fields
-                        .push(node.tag_name().name().to_owned());
-                }
+                apply_scalar_node(node, node.tag_name().name(), true, &mut params, |p, m| {
+                    p.metallic = Some(m);
+                });
             }
             "PLMRelation" => {
                 let mut links = Vec::new();
@@ -639,74 +586,29 @@ fn parse_parameter_node(
             parse_color_slot_node(node, ColorSlot::Emissive, params);
         }
         "transparency" | "generic_transparency" => {
-            if let Some(t) = parse_scalar_value(node) {
-                if (0.0..=1.0).contains(&t) {
-                    params.opacity = Some(1.0 - t);
-                    params.decoded_any = true;
-                } else {
-                    params.had_error = true;
-                    params.unreadable_fields.push(name_raw.to_owned());
-                }
-            } else {
-                params.had_error = true;
-                params.unreadable_fields.push(name_raw.to_owned());
-            }
+            apply_scalar_node(node, name_raw, true, params, |p, t| {
+                p.opacity = Some(1.0 - t);
+            });
         }
         "opacity" | "alpha" => {
-            if let Some(o) = parse_scalar_value(node) {
-                if (0.0..=1.0).contains(&o) {
-                    params.opacity = Some(o);
-                    params.decoded_any = true;
-                } else {
-                    params.had_error = true;
-                    params.unreadable_fields.push(name_raw.to_owned());
-                }
-            } else {
-                params.had_error = true;
-                params.unreadable_fields.push(name_raw.to_owned());
-            }
+            apply_scalar_node(node, name_raw, true, params, |p, o| {
+                p.opacity = Some(o);
+            });
         }
         "roughness" | "generic_roughness" => {
-            if let Some(r) = parse_scalar_value(node) {
-                if (0.0..=1.0).contains(&r) {
-                    params.roughness = Some(r);
-                    params.decoded_any = true;
-                } else {
-                    params.had_error = true;
-                    params.unreadable_fields.push(name_raw.to_owned());
-                }
-            } else {
-                params.had_error = true;
-                params.unreadable_fields.push(name_raw.to_owned());
-            }
+            apply_scalar_node(node, name_raw, true, params, |p, r| {
+                p.roughness = Some(r);
+            });
         }
         "shininess" | "glossiness" | "specular_gloss" | "exponent" => {
-            if let Some(s) = parse_scalar_value(node) {
-                if s >= 0.0 {
-                    params.shininess = Some(s);
-                    params.decoded_any = true;
-                } else {
-                    params.had_error = true;
-                    params.unreadable_fields.push(name_raw.to_owned());
-                }
-            } else {
-                params.had_error = true;
-                params.unreadable_fields.push(name_raw.to_owned());
-            }
+            apply_scalar_node(node, name_raw, false, params, |p, s| {
+                p.shininess = Some(s);
+            });
         }
         "metallic" | "metalness" => {
-            if let Some(m) = parse_scalar_value(node) {
-                if (0.0..=1.0).contains(&m) {
-                    params.metallic = Some(m);
-                    params.decoded_any = true;
-                } else {
-                    params.had_error = true;
-                    params.unreadable_fields.push(name_raw.to_owned());
-                }
-            } else {
-                params.had_error = true;
-                params.unreadable_fields.push(name_raw.to_owned());
-            }
+            apply_scalar_node(node, name_raw, true, params, |p, m| {
+                p.metallic = Some(m);
+            });
         }
         "uscale" | "u_scale" | "scaleu" | "scalex" | "scale_x" | "repeatu_scale" => {
             if let Some(v) = parse_scalar_value(node) {
@@ -782,12 +684,51 @@ fn parse_parameter_node(
     }
 }
 
+enum ScalarParse {
+    Absent,
+    Value(f64),
+    Invalid,
+}
+
+fn parse_scalar_field(node: Node<'_, '_>) -> ScalarParse {
+    let Some(raw) =
+        xml_util::attr_non_empty(node, "value").or_else(|| xml_util::trimmed_text(node))
+    else {
+        return ScalarParse::Absent;
+    };
+    match raw.parse::<f64>() {
+        Ok(v) if v.is_finite() => ScalarParse::Value(v),
+        _ => ScalarParse::Invalid,
+    }
+}
+
+fn apply_scalar_node(
+    node: Node<'_, '_>,
+    field: &str,
+    unit_range: bool,
+    params: &mut MaterialParams,
+    store: impl FnOnce(&mut MaterialParams, f64),
+) {
+    match parse_scalar_field(node) {
+        ScalarParse::Absent => {}
+        ScalarParse::Value(v)
+            if (!unit_range && v >= 0.0) || (unit_range && (0.0..=1.0).contains(&v)) =>
+        {
+            store(params, v);
+            params.decoded_any = true;
+        }
+        ScalarParse::Value(_) | ScalarParse::Invalid => {
+            params.had_error = true;
+            params.unreadable_fields.push(field.to_owned());
+        }
+    }
+}
+
 fn parse_scalar_value(node: Node<'_, '_>) -> Option<f64> {
-    xml_util::attr_non_empty(node, "value")
-        .or_else(|| xml_util::trimmed_text(node))?
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite())
+    match parse_scalar_field(node) {
+        ScalarParse::Value(v) => Some(v),
+        ScalarParse::Absent | ScalarParse::Invalid => None,
+    }
 }
 
 fn parse_color_from_text_or_attr(node: Node<'_, '_>) -> ColorParse {

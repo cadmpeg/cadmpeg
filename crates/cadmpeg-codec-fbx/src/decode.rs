@@ -462,6 +462,14 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         read_opt_vec3("GeometricScaling").unwrap_or([1.0, 1.0, 1.0]);
                     let rotation_order = match find_fbx_property(obj, "RotationOrder") {
                         None => 0,
+                        Some(vals)
+                            if vals
+                                .first()
+                                .and_then(FbxProperty::as_str)
+                                .is_some_and(|s| s.trim().is_empty()) =>
+                        {
+                            0
+                        }
                         Some(vals) => vals
                             .first()
                             .and_then(FbxProperty::as_i64)

@@ -304,6 +304,38 @@ mod tests {
             .iter()
             .any(|l| crate::loss::QifLossCode::AppearanceUnreadable.matches(l)));
     }
+
+    #[test]
+    fn absent_and_valid_colours_stay_silent() {
+        let mut ir = CadIr::empty();
+        let def_id = ids::part(1);
+        let mut defs = BTreeMap::new();
+        defs.insert(
+            def_id.clone(),
+            cadmpeg_ir::structure::ProductDefinition::new(def_id.clone()),
+        );
+        let emitted_occurrences = BTreeSet::new();
+        let topo_map = crate::brep_lower::BrepTopoMap::default();
+        let meshes = BTreeSet::new();
+        let ctx = AppearanceLowerCtx {
+            topo_map: &topo_map,
+            emitted_surface_meshes: &meshes,
+            emitted_face_meshes: &meshes,
+            defs_by_id: &defs,
+            emitted_occurrences: &emitted_occurrences,
+        };
+        let inv = QifAppearanceInventory {
+            entries: vec![QifAppearanceSpec {
+                kind: QifAppearanceKind::Part,
+                qif_id: 1,
+                rgb: None,
+                transparency: None,
+            }],
+        };
+        let mut losses = Vec::new();
+        lower_appearances(&inv, &ctx, &mut ir, &mut losses);
+        assert!(losses.is_empty(), "{losses:?}");
+    }
 }
 
 fn resolve_target_and_precedence(

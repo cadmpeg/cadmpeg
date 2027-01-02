@@ -563,6 +563,29 @@ fn decode_graph_without_context_refuses_malformed_utf16le() {
     assert!(matches!(err, crate::reader::ReadError::Malformed(_)));
 }
 
+#[test]
+fn decode_graph_without_context_accepts_empty_and_valid_utf16le() {
+    let mut sb = crate::test_support::SchemaBuilder::new(true);
+    let str_tag = sb.add_class("StrNode", 0, &[("m_text", 0x0b_u32, None)]);
+    let schema = crate::schema::parse(None, &sb.finish())
+        .expect("no fatal")
+        .expect("schema");
+    let limits = crate::reader::GraphLimits::default();
+    for text in ["", "ok"] {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut body = Vec::new();
+        body.extend_from_slice(&str_tag.to_le_bytes());
+        body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+        for u in units {
+            body.extend_from_slice(&u.to_le_bytes());
+        }
+        let g = crate::reader::decode_graph(None, &body, &schema, None, &limits)
+            .expect("no fatal")
+            .expect("valid UTF-16LE decodes cleanly");
+        assert_eq!(g.objects.len(), 1);
+    }
+}
+
 mod release_e2e_tests {
     use std::io::Cursor;
 

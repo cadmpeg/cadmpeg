@@ -454,6 +454,26 @@ mod tests {
     }
 
     #[test]
+    fn absent_owner_and_empty_utf16_in_contents_stay_silent() {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&1285_u16.to_le_bytes());
+        payload.extend_from_slice(&0_u32.to_le_bytes());
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        gz.write_all(&payload).unwrap();
+        let compressed = gz.finish().unwrap();
+        let mut stream = build_header(0x1c, b"", false);
+        stream.extend_from_slice(&compressed);
+        let meta = parse_contents(None, &stream)
+            .expect("no fatal error")
+            .expect("contents parses");
+        assert!(!meta.bad_utf16);
+        assert_eq!(
+            read_u16str_at(&0_u32.to_le_bytes(), 0),
+            Some((String::new(), false, 4))
+        );
+    }
+
+    #[test]
     fn parses_preview_tail_variants() {
         let mut raw = build_header(0x1a, b"C", true);
         let png_end = raw.len();

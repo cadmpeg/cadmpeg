@@ -789,6 +789,14 @@ mod tests {
         assert!(odd_le);
         let (_, unpaired_le) = super::decode_pdf_text_string_checked(&[0xff, 0xfe, 0x00, 0xd8]);
         assert!(unpaired_le);
+        assert_eq!(
+            super::decode_pdf_text_string_checked(&[0xfe, 0xff]),
+            (String::new(), false)
+        );
+        assert_eq!(
+            super::decode_pdf_text_string_checked(&[0xff, 0xfe]),
+            (String::new(), false)
+        );
     }
 
     #[test]

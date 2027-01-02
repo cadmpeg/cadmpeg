@@ -852,3 +852,27 @@ fn duplicate_node_name_self_parent_and_cycle_report_losses() {
     assert!(msgs.iter().any(|m| m.contains("Self")), "{msgs:?}");
     assert!(msgs.iter().any(|m| m.contains("cycle")), "{msgs:?}");
 }
+
+#[test]
+fn unique_root_attached_u3d_nodes_emit_no_association_loss() {
+    let identity = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let nodes = [
+        crate::test_support::build_group_node("RootChild", "", identity),
+        crate::test_support::build_group_node("Leaf", "RootChild", identity),
+    ];
+    let bytes = build_u3d_file(0, None, &[], &nodes, &[]);
+    let decoded = U3dCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode succeeds");
+    assert!(
+        !decoded
+            .report()
+            .losses
+            .iter()
+            .any(|n| U3dLossCode::OccurrenceAssociationUnresolved.matches(n)),
+        "{:?}",
+        decoded.report().losses
+    );
+}

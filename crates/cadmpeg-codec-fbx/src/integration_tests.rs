@@ -1056,3 +1056,41 @@ Objects:  {
         "{losses:?}"
     );
 }
+
+#[test]
+fn absent_empty_and_near_unit_fbx_properties_stay_silent() {
+    let fbx = br#"; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+Objects:  {
+	Model: 10, "Model::Plain", "Mesh" {
+		Properties70:  {
+			P: "RotationOrder", "enum", "", "", ""
+		}
+	}
+	Material: 20, "Material::PlainMat", "" {
+		Properties70:  {
+			P: "BaseColor", "Color", "", "A",1.0000001,0.5,-0.0000001
+			P: "Roughness", "Number", "", "A",""
+			P: "Opacity", "Number", "", "A",1.0
+		}
+	}
+}
+"#;
+    let decoded = decode_default(fbx);
+    let losses = &decoded.report().losses;
+    assert!(
+        !losses
+            .iter()
+            .any(|l| FbxLossCode::TransformInvalid.matches(l)),
+        "{losses:?}"
+    );
+    assert!(
+        !losses
+            .iter()
+            .any(|l| FbxLossCode::MaterialPropertyInvalid.matches(l)),
+        "{losses:?}"
+    );
+}

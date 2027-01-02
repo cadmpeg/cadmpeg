@@ -1681,5 +1681,7 @@ mod tests {
             r#"{"WorkspaceKey":{}}"#.to_owned(),
         );
         assert_eq!(parse_document_units(&absent), (None, false));
+        absent.insert("UISerialization".to_owned(), String::new());
+        assert_eq!(parse_document_units(&absent), (None, false));
     }
 }

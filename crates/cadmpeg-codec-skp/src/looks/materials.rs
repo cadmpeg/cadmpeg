@@ -660,9 +660,12 @@ fn parse_material_xml_pbr_extras(xml: &str) -> Option<XmlPbrExtras> {
             ("yScale", &mut extras.y_scale),
         ] {
             if let Some(raw) = pbr.attribute(attr) {
-                match raw.trim().parse::<f64>() {
-                    Ok(value) if value.is_finite() => *slot = Some(value),
-                    _ => extras.bad_scales.push(format!("{attr}=`{raw}`")),
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    match trimmed.parse::<f64>() {
+                        Ok(value) if value.is_finite() => *slot = Some(value),
+                        _ => extras.bad_scales.push(format!("{attr}=`{raw}`")),
+                    }
                 }
             }
         }
@@ -672,7 +675,7 @@ fn parse_material_xml_pbr_extras(xml: &str) -> Option<XmlPbrExtras> {
                 "roughness_texture_invert" => {
                     extras.roughness_invert = Some(text == "1");
                 }
-                "baseColorFactor" => match text.parse::<u32>() {
+                "baseColorFactor" if !text.is_empty() => match text.parse::<u32>() {
                     Ok(packed) => extras.base_color_factor = Some(packed.to_le_bytes()),
                     Err(_) => extras.bad_base_color_factor = Some(text.to_owned()),
                 },

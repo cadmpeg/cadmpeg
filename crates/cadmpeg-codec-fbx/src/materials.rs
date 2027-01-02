@@ -145,10 +145,11 @@ pub(crate) fn extract_material(
     };
     let mut scalar = |prop: &str| {
         let vals = find_prop(node, prop)?;
-        let decoded = vals
-            .first()
-            .and_then(FbxProperty::as_f64)
-            .filter(|v| v.is_finite());
+        let first = vals.first()?;
+        if first.as_str().is_some_and(|s| s.trim().is_empty()) {
+            return None;
+        }
+        let decoded = first.as_f64().filter(|v| v.is_finite());
         if decoded.is_none() {
             losses.push(FbxLossCode::MaterialPropertyInvalid.note(format!(
                 "material `{name}` ({fbx_id}) states unreadable `{prop}`"
