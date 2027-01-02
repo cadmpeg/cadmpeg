@@ -165,10 +165,11 @@ fn corrupt_history_preserves_cached_geometry() {
         .1;
     let mut doc: serde_json::Value =
         cadmpeg_core::serde_erase::json::from_slice(doc_bytes).unwrap();
-    // Keep document header and cached bodies intact while injecting a
-    // feature expression that exceeds the per-part recursion limit.
+    // Keep document header and cached bodies intact while injecting an
+    // unparseable deeply nested parameter expression and an invalid feature.
     let nested = format!("{}1{}", "(".repeat(200), ")".repeat(200));
     doc["params"] = json!([{"name": "deep", "expr": nested}]);
+    doc["features"] = json!([{"type": "corrupt-feature"}]);
     let patched_doc = serde_json::to_vec(&doc).unwrap();
     let mut manifest: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(
         &members
@@ -192,20 +193,16 @@ fn corrupt_history_preserves_cached_geometry() {
             ("cache/bodies.bin", payload),
         ],
     );
-    let options = DecodeOptions {
-        policy: DecodePolicy {
-            limits: ResourceLimits {
-                max_recursion_depth: 4,
-                ..ResourceLimits::default()
-            },
-        },
-        ..DecodeOptions::default()
-    };
     let result = SolidcraftCodec
-        .decode(&mut Cursor::new(&bytes), &options)
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert!(result.report().geometry_transferred());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SolidcraftLossCode::HistoryUndecoded.kind()));
 }
 
 #[test]
