@@ -37,7 +37,7 @@ mod visibility;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::feature::Feature;
@@ -670,7 +670,8 @@ pub(crate) fn project(
     root: &ProductDefinitionId,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<cadmpeg_ir::unknown::part::GivenUpPart>, CodecError> {
+    let mut given_up = Vec::new();
     let storage_sites = snapshot.site_storages();
     let unread =
         |losses: &mut Vec<LossNote>, reason: &str| cluster_unread(snapshot, reason, losses);
@@ -681,11 +682,11 @@ pub(crate) fn project(
                 SolidEdgeLossCode::AssemblyStorageUnread
                     .note(format!("{reason}; occurrences are not transferred")),
             );
-            return Ok(());
+            return Ok(given_up);
         }
         Err(ClusterMapError::Invalid(reason)) => {
             unread(losses, reason);
-            return Ok(());
+            return Ok(given_up);
         }
     };
     let sites = cluster
@@ -716,7 +717,7 @@ pub(crate) fn project(
     }
     let Some(listing) = listing else {
         snapshot.charge_mismatch(&[], losses);
-        return Ok(());
+        return Ok(given_up);
     };
     if let Some(form) = listing.assumed_form {
         losses.push(
@@ -815,18 +816,57 @@ pub(crate) fn project(
         occurrences.push((id, occurrence));
     }
     if occurrences.is_empty() {
-        return Ok(());
+        return Ok(given_up);
     }
     let has_structure = snapshot.stream(STRUCTURE_STREAM).is_some();
-    let structure = ctx
-        .run_part(|| match snapshot.read(ctx, STRUCTURE_STREAM)? {
-            Some(view) => structure_flags(ctx, view.window()),
-            None => Ok(None),
-        })?
-        .unwrap_or(None);
+    let structure = match ctx.run_part(|| match snapshot.read(ctx, STRUCTURE_STREAM)? {
+        Some(view) => structure_flags(ctx, view.window()),
+        None => Ok(None),
+    })? {
+        Ok(flags) => flags,
+        Err(error) => {
+            let cause = match error {
+                CodecError::NotImplemented(_) | CodecError::ResourceLimit(_) => {
+                    cadmpeg_ir::unknown::part::Cause::Undecoded
+                }
+                _ => cadmpeg_ir::unknown::part::Cause::Unreadable,
+            };
+            let part = cadmpeg_ir::unknown::part::Part::at(
+                "solidedge",
+                "assembly-structure",
+                0,
+                &[],
+                [ArenaClass::Model],
+            )
+            .in_stream(cadmpeg_ir::stream_name!("solidedge:").with_suffix(STRUCTURE_STREAM))
+            .digest_only();
+            given_up.push(ctx.give_up_part(part, cause, error)?);
+            None
+        }
+    };
     let hidden = if structure.is_none() {
-        ctx.run_part(|| hidden_occurrences(ctx, snapshot, losses))?
-            .unwrap_or(None)
+        match ctx.run_part(|| hidden_occurrences(ctx, snapshot, losses))? {
+            Ok(hidden) => hidden,
+            Err(error) => {
+                let cause = match error {
+                    CodecError::NotImplemented(_) | CodecError::ResourceLimit(_) => {
+                        cadmpeg_ir::unknown::part::Cause::Undecoded
+                    }
+                    _ => cadmpeg_ir::unknown::part::Cause::Unreadable,
+                };
+                let part = cadmpeg_ir::unknown::part::Part::at(
+                    "solidedge",
+                    "assembly-visibility",
+                    0,
+                    &[],
+                    [ArenaClass::Model],
+                )
+                .in_stream(cadmpeg_ir::stream_name!("solidedge:").with_suffix(VISIBILITY_STREAM))
+                .digest_only();
+                given_up.push(ctx.give_up_part(part, cause, error)?);
+                None
+            }
+        }
     } else {
         None
     };
@@ -910,7 +950,8 @@ pub(crate) fn project(
         root,
         ir,
         losses,
-    )
+    )?;
+    Ok(given_up)
 }
 
 #[cfg(test)]

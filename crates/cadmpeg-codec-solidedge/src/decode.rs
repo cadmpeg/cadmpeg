@@ -143,9 +143,18 @@ pub(crate) fn decode(
                 Ok((parsed, types, _)) => Ok((parsed, *types)),
                 Err(error) => Err(error),
             };
-            project_layer(ctx, &codec, &mut ir, &mut body.losses, |ir, losses| {
-                assembly::project(ctx, token, &member, psm_ref, &definition, ir, losses)
-            })?;
+            let assembly_given_up =
+                project_layer(ctx, &codec, &mut ir, &mut body.losses, |ir, losses| {
+                    assembly::project(ctx, token, &member, psm_ref, &definition, ir, losses)
+                })?
+                .unwrap_or_default();
+            GivenUpPart::commit_all(
+                assembly_given_up,
+                ctx,
+                &mut ir,
+                &mut fidelity,
+                &mut body.losses,
+            )?;
         }
         let mut mass_per_volume = None;
         let owned_bodies = psm_parsed
@@ -378,6 +387,7 @@ pub(crate) fn decode(
             attached.unowned,
             &mut ir,
             &mut body.losses,
+            &mut given_up,
         )?;
         untyped_material.charge(&design_bodies, &ir, &mut body.losses);
         GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut fidelity, &mut body.losses)?;
@@ -746,6 +756,8 @@ impl Partitions {
                 return Ok(None);
             }
         };
+        let mut delta_given_up = Vec::new();
+        let mut delta_unopened = None;
         let read = || {
             let payload = partition::payload(source).map_err(CodecError::from)?;
             if primary {
@@ -755,18 +767,60 @@ impl Partitions {
                             Ok(view) => {
                                 match ctx.run_part(|| partition::delta_state_assumption(view))? {
                                     Ok(reason) => reason,
-                                    Err(error) => Some(format!(
-                                        "primary partition paired delta stream does not read: \
-                                         {error}; whether another saved delta or rollback state \
-                                         exists is unconfirmed"
-                                    )),
+                                    Err(error) => {
+                                        let message = format!(
+                                            "primary partition paired delta stream does not read: \
+                                             {error}; whether another saved delta or rollback state \
+                                             exists is unconfirmed"
+                                        );
+                                        let cause = match error {
+                                            CodecError::NotImplemented(_)
+                                            | CodecError::ResourceLimit(_) => Cause::Undecoded,
+                                            _ => Cause::Unreadable,
+                                        };
+                                        let delta_part = Part::at(
+                                            "solidedge",
+                                            "partition-delta",
+                                            0,
+                                            view.window(),
+                                            [ArenaClass::Model],
+                                        )
+                                        .in_stream(
+                                            cadmpeg_ir::stream_name!("solidedge:")
+                                                .with_suffix(delta_entry.path()),
+                                        )
+                                        .digest_only();
+                                        delta_given_up
+                                            .push(ctx.give_up_part(delta_part, cause, error)?);
+                                        Some(message)
+                                    }
                                 }
                             }
-                            Err(error) => Some(format!(
-                                "primary partition paired delta stream does not open: {error}; \
-                                 whether another saved delta or rollback state exists is \
-                                 unconfirmed"
-                            )),
+                            Err(error) => {
+                                let message = format!(
+                                    "primary partition paired delta stream does not open: {error}; \
+                                     whether another saved delta or rollback state exists is \
+                                     unconfirmed"
+                                );
+                                let delta_stream = cadmpeg_ir::stream_name!("solidedge:")
+                                    .with_suffix(delta_entry.path());
+                                let delta_part = |bytes| {
+                                    Part::at(
+                                        "solidedge",
+                                        "partition-delta",
+                                        0,
+                                        bytes,
+                                        [ArenaClass::Model],
+                                    )
+                                    .in_stream(delta_stream.clone())
+                                };
+                                let outcome = streams.unopened(delta_entry, delta_part, &error)?;
+                                if let Some(part) = outcome.give_up(ctx, false)? {
+                                    delta_given_up.push(part);
+                                    delta_unopened = Some(delta_entry.id());
+                                }
+                                Some(message)
+                            }
                         }
                     }
                     (partition::Kind::Partition, None) => Some(
@@ -912,6 +966,10 @@ impl Partitions {
         };
         let part = part(source.window());
         let admitted = ctx.decode_part(part, Cause::Unreadable, &mut self.given_up, read)?;
+        self.given_up.extend(delta_given_up);
+        if let Some(id) = delta_unopened {
+            self.unopened.push(id);
+        }
         if admitted.is_some() {
             losses.extend(partition_losses);
         }
