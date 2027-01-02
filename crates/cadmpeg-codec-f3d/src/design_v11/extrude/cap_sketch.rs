@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! State the profile that the end faces of an extrusion show, as a sketch that
-//! the extrusion owns.
+//! State the profile that the stored step of an extrusion shows, or the regions
+//! of its lost profile members, as a sketch that the extrusion owns.
 
 use std::collections::BTreeMap;
 
 use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
-use cadmpeg_f3d_native::records::feature::extrude::cap_profile::DesignExtrudeCapRegion;
+use cadmpeg_f3d_native::records::feature::extrude::cap_profile::{
+    DesignExtrudeCapProfile, DesignExtrudeCapRegion,
+};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::design::construction::{Construction, FrameValue};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -14,29 +16,58 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::selection::{
-    BoundaryUse, OrderedSelection, PickTarget, Picked, SketchRegion,
+    BoundaryUse, OrderedSelection, PickTarget, Picked, Picks, SketchRegion,
 };
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
-use crate::design_v11::selections;
+use crate::design_v11::{read, selections};
 
 /// The picks of the regions of the owned sketch.
 pub(super) fn profile(scope: &DesignParameterScope) -> Option<OrderedSelection> {
-    let stored = scope.extrude_cap_profile()?;
-    frame(scope)?;
+    let picks = targets(scope, scope.extrude_cap_profile()?)?.map(Picked::new);
+    selections::selection(picks.collect()).ok()
+}
+
+/// `profile`, the regions of the other members, with a pick of each region of a
+/// lost member behind them. Each pick names the record of its member.
+pub(super) fn with_lost_members(
+    scope: &DesignParameterScope,
+    profile: &OrderedSelection,
+) -> Option<OrderedSelection> {
+    let lost = scope.extrude_lost_members()?;
+    let Picks::Named(members) = &profile.picks else {
+        return None;
+    };
+    let shown = targets(scope, &lost.shown)?
+        .zip(&lost.record_indices)
+        .map(|(target, record)| read::named(target, *record));
+    let picks = members.as_slice().iter().cloned().chain(shown).collect();
+    selections::selection(picks).ok()
+}
+
+/// The regions of `stored` in the owned sketch.
+fn targets<'a>(
+    scope: &DesignParameterScope,
+    stored: &'a DesignExtrudeCapProfile,
+) -> Option<impl Iterator<Item = PickTarget> + 'a> {
+    frame(stored)?;
     let sketch = crate::record_ids::neutral_cap_sketch_id(scope);
     let mut curves = 1..;
-    let picks = stored
-        .regions
-        .iter()
-        .map(|region| {
-            Picked::new(PickTarget::SketchRegion {
+    Some(
+        stored
+            .regions
+            .iter()
+            .map(move |region| PickTarget::SketchRegion {
                 sketch: sketch.clone(),
                 region: boundary(&sketch, region, &mut curves),
-            })
-        })
-        .collect();
-    selections::selection(picks).ok()
+            }),
+    )
+}
+
+/// What the owned sketch of `scope` holds.
+fn stored(scope: &DesignParameterScope) -> Option<&DesignExtrudeCapProfile> {
+    let lost = || Some(&scope.extrude_lost_members()?.shown);
+    scope.extrude_cap_profile().or_else(lost)
 }
 
 /// The sketch that `owner` owns, with its curves in the order of the regions.
@@ -44,14 +75,14 @@ pub(in crate::design_v11) fn owned(
     scope: &DesignParameterScope,
     owner: &FeatureId,
 ) -> Option<(Sketch, Vec<SketchEntity<Planar>>)> {
-    let stored = scope.extrude_cap_profile()?;
+    let stored = stored(scope)?;
     let id = crate::record_ids::neutral_cap_sketch_id(scope);
     let sketch = Sketch::new(
         id.clone(),
         owner.clone(),
         SketchPlane::Placed(Box::new(Construction {
             inputs: Vec::new(),
-            resolved: Some(frame(scope)?),
+            resolved: Some(frame(stored)?),
             after: Vec::new(),
             solution: None,
             mode: None,
@@ -77,8 +108,7 @@ pub(in crate::design_v11) fn owned(
     Some((sketch, entities))
 }
 
-fn frame(scope: &DesignParameterScope) -> Option<FrameValue> {
-    let stored = scope.extrude_cap_profile()?;
+fn frame(stored: &DesignExtrudeCapProfile) -> Option<FrameValue> {
     FrameValue::from_normal_and_u_axis(
         FinitePoint3::new(stored.origin)?,
         FiniteVector3::new(stored.normal)?,

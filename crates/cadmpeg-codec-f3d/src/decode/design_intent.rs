@@ -2483,6 +2483,36 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             .iter()
             .flat_map(crate::history::extrude_target::absent_sketch::CapProfile::losses),
     );
+    let lost_members = crate::history::extrude_target::absent_sketch::lost_members::read(
+        &extrusions,
+        &crate::history::extrude_target::absent_sketch::Inputs {
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            linear_tolerance: geometry.tolerances.linear.get(),
+            angular_tolerance: geometry.tolerances.angular.get(),
+        },
+        &crate::history::extrude_target::absent_sketch::lost_members::Sources {
+            groups: &design.design_construction_operand_groups,
+            selections: &design.design_profile_curve_selections,
+            placements: &design.design_sketch_placements,
+            sketches: &sketches.planar,
+            resolution: crate::design::profile_select::ExtrudeProfileResolution {
+                entities: &sketches.entities,
+                spatial_sketches: &sketches.spatial,
+                spatial_entities: &sketches.spatial_entities,
+                histories: &design.asm_histories,
+                scope_histories: &scope_histories,
+                linear_tolerance: geometry.tolerances.linear.get(),
+                angular_tolerance: geometry.tolerances.angular.get(),
+                profile_work: &selection_work,
+                ctx,
+            },
+        },
+    );
+    losses.retain(|loss| !lost_members.iter().any(|read| read.settles(loss)));
+    losses.extend(lost_members.iter().flat_map(
+        crate::history::extrude_target::absent_sketch::lost_members::LostMembers::losses,
+    ));
     let member_records = crate::design::decode::operands::native_profiles::MemberRecords {
         groups: &design.design_construction_operand_groups,
         faces: &design.design_face_operands,
@@ -2547,6 +2577,10 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     crate::history::extrude_target::absent_sketch::state(
         &mut design.design_parameter_scopes,
         cap_profiles,
+    );
+    crate::history::extrude_target::absent_sketch::lost_members::state(
+        &mut design.design_parameter_scopes,
+        lost_members,
     );
     crate::design::decode::operands::limit_places::state_profiles(
         &mut design.design_parameter_scopes,

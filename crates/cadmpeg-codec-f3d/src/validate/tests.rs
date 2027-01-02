@@ -35,6 +35,7 @@ mod edge_identity;
 mod entity_bindings;
 mod extrude_limit_faces;
 mod extrude_limit_vertices;
+mod extrude_lost_members;
 mod extrude_outside_targets;
 mod extrude_profile_faces;
 mod extrude_profile_places;

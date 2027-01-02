@@ -8,11 +8,15 @@ use std::f64::consts::{PI, TAU};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 
+use super::end_face::regions_of;
 use super::{
     edge_is_straight, edge_piece, oriented_loops, parallel_vectors, sides_of_middle,
     HistoricalTopologyIndex, PlaneFrame, PARALLEL_CAP, SIDE_OFFSET,
 };
-use crate::design::sketches::SketchFrame;
+use crate::design::profile_select::transition_check::boundary_segments;
+use crate::design::profile_select::ExtrudeProfileResolution;
+use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketches::{Sketch, SketchFrame};
 
 /// One edge of a planar face, in the coordinates of a frame parallel to it.
 pub(crate) struct OutlineEdge {
@@ -41,6 +45,21 @@ pub(crate) fn outline(
                 })
                 .collect()
         })
+        .collect()
+}
+
+/// The lines and arcs around each region of `sketch` that `profile` selects, in
+/// the coordinates of the sketch. `None` where `profile` selects no regions of
+/// it, or where one has another curve.
+pub(crate) fn around_regions(
+    profile: &PlanarProfileRef,
+    sketch: &Sketch,
+    resolution: ExtrudeProfileResolution<'_>,
+) -> Option<Vec<Vec<PlanarSegment>>> {
+    let scoped = resolution.scoped(resolution.histories);
+    regions_of(profile, sketch)?
+        .iter()
+        .map(|region| boundary_segments(region, sketch, scoped))
         .collect()
 }
 

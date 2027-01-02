@@ -25,7 +25,7 @@ use super::direct_face::{
     DesignOffsetFacesOperation, DesignShellOperation, DesignThickenOperation,
 };
 use super::emboss::DesignEmbossConstruction;
-use super::extrude::cap_profile::DesignExtrudeCapProfile;
+use super::extrude::cap_profile::{DesignExtrudeCapProfile, DesignExtrudeLostMembers};
 use super::extrude::limit_face::{
     DesignExtrudeLimitFace, DesignExtrudeLimitVertex, DesignExtrudeOutsideTarget,
     DesignExtrudeShownEnd,
@@ -376,6 +376,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_cap_profile,
     DesignExtrudeCapProfile,
     "extrude_cap_profile"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_lost_members,
+    Box<DesignExtrudeLostMembers>,
+    "extrude_lost_members"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_extrude_shown_end,
@@ -2362,6 +2367,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_profile_places.is_empty()
                 && extrude.extrude_profile_faces.is_empty()
                 && extrude.extrude_cap_profile.is_none()
+                && extrude.extrude_lost_members.is_none()
         }
     }
 }
@@ -2496,6 +2502,13 @@ pub struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_cap_profile"
     )]
     pub extrude_cap_profile: Option<DesignExtrudeCapProfile>,
+    /// The regions of the profile members whose reference the design lost.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_lost_members"
+    )]
+    pub extrude_lost_members: Option<Box<DesignExtrudeLostMembers>>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -4853,6 +4866,11 @@ impl DesignParameterScope {
     pub fn extrude_cap_profile(&self) -> Option<&DesignExtrudeCapProfile> {
         self.extrude()
             .and_then(|extrude| extrude.extrude_cap_profile.as_ref())
+    }
+
+    pub fn extrude_lost_members(&self) -> Option<&DesignExtrudeLostMembers> {
+        self.extrude()
+            .and_then(|extrude| extrude.extrude_lost_members.as_deref())
     }
 
     pub fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {

@@ -146,7 +146,10 @@ pub(crate) fn plane(
     end
 }
 
-fn regions_of(profile: &PlanarProfileRef, of: &Sketch) -> Option<Vec<SketchProfileRegion>> {
+pub(super) fn regions_of(
+    profile: &PlanarProfileRef,
+    of: &Sketch,
+) -> Option<Vec<SketchProfileRegion>> {
     match profile {
         PlanarProfileRef::SketchProfiles { sketch, profiles } if *sketch == of.id => profiles
             .as_slice()

@@ -581,7 +581,13 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
         return profile;
     }
     if let Some((profile, shown)) = source.read.shown_profile(source.scope) {
-        if let Some(exactness) = shown {
+        let with_lost = cap_sketch::with_lost_members(source.scope, &profile);
+        let exactness = match with_lost {
+            Some(_) => Some(cadmpeg_ir::Exactness::Inferred),
+            None => shown,
+        };
+        let profile = with_lost.unwrap_or(profile);
+        if let Some(exactness) = exactness {
             source.mark("value.profile", exactness);
         }
         return super::selections::profile_anchor(

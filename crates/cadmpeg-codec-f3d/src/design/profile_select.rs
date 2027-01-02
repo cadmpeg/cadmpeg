@@ -937,7 +937,7 @@ fn curve_group_reason(
 }
 
 /// Whether a stored curve selection belongs to an operand group.
-pub(super) fn selection_in_group(
+pub(crate) fn selection_in_group(
     selection: &cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection,
     group: &DesignConstructionOperandGroup,
 ) -> bool {

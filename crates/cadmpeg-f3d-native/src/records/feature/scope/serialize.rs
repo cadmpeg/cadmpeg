@@ -153,6 +153,10 @@ impl Serialize for DesignParameterScope {
             emit_some!("extrude_profile_places", extrude.extrude_profile_places);
             emit_some!("extrude_profile_faces", extrude.extrude_profile_faces);
             emit_opt!("extrude_cap_profile", extrude.extrude_cap_profile.as_ref());
+            emit_opt!(
+                "extrude_lost_members",
+                extrude.extrude_lost_members.as_ref()
+            );
         }
         if let Some(coil) = self.coil() {
             if let Some(value) = coil.operation.as_ref() {
