@@ -200,24 +200,17 @@ impl PayloadIndexToken {
     }
 }
 
-#[derive(serde::Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-struct ReferenceIndexWire {
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ReferenceIndexWire<B = NativeBytes<Vec<u8>>> {
     object_index: u32,
-    raw_object_index: NativeBytes<Vec<u8>>,
-}
-
-#[derive(serde::Serialize)]
-struct ReferenceIndexRef<'a> {
-    object_index: u32,
-    raw_object_index: NativeBytes<&'a [u8]>,
+    raw_object_index: B,
 }
 
 impl serde::Serialize for ReferenceIndexToken {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ReferenceIndexRef {
+        ReferenceIndexWire {
             object_index: self.value(),
-            raw_object_index: (self.raw()).into(),
+            raw_object_index: NativeBytes::<&[u8]>::from(self.raw()),
         }
         .serialize(serializer)
     }

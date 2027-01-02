@@ -82,29 +82,22 @@ impl HeaderReferences {
     }
 }
 
-#[derive(serde::Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-struct HeaderReferencesWire {
+#[derive(serde::Serialize, serde::Deserialize)]
+struct HeaderReferencesWire<B = NativeBytes<Vec<u8>>> {
     object_indices: [Option<u32>; 4],
-    raw_object_indices: [NativeBytes<Vec<u8>>; 4],
-}
-
-#[derive(serde::Serialize)]
-struct HeaderReferencesRef<'a> {
-    object_indices: [Option<u32>; 4],
-    raw_object_indices: [NativeBytes<&'a [u8]>; 4],
+    raw_object_indices: [B; 4],
 }
 
 impl serde::Serialize for HeaderReferences {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        HeaderReferencesRef {
+        HeaderReferencesWire {
             object_indices: self.values(),
             raw_object_indices: (self.0.each_ref().map(|token| {
                 token
                     .as_ref()
                     .map_or(&[0xff][..], FeatureReferenceToken::raw)
             }))
-            .map(Into::into),
+            .map(NativeBytes::<&[u8]>::from),
         }
         .serialize(serializer)
     }

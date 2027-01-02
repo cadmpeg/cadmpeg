@@ -12,16 +12,9 @@ use crate::layout::extrefstream_handle_set_record;
 #[serde(try_from = "HandlesWire")]
 pub(crate) struct ExtrefHandles(Vec<u32>);
 
-#[derive(Serialize)]
-struct HandlesRef<'a> {
-    handles: &'a [u32],
-    closing_duplicate: bool,
-    prefix_byte_len: u64,
-}
-
 impl Serialize for ExtrefHandles {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        HandlesRef {
+        HandlesWire {
             handles: self.values(),
             closing_duplicate: self.closing_duplicate(),
             prefix_byte_len: u64::try_from(self.prefix_byte_len())
@@ -75,10 +68,9 @@ impl ExtrefHandles {
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct HandlesWire {
-    handles: Vec<u32>,
+#[derive(Serialize, Deserialize)]
+struct HandlesWire<H = Vec<u32>> {
+    handles: H,
     closing_duplicate: bool,
     prefix_byte_len: u64,
 }

@@ -20,10 +20,10 @@ pub(crate) const PARAMETER_CLASS: &str = "UGS::SYMB_THD_PARMS";
 #[serde(try_from = "CoordinateWire")]
 pub(crate) struct ThreadCoordinate(PayloadScalarAtom);
 
-#[derive(Deserialize)]
-struct CoordinateWire {
+#[derive(Serialize, Deserialize)]
+struct CoordinateWire<B = NativeBytes<Vec<u8>>> {
     value: f64,
-    raw: NativeBytes<Vec<u8>>,
+    raw: B,
 }
 
 impl TryFrom<CoordinateWire> for ThreadCoordinate {
@@ -41,14 +41,9 @@ impl TryFrom<CoordinateWire> for ThreadCoordinate {
 
 impl Serialize for ThreadCoordinate {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct CoordinateRef<'a> {
-            value: f64,
-            raw: NativeBytes<&'a [u8]>,
-        }
-        CoordinateRef {
+        CoordinateWire {
             value: self.0.value().get(),
-            raw: self.0.raw().into(),
+            raw: NativeBytes::<&[u8]>::from(self.0.raw()),
         }
         .serialize(serializer)
     }
