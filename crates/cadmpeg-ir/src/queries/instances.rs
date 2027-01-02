@@ -8,6 +8,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::appearance::AppearanceTarget;
+use crate::brep::Topology;
 use crate::design::nested_override::NestedOverride;
 use crate::design::selection::{OccurrencePath, PathStep, StepRef};
 use crate::ids::{AppearanceBindingId, BodyId, OccurrenceId, ProductDefinitionId, TessellationId};
@@ -17,7 +18,6 @@ use crate::products::{first_listing, Occurrence, ProductDefinition, Storage};
 use crate::queries::effective::holding_body;
 use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
-use crate::topology::Topology;
 use crate::transform::Transform;
 use crate::CadIr;
 use cadmpeg_core::graph::{dependency_order, Descent};
