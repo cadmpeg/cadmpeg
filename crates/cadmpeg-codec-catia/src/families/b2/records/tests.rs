@@ -566,3 +566,43 @@ fn b2_tori_accept_left_handed_frame() {
     assert_eq!(tori.len(), 1, "left-handed torus frame must be accepted");
     assert!(tori[0].is_left_handed());
 }
+
+#[test]
+fn a_later_record_at_an_earlier_address_is_not_a_backward_identity() {
+    let (stream, _, owner_pos) = b2_width_coded_owner_with_allocation_stream();
+    let mut bytes = stream[owner_pos..].to_vec();
+    // The records take the addresses 5, 1, and 3.
+    bytes[4] = 4 * 5 + 1;
+    bytes.extend(crate::test_support::test_b2::b2_frame(
+        0x18,
+        4 * 3 + 3,
+        &[0],
+    ));
+    bytes.extend(crate::test_support::test_b2::b2_frame_advancing(
+        0x5e,
+        2,
+        &[0],
+    ));
+    let records = crate::wire::records::consolidated_records(&bytes);
+
+    assert!(super::b2_owner_identity_targets_from_records(&bytes, &records).is_empty());
+}
+
+#[test]
+fn a_circle_revolved_between_other_limit_ordinals_is_reported() {
+    let mut stream = b2_resolved_revolution_stream();
+    let ordinals = stream.len() - 0xae + 131;
+    stream[ordinals] = 0x09;
+    let records = crate::wire::records::consolidated_records(&stream);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+
+    let resolved = crate::families::b2::records::b2_resolved_revolutions_with_refusals(
+        &stream,
+        &records,
+        Some(&mut refusal),
+    );
+
+    assert!(resolved.is_empty());
+    let unread = crate::loss::CatiaLossCode::GeometryProfileLimitOrdinalsUnread.kind();
+    assert!(refusal.take_notes().iter().any(|note| note.code == unread));
+}

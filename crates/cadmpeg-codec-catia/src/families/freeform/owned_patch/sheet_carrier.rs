@@ -772,6 +772,23 @@ mod tests {
     }
 
     #[test]
+    fn a_sphere_arc_within_the_angular_allowance_past_a_pole_is_a_sphere() {
+        let radius = 5.0_f64;
+        let end = (std::f64::consts::FRAC_PI_2 + 5.0e-7) * radius;
+        let circle: Vec<u8> = [
+            0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, radius, 0.0, end, 1.0, 0.0,
+        ]
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect();
+        let (_, mut chart) =
+            RevolvedArc::read_revolution(&revolution(1.0, [0x05, 0x05])).expect("revolution chart");
+        chart.prof_bounds = [0.0, end];
+
+        assert!(RevolvedArc::from_arc_profile(&chart, &circle).is_some());
+    }
+
+    #[test]
     fn profile_limit_ordinals_other_than_the_first_have_a_chart() {
         let rev = revolution(1.0, [0x09, 0x05]);
         assert!(RevolvedArc::read_revolution(&rev).is_some());

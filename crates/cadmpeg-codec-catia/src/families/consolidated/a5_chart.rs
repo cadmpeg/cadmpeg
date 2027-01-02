@@ -246,6 +246,22 @@ mod tests {
     }
 
     #[test]
+    fn a_decode_reports_a_chart_with_a_side_that_does_not_read() {
+        let (mut bytes, split) = chart();
+        bytes[split + 6] = 0x7f;
+        let decoded = crate::test_support::decode_catpart(
+            crate::test_support::test_container::standard_catpart_with_outer_body(bytes),
+        );
+
+        let unread = crate::loss::CatiaLossCode::GeometryA5ChartUnread.kind();
+        assert!(
+            decoded.report.losses.iter().any(|note| note.code == unread),
+            "{:?}",
+            decoded.report.losses
+        );
+    }
+
+    #[test]
     fn a_chart_cannot_cross_a_source_boundary_or_a_frame_gap() {
         let (bytes, split) = chart();
         let records = consolidated_records_in_ranges(&bytes, [0..split, split..bytes.len()]);

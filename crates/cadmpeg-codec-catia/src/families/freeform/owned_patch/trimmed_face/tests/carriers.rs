@@ -787,11 +787,9 @@ fn wrapper_classes_validate_good_and_report_damaged_on_sheet_route() {
     frame(&mut bad_87, 0x37, &b37_87_bad);
     // Standalone A:0x32 has no cached sheet carrier; verify parse_surface_wrapper flags it directly.
     let records_bad = consolidated_records(&bad_87);
+    let resolve_bad_by = by_address(&records_bad);
     let resolve_bad = |reference: AllocationReference| {
-        (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
-            .then(|| 7_usize.checked_sub(usize::try_from(reference.value).ok()?))
-            .flatten()
-            .and_then(|i| records_bad.get(i))
+        resolve_bad_by(7, reference).and_then(|index| records_bad.get(index))
     };
     let prev_bad = |reference: AllocationReference| {
         crate::families::consolidated::allocation::prev_contiguous_record(
@@ -903,11 +901,9 @@ fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
     w87.extend([1, 5]);
     frame(&mut non_ext, 0x37, &w87);
     let recs_87 = consolidated_records(&non_ext);
-    let resolve_87 = |r: AllocationReference| {
-        (r.encoding == AllocationReferenceEncoding::BackwardDistance)
-            .then(|| 7_usize.checked_sub(usize::try_from(r.value).ok()?))
-            .flatten()
-            .and_then(|i| recs_87.get(i))
+    let resolve_87_by = by_address(&recs_87);
+    let resolve_87 = |reference: AllocationReference| {
+        resolve_87_by(7, reference).and_then(|index| recs_87.get(index))
     };
     let prev_87 = |r: AllocationReference| {
         crate::families::consolidated::allocation::prev_contiguous_record(
@@ -939,11 +935,9 @@ fn rolling_extended_and_prev_contiguous_checks_on_sheet_route() {
     let mut mismatch = extended_a32(false);
     frame(&mut mismatch, 0x37, &w88);
     let recs_mm = consolidated_records(&mismatch);
-    let resolve_mm = |r: AllocationReference| {
-        (r.encoding == AllocationReferenceEncoding::BackwardDistance)
-            .then(|| 1_usize.checked_sub(usize::try_from(r.value).ok()?))
-            .flatten()
-            .and_then(|i| recs_mm.get(i))
+    let resolve_mm_by = by_address(&recs_mm);
+    let resolve_mm = |reference: AllocationReference| {
+        resolve_mm_by(1, reference).and_then(|index| recs_mm.get(index))
     };
     let prev_mm = |r: AllocationReference| {
         crate::families::consolidated::allocation::prev_contiguous_record(
@@ -1061,6 +1055,75 @@ fn a_circle_swept_between_other_limit_ordinals_is_reported() {
 
     with_carrier(&bytes, 0, &BTreeMap::new(), |carrier, refusal, _| {
         assert!(carrier.is_none());
+        assert!(refusal.take_notes().iter().any(|note| note.code == unread));
+    });
+}
+
+#[test]
+fn a_guide_and_the_ruled_record_over_it_are_ruled_surfaces_on_the_sheet_route() {
+    let mut bytes = crate::test_support::test_a5a8::a5_guide_curve_stream();
+    // Guide and profile lie one and two records back; the lanes are empty.
+    frame(&mut bytes, 0x18, &[0]);
+    let mut ruled = vec![0x82, 0x09, 0x05, 0x05];
+    ruled.extend(numbers(&[0.0, 1.0, 0.0, 1.0]));
+    ruled.extend([0x01, 0x01]);
+    frame(&mut bytes, 0x40, &ruled);
+
+    let guide = carrier_point(&bytes, 0, [0.5, 0.0]).expect("a point of the guide surface");
+    let record = carrier_point(&bytes, 2, [0.5, 0.0]).expect("a point of the ruled record");
+
+    assert_eq!(record, guide);
+}
+
+#[test]
+fn a_spline_profile_is_the_span_that_its_limit_ordinals_name() {
+    let mut curve = vec![0x05, 0x0d, 0x0c];
+    curve.extend(numbers(&[0.0, 4.0, 10.0]));
+    curve.push(0x01);
+    curve.extend(numbers(&[2.0, 0.0, 0.0, 6.0, 0.0, 0.0, 12.0, 0.0, 0.0]));
+    curve.extend([0x05, 0x09]);
+    curve.extend(numbers(&[0.0, 6.0, 1.0, 0.0]));
+    curve.extend([0x00, 0x07]);
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let mut revolution = vec![0x05];
+    revolution.extend(numbers(&[
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, quarter, 1.0, 0.5,
+    ]));
+    // The limits are one past the first knot and a half past the second.
+    revolution.extend([0x05, 0x09]);
+    revolution.extend(numbers(&[1.0, 1.0, 1.0, 0.0]));
+    revolution.push(0x01);
+    revolution.extend(numbers(&[0.5 * quarter]));
+    let mut bytes = Vec::new();
+    frame(&mut bytes, 0x16, &curve);
+    frame(&mut bytes, 0x2d, &revolution);
+
+    let bounds = with_carrier(&bytes, 1, &BTreeMap::new(), |carrier, _, _| {
+        carrier.and_then(|carrier| carrier.bounds())
+    });
+
+    assert_eq!(bounds.map(|bounds| bounds[0]), Some([1.0, 4.5]));
+}
+
+#[test]
+fn a_sweep_with_unread_limit_ordinals_takes_the_wrapper_range_and_reports_them() {
+    let mut bytes = Vec::new();
+    let mut extrusion = vec![0x03];
+    extrusion.extend(numbers(&[0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 2.0]));
+    // A line has one span, so the ordinals 2, 2 name nothing.
+    extrusion.extend([0x09, 0x09]);
+    frame(&mut bytes, 0x2c, &extrusion);
+    let mut wrapper = vec![0x81, 0x03, 0x0f, 0x84];
+    wrapper.extend(numbers(&[1.0, 3.0]));
+    frame(&mut bytes, 0x24, &wrapper);
+    let mut line = vec![0x03, 0x02, 0x00];
+    line.extend(numbers(&[1.0, 1.0, 3.0]));
+    frame(&mut bytes, 0x18, &line);
+    frame(&mut bytes, 0x28, &cylinder_payload());
+    let unread = crate::loss::CatiaLossCode::GeometryProfileLimitOrdinalsUnread.kind();
+
+    with_carrier(&bytes, 0, &BTreeMap::new(), |carrier, refusal, _| {
+        assert!(carrier.is_some());
         assert!(refusal.take_notes().iter().any(|note| note.code == unread));
     });
 }

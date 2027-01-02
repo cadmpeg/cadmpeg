@@ -178,3 +178,16 @@ fn allocation_signed_negative_header_deltas_track_backward_addresses() {
     assert_eq!(journal.resolve_weighted_distance(3, 1), Some(&records[0]));
     assert_eq!(journal.resolve_address(1, 14), Some(&records[2]));
 }
+
+#[test]
+fn a_backward_distance_of_zero_names_nothing_without_an_address() {
+    let mut data = frame(0x27, 1).to_vec();
+    // A header token of the `4n+2` form gives no allocation address.
+    data.extend_from_slice(&[0xb2, 0x03, 0x18, 0, 0x02]);
+    let records = consolidated_records(&data);
+    let journal = AllocationJournal::new(&records);
+
+    assert_eq!(journal.address(1), None);
+    assert!(journal.resolve_reference(1, backward(0)).is_none());
+    assert_eq!(journal.resolve_reference(1, backward(1)), Some(&records[0]));
+}

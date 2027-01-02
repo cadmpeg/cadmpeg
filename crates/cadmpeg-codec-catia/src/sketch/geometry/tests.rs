@@ -62,6 +62,14 @@ fn a_full_turn_is_a_circle() {
 }
 
 #[test]
+fn a_span_within_the_angular_allowance_past_a_turn_is_a_circle() {
+    let bounds = [0.0, std::f64::consts::TAU + 5.0e-7];
+    let curve = element_curve("2DCircle", &[0.0, 0.0, 0.0, 5.0, bounds[0], bounds[1], 1.0])
+        .expect("circle");
+    assert!(matches!(curve, PlanarCurve::Circle { .. }));
+}
+
+#[test]
 fn a_circle_with_equal_bounds_is_a_circle() {
     let curve = element_curve("2DCircle", &[1.0, 2.0, 3.0, 5.0, 0.0, 0.0, -1.0]).expect("circle");
     let PlanarCurve::Circle { center, radius } = curve else {

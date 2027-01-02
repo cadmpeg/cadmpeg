@@ -965,3 +965,36 @@ fn a_wrapper_chain_longer_than_eight_links_reaches_its_carrier() {
 
     assert_eq!(index, 0);
 }
+
+#[test]
+fn a_referenced_rolling_construction_is_reported_on_the_journal_route() {
+    // The wrapper names its carrier eight records back, then seven records of
+    // the classes that the reference-closed form requires.
+    let mut frames = vec![extended_a32(true), b2_frame(0x37, 5, &[0])];
+    frames.push(a5_frame(0x34, 5, &[0]));
+    for class in [0x20, 0x20] {
+        frames.push(b2_frame(class, 5, &[0]));
+    }
+    frames.push(a5_frame(0x15, 5, &[0]));
+    frames.push(b2_frame(0x48, 5, &[0]));
+    frames.push(a5_frame(0x48, 5, &[0]));
+    let mut wrapper = vec![0x88, 0x21, 0x1d, 0x19, 0x15, 0x11, 0x0d, 0x09, 0x05];
+    wrapper.extend([0x11, 0x09, 3, 3]);
+    wrapper.extend([0; 8]);
+    wrapper.extend([1, 5]);
+    frames.push(b2_frame(0x37, 5, &wrapper));
+    let bytes = frames.concat();
+    let records = crate::wire::records::consolidated_records(&bytes);
+    let journal = AllocationJournal::with_sources(&bytes, &[], &records);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+
+    let carrier =
+        unwrap_surface_alias_record(&bytes, &[], &journal, 8, &records[8], 0, Some(&mut refusal));
+
+    assert_eq!(carrier.map(|(index, _, _)| index), Some(0));
+    let inferred = crate::loss::CatiaLossCode::GeometryRollingConstructionReadingInferred.kind();
+    assert!(refusal
+        .take_notes()
+        .iter()
+        .any(|note| note.code == inferred));
+}

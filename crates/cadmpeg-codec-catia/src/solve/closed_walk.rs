@@ -130,7 +130,7 @@ pub(crate) fn link_directions<T: Copy + PartialEq>(links: &[[T; 2]]) -> Option<V
 
 #[cfg(test)]
 mod tests {
-    use super::{closes, is_simple_cycle, link_directions};
+    use super::{closes, cycle_walks, is_simple_cycle, link_directions};
 
     #[test]
     fn a_simple_cycle_is_connected_and_meets_each_node_twice() {
@@ -148,6 +148,18 @@ mod tests {
         assert!(!is_simple_cycle(&[[0, 1], [1, 0]]));
         assert!(!is_simple_cycle(&[[0, 0], [1, 2], [2, 1]]));
         assert!(!is_simple_cycle(&[[0, 1], [1, 2], [2, 3]]));
+    }
+
+    #[test]
+    fn each_loop_of_degree_two_links_is_walked_once() {
+        assert_eq!(cycle_walks(&[[0, 1], [2, 3], [2, 1], [3, 2], [2, 0]]), None);
+        assert_eq!(
+            cycle_walks(&[[0, 1], [3, 4], [2, 1], [4, 3], [2, 0]]),
+            Some(vec![
+                vec![(0, true), (2, false), (4, true)],
+                vec![(1, true), (3, true)],
+            ])
+        );
     }
 
     #[test]
