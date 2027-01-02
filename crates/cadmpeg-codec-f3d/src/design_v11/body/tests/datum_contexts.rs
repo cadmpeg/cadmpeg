@@ -448,14 +448,18 @@ fn a_split_names_the_component_of_its_sketch_lines() {
     }
 }
 
-/// The second locator names the root component, and the Sketch belongs to a
-/// component that stands away from it.
+/// The second locator names the root component, and the Sketch belongs to
+/// another component.
 #[test]
 fn a_split_whose_sketch_has_another_owner_than_its_locator_is_charged() {
     use cadmpeg_ir::design::ids::SketchId;
 
-    for (z, charged) in [(0.0, false), (5.0, true)] {
-        let mut document = line_split(1.0, 10.0);
+    for (picked, now, z, charged) in [
+        (0.0, 0.0, 0.0, false),
+        (1.0, 10.0, 0.0, true),
+        (1.0, 10.0, 5.0, true),
+    ] {
+        let mut document = line_split(picked, now);
         let mut held = document.occurrences[0].clone();
         held.id = occurrence("2");
         held.prototype = component("other");
@@ -478,6 +482,11 @@ fn a_split_whose_sketch_has_another_owner_than_its_locator_is_charged() {
             panic!("expected curves")
         };
         assert!(picks(tools).iter().all(|pick| pick.context.is_none()));
-        assert_eq!(stated.lost(HOLDER), charged, "{z}: {:?}", stated.losses);
+        assert_eq!(
+            stated.lost(HOLDER),
+            charged,
+            "{picked} {z}: {:?}",
+            stated.losses
+        );
     }
 }

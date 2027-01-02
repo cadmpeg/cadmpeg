@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact dimension measurements from persisted reference geometry.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use crate::property_type::{BOOL_TAG, FLOAT_TAG};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -163,7 +165,7 @@ fn connection(first: &Saved<'_>, second: &Saved<'_>) -> Option<Connection> {
             if separates(*first, *second) && separates(*second, *first) {
                 return None;
             }
-            let mut pairs = Vec::with_capacity(4);
+            let mut pairs = Vec::new();
             for point in *first {
                 pairs.push([point, foot(point, *second, true)?]);
             }

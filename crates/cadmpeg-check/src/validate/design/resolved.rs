@@ -89,8 +89,12 @@ pub(super) fn check_resolved_states<'a>(
     let forest = Forest::of_evaluations(evaluations);
     let (bottoms, children) = forest.branches();
     let bottoms: Vec<(Bottom<'_>, Vec<usize>)> = bottoms.into_iter().collect();
-    let mut by_record = vec![Vec::new(); evaluations.len()];
-    let mut ruled = vec![Vec::new(); evaluations.len()];
+    let mut by_record = Vec::new();
+    drop(by_record.try_reserve_exact(evaluations.len()));
+    by_record.extend((0..evaluations.len()).map(|_| Vec::new()));
+    let mut ruled = Vec::new();
+    drop(ruled.try_reserve_exact(evaluations.len()));
+    ruled.extend((0..evaluations.len()).map(|_| Vec::new()));
     let mut committed_bottoms = 0_usize;
     if bottoms.len() >= 2 && resolved_workers > 1 {
         let weights: Vec<usize> = bottoms
@@ -297,7 +301,9 @@ fn run_forked_walk<'c, 'd, 'g>(
 ) -> Option<Vec<(usize, Vec<Finding>)>> {
     let run = || {
         let rules = StateRules::new(fork_ctx, native);
-        let mut ruled = vec![Vec::new(); evaluations.len()];
+        let mut ruled = Vec::new();
+        drop(ruled.try_reserve_exact(evaluations.len()));
+        ruled.extend((0..evaluations.len()).map(|_| Vec::new()));
         let walked = rules.run(rule_workers, &mut ruled, walk_fn).ok()?;
         let mut results = Vec::new();
         for (at, mut found, stored) in walked {
@@ -651,10 +657,14 @@ pub(in crate::validate) fn check_process_states<'a>(
     let rules = StateRules::new(ctx, ids.native_view());
     let forest = Forest::of_process_states(&ir.design.evaluations, states, &scope);
     let offset = ir.design.evaluations.len();
-    let mut ruled: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
+    let mut ruled: Vec<Vec<Finding>> = Vec::new();
+    drop(ruled.try_reserve_exact(states.len()));
+    ruled.extend((0..states.len()).map(|_| Vec::new()));
     let unproduced = BTreeSet::new();
     let found = rules.run(workers, &mut ruled, |checks| {
-        let mut found: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
+        let mut found: Vec<Vec<Finding>> = Vec::new();
+        drop(found.try_reserve_exact(states.len()));
+        found.extend((0..states.len()).map(|_| Vec::new()));
         forest.walk(
             |bottom| resolver.bottom(true, bottom),
             |at, record, state| {

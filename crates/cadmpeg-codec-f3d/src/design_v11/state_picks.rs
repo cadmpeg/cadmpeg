@@ -1583,6 +1583,8 @@ struct OperandSlots<'a> {
     component_faces: HashMap<OperandKey<'a>, (&'a str, &'a DesignInputEntity)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     partly_named_faces: FastSet<OperandKey<'a>>,
+    /// The lost targets whose plane the end face of their Extrude shows.
+    shown_ends: FastSet<OperandKey<'a>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: FastMap<OperandKey<'a>, Option<&'a str>>,
     body_sources: FastMap<OperandKey<'a>, Option<&'a str>>,
@@ -1701,6 +1703,19 @@ impl<'a> OperandSlots<'a> {
             .filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 Some((stream, operand.scope_record_index, operand.record_index()))
+            })
+            .collect();
+
+        let shown_ends = records
+            .design_parameter_scopes
+            .iter()
+            .filter_map(|scope| {
+                let end = scope.extrude_shown_end()?;
+                Some((
+                    native_stream(&scope.id)?,
+                    scope.record_index,
+                    end.record_index,
+                ))
             })
             .collect();
 
@@ -2114,6 +2129,7 @@ impl<'a> OperandSlots<'a> {
             component_faces,
             faces,
             partly_named_faces,
+            shown_ends,
             edges,
             edge_sources,
             body_sources,
@@ -4829,6 +4845,30 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
+    /// Charge the lost target of an end that the end face of the Extrude shows.
+    fn unresolved_shown_end(&mut self, role: &str, plane: &Construction<kinds::Plane>) {
+        for input in &plane.inputs {
+            let Some(InputReference::Picks(picks)) = &input.reference else {
+                continue;
+            };
+            let is_shown = matches!(&picks.picks, Picks::Named(members)
+            if members.as_slice().iter().any(|pick| {
+                integer_native_record(pick).is_some_and(|record| {
+                    let key = (self.stream, self.scope_record_index, record);
+                    self.slots.shown_ends.contains(&key)
+                })
+            }));
+            if is_shown {
+                self.unresolved_picks(
+                    F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                    role,
+                    ExpectedKind::FaceOrBody,
+                    picks,
+                );
+            }
+        }
+    }
+
     fn solid_output(&mut self, at: &str, output: &mut SolidOutput) {
         if let Some(boolean) = &mut output.boolean {
             self.boolean(&format!("{at}.boolean"), boolean);
@@ -5105,6 +5145,9 @@ impl FeatureWalker<'_, '_> {
                     for (name, limit) in [("span start", start), ("span end", end)] {
                         if let Limit::ToPoint(point) = &**limit {
                             self.unresolved_point(name, point);
+                        }
+                        if let Limit::ToPlane(plane) = &**limit {
+                            self.unresolved_shown_end(name, plane);
                         }
                         if let Limit::ToGeometry { target, .. } = &mut **limit {
                             self.unresolved_picks(

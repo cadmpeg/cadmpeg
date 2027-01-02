@@ -8,6 +8,8 @@
 //! subtractive feature or a hole holds its tool body (`AddShape` and
 //! `SubShape` in documents that name it by the feature's effect). The Body's own `Shape`
 //! repeats its `Tip`'s and is the Body's current state (§5.5, D33).
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 //! `CadIr.geometry` holds only the current model, so every other stored state
 //! is an evaluation: `State(After(m))`, based on the nearest earlier stored
 //! state of its Body, with its records' ids minted by the full-snapshot
@@ -1209,7 +1211,7 @@ fn missing_carriers(
             .copied()
             .filter(|other| !std::ptr::eq(*other, topology))
     };
-    let mut records: Vec<&(dyn Names + Sync)> = Vec::with_capacity(topology.entity_count());
+    let mut records: Vec<&(dyn Names + Sync)> = Vec::new();
     macro_rules! records {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             for record in &topology.$arena {
@@ -1422,8 +1424,8 @@ impl Restate<'_, '_> {
             owners,
             ref mut removed,
         } = *self;
-        let mut kept = vec![false; base.len()];
-        let mut state = Vec::with_capacity(rows.len());
+        let mut kept: Vec<bool> = base.iter().map(|_| false).collect();
+        let mut state = Vec::new();
         let mut stated = Vec::new();
         let mut push = |row: T, shared: bool| {
             if !shared {
@@ -2056,8 +2058,8 @@ fn couple<'a>(
         .map(|(index, &(_, id, _, new))| ((new, id), index))
         .collect::<HashMap<_, _>>();
     let sinks = [nodes.len(), nodes.len() + 1];
-    let mut colors = Vec::with_capacity(nodes.len() + 2);
-    let mut successors = Vec::with_capacity(nodes.len() + 2);
+    let mut colors = Vec::new();
+    let mut successors = Vec::new();
     let keyed = Schedule::default().map_chunks(&nodes, KEY_CHUNK, |&(_, _, value, new)| {
         let open = |id: &str| {
             place.get(&(new, id)).copied().or_else(|| {
@@ -2082,9 +2084,9 @@ fn couple<'a>(
     let mut count = labels.len() + 2;
     drop(place);
     drop(labels);
-    let mut scratch = Vec::with_capacity(successors.iter().map(Vec::len).sum());
-    let mut refined = Vec::with_capacity(colors.len());
-    let mut classes = loop {
+    let mut scratch = Vec::new();
+    let mut refined = Vec::new();
+    let mut classes: Vec<VecDeque<usize>> = loop {
         scratch.clear();
         scratch.extend(successors.iter().flatten().map(|&node| colors[node]));
         let mut remaining = scratch.as_slice();
@@ -2099,7 +2101,7 @@ fn couple<'a>(
         }
         std::mem::swap(&mut colors, &mut refined);
         if signatures.len() == count {
-            break vec![VecDeque::new(); signatures.len()];
+            break (0..signatures.len()).map(|_| VecDeque::new()).collect();
         }
         count = signatures.len();
     };
@@ -2110,8 +2112,8 @@ fn couple<'a>(
         .filter(|&index| nodes[index].3)
         .collect::<Vec<_>>();
     order.sort_unstable_by_key(|&index| nodes[index].1);
-    let mut chosen = vec![None; successors.len()];
-    let mut dependents = vec![Vec::new(); successors.len()];
+    let mut chosen: Vec<Option<usize>> = successors.iter().map(|_| None).collect();
+    let mut dependents: Vec<Vec<usize>> = successors.iter().map(|_| Vec::new()).collect();
     let mut pending = Vec::new();
     for new in order {
         let class = &mut classes[colors[new]];
