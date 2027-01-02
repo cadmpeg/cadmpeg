@@ -182,8 +182,8 @@ fn stored_shape(ctx: &DecodeContext<'_>, ir: &CadIr, topology: &Topology) -> Opt
     let mut stored = CadIr::empty();
     stored.tolerances = ir.tolerances;
     stored.geometry = topology.clone();
-    let source = super::topology::Source::new(ctx, &stored);
-    let written = super::topology::body(&source, &stored.geometry.bodies[0]).ok()?;
+    let source = super::topology::Source::new(&stored);
+    let written = super::topology::body(ctx, &source, &stored.geometry.bodies[0]).ok()?;
     (written.omitted.is_empty() && written.untrimmed.is_empty()).then_some(written.bytes)
 }
 

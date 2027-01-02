@@ -98,9 +98,9 @@ pub fn plan_brep_file(
     }
     let admission = EvaluationAdmission::Write(ctx);
     let (mut shaped, _) = with_redrawn_pcurves(admission, baked.document)?;
-    losses.extend(Reached::of(admission, &shaped)?.state(&mut shaped));
+    losses.extend(Reached::of(ctx, &shaped)?.state(&mut shaped));
     let written =
-        super::topology::placed_bodies(&super::topology::Source::new(ctx, &shaped), &placed)?;
+        super::topology::placed_bodies(ctx, &super::topology::Source::new(&shaped), &placed)?;
     let bytes = match written {
         Some(written) => {
             for member in &written.omitted {

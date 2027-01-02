@@ -388,24 +388,33 @@ fn synthesize(
     let unplaced: BTreeMap<_, _> = placed.kept.into_iter().collect();
     let admission = EvaluationAdmission::Write(ctx);
     let (mut shaped, _) = with_redrawn_pcurves(admission, placed.document)?;
-    losses.extend(Reached::of(admission, &shaped)?.state(&mut shaped));
+    losses.extend(Reached::of(ctx, &shaped)?.state(&mut shaped));
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
     let mut providers = Vec::new();
-    let topology = super::topology::Source::new(ctx, &shaped);
+    let topology = super::topology::Source::new(&shaped);
     let mut refused = BTreeSet::new();
     for id in &absent.bodies {
         dropped(&mut losses, id.as_str(), OUT_OF_PRODUCT);
         refused.insert(id.to_string());
     }
-    for (index, body) in shaped.geometry.bodies.iter().enumerate() {
-        let written = match unplaced.get(&body.id) {
+    // Each body is written on its own; the document takes them in order.
+    let written_bodies = ctx.map_ordered(&shaped.geometry.bodies, |ctx, body| {
+        match unplaced.get(&body.id) {
             Some(reason) => Err(CodecError::NotImplemented(format!(
                 "FreeCAD holds no scaled, mirrored or sheared shape, and {reason}"
             ))),
-            None => super::topology::body(&topology, body),
-        };
+            None => super::topology::body(ctx, &topology, body),
+        }
+    });
+    for (index, (body, written)) in shaped
+        .geometry
+        .bodies
+        .iter()
+        .zip(written_bodies)
+        .enumerate()
+    {
         let written = match written {
             Ok(result) => result,
             Err(error) => {

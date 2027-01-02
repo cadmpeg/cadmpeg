@@ -6,11 +6,16 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Write};
 
 use cadmpeg_container::{member_options, MemberPath};
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::xml::{has_no_form, push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
+use flate2::write::DeflateEncoder;
+use flate2::Compression;
 
+use crate::writer::raw_member;
 use crate::FcstdCodec;
 
 /// One XML value element in a source-less `FCStd` property.
@@ -242,25 +247,14 @@ impl FcstdDocumentBuilder {
     pub(crate) fn archive_bytes(self) -> Result<Vec<u8>, CodecError> {
         let document = self.document_xml()?;
         let side_entries = self.restoration_entries(&document)?;
-        let mut cursor = Cursor::new(Vec::new());
-        {
-            let mut archive = zip::ZipWriter::new(&mut cursor);
-            let options = member_options(zip::CompressionMethod::Deflated);
-            archive
-                .start_file("Document.xml", options)
-                .map_err(|error| CodecError::Malformed(error.to_string()))?;
-            archive.write_all(document.as_bytes())?;
-            for (name, bytes) in side_entries {
-                archive
-                    .start_file(name, options)
-                    .map_err(|error| CodecError::Malformed(error.to_string()))?;
-                archive.write_all(bytes)?;
-            }
-            archive
-                .finish()
-                .map_err(|error| CodecError::Malformed(error.to_string()))?;
-        }
-        Ok(cursor.into_inner())
+        let members = std::iter::once(("Document.xml", document.as_bytes()))
+            .chain(
+                side_entries
+                    .iter()
+                    .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+            )
+            .collect::<Vec<_>>();
+        deflated_archive(&members)
     }
 
     fn restoration_entries(&self, document: &str) -> Result<Vec<&(String, Vec<u8>)>, CodecError> {
@@ -411,6 +405,36 @@ impl FcstdDocumentBuilder {
         debug_assert!(!dropped || self.shortened_texts().next().is_some());
         Ok(xml)
     }
+}
+
+/// A ZIP archive of `members`, each deflated. Workers compress the members
+/// and the archive takes the streams in order.
+fn deflated_archive(members: &[(&str, &[u8])]) -> Result<Vec<u8>, CodecError> {
+    let streams = Schedule::default().map(members.len(), |at| {
+        let mut stream = DeflateEncoder::new(Vec::new(), Compression::default());
+        stream.write_all(members[at].1)?;
+        stream.finish()
+    });
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (&(name, bytes), stream) in members.iter().zip(streams) {
+        let copied = raw_member::copy(
+            &mut archive,
+            name,
+            &stream?,
+            crc32fast::hash(bytes),
+            u64_from_index(bytes.len()),
+        )?;
+        if !copied {
+            archive
+                .start_file(name, member_options(zip::CompressionMethod::Deflated))
+                .map_err(|error| CodecError::Malformed(error.to_string()))?;
+            archive.write_all(bytes)?;
+        }
+    }
+    let cursor = archive
+        .finish()
+        .map_err(|error| CodecError::Malformed(error.to_string()))?;
+    Ok(cursor.into_inner())
 }
 
 fn write_value(value: &FcstdPropertyValue, xml: &mut String) -> bool {

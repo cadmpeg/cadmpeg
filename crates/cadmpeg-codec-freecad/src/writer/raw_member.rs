@@ -23,7 +23,7 @@ const DOS_DATE: u16 = (1 << 5) | 1;
 const EXTERNAL_ATTRIBUTES: u32 = 0o100_644 << 16;
 const UTF8_NAME: u16 = 1 << 11;
 
-pub(super) fn copy<W: Write + Seek>(
+pub(crate) fn copy<W: Write + Seek>(
     archive: &mut ZipWriter<W>,
     name: &str,
     stream: &[u8],
