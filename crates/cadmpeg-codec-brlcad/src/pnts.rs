@@ -3,6 +3,8 @@
 //! point-cloud bodies.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 use cadmpeg_ir::report::loss::LossNote;
@@ -91,10 +93,37 @@ pub(crate) fn parse_pnts_body(
         return None;
     }
 
-    let mut positions = Vec::with_capacity(count);
-    let mut colors = has_color.then(|| Vec::with_capacity(count));
-    let mut scales = has_scale.then(|| Vec::with_capacity(count));
-    let mut normals = has_normal.then(|| Vec::with_capacity(count));
+    let mut positions = Vec::new();
+    if positions.try_reserve_exact(count).is_err() {
+        return None;
+    }
+    let mut colors = if has_color {
+        let mut buf = Vec::new();
+        if buf.try_reserve_exact(count).is_err() {
+            return None;
+        }
+        Some(buf)
+    } else {
+        None
+    };
+    let mut scales = if has_scale {
+        let mut buf = Vec::new();
+        if buf.try_reserve_exact(count).is_err() {
+            return None;
+        }
+        Some(buf)
+    } else {
+        None
+    };
+    let mut normals = if has_normal {
+        let mut buf = Vec::new();
+        if buf.try_reserve_exact(count).is_err() {
+            return None;
+        }
+        Some(buf)
+    } else {
+        None
+    };
 
     for _ in 0..count {
         let px = view.f64_be()?;

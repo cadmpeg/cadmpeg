@@ -4,16 +4,19 @@
 //! `.3DRep` material payloads (`DX-04`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, ZipCompression};
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{TextureAssetId, TextureMap2d, TextureRef};
 use cadmpeg_ir::assets::{image_media_type_from_bytes, Asset, AssetId, JPEG_MAGIC, PNG_MAGIC};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart};
 use cadmpeg_ir::CadIr;
 
 use crate::container;
@@ -78,11 +81,13 @@ impl MaterialCatalog {
     pub(crate) fn ingest_inventory(
         &mut self,
         ctx: &DecodeContext<'_>,
+        root: View<'_>,
         snapshot: Option<&ArchiveSnapshot<'_>>,
         doc_key: &str,
         inventory: &ModelInventory,
         mat_stats: &mut MaterialStats,
         losses: &mut Vec<LossNote>,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), CodecError> {
         for mat in &inventory.material_refs {
             if !doc_key.is_empty() {
@@ -124,7 +129,7 @@ impl MaterialCatalog {
             let mut techrep_ok = !is_techrep;
             if is_techrep {
                 if let (Some(snap), Some(target)) = (snapshot, domain.associated_file.as_deref()) {
-                    match load_techrep_member(ctx, snap, target, self) {
+                    match load_techrep_member(ctx, root, snap, target, self, given_up) {
                         Ok(Some(parsed)) => {
                             merge_material_params(&mut domain, parsed);
                             techrep_ok = true;
@@ -194,10 +199,12 @@ impl MaterialCatalog {
     pub(crate) fn extract_all_rep_images(
         &mut self,
         ctx: &DecodeContext<'_>,
+        root: View<'_>,
         snapshot: Option<&ArchiveSnapshot<'_>>,
         ir: &mut CadIr,
         mat_stats: &mut MaterialStats,
         losses: &mut Vec<LossNote>,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<(), CodecError> {
         let Some(snap) = snapshot else {
             return Ok(());
@@ -205,7 +212,7 @@ impl MaterialCatalog {
         let records: Vec<RepImageRecord> = self.images_by_id.values().cloned().collect();
         for img in records {
             if self
-                .extract_single_image(ctx, snap, &img, ir, mat_stats, losses)?
+                .extract_single_image(ctx, root, snap, &img, ir, mat_stats, losses, given_up)?
                 .is_none()
             {
                 mat_stats.has_opaque_material_payload = true;
@@ -217,11 +224,13 @@ impl MaterialCatalog {
     fn extract_single_image(
         &mut self,
         ctx: &DecodeContext<'_>,
+        root: View<'_>,
         snapshot: &ArchiveSnapshot<'_>,
         img: &RepImageRecord,
         ir: &mut CadIr,
         mat_stats: &mut MaterialStats,
         losses: &mut Vec<LossNote>,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<Option<(AssetId, String)>, CodecError> {
         let target = img
             .associated_file
@@ -315,15 +324,16 @@ impl MaterialCatalog {
             return Ok(None);
         }
 
-        let view = match snapshot.open(ctx, &member_name) {
+        let view = match ctx.run_part(|| snapshot.open(ctx, &member_name))? {
             Ok(view) => view,
-            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
             Err(error) => {
                 if self.failed_images.insert(member_key) {
                     losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
                         "`<CATRepImage>` member `{member_name}` could not be expanded: {error}"
                     )));
                 }
+                let part = container::entry_part(root, snapshot, &member_name);
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
                 return Ok(None);
             }
         };
@@ -516,9 +526,11 @@ impl MaterialCatalog {
 
 fn load_techrep_member(
     ctx: &DecodeContext<'_>,
+    root: View<'_>,
     snapshot: &ArchiveSnapshot<'_>,
     target: &str,
     catalog: &mut MaterialCatalog,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<MaterialParams>, CodecError> {
     if catalog.techrep_docs_loaded >= MAX_TECHREP_DOCS {
         return Ok(None);
@@ -536,16 +548,23 @@ fn load_techrep_member(
         return Ok(None);
     }
     let entry_name = entry.name.clone();
-    let view = match snapshot.open(ctx, &entry_name) {
-        Ok(view) => view,
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
-        Err(_) => return Ok(None),
-    };
-    let Some(next) = catalog.techrep_docs_loaded.checked_add(1) else {
-        return Ok(None);
-    };
-    catalog.techrep_docs_loaded = next;
-    material_xml::parse_techrep_xml(ctx, view.window())
+    let outcome = ctx.run_part(|| {
+        let view = snapshot.open(ctx, &entry_name)?;
+        material_xml::parse_techrep_xml(ctx, view.window())
+    })?;
+    match outcome {
+        Ok(parsed) => {
+            if let Some(next) = catalog.techrep_docs_loaded.checked_add(1) {
+                catalog.techrep_docs_loaded = next;
+            }
+            Ok(parsed)
+        }
+        Err(error) => {
+            let part = container::entry_part(root, snapshot, &entry_name);
+            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+            Ok(None)
+        }
+    }
 }
 
 fn merge_material_params(domain: &mut MaterialDomainRecord, parsed: MaterialParams) {

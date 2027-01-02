@@ -204,3 +204,67 @@ fn container_only_depth_skips_inventory_losses() {
         .iter()
         .any(|note| CatiaV4LossCode::IndexPending.matches(note)));
 }
+
+#[test]
+fn truncated_prefixes_never_panic_and_zero_input_limit_refuses_session() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let bytes = sample_model();
+    for len in [
+        0usize,
+        1,
+        8,
+        80,
+        240,
+        319,
+        320,
+        bytes.len() / 2,
+        bytes.len() - 1,
+    ] {
+        let slice = bytes.get(..len).unwrap_or(&bytes);
+        let _ = CatiaV4Codec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        let _ = CatiaV4Codec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+    }
+
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_input_bytes = 0;
+    let err = CatiaV4Codec
+        .decode(
+            &mut Cursor::new(&bytes),
+            &DecodeOptions {
+                policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}
+
+#[test]
+fn short_control_header_preserves_file_header_and_data_inventory() {
+    let mut bytes = ModelBuilder::default()
+        .with_named_element(1, "PartBody")
+        .build();
+    // Shrink Chunk 0 declared payload length below MIN_CONTROL_HEADER_LEN (0xA8).
+    bytes[240..244].copy_from_slice(&16_u32.to_be_bytes());
+    let decoded = CatiaV4Codec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode survives damaged control header");
+    let source = decoded.ir().source.as_ref().expect("source meta");
+    assert_eq!(
+        source
+            .attributes
+            .get("catiav4.model_name")
+            .map(String::as_str),
+        Some("SAMPLE-V4")
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|note| CatiaV4LossCode::HeaderUnreadable.matches(note)));
+}

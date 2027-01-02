@@ -481,3 +481,81 @@ fn container_only_depth_omits_model_and_signals_model_presence() {
         .iter()
         .any(|n| n.code.namespace() == "decode" && n.code.local_code() == "depth.not-delivered"));
 }
+
+#[test]
+fn truncated_prefixes_never_panic_and_part_limit_preserves_valid_objects() {
+    use cadmpeg_core::decode::{DecodePolicy, LimitScope};
+
+    let v5 = sample_v5_scene();
+    for len in [0usize, 1, 8, 16, v5.len() / 2, v5.len() - 1] {
+        let slice = v5.get(..len).unwrap_or(&v5);
+        let _ = BrlcadCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        let _ = BrlcadCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+    }
+
+    let mut with_bad_gzip = v5_header_object();
+    with_bad_gzip.extend_from_slice(&v5_global_record(&[("title", "Survives")]));
+    with_bad_gzip.extend_from_slice(&v5_compressed_record(
+        1,
+        30,
+        "bad.bot",
+        b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x00\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00",
+        1,
+    ));
+    let decoded = decode_bytes(&with_bad_gzip);
+    assert_eq!(
+        decoded
+            .ir()
+            .source
+            .as_ref()
+            .and_then(|s| s
+                .attributes
+                .get(&cadmpeg_core::nonblank_const!("brlcad.title")))
+            .map(String::as_str),
+        Some("Survives")
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| BrlcadLossCode::ContainerMalformed.matches(n)));
+
+    let mut part_policy = DecodePolicy::default();
+    part_policy.limits.max_decompressed_bytes_per_expand = 8;
+    let res = BrlcadCodec
+        .decode(
+            &mut Cursor::new(&with_bad_gzip),
+            &DecodeOptions {
+                policy: part_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("per-part expand cap must not fuse BRL-CAD decode");
+    assert_eq!(
+        res.ir()
+            .source
+            .as_ref()
+            .and_then(|s| s
+                .attributes
+                .get(&cadmpeg_core::nonblank_const!("brlcad.title")))
+            .map(String::as_str),
+        Some("Survives")
+    );
+
+    let mut session_policy = DecodePolicy::default();
+    session_policy.limits.max_input_bytes = 0;
+    let err = BrlcadCodec
+        .decode(
+            &mut Cursor::new(&v5),
+            &DecodeOptions {
+                policy: session_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

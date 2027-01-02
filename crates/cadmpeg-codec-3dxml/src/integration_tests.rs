@@ -886,3 +886,62 @@ fn refuses_wrong_format_inputs() {
         ));
     }
 }
+
+#[test]
+fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_root_metadata() {
+    use cadmpeg_core::decode::LimitScope;
+    use cadmpeg_test_support::zip_fixture::deflate_stored_block;
+
+    let bytes = standard_archive();
+    for len in [0usize, 1, 16, 64, bytes.len() / 2, bytes.len() - 1] {
+        let slice = bytes.get(..len).unwrap_or(&bytes);
+        let _ = ThreeDxmlCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        let _ = ThreeDxmlCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+    }
+
+    let deflated_rep = deflate_stored_block(MINIMAL_REP_XML);
+    let with_deflated_rep = archive(&[
+        RawEntry::stored("Manifest.xml", MINIMAL_MANIFEST),
+        RawEntry::stored("Assembly.3dxml", MINIMAL_MODEL_XML),
+        RawEntry::compressed("Block.3DRep", 8, &deflated_rep, MINIMAL_REP_XML),
+    ]);
+    let mut part_policy = DecodePolicy::default();
+    part_policy.limits.max_decompressed_bytes_per_expand = 16;
+    let decoded = ThreeDxmlCodec
+        .decode(
+            &mut Cursor::new(&with_deflated_rep),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                policy: part_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("per-part expand cap on .3DRep must not abort 3DXML decode");
+    let source = decoded.ir().source.as_ref().expect("source meta");
+    assert_eq!(
+        source.attributes.get("3dxml.title").map(String::as_str),
+        Some("Test Assembly")
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| ThreeDxmlLossCode::TessellationInvalid.matches(loss)));
+
+    let mut session_policy = DecodePolicy::default();
+    session_policy.limits.max_input_bytes = 0;
+    let err = ThreeDxmlCodec
+        .decode(
+            &mut Cursor::new(&bytes),
+            &DecodeOptions {
+                policy: session_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

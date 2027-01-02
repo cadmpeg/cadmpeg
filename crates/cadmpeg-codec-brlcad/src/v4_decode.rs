@@ -3,6 +3,8 @@
 //! lowering for `ID_SOLID`, `ID_COMB` + `ID_MEMB`, and `ID_P_HEAD` + `ID_P_DATA`.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,7 +129,10 @@ pub(crate) fn decode_v4_bodies(
         let Some(granule) = root.take(GRANULE_LEN) else {
             break;
         };
-        let kind = V4GranuleKind::from_id(granule[0]);
+        let Some(&kind_byte) = granule.first() else {
+            break;
+        };
+        let kind = V4GranuleKind::from_id(kind_byte);
         match kind {
             V4GranuleKind::Free | V4GranuleKind::Empty | V4GranuleKind::Ident => {}
             V4GranuleKind::Solid => {
@@ -264,9 +269,11 @@ fn parse_v4_solid(granule: &[u8]) -> Option<V4Object> {
             let mut vertices = [v0; 8];
             for (i, slot) in vertices.iter_mut().enumerate().skip(1) {
                 let delta = read_f32_vec3(&values, i.checked_mul(3)?)?;
-                let px = v0[0] + delta[0];
-                let py = v0[1] + delta[1];
-                let pz = v0[2] + delta[2];
+                let [v0x, v0y, v0z] = v0;
+                let [dx, dy, dz] = delta;
+                let px = v0x + dx;
+                let py = v0y + dy;
+                let pz = v0z + dz;
                 if !px.is_finite() || !py.is_finite() || !pz.is_finite() {
                     return None;
                 }
@@ -274,12 +281,10 @@ fn parse_v4_solid(granule: &[u8]) -> Option<V4Object> {
             }
             if s_cgtype == V4_CGTYPE_ARB4 {
                 // Canonical ARB4 collapse: repeat vertices if trailing slots stayed zero.
-                let all_trailing_zero = vertices[4..8].iter().all(|&p| p == v0);
-                if all_trailing_zero {
-                    vertices[4] = vertices[3];
-                    vertices[5] = vertices[3];
-                    vertices[6] = vertices[3];
-                    vertices[7] = vertices[3];
+                if let [v0a, v1, v2, v3, v4, v5, v6, v7] = vertices {
+                    if [v4, v5, v6, v7].iter().all(|&p| p == v0) {
+                        vertices = [v0a, v1, v2, v3, v3, v3, v3, v3];
+                    }
                 }
             }
             ParsedCsgPrimitive::Arb8(ParsedArb8 { vertices })
@@ -307,7 +312,7 @@ fn parse_v4_combination(
     let los = read_i16_be(g, 28).unwrap_or(0);
     let c_override = g.get(30).copied().unwrap_or(0);
     let rgb = if c_override != 0 {
-        g.get(31..34).map(|s| [s[0], s[1], s[2]])
+        g.get(31..34).and_then(|s| <[u8; 3]>::try_from(s).ok())
     } else {
         None
     };
@@ -326,7 +331,10 @@ fn parse_v4_combination(
         return (None, 0);
     }
 
-    let mut members = Vec::with_capacity(member_count);
+    let mut members = Vec::new();
+    if members.try_reserve_exact(member_count).is_err() {
+        return (None, 0);
+    }
     let mut has_non_union_ops = false;
     let mut pending = 0_usize;
 
@@ -424,7 +432,10 @@ fn parse_v4_polysolid(g: &[u8], root: &mut View<'_>, budget: &WorkBudget) -> Opt
         if !(3..=5).contains(&q_count) {
             continue;
         }
-        let mut ring = Vec::with_capacity(q_count);
+        let mut ring = Vec::new();
+        if ring.try_reserve_exact(q_count).is_err() {
+            return None;
+        }
         let mut ok = true;
         for vi in 0..q_count {
             let Some(base) = vi.checked_mul(12).and_then(|o| o.checked_add(4)) else {
@@ -492,7 +503,12 @@ pub(crate) fn lower_v4_model(
     root_def.units = unit_system.cloned();
 
     let mut index_by_name: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut object_defs: Vec<ProductDefinition> = Vec::with_capacity(bodies.objects.len());
+    let mut object_defs: Vec<ProductDefinition> = Vec::new();
+    if object_defs.try_reserve_exact(bodies.objects.len()).is_err() {
+        return Err(CodecError::malformed(
+            "BRL-CAD v4 product definition allocation failed",
+        ));
+    }
 
     for (obj_idx, obj) in bodies.objects.iter().enumerate() {
         let name = obj.name();
@@ -689,7 +705,10 @@ fn emit_v4_polysolid(
     color: Option<Color>,
     ir: &mut CadIr,
 ) -> Result<bool, CodecError> {
-    let mut vertices = Vec::with_capacity(poly.vertices.len());
+    let mut vertices = Vec::new();
+    if vertices.try_reserve_exact(poly.vertices.len()).is_err() {
+        return Ok(false);
+    }
     for &[x, y, z] in &poly.vertices {
         let Some(fp) = FinitePoint3::new(Point3::new(x, y, z)) else {
             return Ok(false);

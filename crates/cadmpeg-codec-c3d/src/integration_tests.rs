@@ -442,3 +442,55 @@ fn container_only_depth_skips_body_metadata_and_pending_losses() {
     assert_eq!(attr(&decoded, "c3d.model_name"), None);
     assert!(decoded.report().losses.as_slice().is_empty());
 }
+
+#[test]
+fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_metadata() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let bytes = synthetic_binary_le_model();
+    for len in [0usize, 1, 4, 16, bytes.len() / 2, bytes.len() - 1] {
+        let slice = bytes.get(..len).unwrap_or(&bytes);
+        let _ = C3dCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        let _ = C3dCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+    }
+
+    let mut part_policy = DecodePolicy::default();
+    part_policy.limits.max_decompressed_bytes_per_expand = 8;
+    let decoded = C3dCodec
+        .decode(
+            &mut Cursor::new(&bytes),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                policy: part_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("per-part expand cap must not abort C3D decode");
+    assert_eq!(attr(&decoded, "c3d.kernel_version"), Some("2024.1.12"));
+    assert_eq!(attr(&decoded, "c3d.model_name"), Some("Gearbox Housing"));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(
+            |l| l.code.namespace() == "decode" && l.code.local_code() == "record.unreadable"
+                || C3dLossCode::CompressedStreamCorrupt.matches(l)
+        ));
+
+    let mut session_policy = DecodePolicy::default();
+    session_policy.limits.max_input_bytes = 0;
+    let err = C3dCodec
+        .decode(
+            &mut Cursor::new(&bytes),
+            &DecodeOptions {
+                policy: session_policy,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect_err("zero max_input_bytes must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}
