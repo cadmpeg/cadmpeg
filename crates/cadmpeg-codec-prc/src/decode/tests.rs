@@ -150,13 +150,17 @@ fn truncated_prc_and_pdf_inputs_never_panic() {
         let len = sample.len();
         for cut in [0, 1, 16, len / 2, len.saturating_sub(1)] {
             let slice = &sample[..cut.min(len)];
-            // discarded-value: verifying truncated inputs return cleanly without panicking
-            let _ = PrcCodec.inspect(
+            if let Err(err) = PrcCodec.inspect(
                 &mut std::io::Cursor::new(slice),
                 &cadmpeg_core::decode::InspectOptions::default(),
-            );
-            // discarded-value: verifying truncated inputs return cleanly without panicking
-            let _ = PrcCodec.decode(&mut std::io::Cursor::new(slice), &DecodeOptions::default());
+            ) {
+                assert!(!err.to_string().is_empty());
+            }
+            if let Err(err) =
+                PrcCodec.decode(&mut std::io::Cursor::new(slice), &DecodeOptions::default())
+            {
+                assert!(!err.to_string().is_empty());
+            }
         }
     }
 }
