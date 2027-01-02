@@ -761,7 +761,8 @@ pub(crate) fn lower_cached_brep(
                 disjoint_set::opposed_pair([(local, along(su)), (other, along(sv))])
             })
             .collect();
-        let flips = disjoint_set::flips(&vec![None; member_indices.len()], pairs);
+        let seeds: Vec<Option<bool>> = member_indices.iter().map(|_| None).collect();
+        let flips = disjoint_set::flips(&seeds, pairs);
         let orientable = !unstated && flips.conflicts.is_empty();
 
         let mut is_solid = false;
@@ -1307,14 +1308,13 @@ fn build_surface_loops(
     }
 
     // Chain segments into closed loops by matching p_end to p_start.
-    let mut used = vec![false; segs.len()];
     let mut loops = Vec::new();
     let mut seg_slots: Vec<Option<PreparedTrimSeg>> = segs.into_iter().map(Some).collect();
 
-    while let Some(start_idx) = used.iter().position(|&u| !u) {
-        used[start_idx] = true;
-        let first = seg_slots[start_idx]
-            .take()
+    while let Some(start_idx) = seg_slots.iter().position(Option::is_some) {
+        let first = seg_slots
+            .get_mut(start_idx)
+            .and_then(Option::take)
             .ok_or_else(|| "internal trim chain error".to_owned())?;
         let loop_start_pt = first.p_start;
         let mut cur_end_pt = first.p_end;
@@ -1327,9 +1327,6 @@ fn build_surface_loops(
             let mut next_match = None;
             let mut best_d = tol_3d;
             for (cand_idx, slot) in seg_slots.iter().enumerate() {
-                if used[cand_idx] {
-                    continue;
-                }
                 let Some(cand) = slot.as_ref() else {
                     continue;
                 };
@@ -1350,9 +1347,9 @@ fn build_surface_loops(
                 }
                 return Err("TrimBy segments do not form closed loop(s)".to_owned());
             };
-            used[chosen_idx] = true;
-            let mut next_seg = seg_slots[chosen_idx]
-                .take()
+            let mut next_seg = seg_slots
+                .get_mut(chosen_idx)
+                .and_then(Option::take)
                 .ok_or_else(|| "internal trim chain error".to_owned())?;
             if needs_rev {
                 next_seg = next_seg.reversed();
@@ -1610,12 +1607,7 @@ fn eval_bezier_curve(degree: usize, positions: &[[f64; 3]], weights: &[f64], t: 
     let mut num = [0.0; 3];
     let mut den = 0.0;
     let count = degree.checked_add(1).unwrap_or(degree);
-    for (i, (pos, &weight)) in positions
-        .iter()
-        .zip(weights.iter())
-        .enumerate()
-        .take(count)
-    {
+    for (i, (pos, &weight)) in positions.iter().zip(weights.iter()).enumerate().take(count) {
         let bw = bernstein(degree, i, t) * weight;
         num[0] += bw * pos[0];
         num[1] += bw * pos[1];

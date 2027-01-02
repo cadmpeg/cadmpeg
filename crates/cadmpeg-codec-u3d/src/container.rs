@@ -196,10 +196,10 @@ pub(crate) fn open<'a>(
                         Part::new("u3d", "pdf-stream", extracted.payload, [ArenaClass::Model])
                             .named(&owner)
                             .digest_only();
-                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error.clone())?);
-                    losses.push(U3dLossCode::PdfStreamUnreadable.note(format!(
-                        "embedded U3D stream in {owner} has unreadable header: {error}"
-                    )));
+                    let note =
+                        format!("embedded U3D stream in {owner} has unreadable header: {error}");
+                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                    losses.push(U3dLossCode::PdfStreamUnreadable.note(note));
                 }
             }
         }

@@ -1377,7 +1377,8 @@ pub(crate) fn stitch_top_records(
                 disjoint_set::opposed_pair([(local, along(su)), (other, along(sv))])
             })
             .collect();
-        let flips = disjoint_set::flips(&vec![None; member_indices.len()], pairs);
+        let seeds: Vec<Option<bool>> = member_indices.iter().map(|_| None).collect();
+        let flips = disjoint_set::flips(&seeds, pairs);
         let orientable = !unstated && flips.conflicts.is_empty();
 
         if orientable {

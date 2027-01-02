@@ -916,14 +916,14 @@ fn parse_block_with_ctx(
                     let part = Part::new("u3d", "block-metadata", meta_view, [ArenaClass::Model])
                         .named(format!("block-0x{raw_type:08x}@{offset}"))
                         .digest_only();
-                    given_up.push(ctx.decode_ctx.give_up_part(
-                        part,
-                        Cause::Unreadable,
-                        error.clone(),
-                    )?);
-                    losses.push(U3dLossCode::MetadataUnreadable.note(format!(
+                    let note = format!(
                         "U3D block 0x{raw_type:08x} at offset {offset} metadata unreadable: {error}"
-                    )));
+                    );
+                    given_up.push(
+                        ctx.decode_ctx
+                            .give_up_part(part, Cause::Unreadable, error)?,
+                    );
+                    losses.push(U3dLossCode::MetadataUnreadable.note(note));
                 }
             }
         }
@@ -956,13 +956,12 @@ fn parse_block_with_ctx(
             let part = Part::new("u3d", "block", data_view, [ArenaClass::Model])
                 .named(format!("block-0x{raw_type:08x}@{offset}"))
                 .digest_only();
+            let note = format!("U3D block 0x{raw_type:08x} at offset {offset} unreadable: {error}");
             given_up.push(
                 ctx.decode_ctx
-                    .give_up_part(part, Cause::Unreadable, error.clone())?,
+                    .give_up_part(part, Cause::Unreadable, error)?,
             );
-            losses.push(U3dLossCode::BlockUnreadable.note(format!(
-                "U3D block 0x{raw_type:08x} at offset {offset} unreadable: {error}"
-            )));
+            losses.push(U3dLossCode::BlockUnreadable.note(note));
             None
         }
     };
