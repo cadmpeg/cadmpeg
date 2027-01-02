@@ -28,6 +28,7 @@ use crate::native::assembly_placement::AssemblyPlacement;
 use crate::native::model::NativeModel;
 use crate::native::om::{ExpressionUnit, ParameterFormula};
 use crate::native::part_occurrences::PartOccurrences;
+use crate::native::placed_parts::PlacedParts;
 use crate::native::structure::FastLoadComponentOccurrence;
 use crate::om::occurrences::Component;
 use crate::scan::Scan;
@@ -153,8 +154,86 @@ fn order_contradicts_roster<'a>(
 
 #[derive(Debug, Clone, Copy)]
 enum PlacedChild<'a> {
+    /// The part that the link of the placement leads to, and the prototype
+    /// that names the component.
+    Linked(usize, Option<usize>),
     Roster(usize),
     Named(&'a str),
+}
+
+/// The number of the roster uses that no placement shows. A placement shows a
+/// use of its own prototype, or else a use of a prototype with its file. The
+/// rest of the placements can only show uses whose file is not known.
+fn unplaced_uses<'a>(
+    uses: impl IntoIterator<Item = usize>,
+    placed: &[Option<PlacedChild<'_>>],
+    name_of_part: impl Fn(usize) -> Option<&'a str>,
+    file_of_prototype: impl Fn(usize) -> Option<&'a str>,
+) -> Result<usize, CodecError> {
+    let add = |sum: &mut usize, count: usize| {
+        *sum = sum
+            .checked_add(count)
+            .ok_or_else(|| CodecError::malformed("NX component uses exceed the count range"))?;
+        Ok::<_, CodecError>(())
+    };
+    let take = |sum: &mut usize, count: usize| {
+        *sum = sum
+            .checked_sub(count)
+            .ok_or_else(|| CodecError::malformed("NX component uses are fewer than their part"))?;
+        Ok::<_, CodecError>(())
+    };
+    let mut by_prototype = BTreeMap::<usize, usize>::new();
+    for prototype in uses {
+        add(by_prototype.entry(prototype).or_default(), 1)?;
+    }
+    let mut part_of_prototype = BTreeMap::<usize, Option<usize>>::new();
+    let mut by_part = BTreeMap::<usize, usize>::new();
+    for child in placed.iter().flatten() {
+        let prototype = match *child {
+            PlacedChild::Linked(part, None) => {
+                add(by_part.entry(part).or_default(), 1)?;
+                continue;
+            }
+            PlacedChild::Linked(part, Some(prototype)) => {
+                insert_consistent(&mut part_of_prototype, prototype, part);
+                prototype
+            }
+            PlacedChild::Roster(prototype) => prototype,
+            PlacedChild::Named(_) => continue,
+        };
+        if let Some(open) = by_prototype.get_mut(&prototype) {
+            let shown = (*open).min(1);
+            take(open, shown)?;
+        }
+    }
+    let mut by_file = BTreeMap::<&str, usize>::new();
+    let (mut without_file, mut unplaced) = (0, 0);
+    for (prototype, open) in by_prototype {
+        let part = part_of_prototype.get(&prototype).copied().flatten();
+        let file = part
+            .and_then(&name_of_part)
+            .or_else(|| file_of_prototype(prototype));
+        match file {
+            Some(file) => add(by_file.entry(file).or_default(), open)?,
+            None => add(&mut without_file, open)?,
+        }
+    }
+    let mut spare = 0;
+    for (part, mut placements) in by_part {
+        if let Some(open) = name_of_part(part).and_then(|file| by_file.get_mut(file)) {
+            let shown = placements.min(*open);
+            take(open, shown)?;
+            take(&mut placements, shown)?;
+        }
+        add(&mut spare, placements)?;
+    }
+    for open in by_file.into_values() {
+        add(&mut unplaced, open)?;
+    }
+    let shown = spare.min(without_file);
+    take(&mut without_file, shown)?;
+    add(&mut unplaced, without_file)?;
+    Ok(unplaced)
 }
 
 /// Prototype index of each placement whose UUID group names one prototype.
@@ -258,6 +337,8 @@ pub(super) fn attach(
         }
     };
 
+    let parts = PlacedParts::read(&scan.container, placements);
+    let linked = &parts.placed;
     let roster_prototypes = placement_prototypes(ctx, model)?;
     let named_children = reference_children(placements, &model.om.assembly_children);
     let filenames = ExternalFilenames::new(
@@ -267,14 +348,18 @@ pub(super) fn attach(
             .iter()
             .map(|reference| reference.path.as_str()),
     );
-    let contradicted =
-        order_contradicts_roster(placements.iter().zip(&roster_prototypes).filter_map(
-            |(placement, roster)| {
+    let contradicted = order_contradicts_roster(
+        placements
+            .iter()
+            .zip(&roster_prototypes)
+            .zip(linked)
+            .filter_map(|((placement, roster), linked)| {
                 let prototype = model.structure.prototypes.get((*roster)?)?;
                 let ordered_child = named_children.get(&placement.part_reference)?;
-                Some((filenames.of(&prototype.name), *ordered_child))
-            },
-        ));
+                let unlinked = linked.is_none();
+                unlinked.then_some((filenames.of(&prototype.name), *ordered_child))
+            }),
+    );
     if contradicted {
         losses.push(NxLossCode::AssemblyPlacementOrderContradicted.note(
             "For a placement that the FastLoad roster also places, the NX part-reference child order names another child part. That placement takes the roster child; placements that the roster does not place keep the child that the order names.".to_owned(),
@@ -282,23 +367,29 @@ pub(super) fn attach(
     }
     let mut children =
         ctx.alloc_filled(placements.len(), None, "NX assembly placement children")?;
-    for ((child, placement), roster) in children.iter_mut().zip(placements).zip(&roster_prototypes)
+    for (((child, placement), roster), linked) in children
+        .iter_mut()
+        .zip(placements)
+        .zip(&roster_prototypes)
+        .zip(linked)
     {
-        *child = roster.map(PlacedChild::Roster).or_else(|| {
-            named_children
-                .get(&placement.part_reference)
-                .map(|name| PlacedChild::Named(name))
-        });
+        *child = linked
+            .map(|part| PlacedChild::Linked(part, *roster))
+            .or_else(|| roster.map(PlacedChild::Roster))
+            .or_else(|| {
+                named_children
+                    .get(&placement.part_reference)
+                    .map(|name| PlacedChild::Named(name))
+            });
     }
     let resolved = children.iter().flatten().count();
-    let roster_resolved = roster_prototypes.iter().flatten().count();
     let unresolved = placements
         .len()
         .checked_sub(resolved)
         .ok_or_else(|| CodecError::malformed("NX resolved placements exceed placement count"))?;
     if unresolved != 0 {
         losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
-            "Withheld {unresolved} of {} NX placement(s) because neither a FastLoad UUID group nor the part-reference order selects one child part. Their placement frames remain in the NX native namespace.",
+            "Withheld {unresolved} of {} NX placement(s) because neither their link, nor a FastLoad UUID group, nor the part-reference order selects one child part. Their placement frames remain in the NX native namespace.",
             placements.len()
         )));
     }
@@ -324,36 +415,33 @@ pub(super) fn attach(
     let (mut joined_filenames, mut named) = (Vec::new(), Vec::new());
     let mut missing_documents = 0_usize;
     let mut without_state = 0_usize;
+    // The one name that the components of each part have.
+    let mut names = BTreeMap::new();
+    let component_name = |prototype_index: usize| {
+        let name = model.structure.prototypes[prototype_index].name.as_str();
+        (!name.trim().is_empty()).then_some(name)
+    };
     for (placement, child) in placements.iter().zip(&children) {
         let Some(child) = *child else { continue };
         let id = occurrence_id(&scope, &format!("placement-{}", placement.source_offset))?;
         let (key, filename, name) = match child {
+            PlacedChild::Linked(part, prototype_index) => {
+                let name = prototype_index.and_then(component_name);
+                (format!("file-{part}"), parts.name(part), name)
+            }
             PlacedChild::Roster(prototype_index) => {
                 let prototype = &model.structure.prototypes[prototype_index];
                 let filename = filenames.of(&prototype.name);
-                match filename {
-                    Some(filename) => ctx.retain_bytes(
-                        u64_from_index(filename.len()),
-                        "NX external component filename",
-                    )?,
-                    None => {
-                        missing_documents = missing_documents.checked_add(1).ok_or_else(|| {
-                            CodecError::malformed("NX missing document count overflow")
-                        })?;
-                    }
+                if filename.is_none() {
+                    missing_documents = missing_documents.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("NX missing document count overflow")
+                    })?;
                 }
-                let name = (!prototype.name.trim().is_empty()).then(|| prototype.name.clone());
-                if let Some(name) = &name {
-                    ctx.retain_bytes(u64_from_index(name.len()), "NX occurrence prototype name")?;
-                }
+                let name = component_name(prototype_index);
                 (format!("prototype-{prototype_index}"), filename, name)
             }
             PlacedChild::Named(filename) => {
                 named.push(id.clone());
-                ctx.retain_bytes(
-                    u64_from_index(filename.len()),
-                    "NX external component filename",
-                )?;
                 (
                     format!("reference-{}", placement.part_reference),
                     Some(filename),
@@ -361,15 +449,24 @@ pub(super) fn attach(
                 )
             }
         };
+        if let Some(name) = name {
+            ctx.retain_bytes(u64_from_index(name.len()), "NX occurrence prototype name")?;
+            insert_consistent(&mut names, key.clone(), name);
+        }
         let definition = match prototypes.entry(key) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.get().id.clone(),
             std::collections::btree_map::Entry::Vacant(entry) => {
                 ctx.charge_entities(1, "NX assembly component definitions")?;
+                if let Some(filename) = filename {
+                    ctx.retain_bytes(
+                        u64_from_index(filename.len()),
+                        "NX external component filename",
+                    )?;
+                }
                 let mut external = ProductDefinition::new(
                     product_definition_id(&scope, entry.key())?,
                     Storage::External(external_document(filename)),
                 );
-                external.source_name.clone_from(&name);
                 if filename.is_some() && matches!(child, PlacedChild::Roster(_)) {
                     joined_filenames.push(external.id.clone());
                 }
@@ -382,7 +479,7 @@ pub(super) fn attach(
         let transform =
             scale_placement_transform(&placement.id, placement.transform(), length_scale, losses);
         let mut occurrence = Occurrence::new(id.clone(), definition, transform);
-        occurrence.name = name;
+        occurrence.name = name.map(str::to_owned);
         occurrence.native_ref = native_record_id(placement.id.clone());
         if let Some(states) = &states {
             if let Some(component) = component_at(states, placement.source_offset) {
@@ -396,6 +493,12 @@ pub(super) fn attach(
         }
         ir.model.occurrences.push(occurrence);
         root.occurrences.push(id);
+    }
+    for (key, name) in names {
+        if let (Some(definition), Some(name)) = (prototypes.get_mut(&key), name) {
+            ctx.retain_bytes(u64_from_index(name.len()), "NX component part name")?;
+            definition.source_name = Some(name.to_owned());
+        }
     }
     ir.model.product_definitions.push(root);
     ir.model
@@ -446,9 +549,14 @@ pub(super) fn attach(
             "{missing_documents} NX component occurrence(s) keep their part names with no uniquely named external document."
         )));
     }
-    let unplaced_uses = use_count.checked_sub(roster_resolved).ok_or_else(|| {
-        CodecError::malformed("NX roster-bound placements exceed their FastLoad uses")
-    })?;
+    let uses = model.structure.occurrences.as_slice();
+    let unplaced_uses = unplaced_uses(
+        uses.iter()
+            .map(FastLoadComponentOccurrence::prototype_index),
+        &children,
+        |part| parts.name(part),
+        |prototype| filenames.of(&model.structure.prototypes.get(prototype)?.name),
+    )?;
     if unplaced_uses != 0 {
         losses.push(NxLossCode::AssemblyOccurrencesUnresolved.note(format!(
             "{unplaced_uses} of {use_count} FastLoad component use(s) have no emitted placement."
@@ -545,7 +653,46 @@ fn scale_placement_transform(
 mod tests {
     use cadmpeg_ir::transform::Transform;
 
-    use super::{scale_placement_transform, ExternalFilenames, NxLossCode};
+    use super::{
+        scale_placement_transform, unplaced_uses, ExternalFilenames, NxLossCode, PlacedChild,
+    };
+
+    /// The prototypes 0 and 1 have the files `a.prt` and `b.prt`, and the
+    /// prototype 2 has none. The parts 0, 1, and 2 are `a.prt`, `b.prt`, and
+    /// `a.prt` of another directory.
+    #[test]
+    fn a_placement_shows_a_use_of_its_own_part_only() {
+        use PlacedChild::{Linked, Named, Roster};
+
+        let (a, b, other_a) = (Linked(0, None), Linked(1, None), Linked(2, None));
+        for (uses, placed, unplaced) in [
+            (&[0, 1][..], &[a, b][..], 0),
+            (&[0, 1], &[a, a], 1),
+            (&[0, 1], &[a, a, a], 1),
+            (&[0, 0, 1], &[a, other_a, b], 0),
+            (&[0, 1, 1], &[a], 2),
+            (&[0, 1], &[Roster(0), a], 1),
+            (&[0, 1], &[Linked(0, Some(0)), a, a], 1),
+            // The link of a component tells the file of its prototype.
+            (&[2, 2, 1], &[Linked(0, Some(2)), a, a], 1),
+            // The rest of the placements can show the prototype without a file.
+            (&[0, 2], &[a, a], 0),
+            (&[0, 2], &[a, b], 0),
+            (&[0, 2, 2], &[a, a], 1),
+            (&[0, 2], &[a], 1),
+            // An order that is assumed shows no use.
+            (&[0], &[Named("a.prt")], 1),
+        ] {
+            let placed = [placed.iter().copied().map(Some).collect(), vec![None]].concat();
+            let found = unplaced_uses(
+                uses.iter().copied(),
+                &placed,
+                |part| ["a.prt", "b.prt", "a.prt"].get(part).copied(),
+                |prototype| ["a.prt", "b.prt"].get(prototype).copied(),
+            );
+            assert_eq!(found.unwrap(), unplaced, "{uses:?} {placed:?}");
+        }
+    }
 
     #[test]
     fn repeated_directories_resolve_by_one_exact_basename() {

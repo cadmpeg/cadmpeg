@@ -144,6 +144,25 @@ Parsed by:
 | 6 | 2 | `padding` | `bytes[2]` | — | spec | 0x06..0x07 ASCII two spaces |
 | 8 | 1 | `version` | `u8` | — | spec | 0x08 UGII version byte |
 
+## `legacy_ugii_segment_table`
+
+Spec §2.4 · layout: byte offsets · size: 552 B
+
+Relative to the start of the payload. The rows follow.
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/om/payload_sections.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 540 | 4 | `version` | `u32` | little | spec | The segment table of §2 begins at byte `0x21c`, and its version is 1 · value `1` |
+| 544 | 4 | `row_count` | `u32` | little | spec | The segment table of §2 begins at byte `0x21c` |
+| 548 | 4 | `next_segment_id` | `u32` | little | spec | The segment table of §2 begins at byte `0x21c` |
+
+Unstated regions:
+
+- `0..540` (540 B): The start of the payload.
+
 ## `ug_part_segment_index_row`
 
 Spec §2 · layout: byte offsets · size: 12 B
@@ -182,6 +201,22 @@ Parsed by:
 | 4 | 4 | `segment_type` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
 | 8 | 8 | `offset` | `u64` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
 | 16 | 4 | `reference` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u64 reference:u32 |
+
+## `segment_table_row_16`
+
+Spec §2 · layout: byte offsets · size: 16 B
+
+The row of a table whose version is 1.
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/om/payload_sections.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `segment_id` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u32 reference:u32 |
+| 4 | 4 | `segment_type` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u32 reference:u32 |
+| 8 | 4 | `offset` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u32 reference:u32 |
+| 12 | 4 | `reference` | `u32` | little | spec | segment_id:u32 segment_type:u32 offset:u32 reference:u32 |
 
 ## `segment_table_end`
 
@@ -425,6 +460,26 @@ Parsed by:
 | 24 | 4 | `linked_section_count` | `u32` | little | spec | Word 6 is the number of sections that the rows lead to |
 | 28 | 4 | `word_7` | `u32` | little | spec | Words 2 and 7 have no assigned meaning. |
 | 32 | 4 | `row_table_place` | `u32` | little | spec | word 8 the place of the row table |
+
+## `om_section_words_before_10`
+
+Spec §3.4 · layout: byte offsets · size: 32 B
+
+Relative to the first byte after both length-prefixed texts. Places count from byte 12 of the section.
+
+Parsed by:
+- `crates/cadmpeg-codec-nx/src/om/section_frame.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `record_count` | `u32` | little | spec | Header word 0 is the number of records |
+| 4 | 4 | `main_record` | `u32` | little | spec | word 1 is the ordinal of the record that this link names |
+| 8 | 4 | `word_2` | `u32` | little | spec | Words 2 and 7 have no assigned meaning. |
+| 12 | 4 | `class_count` | `u32` | little | spec | word 3 the number of classes |
+| 16 | 4 | `row_count` | `u32` | little | spec | word 4 the number of rows |
+| 20 | 4 | `foreign_section_count` | `u32` | little | spec | Word 5 is the number of those sections that are in another file |
+| 24 | 4 | `linked_section_count` | `u32` | little | spec | Word 6 is the number of sections that the rows lead to |
+| 28 | 4 | `row_table_place` | `u32` | little | spec | so word 7 is the place of the row table |
 
 ## `extract_face_prefix`
 

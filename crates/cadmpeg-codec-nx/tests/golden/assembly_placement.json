@@ -190,7 +190,7 @@
               "namespace": "nx"
             }
           },
-          "message": "Withheld 1 of 1 NX placement(s) because neither a FastLoad UUID group nor the part-reference order selects one child part. Their placement frames remain in the NX native namespace.",
+          "message": "Withheld 1 of 1 NX placement(s) because neither their link, nor a FastLoad UUID group, nor the part-reference order selects one child part. Their placement frames remain in the NX native namespace.",
           "severity": "blocking"
         }
       ],

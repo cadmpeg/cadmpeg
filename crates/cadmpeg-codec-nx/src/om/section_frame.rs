@@ -8,7 +8,9 @@ use cadmpeg_core::decode::{index_from_u32, View};
 
 use super::model_objects::{read_state_object_id, ExtLink, OmSectionSpan, OBJECT_BASE};
 use super::number_token::read_short;
-use crate::layout::{om_section_prefix as prefix, om_section_words as words};
+use crate::layout::{
+    om_section_prefix as prefix, om_section_words as words, om_section_words_before_10 as old_words,
+};
 
 const WORD: usize = 4;
 
@@ -24,19 +26,10 @@ pub(crate) struct FramedSection<'a> {
 impl<'a> FramedSection<'a> {
     pub(crate) fn parse(span: OmSectionSpan<'a>) -> Option<Self> {
         let section = span.bytes;
-        let mut at = prefix::PLATFORM_LENGTH;
-        for _ in 0..2 {
-            let length = index_from_u32(View::u32_le_at(section, at)?);
-            at = at.checked_add(WORD)?.checked_add(length)?;
-        }
-        let header = section.get(at..at.checked_add(words::LEN)?)?;
-        let word = |offset| View::u32_le_at(header, offset).map(index_from_u32);
-        let (records, classes) = (word(words::RECORD_COUNT)?, word(words::CLASS_COUNT)?);
-        let row_table = OBJECT_BASE.checked_add(word(words::ROW_TABLE_PLACE)?)?;
-        let declarations = at.checked_add(words::LEN)?;
-        let body = section.get(..row_table)?;
-        let objects = object_spans(body, declarations, records, classes)?;
-        let rows = read_rows(section, row_table, word(words::ROW_COUNT)?)?;
+        let header = header(section)?;
+        let body = section.get(..header.row_table)?;
+        let objects = object_spans(body, header.declarations, header.records, header.classes)?;
+        let rows = read_rows(section, header.row_table, header.rows)?;
         Some(Self {
             span,
             objects,
@@ -54,6 +47,45 @@ impl<'a> FramedSection<'a> {
     pub(super) fn row(&self, place: usize) -> Option<ExtLink> {
         self.rows.get(place).copied()
     }
+}
+
+/// The numbers in the header of a section.
+struct Header {
+    records: usize,
+    classes: usize,
+    rows: usize,
+    /// The places of the row table and of the declarations.
+    row_table: usize,
+    declarations: usize,
+}
+
+fn header(section: &[u8]) -> Option<Header> {
+    let mut at = prefix::PLATFORM_LENGTH;
+    for _ in 0..2 {
+        let length = index_from_u32(View::u32_le_at(section, at)?);
+        at = at.checked_add(WORD)?.checked_add(length)?;
+    }
+    // The versions 7, 8, and 9 have no word 7.
+    let (len, row_table) = match View::u32_be_at(section, prefix::FRAME_VERSION)? {
+        7..=9 => (old_words::LEN, old_words::ROW_TABLE_PLACE),
+        _ => (words::LEN, words::ROW_TABLE_PLACE),
+    };
+    let declarations = at.checked_add(len)?;
+    let stated = section.get(at..declarations)?;
+    let word = |offset| View::u32_le_at(stated, offset).map(index_from_u32);
+    Some(Header {
+        records: word(words::RECORD_COUNT)?,
+        classes: word(words::CLASS_COUNT)?,
+        rows: word(words::ROW_COUNT)?,
+        row_table: OBJECT_BASE.checked_add(word(row_table)?)?,
+        declarations,
+    })
+}
+
+/// The link rows of a section.
+pub(super) fn link_rows(section: &[u8]) -> Option<Vec<ExtLink>> {
+    let header = header(section)?;
+    read_rows(section, header.row_table, header.rows)
 }
 
 /// The span of each object in `body`, which ends at the row table. The places

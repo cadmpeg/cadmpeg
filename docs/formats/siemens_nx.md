@@ -141,6 +141,13 @@ row_count x (segment_id:u32  segment_type:u32  offset:u64  reference:u32)
 c0 d1 f1 ed
 ```
 
+When its first word is 1, the region is also such a table, and ends with the same
+mark. Its rows have 16 bytes:
+
+```text
+segment_id:u32  segment_type:u32  offset:u32  reference:u32
+```
+
 All words are little-endian, and `offset` is relative to the payload. Segment
 type 1 is the model OM section, 16 a partition, and 19 the Deltas stream of a
 partition. Types 10, 12, 13, and 14 are plain cached-body streams. A segment
@@ -657,8 +664,9 @@ frame offset.
 The matrix is followed by the trailer
 `lead:compact_index, part_reference, compact_index, u8`, a label frame,
 and an identity frame. Each trailer compact index is one byte in `00..7f`,
-the null byte `ff`, or two bytes `80..fe, low:u8`. `part_reference` uses the
-canonical payload object index `f0, value:u8` or `f1, value:u16 BE`. Each text frame
+the null byte `ff`, or two bytes `80..fe, low:u8`. `part_reference` is a link
+of §3.4 in the row form, `f0, row:u8` or `f1, row:u16 BE`, which counts the
+rows from 0. Each text frame
 is `03, length:u8, ASCII[length-2], 00`, with `length >= 2`. Text payloads
 contain no zero bytes. The identity frame text is nonempty. It is a
 canonical lowercase UUID or a persistent NX identifier such as
@@ -685,6 +693,17 @@ unit.
 The decoder states the rotation nearest to `R` as the linear part of the
 occurrence placement. The native placement keeps the stored entries.
 
+The row that `part_reference` names leads to an object in the file of the child
+part. The first byte of the row behind `05` is the number of a section. It counts
+the entries of the `EXTREFSTREAM` record whose ID is that of the segment with the
+placement, from 1. Slot zero of the entry names the file, and slot two its
+directory (§9.1). This file is the child part, in the `SPLMSSTR` container and in
+the legacy compound file (§2.4). Two entries with one file name and two
+directories name two child parts.
+
+The rules below select the child part of a placement whose link does not lead to a
+file name, such as one in a payload without a segment table that reads.
+
 Equal part references select one child part, and distinct part references
 select distinct child parts. The `O` children of the part are the slot-zero
 child names of the `/Root/UG_PART/ExternalReferences` entries whose
@@ -697,7 +716,9 @@ A placement UUID that occurs once in the FastLoad UUID table selects the
 FastLoad uses that reference that table entry. When every selected use names
 one prototype and the number of uses equals the number of placements with
 that UUID, each of these placements places that prototype. Placements of
-distinct child parts can share one UUID. The part-reference child of a
+distinct child parts can share one UUID. The prototype gives the name of the
+component. This name can differ from the name of the file that the link leads to,
+and the link decides the file. The part-reference child of a
 placement can differ from the external file of the FastLoad prototype that the
 same placement places. That placement places the FastLoad prototype. The decoder
 keeps the part-reference child of each placement that no FastLoad prototype
@@ -745,6 +766,11 @@ The opened `UG_PART/UG_PART` payload begins with:
 0x06..0x07   ASCII two spaces
 0x08         UGII version byte
 ```
+
+The segment table of §2 begins at byte `0x21c`, and its version is 1. The object-model
+sections of its segments have the form of §3.4 without the first eight bytes: the offset
+of the segment is that of `payload_size`. The place of a field in the section counts from
+byte 12 of the full form, the `OM` marker, as in §3.4.
 
 Clear Parasolid sections follow the UGII prefix. Each section begins with
 `PS 00 00`, `description_length:u32 BE` at the section start plus 2, and a
@@ -957,6 +983,10 @@ record is the main object of the section, such as the `UGS::RM_part`. Word 6 is 
 of sections that the rows lead to: the entries in the `EXTREFSTREAM` record of the segment
 (§9.1). Word 5 is the number of those sections that are in another file: the entries whose
 first ID slot is not 0. Words 2 and 7 have no assigned meaning.
+
+The header has nine words in a frame of the version 10. In a frame of the version 7, 8,
+or 9, the header has eight words: the word 7 without a meaning is not there, so word 7
+is the place of the row table.
 
 The object ids belong, in order, to the records whose class has
 `UGS::OM::TaggedObject` among its bases.

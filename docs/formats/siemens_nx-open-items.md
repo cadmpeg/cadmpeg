@@ -928,21 +928,17 @@ member as a neutral suppression or visibility state.
 
 **Need.** We must know the row roles to relate each indexed value to the correct display object or segment.
 
-### AM-05. Assembly placement parent, unit, and child-order selectors
+### AM-05. Assembly placement unit, and the parent in a legacy part
 
-**Question.** Which serialized relation binds a placement to its parent component, which field selects the length unit of an assembly part, and which rule removes `O` children from the part-reference order?
+**Question.** Which field selects the length unit of an assembly part, and which objects of a legacy part (`siemens_nx.md` §2.4) state the component above a placement?
 
-**Known.** `siemens_nx.md` §2.3 "The matrix maps the child part frame into the frame of the assembly part" defines the pose and the fourth-row weight. "Equal part references select one child part" defines the child selection by part-reference rank, and "A placement UUID that occurs once in the FastLoad UUID table" defines the single-prototype UUID binding.
-
-The specification gives no field of a placement owner that names a parent component. The first trailer compact index decreases from `0x3f` to `0x00` in placement-record order; the placements after it carry the two-byte index `80 01`. Within the one-byte countdown, the first trailer index plus the record ordinal of the placement in its record directory can have one value for all placements.
-
-Part references take numbers in first-reference order of the placement records: a reference-set object that a placement names after its identity frame takes the next number after the part reference. `O` children that have no `R` entry can precede the last placed `O` child; the number of distinct part references is then smaller than the number of `O` children.
+**Known.** `siemens_nx.md` §2.3 "The matrix maps the child part frame into the frame of the assembly part" defines the pose and the fourth-row weight. "The row that `part_reference` names leads to an object in the file of the child" defines the child part. `siemens_nx.md` §7.1 "The first occurrence of the tree is the part itself." defines the component above a placement in the frame of the version 10.
 
 Numeric expressions declare their own unit. OM length values of drafting preferences follow the unit of the length expressions and do not select a unit. No byte at a fixed position after a shared class or member name in the SPLMSSTR header, the `hostglobalvariables` name table, `/Root/FastLoad/Structure`, `/Root/FastLoad/RMFastLoad`, `/Root/UG_PART/UG_PART`, `/Root/part/attrs`, or an `ExternalReferences` stream, and no binary64 or placement-atom form of 25.4, 0.0254, 1/0.0254, 0.001, or 1000, has one value in all inch parts and another value in all millimetre parts.
 
-**Need.** Save an assembly that holds a subassembly, and compare the placement records of the subassembly components with those of the top-level components. Save one assembly in inches and again in millimetres with no other change, also with no length expression, and compare the two files to locate the unit selector. Save an assembly that has `O` children without placements, then place one of them and save again; compare the part references and the object table that they index.
+The object-model sections of a legacy part have the segments and the link rows of the newer parts. The decoder does not read their occurrence objects, so it attaches their placements to the root and charges `assembly.placement-parent-assumed`. An `EXTREFSTREAM` of the version 1 and the placements of such a part are not known.
 
-**Conflict.** Positional pairing of the OM object-UUID values of a FastLoad object group with the occurrences of that group disagrees with the part-reference child selection of `siemens_nx.md` §2.3 for a UUID group that covers several child parts. The part-reference order can also name another child part than the FastLoad prototype of the same placement; no known field shows which ranks of such an order are right.
+**Need.** Save one assembly in inches and again in millimetres with no other change, also with no length expression, and compare the two files to locate the unit selector. Read the occurrence objects of a legacy assembly with a subassembly, field by field.
 
 ### AM-06. Assembly pattern dimensions
 
@@ -962,10 +958,10 @@ Numeric expressions declare their own unit. OM length values of drafting prefere
 
 **Conflict.** A complete external-reference entry provides a child name,
 child directory, ordered handle lane, and record identity. The FastLoad roster
-provides prototype and UUID indices for its occurrence lane. The part reference
-of a placement selects its child part. No serialized field joins an
-external-reference handle set to one FastLoad occurrence ordinal or to one
-placement. Equal child names, repeated handles, and equal UUID groups do not
+provides prototype and UUID indices for its occurrence lane. The link of a
+placement leads to the entry of its child part, which is the same for all
+placements of this part. No serialized field joins one handle of the entry to one
+FastLoad occurrence ordinal or to one placement. Equal child names, repeated handles, and equal UUID groups do not
 establish that instance-level relation.
 
 ### AM-08. `EXTREFSTREAM` entry tail tokens

@@ -33,7 +33,7 @@ pub(crate) struct AssemblyPlacement {
     pub(super) matrix: [f64; 12],
     /// Fourth-row weight that divides the transformed child point.
     pub(super) weight: f64,
-    /// Object index that selects the placed child part.
+    /// The link row that leads to the placed child part.
     pub(super) part_reference: u32,
     label: String,
     /// Canonical UUID or persistent NX identifier text.
@@ -103,6 +103,10 @@ impl TryFrom<AssemblyPlacementWire> for AssemblyPlacement {
 }
 
 impl AssemblyPlacement {
+    pub(super) fn frame_len(&self) -> usize {
+        self.raw_frame.len()
+    }
+
     pub(super) fn transform(&self) -> Option<Transform> {
         rigid_transform(&self.matrix, self.weight)
     }
