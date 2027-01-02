@@ -2109,27 +2109,38 @@ fn missed_trims(
                             }
                         };
                         let (mut furthest, mut worst) = (0.0_f64, 0.0_f64);
-                        for step in 1..EDGE_DOMAIN_SAMPLES {
-                            let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
-                            let nearest =
-                                place(parameter([first, second], fraction)).and_then(|point| {
-                                    let distance = |t: f64| {
-                                        Ok::<_, Infallible>(
-                                            eval_edge(t)
-                                                .map_or(f64::INFINITY, |on| point.distance(on)),
-                                        )
-                                    };
-                                    match minimum::sampled(
-                                        edge_range,
-                                        edge_samples,
-                                        40,
-                                        allowance * 0.25,
-                                        distance,
-                                    ) {
-                                        Ok(found) => found,
-                                        Err(never) => match never {},
-                                    }
-                                });
+                        // A spline turns at its knots, so they are compared too, in
+                        // the order of the trim.
+                        let mut between: Vec<f64> = (1..EDGE_DOMAIN_SAMPLES)
+                            .map(|step| {
+                                let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
+                                parameter([first, second], fraction)
+                            })
+                            .chain(
+                                pcurve
+                                    .geometry
+                                    .breaks_between(first.min(second), first.max(second)),
+                            )
+                            .collect();
+                        between.sort_by(|a, b| (a - first).abs().total_cmp(&(b - first).abs()));
+                        for t in between {
+                            let nearest = place(t).and_then(|point| {
+                                let distance = |t: f64| {
+                                    Ok::<_, Infallible>(
+                                        eval_edge(t).map_or(f64::INFINITY, |on| point.distance(on)),
+                                    )
+                                };
+                                match minimum::sampled(
+                                    edge_range,
+                                    edge_samples,
+                                    40,
+                                    allowance * 0.25,
+                                    distance,
+                                ) {
+                                    Ok(found) => found,
+                                    Err(never) => match never {},
+                                }
+                            });
                             let Some(nearest) = nearest else {
                                 break 'trim Some(TrimMiss::Between(f64::INFINITY));
                             };
