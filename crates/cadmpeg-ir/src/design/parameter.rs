@@ -134,6 +134,15 @@ pub struct DesignParameter {
 arena_record!(DesignParameter, DesignParameter, id);
 
 impl DesignParameter {
+    /// The owning feature and the name, where the parameter has both.
+    #[must_use]
+    pub fn feature_name(&self) -> Option<(&FeatureId, &NonBlankString)> {
+        match (&self.owner, &self.name) {
+            (Some(ParameterOwner::Feature(owner)), Some(name)) => Some((owner, name)),
+            _ => None,
+        }
+    }
+
     /// The parameter that a reference dimension of the feature `owner`
     /// measures, with its measured `value` in the canonical unit of
     /// `quantity` where the source stores one.
@@ -193,17 +202,15 @@ pub fn listed_positions<O: Ord, L: PartialEq, K: Ord, P: Ord + Copy>(
 }
 
 /// Whether a parameter that is minted for the feature `owner` can take `name`,
-/// given the parameters `held` in its scope: names are unique among the
-/// parameters of one scope with one owner (CADIR §5.12).
+/// given the names `held` in its scope, each with the feature that owns it: names
+/// are unique among the parameters of one scope with one owner (CADIR §5.12).
 pub fn name_is_free<'a>(
     name: &NonBlankString,
     owner: &FeatureId,
-    held: impl IntoIterator<Item = &'a DesignParameter>,
+    held: impl IntoIterator<Item = (&'a FeatureId, &'a NonBlankString)>,
 ) -> bool {
-    held.into_iter().all(|parameter| {
-        !matches!(&parameter.owner, Some(ParameterOwner::Feature(other)) if other == owner)
-            || parameter.name.as_ref() != Some(name)
-    })
+    held.into_iter()
+        .all(|(other, taken)| other != owner || taken != name)
 }
 
 /// Outcome of binding a sketch dimension to a parameter of a required quantity.

@@ -1262,7 +1262,7 @@ fn mint(
         .and_then(|stored| NonBlankString::new(stored.name.clone()))
         .filter(|name| {
             let held = scope.parameters.iter().copied().chain(&out.parameters);
-            name_is_free(name, owner, held)
+            name_is_free(name, owner, held.filter_map(DesignParameter::feature_name))
         });
     let value = scope.records.stored_value(parameter, quantity);
     out.parameters.push(DesignParameter {

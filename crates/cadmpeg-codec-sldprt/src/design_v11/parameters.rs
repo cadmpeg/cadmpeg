@@ -946,6 +946,13 @@ impl<'a> Entries<'a> {
         self.by_owner.get(&(owner.clone(), name.to_owned()))
     }
 
+    /// The names of the source's parameters, each with its owner.
+    pub(super) fn feature_names(&self) -> impl Iterator<Item = (&FeatureId, &NonBlankString)> {
+        self.list
+            .iter()
+            .filter_map(|entry| Some((entry.owner.as_ref()?, &entry.name)))
+    }
+
     pub(super) fn names_of(&self, owner: &FeatureId) -> Vec<&str> {
         self.by_owner
             .keys()
@@ -2113,8 +2120,10 @@ pub(super) fn references_unbound(
             unbound.push(format!("{} = {}", parameter.id, parameter.expression));
             continue;
         };
-        let name = NonBlankString::new(parameter.name.clone())
-            .filter(|name| name_is_free(name, owner, stated.iter()));
+        let name = NonBlankString::new(parameter.name.clone()).filter(|name| {
+            let held = stated.iter().filter_map(DesignParameter::feature_name);
+            name_is_free(name, owner, held)
+        });
         let mut driven =
             super::driven::parameter(&parameter.id, Some(parameter), quantity, scope, owner, name);
         driven.display = parameter

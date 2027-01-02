@@ -1483,8 +1483,10 @@ impl Walk<'_, '_> {
                 })
             };
             let owner = make::feature_id(&feature.to_string());
-            let name = make::text(&parameter.name)
-                .filter(|name| name_is_free(name, &owner, &self.ir.design.parameters));
+            let name = make::text(&parameter.name).filter(|name| {
+                let held = self.ir.design.parameters.iter();
+                name_is_free(name, &owner, held.filter_map(DesignParameter::feature_name))
+            });
             self.ir.design.parameters.push(DesignParameter {
                 owner: Some(ParameterOwner::Feature(owner)),
                 position: Some(position(

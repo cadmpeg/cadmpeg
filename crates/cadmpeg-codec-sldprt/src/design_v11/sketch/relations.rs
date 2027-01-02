@@ -213,8 +213,9 @@ pub(super) fn binding(
     let name = source
         .and_then(|source| NonBlankString::new(source.name.clone()))
         .filter(|name| {
-            context.entries.owned(owner, name.as_str()).is_none()
-                && name_is_free(name, owner, &minted.parameters)
+            let minted = minted.parameters.iter();
+            let held = minted.filter_map(DesignParameter::feature_name);
+            name_is_free(name, owner, context.entries.feature_names().chain(held))
         });
     let made = crate::design_v11::driven::parameter(
         parameter,
