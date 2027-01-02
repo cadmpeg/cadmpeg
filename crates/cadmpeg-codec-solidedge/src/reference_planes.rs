@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::feature_list::{
     apply, feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex,
@@ -151,7 +153,7 @@ fn display_settings(object: &Object<'_>) -> NativeOptions {
     let Some(normal) = vec3_at(object.bytes, reference_plane::NORMAL) else {
         return settings;
     };
-    let mut corners = Vec::with_capacity(RECT_POINTS);
+    let mut corners = Vec::new();
     for index in 0..RECT_POINTS {
         let Some(corner) = index
             .checked_mul(RECT_POINT_BYTES)
