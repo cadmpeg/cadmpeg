@@ -98,11 +98,16 @@ impl Trim {
             }
             .joined()?;
             let runs = joined.knots.iter().zip(&joined.multiplicities);
-            let knots = runs.flat_map(|(knot, count)| std::iter::repeat(*knot).take(*count));
+            let mut knots = Vec::new();
+            for (knot, count) in runs {
+                for _ in 0..*count {
+                    knots.push(*knot);
+                }
+            }
             let scaled = |&(row, factor): &(usize, f64)| given[row].map(|lane| lane * factor);
             let poles: Vec<_> = joined.poles.iter().map(scaled).collect();
             let rational = poles.iter().any(|pole| pole[3] != 1.0);
-            let spline = HomogeneousSpline::new(spline.degree(), knots.collect(), poles, rational);
+            let spline = HomogeneousSpline::new(spline.degree(), knots, poles, rational);
             Image::Spline(spline.ok()?)
         };
         Some(Self { range, image })
