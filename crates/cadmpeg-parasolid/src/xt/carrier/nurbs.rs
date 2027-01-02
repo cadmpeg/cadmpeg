@@ -27,6 +27,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::records::PrimaryRecords;
+use crate::xmt::past_escape;
 use crate::xmt::NonNullXmt;
 use crate::xt::framing::read_xmt_width as read_xmt;
 use crate::xt::lane::{
@@ -703,10 +704,9 @@ fn surface_descriptor_at<'a>(
     pos: usize,
 ) -> Option<(u32, SurfaceDescriptor, Option<Payload<'a>>, usize)> {
     (bytes.get(pos..pos + 2) == Some(&[0, 126])).then_some(())?;
-    let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
-    let (xmt, xmt_len) = read_xmt(bytes, pos + 2 + escape)?;
+    let (xmt, width) = read_enveloped_xmt(bytes, pos + 2)?;
     NonNullXmt::try_from(xmt).ok()?;
-    let shift = escape + xmt_len - 2;
+    let shift = width - 2;
     let u_periodic = logical_at(bytes, pos + nurbs.surface_u_periodic + shift)?;
     let v_periodic = logical_at(bytes, pos + nurbs.surface_v_periodic + shift)?;
     let u_degree = View::u16_be_at(bytes, pos + nurbs.surface_u_degree + shift)?;
@@ -892,10 +892,9 @@ fn curve_descriptor_at(
     allow_compact_fallback: bool,
 ) -> Option<(u32, CurveDescriptor, usize)> {
     (bytes.get(pos..pos + 2) == Some(&[0, 136])).then_some(())?;
-    let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
-    let (xmt, xmt_len) = read_xmt(bytes, pos + 2 + escape)?;
+    let (xmt, width) = read_enveloped_xmt(bytes, pos + 2)?;
     NonNullXmt::try_from(xmt).ok()?;
-    let shift = escape + xmt_len - 2;
+    let shift = width - 2;
     let degree = View::u16_be_at(bytes, pos + nurbs.curve_degree + shift)?;
     let poles = usize::try_from(View::u32_be_at(
         bytes,
@@ -976,9 +975,9 @@ fn unique_records<T>(records: impl IntoIterator<Item = Option<(u32, T)>>) -> Rec
 }
 
 fn read_enveloped_xmt(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
-    let escape = usize::from(bytes.get(at) == Some(&0xff));
-    let (value, len) = read_xmt(bytes, at + escape)?;
-    Some((value, escape + len))
+    let start = past_escape(bytes, at)?;
+    let (value, len) = read_xmt(bytes, start)?;
+    Some((value, start - at + len))
 }
 
 fn logical_at(bytes: &[u8], at: usize) -> Option<bool> {

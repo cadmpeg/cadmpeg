@@ -10,18 +10,22 @@
 
 mod build;
 mod documents;
+mod marked;
 mod pairs;
 
-use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
+use cadmpeg_core::convert::truncate_f64_to_i64;
+use cadmpeg_ir::design::ids::{ArrangementId, ConfigurationId, EvaluationId};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::queries::presence::Absence;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use crate::ids::mint;
 
 pub use documents::documents;
+pub use marked::{marked_arrangements, MarkedArrangement};
 pub use pairs::{pairs, Pair};
 
 /// A document, and the product it states.
@@ -133,6 +137,78 @@ pub fn shown(instances: &[Instance]) -> Vec<(BodyId, Transform)> {
     )
 }
 
+/// The box that a body takes in a document, and whether it is seen. The
+/// corners are in whole micrometres, which the coordinates of each document
+/// are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Extent {
+    /// The least coordinates.
+    pub low: [i64; 3],
+    /// The greatest coordinates.
+    pub high: [i64; 3],
+    /// Whether nothing hides the body.
+    pub visible: bool,
+}
+
+impl Extent {
+    /// The box around `points`, in millimetres.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a coordinate is not finite.
+    #[must_use]
+    pub fn of(points: impl IntoIterator<Item = [f64; 3]>, visible: bool) -> Self {
+        let mut extent = Self {
+            low: [i64::MAX; 3],
+            high: [i64::MIN; 3],
+            visible,
+        };
+        for point in points {
+            for (axis, value) in point.into_iter().enumerate() {
+                let value = truncate_f64_to_i64((value * 1000.0).round())
+                    .expect("a coordinate within the range of the documents");
+                extent.low[axis] = extent.low[axis].min(value);
+                extent.high[axis] = extent.high[axis].max(value);
+            }
+        }
+        extent
+    }
+}
+
+/// The boxes of the bodies that `instances` show, in order: what a file that
+/// holds the product shows. A body whose place is not stated is not one of
+/// them.
+///
+/// # Panics
+///
+/// Panics if an instance shows a body that is no box of the documents.
+#[must_use]
+pub fn extents(instances: &[Instance]) -> Vec<Extent> {
+    let mut extents = Vec::new();
+    for instance in instances.iter().filter(|held| held.absence.is_none()) {
+        let Some(rows) = instance.placement.map(Transform::affine_rows) else {
+            continue;
+        };
+        for key in instance.bodies {
+            let height = match *key {
+                "short" => 10.0,
+                "drilled" => 15.0,
+                "tall" => 20.0,
+                "long" => 30.0,
+                other => panic!("no box is {other}"),
+            };
+            let corners = (0..8).map(|corner| {
+                let side = |bit: u8, size| if corner & bit == 0 { 0.0 } else { size };
+                let [x, y, z] = [side(1, 10.0), side(2, 20.0), side(4, height)];
+                rows.map(|row| row[0] * x + row[1] * y + row[2] * z + row[3])
+            });
+            extents.push(Extent::of(corners, instance.visible));
+        }
+    }
+    extents.sort_unstable();
+    extents
+}
+
 /// `placed` in the order of [`shown`].
 #[must_use]
 pub fn ordered(mut placed: Vec<(BodyId, Transform)>) -> Vec<(BodyId, Transform)> {
@@ -166,6 +242,25 @@ pub fn occurrence(key: &str) -> OccurrenceId {
 #[must_use]
 pub fn configuration(key: &str) -> ConfigurationId {
     mint(&format!("test:product:configuration#{key}"))
+}
+
+/// The identity of the arrangement `key` of a document.
+#[must_use]
+pub fn arrangement(key: &str) -> ArrangementId {
+    mint(&format!("test:product:arrangement#{key}"))
+}
+
+/// Marks the configuration `key` of `ir`: the document omits members of it
+/// (§5.11, Unstated values).
+///
+/// # Panics
+///
+/// Where `ir` does not hold the configuration.
+pub fn mark(ir: &mut CadIr, key: &str) {
+    let id = configuration(key);
+    let mut configurations = ir.design.configurations.iter_mut();
+    let marked = configurations.find(|held| held.id == id);
+    marked.expect("the configuration").unstated = Some(Unstated::Members);
 }
 
 /// The identity of the body `key` of a document.

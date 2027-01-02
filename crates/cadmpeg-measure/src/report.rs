@@ -127,6 +127,12 @@ impl Caveat {
     pub fn entity(&self) -> Option<&str> {
         self.entity.as_deref()
     }
+
+    /// What the caveat says of this result.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
 }
 
 /// The class of a composed placement.
@@ -299,6 +305,15 @@ pub enum RowPlacement {
         /// The occurrence chain from the root to this instance, empty for
         /// a root-owned or unlisted body.
         chain: Vec<String>,
+        /// The outermost occurrence of the chain that states no placement.
+        /// The row then measures each such occurrence at the origin of its
+        /// owner, which the document does not state.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unstated_placement: Option<String>,
+        /// The record that leaves the values of the instance open. The row
+        /// then measures what the records hold.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unsettled_by: Option<String>,
     },
     /// The surface as stored: no face uses it, so no body places it.
     Stored {},
@@ -313,6 +328,8 @@ pub struct OccurrenceMeasures {
     pub(crate) chain: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) transform: Option<[[f64; 4]; 3]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unstated_placements: Vec<String>,
     pub(crate) bodies: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) descendants: Vec<DescendantMeasures>,
@@ -330,6 +347,10 @@ accessors!(OccurrenceMeasures {
     /// The composed placement of the chain, as three rows of a 3×4 affine
     /// map, when the space places its bodies.
     transform: Option<[[f64; 4]; 3]>;
+    /// The occurrences of the chain and the subtree that state no placement.
+    /// The space takes each at the origin of its owner, which the document
+    /// does not state.
+    unstated_placements: Vec<String>;
     /// The bodies of the subtree, sorted.
     bodies: Vec<String>;
     /// The occurrences below this one, breadth first.

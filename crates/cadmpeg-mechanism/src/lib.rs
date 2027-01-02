@@ -109,13 +109,40 @@ pub fn complete(
             repeated.collect::<Vec<_>>().join(", ")
         )));
     }
+    for (components, code, what) in [
+        (
+            &assembly.at_origin,
+            MechanismLossCode::PlacementAssumed,
+            "component(s) state no placement and stand at the origin of what holds them",
+        ),
+        (
+            &assembly.absent,
+            MechanismLossCode::ComponentAbsent,
+            "component(s) are out of the current product and are not in the model",
+        ),
+    ] {
+        if !components.is_empty() {
+            let ids: Vec<&str> = components.iter().map(OccurrenceId::as_str).collect();
+            losses.push(code.note(format!("{} {what}: {}", ids.len(), ids.join(", "))));
+        }
+    }
+    if !assembly.open_by.is_empty() {
+        let reasons: Vec<_> = assembly.open_by.iter().map(String::as_str).collect();
+        losses.push(MechanismLossCode::StateUnresolved.note(format!(
+            "the document leaves the values of components open, and the model takes what the \
+             records hold: {}",
+            reasons.join("; ")
+        )));
+    }
     let colliders = ir.model.colliders.iter();
     let mut colliding: BTreeSet<&str> = colliders
         .map(|collider| name(&collider.target.entity))
         .collect();
-    let placed = ir.model.occurrences.iter();
-    let placed = placed.filter(|placed| colliding.contains(placed.id.as_str()));
-    let placed: Vec<_> = placed.map(|placed| placed.prototype.as_str()).collect();
+    let placed = assembly.components.values().filter(|component| {
+        let occurrence = component.occurrence();
+        occurrence.is_some_and(|occurrence| colliding.contains(occurrence.as_str()))
+    });
+    let placed: Vec<_> = placed.map(|placed| placed.definition.as_str()).collect();
     colliding.extend(placed);
     let bare: Vec<&str> = assembly
         .meshed
@@ -237,11 +264,11 @@ fn add_colliders(ir: &mut CadIr, assembly: &Assembly) {
                 covered.insert(occurrence.clone());
             }
             PhysicsTarget::Definition { definition } => covered.extend(
-                ir.model
-                    .occurrences
-                    .iter()
-                    .filter(|occurrence| occurrence.prototype == *definition)
-                    .map(|occurrence| occurrence.id.clone()),
+                assembly
+                    .components
+                    .values()
+                    .filter(|component| component.definition == *definition)
+                    .filter_map(|component| component.occurrence().cloned()),
             ),
         }
     }

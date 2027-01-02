@@ -49,7 +49,7 @@ warning: the current state of {scope} has status {status}; the measured geometry
 
 `body_boxes(ir)` gives the box of each body of the current model. `state_body_boxes(ir, records)` gives the box of each body of a resolved state, in the order of `records.bodies`, with the same readings and pass allowance. `state_document(ir, records)` gives the document that pass reads: the state's records under the tolerances of `ir`. `Measurer` measures the other body quantities of the state on it, such as volume.
 
-These boxes have the state's `Body.transform` applied and are in the space of the state's records. Occurrence placements and the state's poses are not applied. The state document holds no occurrences and no display state. `--evaluation` applies the poses to the occurrences of the document, which `--occurrence` and `--instances` read.
+These boxes have the state's `Body.transform` applied and are in the space of the state's records. Occurrence placements and the state's poses are not applied. The state document holds no occurrences and no display state. `--evaluation` makes the state the current state of its scope, with its poses, and `--occurrence` and `--instances` read the current state.
 
 ## Value object
 
@@ -80,7 +80,7 @@ Each body row's `visible` field reports its effective display state. The body an
 
 - **Model space:** A body shared by multiple instances is visible if at least one instance is visible.
 - **Occurrence or instance space (`--occurrence` / `--instances`):** Visibility uses the complete path from the root to the placed instance (and through its descendants for `--occurrence`).
-- **Unplaced and hidden bodies:** An unplaced body uses its definition-space display state, and an explicitly hidden body remains hidden. A visibility resolution error yields `null` for affected bodies unless another instance establishes visibility.
+- **Unplaced and hidden bodies:** An unplaced body uses its definition-space display state, and an explicitly hidden body remains hidden. A visibility resolution error yields `null` for affected bodies unless another instance establishes visibility. A body that is unplaced because of values that the document leaves open also yields `null`.
 
 Decode losses identify source display state retained in native records, whereas measurement resolves the display gates defined in CADIR.
 
@@ -187,6 +187,7 @@ Caveats annotate measured values with facts callers should inspect (same stabili
 | `orientation.unconfirmed` | unsupported | face | Face region and normal rely on declared orientation with no confirming witness. |
 | `measure.provenance-not-recorded` | undefined | document | CADIR loaded without a decode sidecar (`exactness` is `not_recorded`). |
 | `measure.geometry-not-transferred` | input | document | Decode report indicates no geometry transferred. |
+| `instance.unsettled` | undefined | document | A record that the document does not state in full leaves the values of a measured instance open, or whether the product has it (`entity` identifies the record). |
 
 ## Comparison causes
 
@@ -204,6 +205,7 @@ Codes explaining why an ID-free geometric comparison is inconclusive or omits a 
 | `compare.signature-pair` | A pair matched by signature has no disagreeing row. |
 | `compare.incomplete-decode` | A decode report records omitted geometry, topology, components, or placements. |
 | `compare.surface-unverified` | A trimmed surface mesh could not be verified. The report lists each refused, exhausted, or unusable face and its reason. |
+| `compare.instance-unsettled` | A document leaves the values of an instance open, or states no placement for it. The instances compare as `--instances` places them. |
 
 ## Rings and boundaries
 
@@ -318,9 +320,15 @@ Face `orientation` compares `declared_normal` against `loop_normal` (`consistent
 
 Rows include `placement`: `{"space": "model"}`, `{"space": "occurrence", "occurrence": ID}`, `{"space": "instance", "chain": [ID, ...]}`, or `{"space": "stored"}`.
 
-In occurrence space (`--occurrence [PARENT...] TARGET`), bodies are placed via `T(top) o ... o T(TARGET) o Body.transform` (respecting the nested transform overrides of every occurrence above, the outermost first) across the target and its subtree. Each instance shows its prototype's bodies, or the bodies that a definition above it lists for it in `instance_bodies`. The query measures the instance it names and its subtree whether or not they are suppressed or inactive. The report includes an `occurrence` block (`occurrence`, `prototype`, `chain`, `transform`, `bodies`, breadth-first `descendants`). Placement failures emit no rows and populate `occurrence.unavailable` (`placement.occurrence-chain-broken`, `placement.occurrence-scale`, `placement.prototype-unresolved`, `placement.non-finite`, `placement.occurrence-body-repeated`, `placement.occurrence-empty`).
+`--occurrence` and `--instances` measure the current state of the product (`cadir-v11.md` §6.7): the active configurations, the arrangements, the overrides of each instance, and the current poses replace the stored placement, prototype, suppression, and visibility of an occurrence.
 
-With `--instances`, measurement enumerates every active, non-suppressed instance from each root definition (plus unlisted and root-owned bodies), without the occurrences that a feature after the rollback creates (`cadir-v11.md` §6.7; `--evaluation` measures its state with every occurrence), places each body by `T(top) o ... o T(occurrence) o Body.transform` (respecting nested overrides and `instance_bodies`), emits one row per placed instance with `{"space": "instance", "chain": [ID, ...]}`, and totals `area`, `closed_volume`, and `bbox` across all instances. Enumeration failures emit no rows and report unavailable document totals with `placement.occurrence-chain-broken` (cycle), `placement.non-finite` (non-finite transform composition), or `evaluation.work-exhausted` (`> 2^20` instances). `diff --geometry` always runs in model space.
+The document can leave the values of an instance open: they resolve through a marked scope, configuration, or arrangement (`cadir-v11.md` §5.11, Unstated values), or through a configuration that the document does not hold or whose ancestors form a cycle. What is below such an instance is open also. The measurement then takes a value nevertheless and says so. That value leaves out every configuration of a parent chain in which one is marked or not in the document, or which forms a cycle. Where there is such a chain, or where the scope or an arrangement that the scope or the configuration puts in force is marked, it also leaves out every arrangement that these two put in force. An arrangement that an occurrence uses, or that an arrangement above names for it, applies also when it is marked. An instance row has `unsettled_by`, the ID of the record that leaves it open; a scope has the ID of its definition. The member is absent when the document settles the instance. For each such record the report has the caveat `instance.unsettled`, and a warning names it. The caveat also covers an instance that has no row because that value puts it out of the product, and the instances of `--occurrence`. The tab-separated tables have the column `unsettled_by`.
+
+An occurrence can state no placement. The measurement then takes the occurrence at the origin of its owner and names it: an instance row has `unstated_placement`, the ID of the first such occurrence of its chain, and the `occurrence` block has `unstated_placements`. The tab-separated tables have the column `unstated_placement`. The members are absent when each placement is stated.
+
+In occurrence space (`--occurrence [PARENT...] TARGET`), bodies are placed via `T(top) o ... o T(TARGET) o Body.transform` across the target and its subtree. Each instance shows its prototype's bodies, or the bodies that a definition above it lists for it in `instance_bodies`. The query measures the instance it names and its subtree whether or not they are suppressed or inactive. The report includes an `occurrence` block (`occurrence`, `prototype`, `chain`, `transform`, `bodies`, breadth-first `descendants`). Placement failures emit no rows and populate `occurrence.unavailable` (`placement.occurrence-chain-broken`, `placement.occurrence-scale`, `placement.prototype-unresolved`, `placement.non-finite`, `placement.occurrence-body-repeated`, `placement.occurrence-empty`).
+
+With `--instances`, measurement enumerates every active, non-suppressed instance from each root definition (plus unlisted and root-owned bodies), without the occurrences that a feature after the rollback creates (`cadir-v11.md` §6.7; `--evaluation` measures its state with every occurrence), places each body by `T(top) o ... o T(occurrence) o Body.transform` (with the bodies that `instance_bodies` lists for it), emits one row per placed instance with `{"space": "instance", "chain": [ID, ...]}`, and totals `area`, `closed_volume`, and `bbox` across all instances. Enumeration failures emit no rows and report unavailable document totals with `placement.occurrence-chain-broken` (cycle), `placement.non-finite` (non-finite transform composition), or `evaluation.work-exhausted` (`> 2^20` instances). `diff --geometry` always runs in model space.
 
 ## Shells, volume, centroid, and mass properties
 
@@ -443,7 +451,7 @@ invalid counts remain opaque. See
 - `validation` (or absent `basis`) geometric disagreement -> `declared_measure` **error** (fails `check`).
 - `cache` disagreement -> `declared_measure` **warning**.
 - Missing targets (`declared.target-unresolved`, `declared.no-members`, `declared.not-reported`) and incomparable scopes (`declared.target-state`, `declared.target-assembly`, `declared.void-shell`, `declared.aggregate-unavailable`, `declared.geometry-class`, `declared.per-path-unavailable`, `declared.subject-unavailable`) -> `declared_measure` **warning**.
-- When an assembly with repeated occurrences of a shared component carries only a root-level aggregate centroid and no per-occurrence declared measures, `check` reports `declared.per-path-unavailable` instead of inferring per-path agreement from the aggregate.
+- When an assembly with repeated occurrences of a shared component carries only a root-level aggregate centroid and no per-occurrence declared measures, `check` reports `declared.per-path-unavailable` instead of inferring per-path agreement from the aggregate. It also reports the code for a declared value of an occurrence that the document leaves open (Placement space).
 - Structured comparison results (`cadmpeg_measure::compare_declared`) preserve source property, scope, units, declared value, computed value, tolerance, signed difference, and outcome class (`Matched`, `Mismatched`, `Missing`, `Incomparable`).
 
 ## Pass allowance and reader duties

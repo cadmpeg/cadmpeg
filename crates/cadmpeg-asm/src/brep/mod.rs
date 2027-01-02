@@ -40,9 +40,7 @@ mod topology;
 pub mod transfer;
 pub mod unit_scale;
 
-use crate::fast_hash::FastMap;
-#[cfg(test)]
-use crate::fast_hash::FastSet;
+use crate::fast_hash::{FastMap, FastSet};
 use crate::ids::{BrepIdScope, IdFormat};
 use crate::nurbs;
 use crate::nurbs::proc_curve::ProceduralCurveConstruction;
@@ -549,6 +547,9 @@ struct Carriers {
     procedural_curve_defs: FastMap<i64, ProceduralCurveSource>,
     pcurve_geo: FastMap<PcurveRecordIndex, PcurveGeometry>,
     pcurve_parameter_ranges: FastMap<CoedgeRecordIndex, [f64; 2]>,
+    /// The surface and curve records whose shape the decoder computes from
+    /// their construction or their supports.
+    computed_shapes: FastSet<i64>,
 }
 
 #[cfg(test)]
@@ -1095,7 +1096,9 @@ fn decode_graph_with_workers(
             &mut dense,
         )?
     };
-    if topology != DecodePurpose::History {
+    let extended_pcurves = if topology == DecodePurpose::History {
+        FastSet::default()
+    } else {
         let mut tolerant_intervals = Vec::new();
         for (pos, raw) in records.iter().enumerate() {
             if view.kinds[pos] != dense::RecordKind::TCoedge {
@@ -1112,8 +1115,8 @@ fn decode_graph_with_workers(
             }
         }
         let resabs = header.and_then(crate::kernel_header::KernelHeader::linear_tolerance);
-        line_pcurves::restate_line_pcurves(ctx, &mut out, &tolerant_intervals, resabs)?;
-    }
+        line_pcurves::restate_line_pcurves(ctx, &mut out, &tolerant_intervals, resabs)?
+    };
     emit_attributes_dense(
         &mut out,
         records,
@@ -1134,6 +1137,8 @@ fn decode_graph_with_workers(
             format,
         )?;
     }
+    let point_edges =
+        attach_point_edge_carriers_dense(&mut out, records, &view, &mut id_cache, format);
     if topology == DecodePurpose::Model {
         given_up::list_withheld_dense(
             ctx,
@@ -1157,6 +1162,8 @@ fn decode_graph_with_workers(
                 reach: &reach_bits,
                 carriers: &carriers,
                 carrier_out_idx: &carrier_out_idx,
+                extended_pcurves: &extended_pcurves,
+                point_edges: &point_edges,
                 stream,
                 format,
             };
@@ -1172,11 +1179,8 @@ fn decode_graph_with_workers(
             }
         }
 
-        attach_point_edge_carriers_dense(&mut out, records, &view, &mut id_cache, format);
         let collapsed = collapsed_edges_dense(records, &view, &reach_bits, &mut id_cache);
         classify_body_kinds(&mut out, &collapsed);
-    } else {
-        attach_point_edge_carriers_dense(&mut out, records, &view, &mut id_cache, format);
     }
     clamp_edge_ranges_to_carrier_domains(&mut out)?;
     if matches!(purpose, Purpose::Neutral(_)) {

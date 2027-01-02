@@ -39,6 +39,7 @@ pub mod placed;
 pub mod presence;
 pub mod process;
 pub(crate) mod resolve;
+mod standing;
 pub mod state_view;
 pub mod states;
 pub mod symmetric;
@@ -53,8 +54,13 @@ use crate::design::refs::Member;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::report::check::{Finding, ValidationReport};
 
-pub use effective::{DisplayQueries, ResolvedOccurrence};
+pub use effective::{
+    CurrentDefinition, CurrentInstance, CurrentOccurrence, CurrentProducts, DisplayQueries,
+    OccurrenceState, Placement, ResolvedOccurrence, ShownInstance, Shows,
+};
+pub(crate) use effective::{Held, Holders};
 pub use entities::{ExtentIndex, GlobalRowHandle, TopologyArena};
+pub use standing::{Standing, Unsettled};
 
 /// What drives a parameter whose value cannot be set.
 #[derive(Debug, Clone, PartialEq)]

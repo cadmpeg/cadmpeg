@@ -20,15 +20,21 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_ir::units::Tolerances;
 
+use super::field_forms::{read_string, FieldString};
+use super::number_token::{read_index, read_number, read_short};
 use super::pattern::PatternAtom;
+use super::scan;
 use super::sketch_constraints::{
     parse_sketch_constraints, GeomEntityEntry, GeomEntityKind, ResolvedSketchConstraint,
     ResolvedSketchVertex, SketchConstraintInput,
 };
 
 const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
-const OM_OBJECT_BASE_OFFSET: usize = 15;
-const EXPRESSION_OBJECT_BASE_OFFSET: usize = 14;
+/// The byte of a section from which it counts the places of its objects: the
+/// `OM` marker.
+pub(super) const OBJECT_BASE: usize = 12;
+
+const VIEW_CACHE_CLASS: &[u8] = b"UGS::LAYOUT_view_cache";
 
 const SKETCH_NEW_SKETCH_MARKER: [u8; 4] = [0xcc, 0x01, 0x0a, 0x01];
 const SKETCH_MATRIX_MARKER: [u8; 5] = [0xe0, 0x40, 0x01, 0x00, 0x61];
@@ -111,7 +117,7 @@ impl ExtLinkTable {
                 Some((
                     ExtLink {
                         section_kind: u8::from(row.kind()),
-                        object_id: row.object().object_number()?,
+                        object_id: row.object().number(),
                     },
                     width,
                 ))
@@ -146,66 +152,87 @@ pub(super) fn read_state_object_id(bytes: &[u8], at: &mut usize) -> Option<u32> 
     Some(number)
 }
 
-/// Reads the length of a list that is not empty. The one-byte form is one more
-/// than the length.
-pub(super) fn read_list_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
-    let one_byte = *bytes.get(*at)? < 0x80;
-    usize::from(read_compact_u15(bytes, at)?)
-        .checked_sub(usize::from(one_byte))
-        .filter(|len| *len != 0)
+/// Reads the two save numbers at the start of an object: the save that made
+/// the object, and the last one that changed it.
+pub(super) fn read_saves(object: &[u8], at: &mut usize) -> Option<[u32; 2]> {
+    let mut save = || u32::try_from(read_short(object, at)?).ok();
+    Some([save()?, save()?])
 }
 
-pub(super) fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
-    let atom = super::compact::CompactIndexAtom::read(bytes.get(*at..)?)?;
-    *at = at.checked_add(usize::from(atom.byte_len()))?;
-    u16::try_from(atom.value()).ok()
+/// Reads the length of a list that is not empty. Each item has a byte or more.
+pub(super) fn read_list_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
+    let len = read_index(bytes, at)?;
+    let rest = bytes.len().checked_sub(*at)?;
+    (1..=rest).contains(&len).then_some(len)
 }
 
 /// Indexed object table of an NX `model` OM section.
-///
-/// Object offsets are relative to `section_start + 15` (immediately following
-/// the 15-byte `OM` prefix).
 #[derive(Debug)]
-pub(crate) struct ModelObjectTable<'a>(super::index_table::FixedObjectTable<'a>);
+pub(crate) struct ModelObjectTable<'a> {
+    objects: super::index_table::FixedObjectTable<'a>,
+    /// The object IDs go with the objects before this place. The rest of the
+    /// objects has an ID that the reader does not know, or none.
+    ids_end: usize,
+}
 
 impl<'a> ModelObjectTable<'a> {
     /// Locates the largest valid monotone object-offset and object-ID table
     /// inside a framed OM section.
     pub(crate) fn parse(span: OmSectionSpan<'a>) -> Option<Self> {
-        super::index_table::FixedObjectTable::parse(
+        // The caches of the layouts have no object ID. A part with a drawing
+        // has one cache for each view on the sheet.
+        // [`Self::set_first_cache`] tells where they start.
+        let (without_id, ids_end) = match find(span.bytes, VIEW_CACHE_CLASS) {
+            Some(_) => (1..=span.bytes.len(), 0),
+            None => (1..=2, usize::MAX),
+        };
+        let objects = super::index_table::FixedObjectTable::parse(
             span.bytes,
             span.file_offset,
-            OM_OBJECT_BASE_OFFSET,
+            OBJECT_BASE,
             16,
-            false,
-        )
-        .map(Self)
+            without_id,
+        )?;
+        Some(Self { objects, ids_end })
+    }
+
+    /// Takes the place of the first layout cache, the first object without an
+    /// object ID.
+    pub(crate) fn set_first_cache(&mut self, place: usize) {
+        self.ids_end = place;
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.objects.len()
+    }
+
+    pub(crate) fn section_file_offset(&self) -> u64 {
+        self.objects.section_file_offset()
     }
 
     /// Returns the object byte slice and its absolute file offset.
     pub(crate) fn object(&self, index: usize) -> Option<(&'a [u8], u64)> {
-        self.0.object(index)
+        self.objects.object(index)
     }
 
     pub(crate) fn object_id(&self, index: usize) -> Option<u32> {
-        self.0.object_id(index)
+        self.objects
+            .object_id(index)
+            .filter(|_| index < self.ids_end)
     }
 
     pub(crate) fn index_by_oid(&self, oid: u32) -> Option<usize> {
-        self.0.index_by_oid(oid)
+        self.objects
+            .index_by_oid(oid)
+            .filter(|index| *index < self.ids_end)
     }
 }
 
 /// Indexed object table of an NX `expressions` OM section (`UGS::EXP_expression`).
 ///
-/// Expression sections store `count` offsets (without a trailing sentinel
-/// offset) and shift object starts by one byte relative to `model` sections
-/// (`section_start + 14`).
+/// Every object of the section has an object ID, so the table holds `count`
+/// offsets.
 #[derive(Debug)]
 pub(crate) struct ExpressionObjectTable<'a>(super::index_table::FixedObjectTable<'a>);
 
@@ -216,9 +243,9 @@ impl<'a> ExpressionObjectTable<'a> {
         super::index_table::FixedObjectTable::parse(
             span.bytes,
             span.file_offset,
-            EXPRESSION_OBJECT_BASE_OFFSET,
+            OBJECT_BASE,
             12,
-            true,
+            0..=2,
         )
         .map(Self)
     }
@@ -227,27 +254,25 @@ impl<'a> ExpressionObjectTable<'a> {
         self.0.index_by_oid(oid)
     }
 
+    /// The bytes of an object behind its two save numbers.
     fn object_bytes(&self, index: usize) -> Option<&'a [u8]> {
-        self.0.object(index).map(|(bytes, _)| bytes)
+        let (bytes, _) = self.0.object(index)?;
+        let mut at = 0;
+        read_saves(bytes, &mut at)?;
+        bytes.get(at..)
     }
 
-    /// Reads the ASCII expression name (`04 <len> <name> 00`) from an expression
-    /// object, allowing a 2-byte leading compact prefix (`0x80..=0xfe`).
+    /// Reads the ASCII name (`04 <len> <name> 00`) of an expression object.
     pub(crate) fn expression_name(&self, index: usize) -> Option<&'a str> {
         let bytes = self.object_bytes(index)?;
-        let start = if bytes.first() == Some(&0x04) {
-            0_usize
-        } else if bytes.get(2) == Some(&0x04) {
-            2_usize
-        } else {
+        if bytes.first() != Some(&0x04) {
             return None;
-        };
-        let start_1 = start.checked_add(1)?;
-        let frame_len = usize::from(*bytes.get(start_1)?);
+        }
+        let frame_len = usize::from(*bytes.get(1)?);
         if frame_len < 3 {
             return None;
         }
-        let raw = bytes.get(start.checked_add(2)?..start_1.checked_add(frame_len)?)?;
+        let raw = bytes.get(2..frame_len.checked_add(1)?)?;
         let text = raw.strip_suffix(&[0])?;
         if text.is_empty() || !text.iter().all(u8::is_ascii_graphic) {
             return None;
@@ -260,19 +285,14 @@ impl<'a> ExpressionObjectTable<'a> {
     /// evaluated OM scalar is stored directly in `UGS::EXP_expression`).
     pub(crate) fn named_expression_scalar(&self, index: usize) -> Option<f64> {
         let bytes = self.object_bytes(index)?;
-        let start = if bytes.first() == Some(&0x04) {
-            0_usize
-        } else if bytes.get(2) == Some(&0x04) {
-            2_usize
-        } else {
+        if bytes.first() != Some(&0x04) {
             return None;
-        };
-        let start_1 = start.checked_add(1)?;
-        let name_len = usize::from(*bytes.get(start_1)?);
+        }
+        let name_len = usize::from(*bytes.get(1)?);
         if name_len < 3 {
             return None;
         }
-        let after_name = start_1.checked_add(name_len)?;
+        let after_name = name_len.checked_add(1)?;
         // Direct numeric literal formula immediately following the name: `04 <len> <digits> 00`.
         if bytes.get(after_name) == Some(&0x04) {
             if let Some(formula_len) = after_name
@@ -305,7 +325,7 @@ impl<'a> ExpressionObjectTable<'a> {
                 }
             }
         }
-        // Trailing evaluated OM scalar after `ff 00 (0a|0b) 00*10 11 <u15> <b1> <b2> ...`.
+        // Trailing evaluated OM scalar after `ff 00 (0a|0b) 00*10 11 <number> <b1> <b2> ...`.
         let tail_anchor = [0x00; 10];
         let mut scan = after_name;
         while scan.checked_add(16).is_some_and(|end| end <= bytes.len()) {
@@ -326,14 +346,14 @@ impl<'a> ExpressionObjectTable<'a> {
                 && pos.checked_add(10).and_then(|i| bytes.get(i)) == Some(&0x11);
             if prefix_ok {
                 let mut at = pos.checked_add(11)?;
-                read_compact_u15(bytes, &mut at)?;
+                read_number(bytes, &mut at)?;
                 // Skip 2 flags (`01 03` / `02 03` / `01 01`) and unit/type tag.
                 at = at.checked_add(2)?;
-                let tag = read_compact_u15(bytes, &mut at)?;
+                let tag = read_number(bytes, &mut at)?;
                 // Two forms observed:
                 // - `01 00 <scalar> ff` (unitless/integer)
-                // - `<u15> 01 [00] <scalar> [00 00] (ff | f0 00)`
-                if tag == 0x01 && bytes.get(at) == Some(&0x00) {
+                // - `<number> 01 [00] <scalar> [00 00] (ff | f0 00)`
+                if tag == 0 && bytes.get(at) == Some(&0x00) {
                     at = at.checked_add(1)?;
                 } else if bytes.get(at) == Some(&0x01) {
                     at = at.checked_add(1)?;
@@ -530,7 +550,7 @@ pub(crate) fn parse_matrix(bytes: &[u8]) -> Option<[Vector3; 3]> {
 }
 
 fn parse_matrix_at(bytes: &[u8], at: &mut usize) -> Option<[Vector3; 3]> {
-    read_compact_u15(bytes, at)?;
+    read_short(bytes, at)?;
     let ux = read_om_scalar(bytes, at)?;
     let uy = read_om_scalar(bytes, at)?;
     let uz = read_om_scalar(bytes, at)?;
@@ -597,7 +617,7 @@ fn read_unit_direction(bytes: &[u8], at: &mut usize) -> Option<UnitVector3> {
     let dy = read_om_scalar(bytes, at)?;
     let dz = read_om_scalar(bytes, at)?;
     let vec = Vector3::new(dx, dy, dz);
-    if (vec.dot(vec).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+    if !vec.is_unit_within(ORTHONORMAL_TOLERANCE) {
         return None;
     }
     UnitVector3::normalized(vec)
@@ -768,7 +788,7 @@ struct EntityBody {
     external_ref: bool,
 }
 
-/// Locates the geometry body after `<tag> (01|03|04) <attr:u15> 01 c0 <class> <flag> ... <color:u15> <layer:u15>`
+/// Locates the geometry body after `<tag> (01|03|04) <attr:short> 01 c0 <class> <flag> ... <color:short> <layer:short>`
 /// inside a `model` `POINT`, `Line`, or `ARC` object.
 fn find_entity_body(bytes: &[u8], tag: u8) -> Option<EntityBody> {
     let mut at = 0_usize;
@@ -776,26 +796,26 @@ fn find_entity_body(bytes: &[u8], tag: u8) -> Option<EntityBody> {
         let next_at = at.checked_add(1)?;
         if bytes[at] == tag && matches!(bytes.get(next_at), Some(0x01 | 0x03 | 0x04)) {
             let mut hdr = at.checked_add(2)?;
-            let attr = read_compact_u15(bytes, &mut hdr);
+            let attr = read_short(bytes, &mut hdr);
             let attr_ok = match attr {
-                Some(0x03 | 0x04 | 0x07) => true,
-                Some(v) if v >= 0x80 => true,
-                _ => false,
+                Some(2 | 3 | 6) => true,
+                Some(attr) => attr >= 128,
+                None => false,
             };
             if attr_ok
                 && hdr.checked_add(2).and_then(|end| bytes.get(hdr..end)) == Some(&[0x01, 0xc0])
             {
                 let after_c0 = hdr.checked_add(2)?;
-                let external_ref = attr == Some(0x03)
+                let external_ref = attr == Some(2)
                     && after_c0.checked_add(1).and_then(|i| bytes.get(i)) == Some(&0x10);
                 for gap in 2_usize..=4 {
                     let Some(mut cursor) = after_c0.checked_add(gap) else {
                         continue;
                     };
-                    if read_compact_u15(bytes, &mut cursor).is_none() {
+                    if read_short(bytes, &mut cursor).is_none() {
                         continue;
                     }
-                    if read_compact_u15(bytes, &mut cursor).is_none() {
+                    if read_short(bytes, &mut cursor).is_none() {
                         continue;
                     }
                     let body_valid = match tag {
@@ -872,7 +892,7 @@ fn parse_model_ellipse(
     if semi_major <= 0.0 || semi_minor <= 0.0 || end_angle <= start_angle {
         return None;
     }
-    if (sin_rot.portable_hypot(cos_rot) - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+    if !Vector3::new(sin_rot, cos_rot, 0.0).is_unit_within(ORTHONORMAL_TOLERANCE) {
         return None;
     }
     // Verify start and end points against the parametric ellipse equation.
@@ -1025,24 +1045,16 @@ pub(crate) fn parse_sketch_from_tol_csys(
 }
 
 fn extract_compact_ascii_name(bytes: &[u8]) -> Option<String> {
-    // A value is `03`, the length of the text and two, the text and `00`.
-    super::values_at_marker(
-        bytes,
-        &[0x03],
-        |offset| {
-            let declared = usize::from(*bytes.get(offset.checked_add(1)?)?);
-            let text_len = declared.checked_sub(2).filter(|length| *length > 0)?;
-            Some((offset.checked_add(2)?, text_len))
-        },
-        |_, text| {
-            let printable = text
-                .bytes()
-                .all(|byte| byte.is_ascii_graphic() || byte == b' ');
-            (printable && !text.trim().is_empty()).then(|| text.to_owned())
-        },
-    )
-    .into_iter()
-    .next()
+    scan::prefix_matches(bytes, &[0x03]).find_map(|mut at| {
+        let FieldString::Own(text) = read_string(bytes, &mut at)? else {
+            return None;
+        };
+        let text = std::str::from_utf8(text).ok()?;
+        let printable = text
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() || byte == b' ');
+        (printable && !text.trim().is_empty()).then(|| text.to_owned())
+    })
 }
 
 fn parse_sketch_new_sketch(
@@ -1076,10 +1088,7 @@ fn parse_sketch_new_sketch(
     let mut reference_entities = BTreeSet::new();
     if let Some(rp) = find(bytes, &SKETCH_REF_ENTITIES_MARKER) {
         let mut at = rp.checked_add(SKETCH_REF_ENTITIES_MARKER.len())?;
-        if let Some(ref_count) = read_compact_u15(bytes, &mut at)
-            .map(usize::from)
-            .and_then(|count| count.checked_sub(1))
-        {
+        if let Some(ref_count) = read_index(bytes, &mut at) {
             for _ in 0..ref_count {
                 match read_model_ref(bytes, &mut at, index) {
                     Some(ModelRef::Index(ref_idx)) => {
@@ -1101,10 +1110,7 @@ fn parse_sketch_new_sketch(
     let mut unprojected_entity_count = 0_usize;
     if let Some(gp) = find(bytes, &SKETCH_GEOM_ENTITIES_MARKER) {
         let mut at = gp.checked_add(SKETCH_GEOM_ENTITIES_MARKER.len())?;
-        if let Some(geom_count) = read_compact_u15(bytes, &mut at)
-            .map(usize::from)
-            .and_then(|count| count.checked_sub(1))
-        {
+        if let Some(geom_count) = read_index(bytes, &mut at) {
             let mut list_ok = true;
             for _ in 0..geom_count {
                 let target = match read_model_ref(bytes, &mut at, index) {
@@ -1547,6 +1553,8 @@ pub(crate) fn common_frame_datum_reference_index(payload: &[u8]) -> Option<u32> 
 const SECTION_HEADER_PREFIX: [u8; 8] = [0x00, 0x72, 0x01, 0xc0, 0x20, 0x02, 0x01, 0xc0];
 const SECTION_HEADER_SUFFIX: [u8; 5] = [0x04, 0x00, 0x80, 0x86, 0x02];
 const SECTION_HEADER_LEN: usize = 14;
+/// The width of two save numbers and a link in their longest forms.
+const SECTION_HEADER_MAX_OFFSET: usize = 9;
 #[cfg(test)]
 const SECTION_HEADER_MARKER: [u8; 14] = [
     0x00, 0x72, 0x01, 0xc0, 0x20, 0x02, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02,
@@ -1554,7 +1562,10 @@ const SECTION_HEADER_MARKER: [u8; 14] = [
 const COLLECTOR_SKETCH_OWNER_MARKER: [u8; 8] = [0x01, 0x00, 0x01, 0xaf, 0xff, 0xdf, 0x01, 0x01];
 
 fn find_section_header(bytes: &[u8]) -> Option<usize> {
-    let limit = bytes.len().checked_sub(SECTION_HEADER_LEN)?.min(6);
+    let limit = bytes
+        .len()
+        .checked_sub(SECTION_HEADER_LEN)?
+        .min(SECTION_HEADER_MAX_OFFSET);
     for pos in 0..=limit {
         if bytes.get(pos..pos.checked_add(8)?) == Some(&SECTION_HEADER_PREFIX)
             && bytes.get(pos.checked_add(9)?..pos.checked_add(SECTION_HEADER_LEN)?)

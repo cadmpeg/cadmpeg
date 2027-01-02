@@ -323,13 +323,10 @@ pub(super) fn attach(
                 let prototype = &model.structure.prototypes[prototype_index];
                 let filename = filenames.of(&prototype.name);
                 match filename {
-                    Some(filename) => {
-                        joined_filenames.push(id.clone());
-                        ctx.retain_bytes(
-                            u64_from_index(filename.len()),
-                            "NX external component filename",
-                        )?;
-                    }
+                    Some(filename) => ctx.retain_bytes(
+                        u64_from_index(filename.len()),
+                        "NX external component filename",
+                    )?,
                     None => {
                         missing_documents = missing_documents.checked_add(1).ok_or_else(|| {
                             CodecError::malformed("NX missing document count overflow")
@@ -364,6 +361,9 @@ pub(super) fn attach(
                     Storage::External(external_document(filename)),
                 );
                 external.source_name.clone_from(&name);
+                if filename.is_some() && matches!(child, PlacedChild::Roster(_)) {
+                    joined_filenames.push(external.id.clone());
+                }
                 if filename.is_none() {
                     external.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 }
@@ -412,10 +412,10 @@ pub(super) fn attach(
             )).with_entity(occurrence.as_str())
         }));
     }
-    losses.extend(joined_filenames.iter().map(|occurrence| {
+    losses.extend(joined_filenames.iter().map(|definition| {
         NxLossCode::AssemblyExternalFilenameAssumed.note(format!(
-            "{occurrence}: the NX component occurrence joins an external reference by a unique case-insensitive filename stem; the source directory remains unresolved."
-        )).with_entity(occurrence.as_str())
+            "{definition}: the NX component takes the file name of the external reference whose stem is its part name, without regard to case; the source directory remains unresolved."
+        )).with_entity(definition.as_str())
     }));
     if missing_documents != 0 {
         losses.push(NxLossCode::AssemblyExternalDocumentUnresolved.note(format!(

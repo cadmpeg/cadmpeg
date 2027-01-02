@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Find the Extrudes whose stored profile normal points against their Sketch,
-//! and the side on which their caps lie.
+//! the side on which their caps lie, and the through-all cuts whose walls do not
+//! confirm their direction.
 
 use crate::design::scope_histories::ScopeHistories;
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{changed_faces, sole};
 use crate::container::ContainerScan;
@@ -21,6 +22,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::sketches::{Sketch, SketchFrame};
 use crate::history::face_selections::extrude_selection_state;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::history_records::face_points::FacePoints;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::{
@@ -133,21 +135,27 @@ impl<'a> Inputs<'a> {
         let rows = placement.transform();
         let axis = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
         let (normal, normal_offset) = pick_normal(design.bytes, prologue)?;
-        if !opposite(normal, axis) {
-            return None;
-        }
         let sketch_entity = placement.entity_id.suffix();
-        if component_placement(design.bytes, &design.records, sketch_entity)
-            .is_some_and(|component| opposite(normal, turned(component, axis).scale(-1.0)))
-        {
+        let opposed = opposite(normal, axis)
+            && !component_placement(design.bytes, &design.records, sketch_entity)
+                .is_some_and(|component| opposite(normal, turned(component, axis).scale(-1.0)));
+        if !opposed && prologue.extent() != Some(DesignExtrudeExtent::OneSidedThroughAll) {
             return None;
         }
         let id = crate::record_ids::neutral_sketch_id(placement);
         let sketch = self.sketches.iter().find(|sketch| sketch.id == id);
-        Some(DesignExtrudeOpposedNormal {
+        let caps = sketch.and_then(|sketch| match prologue.extent()? {
+            DesignExtrudeExtent::OneSidedDistance => self.caps(extrusion, &sketch.frame),
+            DesignExtrudeExtent::OneSidedThroughAll => self.walls(extrusion, &sketch.frame),
+            _ => None,
+        });
+        let unconfirmed = extrusion.travel.operation == DesignExtrudeOperation::Cut
+            && prologue.extent() == Some(DesignExtrudeExtent::OneSidedThroughAll)
+            && caps != Some(DesignExtrudeCapSide::WithSketch);
+        (opposed || unconfirmed).then_some(DesignExtrudeOpposedNormal {
             normal,
             normal_offset,
-            caps: sketch.and_then(|sketch| self.caps(extrusion, &sketch.frame)),
+            caps,
         })
     }
 
@@ -172,9 +180,6 @@ impl<'a> Inputs<'a> {
 
     fn caps(&self, extrusion: &Extrusion<'_>, frame: &SketchFrame) -> Option<DesignExtrudeCapSide> {
         let Extrusion { scope, travel, .. } = extrusion;
-        if scope.extrude_prologue()?.extent() != Some(DesignExtrudeExtent::OneSidedDistance) {
-            return None;
-        }
         let TravelSides::One(TravelEnd::Distance { length, .. }) = &travel.sides else {
             return None;
         };
@@ -215,6 +220,61 @@ impl<'a> Inputs<'a> {
         match (capped(1.0), capped(-1.0)) {
             (true, false) => Some(DesignExtrudeCapSide::WithSketch),
             (false, true) => Some(DesignExtrudeCapSide::AgainstSketch),
+            _ => None,
+        }
+    }
+
+    fn walls(
+        &self,
+        extrusion: &Extrusion<'_>,
+        frame: &SketchFrame,
+    ) -> Option<DesignExtrudeCapSide> {
+        let Extrusion { scope, travel, .. } = extrusion;
+        if travel.operation != DesignExtrudeOperation::Cut
+            || !matches!(travel.sides, TravelSides::One(TravelEnd::ThroughAll))
+        {
+            return None;
+        }
+        let (sweep, start) = travel.sweep(frame)?;
+        let start = start?;
+        let state =
+            extrude_selection_state(scope, self.scope_histories.of(&scope.id), self.histories)?;
+        let history = &self.histories[state.history];
+        let current = &history.states()[state.state];
+        let previous = &history.states()[state.previous];
+        let changed = changed_faces(history, current, previous)?;
+        let (before, after) = history.topology(previous).zip(history.topology(current))?;
+        let points = FacePoints::new(&after);
+        let along = |point: Point3| point.vector_from(start).dot(sweep);
+        let [mut ahead, mut behind] = [false; 2];
+        for slot in changed.iter().filter(|slot| !before.faces.contains(slot)) {
+            for point in points.stated(*slot) {
+                ahead |= along(point) > self.linear_tolerance;
+                behind |= along(point) < -self.linear_tolerance;
+            }
+        }
+        // A face that the cut shortens can have a new slot too, and then lies
+        // behind the start plane without a wall of the cut there.
+        let takes_ahead = || {
+            let reach = |points: &FacePoints<'_>, slot: i64| {
+                let stated = points.stated(slot);
+                stated.into_iter().map(along).fold(0.0, f64::max)
+            };
+            let old_points = FacePoints::new(&before);
+            let kept = after.faces.iter().copied().collect::<HashSet<_>>();
+            let changed = changed.iter().copied().collect::<HashSet<_>>();
+            before.faces.iter().any(|slot| {
+                let left = match (kept.contains(slot), changed.contains(slot)) {
+                    (true, false) => return false,
+                    (true, true) => reach(&points, *slot),
+                    (false, _) => 0.0,
+                };
+                reach(&old_points, *slot) > left + self.linear_tolerance
+            })
+        };
+        match (ahead, behind) {
+            (true, false) => Some(DesignExtrudeCapSide::WithSketch),
+            (false, true) if !takes_ahead() => Some(DesignExtrudeCapSide::AgainstSketch),
             _ => None,
         }
     }

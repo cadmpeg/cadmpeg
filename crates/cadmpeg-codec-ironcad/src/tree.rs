@@ -63,6 +63,8 @@ pub(crate) struct KernelRecord<'a> {
 pub(crate) struct Tree<'a> {
     pub(crate) records: Vec<KernelRecord<'a>>,
     pub(crate) assemblies: Vec<Assembly>,
+    /// Why each record that is given up does not read.
+    pub(crate) unread: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +107,7 @@ pub(crate) fn read(payload: View<'_>) -> Result<Tree<'_>, TreeError> {
     let mut nodes: Vec<Node> = Vec::new();
     let mut closed_nodes = Vec::new();
     let mut child_nodes = Vec::new();
+    let mut unread = Vec::new();
     loop {
         while levels
             .last()
@@ -135,7 +138,18 @@ pub(crate) fn read(payload: View<'_>) -> Result<Tree<'_>, TreeError> {
             let whole = payload
                 .child(at, cursor.position())
                 .ok_or_else(|| malformed("kernel record escapes the payload"))?;
-            let mut record = kernel_record(whole)?;
+            // Its stated length is sound, so the walk goes on behind it.
+            let mut record = match kernel_record(whole) {
+                Ok(record) => record,
+                Err(error) => {
+                    unread.push(CodecError::from(error).to_string());
+                    if let Some(level) = levels.last_mut() {
+                        level.holds_record = true;
+                        level.after_node = None;
+                    }
+                    continue;
+                }
+            };
             record.end = whole
                 .end()
                 .checked_sub(payload.start())
@@ -190,7 +204,10 @@ pub(crate) fn read(payload: View<'_>) -> Result<Tree<'_>, TreeError> {
         }
     }
     within_parts(&mut records, &mut nodes, child_nodes);
-    Ok(assemble(records, &mut nodes, &closed_nodes))
+    Ok(Tree {
+        unread,
+        ..assemble(records, &mut nodes, &closed_nodes)
+    })
 }
 
 fn within_parts(
@@ -270,6 +287,7 @@ fn assemble<'a>(
     Tree {
         records,
         assemblies,
+        unread: Vec::new(),
     }
 }
 

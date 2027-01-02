@@ -9,11 +9,12 @@
 //! positions compared with it. Only records the decoder read are measured: a
 //! record whose annotations mark it computed (any exactness but byte-exact,
 //! other than its `tolerance`) is not. A derived unit direction of a solved
-//! carrier's frame or a derived edge parameter range leaves its record
-//! measured: the record still states the carrier. A vertex is left as stored
-//! where a missing position lies more than twice as far from it as the carrier
-//! itself does, or where that carrier distance can be neither measured nor
-//! bounded: there a range is off, not the vertex.
+//! carrier's frame, a derived edge parameter range, or a derived fit tolerance
+//! of a pcurve leaves its record measured: the record still states the
+//! carrier. A vertex is left as stored where a missing position lies more than
+//! twice as far from it as the carrier itself does, or where that carrier
+//! distance can be neither measured nor bounded: there a range is off, not the
+//! vertex.
 //!
 //! The pass measures each geometry again, at the tolerances it has widened,
 //! until a measure widens no tolerance: a widened vertex raises the allowance
@@ -925,7 +926,7 @@ fn state_vertices(
 
 const TOLERANCE: FieldName = crate::field_name!("tolerance");
 
-const MEASURED_WHEN_DERIVED: [&str; 7] = [
+const MEASURED_WHEN_DERIVED: [&str; 8] = [
     "geometry.value.direction",
     "geometry.value.axis",
     "geometry.value.ref_direction",
@@ -933,6 +934,7 @@ const MEASURED_WHEN_DERIVED: [&str; 7] = [
     "geometry.value.normal",
     "geometry.value.u_axis",
     "carrier.param_range",
+    "metadata.form.fit_tolerance",
 ];
 
 fn note_is_computed(note: &ExactnessNote) -> bool {

@@ -11,6 +11,8 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{
     Derivation, DerivationMode, Operand, PlanarCurve, SketchRelation,
 };
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 
 use super::super::super::current_members::curve_ends;
@@ -33,6 +35,11 @@ const LINK_LAST_WORDS: [u32; 2] = [0, 4];
 /// The word of an offset record whose sources are projected curves.
 const SOURCE_PROJECTED: u32 = 1;
 
+/// The length tolerance in metres, which also applies to the stored knots.
+const EPS_KNOT: f64 = EPS_OFFSET_MM / MM_PER_M;
+
+const OTHER_KNOTS: &str = "the saved spline has other knots than the projected spline";
+
 /// A sketch curve and the projected curve that its proxy embeds.
 struct Link<'s> {
     id: SketchEntityId,
@@ -42,11 +49,25 @@ struct Link<'s> {
     older_variant: bool,
 }
 
+/// Whether an offset record states that its sources are projected curves.
+pub(super) fn has_projected_source_kind(bytes: &[u8]) -> bool {
+    View::u32_le_at(bytes, offset_cns_2d::SOURCE_KIND) == Some(SOURCE_PROJECTED)
+}
+
+/// Whether an offset record states the distance zero.
+pub(super) fn has_zero_distance(bytes: &[u8]) -> bool {
+    View::f64_le_at(bytes, offset_cns_2d::DISTANCE)
+        .is_some_and(|distance| (distance * MM_PER_M).abs() <= EPS_OFFSET_MM)
+}
+
 /// How much of the projected curve a sketch curve on it states.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Extent {
     Whole,
     OtherEnds,
+    /// Both curves are splines, and their knots do not decide which part the
+    /// sketch curve is.
+    OtherKnots,
 }
 
 impl Link<'_> {
@@ -60,11 +81,60 @@ impl Link<'_> {
 
     /// `None` for a sketch curve that is not on the projected curve.
     fn extent(&self) -> Option<Extent> {
+        if let (PlanarCurve::Nurbs(projected), PlanarCurve::Nurbs(saved)) =
+            (&self.projected.curve, self.curve)
+        {
+            return match compare_splines(projected, saved) {
+                SplineMatch::Same => Some(Extent::Whole),
+                SplineMatch::OtherPoles => None,
+                SplineMatch::OtherKnots => Some(Extent::OtherKnots),
+            };
+        }
         if self.is_whole() {
             Some(Extent::Whole)
         } else {
             on_same_carrier(&self.projected.curve, self.curve).then_some(Extent::OtherEnds)
         }
+    }
+}
+
+/// How two splines agree, in the same or in the reversed direction.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SplineMatch {
+    Same,
+    OtherPoles,
+    OtherKnots,
+}
+
+fn compare_splines(a: &PcurveNurbs, b: &PcurveNurbs) -> SplineMatch {
+    let (a_knots, b_knots) = (a.knots().as_slice(), b.knots().as_slice());
+    let (a_poles, b_poles) = (a.pole_rows().raw_points(), b.pole_rows().raw_points());
+    if a_knots.len() != b_knots.len() || a_poles.len() != b_poles.len() {
+        return SplineMatch::OtherKnots;
+    }
+    let forward = a_knots
+        .iter()
+        .zip(b_knots)
+        .all(|(a, b)| (a - b).abs() <= EPS_KNOT);
+    let reversed = a_knots
+        .first()
+        .zip(b_knots.last())
+        .is_some_and(|(first, last)| {
+            a_knots
+                .iter()
+                .zip(b_knots.iter().rev())
+                .all(|(a, b)| ((a - first) - (last - b)).abs() <= EPS_KNOT)
+        });
+    if !forward && !reversed {
+        return SplineMatch::OtherKnots;
+    }
+    let close = |(p, q): (&Point2, &Point2)| (p.u - q.u).hypot(p.v - q.v) <= EPS_OFFSET_MM;
+    if (forward && a_poles.iter().zip(&b_poles).all(close))
+        || (reversed && a_poles.iter().zip(b_poles.iter().rev()).all(close))
+    {
+        SplineMatch::Same
+    } else {
+        SplineMatch::OtherPoles
     }
 }
 
@@ -117,6 +187,9 @@ fn same_planar_curve(a: &PlanarCurve, b: &PlanarCurve) -> bool {
                 (true, Some(ma), Some(mb)) => close(ma, mb),
                 _ => false,
             }
+        }
+        (PlanarCurve::Nurbs(a), PlanarCurve::Nurbs(b)) => {
+            compare_splines(a, b) == SplineMatch::Same
         }
         _ => false,
     }
@@ -208,6 +281,9 @@ fn state_projections(
             "the saved curve is not on the projected curve",
         ));
     };
+    if extents.contains(&Extent::OtherKnots) {
+        return Ok(MemberOutcome::Unread(OTHER_KNOTS));
+    }
     let mut index = 0_u32;
     for (link, extent) in links.into_iter().zip(extents) {
         if extent == Extent::Whole {
@@ -248,7 +324,13 @@ fn state_projections(
     Ok(MemberOutcome::Emitted)
 }
 
-/// A `LinkCns` or `CLSID_JLinkCns2d` record (§5.5).
+fn is_spline(curve: &PlanarCurve) -> bool {
+    matches!(curve, PlanarCurve::Nurbs(_))
+}
+
+/// A `LinkCns` or `CLSID_JLinkCns2d` record (§5.5). The kind of a linked spline
+/// is not known, so a kind without a meaning is assumed to be that of a spline
+/// where both curves are splines.
 pub(super) fn project_link(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
@@ -275,6 +357,13 @@ pub(super) fn project_link(
         LINK_LINE => is_line,
         LINK_ARC => is_circular,
         LINK_ELLIPTICAL_ARC => |curve| matches!(curve, PlanarCurve::Ellipse { .. }),
+        _ if matches!(
+            rctx.sketch.curves.get(&result),
+            Some((_, PlanarCurve::Nurbs(_)))
+        ) =>
+        {
+            is_spline
+        }
         _ => return Ok(MemberOutcome::Unread("unsupported link curve kind")),
     };
     if rctx
@@ -291,8 +380,15 @@ pub(super) fn project_link(
     if !is_kind(link.curve) {
         return Ok(MemberOutcome::Unread("unsupported operand type"));
     }
+    let spline = is_spline(link.curve);
+    if spline && !is_spline(&link.projected.curve) {
+        return Ok(MemberOutcome::Unread("unsupported link curve kind"));
+    }
     let older_variant = link.older_variant;
     let outcome = state_projections(rctx, object, vec![link])?;
+    if spline && matches!(outcome, MemberOutcome::Emitted) {
+        projected::count_operand(rctx)?;
+    }
     count_older_variant(rctx, older_variant, outcome)
 }
 
@@ -329,12 +425,17 @@ fn state_offsets(
         );
         return Ok(MemberOutcome::Emitted);
     }
-    let states_projection =
-        View::u32_le_at(object.bytes, offset_cns_2d::SOURCE_KIND) == Some(SOURCE_PROJECTED);
-    let states_zero = View::f64_le_at(object.bytes, offset_cns_2d::DISTANCE)
-        .is_some_and(|distance| (distance * MM_PER_M).abs() <= EPS_OFFSET_MM);
-    if states_projection && states_zero {
+    let states_projection = has_projected_source_kind(object.bytes);
+    if states_projection && has_zero_distance(object.bytes) {
         return state_projections(rctx, object, links);
+    }
+    if links
+        .iter()
+        .any(|link| is_spline(&link.projected.curve) && !link.is_whole())
+    {
+        return Ok(MemberOutcome::Unread(
+            "the offset of a projected spline is not decided",
+        ));
     }
     let mut distances = Vec::with_capacity(links.len());
     for link in &links {

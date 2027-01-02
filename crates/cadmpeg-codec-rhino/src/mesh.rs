@@ -16,11 +16,11 @@ use cadmpeg_core::decode::{
     u64_from_index, DecodeArena, DecodeContext, DecodePolicy, ExpandSpec, View,
 };
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::annotations::FieldName;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteBinary32;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
-use cadmpeg_ir::Exactness;
 use sha1::{Digest, Sha1};
 
 use crate::chunks::{
@@ -147,14 +147,10 @@ pub(crate) struct DecodedMesh {
 }
 
 impl DecodedMesh {
-    /// The exactness of the tessellation. The decoder splits each stored quad
-    /// into two triangles.
-    pub(crate) fn exactness(&self) -> Exactness {
-        if self.quad_count == 0 {
-            Exactness::ByteExact
-        } else {
-            Exactness::Derived
-        }
+    /// The field of the tessellation that the decoder computes. It splits each
+    /// stored quad into two triangles.
+    pub(crate) fn computed_field(&self) -> Option<FieldName> {
+        (self.quad_count != 0).then_some(cadmpeg_ir::field_name!("mesh.triangles"))
     }
 }
 
@@ -2602,6 +2598,33 @@ mod tests {
             (vec![[0, 1, 3], [1, 2, 3], [0, 1, 2]], 0)
         );
         assert_eq!(quad_face_count(&[[0, 1, 2, 3], [0, 1, 2, 2]]), 1);
+    }
+
+    #[test]
+    fn only_a_mesh_with_a_split_quad_has_derived_triangles() {
+        let quad = crate::test_support::test_archive::mesh_payload(1, 0, false, false);
+        let mut triangle = quad.clone();
+        let face = triangle
+            .windows(4)
+            .position(|window| window == [0, 2, 3, 1])
+            .expect("second face");
+        triangle[face..face + 4].copy_from_slice(&[0, 2, 3, 3]);
+        let computed = |bytes: &[u8]| {
+            decode_record(
+                bytes,
+                bytes.len(),
+                ArchiveVersion::V5,
+                "synthetic:test:tessellation#faces",
+                &[],
+            )
+            .expect("the mesh decodes")
+            .computed_field()
+        };
+        assert_eq!(
+            computed(&quad),
+            Some(cadmpeg_ir::field_name!("mesh.triangles"))
+        );
+        assert_eq!(computed(&triangle), None);
     }
 
     #[test]

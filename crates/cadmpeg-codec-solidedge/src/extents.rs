@@ -47,6 +47,7 @@ use cadmpeg_ir::scalar::{
 };
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 
+use crate::axis_source::{AxisSource, AxisSources, AxisStep};
 use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
 use crate::layout::{
     between_planes_slots, extent_slots, hole_slots, key_point_extent, multi_profile_slots,
@@ -60,7 +61,7 @@ use crate::slots::{
     has_slot_header, is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at,
     ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SLOT_HEADER_LEN,
 };
-use crate::units::MM_PER_M;
+use crate::units::{positive_mm, MM_PER_M};
 
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
 const AXIS_CLASS: &str = "CLSID_JMRefAxis";
@@ -304,14 +305,12 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
     )
 }
 
-/// A positive length stored in metres, in millimetres.
+/// [`positive_mm`] as a literal dimension.
 pub(crate) fn positive_length(
     metres: f64,
     what: &str,
 ) -> Result<Dimension<PositiveLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
+    positive_mm(metres, what).map(Dimension::Literal)
 }
 
 /// [`positive_length`] as a signed length.
@@ -908,19 +907,20 @@ fn axis(
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-) -> Result<AxisValue, String> {
+) -> Result<(AxisValue, AxisSource), String> {
     axis_at(cluster, types, object, end, AXIS_AFTER_NAME)
 }
 
 /// The axis of the `CLSID_JMRefAxis` object stored `after` bytes past the
-/// function name ending at `end` (§6.4), in millimetres.
+/// function name ending at `end` (§6.4), in millimetres, and the source that
+/// it names.
 pub(crate) fn axis_at(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
     after: usize,
-) -> Result<AxisValue, String> {
+) -> Result<(AxisValue, AxisSource), String> {
     let id = slot(object, end, after)?;
     let found = named_of_class(cluster, types, id, "axis", AXIS_CLASS)?;
     if found.bytes.get(ref_axis::MARKER).copied() != Some(ref_axis::MARKER_VALUE) {
@@ -930,7 +930,7 @@ pub(crate) fn axis_at(
         .ok_or_else(|| "the axis object does not hold finite values".to_owned())?;
     let direction = vec3_at(found.bytes, ref_axis::DIRECTION)
         .ok_or_else(|| "the axis object does not hold finite values".to_owned())?;
-    Ok(AxisValue {
+    let axis = AxisValue {
         origin: FinitePoint3::new(Point3::new(
             point.x * MM_PER_M,
             point.y * MM_PER_M,
@@ -939,7 +939,8 @@ pub(crate) fn axis_at(
         .ok_or_else(|| "the axis point is not finite".to_owned())?,
         direction: unit_axis(direction, EPS_AXIS_UNIT)
             .ok_or_else(|| "the axis direction is not a unit vector".to_owned())?,
-    })
+    };
+    Ok((axis, AxisSource::of_record(found.bytes)))
 }
 
 /// The stored finite length of the `CLSID_JMRefAxis` object at `after` bytes
@@ -998,7 +999,7 @@ fn revolve(
     selection: OrderedSelection,
     run: &ProfileRun<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<FeatureOperation, String> {
+) -> Result<(FeatureOperation, AxisSource), String> {
     let Some(profile) = run.geometry.first() else {
         return Err("the revolution has no profile geometry".to_owned());
     };
@@ -1010,7 +1011,7 @@ fn revolve(
         ));
     }
     let side = slots.scalar(SIDE_AFTER_NAME, "side", Double)?;
-    let axis = axis(cluster, types, object, end)?;
+    let (axis, source) = axis(cluster, types, object, end)?;
     let angle = slots.scalar(ANGLE_AFTER_NAME, "angle", Measure)?;
     if angle <= 0.0 || angle > std::f64::consts::TAU + EPS_FULL_TURN {
         return Err(format!("the sweep angle {angle} is not in (0, 2*pi]"));
@@ -1050,7 +1051,7 @@ fn revolve(
             object.id
         )));
     }
-    Ok(operation)
+    Ok((operation, source))
 }
 
 pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
@@ -1185,6 +1186,7 @@ pub(crate) fn project(
     types: &TypeTable,
     listed: &[Listed],
     keys: &BTreeMap<u32, BodyId>,
+    axes: &mut AxisSources<'_, '_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
@@ -1402,7 +1404,7 @@ pub(crate) fn project(
                     unread > 0 || profile_side_unread || has_draft || has_unread_second,
                 ))
             };
-            let revolved = |losses: &mut Vec<LossNote>| {
+            let mut revolved = |losses: &mut Vec<LossNote>| {
                 let stored = end
                     .checked_add(crate::sketches::PROFILE_AFTER_NAME)
                     .and_then(|at| View::u32_le_at(object.bytes, at));
@@ -1444,8 +1446,22 @@ pub(crate) fn project(
                     keys,
                 };
                 revolve(cluster, types, object, end, selection, &run, losses).map(
-                    |mut operation| {
+                    |(mut operation, source)| {
                         if let FeatureOperation::Revolve(ref mut definition) = operation {
+                            if let Some(Construction {
+                                inputs,
+                                resolved: Some(axis),
+                                ..
+                            }) = &mut definition.axis
+                            {
+                                let step = AxisStep {
+                                    object: object_id,
+                                    sketch: &sketch,
+                                    profile: stored,
+                                    subject: Subject::Whole,
+                                };
+                                *inputs = axes.inputs(ir, &step, source, axis, losses);
+                            }
                             let profiles = stored.as_slice();
                             let side =
                                 open_side::read(ir, cluster, types, object, end, profiles, &run);

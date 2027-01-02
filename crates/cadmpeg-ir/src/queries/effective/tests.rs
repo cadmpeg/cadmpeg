@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The display resolvers on small assemblies.
 
+mod marked_colours;
 mod parameters;
 
 use cadmpeg_core::serde_erase::json;
@@ -28,6 +29,8 @@ use crate::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selectio
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::products::{Occurrence, ProductDefinition, Storage};
+use crate::provenance::ExternalDocument;
+use crate::queries::placed::{placed_instances, Visited};
 use crate::references::InstanceTarget;
 use crate::topology::Color;
 use crate::transform::Transform;
@@ -1870,4 +1873,45 @@ fn an_edge_takes_the_body_of_its_second_use_where_the_first_names_no_loop() {
         super::holding_body(&cube, &AppearanceTarget::Edge(edge)),
         Some(cube.bodies[0].id.clone())
     );
+}
+
+/// A chain of sub-assemblies takes no more of the stack where it is deeper.
+#[test]
+fn a_deep_chain_of_components_walks_on_a_small_stack() {
+    const DEPTH: u32 = 3000;
+    let mut document = CadIr::empty();
+    for key in 0..=DEPTH {
+        let storage = if key == 0 {
+            Storage::File {
+                document: ExternalDocument::default(),
+                source: None,
+            }
+        } else {
+            Storage::Embedded
+        };
+        let mut part = ProductDefinition::new(definition(key), storage);
+        if key < DEPTH {
+            part.occurrences.push(occurrence(key));
+            document.model.occurrences.push(Occurrence::new(
+                occurrence(key),
+                definition(key + 1),
+                Some(shift(1.0, 0.0, 0.0)),
+            ));
+        }
+        document.model.product_definitions.push(part);
+    }
+    let walk = move || {
+        let mut deepest = None;
+        placed_instances(&document, &mut |visited| {
+            if let Visited::Placed(placed) = visited.or_as_held() {
+                deepest = Some((placed.chain.len(), placed.placement.or_from_origins()));
+            }
+        })
+        .expect("the instances resolve");
+        deepest.expect("an instance")
+    };
+    let thread = std::thread::Builder::new().stack_size(256 * 1024);
+    let (depth, at) = thread.spawn(walk).unwrap().join().unwrap();
+    assert_eq!(depth, 3000);
+    assert_eq!(translation(at), [3000.0, 0.0, 0.0]);
 }

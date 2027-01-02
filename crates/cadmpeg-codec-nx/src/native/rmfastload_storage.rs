@@ -5,7 +5,7 @@
 
 use super::om::ClassDefinition;
 use crate::container::Container;
-use crate::layout::{rmfastload_header, rmfastload_prefix};
+use crate::layout::{om_section_prefix, om_section_words};
 use crate::om::rmfastload::{Storage, TerminalAtom};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -78,11 +78,11 @@ impl StorageWire {
             return false;
         };
         let Some(header_end) =
-            crate::om::checked_relocate(self.header_source_offset, rmfastload_header::LEN)
+            crate::om::checked_relocate(self.header_source_offset, om_section_words::LEN)
         else {
             return false;
         };
-        let Some(first_header_byte) = rmfastload_prefix::PLATFORM_LENGTH
+        let Some(first_header_byte) = om_section_prefix::PLATFORM_LENGTH
             .checked_add(8_usize)
             .and_then(|offset| crate::om::checked_relocate(self.source_offset, offset))
         else {

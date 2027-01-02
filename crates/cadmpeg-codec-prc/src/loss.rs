@@ -25,6 +25,8 @@ pub(crate) enum PrcLossCode {
     GeometrySurfaceUnsupported,
     GeometryPcurveUnsupported,
     GeometryFaceIncomplete,
+    GeometryFaceOrientationUnstated,
+    GeometryParameterizationAssumed,
     GeometryLoopMalformed,
     GeometryTopologyMalformed,
     GeometryWireAdjusted,
@@ -39,6 +41,7 @@ pub(crate) enum PrcLossCode {
     TreeAttributeUnsupported,
     TreeEntityMalformed,
     StyleIndexUnresolved,
+    ColorOutOfRange,
     PictureUnreadable,
     PictureFormatUnsupported,
     PictureLimitExceeded,
@@ -124,6 +127,14 @@ impl PrcLossCode {
                 "geometry.face-incomplete",
                 LossTaxonomy::GeometryNotTransferred,
             ),
+            Self::GeometryFaceOrientationUnstated => (
+                "geometry.face-orientation-unstated",
+                LossTaxonomy::TopologyGaugeSubstituted,
+            ),
+            Self::GeometryParameterizationAssumed => (
+                "geometry.parameterization-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
             Self::GeometryLoopMalformed => (
                 "geometry.loop-malformed",
                 LossTaxonomy::SourceTopologyInvalid,
@@ -172,6 +183,10 @@ impl PrcLossCode {
             Self::TreeEntityMalformed => ("tree.entity-malformed", LossTaxonomy::DecodeDiagnostic),
             Self::StyleIndexUnresolved => (
                 "look.style-index-unresolved",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
+            Self::ColorOutOfRange => (
+                "look.color-out-of-range",
                 LossTaxonomy::MaterialNotTransferred,
             ),
             Self::PictureUnreadable => (
@@ -362,6 +377,16 @@ mod tests {
                 LossTaxonomy::GeometryNotTransferred,
             ),
             (
+                PrcLossCode::GeometryFaceOrientationUnstated,
+                "geometry.face-orientation-unstated",
+                LossTaxonomy::TopologyGaugeSubstituted,
+            ),
+            (
+                PrcLossCode::GeometryParameterizationAssumed,
+                "geometry.parameterization-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            (
                 PrcLossCode::GeometryLoopMalformed,
                 "geometry.loop-malformed",
                 LossTaxonomy::SourceTopologyInvalid,
@@ -429,6 +454,11 @@ mod tests {
             (
                 PrcLossCode::StyleIndexUnresolved,
                 "look.style-index-unresolved",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
+            (
+                PrcLossCode::ColorOutOfRange,
+                "look.color-out-of-range",
                 LossTaxonomy::MaterialNotTransferred,
             ),
             (

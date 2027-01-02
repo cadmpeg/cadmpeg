@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::bind;
-use crate::design::extrude_travel::{TravelSides, TravelStart};
+use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::{Sketch, SketchFrame};
 use crate::history::extrude_target::Inputs;
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::{distance, extrusion, travel};
 use crate::test_support::history::{
-    bounded_face_member, changed_boundary_operand, history_scope, linked_state, operand_group_wire,
-    tetrahedron_topology,
+    bounded_face_member, changed_boundary_operand, face_name_tag, history_scope, linked_state,
+    operand_group_wire, tetrahedron_topology,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
-    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalFaceSense, AsmHistoricalPlane,
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalFaceSense,
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane,
 };
 use cadmpeg_f3d_native::ids::brep_face_id;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -31,6 +32,9 @@ struct Case {
     updated: &'static [i64],
     offset: f64,
     reversed: bool,
+    /// The faces that repeat the names of the own face in full.
+    namesakes: &'static [i64],
+    end: Option<TravelEnd>,
 }
 
 const CASE: Case = Case {
@@ -38,6 +42,8 @@ const CASE: Case = Case {
     updated: &[100],
     offset: 0.0,
     reversed: false,
+    namesakes: &[],
+    end: None,
 };
 
 /// The face at which an Extrude over 2 mm starts, whose start member names the
@@ -60,6 +66,17 @@ fn started(case: &Case) -> Vec<i64> {
             face,
             forward: true,
         });
+    }
+    let recipe = changed_boundary_operand();
+    let own = &recipe.recipe_references[0];
+    for &face in case.namesakes {
+        topology
+            .persistent_subentity_tags
+            .push(AsmHistoricalPersistentSubentityTag {
+                token_integer: own.token_integer,
+                discriminator: own.discriminator,
+                ..face_name_tag(face, &own.token, &[own.design_reference])
+            });
     }
     let mut states = [2, 1]
         .map(|state_id| {
@@ -91,7 +108,6 @@ fn started(case: &Case) -> Vec<i64> {
     let mut group: DesignConstructionOperandGroup =
         json::from_value(operand_group_wire(GROUP, 42, &[110])).unwrap();
     group.record_index = 100;
-    let recipe = changed_boundary_operand();
     let mut operand = bounded_face_member(100, 110, 0);
     operand.recipe_prefix_bytes = recipe.recipe_prefix_bytes;
     operand.recipe_references = recipe.recipe_references;
@@ -116,7 +132,7 @@ fn started(case: &Case) -> Vec<i64> {
     };
     let mut travel = travel(
         DesignExtrudeOperation::Join,
-        TravelSides::One(distance(2.0)),
+        TravelSides::One(case.end.clone().unwrap_or_else(|| distance(2.0))),
     );
     travel.reversed = Some(case.reversed);
     travel.start = TravelStart::Faces {
@@ -145,7 +161,9 @@ fn started(case: &Case) -> Vec<i64> {
     let [operand] = operands;
     assert_eq!(losses.len(), operand.resolved_face_slots.len());
     let assumed = F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind();
-    assert!(losses.iter().all(|loss| loss.code == assumed));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code == assumed && loss.is_about(&operand.id)));
     operand.resolved_face_slots
 }
 
@@ -177,5 +195,38 @@ fn an_extrude_starts_at_the_named_face_that_it_changes_at_its_length_from_a_cap(
         of([5.0, 5.0, 7.0], &[100, 101]),
     ] {
         assert!(started(&refused).is_empty(), "{:?}", refused.heights);
+    }
+}
+
+#[test]
+fn an_extrude_without_a_cap_starts_at_the_one_changed_face_with_every_name() {
+    let of = |namesakes, updated| Case {
+        heights: [5.0, 8.0, 3.0],
+        namesakes,
+        updated,
+        ..CASE
+    };
+    assert_eq!(started(&of(&[100], &[100])), [100]);
+    assert_eq!(started(&of(&[100, 101], &[101])), [101]);
+    for end in [TravelEnd::ThroughAll, TravelEnd::Unread] {
+        let open = Case {
+            end: Some(end),
+            ..of(&[100, 101], &[100])
+        };
+        assert_eq!(started(&open), [100]);
+    }
+    let moved = |namesakes| Case {
+        offset: 0.5,
+        ..of(namesakes, &[100])
+    };
+    assert_eq!(started(&moved(&[100])), [100]);
+
+    for refused in [
+        of(&[100, 101], &[100, 101]),
+        of(&[101], &[100]),
+        of(&[], &[100]),
+        moved(&[100, 101]),
+    ] {
+        assert!(started(&refused).is_empty(), "{:?}", refused.namesakes);
     }
 }

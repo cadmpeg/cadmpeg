@@ -286,8 +286,8 @@ fn build_arc_curve(
     }
     // Readers may store either scaled conjugate axes (|x| = rx, |y| = ry) or
     // unit axes paired with `radius` and optional `minor_radius`.
-    let (x_in, y_in) = if (raw_x_len - 1.0).abs() <= CIRCLE_AXIS_REL_TOL
-        && (raw_y_len - 1.0).abs() <= CIRCLE_AXIS_REL_TOL
+    let (x_in, y_in) = if raw_x_in.is_unit_within(CIRCLE_AXIS_REL_TOL)
+        && raw_y_in.is_unit_within(CIRCLE_AXIS_REL_TOL)
         && arc.radius > MIN_NORM
     {
         let ry = arc

@@ -67,22 +67,33 @@ pub(super) fn chamfer(
     stated: &Stated<'_>,
     native_options: NativeOptions,
 ) -> Projected {
-    edge_dressup(
-        &value.edges,
-        value.distance,
-        holder,
-        stated,
-        |edges, size| {
-            FeatureOperation::Chamfer(Box::new(Chamfer {
-                sets: vec![ChamferSet {
-                    size: size.map(ChamferSize::Distance),
-                    ..ChamferSet::new(edges)
-                }],
-                native_options,
-                ..Chamfer::new(BlendControls::default())
-            }))
+    let edges = selections::edges(&value.edges, holder, stated).unwrap_or_else(selections::unread);
+    let length = |length| Some(Dimension::Literal(length));
+    let size = value.size.map(|size| match size {
+        operation::ChamferSize::Distance(distance) => {
+            ChamferSize::Distance(Dimension::Literal(distance))
+        }
+        operation::ChamferSize::Distances(first, second) => ChamferSize::Distances {
+            first: length(first),
+            second: length(second),
         },
-    )
+        operation::ChamferSize::DistanceAngle(distance, angle) => ChamferSize::DistanceAngle {
+            distance: length(distance),
+            angle: Some(Dimension::Literal(angle)),
+        },
+    });
+    Projected {
+        partial: value.is_incomplete(),
+        operation: FeatureOperation::Chamfer(Box::new(Chamfer {
+            sets: vec![ChamferSet {
+                size,
+                reference: selections::faces(&value.reference, holder, stated),
+                ..ChamferSet::new(edges)
+            }],
+            native_options,
+            ..Chamfer::new(BlendControls::default())
+        })),
+    }
 }
 
 fn head(form: HoleForm) -> Option<HoleHead> {

@@ -9,8 +9,16 @@
 //! a component with a stated rigid body holds every component inside it that
 //! has none of its own, and a subassembly that is stated not to be flexible
 //! holds every component inside it.
+//!
+//! Components are those of the current state ([`CadIr::current_products`]). A
+//! component without a stated placement is taken at the origin of its owner, and
+//! one whose current values the document leaves open ([`Standing`]) as its
+//! records hold it. What a side resolves to does not say so: a caller that
+//! reports it reads the instances ([`placed_instances`]).
+//!
+//! [`placed_instances`]: crate::queries::placed::placed_instances
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::TAU;
 
 use crate::design::construction::FrameAxis;
@@ -18,14 +26,16 @@ use crate::design::dimension::Dimension;
 use crate::design::feature::Feature;
 use crate::design::ops::joint::{turn_within, Meeting};
 use crate::design::ops::shared::{AxisLimits, DriveAxis, Joint, JointConnector, JointKind};
-use crate::design::selection::OccurrencePath;
+use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::CadIr;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::math::{Point3, Vector3};
 use crate::physics::PhysicsTarget;
-use crate::products::{sole, InstanceState, Occurrence, Placements};
+use crate::products::{first_listing, ProductDefinition};
 use crate::queries::design::DesignRecords;
-use crate::queries::presence::Presence;
+use crate::queries::{
+    CurrentOccurrence, CurrentProducts, Held, Holders, OccurrenceState, Placement, Shows, Standing,
+};
 use crate::scalar::UnitVector3;
 use crate::transform::Transform;
 
@@ -59,43 +69,56 @@ pub struct JointSide<'ir> {
 /// The structure of a document that resolves the sides of its joints.
 pub struct JointSides<'ir> {
     records: DesignRecords<'ir>,
-    placements: Placements<'ir>,
-    presence: Presence<'ir>,
+    products: CurrentProducts<'ir>,
+    owners: HashMap<&'ir OccurrenceId, &'ir ProductDefinition>,
+    holders: Holders<'ir>,
+    /// The entries that show each definition.
+    entries: HashMap<&'ir ProductDefinitionId, Vec<usize>>,
     rigid: BTreeSet<&'ir OccurrenceId>,
-    inflexible: BTreeSet<&'ir OccurrenceId>,
 }
+
+/// The current occurrences from a top to a component, outermost first.
+type Chain<'ir> = Vec<CurrentOccurrence<'ir>>;
 
 impl<'ir> JointSides<'ir> {
     /// Reads the structure of `ir`.
     #[must_use]
     pub fn new(ir: &'ir CadIr) -> Self {
-        let placements = Placements::new(&ir.model.product_definitions, &ir.model.occurrences);
+        let owners = first_listing(&ir.model.product_definitions, |definition| {
+            &definition.occurrences
+        });
         let mut rigid = BTreeSet::new();
+        let mut rigid_definitions = BTreeSet::new();
         for body in &ir.model.rigid_bodies {
             match &body.target.entity {
                 PhysicsTarget::Occurrence { occurrence } => {
                     rigid.insert(occurrence);
                 }
                 PhysicsTarget::Definition { definition } => {
-                    rigid.extend(placements.of(definition).iter().map(|placed| &placed.id));
+                    rigid_definitions.insert(definition);
                 }
                 PhysicsTarget::Body { .. } => {}
             }
         }
-        let inflexible = ir
-            .design
-            .scopes
-            .iter()
-            .flat_map(|scope| &scope.occurrences)
-            .filter(|(_, state)| state.flexible == Some(false))
-            .map(|(occurrence, _)| occurrence)
-            .collect();
+        let products = ir.current_products();
+        let mut entries = HashMap::<_, Vec<_>>::new();
+        for (entry, definition) in products.definitions.iter().enumerate() {
+            entries
+                .entry(&definition.stored.id)
+                .or_default()
+                .push(entry);
+            let placed = definition.occurrences.iter();
+            let placed =
+                placed.filter(|held| rigid_definitions.contains(held.state.or_as_held().prototype));
+            rigid.extend(placed.map(|held| &held.stored.id));
+        }
         Self {
             records: DesignRecords::new(ir),
-            placements,
-            presence: Presence::new(ir),
+            holders: products.holders(),
+            products,
+            owners,
+            entries,
             rigid,
-            inflexible,
         }
     }
 
@@ -113,27 +136,105 @@ impl<'ir> JointSides<'ir> {
 
     /// The definition that holds `occurrence`.
     pub(crate) fn definition(&self, occurrence: &OccurrenceId) -> Option<&'ir ProductDefinitionId> {
-        Some(&self.placements.owner(occurrence)?.id)
+        Some(&self.owners.get(occurrence)?.id)
     }
 
-    /// The occurrence that `path` ends at from `owner`, or the one that places
-    /// `owner` where there is no path.
-    fn last(
+    /// The occurrence `id` in the current state; of one that several entries
+    /// show, the first. `None` where the product does not show it.
+    pub(crate) fn current(&self, id: &OccurrenceId) -> Option<CurrentOccurrence<'ir>> {
+        match self.holders.shown.get(id).and_then(|held| held.first()) {
+            Some(held) => Some(self.products.occurrence(*held)),
+            None => self.unowned(id),
+        }
+    }
+
+    /// The occurrence `id` where no definition owns it: no state of the
+    /// document applies to it.
+    fn unowned(&self, id: &OccurrenceId) -> Option<CurrentOccurrence<'ir>> {
+        let stored = self.records.occurrences.get(id.as_str()).copied()?;
+        let stands = !self.owners.contains_key(id) && stored.suppressed != Some(true);
+        stands.then_some(CurrentOccurrence {
+            stored,
+            state: Standing::Settled(OccurrenceState {
+                placement: stored.transform.map_or(Placement::Unstated, Placement::At),
+                visible: stored.visible,
+                grounded: None,
+                flexible: None,
+                prototype: &stored.prototype,
+                shows: Shows::Unheld,
+            }),
+        })
+    }
+
+    /// The occurrences from a top to the one that `path` ends at from
+    /// `owner`, or to the one that places `owner` where there is no path.
+    fn chain(
         &self,
         owner: Option<&'ir ProductDefinitionId>,
         path: Option<&OccurrencePath>,
-    ) -> Result<&'ir Occurrence, Attached<'ir>> {
-        match path.filter(|path| !path.0.is_empty()) {
-            Some(path) => path
-                .last_occurrence_id()
-                .and_then(|id| self.records.occurrences.get(id.as_str()).copied())
-                .ok_or(Attached::Absent),
-            None => match owner.map(|owner| self.placements.of(owner)) {
-                None | Some([]) => Err(Attached::World),
-                Some([only]) => Ok(only),
-                Some([first, ..]) => Err(Attached::Repeated(&first.id)),
+    ) -> Result<Chain<'ir>, Attached<'ir>> {
+        let Some(path) = path.filter(|path| !path.0.is_empty()) else {
+            let Some(owner) = owner else {
+                return Err(Attached::World);
+            };
+            let Some(entries) = self.entries.get(owner) else {
+                let mut elsewhere = self.products.elsewhere.as_ref().or_as_held().iter();
+                let absent = elsewhere.any(|absent| &absent.id == owner);
+                return Err(if absent {
+                    Attached::Absent
+                } else {
+                    Attached::World
+                });
+            };
+            let mut placing = entries
+                .iter()
+                .filter_map(|entry| self.holders.placing.get(entry))
+                .flatten();
+            return match (placing.next(), placing.next()) {
+                (None, _) => Err(Attached::World),
+                (Some(only), None) => self.above(*only),
+                (Some(first), Some(_)) => Err(Attached::Repeated(
+                    &self.products.occurrence(*first).stored.id,
+                )),
+            };
+        };
+        let last = path.last_occurrence_id().ok_or(Attached::Absent)?;
+        let chain = self.chain_to(last)?;
+        let mut steps = path.0.iter().rev().zip(chain.iter().rev());
+        let named = steps.all(|(step, held)| match &step.occurrence {
+            StepRef::Occurrence(id) => *id == held.stored.id,
+            StepRef::Native(_) => true,
+        });
+        named.then_some(chain).ok_or(Attached::Absent)
+    }
+
+    /// The occurrences from a top to `id`.
+    fn chain_to(&self, id: &OccurrenceId) -> Result<Chain<'ir>, Attached<'ir>> {
+        match self.holders.shown.get(id).map(Vec::as_slice) {
+            None | Some([]) => match self.unowned(id) {
+                Some(alone) => Ok(vec![alone]),
+                None => Err(Attached::Absent),
             },
+            Some([only]) => self.above(*only),
+            Some([first, ..]) => Err(Attached::Repeated(
+                &self.products.occurrence(*first).stored.id,
+            )),
         }
+    }
+
+    /// The occurrences from a top to `last`.
+    fn above(&self, last: Held) -> Result<Chain<'ir>, Attached<'ir>> {
+        let mut chain = vec![self.products.occurrence(last)];
+        let mut entry = last.entry;
+        while let Some(placing) = self.holders.placing.get(&entry) {
+            let [only] = placing.as_slice() else {
+                return Err(Attached::Repeated(&chain[0].stored.id));
+            };
+            chain.push(self.products.occurrence(*only));
+            entry = only.entry;
+        }
+        chain.reverse();
+        Ok(chain)
     }
 
     /// What `path` reaches from `owner`. No path is `owner` itself.
@@ -143,21 +244,9 @@ impl<'ir> JointSides<'ir> {
         owner: Option<&'ir ProductDefinitionId>,
         path: Option<&OccurrencePath>,
     ) -> Attached<'ir> {
-        let last = match self.last(owner, path) {
-            Ok(last) => last,
-            Err(attached) => return attached,
-        };
-        match self.chain(last) {
-            None => Attached::Repeated(&last.id),
-            Some(chain) => {
-                let absent =
-                    (1..=chain.len()).any(|depth| self.presence.absence(&chain[..depth]).is_some());
-                if absent {
-                    Attached::Absent
-                } else {
-                    Attached::Component(&chain[self.holder(&chain)].id)
-                }
-            }
+        match self.chain(owner, path) {
+            Ok(chain) => Attached::Component(&chain[self.holder(&chain)].stored.id),
+            Err(attached) => attached,
         }
     }
 
@@ -170,8 +259,8 @@ impl<'ir> JointSides<'ir> {
         owner: Option<&'ir ProductDefinitionId>,
         path: Option<&OccurrencePath>,
     ) -> Option<Transform> {
-        match self.last(owner, path) {
-            Ok(last) => self.placement(Some(&last.id)),
+        match self.chain(owner, path) {
+            Ok(chain) => placed(&chain),
             Err(Attached::World) => Some(Transform::identity()),
             Err(_) => None,
         }
@@ -191,11 +280,9 @@ impl<'ir> JointSides<'ir> {
             Attached::Component(component) => Some(component),
             Attached::Repeated(_) | Attached::Absent => return None,
         };
-        let named = path
-            .and_then(OccurrencePath::last_occurrence_id)
-            .and_then(|id| self.records.occurrences.get(id.as_str()).copied());
+        let named = path.and_then(OccurrencePath::last_occurrence_id);
         let frame = match (component, named) {
-            (Some(holder), Some(named)) if *holder != named.id => {
+            (Some(holder), Some(named)) if holder != named => {
                 self.inside(holder, named)?.compose(frame).ok()?
             }
             _ => frame,
@@ -219,8 +306,7 @@ impl<'ir> JointSides<'ir> {
         let Some(component) = component else {
             return Some(Transform::identity());
         };
-        let placed = self.records.occurrences.get(component.as_str()).copied()?;
-        InstanceState::placement(&self.chain(placed)?, 0)
+        placed(&self.chain_to(component).ok()?)
     }
 
     /// The place of the second frame of `sides` in the first, without the
@@ -304,41 +390,42 @@ impl<'ir> JointSides<'ir> {
     /// The step from each frame of `joint` to where the two meet.
     #[must_use]
     pub fn meeting(&self, joint: &Joint) -> Option<Meeting> {
-        joint.meeting(|id| self.records.occurrences.get(id.as_str())?.transform)
-    }
-
-    /// The occurrences from a definition that no occurrence places down to
-    /// `occurrence`. `None` where the document places it more than once.
-    fn chain(&self, occurrence: &'ir Occurrence) -> Option<Vec<&'ir Occurrence>> {
-        if self.placements.owner(&occurrence.id).is_none() {
-            return Some(vec![occurrence]);
-        }
-        self.placements.path_to(
-            occurrence,
-            |owner| self.placements.of(&owner.id).is_empty(),
-            sole,
-        )
+        joint.meeting(|id| match self.current(id)?.state.or_as_held().placement {
+            Placement::At(placement) => Some(placement),
+            Placement::Unstated => None,
+        })
     }
 
     /// The index in `chain` of the component that its last one moves with.
-    fn holder(&self, chain: &[&Occurrence]) -> usize {
+    fn holder(&self, chain: &[CurrentOccurrence<'ir>]) -> usize {
         chain
             .iter()
-            .rposition(|step| self.rigid.contains(&step.id))
+            .rposition(|step| self.rigid.contains(&step.stored.id))
             .or_else(|| {
                 chain
                     .iter()
-                    .position(|step| self.inflexible.contains(&step.id))
+                    .position(|step| step.state.or_as_held().flexible == Some(false))
             })
             .unwrap_or(chain.len() - 1)
     }
 
     /// The place of `inner` in the coordinates of `holder`.
-    fn inside(&self, holder: &OccurrenceId, inner: &'ir Occurrence) -> Option<Transform> {
-        let chain = self.chain(inner)?;
-        let from = chain.iter().position(|step| step.id == *holder)? + 1;
-        InstanceState::placement(&chain, from)
+    fn inside(&self, holder: &OccurrenceId, inner: &OccurrenceId) -> Option<Transform> {
+        let chain = self.chain_to(inner).ok()?;
+        let from = chain.iter().position(|step| step.stored.id == *holder)? + 1;
+        placed(&chain[from..])
     }
+}
+
+/// The place of the last of `chain` in the owner of the first. `None` where
+/// the product of the placements is not finite.
+fn placed(chain: &[CurrentOccurrence<'_>]) -> Option<Transform> {
+    chain.iter().try_fold(Transform::identity(), |place, step| {
+        match step.state.or_as_held().placement {
+            Placement::At(step) => place.compose(step).ok(),
+            Placement::Unstated => Some(place),
+        }
+    })
 }
 
 /// The origin of `frame` and the unit vector of its axis `about`.

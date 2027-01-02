@@ -58,8 +58,10 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
 }
 
 #[test]
-fn stored_chamfer_dimensions_decide_the_distance() {
+fn stored_chamfer_dimensions_decide_the_size() {
+    use crate::decode::operation::{ChamferSize, Faces};
     use crate::feature::dimensions::ModelDimension;
+    let length = |value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("length");
     let mut scan = crate::test_support::empty_container_scan();
     let row = |dim_type, value| ModelDimension {
         offset: 0,
@@ -68,8 +70,21 @@ fn stored_chamfer_dimensions_decide_the_distance() {
         value,
     };
     for (rows, expected) in [
-        (vec![row(9, Some(2.5)), row(9, Some(2.5))], Some(2.5)),
-        (vec![row(9, Some(2.5)), row(9, Some(3.0))], None),
+        (
+            vec![row(9, Some(2.5)), row(9, Some(2.5))],
+            Some(ChamferSize::Distance(length(2.5))),
+        ),
+        (
+            vec![row(9, Some(2.5)), row(9, Some(3.0))],
+            Some(ChamferSize::Distances(length(2.5), length(3.0))),
+        ),
+        (
+            vec![row(9, Some(2.5)), row(21, Some(90.0))],
+            Some(ChamferSize::DistanceAngle(
+                length(2.5),
+                cadmpeg_ir::scalar::InteriorAngle::new(std::f64::consts::FRAC_PI_2).expect("angle"),
+            )),
+        ),
         (vec![row(21, Some(2.5))], None),
         (Vec::new(), None),
     ] {
@@ -83,12 +98,8 @@ fn stored_chamfer_dimensions_decide_the_distance() {
         ) else {
             panic!("chamfer");
         };
-        assert_eq!(
-            chamfer
-                .distance
-                .map(cadmpeg_ir::scalar::PositiveLength::get),
-            expected
-        );
+        assert_eq!(chamfer.size, expected);
+        assert_eq!(chamfer.reference, Faces::Unread);
     }
 }
 

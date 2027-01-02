@@ -26,14 +26,15 @@ const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
 
 #[cfg(feature = "step")]
 const FACE_HEADER: &str =
-    "face\tspace\toccurrence\tbody\tsurface\tkind\tradius_mm\tdiameter_mm\thalf_angle_rad\t\
+    "face\tspace\toccurrence\tunstated_placement\tunsettled_by\tbody\tsurface\tkind\tradius_mm\tdiameter_mm\thalf_angle_rad\t\
 major_radius_mm\tminor_radius_mm\taxial_min_mm\taxial_max_mm\taxial_extent_mm\t\
 angular_sweep_rad\tsweep_full\tarea_mm2\tboundary_length_mm\tseam_length_mm\tbbox_min_x_mm\t\
 bbox_min_y_mm\tbbox_min_z_mm\tbbox_max_x_mm\tbbox_max_y_mm\tbbox_max_z_mm\tbbox_kind\t\
 orientation\tstatus\tunavailable\tcaveats";
 
 #[cfg(feature = "step")]
-const SURFACE_HEADER: &str = "surface\tspace\toccurrence\tkind\tradius_mm\tdiameter_mm\t\
+const SURFACE_HEADER: &str =
+    "surface\tspace\toccurrence\tunstated_placement\tunsettled_by\tkind\tradius_mm\tdiameter_mm\t\
 half_angle_rad\tmajor_radius_mm\tminor_radius_mm\tcarrier_placement\tbodies\tfaces\tstatus\t\
 unavailable";
 
@@ -155,6 +156,7 @@ mod instances;
 mod mesh;
 #[cfg(feature = "step")]
 mod occurrence;
+mod product_state;
 
 #[cfg(feature = "step")]
 #[test]
@@ -579,19 +581,28 @@ fn surface_rows_hold_carrier_parameters_only() {
     assert_eq!(lines[0].join("\t"), SURFACE_HEADER);
     assert_eq!(lines.len(), 3);
     assert_eq!(
-        &lines[1][..6],
-        ["step:data:surface#16", "model", "", "cylinder", "10", "20"]
+        &lines[1][..8],
+        [
+            "step:data:surface#16",
+            "model",
+            "",
+            "",
+            "",
+            "cylinder",
+            "10",
+            "20"
+        ]
     );
-    assert_eq!(lines[1][9], "identity");
-    assert_eq!(lines[1][11], "step:data:face#46");
+    assert_eq!(lines[1][11], "identity");
+    assert_eq!(lines[1][13], "step:data:face#46");
     assert_eq!(
-        &lines[2][..5],
-        ["step:data:surface#18", "model", "", "plane", ""]
+        &lines[2][..7],
+        ["step:data:surface#18", "model", "", "", "", "plane", ""]
     );
-    assert_eq!(lines[2][11], "step:data:face#63");
+    assert_eq!(lines[2][13], "step:data:face#63");
     for row in &lines[1..] {
         assert_eq!(row.len(), lines[0].len());
-        assert_eq!(row[12], "measured");
+        assert_eq!(row[14], "measured");
     }
 
     cadmpeg()
