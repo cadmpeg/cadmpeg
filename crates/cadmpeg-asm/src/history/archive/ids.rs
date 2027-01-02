@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Opaque archive-scoped identities: archive keys, revision ordinals, entity
 //! slots, and validated revision batches.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 /// Stable logical identity of one history stream, preserved across eviction
 /// and rebuild of its [`super::RawSabArchive`].

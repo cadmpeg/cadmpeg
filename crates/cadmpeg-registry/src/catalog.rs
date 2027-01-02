@@ -1259,7 +1259,6 @@ synthetic",
     #[cfg(feature = "nwd")]
     #[test]
     fn nwd_sources_resolve_and_disambiguate_against_other_codecs() {
-        use cadmpeg_test_support::bytes::put_u32;
         use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
 
         let catalog = InputCatalog::with_builtins();
@@ -1291,6 +1290,8 @@ synthetic",
 
         #[cfg(feature = "rvt")]
         {
+            use cadmpeg_test_support::bytes::put_u32;
+
             let mut rvt_cfb = compound_fixture();
             let dir = &mut rvt_cfb[512..1024];
             directory_entry(dir, 1, "BasicFileInfo", 2, 0xffff_ffff, 1, 4096);

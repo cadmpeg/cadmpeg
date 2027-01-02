@@ -12,7 +12,14 @@
 //! preserves byte synchronization and record extents without requiring semantic
 //! decoding of each payload.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use crate::kernel_header::{BinaryHeader, KernelFamily, RefWidth};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
@@ -1171,7 +1178,7 @@ impl<'a> RawIdent<'a> {
         let Some(split) = self.bytes.len().checked_sub(5) else {
             return Ok(None);
         };
-        if self.bytes[split] != b'%' {
+        if self.bytes.get(split) != Some(&b'%') {
             return Ok(None);
         }
         let Some(index) = split
@@ -1180,7 +1187,10 @@ impl<'a> RawIdent<'a> {
         else {
             return Ok(None);
         };
-        Ok(Some((self.utf8(&self.bytes[..split])?, index)))
+        let Some(name_bytes) = self.bytes.get(..split) else {
+            return Ok(None);
+        };
+        Ok(Some((self.utf8(name_bytes)?, index)))
     }
 }
 
@@ -1691,7 +1701,11 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
             .map(|(position, _)| position)
             .take(5)
             .collect();
-        let value = |nth: usize| value_positions.get(nth).map(|&at| &record.tokens[at]);
+        let value = |nth: usize| {
+            value_positions
+                .get(nth)
+                .and_then(|&at| record.tokens.get(at))
+        };
         if !matches!(
             (value(0), value(1), value(3)),
             (
@@ -1705,11 +1719,16 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
         let Some(Token::Long(base_value)) = value(2) else {
             continue;
         };
+        let Some(&base_pos) = value_positions.get(2) else {
+            continue;
+        };
         removed.record_base(*base_value);
-        let mut drop = vec![value_positions[2]];
+        let mut drop = vec![base_pos];
         if record.head() == "body" {
-            if let Some(Token::Long(body_value)) = value(4) {
-                drop.push(value_positions[4]);
+            if let (Some(Token::Long(body_value)), Some(&body_pos)) =
+                (value(4), value_positions.get(4))
+            {
+                drop.push(body_pos);
                 removed.record_body(*body_value);
             }
         }
@@ -2731,12 +2750,16 @@ fn find_candidate_record_start(
             break;
         }
         if let Some(prev) = pos.checked_sub(1) {
-            if bytes[prev] == TERMINATOR_TAG && matches!(bytes[pos], 0x0d | 0x0e) {
-                let len = usize::from(bytes[pos.checked_add(1)?]);
+            if bytes.get(prev) == Some(&TERMINATOR_TAG)
+                && matches!(bytes.get(pos), Some(0x0d | 0x0e))
+            {
+                let len = usize::from(*bytes.get(pos.checked_add(1)?)?);
                 if (1..=64).contains(&len) {
                     if let Some(word_end) = probe_end.checked_add(len) {
                         if word_end <= limit
-                            && is_asm_record_head(&bytes[probe_end..word_end])
+                            && bytes
+                                .get(probe_end..word_end)
+                                .is_some_and(is_asm_record_head)
                             && probe_three_records(bytes, pos, limit, ref_width)
                         {
                             return Some(pos);
@@ -2978,10 +3001,10 @@ fn frame_records<G: FrameGate>(
 ) -> Result<Framed, G::Refusal> {
     let mut sink = SlabSink {
         gate,
-        tokens: Vec::with_capacity(SLAB_CHUNK_TOKENS),
+        tokens: Vec::new(),
         first: 0,
         flags: 0,
-        pending: Vec::with_capacity(256),
+        pending: Vec::new(),
         records: Vec::new(),
     };
     let mut limit = span.start;
@@ -3117,7 +3140,7 @@ fn frame_chunks(
             .and_then(|next| starts.get(next))
             .copied()
             .unwrap_or(limit);
-        frame_chunk(starts[index]..end, depth_cap, &remaining)
+        frame_chunk(*starts.get(index)?..end, depth_cap, &remaining)
     });
 
     let total: usize = chunks
@@ -3128,7 +3151,9 @@ fn frame_chunks(
     let mut chunks = starts.iter().copied().zip(chunks).peekable();
     let (mut framed, mut max_depth) = chunks.next()?.1?;
     if let Some(extra) = total.min(entity_cap).checked_sub(framed.records.len()) {
-        framed.records.reserve(extra);
+        if framed.records.try_reserve(extra).is_err() {
+            return None;
+        }
     }
     while framed.boundary.is_none() && framed.limit < limit {
         let at = framed.limit;
@@ -3742,5 +3767,52 @@ mod tests {
             assert_eq!(solved.unread_tail_loss(), None);
         })
         .unwrap();
+    }
+
+    #[test]
+    fn bogus_string_lengths_and_truncated_tokens_return_errors() {
+        for width in [RefWidth::Four, RefWidth::Eight] {
+            for tag in [0x09_u8, 0x12_u8] {
+                for len in [i64::MAX, i64::from(i32::MAX), -1, 100_000_000] {
+                    let mut bytes = vec![0x0d, 1, b'x', tag];
+                    let encoded = len.to_le_bytes();
+                    bytes.extend_from_slice(&encoded[..width.bytes()]);
+                    bytes.push(0x11);
+                    assert!(matches!(
+                        frame(&bytes, 0, bytes.len(), width),
+                        Err(super::StreamError {
+                            format: super::StreamFormat::Binary,
+                            ..
+                        })
+                    ));
+                }
+            }
+            for tag in [
+                0x02_u8, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0c, 0x0d, 0x0e, 0x12, 0x13,
+                0x14, 0x15, 0x16, 0x17,
+            ] {
+                let bytes = [tag];
+                assert!(
+                    matches!(
+                        super::lex(&bytes, 0, width),
+                        Err(super::StreamError {
+                            format: super::StreamFormat::Binary,
+                            offset: 0,
+                            ..
+                        })
+                    ),
+                    "tag {tag:#04x}"
+                );
+            }
+        }
+        let truncated_ident = [0x0d, 5, b'a', b'b'];
+        assert!(matches!(
+            super::lex(&truncated_ident, 0, RefWidth::Four),
+            Err(super::StreamError {
+                format: super::StreamFormat::Binary,
+                offset: 0,
+                ..
+            })
+        ));
     }
 }

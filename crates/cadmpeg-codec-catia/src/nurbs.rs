@@ -411,7 +411,7 @@ impl LaneRefusals {
 
     pub(crate) fn push_owned_patch_sense_inferred(&mut self, count: usize) {
         self.push_note(crate::loss::CatiaLossCode::TopologyOwnedPatchSenseInferred, format!(
-                "Inferred the face sense of {count} non-rolling-ball sheet faces from their roster member bits and carrier chart parity."
+                "Inferred the sense of {count} sheet faces from roster bits and carrier chart parity. For rosters governed by a visible-body list, assumed that one means forward and zero means reversed."
             ));
     }
 
