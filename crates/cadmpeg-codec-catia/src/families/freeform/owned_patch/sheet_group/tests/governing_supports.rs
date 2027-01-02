@@ -102,6 +102,27 @@ fn a_selected_sheet_uses_the_occurrence_side_of_each_member() {
             panic!("one face")
         };
         assert_eq!(patch.forward, forward);
+        assert!(patch.sense_inferred);
+        let mut notes = crate::nurbs::LaneRefusals::new();
+        let mut ir = CadIr::empty();
+        let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+        let outcome = crate::test_support::with_service_context(|ctx| {
+            super::super::super::transfer::append(
+                &mut ir,
+                &mut annotations,
+                sheets.patches,
+                &mut notes,
+                &mut crate::admission::FamilyEntityAdmission::new(ctx),
+                &sheets.roots,
+                (1, 0),
+            )
+        })
+        .expect("selected plane");
+        assert!(!outcome.complete_exact);
+        assert!(notes.take_notes().iter().any(|note| {
+            note.code.local_code() == "topology.owned-patch-sense-inferred"
+                && note.message.contains("visible-body list")
+        }));
     }
 }
 
