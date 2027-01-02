@@ -106,6 +106,22 @@ pub(crate) mod hole_wizard_catalog_tail_short {
     pub(crate) const SENTINEL_VALUE: u32 = 0xffff_ffff;
 }
 
+/// Byte offsets for the `hole_wizard_record_end_sentinel` record.
+///
+/// Spec §Extrusion feature objects. Record length 20 B.
+///
+/// ```text
+/// The end of a Hole Wizard record after its f64, in place of u32 `1` and eight zero bytes. Zero bytes up to the next object or the end of the stream follow it.
+/// ```
+pub(crate) mod hole_wizard_record_end_sentinel {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `sentinel` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SENTINEL: usize = 16;
+    /// Stated value of `sentinel` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const SENTINEL_VALUE: u32 = 0xffff_ffff;
+}
+
 /// Byte offsets for the `feature_input_shifted_scalar_trailer` record.
 ///
 /// Spec §2. Record length 35 B.
