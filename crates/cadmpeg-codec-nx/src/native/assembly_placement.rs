@@ -118,23 +118,9 @@ struct ParsedFrame<'a> {
 }
 
 fn matrix_atom(view: &mut View<'_>) -> Option<f64> {
-    let marker = *view.unread().first()?;
-    let value = match marker {
-        0 | 1 | 0x80 | 0x81 => {
-            view.skip(1)?;
-            match marker {
-                0 => 0.0,
-                1 => 1.0,
-                0x80 => -0.0,
-                _ => -1.0,
-            }
-        }
-        _ => {
-            let atom = crate::om::pattern::PatternAtom::read(view.unread())?;
-            view.skip(atom.raw().len())?;
-            atom.value().get()
-        }
-    };
+    let mut read = 0;
+    let value = crate::om::model_objects::read_om_scalar(view.unread(), &mut read)?;
+    view.skip(read)?;
     value.is_finite().then_some(value)
 }
 

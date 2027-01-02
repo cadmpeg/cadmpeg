@@ -640,8 +640,8 @@ four-by-four homogeneous matrix. Each of the first three rows contains three
 rotation entries and one translation entry. The fourth row contains three
 zero atoms and the weight `w`.
 
-Atoms `00`, `01`, `80`, and `81` encode positive zero, positive one,
-negative zero, and negative one. An eight-byte atom starts with a byte in
+The one-byte atoms `00`, `01`, `02`, `03`, and `04` encode 0, 1, 2, 0.5, and 0.25, and
+`80` to `84` the same values with a minus sign. An eight-byte atom starts with a byte in
 `20..3f` or `a0..bf`: add `0x10` to that byte, interpret the eight bytes as
 big-endian binary64, then divide by four. A four-byte atom starts with a
 byte in `40..5f` or `c0..df`: a four-byte atom `b0 b1 b2 b3` expands to
