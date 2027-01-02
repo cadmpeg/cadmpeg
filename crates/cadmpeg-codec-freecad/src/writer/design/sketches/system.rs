@@ -7,6 +7,8 @@
 //! rank test here is the same test its solver applies: the rank of the
 //! constraint Jacobian at the solved geometry.
 
+use cadmpeg_ir::numeric::planar::ellipse;
+
 /// The relative finite-difference step used to probe a constraint Jacobian.
 const JACOBIAN_STEP: f64 = 1e-6;
 
@@ -162,10 +164,8 @@ impl System {
         let (carrier, v) = self.values(p, geometry)?;
         let on_ellipse = |t: f64| {
             let (c, s) = (v[2].cos(), v[2].sin());
-            [
-                v[0] + v[3] * t.cos() * c - v[4] * t.sin() * s,
-                v[1] + v[3] * t.cos() * s + v[4] * t.sin() * c,
-            ]
+            let [[x, y], _] = ellipse::offsets([v[3], v[4]], t);
+            [v[0] + x * c - y * s, v[1] + x * s + y * c]
         };
         match (carrier, position) {
             (Carrier::Point, _) => Some([v[0], v[1]]),

@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::scalar::OrthonormalFrame3;
 
 /// The angle of `point` on the conic of `frame` and radii `major`, `minor`,
@@ -20,9 +21,8 @@ fn conic_angle(
     let second = *frame.binormal().as_raw();
     let axial = offset.dot(*frame.axis().as_raw());
     let angle = (offset.dot(second) / minor).atan2(offset.dot(reference) / major);
-    let on_conic = center
-        .translated(reference, major * angle.cos())
-        .translated(second, minor * angle.sin());
+    let [[x, y], _] = ellipse::offsets([major, minor], angle);
+    let on_conic = center.translated(reference, x).translated(second, y);
     (axial.abs() <= tolerance && on_conic.distance(point) <= tolerance).then_some(angle)
 }
 

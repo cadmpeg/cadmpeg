@@ -13,6 +13,7 @@ use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::{FinitePoint3, NonZeroReal};
 use std::f64::consts::TAU;
@@ -189,8 +190,7 @@ fn elliptical_section(cone: &ConeSurface, frame: &PlaneFrame) -> Option<PlanarSp
     let radius = cone.radius().get();
     let minor_radius = radius * cone.ratio().get();
     PlanarSpans::of_ellipse(center, [0.0, TAU], |angle| {
-        let (sin, cos) = angle.sin_cos();
-        let [along, across] = [radius * cos, minor_radius * sin];
+        let [[along, across], _] = ellipse::offsets([radius, minor_radius], angle);
         Point2::new(
             center.u + along * major.dot(frame.u) + across * minor.dot(frame.u),
             center.v + along * major.dot(frame.v) + across * minor.dot(frame.v),
