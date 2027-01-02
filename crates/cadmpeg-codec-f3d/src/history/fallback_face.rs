@@ -158,6 +158,7 @@ pub(super) struct Withdrawals {
     pub(super) own_names: Vec<super::face_operand_history::OwnNameFace>,
     pub(super) kept_readings: FastSet<String>,
     pub(super) deleted_candidates: FastMap<String, BTreeSet<i64>>,
+    pub(super) unnamed_faces: super::face_operand_history::UnnamedFaces,
 }
 
 impl Withdrawals {

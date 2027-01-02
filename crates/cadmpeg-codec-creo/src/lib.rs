@@ -85,6 +85,7 @@ mod reference;
 mod scalar;
 mod summary;
 mod surface;
+mod surface_row;
 mod topology;
 mod uniqueness;
 mod vecmath;

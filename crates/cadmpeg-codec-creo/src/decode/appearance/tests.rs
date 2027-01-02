@@ -413,10 +413,15 @@ fn only_an_undefined_part_owner_charges_the_owner_assumption() {
         face(&mut ir, "7", 7);
         let (ir, losses) = model(neutral(&[RGB], &[(owner, [0, 0])]), None, ir);
         assert_eq!(ir.model.appearance_bindings.len(), 1);
-        assert_eq!(
-            has(&losses, CreoLossCode::AppearancePartOwnerAssumed),
-            owner.is_none()
-        );
+        let assumed = CreoLossCode::AppearancePartOwnerAssumed.kind();
+        let named = losses
+            .iter()
+            .filter(|loss| loss.code == assumed)
+            .map(|loss| loss.entity.as_deref())
+            .collect::<Vec<_>>();
+        let binding = ir.model.appearance_bindings[0].id.as_str();
+        let expected = owner.is_none().then_some(Some(binding));
+        assert_eq!(named, expected.into_iter().collect::<Vec<_>>());
         assert!(!has(&losses, CreoLossCode::AppearanceColorUnbound));
     }
 }
