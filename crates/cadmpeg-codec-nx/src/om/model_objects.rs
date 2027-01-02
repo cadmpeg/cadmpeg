@@ -1682,7 +1682,7 @@ fn section_chains(table: &ModelObjectTable<'_>, index: usize) -> Option<Vec<usiz
     }
     let len = read_list_len(bytes, &mut at).filter(|len| *len < 64)?;
     let mut chains = Vec::new();
-    // The list ends before the first reference that names no object.
+    // discarded-value: the list ends before the first reference that names no object.
     let _ = read_refs(bytes, &mut at, index, len, |reference| {
         chains.push(reference.index()?);
         Some(())

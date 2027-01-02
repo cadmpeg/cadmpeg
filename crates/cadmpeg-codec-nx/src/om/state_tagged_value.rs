@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StateTaggedValue {
-    bytes: [u8; 5],
+    bytes: NativeBytes<[u8; 5]>,
     width: usize,
     value: u32,
 }
@@ -27,7 +27,7 @@ impl StateTaggedValue {
         let mut stored = [0; 5];
         stored.get_mut(..raw.len())?.copy_from_slice(raw);
         Some(Self {
-            bytes: stored,
+            bytes: stored.into(),
             width: raw.len(),
             value: u32::try_from(number & i64::from(u32::MAX)).ok()?,
         })

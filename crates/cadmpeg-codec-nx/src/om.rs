@@ -3272,10 +3272,8 @@ pub(crate) fn counted_record_references(
     let mut at: usize = 0;
     while at < bytes.len() {
         let list = compact::read_counted(bytes, at, |at, tail| {
-            let &[0x90, high, low] = tail.first_chunk()? else {
-                return None;
-            };
-            let value = u16::from_be_bytes([high, low]);
+            (tail.first() == Some(&0x90)).then_some(())?;
+            let value = View::u16_be_at(tail, 1)?;
             (usize::from(value) < record_count).then_some(())?;
             let offset = base_offset.checked_add(at)?;
             Some((LocatedReference { offset, value }, 3))
