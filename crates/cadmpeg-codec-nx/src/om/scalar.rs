@@ -221,20 +221,40 @@ impl PayloadScalarAtom {
         encoding: PayloadScalarEncoding,
         raw: &[u8],
     ) -> Result<Self, &'static str> {
-        let atom = super::check_wire(
+        accept_scalar(
             Self::read(raw),
-            |atom| atom.raw().len() == raw.len(),
-            "raw_values must contain complete scalar atoms",
-            "raw_values must contain exactly one scalar atom per entry",
-        )?;
-        if atom.encoding() != encoding {
-            return Err("encodings must match raw_values");
-        }
-        if atom.value().get() != value {
-            return Err("values must match raw_values");
-        }
-        Ok(atom)
+            (raw.len(), encoding, value),
+            |atom| (atom.raw().len(), atom.encoding(), atom.value().get()),
+            [
+                "raw_values must contain complete scalar atoms",
+                "raw_values must contain exactly one scalar atom per entry",
+                "encodings must match raw_values",
+                "values must match raw_values",
+            ],
+        )
     }
+}
+
+/// The atom read from a stated entry, if the entry states its width, encoding
+/// and value. The errors are for an unread atom and for each of the three.
+pub(crate) fn accept_scalar<A, E: PartialEq>(
+    atom: Option<A>,
+    stated: (usize, E, f64),
+    found: impl FnOnce(&A) -> (usize, E, f64),
+    [unread, width, encoding, value]: [&'static str; 4],
+) -> Result<A, &'static str> {
+    let atom = atom.ok_or(unread)?;
+    let found = found(&atom);
+    if found.0 != stated.0 {
+        return Err(width);
+    }
+    if found.1 != stated.1 {
+        return Err(encoding);
+    }
+    if found.2 != stated.2 {
+        return Err(value);
+    }
+    Ok(atom)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

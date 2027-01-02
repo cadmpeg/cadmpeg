@@ -527,6 +527,36 @@ pub(super) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> O
     }
 }
 
+/// Reads `count` model references relative to `self_idx`, moving `at` past
+/// them. `each` takes each reference, and says what a null one does.
+pub(super) fn read_refs(
+    bytes: &[u8],
+    at: &mut usize,
+    self_idx: usize,
+    count: usize,
+    mut each: impl FnMut(ModelRef) -> Option<()>,
+) -> Option<()> {
+    for _ in 0..count {
+        each(read_model_ref(bytes, at, self_idx)?)?;
+    }
+    Some(())
+}
+
+/// [`read_refs`] for a list in which every reference names an object.
+pub(super) fn read_named_refs(
+    bytes: &[u8],
+    at: &mut usize,
+    self_idx: usize,
+    count: usize,
+) -> Option<Vec<usize>> {
+    let mut named = Vec::new();
+    read_refs(bytes, at, self_idx, count, |reference| {
+        named.push(reference.index()?);
+        Some(())
+    })?;
+    Some(named)
+}
+
 /// Decodes a right-handed orthonormal 3x3 basis `(u, v, w)` from a
 /// `UGS::MATRIX` object.
 pub(crate) fn parse_matrix(bytes: &[u8]) -> Option<[Vector3; 3]> {
@@ -1651,11 +1681,13 @@ fn section_chains(table: &ModelObjectTable<'_>, index: usize) -> Option<Vec<usiz
         return None;
     }
     let len = read_list_len(bytes, &mut at).filter(|len| *len < 64)?;
-    Some(
-        (0..len)
-            .map_while(|_| read_model_ref(bytes, &mut at, index).and_then(ModelRef::index))
-            .collect(),
-    )
+    let mut chains = Vec::new();
+    // The list ends before the first reference that names no object.
+    let _ = read_refs(bytes, &mut at, index, len, |reference| {
+        chains.push(reference.index()?);
+        Some(())
+    });
+    Some(chains)
 }
 
 /// The five references of a chain row and the `03 00` after them.

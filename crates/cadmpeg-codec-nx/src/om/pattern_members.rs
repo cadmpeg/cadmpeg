@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::core_reader::literal;
 use super::edge_picks::only;
-use super::model_objects::{read_list_len, read_model_ref, read_state_object_id, ModelRef};
+use super::model_objects::{
+    read_list_len, read_model_ref, read_named_refs, read_refs, read_state_object_id, ModelRef,
+};
 use super::operation_chain::ObjectStarts;
 use super::operation_record::OperationPayload;
 use super::pattern::PatternInstance;
@@ -259,10 +261,8 @@ pub(super) fn optional_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
 
 /// A list of nullable references, which the caller does not need.
 fn skip_objects(bytes: &[u8], at: &mut usize, holder: usize) -> Option<()> {
-    for _ in 0..optional_len(bytes, at)? {
-        read_model_ref(bytes, at, holder)?;
-    }
-    Some(())
+    let len = optional_len(bytes, at)?;
+    read_refs(bytes, at, holder, len, |_| Some(()))
 }
 
 /// Selects `LEGACY_STATE_LEN` (14) only when no operation in the section has
@@ -341,9 +341,8 @@ fn owned_rows(
 }
 
 fn read_seed_list(payload: &[u8], at: &mut usize, holder: usize) -> Option<Vec<usize>> {
-    (0..read_list_len(payload, at)?)
-        .map(|_| object(payload, at, holder))
-        .collect()
+    let len = read_list_len(payload, at)?;
+    read_named_refs(payload, at, holder, len)
 }
 
 /// The seeds at the head of a `Pattern Feature` payload.

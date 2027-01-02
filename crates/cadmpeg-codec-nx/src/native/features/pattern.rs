@@ -468,15 +468,11 @@ impl PatternScalarWire {
         read_err: &'static str,
         mismatch_err: &'static str,
     ) -> Result<PatternValue<A, u64>, String> {
-        let scalar = crate::om::check_wire(
+        let scalar = crate::om::scalar::accept_scalar(
             A::read(&self.raw),
-            |scalar| {
-                self.encoding == scalar.encoding()
-                    && self.raw.len() == scalar.raw().len()
-                    && self.value == scalar.value()
-            },
-            read_err,
-            mismatch_err,
+            (self.raw.len(), self.encoding, self.value),
+            |scalar| (scalar.raw().len(), scalar.encoding(), scalar.value()),
+            [read_err, mismatch_err, mismatch_err, mismatch_err],
         )?;
         Ok(PatternValue {
             scalar,

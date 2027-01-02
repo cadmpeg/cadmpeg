@@ -13,9 +13,10 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
 
+use super::core_reader::literal;
 use super::model_objects::{
-    parse_model_line, project_point, read_list_len, read_model_ref, read_om_scalar,
-    ModelObjectTable, ModelRef, PLANARITY_FLOOR,
+    parse_model_line, project_point, read_list_len, read_model_ref, read_named_refs,
+    read_om_scalar, read_refs, ModelObjectTable, ModelRef, PLANARITY_FLOOR,
 };
 use super::number_token::read_short;
 
@@ -307,35 +308,23 @@ enum EntityRefs {
     Absent,
 }
 
-/// Reads `01`, a list length and that many model references, moving `at` past
-/// them and handing each to `each`.
+/// Reads `01`, a list length and the [`read_refs`] of that many references.
 fn read_ref_list(
     bytes: &[u8],
     at: &mut usize,
     self_idx: usize,
-    mut each: impl FnMut(ModelRef) -> Option<()>,
+    each: impl FnMut(ModelRef) -> Option<()>,
 ) -> Option<()> {
-    if bytes.get(*at) != Some(&0x01) {
-        return None;
-    }
-    *at = at.checked_add(1)?;
-    for _ in 0..read_list_len(bytes, at)? {
-        each(read_model_ref(bytes, at, self_idx)?)?;
-    }
-    Some(())
+    literal(bytes, at, &[0x01])?;
+    let count = read_list_len(bytes, at)?;
+    read_refs(bytes, at, self_idx, count, each)
 }
 
 /// [`read_ref_list`] for a list in which every reference names an object.
 fn read_named_ref_list(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<Vec<usize>> {
-    let mut named = Vec::new();
-    read_ref_list(bytes, at, self_idx, |reference| match reference {
-        ModelRef::Index(index) => {
-            named.push(index);
-            Some(())
-        }
-        ModelRef::Null => None,
-    })?;
-    Some(named)
+    literal(bytes, at, &[0x01])?;
+    let count = read_list_len(bytes, at)?;
+    read_named_refs(bytes, at, self_idx, count)
 }
 
 /// Reads the entity refs that start at `at` and moves `at` past them.
@@ -354,12 +343,13 @@ fn read_entity_refs_at(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<
     }
     let mut refs = Vec::with_capacity(count);
     let mut with_null = false;
-    for _ in 0..count {
-        match read_model_ref(bytes, &mut cur, self_idx)? {
+    read_refs(bytes, &mut cur, self_idx, count, |reference| {
+        match reference {
             ModelRef::Index(idx) => refs.push(idx),
             ModelRef::Null => with_null = true,
         }
-    }
+        Some(())
+    })?;
     *at = cur;
     Some(if with_null {
         EntityRefs::WithNull
@@ -1371,28 +1361,22 @@ pub(super) fn parse_sketch_constraints(
         len
     };
     let mut seen = BTreeSet::new();
-    let mut list_ok = true;
     let mut raw_records = Vec::new();
     let mut raw_bindings = Vec::new();
-    for _ in 0..count {
-        let target = match read_model_ref(sketch_bytes, &mut at, sketch_index) {
-            Some(ModelRef::Index(idx)) => idx,
-            Some(ModelRef::Null) => continue,
-            None => {
-                list_ok = false;
-                break;
-            }
+    let list = read_refs(sketch_bytes, &mut at, sketch_index, count, |reference| {
+        let Some(target) = reference.index() else {
+            return Some(());
         };
         if !seen.insert(target) {
-            continue;
+            return Some(());
         }
         let Some((bytes, source_offset)) = table.object(target) else {
             inc(&mut parsed.unread_count);
-            continue;
+            return Some(());
         };
         let Some(object_id) = table.object_id(target) else {
             inc(&mut parsed.unread_count);
-            continue;
+            return Some(());
         };
         if let Some(ConstraintHead {
             refs: Some(refs),
@@ -1468,7 +1452,8 @@ pub(super) fn parse_sketch_constraints(
         } else {
             inc(&mut parsed.unread_count);
         }
-    }
+        Some(())
+    });
 
     let has_pattern_record = raw_records
         .iter()
@@ -1579,7 +1564,7 @@ pub(super) fn parse_sketch_constraints(
         }
         parsed.vertices = emitted;
     }
-    parsed.list_decoded = list_ok;
+    parsed.list_decoded = list.is_some();
     parsed
 }
 
