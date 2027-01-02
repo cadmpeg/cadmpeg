@@ -26,12 +26,14 @@ use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, PcurveId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
     DirectionAboveEpsilon, FiniteReal, FiniteVector3, ParameterInterval, PositiveLength,
     PositiveReal,
 };
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::LoopBoundary;
 
 /// Tolerance for treating a resolved unit scale factor as identity.
@@ -427,16 +429,12 @@ fn collect_pcurve_scales(
     surface_scales: &HashMap<SurfaceId, [f64; 2]>,
     partial: &mut bool,
 ) -> HashMap<PcurveId, [f64; 2]> {
-    let face_scales: HashMap<_, Option<[f64; 2]>> = brep
+    let face_scales: HashMap<_, _, FastBuildHasher> = brep
         .faces
         .iter()
-        .map(|f| (&f.id, surface_scales.get(&f.surface).copied()))
+        .filter_map(|f| Some((&f.id, *surface_scales.get(&f.surface)?)))
         .collect();
-    let loop_scales: HashMap<_, Option<[f64; 2]>> = brep
-        .loops
-        .iter()
-        .map(|l| (&l.id, face_scales.get(&l.face).copied().flatten()))
-        .collect();
+    let loop_scales = loops_from_faces(&face_scales, &brep.loops);
 
     let mut out: HashMap<PcurveId, Option<[f64; 2]>> = HashMap::new();
     let mut record = |id: &PcurveId, scales: Option<[f64; 2]>| {
@@ -445,14 +443,14 @@ fn collect_pcurve_scales(
 
     for loop_ in &brep.loops {
         if let LoopBoundary::Vertex { pcurves, .. } = &loop_.boundary {
-            let scales = face_scales.get(&loop_.face).copied().flatten();
+            let scales = face_scales.get(&loop_.face).copied();
             for use_ in pcurves {
                 record(&use_.pcurve, scales);
             }
         }
     }
     for coedge in &brep.coedges {
-        let scales = loop_scales.get(&coedge.owner_loop).copied().flatten();
+        let scales = loop_scales.get(&coedge.owner_loop).copied();
         for use_ in &coedge.pcurves {
             record(&use_.pcurve, scales);
         }

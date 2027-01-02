@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Verify saved dimension references against the stored source topology.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonzeroVector;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::transform::Transform;
 
@@ -92,14 +94,8 @@ impl<'a> Sources<'a> {
                 .faces
                 .iter()
                 .filter_map(|face| Some((&face.id, *surface_owner.get(&face.surface)?)))
-                .collect::<BTreeMap<_, _>>();
-            let loop_owner = geometry
-                .loops
-                .iter()
-                .filter_map(|loop_record| {
-                    Some((&loop_record.id, *face_owner.get(&loop_record.face)?))
-                })
-                .collect::<BTreeMap<_, _>>();
+                .collect::<HashMap<_, _, FastBuildHasher>>();
+            let loop_owner = loops_from_faces(&face_owner, &geometry.loops);
             let mut attributed = BTreeSet::new();
             for coedge in &geometry.coedges {
                 if !missing_curve_edges.contains(&coedge.edge) {
