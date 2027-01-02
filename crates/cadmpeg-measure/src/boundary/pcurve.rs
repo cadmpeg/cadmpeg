@@ -18,7 +18,7 @@
 
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::end_order::{chain_follows, EndMisses, EndOrder};
-use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{curve_foot_plain, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::{pcurve_point_and_tangent, EvaluationFailure};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::math::period::nearest_lift;
@@ -438,7 +438,7 @@ impl<'ir> UseFrame<'_, 'ir> {
             reach: 0.0,
         };
         for seed in seeds.iter().copied().filter_map(FiniteReal::new) {
-            let foot = curve_foot(&search, target, seed, |t| {
+            let foot = curve_foot_plain(&search, target, seed, |t| {
                 let Some((point, velocity)) = soft(self.mapped_jet(eval, template, t.get()))?
                 else {
                     return Ok(None);

@@ -14,6 +14,7 @@ use crate::history::body_closures::stable_ref;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignFaceName;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::face::{prefix_operand_ordinals, DesignFaceOperand};
 
@@ -134,6 +135,56 @@ pub(in crate::history) fn own_operand_names(
             .filter_map(|face| stable_ref(face.as_str()))
             .any(admits)
     })
+}
+
+/// The names of the face that the recipe of `operand` describes. `None` where
+/// its prefix has another form, or where one of these names has a negative
+/// Design reference.
+pub(in crate::history) fn stored_own_names(
+    operand: &DesignFaceOperand,
+) -> Option<Vec<DesignFaceName>> {
+    let references = own_references(operand)?;
+    let positive = references
+        .iter()
+        .all(|reference| reference.design_reference >= 0);
+    (positive && !references.is_empty()).then(|| {
+        references
+            .into_iter()
+            .map(|reference| DesignFaceName {
+                token: reference.token.clone(),
+                token_integer: reference.token_integer,
+                discriminator: reference.discriminator,
+                design_reference: reference.design_reference,
+            })
+            .collect()
+    })
+}
+
+/// The face of the current model that the recipe of `operand` describes, where
+/// each of its names gives one face of this model. The names of the first
+/// prefix operand give the face, each other operand gives another face, and the
+/// nodes bind each of these operands.
+pub(in crate::history) fn current_own_face(operand: &DesignFaceOperand) -> Option<i64> {
+    let own = OwnOperand::read(operand)?;
+    let ordinals = prefix_operand_ordinals(&operand.recipe_references)?;
+    let mut faces = BTreeMap::<usize, i64>::new();
+    for (reference, ordinal) in operand.recipe_references.iter().zip(ordinals) {
+        let [face] = reference.candidate_faces.as_slice() else {
+            return None;
+        };
+        let slot = stable_ref(face.as_str())?;
+        let is_plain =
+            reference.design_reference >= 0 && reference.alternate_selector_faces.is_empty();
+        if !is_plain || *faces.entry(ordinal).or_insert(slot) != slot {
+            return None;
+        }
+    }
+    let bound = std::iter::once(0)
+        .chain(own.across)
+        .collect::<BTreeSet<_>>();
+    let distinct = faces.values().collect::<BTreeSet<_>>();
+    let complete = faces.keys().copied().eq(bound) && distinct.len() == faces.len();
+    faces.get(&0).copied().filter(|_| complete)
 }
 
 /// Whether the first prefix operand of `operand` names faces of `topology` and

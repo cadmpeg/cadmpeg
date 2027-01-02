@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{OccurrencePath, PickContext, PickTarget, Picked};
@@ -19,6 +20,7 @@ use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineBodySelection, DesignCombineLegacyExternalBodyIdentity, DesignCombineOperation,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_f3d_native::records::xref::XrefReference;
 
 pub(super) struct Inserted<'a> {
@@ -31,6 +33,10 @@ pub(super) struct Inserted<'a> {
     /// each one is known.
     pub(super) assets: Option<&'a BTreeSet<String>>,
     pub(super) current: BTreeMap<ProductDefinitionId, BTreeSet<BodyId>>,
+    /// The persistent names of the faces, where an Extrude names one of an
+    /// inserted design.
+    pub(super) face_tags: &'a [PersistentSubentityTag],
+    pub(super) geometry: &'a Topology,
 }
 
 struct Tool<'a> {

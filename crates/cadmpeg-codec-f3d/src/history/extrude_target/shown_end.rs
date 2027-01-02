@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Find the one-sided Extrudes whose termination group selects no face that the
-//! design holds, and take their end from the end face that they make.
+//! design holds, and take their end from the end face that they make. Where
+//! that face shows no end, keep what names the target in another occurrence.
+
+use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 
 use super::other_component::LimitFaces;
 use super::{in_group, sole, Targets};
+use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{selected_limit, FaceSelection};
@@ -13,12 +17,16 @@ use crate::design::profile_select::cap_regions::end_face;
 use crate::design::profile_select::ExtrudeProfileResolution;
 use crate::design::scope_members::Operands;
 use crate::design::sketches::Sketch;
-use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeShownEnd;
+use crate::history::face_recipe::own_name::stored_own_names;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
+    DesignExtrudeOutsideTarget, DesignExtrudeShownEnd,
+};
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 /// The face-extend option that ends an Extrude at the selected face alone,
 /// extended past its bounds.
@@ -31,18 +39,30 @@ pub(crate) struct Inputs<'a> {
     pub(crate) targets: &'a Targets,
     /// The faces in other occurrences that limit an Extrude.
     pub(crate) limit_faces: &'a LimitFaces,
+    /// The places of the groups that select in another occurrence.
+    pub(crate) places: &'a HashMap<String, LimitPlaces>,
     pub(crate) resolution: ExtrudeProfileResolution<'a>,
 }
 
-pub(crate) type ShownEnds = Vec<(String, DesignExtrudeShownEnd)>;
+#[derive(Default)]
+pub(crate) struct ShownEnds {
+    ends: Vec<(String, DesignExtrudeShownEnd)>,
+    outside: Vec<(String, DesignExtrudeOutsideTarget)>,
+}
+
+/// A termination group and its member, which selects no face.
+struct Lost<'a> {
+    group: &'a DesignConstructionOperandGroup,
+    operand: &'a DesignFaceOperand,
+}
 
 pub(crate) fn read(
     extrusions: &[Extrusion<'_>],
     inputs: &Inputs<'_>,
 ) -> Result<ShownEnds, CodecError> {
-    let mut found = Vec::new();
+    let mut found = ShownEnds::default();
     for extrusion in extrusions {
-        let Some((group_record_index, record_index)) = inputs.lost_target(extrusion)? else {
+        let Some(lost) = inputs.lost_target(extrusion)? else {
             continue;
         };
         let sketch = extrusion
@@ -55,26 +75,58 @@ pub(crate) fn read(
         };
         if let Some(height) = end_face::height(extrusion, sketch, &inputs.resolution)? {
             let end = DesignExtrudeShownEnd {
-                group_record_index,
-                record_index,
+                group_record_index: lost.group.record_index,
+                record_index: lost.operand.record_index(),
                 height,
             };
-            found.push((extrusion.scope.id.clone(), end));
+            found.ends.push((extrusion.scope.id.clone(), end));
+        } else if let Some(target) = inputs.outside(&lost, extrusion, sketch) {
+            found.outside.push((extrusion.scope.id.clone(), target));
         }
     }
     Ok(found)
 }
 
-pub(crate) fn state(scopes: &mut [DesignParameterScope], ends: ShownEnds) {
-    super::apply_extrude_state(scopes, ends, |extrude, end| {
+pub(crate) fn state(scopes: &mut [DesignParameterScope], shown: ShownEnds) {
+    super::apply_extrude_state(scopes, shown.ends, |extrude, end| {
         extrude.extrude_shown_end = Some(end);
+    });
+    super::apply_extrude_state(scopes, shown.outside, |extrude, target| {
+        extrude.extrude_outside_targets.push(target);
     });
 }
 
-impl Inputs<'_> {
+impl<'a> Inputs<'a> {
+    /// The names of a lost target in an occurrence that the root component
+    /// holds, and the plane in which the stored step ends. The Extrude works in
+    /// the root component, whose frame the stored states have.
+    fn outside(
+        &self,
+        lost: &Lost<'_>,
+        extrusion: &Extrusion<'_>,
+        sketch: &Sketch,
+    ) -> Option<DesignExtrudeOutsideTarget> {
+        let places = self.places.get(&lost.group.id)?;
+        let (own, target) = (&places.own.place, &places.target.place);
+        if places.elsewhere() || !own.keys.is_empty() || target.keys.len() != 1 {
+            return None;
+        }
+        let names = stored_own_names(lost.operand)?;
+        let (origin, end_normal) = end_face::plane(extrusion, sketch, &self.resolution)?;
+        Some(DesignExtrudeOutsideTarget {
+            group_record_index: lost.group.record_index,
+            record_index: lost.operand.record_index(),
+            own: own.clone(),
+            target: target.clone(),
+            names,
+            end_origin: FinitePoint3::new(origin)?,
+            end_normal,
+        })
+    }
+
     /// The termination group and its member, where the member is a face operand
     /// without a face, and the end has no offset from the target.
-    fn lost_target(&self, extrusion: &Extrusion<'_>) -> Result<Option<(u32, u32)>, CodecError> {
+    fn lost_target(&self, extrusion: &Extrusion<'_>) -> Result<Option<Lost<'a>>, CodecError> {
         let scope = extrusion.scope;
         let admits = scope.extrude_prologue().is_some_and(|prologue| {
             prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
@@ -119,12 +171,14 @@ impl Inputs<'_> {
                 .filter(|operand| in_group(operand, group))
                 .filter(|operand| operand.record_index() == member.value),
         );
-        let is_bare = operand.is_some_and(names_no_face);
+        let Some(operand) = operand.filter(|operand| names_no_face(operand)) else {
+            return Ok(None);
+        };
         let is_native = matches!(
             selected_limit(scope, group, self.operands)?,
             FaceSelection::Native(_)
         );
-        Ok((is_bare && is_native).then_some((group.record_index, member.value)))
+        Ok(is_native.then_some(Lost { group, operand }))
     }
 }
 

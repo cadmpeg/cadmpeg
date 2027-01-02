@@ -32,6 +32,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 mod assembly_occurrences;
 mod body_results;
 pub(super) mod body_selection;
+mod datums;
 pub(super) mod expressions;
 pub(super) mod feature_projection;
 mod lineage;
@@ -1285,24 +1286,29 @@ fn recognition_floor_loss(document: &Tolerances, recognisers_run: bool) -> Optio
     })
 }
 
+/// The operations that a history has so far.
+#[derive(Clone, Copy)]
+struct Earlier<'a> {
+    operations: &'a [Operation],
+    /// The place of each operation by its feature.
+    places: &'a BTreeMap<FeatureId, usize>,
+}
+
+impl<'a> Earlier<'a> {
+    fn operation(self, feature: &FeatureId) -> Option<&'a Operation> {
+        self.operations.get(*self.places.get(feature)?)
+    }
+}
+
 /// The edges that an operation picks, where an earlier feature of the history
 /// made each face that they name.
 fn picked_edges(
     edges: Vec<crate::native::features::FeatureEdgePick>,
     features: &BTreeMap<&str, FeatureId>,
-    earlier: &[Operation],
+    earlier: Earlier<'_>,
 ) -> Option<Vec<PickedEdge>> {
     let face = |(operation, label): (String, u32)| {
-        let feature = features.get(operation.as_str())?;
-        let maker = earlier.iter().find(|operation| operation.id == *feature)?;
-        Some(PickedFace {
-            feature: feature.clone(),
-            label,
-            curve: match &maker.definition {
-                Definition::Extrude(extrude) => extrude.sides.get(&label).cloned(),
-                _ => None,
-            },
-        })
+        picked_face(features.get(operation.as_str())?, label, earlier)
     };
     edges
         .into_iter()
@@ -1314,6 +1320,19 @@ fn picked_edges(
             })
         })
         .collect()
+}
+
+/// The face `label` of `feature`, where that is a feature of `earlier`.
+fn picked_face(feature: &FeatureId, label: u32, earlier: Earlier<'_>) -> Option<PickedFace> {
+    let maker = earlier.operation(feature)?;
+    Some(PickedFace {
+        feature: feature.clone(),
+        label,
+        curve: match &maker.definition {
+            Definition::Extrude(extrude) => extrude.sides.get(&label).cloned(),
+            _ => None,
+        },
+    })
 }
 
 fn attach_feature_operations(
@@ -1735,6 +1754,14 @@ fn attach_feature_operations(
             .or_default()
             .push(&relation.sketch_operation_label);
     }
+    let features_by_offset = labels
+        .iter()
+        .filter_map(|label| {
+            let feature = feature_ids_by_operation.get(label.id.as_str())?;
+            Some((label.source_offset, feature.clone()))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut datum_gaps = datums::DatumGaps::default();
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
     let mut sketch_curves = BTreeMap::<u32, Option<SketchEntityId>>::new();
     let unique_terminals = cadmpeg_core::decode::unique_keys(
@@ -1753,6 +1780,7 @@ fn attach_feature_operations(
                 .extend(writes.iter().copied());
         }
     }
+    let mut places = BTreeMap::new();
     for label in chronological_labels.iter().copied() {
         let source_id = feature_ids_by_operation
             .get(label.id.as_str())
@@ -1767,9 +1795,13 @@ fn attach_feature_operations(
             continue;
         };
         let id = source_id.clone();
+        let earlier = Earlier {
+            operations: &history.operations,
+            places: &places,
+        };
         let picked_edges = edge_picks
             .remove(label.id.as_str())
-            .and_then(|edges| picked_edges(edges, &feature_ids_by_operation, &history.operations));
+            .and_then(|edges| picked_edges(edges, &feature_ids_by_operation, earlier));
         let boolean_offset_store_resolution = booleans.get(label.id.as_str()).map(|operation| {
             crate::native::segments::boolean_offset_store_resolution(operation, &offset_columns)
         });
@@ -2595,6 +2627,14 @@ fn attach_feature_operations(
                 )
             }
         };
+        let definition = datums::constructed(
+            definition,
+            &label.value,
+            model_projection.datum_definitions.get(&label.source_offset),
+            &features_by_offset,
+            earlier,
+            &mut datum_gaps,
+        );
         annotations.note(&id, &stream, label.source_offset, Some("FEATURE_OPERATION"));
         annotations.exactness(&id, Exactness::Derived);
         let native_output = (!deletes_body).then_some(native_primary_body).flatten();
@@ -2637,6 +2677,9 @@ fn attach_feature_operations(
                 .collect(),
             combined,
         };
+        places
+            .entry(operation.id.clone())
+            .or_insert(history.operations.len());
         history.operations.push(operation);
         let absorbed_writes = absorbed_writes_by_owner
             .get(label.id.as_str())
@@ -2662,6 +2705,7 @@ fn attach_feature_operations(
             }
         }
     }
+    datum_gaps.charge(losses);
     let writers_by_operation = build_writers_by_operation(
         &history.operations,
         &hole_packages.internal_operations,

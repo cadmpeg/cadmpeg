@@ -465,7 +465,7 @@ fn profile_group(
                 .collect();
             DesignProfileRegionGroup {
                 region,
-                further: Vec::new(),
+                ..DesignProfileRegionGroup::default()
             }
         })
         .collect();

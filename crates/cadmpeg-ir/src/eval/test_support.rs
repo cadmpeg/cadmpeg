@@ -17,7 +17,7 @@ pub(in crate::eval) fn model_surface_second_partials_by_id(
     v: f64,
 ) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     admission.within_model(|admission| {
-        model_surface_jet(admission, index, surface, u, v, SurfaceOrder::Second, None)
+        model_surface_jet::<false>(admission, index, surface, u, v, SurfaceOrder::Second, None)
             .and_then(SurfaceJet::second_partials)
     })
 }

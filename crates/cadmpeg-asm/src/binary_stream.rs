@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The framing of a binary model stream: its header, the start of its records,
 //! and the boundary of its construction history.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use crate::kernel_header::{read_string_region, BinaryHeader, KernelFamily, RefWidth};
 

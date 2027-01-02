@@ -20,6 +20,14 @@
 //!
 //! In both widths, three `0x06`-tagged little-endian f64s (`scale`, `resabs`,
 //! `resnor`) follow the strings, then the SAB record stream.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use crate::kernel_header::{
     read_string_region, BinaryHeader, KernelFamily, KernelHeader, RefWidth,
@@ -41,9 +49,9 @@ fn declared_width(bytes: &[u8]) -> Option<RefWidth> {
     if bytes.len() < 16 || !bytes.starts_with(MAGIC_PREFIX) {
         return None;
     }
-    match bytes[14] {
-        b'4' => Some(RefWidth::Four),
-        b'8' => Some(RefWidth::Eight),
+    match bytes.get(14) {
+        Some(b'4') => Some(RefWidth::Four),
+        Some(b'8') => Some(RefWidth::Eight),
         _ => None,
     }
 }

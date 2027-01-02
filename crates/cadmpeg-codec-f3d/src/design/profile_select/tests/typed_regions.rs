@@ -10,6 +10,7 @@ mod compact_exterior;
 mod construction_rings;
 mod kind_zero_rings;
 mod lengthened_lines;
+mod lone_regions;
 mod lost_member_binding;
 mod moved_divider;
 mod new_body_sections;

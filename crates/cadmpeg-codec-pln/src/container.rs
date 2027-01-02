@@ -2,7 +2,14 @@
 //! Graphisoft `ArchiCAD` `.pln` / `.pla` header detection, `ROF FDB ` block
 //! container traversal, and container summary.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
@@ -158,7 +165,7 @@ fn parse_rof_fdb_header(bytes: &[u8]) -> Option<RofFdbHeader> {
     let block_align = read_u16_le(hdr, 0x08)?;
     let format_version = read_u16_le(hdr, 0x0A)?;
     let reserved = read_u16_le(hdr, 0x0C)?;
-    let flags = [hdr[0x0E], hdr[0x0F]];
+    let flags = [*hdr.get(0x0E)?, *hdr.get(0x0F)?];
     if block_align == 0 || !block_align.is_power_of_two() || block_align > 4096 {
         return None;
     }
@@ -342,14 +349,7 @@ pub(crate) fn open(
                 "ROF FDB header is not followed by a valid BL or ZBLK record".to_owned(),
             ));
         }
-        return Ok(open_rof_fdb(
-            ctx,
-            bytes,
-            file_len,
-            header,
-            scan_payloads,
-            work,
-        ));
+        return open_rof_fdb(ctx, bytes, file_len, header, scan_payloads, work);
     }
 
     if let Some(tag) = detect_legacy_archicad(bytes) {
@@ -390,7 +390,7 @@ fn open_rof_fdb(
     header: RofFdbHeader,
     scan_payloads: bool,
     work: &WorkBudget,
-) -> OpenedContainer {
+) -> Result<OpenedContainer, CodecError> {
     let align = usize::from(header.block_align);
     let mut kind_counts: BTreeMap<u16, usize> = BTreeMap::new();
     let mut zblk_records = Vec::new();
@@ -419,7 +419,9 @@ fn open_rof_fdb(
         };
         records = next_records;
 
-        let rem = &bytes[off..];
+        let Some(rem) = bytes.get(off..) else {
+            break;
+        };
         if rem.len() >= 16 && rem.starts_with(BL_TAG) {
             let Some(npara) = read_u32_le(rem, 2) else {
                 if let Some(next) = noncanonical_count.checked_add(1) {
@@ -450,9 +452,11 @@ fn open_rof_fdb(
                     )));
                 break;
             }
-            let block = &rem[..size];
+            let Some(block) = rem.get(..size) else {
+                break;
+            };
             let kind = read_u16_le(block, 6).unwrap_or(0);
-            let header_version = block[8];
+            let header_version = block.get(8).copied().unwrap_or(0);
             if header_version != 1 {
                 if let Some(next) = noncanonical_count.checked_add(1) {
                     noncanonical_count = next;
@@ -474,7 +478,7 @@ fn open_rof_fdb(
             *entry = next_kind_count;
 
             if scan_payloads {
-                metadata::inspect_bl_block(ctx, u64_from_index(off), kind, block, &mut stats);
+                metadata::inspect_bl_block(ctx, u64_from_index(off), kind, block, &mut stats)?;
             }
 
             let Some(next_off) = off.checked_add(size) else {
@@ -614,7 +618,12 @@ fn open_rof_fdb(
                         "ZBLK expansion cap reached at offset 0x{off:x}; skipping decompression"
                     )));
                 } else {
-                    match expand_zblk(ctx, &chunk_slices, declared_uncomp) {
+                    match ctx.run_part(|| {
+                        expand_zblk(ctx, &chunk_slices, declared_uncomp).map_err(|err| match err {
+                            quicklz::QlzError::Context(ce) => ce,
+                            other => CodecError::malformed(other),
+                        })
+                    })? {
                         Ok(joined) => {
                             if let Some(sum) =
                                 total_expanded_bytes.checked_add(u64_from_index(joined.len()))
@@ -634,7 +643,7 @@ fn open_rof_fdb(
                                         remaining_budget,
                                         &mut kind_counts,
                                         &mut stats,
-                                    );
+                                    )?;
                                     z_inner_bl = count;
                                     if let Some(next_inner) = inner_bl_count.checked_add(count) {
                                         inner_bl_count = next_inner;
@@ -700,7 +709,7 @@ fn open_rof_fdb(
             )));
     }
 
-    OpenedContainer {
+    Ok(OpenedContainer {
         generation: PlnGeneration::RofFdbV2,
         file_len,
         header: Some(header),
@@ -722,7 +731,7 @@ fn open_rof_fdb(
         preview_jpeg_count: stats.preview_jpeg_count,
         preview_jpeg_bytes: stats.preview_jpeg_bytes,
         losses: stats.losses,
-    }
+    })
 }
 
 fn parse_root_block(block: &[u8]) -> Option<RootBlockInfo> {
@@ -787,52 +796,56 @@ fn walk_inner_bl_blocks(
     budget: usize,
     kind_counts: &mut BTreeMap<u16, usize>,
     stats: &mut PayloadStats,
-) -> (usize, bool) {
+) -> Result<(usize, bool), CodecError> {
     let mut bo = 0_usize;
     let mut count = 0_usize;
     while bo < joined.len() {
         if count >= budget {
-            return (count, true);
+            return Ok((count, true));
         }
-        let rem = &joined[bo..];
+        let Some(rem) = joined.get(bo..) else {
+            return Ok((count, false));
+        };
         if rem.len() < 16 || !rem.starts_with(BL_TAG) {
             stats
                 .losses
                 .push(PlnLossCode::ContainerNoncanonical.note(format!(
                 "decompressed ZBLK at offset 0x{zblk_offset:x} contains non-BL bytes at +0x{bo:x}"
             )));
-            return (count, false);
+            return Ok((count, false));
         }
         let Some(npara) = read_u32_le(rem, 2) else {
-            return (count, false);
+            return Ok((count, false));
         };
         let Some(size) = index_from_u32(npara).checked_mul(align) else {
-            return (count, false);
+            return Ok((count, false));
         };
         if size < 16 || size > rem.len() {
             stats.losses.push(PlnLossCode::ContainerNoncanonical.note(format!(
                 "inner BL block inside ZBLK at offset 0x{zblk_offset:x} +0x{bo:x} exceeds unpacked payload"
             )));
-            return (count, false);
+            return Ok((count, false));
         }
-        let block = &rem[..size];
+        let Some(block) = rem.get(..size) else {
+            return Ok((count, false));
+        };
         let kind = read_u16_le(block, 6).unwrap_or(0);
         let entry = kind_counts.entry(kind).or_insert(0);
         let Some(next_kind_count) = entry.checked_add(1) else {
-            return (count, false);
+            return Ok((count, false));
         };
         *entry = next_kind_count;
-        metadata::inspect_bl_block(ctx, zblk_offset, kind, block, stats);
+        metadata::inspect_bl_block(ctx, zblk_offset, kind, block, stats)?;
         let Some(next_count) = count.checked_add(1) else {
-            return (count, false);
+            return Ok((count, false));
         };
         count = next_count;
         let Some(next_bo) = bo.checked_add(size) else {
-            return (count, false);
+            return Ok((count, false));
         };
         bo = next_bo;
     }
-    (count, true)
+    Ok((count, true))
 }
 
 pub(crate) fn declared_entries(opened: &OpenedContainer) -> Vec<(NonBlankString, String)> {
@@ -858,10 +871,14 @@ pub(crate) fn declared_entries(opened: &OpenedContainer) -> Vec<(NonBlankString,
 
 pub(crate) fn format_guid(bytes: [u8; 16]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(32);
+    let mut out = String::new();
     for b in bytes {
-        out.push(char::from(HEX[usize::from(b >> 4)]));
-        out.push(char::from(HEX[usize::from(b & 0x0F)]));
+        if let Some(&hi) = HEX.get(usize::from(b >> 4)) {
+            out.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX.get(usize::from(b & 0x0F)) {
+            out.push(char::from(lo));
+        }
     }
     out
 }

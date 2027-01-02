@@ -10,6 +10,7 @@ use super::brep_source::{entity_slot, historical_brep_source, is_history_of_blob
 use super::linked_states::inferred_history_losses;
 use super::recipe_chains::named_body;
 use super::{finalized_documents, projection_was_finalized};
+use crate::design::decode::operands::limit_places::combine_tools::operations;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -18,8 +19,9 @@ use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 use cadmpeg_f3d_native::records::feature::combine::{
-    DesignCombineBodyNode, DesignCombineOperation,
+    DesignCombineBodyNode, DesignCombineOperation, DesignCombineToolPlaces,
 };
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
@@ -419,8 +421,11 @@ fn copies_of_tools(
     copies.into_iter().map(|(position, _)| position).collect()
 }
 
+/// Charge each body tool whose component stands several times and whose pick
+/// states no occurrence. The locators of the tool name one.
 pub(crate) fn tool_occurrence_losses(
     operands: &[DesignBodyRecipeOperand],
+    scopes: &[DesignParameterScope],
     naming_spaces: &[DesignComponentNamingSpace],
     carriers: &[DesignComponentOccurrence],
     occurrences: &[Occurrence],
@@ -428,6 +433,7 @@ pub(crate) fn tool_occurrence_losses(
     operands
         .iter()
         .filter(|operand| operand.component_body.is_some())
+        .filter(|operand| !is_located(operand, scopes))
         .filter(|operand| {
             component(operand, naming_spaces).is_some_and(|component| {
                 let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
@@ -454,6 +460,45 @@ pub(crate) fn tool_occurrence_losses(
             ))
         })
         .collect()
+}
+
+/// Whether the locators of `operand` store the places of two components.
+fn is_located(operand: &DesignBodyRecipeOperand, scopes: &[DesignParameterScope]) -> bool {
+    let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
+    scopes.iter().any(|scope| {
+        scope.record_index == operand.scope_record_index
+            && cadmpeg_f3d_native::ids::native_stream(&scope.id) == stream
+            && tool_places(scope, operand).is_some()
+    })
+}
+
+/// The places of two components that `scope` stores for the tool `operand` of a
+/// `Split` or a `Combine`.
+pub(crate) fn tool_places<'a>(
+    scope: &'a DesignParameterScope,
+    operand: &DesignBodyRecipeOperand,
+) -> Option<&'a DesignProfilePlaces> {
+    if let Some(located) = combine_tool_places(scope, operand.record_index()) {
+        return Some(&located.places);
+    }
+    let (group, _) = operand.owner.group()?;
+    let mut stored = scope.operand_places.iter();
+    stored.find(|places| places.group_record_index == group)
+}
+
+/// What the locators of the recipe tool `record` of the `Combine` `scope` name.
+pub(crate) fn combine_tool_places(
+    scope: &DesignParameterScope,
+    record: u32,
+) -> Option<&DesignCombineToolPlaces> {
+    let stored = &scope.combine_tool_places;
+    if stored.is_empty() {
+        return None;
+    }
+    let (operation, _) = operations(scope).find(|(_, selection)| *selection == record)?;
+    stored
+        .iter()
+        .find(|located| located.places.group_record_index == operation)
 }
 
 pub(super) struct OperandComponent<'a> {
@@ -487,6 +532,21 @@ fn component<'a>(
         operand.context_id.as_str(),
         naming_spaces,
     )
+}
+
+/// The UUID, in lower case, of the component that the context GUID of `operand`
+/// names.
+pub(crate) fn component_uuid(
+    operand: &DesignBodyRecipeOperand,
+    naming_spaces: &[DesignComponentNamingSpace],
+) -> Option<String> {
+    let held = component(operand, naming_spaces)?;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
+    let space = naming_spaces.iter().find(|space| {
+        space.component_record_index == held.record_index
+            && cadmpeg_f3d_native::ids::native_stream(&space.id) == stream
+    })?;
+    Some(space.context_uuid.as_str().to_ascii_lowercase())
 }
 
 pub(super) fn component_of_context<'a>(
