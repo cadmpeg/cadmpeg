@@ -875,13 +875,8 @@ impl<'ir> FaceInput<'_, 'ir> {
             alpha,
         };
         let resolved = frame.resolve(eval)?;
-        // The region refuses a procedural carrier that is periodic in v without
-        // reading a loop's shape: only the loop rows of a face state one.
-        let unread_shapes = self.work != Work::Row
-            && matches!(chart, Chart::Procedural(procedural) if procedural.periods[1].is_some());
-        if unread_shapes
-            || self.work == Work::Orientation
-                && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [Some(_), Some(_)]) || (implicit_outer && nurbs.periods.iter().any(Option::is_some)))
+        if self.work == Work::Orientation
+            && matches!(chart, Chart::Nurbs(nurbs) if matches!(nurbs.periods, [Some(_), Some(_)]) || (implicit_outer && nurbs.periods.iter().any(Option::is_some)))
         {
             return Ok(Boundary {
                 resolved,
