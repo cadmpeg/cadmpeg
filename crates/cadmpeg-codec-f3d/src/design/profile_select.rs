@@ -716,7 +716,7 @@ fn lone_regions_loss(
         "over every other region of its Sketch the step leaves material or air in its reach"
             .to_owned()
     } else {
-        format!("{idle} further region(s) of its Sketch, over which the step changes nothing, are assumed to be no part of it, although any of them can have been picked without an effect on the body")
+        format!("{idle} further region(s) of its Sketch, over which the step changes nothing, are assumed to be no part of it, although any of them can have been picked without an effect on the body, also one that a stored ring closes around")
     };
     crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed
         .note(format!(
