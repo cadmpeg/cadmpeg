@@ -10,8 +10,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 
-use super::super::{carrier_pieces_contain, refined_samples, regions_where, PlaneFrame};
-use super::{copies_another_body, holds_corners, outlines, shown_by, Change, Shown, State};
+use super::super::{carrier_pieces_contain, refined_samples, PlaneFrame};
+use super::{
+    copies_another_body, holds_corners, outlines, sample_point, shown_by, Change, Shown, State,
+};
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::atomic_regions_with;
 use crate::design::geometry::elliptical_arcs::EllipticalArcs;
@@ -23,7 +25,8 @@ use crate::design::sketches::Sketch;
 /// The regions of `stated` without those that the step of an Extrude leaves:
 /// it changes nothing over them, although its reach holds material that a Cut
 /// takes, or air that a Join takes. `None` when it leaves none of them, when it
-/// does not decide every region of the Sketch, or when it changes material off
+/// does not decide every region of the Sketch, when a region has no point that
+/// shows which region of `stated` holds it, or when the step changes material off
 /// the other regions.
 pub(in crate::design::profile_select) fn without_left_regions(
     sketch: &Sketch,
@@ -63,6 +66,14 @@ pub(in crate::design::profile_select) fn without_left_regions(
     else {
         return Ok(None);
     };
+    let points = outlines
+        .iter()
+        .enumerate()
+        .map(|(region, outline)| sample_point(&sampled, region, outline, tolerance))
+        .collect::<Option<Vec<_>>>();
+    let Some(points) = points else {
+        return Ok(None);
+    };
     let changed_regions = changed
         .iter()
         .map(|picked| picked.region)
@@ -73,9 +84,12 @@ pub(in crate::design::profile_select) fn without_left_regions(
         let Some(boundary) = boundary_segments(region, sketch, resolution) else {
             return Ok(None);
         };
-        let inside = regions_where(&sampled, |point| {
-            carrier_pieces_contain(&boundary, point, tolerance)
-        });
+        let inside = points
+            .iter()
+            .enumerate()
+            .filter(|(_, point)| carrier_pieces_contain(&boundary, **point, tolerance))
+            .map(|(part, _)| part)
+            .collect::<Vec<_>>();
         let taken = inside
             .iter()
             .filter(|part| changed_regions.contains(*part) || idle.contains(*part))
