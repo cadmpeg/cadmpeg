@@ -16,6 +16,7 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::reference::derive_reference_direction;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::analytic::{
     aabb_of, collinear, decode_face, emit, in_aabb, line_form, normal_of, on_surface, parse_tables,
@@ -532,16 +533,11 @@ pub(super) fn circle_form(row: &[[f64; 3]], center: [f64; 3], radius: f64) -> Op
         sweep += step;
     }
     let first = *radials.first()?;
-    let lift = dot(first, axis);
-    let reference = unit([
-        first[0] - lift * axis[0],
-        first[1] - lift * axis[1],
-        first[2] - lift * axis[2],
-    ])?;
+    let across = UnitVector3::normalized(axis.into())?.perpendicular_direction(first.into())?;
     let curve = CircleCurve::try_new(
         Point3::new(center[0], center[1], center[2]),
         Vector3::new(axis[0], axis[1], axis[2]),
-        Vector3::new(reference[0], reference[1], reference[2]),
+        *across.as_raw(),
         radius,
     )
     .ok()?;

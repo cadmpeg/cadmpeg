@@ -28,6 +28,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::point_cloud::PointCloud;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FinitePoint3, NonZeroReal, ParameterInterval};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
@@ -1561,23 +1562,22 @@ pub(crate) fn vec_norm(v: [f64; 3]) -> f64 {
 }
 
 pub(crate) fn ortho_ref_dir(axis: [f64; 3], hint: [f64; 3]) -> [f64; 3] {
-    let proj = sub(hint, scale_vec(axis, vec_dot(hint, axis)));
-    let len = vec_norm(proj);
-    if len.is_finite() && len > MATRIX_DET_TOL {
-        return scale_vec(proj, 1.0 / len);
-    }
-    let fallback = if axis[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
+    let across = |value: [f64; 3]| {
+        UnitVector3::normalized(axis.into())
+            .and_then(|axis| axis.perpendicular_direction_above(value.into(), MATRIX_DET_TOL))
+            .map(|across| {
+                let across = across.as_raw();
+                [across.x, across.y, across.z]
+            })
     };
-    let p = sub(fallback, scale_vec(axis, vec_dot(fallback, axis)));
-    let pl = vec_norm(p);
-    if pl > MATRIX_DET_TOL {
-        scale_vec(p, 1.0 / pl)
-    } else {
-        [1.0, 0.0, 0.0]
-    }
+    across(hint).unwrap_or_else(|| {
+        let fallback = if axis[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        across(fallback).unwrap_or(fallback)
+    })
 }
 
 pub(crate) fn rotate_around_axis(

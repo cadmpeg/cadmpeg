@@ -1445,13 +1445,7 @@ fn build_camera(view: &ViewRecord, vw: &ViewerRecord) -> Option<ViewCamera> {
         sight_raw[1] / sight_len,
         sight_raw[2] / sight_len,
     ];
-    let ul = dot(up_raw, sight);
-    let up_ortho = [
-        up_raw[0] - ul * sight[0],
-        up_raw[1] - ul * sight[1],
-        up_raw[2] - ul * sight[2],
-    ];
-    let up = UnitVector3::normalized(up_ortho.into())?;
+    let up = UnitVector3::normalized(sight.into())?.perpendicular_direction(up_raw.into())?;
     let height_ft = (bs.bounds_ft[1][1] - bs.bounds_ft[1][0]).abs();
     let projection = if vw.proj_method == Some(2) {
         let proj_dist_ft = vw

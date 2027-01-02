@@ -22,6 +22,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::products::ProductDefinition;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3, PositiveLength};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
@@ -595,24 +596,18 @@ fn orthonormal_pair(axis_raw: [f64; 3], ref_hint: Option<[f64; 3]>) -> Option<(V
             Vector3::new(0.0, 1.0, 0.0)
         }
     });
-    let dot = hint.dot(axis);
-    let proj = Vector3::new(
-        hint.x - dot * axis.x,
-        hint.y - dot * axis.y,
-        hint.z - dot * axis.z,
-    );
-    let reference = normalize_vec3([proj.x, proj.y, proj.z]).or_else(|| {
-        let fallback = if axis.x.abs() < 0.9 {
+    let direction = UnitVector3::normalized(axis)?;
+    let across = |value: Vector3| {
+        direction
+            .perpendicular_direction_above(value, MIN_VECTOR_NORM)
+            .map(|across| *across.as_raw())
+    };
+    let reference = across(hint).or_else(|| {
+        across(if axis.x.abs() < 0.9 {
             Vector3::new(1.0, 0.0, 0.0)
         } else {
             Vector3::new(0.0, 1.0, 0.0)
-        };
-        let d = fallback.dot(axis);
-        normalize_vec3([
-            fallback.x - d * axis.x,
-            fallback.y - d * axis.y,
-            fallback.z - d * axis.z,
-        ])
+        })
     })?;
     Some((axis, reference))
 }

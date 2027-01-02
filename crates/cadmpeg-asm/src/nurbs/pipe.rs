@@ -17,6 +17,7 @@ use crate::units::LEN_TO_MM;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FinitePoint3, NonZeroReal};
 
 // resource-cap: MAX_U_SPAN_RAD = 1
@@ -285,12 +286,9 @@ impl PipeFrame {
         let tangent = raw_tan.scale(1.0 / tan_len);
         let (rail_pos, _) = rail.eval_pos_der(v)?;
         let delta = rail_pos - center;
-        let perp = delta - tangent.scale(delta.dot(tangent));
-        let perp_len = perp.norm();
-        if !perp_len.is_finite() || perp_len <= MIN_RADIAL_NORM {
-            return None;
-        }
-        let normal = perp.scale(1.0 / perp_len);
+        let normal = *UnitVector3::normalized(tangent)?
+            .perpendicular_direction_above(delta, MIN_RADIAL_NORM)?
+            .as_raw();
         // Verified against native pipesur pcurves: b = sign(r) * (T × n).
         let binormal = tangent.cross(normal).scale(binormal_sign);
         Some(Self {

@@ -19,6 +19,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::interpolate;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
@@ -542,9 +543,10 @@ impl<'a> AttachedGeometry<'a> {
         if (radial.norm() - cylinder.radius().get()).abs() > self.tolerances.linear.get() {
             return Err("the picked vertex is not on the picked face");
         }
-        let away = radial
-            .unit()
-            .ok_or("the picked vertex is on the axis of the picked face")?;
+        let away = *UnitVector3::normalized(axis)
+            .and_then(|axis| axis.perpendicular_direction(from_origin))
+            .ok_or("the picked vertex is on the axis of the picked face")?
+            .as_raw();
         if !self.is_same_line(away, frame.normal) {
             return Err("its frame is not tangent to the picked face at the picked vertex");
         }

@@ -2846,15 +2846,10 @@ fn unit_or_fallback(v: Vector3, normal: Vector3) -> Result<Vector3, String> {
     let len = vec_len(v);
     if len > DEGENERATE_LEN_TOL && len.is_finite() {
         let raw = Vector3::new(v.x / len, v.y / len, v.z / len);
-        let d = raw.dot(normal);
-        let ortho = Vector3::new(
-            raw.x - d * normal.x,
-            raw.y - d * normal.y,
-            raw.z - d * normal.z,
-        );
-        let olen = vec_len(ortho);
-        if olen > DEGENERATE_LEN_TOL && olen.is_finite() {
-            return Ok(Vector3::new(ortho.x / olen, ortho.y / olen, ortho.z / olen));
+        if let Some(across) = UnitVector3::normalized(normal)
+            .and_then(|normal| normal.perpendicular_direction_above(raw, DEGENERATE_LEN_TOL))
+        {
+            return Ok(*across.as_raw());
         }
     }
     let unit_normal = UnitVector3::normalized(normal)

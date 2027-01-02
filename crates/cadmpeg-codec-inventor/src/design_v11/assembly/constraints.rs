@@ -1184,15 +1184,14 @@ fn verify_explicit_angle(
 }
 
 fn signed_angle(from: [f64; 3], to: [f64; 3], about: [f64; 3]) -> Option<f64> {
-    let about = scale(about, 1.0 / placed_norm(about)?);
-    let projected = |vector: [f64; 3]| -> Option<[f64; 3]> {
-        let unit = scale(vector, 1.0 / placed_norm(vector)?);
-        let across = sub(unit, scale(about, dot(unit, about)));
-        let length = placed_norm(across)?;
-        (length > SENSE_TOLERANCE).then(|| scale(across, 1.0 / length))
+    let about = UnitVector3::normalized(about.into())?;
+    let projected = |vector: [f64; 3]| {
+        let unit = UnitVector3::normalized(vector.into())?;
+        about.perpendicular_direction_above(*unit.as_raw(), SENSE_TOLERANCE)
     };
     let (from, to) = (projected(from)?, projected(to)?);
-    let angle = dot(cross(from, to), about).atan2(dot(from, to));
+    let (from, to) = (*from.as_raw(), *to.as_raw());
+    let angle = from.cross(to).dot(*about.as_raw()).atan2(from.dot(to));
     angle.is_finite().then_some(angle)
 }
 
