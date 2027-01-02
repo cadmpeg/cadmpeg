@@ -70,7 +70,9 @@ pub fn normalize_pre11004(
     let mut topology = RegionSynthesis::collect(primary)?;
     let legacy_surfaces = LegacySurfaceSynthesis::collect(primary, &mut topology.next_xmt)?;
 
-    let mut out = Vec::with_capacity(source.len());
+    let mut out = Vec::new();
+    // discarded-value: best-effort preallocation bounded by source.len()
+    let _ = out.try_reserve(source.len());
     write_header(&mut out);
 
     for node in primary.nodes() {
@@ -197,7 +199,8 @@ fn write_normalized_node(
                 out.push(byte);
             } else if kind == node_type::ATTRIB_DEF && field.name == "legal_owners" {
                 let mut padded = bytes.to_vec();
-                padded.resize(14, 0);
+                let pad = 14_usize.checked_sub(padded.len()).unwrap_or(0);
+                padded.extend(std::iter::repeat_with(|| 0_u8).take(pad));
                 out.extend_from_slice(padded.get(..14).unwrap_or(&padded));
             } else {
                 out.extend_from_slice(bytes);
@@ -425,7 +428,10 @@ impl RegionSynthesis {
             } else {
                 b'V'
             };
-            let mut region_xmts = Vec::with_capacity(owned.len());
+            let mut region_xmts = Vec::new();
+            region_xmts
+                .try_reserve_exact(owned.len())
+                .map_err(|_| CodecError::malformed("synthetic REGION list allocation failed"))?;
             for _ in &owned {
                 next_xmt = next_xmt
                     .checked_add(1)
@@ -662,7 +668,8 @@ fn transpose_v_major_to_u_major(
     if src.len() != expected {
         return None;
     }
-    let mut dst = Vec::with_capacity(expected);
+    let mut dst = Vec::new();
+    dst.try_reserve_exact(expected).ok()?;
     for iu in 0..n_u {
         for iv in 0..n_v {
             let start = iv
@@ -674,7 +681,7 @@ fn transpose_v_major_to_u_major(
             if !pole.iter().all(|v| v.is_finite()) {
                 return None;
             }
-            if vertex_dim == 4 && pole[3] <= 0.0 {
+            if vertex_dim == 4 && pole.get(3).is_some_and(|&w| w <= 0.0) {
                 return None;
             }
             dst.extend_from_slice(pole);

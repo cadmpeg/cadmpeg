@@ -5,7 +5,14 @@
 //! effective field list as an edit program over the base schema. Later
 //! occurrences reuse the established list.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::printable::PrintableString;
@@ -734,7 +741,10 @@ fn own_field(field: &BorrowedField<'_>) -> Result<SchemaField, CodecError> {
 }
 
 fn own_definition(kind: u16, fields: &[BorrowedField<'_>]) -> Result<SchemaPlan, CodecError> {
-    let mut owned = Vec::with_capacity(fields.len());
+    let mut owned = Vec::new();
+    owned
+        .try_reserve_exact(fields.len())
+        .map_err(|_| CodecError::Malformed("Parasolid schema field allocation failed".into()))?;
     for field in fields {
         owned.push(own_field(field)?);
     }

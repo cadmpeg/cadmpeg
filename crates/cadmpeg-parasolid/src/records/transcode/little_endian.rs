@@ -5,7 +5,14 @@
 //! the neutral-binary form. The native binary form (§9) stores each logical
 //! index as a u32 and the description length as a u16.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -53,7 +60,9 @@ pub(crate) fn transcode_to_vec(
     form: LittleEndianForm,
 ) -> Result<(Vec<u8>, Transcoded), CodecError> {
     let mut source = LittleEndian::new(stream, form);
-    let mut out = Vec::with_capacity(stream.len());
+    let mut out = Vec::new();
+    // discarded-value: best-effort preallocation bounded by caller stream.len()
+    let _ = out.try_reserve(stream.len());
     let transcoded = transcode(&mut source, |bytes| {
         out.extend_from_slice(bytes);
         Ok(())

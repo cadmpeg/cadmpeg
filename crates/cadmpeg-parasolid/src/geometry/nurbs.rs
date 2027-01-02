@@ -7,7 +7,14 @@
 //! convert from metres to millimetres; knots and parameter-space poles keep
 //! their stored values. The `sense` of the wrapping `B_SURFACE` stays with
 //! the host.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::BTreeMap;
 
@@ -378,13 +385,24 @@ fn poles<P, const DIMENSION: usize>(
         .ok_or(Refusal::Fields)?;
     let lane = count.checked_mul(dim).ok_or(Refusal::Fields)?;
     let used = vertices.get(..lane).ok_or(Refusal::Fields)?;
-    vertices[lane..]
+    vertices
+        .get(lane..)
+        .ok_or(Refusal::Fields)?
         .iter()
         .all(|value| *value == 0.0)
         .then_some(())
         .ok_or(Refusal::Fields)?;
-    let mut points = Vec::with_capacity(count);
-    let mut weights = rational.then(|| Vec::with_capacity(count));
+    let mut points = Vec::new();
+    points
+        .try_reserve_exact(count)
+        .map_err(|_| Refusal::Fields)?;
+    let mut weights = if rational {
+        let mut w = Vec::new();
+        w.try_reserve_exact(count).map_err(|_| Refusal::Fields)?;
+        Some(w)
+    } else {
+        None
+    };
     for pole in used.chunks_exact(dim) {
         let weight = weight(pole, rational)?;
         points.push(point(pole, weight));

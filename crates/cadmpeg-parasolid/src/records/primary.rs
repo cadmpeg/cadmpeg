@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The node sequence of a partition or plain stream.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use super::{
     base, node_type, positive, read_definition, AssumedFieldLists, AssumedSchema, BaseVersion,
@@ -225,7 +232,9 @@ pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, Co
         return Ok(None);
     };
     let mut schemas = BTreeMap::<u16, Rc<SchemaPlan>>::new();
-    let mut out = Vec::with_capacity(stream.len());
+    let mut out = Vec::new();
+    // discarded-value: best-effort preallocation bounded by caller stream.len()
+    let _ = out.try_reserve(stream.len());
     let Some(prefix) = stream.get(..uf_offset) else {
         return Ok(None);
     };

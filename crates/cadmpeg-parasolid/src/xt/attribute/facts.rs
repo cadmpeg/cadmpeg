@@ -10,6 +10,7 @@
 //! A terminated node sequence supplies the facts first. A payload without a
 //! terminator supplies them from the framed scan instead. [`AttributeFacts`]
 //! records which source produced the facts.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -685,7 +686,8 @@ fn resolved_field_names(
         if names.len() != definition.field_codes.len() {
             return None;
         }
-        let mut resolved = Vec::with_capacity(names.len());
+        let mut resolved = Vec::new();
+        resolved.try_reserve_exact(names.len()).ok()?;
         for name in names {
             let (entry, non_utf8) = values.name(u32::from(*name))?;
             if let Some(offset) = non_utf8 {
