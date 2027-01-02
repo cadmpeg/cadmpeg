@@ -22,7 +22,6 @@ use super::super::sweep::planes::unique_available_positional_cylinder_frame_reco
 use super::patches::{envelope_scale, PatchRanges};
 use cadmpeg_core::decode::exactly_one;
 
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 /// The sine of the angle at which the cosine is within 1e-9 of one.
 const AXIS_PARALLEL_SINE: f64 = 4.472_135_953_881_545_5e-5;
 const EPS_COORDINATE_AGREEMENT: f64 = 1.0e-9;

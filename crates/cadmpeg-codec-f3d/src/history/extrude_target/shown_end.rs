@@ -5,13 +5,13 @@
 use cadmpeg_core::CodecError;
 
 use super::other_component::LimitFaces;
-use super::{in_group, sole, Targets};
+use super::{sole, Targets};
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{selected_limit, FaceSelection};
 use crate::design::profile_select::cap_regions::end_face;
 use crate::design::profile_select::ExtrudeProfileResolution;
-use crate::design::scope_members::Operands;
+use crate::design::scope_members::{in_group, Operands};
 use crate::design::sketches::Sketch;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeShownEnd;
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
@@ -116,7 +116,7 @@ impl Inputs<'_> {
         let operand = sole(
             self.operands
                 .iter()
-                .filter(|operand| in_group(operand, group))
+                .filter(|operand| in_group(*operand, group))
                 .filter(|operand| operand.record_index() == member.value),
         );
         let is_bare = operand.is_some_and(names_no_face);
