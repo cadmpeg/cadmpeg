@@ -47,7 +47,7 @@ use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 use super::cut::{Every, MeasureRun};
 use super::frontier::{run_frontier, FrontierMode, FrontierOutcome, FrontierRun};
 use super::{face_weight, faces_by_inverted_boundary, placement_in, MeasureSession};
-use crate::body::{body_shells_open, BodyInput};
+use crate::body::{body_shells_open, every_shell_closed, BodyInput};
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemKind, PassAllowance};
 use crate::cached_values::Placement;
@@ -436,7 +436,7 @@ impl<'ir> Stage<'_, 'ir> {
             .flat_map(|body| owners.body_edges(body))
             .collect();
         self.edges(&mut measured, edges, Work::Row)?;
-        measured.closed = self.closed(&measured.edges, |body| scope.contains(body));
+        measured.closed = self.closed(&measured, |body| scope.contains(body));
         self.origins(&mut measured, scope);
         let reports_moments =
             self.measurer
@@ -475,6 +475,8 @@ impl<'ir> Stage<'_, 'ir> {
             .collect();
         let results = self.faces(&measured, &faces, Work::Body)?;
         self.keep_faces(&mut measured, &faces, results);
+        // A face on natural domain edges opens its shell.
+        measured.closed = self.closed(&measured, |body| scope.contains(body));
         self.witnesses(&mut measured)?;
         Ok(measured)
     }
@@ -501,12 +503,13 @@ impl<'ir> Stage<'_, 'ir> {
             .filter(|edge| starved.contains(edge) || !measured.edges.contains_key(edge))
             .collect();
         self.edges(measured, edges, Work::Orientation)?;
-        measured.closed = self.closed(&measured.edges, |_| true);
+        measured.closed = self.closed(measured, |_| true);
         let closed = measured.closed.clone();
         measured.origins.retain(|body, _| closed.contains(body));
         self.origins(measured, &closed);
         let results = self.faces(measured, &faces, Work::Orientation)?;
         self.keep_faces(measured, &faces, results);
+        measured.closed = self.closed(measured, |_| true);
         let coarse = faces.iter().map(|(face, _)| face.id.as_str()).collect();
         self.detail(measured, &coarse)?;
         self.witnesses(measured)
@@ -552,7 +555,7 @@ impl<'ir> Stage<'_, 'ir> {
 
     fn closed(
         &self,
-        edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
+        measured: &Measured<'ir>,
         member: impl Fn(&str) -> bool,
     ) -> BTreeSet<&'ir str> {
         let owners = &self.measurer.owners;
@@ -561,8 +564,13 @@ impl<'ir> Stage<'_, 'ir> {
             .iter()
             .filter(|body| {
                 member(body.id.as_str())
-                    && body_shells_open(owners, edges, body)
-                        .is_some_and(|(shells, open)| !shells.is_empty() && open.is_empty())
+                    && body_shells_open(owners, &measured.faces, &measured.edges, body).is_some_and(
+                        |(shells, open)| {
+                            every_shell_closed(
+                                shells.iter().map(|shell| !open.contains(shell.id.as_str())),
+                            )
+                        },
+                    )
             })
             .map(|body| body.id.as_str())
             .collect()

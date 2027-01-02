@@ -4,13 +4,16 @@
 //! An affine placement maps each triangle onto a triangle, so the area, the
 //! vertex box and the fluxes of the placed mesh are closed-form sums over
 //! its triangles. Vertices with equal stored coordinates are one vertex.
-//! The mesh is closed when every directed side `(p, q)` of a triangle with
-//! `p ≠ q` occurs once and its reverse `(q, p)` occurs once.
+//! The mesh is closed when every side of a triangle between two different
+//! vertices is used once in each direction.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
+use cadmpeg_ir::topology::Sense;
 
 use crate::cached_values::Placement;
 use crate::context::Eval;
@@ -138,7 +141,7 @@ fn vertex_identity(vertices: impl Iterator<Item = Point3>) -> Vec<usize> {
 }
 
 fn closed(identity: &[usize], triangles: &[[u32; 3]]) -> bool {
-    let mut sides: HashMap<(usize, usize), Option<()>> = HashMap::new();
+    let mut sides: HashMap<(usize, usize), SenseUses> = HashMap::new();
     for triangle in triangles {
         let mut ids = [0; 3];
         for (slot, index) in ids.iter_mut().zip(triangle) {
@@ -151,15 +154,16 @@ fn closed(identity: &[usize], triangles: &[[u32; 3]]) -> bool {
             *slot = id;
         }
         for k in 0..3 {
-            let side = (ids[k], ids[(k + 1) % 3]);
-            if side.0 != side.1 {
-                cadmpeg_core::decode::insert_unique(&mut sides, side, ());
-            }
+            let (start, end) = (ids[k], ids[(k + 1) % 3]);
+            let (side, sense) = match start.cmp(&end) {
+                Ordering::Less => ((start, end), Sense::Forward),
+                Ordering::Greater => ((end, start), Sense::Reversed),
+                Ordering::Equal => continue,
+            };
+            sides.entry(side).or_default().add(sense);
         }
     }
-    sides
-        .iter()
-        .all(|(&(p, q), once)| once.is_some() && sides.get(&(q, p)) == Some(&Some(())))
+    sides.values().all(|uses| uses.once_each_way())
 }
 
 #[cfg(test)]

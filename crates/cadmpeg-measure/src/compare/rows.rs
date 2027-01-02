@@ -12,6 +12,7 @@ use cadmpeg_ir::topology::BodyKind;
 
 use super::{Operand, PlacementClass, Placements, Row, Rule};
 use crate::aggregate::{corners, lower_bound};
+use crate::body::every_shell_closed;
 use crate::reason::{Category, CompareCause};
 use crate::report::{BodyMeasures, Histogram, MeasureReport};
 use crate::value::{
@@ -466,7 +467,7 @@ pub(super) fn measurable(body: &BodyMeasures) -> bool {
 }
 
 fn closed(body: &BodyMeasures) -> bool {
-    !body.shells().is_empty() && body.shells().iter().all(|shell| *shell.closed())
+    every_shell_closed(body.shells().iter().map(|shell| *shell.closed()))
 }
 
 fn signature_rows(a: &BodyMeasures, b: &BodyMeasures, context: &Context) -> Vec<Row> {

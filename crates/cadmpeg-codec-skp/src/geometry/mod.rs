@@ -29,7 +29,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::edge_balance::SenseUses;
+use cadmpeg_ir::topology::edge_balance::{body_kind, SenseUses};
 use cadmpeg_ir::topology::radial_rings;
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
 use cadmpeg_ir::topology::{
@@ -439,7 +439,7 @@ fn emit_definition(
         }
 
         let mut flip_solid = false;
-        let mut kind = BodyKind::Sheet;
+        let mut closes = false;
         if is_closed_manifold && !any_dropped_inner {
             let mut vol = ShellVolume::default();
             let mut ok = true;
@@ -454,7 +454,7 @@ fn emit_definition(
             }
             if ok {
                 if let Some(signed_vol) = vol.signed() {
-                    kind = BodyKind::Solid;
+                    closes = true;
                     if signed_vol < 0.0 {
                         flip_solid = true;
                         emitter
@@ -468,6 +468,8 @@ fn emit_definition(
             }
         }
 
+        // A connected component is one shell.
+        let kind = body_kind(true, false, closes);
         let b_id = ids::body_id(def_key, part_key);
         let r_id = ids::region_id(def_key, part_key);
         let s_id = ids::shell_id(def_key, part_key);

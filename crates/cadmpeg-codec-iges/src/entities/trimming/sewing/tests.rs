@@ -243,7 +243,27 @@ fn four_use_edge_closes_only_when_balanced() {
         }
         let by_edge = BTreeMap::from([(edge.clone(), uses)]);
         assert_eq!(
-            component_is_closed(&by_edge, &coedges),
+            component_is_closed(&by_edge, &coedges, |_| false),
+            expected,
+            "{senses:?}"
+        );
+        // The same boundary with one more edge, a point used once.
+        let pole = EdgeId::mint("test:model:edge#pole").expect("identity grammar");
+        let id = CoedgeId::mint("test:model:coedge#pole").expect("identity grammar");
+        coedges.insert(
+            id.clone(),
+            Coedge::new(
+                id.clone(),
+                loop_id.clone(),
+                pole.clone(),
+                id.clone(),
+                Sense::Forward,
+            ),
+        );
+        let mut by_edge = by_edge;
+        by_edge.insert(pole.clone(), vec![(0, id)]);
+        assert_eq!(
+            component_is_closed(&by_edge, &coedges, |edge| *edge == pole),
             expected,
             "{senses:?}"
         );

@@ -10,6 +10,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::{Body, Face, Sense, Shell};
 
 use crate::cached_values::Placement;
@@ -52,13 +53,20 @@ pub(crate) fn shell_closed<'ir>(
     closure(owners, faces, edges, shell).closed()
 }
 
+/// Whether a body with shells of this closedness is closed: it has a shell and
+/// every shell is closed.
+pub(crate) fn every_shell_closed(shells: impl IntoIterator<Item = bool>) -> bool {
+    let mut shells = shells.into_iter().peekable();
+    shells.peek().is_some() && shells.all(|closed| closed)
+}
+
 pub(crate) fn body_shells_open<'ir>(
     owners: &Owners<'_, 'ir>,
+    faces: &FastMap<&'ir str, FaceResult<'ir>>,
     edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
     body: &Body,
 ) -> Option<(Vec<&'ir Shell>, BTreeSet<&'ir str>)> {
     let regions = owners.complete_body_shells(&body.id)?;
-    let no_faces = crate::fast_map();
     let shells: Vec<&'ir Shell> = regions
         .into_iter()
         .flatten()
@@ -66,7 +74,7 @@ pub(crate) fn body_shells_open<'ir>(
         .collect();
     let open = shells
         .iter()
-        .filter(|shell| !shell_closed(owners, &no_faces, edges, shell))
+        .filter(|shell| !shell_closed(owners, faces, edges, shell))
         .map(|shell| shell.id.as_str())
         .collect();
     Some((shells, open))
@@ -596,13 +604,10 @@ pub(crate) fn closure<'ir>(
         .iter()
         .filter(|(edge, uses)| {
             let geometry = edges.get(*edge);
-            let forward = uses
-                .iter()
-                .filter(|(_, sense)| *sense == Sense::Forward)
-                .count();
+            let senses: SenseUses = uses.iter().map(|(_, sense)| *sense).collect();
             !geometry.is_some_and(|geometry| geometry.degenerate)
-                && (2 * forward != uses.len()
-                    || (forward > 1
+                && (!senses.as_often_each_way()
+                    || (uses.len() > 2
                         && !geometry
                             .is_some_and(|geometry| sectors_alternate(owners, geometry, uses))))
         })

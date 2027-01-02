@@ -413,7 +413,7 @@ impl<'ir> FaceCut<'ir> {
         body: &Body,
         faces: &[(&'ir str, &'ir Face)],
     ) -> Self {
-        let (shells, open) = match body_shells_open(owners, edges, body) {
+        let (shells, open) = match body_shells_open(owners, &crate::fast_map(), edges, body) {
             Some(found) => (Some(found.0), found.1),
             None => (None, BTreeSet::new()),
         };

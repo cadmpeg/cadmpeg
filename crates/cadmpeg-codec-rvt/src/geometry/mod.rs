@@ -114,9 +114,10 @@ pub(crate) fn decode_element_geometry(
             next_body += 1;
             match res.kind {
                 cadmpeg_ir::topology::BodyKind::Solid => stats.solid_bodies += 1,
-                cadmpeg_ir::topology::BodyKind::Sheet => stats.sheet_bodies += 1,
+                cadmpeg_ir::topology::BodyKind::Sheet | cadmpeg_ir::topology::BodyKind::General => {
+                    stats.sheet_bodies += 1;
+                }
                 cadmpeg_ir::topology::BodyKind::Wire => stats.wire_bodies += 1,
-                cadmpeg_ir::topology::BodyKind::General => stats.solid_bodies += 1,
             }
             stats.faces += res.face_count;
             stats.edges += res.edge_count;

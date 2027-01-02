@@ -11,6 +11,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, PointId, RegionId, ShellId, VertexId};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::edge_balance::joined_kind;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
 };
@@ -615,9 +616,7 @@ pub(crate) fn attach_wire_topology(
             }
             if let Some(index) = existing {
                 let body = &mut ir.geometry.bodies[index];
-                if body.kind != BodyKind::Wire {
-                    body.kind = BodyKind::General;
-                }
+                body.kind = joined_kind(body.kind, BodyKind::Wire);
             } else {
                 body_slots.insert(body_fact.body.clone(), ir.geometry.bodies.len());
                 ir.geometry

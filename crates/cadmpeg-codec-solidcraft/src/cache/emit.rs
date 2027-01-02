@@ -29,7 +29,7 @@ use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::edge_balance::kind_of_closed_parts;
+use cadmpeg_ir::topology::edge_balance::{body_kind, kind_of_closed_parts};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, ShellMember, Vertex,
@@ -673,14 +673,17 @@ pub(super) fn emit(
         .shells
         .iter()
         .all(|shell| !matches!(shell, NativeShell::Faces { .. }));
+    let wires = brep
+        .shells
+        .iter()
+        .any(|shell| !matches!(shell, NativeShell::Faces { .. }));
     sink.geometry.bodies.push(Body {
         name,
         ..Body::new(
             body.clone(),
-            match brep.shells.len() {
-                0 => BodyKind::General,
-                _ if closed == 0 && only_wires => BodyKind::Wire,
-                parts => kind_of_closed_parts(closed, parts),
+            match body_kind(!only_wires, wires, true) {
+                BodyKind::Solid => kind_of_closed_parts(closed, brep.shells.len()),
+                kind => kind,
             },
         )
     });
@@ -696,6 +699,50 @@ mod tests {
     use cadmpeg_ir::ids::IdentityKey;
 
     use super::{emit, Brep, Sink, Tally};
+
+    #[test]
+    fn an_open_face_beside_a_wire_shell_makes_a_general_body() {
+        let brep: Brep = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "version": 5,
+            "tolerance": 1.0e-6,
+            "regions": [{"shells": [], "void": true}],
+            "shells": [
+                {"kind": "faces", "faces": [{"face": 0, "forward": true}], "wires": []},
+                {"kind": "wire", "edges": [0]}
+            ],
+            "faces": [{
+                "surface": {"kind": "plane", "origin": [0.0, 0.0, 0.0],
+                            "u_axis": [1.0, 0.0, 0.0], "v_axis": [0.0, 1.0, 0.0]},
+                "domain": [[0.0, 1.0], [0.0, 1.0]],
+                "loops": []
+            }],
+            "edges": [{
+                "curve": {"kind": "line", "start": [0.0, 0.0, 0.0], "end": [1.0, 0.0, 0.0]},
+                "interval": [0.0, 1.0],
+                "vertices": [0, 1],
+                "tolerance": 1.0e-6,
+                "uses": []
+            }],
+            "vertices": [
+                {"point": [0.0, 0.0, 0.0], "tolerance": 1.0e-6},
+                {"point": [1.0, 0.0, 0.0], "tolerance": 1.0e-6}
+            ]
+        }))
+        .unwrap();
+        let mut geometry = Topology::default();
+        let mut annotations = AnnotationBuilder::default();
+        let mut tally = Tally::default();
+        crate::test_support::with_context(|ctx| {
+            let mut sink = Sink {
+                geometry: &mut geometry,
+                annotations: &mut annotations,
+                tally: &mut tally,
+            };
+            emit(ctx, &brep, &IdentityKey::from(0_usize), None, &mut sink).unwrap();
+        });
+        let kinds: Vec<_> = geometry.bodies.iter().map(|body| body.kind).collect();
+        assert_eq!(kinds, [cadmpeg_ir::topology::BodyKind::General]);
+    }
 
     #[test]
     fn a_stated_edge_use_with_a_missing_loop_does_not_break_the_ring() {

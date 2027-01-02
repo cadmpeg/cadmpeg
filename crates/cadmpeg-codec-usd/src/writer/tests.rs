@@ -588,6 +588,26 @@ fn a_free_composite_curve_is_written_as_its_pieces() {
     let (text, report) = over(1.5);
     assert!(!text.contains("curveVertexCounts"), "{text}");
     assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+
+    // A placement of the composite places the pieces.
+    let whole = ir.geometry.curves.last_mut().unwrap();
+    whole.parameter_range = None;
+    let composite = whole.geometry.solved().unwrap().clone();
+    let away = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 7.0],
+    ])
+    .unwrap();
+    whole.geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Transformed(
+            cadmpeg_ir::geometry::PlacedCurve::try_new(composite, away).unwrap(),
+        ),
+    );
+    let (text, report) = encode(&ir);
+    assert!(text.contains("int[] curveVertexCounts = [2, 2]"), "{text}");
+    assert!(text.contains("(0, 0, 7, 1)"), "{text}");
+    assert!(!has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
 }
 
 #[test]

@@ -66,6 +66,18 @@ impl SenseUses {
         uses == 2
     }
 
+    /// The uses in both directions.
+    #[must_use]
+    pub fn count(self) -> usize {
+        self.forward + self.reversed
+    }
+
+    /// Whether the edge is used as often forward as reversed.
+    #[must_use]
+    pub fn as_often_each_way(self) -> bool {
+        self.forward == self.reversed
+    }
+
     /// Whether the edge has one use in each direction and no other.
     #[must_use]
     pub fn once_each_way(self) -> bool {
@@ -81,6 +93,19 @@ impl FromIterator<Sense> for SenseUses {
         }
         uses
     }
+}
+
+/// Whether every edge among `uses` occurs an even number of times: the uses of
+/// a boundary that states no directions can pair at every edge.
+#[must_use]
+pub fn every_edge_used_evenly<K: Eq + Hash>(uses: impl IntoIterator<Item = K>) -> bool {
+    let mut odd = HashSet::<K, FastBuildHasher>::default();
+    for edge in uses {
+        if let Some(edge) = odd.replace(edge) {
+            odd.remove(&edge);
+        }
+    }
+    odd.is_empty()
 }
 
 /// The kind of a body of `parts` separate parts, `closed` of which close: a
@@ -107,6 +132,17 @@ pub const fn body_kind(faces: bool, wires: bool, closes: bool) -> BodyKind {
     }
 }
 
+/// The kind of one body that takes the members of two: their kind where they
+/// agree, and general otherwise.
+#[must_use]
+pub fn joined_kind(first: BodyKind, second: BodyKind) -> BodyKind {
+    if first == second {
+        first
+    } else {
+        BodyKind::General
+    }
+}
+
 /// Whether the whole of an analytic surface closes in itself, so that a face
 /// on it that only points bound has no open side: a sphere or a torus.
 #[must_use]
@@ -115,6 +151,33 @@ pub fn closes_over_points(surface: &SurfaceGeometry) -> bool {
         surface.solved(),
         Some(SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_))
     )
+}
+
+/// How one loop bounds its face.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopExtent {
+    /// The loop is one vertex.
+    Vertex,
+    /// The edges of the loop all collapse to points.
+    Points,
+    /// The loop runs over an edge, or its edges are not all known.
+    Edges,
+}
+
+/// Whether a face with these loops has no open side: its loops are stated in
+/// full, and each is one vertex, or collapses to points on a surface for which
+/// [`closes_over_points`] holds. A face with no loop is the whole surface.
+pub fn closes_in_itself(
+    partial: bool,
+    loops: impl IntoIterator<Item = LoopExtent>,
+    closed_surface: bool,
+) -> bool {
+    !partial
+        && loops.into_iter().all(|extent| match extent {
+            LoopExtent::Vertex => true,
+            LoopExtent::Points => closed_surface,
+            LoopExtent::Edges => false,
+        })
 }
 
 /// The records that state the boundaries of bodies.
@@ -205,12 +268,17 @@ impl Boundaries<'_> {
                 faces.insert(&face.id, body);
                 let boundary = &mut boundaries[body];
                 boundary.faces = true;
-                let whole = !face.loops.is_partial()
-                    && (face.loops.stated()).all(|loop_| {
-                        vertex_loops.contains(loop_)
-                            || (point_rings.contains(loop_)
-                                && closed_surfaces.contains(&face.surface))
-                    });
+                let extents = face.loops.stated().map(|loop_| {
+                    if vertex_loops.contains(loop_) {
+                        LoopExtent::Vertex
+                    } else if point_rings.contains(loop_) {
+                        LoopExtent::Points
+                    } else {
+                        LoopExtent::Edges
+                    }
+                });
+                let closed_surface = closed_surfaces.contains(&face.surface);
+                let whole = closes_in_itself(face.loops.is_partial(), extents, closed_surface);
                 boundary.open_faces |= !whole || open(&face.id);
             }
         }

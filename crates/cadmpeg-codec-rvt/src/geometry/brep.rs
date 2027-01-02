@@ -16,7 +16,7 @@ use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, SurfaceId, Verte
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, IncreasingParameterInterval, PositiveLength};
-use cadmpeg_ir::topology::edge_balance::SenseUses;
+use cadmpeg_ir::topology::edge_balance::{kind_of_closed_parts, SenseUses};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -548,15 +548,12 @@ pub(crate) fn emit_geometry_solid(
     let paired = edges
         .iter()
         .all(|edge| SenseUses::twice(edge.coedges.len()));
-    let mut body_kind = if paired && !edges.is_empty() && !dropped_boundary {
-        BodyKind::Solid
-    } else {
-        BodyKind::Sheet
-    };
+    // No part of the boundary was dropped.
+    let mut intact = !dropped_boundary;
 
     // Check signed volume on closed shells using loop winding aligned with
     // the Revit face normal.
-    if body_kind == BodyKind::Solid {
+    if paired && !edges.is_empty() && intact {
         let mut vol = 0.0_f64;
         for (p_idx, pf) in prepared_faces.iter().enumerate() {
             let face_flip = (pf.face_flags & 2) != 0;
@@ -595,7 +592,7 @@ pub(crate) fn emit_geometry_solid(
     for wp in &vertices {
         let Some(fp) = FinitePoint3::new(Point3::new(wp.pos_mm[0], wp.pos_mm[1], wp.pos_mm[2]))
         else {
-            body_kind = BodyKind::Sheet;
+            intact = false;
             losses.push(RvtLossCode::SolidMalformed.note(format!(
                 "element {elem_id}: vertex {} has non-finite coordinates",
                 wp.vertex_id
@@ -704,7 +701,7 @@ pub(crate) fn emit_geometry_solid(
                 match LoopRing::new(rev, Vec::new()) {
                     Ok(new_ring) => lp.boundary = LoopBoundary::Ring(new_ring),
                     Err(err) => {
-                        body_kind = BodyKind::Sheet;
+                        intact = false;
                         losses.push(RvtLossCode::SolidMalformed.note(format!(
                             "element {elem_id}: loop {} orientation reversal failed: {err}",
                             lp.id
@@ -809,7 +806,7 @@ pub(crate) fn emit_geometry_solid(
             ) {
                 Ok(g) => g,
                 Err(drop) => {
-                    body_kind = BodyKind::Sheet;
+                    intact = false;
                     losses.push(RvtLossCode::SurfaceUnsupported.note(format!(
                         "element {elem_id}: {} conversion failed: {}",
                         drop.class_name, drop.reason
@@ -850,6 +847,18 @@ pub(crate) fn emit_geometry_solid(
         kept_faces += 1;
     }
 
+    // A shell is closed where each of its edges is used twice.
+    let open: BTreeSet<usize> = edges
+        .iter()
+        .filter(|edge| !SenseUses::twice(edge.coedges.len()))
+        .flat_map(|edge| &edge.coedges)
+        .filter_map(|&ce_idx| loop_face_slot.get(draft_coedges[ce_idx].owner_loop.as_str()))
+        .map(|&slot| labels[slot])
+        .collect();
+    let body_kind = match comp_shell_id.len().checked_sub(open.len()) {
+        Some(closed) if intact => kind_of_closed_parts(closed, comp_shell_id.len()),
+        _ => BodyKind::Sheet,
+    };
     ir.geometry
         .regions
         .push(Region::new(region_id, body_id.clone(), shell_ids_out));

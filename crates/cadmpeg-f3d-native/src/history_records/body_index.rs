@@ -6,11 +6,13 @@ use super::face_points::FaceBoundaries;
 use super::fast_map::{FastMap, FastSet};
 use super::keyed_rows::{sole_owners, KeyedRows};
 use super::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
-    AsmHistoricalRelation, AsmHistoricalTopology, PagedSlots, SharedVec,
+    AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalEdge,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalRelation,
+    AsmHistoricalTopology, PagedSlots, SharedVec,
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_core::decode::unique_keys;
+use cadmpeg_ir::topology::edge_balance::every_edge_used_evenly;
 use cadmpeg_ir::topology::BodyKind;
 use std::cell::OnceCell;
 use std::collections::HashSet;
@@ -57,6 +59,17 @@ struct SolidRows<'a> {
     surface_planes: KeyedRows<'a, AsmHistoricalPlane>,
     surface_cylinders: KeyedRows<'a, AsmHistoricalCylinder>,
     surface_cones: KeyedRows<'a, AsmHistoricalCone>,
+    edge_vertices: KeyedRows<'a, AsmHistoricalEdge>,
+    edge_curves: KeyedRows<'a, AsmHistoricalOptionalCarrierBinding>,
+}
+
+impl SolidRows<'_> {
+    /// Whether the edge is one point: it starts and ends at one vertex and has
+    /// no curve.
+    fn is_point_edge(&self, edge: i64) -> bool {
+        (self.edge_vertices.sole(edge)).is_some_and(|row| row.start_vertex == row.end_vertex)
+            && (self.edge_curves.sole(edge)).is_some_and(|row| row.carrier.is_none())
+    }
 }
 
 pub struct CompleteBodyIndex<'a> {
@@ -96,6 +109,8 @@ impl<'a> CompleteBodyIndex<'a> {
             surface_planes: KeyedRows::new(&topology.surface_planes),
             surface_cylinders: KeyedRows::new(&topology.surface_cylinders),
             surface_cones: KeyedRows::new(&topology.surface_cones),
+            edge_vertices: KeyedRows::new(&topology.edge_vertices),
+            edge_curves: KeyedRows::new(&topology.edge_curves),
         })
     }
 
@@ -304,7 +319,9 @@ impl<'a> CompleteBodyIndex<'a> {
                     .solid_rows()
                     .boundaries
                     .visit_complete_edges(face, |edge| {
-                        edges.push(edge);
+                        if !self.solid_rows().is_point_edge(edge) {
+                            edges.push(edge);
+                        }
                         Some(())
                     })
                     .is_none()
@@ -312,11 +329,7 @@ impl<'a> CompleteBodyIndex<'a> {
                     return false;
                 }
             }
-            edges.sort_unstable();
-            if edges
-                .chunk_by(|a, b| a == b)
-                .any(|uses| !uses.len().is_multiple_of(2))
-            {
+            if !every_edge_used_evenly(edges) {
                 return false;
             }
         }

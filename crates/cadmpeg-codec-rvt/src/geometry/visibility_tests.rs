@@ -1051,6 +1051,7 @@ fn decode_closed_box(
     elem_id: u64,
     empty_edge0_uvs: bool,
     edge0_shift_ft: f64,
+    lone_face: bool,
 ) -> (
     CadIr,
     GeometryStats,
@@ -1110,7 +1111,7 @@ fn decode_closed_box(
     );
     let schema_bytes = sb.finish();
 
-    let verts: [[f64; 3]; 8] = [
+    let mut verts: Vec<[f64; 3]> = vec![
         [0.0, 0.0, 0.0],
         [2.0, 0.0, 0.0],
         [2.0, 1.0, 0.0],
@@ -1120,7 +1121,7 @@ fn decode_closed_box(
         [2.0, 1.0, 1.0],
         [0.0, 1.0, 1.0],
     ];
-    let face_defs: [BoxFaceDef; 6] = [
+    let mut face_defs: Vec<BoxFaceDef> = vec![
         (
             [0.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
@@ -1158,6 +1159,22 @@ fn decode_closed_box(
             [3, 0, 4, 7],
         ),
     ];
+    if lone_face {
+        // A square apart from the box, which no other face meets.
+        verts.extend([
+            [5.0, 0.0, 0.0],
+            [6.0, 0.0, 0.0],
+            [6.0, 1.0, 0.0],
+            [5.0, 1.0, 0.0],
+        ]);
+        face_defs.push((
+            [5.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [8, 9, 10, 11],
+        ));
+    }
+    let faces = u32::try_from(face_defs.len()).unwrap();
     let proj = |orig: [f64; 3], xv: [f64; 3], yv: [f64; 3], p: [f64; 3]| -> [f64; 2] {
         let d = [p[0] - orig[0], p[1] - orig[1], p[2] - orig[2]];
         [
@@ -1168,7 +1185,7 @@ fn decode_closed_box(
 
     let mut edge_by_verts = std::collections::BTreeMap::<(usize, usize), usize>::new();
     let mut p_edges: Vec<(usize, usize, usize, usize, u32)> = Vec::new();
-    let mut face_edge_slots: Vec<Vec<(usize, usize)>> = vec![Vec::new(); 6];
+    let mut face_edge_slots: Vec<Vec<(usize, usize)>> = vec![Vec::new(); face_defs.len()];
     for (fi, &(_, _, _, cs)) in face_defs.iter().enumerate() {
         for k in 0..4 {
             let a = cs[k];
@@ -1203,15 +1220,15 @@ fn decode_closed_box(
     body.extend_from_slice(&g_elem.to_le_bytes());
     body.extend_from_slice(&1_u32.to_le_bytes());
     push_ptr(&mut body, 1, g_geom);
-    body.extend_from_slice(&6_u32.to_le_bytes());
-    for fi in 0..6_u32 {
+    body.extend_from_slice(&faces.to_le_bytes());
+    for fi in 0..faces {
         push_ptr(&mut body, 10 + fi, g_face);
     }
     body.extend_from_slice(&u32::try_from(p_edges.len()).unwrap().to_le_bytes());
     for e in &p_edges {
         push_ptr(&mut body, e.4, g_edge);
     }
-    for fi in 0..6_u32 {
+    for fi in 0..faces {
         body.extend_from_slice(&4_i32.to_le_bytes());
         body.extend_from_slice(&(-1_i64).to_le_bytes());
         push_ptr(&mut body, 20 + fi, g_plane);
@@ -1219,7 +1236,9 @@ fn decode_closed_box(
     }
     for (ei, &(a, b, f0, f1, _)) in p_edges.iter().enumerate() {
         push_backref(&mut body, 10 + u32::try_from(f0).unwrap());
-        push_backref(&mut body, 10 + u32::try_from(f1).unwrap());
+        // An edge of one face names no second face.
+        let second = u32::try_from(f1).map_or(0, |f1| 10 + f1);
+        push_backref(&mut body, second);
         push_backref(&mut body, p_next[ei][0]);
         push_backref(&mut body, p_next[ei][1]);
         if ei == 0 && empty_edge0_uvs {
@@ -1233,7 +1252,7 @@ fn decode_closed_box(
             pb[1] += edge0_shift_ft;
         }
         let (o0, x0, y0, _) = face_defs[f0];
-        let (o1, x1, y1, _) = face_defs[f1];
+        let (o1, x1, y1, _) = face_defs[if f1 == usize::MAX { f0 } else { f1 }];
         let ua0 = proj(o0, x0, y0, pa);
         let ua1 = proj(o1, x1, y1, pa);
         let ub0 = proj(o0, x0, y0, pb);
@@ -1246,7 +1265,7 @@ fn decode_closed_box(
             ],
         );
     }
-    for fi in 0..6_usize {
+    for fi in 0..face_defs.len() {
         let (orig, xv, yv, _) = face_defs[fi];
         body.push(1);
         push_f64s(&mut body, &orig);
@@ -1297,14 +1316,14 @@ fn decode_closed_box(
 
 #[test]
 fn byte_level_unreadable_shared_edge_fails_loops_and_opens_solid() {
-    let (ok_ir, ok_stats, ok_losses) = decode_closed_box(7200, false, 0.0);
+    let (ok_ir, ok_stats, ok_losses) = decode_closed_box(7200, false, 0.0, false);
     assert_eq!(ok_ir.geometry.bodies[0].kind, BodyKind::Solid);
     assert_eq!(ok_stats.faces, 6);
     assert_eq!(ok_stats.edges, 12);
     assert_eq!(ok_stats.laminar_edges, 0);
     assert!(ok_losses.is_empty(), "unexpected losses: {ok_losses:?}");
 
-    let (bad_ir, bad_stats, bad_losses) = decode_closed_box(7201, true, 0.0);
+    let (bad_ir, bad_stats, bad_losses) = decode_closed_box(7201, true, 0.0, false);
     assert_eq!(
         bad_ir.geometry.bodies[0].kind,
         BodyKind::Sheet,
@@ -1324,7 +1343,7 @@ fn byte_level_unreadable_shared_edge_fails_loops_and_opens_solid() {
 fn byte_level_loop_with_gap_reports_loss_and_opens_solid() {
     // Shift one shared edge identically on both incident faces by 0.01 ft
     // (~3 mm) so its edges remain paired yet neither incident loop closes.
-    let (ir, stats, losses) = decode_closed_box(7202, false, 0.01);
+    let (ir, stats, losses) = decode_closed_box(7202, false, 0.01, false);
     assert_eq!(
         ir.geometry.bodies[0].kind,
         BodyKind::Sheet,
@@ -1338,4 +1357,12 @@ fn byte_level_loop_with_gap_reports_loss_and_opens_solid() {
             .any(|l| RvtLossCode::SolidMalformed.matches(l)),
         "expected SolidMalformed, got {losses:?}"
     );
+}
+
+#[test]
+fn byte_level_open_face_beside_a_closed_box_makes_a_general_body() {
+    let (ir, stats, _) = decode_closed_box(7203, false, 0.0, true);
+    assert_eq!(ir.geometry.shells.len(), 2);
+    assert_eq!(stats.faces, 7);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::General);
 }

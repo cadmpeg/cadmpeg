@@ -15,6 +15,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::radial_rings;
 use cadmpeg_ir::topology::{
@@ -1227,7 +1228,7 @@ impl<'a> WritableModel<'a> {
                     edge.source.id.as_str()
                 )));
             }
-            if body.kind == BodyKind::Solid && uses.len() == 1 {
+            if body.kind == BodyKind::Solid && !SenseUses::twice(uses.len()) {
                 open_solid_edges.push(edge.source.id.as_str().to_owned());
             }
             let next = |at: usize| {

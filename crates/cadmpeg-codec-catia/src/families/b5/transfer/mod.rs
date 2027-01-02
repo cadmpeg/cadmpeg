@@ -20,6 +20,7 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::topology::edge_balance::every_edge_used_evenly;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
@@ -264,16 +265,6 @@ pub(in crate::families) struct GroupTransfer {
     pub(in crate::families) refused_alone: BTreeSet<u32>,
 }
 
-fn each_edge_has_even_uses(graph: &B5Graph) -> bool {
-    let mut odd = HashSet::new();
-    for member in graph.loops.values().flat_map(|loop_| &loop_.members) {
-        if !odd.remove(&member.edge) {
-            odd.insert(member.edge);
-        }
-    }
-    odd.is_empty()
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WithheldReason {
     CarrierSenseOrLoop,
@@ -459,7 +450,15 @@ pub(in crate::families) fn transfer_groups(
             body.hidden = !group.shown;
             if !group.solid && body.kind == BodyKind::Solid {
                 body.kind = BodyKind::Sheet;
-            } else if group.solid && each_edge_has_even_uses(graph) {
+            } else if group.solid
+                && every_edge_used_evenly(
+                    graph
+                        .loops
+                        .values()
+                        .flat_map(|loop_| &loop_.members)
+                        .map(|member| member.edge),
+                )
+            {
                 body.kind = BodyKind::Solid;
             }
         }

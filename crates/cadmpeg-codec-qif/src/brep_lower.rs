@@ -23,10 +23,10 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3, PositiveLength};
-use cadmpeg_ir::topology::edge_balance::SenseUses;
+use cadmpeg_ir::topology::edge_balance::{kind_of_closed_parts, SenseUses};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
+    Body, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
+    PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::CadIr;
 
@@ -304,17 +304,10 @@ pub(crate) fn lower_exact_brep(
         }
 
         let mut region_shell_ids: Vec<ShellId> = Vec::new();
-        let mut body_edge_uses: BTreeMap<u64, SenseUses> = BTreeMap::new();
-        let mut all_shells_explicitly_closed = !shell_entries.is_empty();
-        let mut any_shell_explicitly_open = false;
+        let mut closed_shells = Vec::new();
 
         for (shell_id, closed_flag, face_ids) in shell_entries {
-            if closed_flag == Some(false) {
-                any_shell_explicitly_open = true;
-            }
-            if closed_flag != Some(true) {
-                all_shells_explicitly_closed = false;
-            }
+            let mut shell_edge_uses: BTreeMap<u64, SenseUses> = BTreeMap::new();
             let mut shell_face_count = 0_usize;
             for fid in face_ids {
                 let Some(raw_face) = brep.faces.get(&fid) else {
@@ -470,7 +463,7 @@ pub(crate) fn lower_exact_brep(
                             used_points.insert(pe);
                         }
                     }
-                    body_edge_uses.entry(eid).or_default().add(ce.sense);
+                    shell_edge_uses.entry(eid).or_default().add(ce.sense);
                     emitted_coedges.push(ce);
                 }
                 emitted_loops.extend(pending_loops);
@@ -482,6 +475,12 @@ pub(crate) fn lower_exact_brep(
             if shell_face_count > 0 {
                 emitted_shells.push(Shell::new(shell_id.clone(), region_id.clone()));
                 region_shell_ids.push(shell_id);
+                // A stated flag decides; without one the edge uses do.
+                let closed = closed_flag.unwrap_or_else(|| {
+                    !shell_edge_uses.is_empty()
+                        && shell_edge_uses.values().all(|uses| uses.once_each_way())
+                });
+                closed_shells.push(closed);
             }
         }
 
@@ -489,15 +488,8 @@ pub(crate) fn lower_exact_brep(
             continue;
         }
 
-        let inferred_closed =
-            !body_edge_uses.is_empty() && body_edge_uses.values().all(|uses| uses.once_each_way());
-        let kind = if any_shell_explicitly_open {
-            BodyKind::Sheet
-        } else if all_shells_explicitly_closed || inferred_closed {
-            BodyKind::Solid
-        } else {
-            BodyKind::Sheet
-        };
+        let closed = closed_shells.iter().filter(|closed| **closed).count();
+        let kind = kind_of_closed_parts(closed, closed_shells.len());
 
         emitted_regions.push(Region::new(region_id, body_id.clone(), region_shell_ids));
         let mut body = Body::new(body_id.clone(), kind);

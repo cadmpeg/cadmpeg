@@ -19,7 +19,9 @@ use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSur
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, SurfaceId, VertexId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::edge_balance::{body_kind, closes_over_points};
+use cadmpeg_ir::topology::edge_balance::{
+    body_kind, closes_in_itself, closes_over_points, LoopExtent,
+};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceBoundary, Loop, Point, Region, Sense,
     Shell, ShellMember, Unstated, Vertex,
@@ -4980,9 +4982,9 @@ impl AsmIncrementalEngine {
 
     fn face_closes_over_points(&self, face_slot: i64) -> bool {
         let state = &self.state;
-        let stated = (state.face_units.get(face_slot))
+        let partial = (state.face_units.get(face_slot))
             .and_then(|unit| unit.emitted.as_ref())
-            .is_some_and(|(_, face)| !face.loops.is_partial());
+            .is_none_or(|(_, face)| face.loops.is_partial());
         let closed_surface = (state.graph.ref_at_slot(face_slot, 7))
             .and_then(|surface| state.surface_units.get(surface))
             .and_then(|unit| unit.primary_surface.as_ref())
@@ -4994,13 +4996,23 @@ impl AsmIncrementalEngine {
                     && (unit.edge_slot).is_some_and(|edge| state.collapsed_edges.contains(edge))
             })
         };
-        stated
-            && closed_surface
-            && (state.graph.face_loop_chain(face_slot).into_iter()).all(|loop_slot| {
-                (state.loop_units.get(loop_slot)).is_some_and(|unit| unit.emitted.is_some())
+        // The decode states every loop as a ring, so no loop is one vertex.
+        let extents = state
+            .graph
+            .face_loop_chain(face_slot)
+            .into_iter()
+            .map(|loop_slot| {
+                let points = (state.loop_units.get(loop_slot))
+                    .is_some_and(|unit| unit.emitted.is_some())
                     && (state.graph.ring_coedges(loop_slot).into_iter())
-                        .all(|coedge_slot| is_point(loop_slot, coedge_slot))
-            })
+                        .all(|coedge_slot| is_point(loop_slot, coedge_slot));
+                if points {
+                    LoopExtent::Points
+                } else {
+                    LoopExtent::Edges
+                }
+            });
+        closes_in_itself(partial, extents, closed_surface)
     }
 
     fn update_body_acc(

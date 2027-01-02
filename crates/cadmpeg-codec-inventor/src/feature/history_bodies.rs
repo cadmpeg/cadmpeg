@@ -27,6 +27,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::schema::EntitySchema;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
 use cadmpeg_ir::UnknownRecord;
 
@@ -662,27 +663,20 @@ fn closed(
         _ => return Err(Open::Kind),
     };
     let records = TopologyRecords::new(geometry);
-    let mut uses = HashMap::<&str, [usize; 2]>::new();
+    let mut uses = HashMap::<&str, SenseUses>::new();
     let mut self_partnered = HashSet::<&str>::new();
     for coedge in in_body(&geometry.coedges, reached) {
-        let [forward, reversed] = uses.entry(coedge.edge.as_str()).or_default();
-        let slot = match coedge.sense {
-            Sense::Forward => forward,
-            Sense::Reversed => reversed,
-        };
-        *slot = slot.checked_add(1).ok_or(Open::Edge)?;
+        (uses.entry(coedge.edge.as_str()).or_default()).add(coedge.sense);
         if coedge.radial_next == coedge.id {
             self_partnered.insert(coedge.edge.as_str());
         }
     }
     let sound = in_body(&geometry.edges, reached).all(|edge| {
-        let [forward, reversed] = uses.get(edge.id.as_str()).copied().unwrap_or_default();
-        let Some(count) = forward.checked_add(reversed) else {
-            return false;
-        };
-        count == 2
+        let uses = uses.get(edge.id.as_str()).copied().unwrap_or_default();
+        let count = uses.count();
+        SenseUses::twice(count)
             || (sheet && count == 1)
-            || (!sheet && count > 2 && forward == reversed)
+            || (!sheet && count > 2 && uses.as_often_each_way())
             || (count < 2 && matches!(edge.carrier, EdgeCarrier::Free))
             || (count == 1
                 && self_partnered.contains(edge.id.as_str())

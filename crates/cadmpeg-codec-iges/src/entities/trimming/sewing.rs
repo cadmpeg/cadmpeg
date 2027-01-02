@@ -1551,7 +1551,9 @@ fn build_multi_group<'entry>(
 ) -> Result<SewnGroup<'entry>, CodecError> {
     let coedges_by_edge = collect_component_edge_coedges(ws, component);
     let orientable = orient_component(ws, component, &coedges_by_edge);
-    let closed_manifold = component_is_closed(&coedges_by_edge, &ws.coedges);
+    let closed_manifold = component_is_closed(&coedges_by_edge, &ws.coedges, |edge| {
+        ws.edges[edge].is_point(|curve| carrier_index.curves(curve.as_str(), StandardIndex))
+    });
     let mut is_solid = false;
     if closed_manifold && orientable {
         if let Some(volume) = component_signed_volume(ws, component, carrier_index, ctx)? {
@@ -1936,9 +1938,10 @@ fn assemble_component_draft(
 fn component_is_closed(
     coedges_by_edge: &BTreeMap<EdgeId, Vec<(usize, CoedgeId)>>,
     coedges: &BTreeMap<CoedgeId, Coedge>,
+    is_point: impl Fn(&EdgeId) -> bool,
 ) -> bool {
     let mut balance = cadmpeg_ir::topology::edge_balance::EdgeBalance::default();
-    for (edge, uses) in coedges_by_edge {
+    for (edge, uses) in coedges_by_edge.iter().filter(|(edge, _)| !is_point(edge)) {
         for (_, coedge_id) in uses {
             balance.add(edge, coedges[coedge_id].sense);
         }

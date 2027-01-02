@@ -510,14 +510,10 @@ fn brep_payload_with_topology(singular_seam: bool, malformed: bool, is_solid: i3
     loop_record.extend(0_i32.to_le_bytes());
     payload.extend(packed_array(&[loop_record]));
 
-    let mut face_body = vec![0x10];
-    face_body.extend(1_i32.to_le_bytes());
-    face_body.extend(0_i32.to_le_bytes());
-    face_body.extend(indexes(&[0]));
-    face_body.extend(0_i32.to_le_bytes());
-    face_body.extend(0_i32.to_le_bytes());
-    face_body.extend(0_i32.to_le_bytes());
-    payload.extend(test_dump::crc_chunk(CHUNKS, 0x4000_8000, &face_body));
+    let mut face_record = 0_i32.to_le_bytes().to_vec();
+    face_record.extend(indexes(&[0]));
+    face_record.extend([0_i32; 3].into_iter().flat_map(i32::to_le_bytes));
+    payload.extend(packed_array(&[face_record]));
     payload.extend(
         [0.0_f64, 0.0, 0.0, 1.0, 1.0, 0.0]
             .into_iter()

@@ -24,7 +24,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3, PositiveLength, PositiveReal};
-use cadmpeg_ir::topology::edge_balance::SenseUses;
+use cadmpeg_ir::topology::edge_balance::{body_kind, SenseUses};
 use cadmpeg_ir::topology::shell_volume::{mean_and_spread, ShellVolume};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
@@ -1340,7 +1340,7 @@ pub(crate) fn stitch_top_records(
                         }
                     }
                     if let Some(body) = ir.geometry.bodies.iter_mut().find(|b| b.id == canon_body) {
-                        body.kind = BodyKind::Solid;
+                        body.kind = body_kind(true, false, true);
                     }
                 }
             }

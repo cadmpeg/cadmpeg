@@ -23,6 +23,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::edge_balance::joined_kind;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -1288,9 +1289,9 @@ fn append_component(
         .geometry
         .bodies
         .iter_mut()
-        .find(|existing| existing.id == body_id && existing.kind != kind)
+        .find(|existing| existing.id == body_id)
     {
-        existing.kind = BodyKind::General;
+        existing.kind = joined_kind(existing.kind, kind);
     }
     Ok(region)
 }

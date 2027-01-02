@@ -464,6 +464,9 @@ fn an_edge_on_a_point_does_not_leave_a_closed_shell_open() {
     brep.edges.push(edge);
     brep.coedges.push(coedge);
     assert!(!unpaired(&brep));
+    // A ring edge without a curve is a point too.
+    brep.edges.last_mut().unwrap().carrier = EdgeCarrier::Free;
+    assert!(!unpaired(&brep));
 
     brep.coedges.remove(0);
     assert!(unpaired(&brep));

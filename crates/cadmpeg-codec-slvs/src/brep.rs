@@ -29,7 +29,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     DirectedParameterRange, FinitePoint2, FinitePoint3, IncreasingParameterInterval,
 };
-use cadmpeg_ir::topology::edge_balance::SenseUses;
+use cadmpeg_ir::topology::edge_balance::{body_kind, SenseUses};
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
@@ -759,7 +759,7 @@ pub(crate) fn lower_cached_brep(
                         if let Some(body) =
                             ir.geometry.bodies.iter_mut().find(|b| b.id == canon_body)
                         {
-                            body.kind = BodyKind::Solid;
+                            body.kind = body_kind(true, false, true);
                             is_solid = true;
                         }
                     }

@@ -3040,21 +3040,37 @@ impl<'ir> Writer<'ir> {
 
     fn free_geometry(&mut self, names: &mut Names) {
         let points: Vec<_> = self.free_points().collect();
-        let mut pending: Vec<_> = self.free_curves().rev().collect();
-        let mut met: BTreeSet<_> = pending.iter().map(|curve| &curve.id).collect();
+        let mut pending: Vec<_> = (self.free_curves().rev())
+            .map(|curve| (curve, None::<Transform>))
+            .collect();
+        // Each curve that is walked, with the placement it is walked in.
+        let mut met: BTreeMap<_, _> = pending.iter().map(|(c, at)| (&c.id, *at)).collect();
         let mut written = Vec::new();
-        while let Some(curve) = pending.pop() {
-            if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
+        let mut placed: Vec<(Transform, Vec<WireCurve>)> = Vec::new();
+        while let Some((curve, outer)) = pending.pop() {
+            if let Some(segments) = composite_segments(&curve.geometry) {
+                let Some(inner) = placement_of(curve, outer) else {
+                    self.unwritten.free_carriers += 1;
+                    continue;
+                };
                 if self.cuts_pieces(curve, segments) {
                     self.unwritten.free_carriers += 1;
                     continue;
                 }
                 for segment in segments.iter().rev() {
                     let query = cadmpeg_ir::index::StandardIndex;
-                    match self.index.curves(segment.curve.as_str(), query) {
-                        Some(curve) if met.insert(&curve.id) => pending.push(curve),
+                    let Some(piece) = self.index.curves(segment.curve.as_str(), query) else {
+                        self.unwritten.free_carriers += 1;
+                        continue;
+                    };
+                    match met.get(&piece.id) {
+                        None => {
+                            met.insert(&piece.id, inner);
+                            pending.push((piece, inner));
+                        }
+                        // One curve is written in one placement.
+                        Some(other) if *other != inner => self.unwritten.free_carriers += 1,
                         Some(_) => {}
-                        None => self.unwritten.free_carriers += 1,
                     }
                 }
                 continue;
@@ -3063,7 +3079,13 @@ impl<'ir> Writer<'ir> {
             match curve_nurbs(curve, range, None) {
                 Some(nurbs) => {
                     self.unwritten.whole_curves += usize::from(nurbs.whole);
-                    written.push(nurbs);
+                    match outer {
+                        None => written.push(nurbs),
+                        Some(at) => match placed.iter_mut().find(|(group, _)| *group == at) {
+                            Some((_, curves)) => curves.push(nurbs),
+                            None => placed.push((at, vec![nurbs])),
+                        },
+                    }
                 }
                 None => self.unwritten.free_carriers += 1,
             }
@@ -3071,6 +3093,14 @@ impl<'ir> Writer<'ir> {
         if !written.is_empty() {
             let name = names.unique("Curves");
             self.wire_prim(&written, None, &name, &self.root_placement());
+        }
+        for (transform, curves) in &placed {
+            let name = names.unique("Curves");
+            let placement = Placement {
+                transform: Some(transform),
+                ..self.root_placement()
+            };
+            self.wire_prim(curves, None, &name, &placement);
         }
         if !points.is_empty() {
             let name = names.unique("Points");
@@ -3719,6 +3749,26 @@ impl<'ir> Writer<'ir> {
         );
         losses
     }
+}
+
+/// The placement of the pieces of the composite `curve`, itself walked in
+/// `outer`: `outer` over the placements of `curve`. `None` where they have no
+/// composition.
+fn placement_of(
+    curve: &cadmpeg_ir::geometry::Curve,
+    outer: Option<Transform>,
+) -> Option<Option<Transform>> {
+    let mut placement = outer;
+    let mut geometry = curve.geometry.solved();
+    while let Some(SolvedCurveGeometry::Transformed(placed)) = geometry {
+        let transform = *placed.transform();
+        placement = Some(match placement {
+            None => transform,
+            Some(outer) => outer.compose(transform).ok()?,
+        });
+        geometry = Some(placed.basis());
+    }
+    Some(placement)
 }
 
 fn count_supports(

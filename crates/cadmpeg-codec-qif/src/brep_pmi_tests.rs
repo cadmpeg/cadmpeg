@@ -215,6 +215,28 @@ fn a_shell_without_a_closed_flag_is_solid_only_where_each_edge_runs_once_each_wa
 }
 
 #[test]
+fn a_body_of_a_closed_and_an_open_shell_is_general() {
+    let mixed = exact_box_qif("inch", "0.0254")
+        .replace(
+            r#"<FaceIds n="6"><Id>90</Id><Id>91</Id><Id>92</Id><Id>93</Id><Id>94</Id><Id>95</Id></FaceIds>
+        </Shell>"#,
+            r#"<FaceIds n="3"><Id>90</Id><Id>91</Id><Id>92</Id></FaceIds>
+        </Shell>
+        <Shell id="98" closed="false">
+          <FaceIds n="3"><Id>93</Id><Id>94</Id><Id>95</Id></FaceIds>
+        </Shell>"#,
+        )
+        .replace(
+            r#"<ShellIds n="1"><Id>99</Id></ShellIds>"#,
+            r#"<ShellIds n="2"><Id>99</Id><Id>98</Id></ShellIds>"#,
+        )
+        .replace(r#"<ShellSet n="1">"#, r#"<ShellSet n="2">"#);
+    let decoded = decode_bytes(mixed.as_bytes());
+    assert_eq!(decoded.ir().geometry.shells.len(), 2);
+    assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::General);
+}
+
+#[test]
 fn lowers_exact_planar_closed_box_with_unit_scaling_and_zero_check_findings() {
     let xml = exact_box_qif("inch", "0.0254");
     let output = decode_bytes(xml.as_bytes());
