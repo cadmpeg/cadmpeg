@@ -13,192 +13,540 @@ require_all_crates = true
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-asm]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/acis_header.rs",
+    "src/asm_header.rs",
+    "src/binary_stream.rs",
+    "src/brep/attributes.rs",
+    "src/brep/dense.rs",
+    "src/brep/loss.rs",
+    "src/history.rs",
+    "src/history/archive/ids.rs",
+    "src/history/archive/lease.rs",
+    "src/history/archive/ledger.rs",
+    "src/history/archive/raw.rs",
+    "src/history/archive/subtypes.rs",
+    "src/history/archive/summary.rs",
+    "src/history/archive/symbolic.rs",
+    "src/kernel_header.rs",
+    "src/nurbs/pcurve.rs",
+    "src/nurbs/reader.rs",
+    "src/nurbs/toks.rs",
+    "src/sab.rs",
+    "src/sat.rs",
+    "src/sat/legacy.rs",
+    "src/sat/legacy_subtypes.rs",
+    "src/sat/plane_pcurves.rs",
+    "src/sat/segments.rs",
+]
 
 [cadmpeg-brep]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/triangulation.rs",
+]
 
 [cadmpeg-check]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-codec-3dxml]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/material_xml.rs",
+    "src/materials.rs",
+    "src/tessellation.rs",
+    "src/views.rs",
+    "src/xml.rs",
+    "src/xml_util.rs",
+]
 
 [cadmpeg-codec-alibre]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-codec-brep]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/decode.rs",
+]
 
 [cadmpeg-codec-brlcad]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/pnts.rs",
+    "src/v4.rs",
+    "src/v4_decode.rs",
+    "src/v5.rs",
+    "src/v5_gzip.rs",
+]
 
 [cadmpeg-codec-c3d]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/decode.rs",
+    "src/header.rs",
+    "src/streams.rs",
+]
 
 [cadmpeg-codec-catia]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container/declared_contents.rs",
+    "src/container/property_sets.rs",
+    "src/families/knot_lane.rs",
+    "src/families/spline_record.rs",
+]
 
 [cadmpeg-codec-catiav4]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/ebcdic.rs",
+]
 
 [cadmpeg-codec-cgr]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+    "src/scene_graph.rs",
+]
 
 [cadmpeg-codec-ckd]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/acis.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+]
 
 [cadmpeg-codec-cocreate]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/lzw.rs",
+    "src/stream.rs",
+]
 
 [cadmpeg-codec-creo]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-codec-dgn]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/decode.rs",
+    "src/v7.rs",
+    "src/v8.rs",
+]
 
 [cadmpeg-codec-dwf]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+]
 
 [cadmpeg-codec-dwg]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/acds.rs",
+    "src/bits.rs",
+    "src/compress.rs",
+    "src/container.rs",
+    "src/database.rs",
+    "src/decode.rs",
+    "src/entities/solids/decode_acis.rs",
+    "src/entities/solids/mod.rs",
+    "src/entities/solids/parser.rs",
+    "src/metadata.rs",
+    "src/record.rs",
+]
 
 [cadmpeg-codec-dxf]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/acis.rs",
+    "src/acis_lower.rs",
+    "src/decode.rs",
+    "src/sections.rs",
+    "src/stream.rs",
+]
 
 [cadmpeg-codec-edrawings]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/decode.rs",
+    "src/hsf/annotations/attachments.rs",
+    "src/hsf/appearance/materials_xml.rs",
+    "src/package.rs",
+    "src/stream.rs",
+]
 
 [cadmpeg-codec-f3d]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/history/binding/dense.rs",
+]
 
 [cadmpeg-codec-fbx]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/ascii.rs",
+    "src/ast.rs",
+    "src/binary.rs",
+    "src/detect.rs",
+    "src/metadata.rs",
+]
 
 [cadmpeg-codec-freecad]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+]
 
 [cadmpeg-codec-idf]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/decode.rs",
+    "src/parser.rs",
+]
 
 [cadmpeg-codec-idx]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/xml.rs",
+]
 
 [cadmpeg-codec-ifc]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/parse.rs",
+]
 
 [cadmpeg-codec-iges]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/entities/structure.rs",
+    "src/representation.rs",
+]
 
 [cadmpeg-codec-inventor]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/annotation/names.rs",
+    "src/assembly/constraints.rs",
+    "src/container.rs",
+    "src/database.rs",
+    "src/design.rs",
+    "src/design/scope.rs",
+    "src/design/scope/annotation_layout.rs",
+    "src/design_v11/loft.rs",
+    "src/feature/edge_selection/adjacency.rs",
+    "src/feature/edge_selection/geometry.rs",
+    "src/feature/loft_sweep/projection/evidence.rs",
+    "src/feature/profile/selection.rs",
+    "src/feature/split.rs",
+    "src/materials.rs",
+    "src/pmdc.rs",
+    "src/property_set.rs",
+    "src/records.rs",
+    "src/rse.rs",
+    "src/sketch/box_member.rs",
+]
 
 [cadmpeg-codec-ironcad]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/acis.rs",
+    "src/appearance.rs",
+    "src/container.rs",
+    "src/document_properties.rs",
+    "src/drawing.rs",
+    "src/frame.rs",
+    "src/hsf.rs",
+    "src/image_data.rs",
+    "src/kernel.rs",
+    "src/legacy.rs",
+    "src/parameter_table.rs",
+    "src/parasolid.rs",
+    "src/tree.rs",
+    "src/units.rs",
+    "src/vba.rs",
+]
 
 [cadmpeg-codec-jt]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-codec-kompas]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/ole2.rs",
+    "src/xml.rs",
+]
 
 [cadmpeg-codec-mjcf]
-exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
+modules = [
+    "src/parse.rs",
+]
 
 [cadmpeg-codec-nwd]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/decode.rs",
+    "src/header.rs",
+    "src/streams.rs",
+]
 
 [cadmpeg-codec-nx]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/om/datum_index.rs",
+    "src/om/draft_leading.rs",
+    "src/om/fset_indices.rs",
+    "src/om/state_counter.rs",
+]
 
 [cadmpeg-codec-onshape]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-codec-openscad]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/parser.rs",
+]
 
 [cadmpeg-codec-plasticity]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/manifest.rs",
+]
 
 [cadmpeg-codec-pln]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+    "src/quicklz.rs",
+]
 
 [cadmpeg-codec-prc]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/prc.rs",
+    "src/read/geomz/brep.rs",
+    "src/read/geomz/nurbs.rs",
+    "src/read/mod.rs",
+    "src/read/tess/arrays.rs",
+    "src/read/tess/compressed.rs",
+    "src/read/tess/markup.rs",
+    "src/read/tess/wire.rs",
+]
 
 [cadmpeg-codec-pvz]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-codec-qif]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/appearances.rs",
+    "src/binary_mesh.rs",
+    "src/brep_lower.rs",
+    "src/brep_xml.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/pmi_lower.rs",
+    "src/views.rs",
+    "src/xml.rs",
+    "src/xml_util.rs",
+]
 
 [cadmpeg-codec-rhino]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-codec-rvt]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/document.rs",
+    "src/pages.rs",
+    "src/partitions.rs",
+    "src/preview.rs",
+    "src/reader.rs",
+    "src/schema.rs",
+]
 
 [cadmpeg-codec-sat]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-codec-scdoc]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/xml.rs",
+]
 
 [cadmpeg-codec-shapr3d]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-codec-skp]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/geometry/curves.rs",
+    "src/geometry/face.rs",
+    "src/mfc.rs",
+    "src/vff/tlv.rs",
+]
 
 [cadmpeg-codec-sldprt]
 modules = [
+    "src/container.rs",
+    "src/drawing.rs",
+    "src/parasolid.rs",
+    "src/resolved_features/hops.rs",
+    "src/resolved_features/lofts.rs",
+    "src/resolved_features/split.rs",
     "src/swift.rs",
 ]
 
 [cadmpeg-codec-slvs]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/brep.rs",
+    "src/decode.rs",
+    "src/design.rs",
+    "src/parser.rs",
+    "src/style.rs",
+]
 
 [cadmpeg-codec-solidcraft]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/body_counter.rs",
+    "src/cache/mesh.rs",
+    "src/cache/value.rs",
+    "src/decode.rs",
+    "src/package.rs",
+    "src/points.rs",
+    "src/source.rs",
+]
 
 [cadmpeg-codec-solidedge]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/assembly/attachments.rs",
+    "src/assembly/mirror.rs",
+    "src/assembly/relations.rs",
+    "src/body_records.rs",
+    "src/body_targets.rs",
+    "src/combine.rs",
+    "src/container.rs",
+    "src/display/cache.rs",
+    "src/display/library.rs",
+    "src/display/mod.rs",
+    "src/drawing.rs",
+    "src/dynamic_attrs.rs",
+    "src/features/unlisted.rs",
+    "src/packed.rs",
+    "src/part_groups.rs",
+    "src/partition.rs",
+    "src/patterns.rs",
+    "src/proxy.rs",
+    "src/proxy/monikers.rs",
+    "src/psm.rs",
+    "src/reference_planes.rs",
+    "src/sketches/relations/dimensions.rs",
+    "src/sketches/relations/geometric.rs",
+    "src/sketches/relations/geometric/external.rs",
+    "src/sketches/relations/geometric/projection.rs",
+    "src/sketches/spline_record.rs",
+    "src/spatial_sketch.rs",
+    "src/sweeps.rs",
+    "src/trace.rs",
+    "src/variables.rs",
+]
 
 [cadmpeg-codec-step]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/archive.rs",
+    "src/archive/recovery.rs",
+    "src/archive/root_index.rs",
+    "src/express_population.rs",
+    "src/parse/expansion.rs",
+    "src/parse/implementation_level.rs",
+    "src/parse/metadata.rs",
+    "src/parse/parallel.rs",
+    "src/parse/parameters.rs",
+    "src/parse/recovery.rs",
+    "src/parse/reference.rs",
+    "src/parse/schema_identifier.rs",
+    "src/parse/short_names.rs",
+    "src/parse/signature.rs",
+    "src/parse/strings.rs",
+    "src/part26_hdf5.rs",
+    "src/part28_xml.rs",
+    "src/reader/claims.rs",
+]
 
 [cadmpeg-codec-svg]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-codec-topsolid]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/metadata.rs",
+]
 
 [cadmpeg-codec-u3d]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/bitstream.rs",
+    "src/container.rs",
+    "src/decode.rs",
+    "src/pdf_views.rs",
+    "src/texture.rs",
+    "src/u3d.rs",
+]
 
 [cadmpeg-codec-urdf]
-exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
+modules = [
+    "src/decode.rs",
+    "src/parse.rs",
+]
 
 [cadmpeg-codec-usd]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/decode.rs",
+    "src/layers.rs",
+    "src/usdc/compression.rs",
+    "src/usdc/sections.rs",
+    "src/usdc/value.rs",
+    "src/usdz.rs",
+    "src/usdz/source.rs",
+]
 
 [cadmpeg-codec-vda]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/decode.rs",
+    "src/detect.rs",
+    "src/parser.rs",
+    "src/polynomial.rs",
+    "src/trim.rs",
+]
 
 [cadmpeg-codec-vwx]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+    "src/snappy.rs",
+]
 
 [cadmpeg-codec-wire]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+]
 
 [cadmpeg-codec-xt]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/decode.rs",
+    "src/detect.rs",
+]
 
 [cadmpeg-codec-zw3d]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/container.rs",
+    "src/decode.rs",
+]
 
 [cadmpeg-container]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/archive/index.rs",
+    "src/archive/probe.rs",
+    "src/archive/records.rs",
+    "src/msgpack.rs",
+]
 
 [cadmpeg-core]
 modules = [
@@ -209,13 +557,23 @@ modules = [
 exempt = "compile-time proc-macro crate; processes Rust TokenStream input only, no runtime file decoding"
 
 [cadmpeg-f3d-native]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/bytes.rs",
+    "src/bytes/property_block.rs",
+    "src/bytes/reference_fields.rs",
+    "src/bytes/utf16.rs",
+    "src/scoped.rs",
+]
 
 [cadmpeg-ir]
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-jt]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/packet_role.rs",
+    "src/topology/face_slots.rs",
+    "src/version.rs",
+]
 
 [cadmpeg-layout-tables]
 exempt = "test-only layout-table verifier with no src/ library or binary"
@@ -227,16 +585,46 @@ exempt = "not yet migrated to clippy::indexing_slicing"
 exempt = "not yet migrated to clippy::indexing_slicing"
 
 [cadmpeg-mechanism]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/model_file.rs",
+]
 
 [cadmpeg-parasolid]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/geometry/nurbs.rs",
+    "src/records/deltas.rs",
+    "src/records/instance.rs",
+    "src/records/primary.rs",
+    "src/records/primary/node.rs",
+    "src/records/transcode/little_endian.rs",
+    "src/xt/attribute/facts.rs",
+    "src/xt/file.rs",
+    "src/xt/framing.rs",
+    "src/xt/vec3_at.rs",
+]
 
 [cadmpeg-pdf]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/decrypt.rs",
+    "src/document.rs",
+    "src/filters.rs",
+    "src/lex.rs",
+    "src/lzw.rs",
+    "src/model3d.rs",
+    "src/object.rs",
+    "src/predictor.rs",
+    "src/summary.rs",
+    "src/xref.rs",
+]
 
 [cadmpeg-protein]
-exempt = "not yet migrated to clippy::indexing_slicing"
+modules = [
+    "src/catalog.rs",
+    "src/framing.rs",
+    "src/lib.rs",
+    "src/physics.rs",
+    "src/property.rs",
+]
 
 [cadmpeg-registry]
 exempt = "not yet migrated to clippy::indexing_slicing"
