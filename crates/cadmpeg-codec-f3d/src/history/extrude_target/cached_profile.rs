@@ -6,12 +6,12 @@ use std::collections::HashSet;
 
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::in_group;
 use super::other_component::clear;
 use crate::design::decode::operands::limit_places::selects_profile;
 use crate::design::decode::operands::lost_references::LostReferences;
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::in_group;
 use crate::history::face_operand_history::UnnamedFaces;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;

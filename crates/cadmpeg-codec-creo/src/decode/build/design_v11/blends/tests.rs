@@ -570,13 +570,14 @@ fn a_blend_whose_size_the_sources_do_not_settle_is_charged() {
     });
     let chamfer = Operation::Chamfer(Chamfer {
         edges: named(12),
-        distance: None,
+        size: None,
+        reference: Faces::Unread,
     });
     for operation in [round, chamfer] {
         let mut carriers = SourceUnitCarriers::new(None);
         carriers.admit_feature(FeatureRecord::new(feature(4), Operation::StoredGeometry));
         carriers.admit_feature(FeatureRecord::new(feature(7), operation));
-        assert!(codes(&settle(&scan, &mut carriers))
-            .contains(&CreoLossCode::FeatureBlendSizeUnresolved.kind()));
+        let losses = settle(&scan, &CadIr::empty(), &mut carriers).expect("settle");
+        assert!(codes(&losses).contains(&CreoLossCode::FeatureBlendSizeUnresolved.kind()));
     }
 }
