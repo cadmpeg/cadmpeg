@@ -2407,6 +2407,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_construction_operand_groups,
         &design.design_record_headers,
         &extrusions,
+        &lost,
     )?;
     sketchless.extend(
         crate::design::decode::operands::sketch_profiles::unregistered_sketch_profiles(

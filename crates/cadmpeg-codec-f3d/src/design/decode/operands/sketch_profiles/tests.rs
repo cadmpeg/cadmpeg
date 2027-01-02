@@ -107,3 +107,22 @@ fn a_member_of_kind_zero_reports_the_assumed_kind() {
         );
     }
 }
+
+#[test]
+fn rings_take_the_place_of_a_native_profile_and_of_lost_faces() {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+
+    let planar = ProfileRef::Planar;
+    let native = planar(PlanarProfileRef::Native("group".into()));
+    let faces = planar(PlanarProfileRef::Faces(vec![
+        cadmpeg_f3d_native::ids::brep_face_id(7),
+    ]));
+    for (profile, is_lost, gives_way) in [
+        (&native, false, true),
+        (&native, true, true),
+        (&faces, false, false),
+        (&faces, true, true),
+    ] {
+        assert_eq!(super::gives_way_to_rings(profile, is_lost), gives_way);
+    }
+}

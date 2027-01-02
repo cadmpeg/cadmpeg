@@ -171,6 +171,11 @@ pub(crate) fn wall_runs_along(
     }
 }
 
+/// Whether `face` is a plane or a circular cylinder along `direction`.
+pub(crate) fn is_wall(index: &HistoricalTopologyIndex<'_>, face: i64, direction: Vector3) -> bool {
+    Across::of(index, face, direction, Point3::new(0.0, 0.0, 0.0)).is_some()
+}
+
 /// The coordinate on a wall across its direction, measured from one point. It
 /// is an angle on a cylinder.
 enum Across {
