@@ -12,13 +12,12 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ops::ControlFlow;
 
 use cadmpeg_asm::history::{
     archived_active_record_count, decode_record_archive_with_frames,
     frame_history_chain_with_preframed, historical_record_archive, insert_only_active_record_count,
-    walk_entity_versions, walk_entity_versions_until, ChainFraming, DeltaStateView, EntityChange,
-    FramedSpan, HistoryChain, PreframedRecords, RecordArchiveFrames,
+    walk_entity_versions, ChainFraming, DeltaStateView, EntityChange, EntityVersionWalker,
+    FramedSpan, HistoryChain, PreframedRecords, RecordArchiveFrames, SlotVersions,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::nurbs::toks::SubtypeTable;
@@ -757,7 +756,7 @@ fn bind(
 pub(crate) struct VisitedState<'v, 'c> {
     pub(crate) ordinal: u32,
     pub(crate) view: &'c DeltaStateView<'c>,
-    pub(crate) versions: &'v BTreeMap<i64, i64>,
+    pub(crate) versions: &'v SlotVersions,
 }
 
 pub(crate) enum Cut {
@@ -873,26 +872,27 @@ impl<'a> Closed<'a> {
     ) -> Result<Walked, CodecError> {
         let mut ordinals = (0..self.views.len()).rev();
         let mut cut = Ok(());
-        let end = walk_entity_versions_until(
-            &self.views,
-            self.active_count,
-            &self.archived_ids,
-            |place, versions| {
-                let next = ordinals.next();
-                let Some(ordinal) = next.and_then(|ordinal| u32::try_from(ordinal).ok()) else {
-                    return true;
-                };
-                cut = visit(VisitedState {
-                    ordinal,
-                    view: &self.views[place],
-                    versions,
-                });
-                cut.is_ok() && ordinal > oldest
-            },
-        );
-        debug_assert_ne!(
-            end,
-            ControlFlow::Continue(false),
+        let mut broke = false;
+        let mut walker =
+            EntityVersionWalker::new(&self.views, self.active_count, &self.archived_ids);
+        while let Some(place) = walker.next_step() {
+            let next = ordinals.next();
+            let Some(ordinal) = next.and_then(|ordinal| u32::try_from(ordinal).ok()) else {
+                broke = true;
+                break;
+            };
+            cut = visit(VisitedState {
+                ordinal,
+                view: &self.views[place],
+                versions: walker.versions(),
+            });
+            if cut.is_err() || ordinal <= oldest {
+                broke = true;
+                break;
+            }
+        }
+        debug_assert!(
+            broke || walker.complete(),
             "the state index shows that the walk closes"
         );
         match cut {

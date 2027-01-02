@@ -136,7 +136,7 @@ pub(in crate::feature) fn read(
                     let Some(edge) = selected.remove(source).filter(|edge| edge.owners == 1) else {
                         continue;
                     };
-                    let Some(&revision) = versions.get(&edge.owner) else {
+                    let Some(revision) = versions.get(edge.owner) else {
                         continue;
                     };
                     keep(&mut resolved, &mut ambiguous, key, revision, edge);

@@ -15,7 +15,7 @@
 
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
 use cadmpeg_asm::brep::{inspect, DecodeOptions, SubtypeSource};
-use cadmpeg_asm::history::materialize_record_refs;
+use cadmpeg_asm::history::{materialize_slot_record_refs, SlotVersions};
 use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::{
@@ -25,7 +25,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::brep::Topology;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
@@ -278,7 +278,7 @@ fn decode_scratch<T>(
     ctx: &DecodeContext<'_>,
     header: &BinaryHeader,
     records: Stream<'_>,
-    versions: &BTreeMap<i64, i64>,
+    versions: &SlotVersions,
     ordinal: u32,
     use_state: impl for<'s> FnOnce(&ScratchContext<'s>, InspectionGeometry) -> Result<T, CodecError>,
 ) -> Result<Decoded<T>, CodecError> {
@@ -302,14 +302,11 @@ fn decode_scratch<T>(
 pub(super) fn with_state_table<T>(
     ctx: &DecodeContext<'_>,
     archive: &HashMap<i64, Record>,
-    versions: &BTreeMap<i64, i64>,
+    versions: &SlotVersions,
     read: impl for<'s> FnOnce(&ScratchContext<'s>, &[&Record]) -> Result<T, CodecError>,
 ) -> Result<Decoded<T>, CodecError> {
-    let Some(table) = materialize_record_refs(
-        versions,
-        |slot| versions.contains_key(&slot),
-        |revision| archive.get(&revision),
-    ) else {
+    let Some(table) = materialize_slot_record_refs(versions, |revision| archive.get(&revision))
+    else {
         return Ok(Decoded::Failed);
     };
     let input_bytes = table

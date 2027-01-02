@@ -201,7 +201,10 @@ fn a_passthrough_record_over_the_scratch_limit_leaves_room_for_the_document() {
                 )
             })
             .collect();
-        let versions = archive.keys().map(|&slot| (slot, slot)).collect();
+        let mut versions = SlotVersions::new(0);
+        for &slot in archive.keys() {
+            versions.insert(slot, slot);
+        }
         let stream = Stream {
             archive: &archive,
             subtypes: &stream_subtype_table(&archive, header.metadata.save_format_version),
@@ -298,12 +301,12 @@ fn a_state_that_omits_a_definition_resolves_its_subtype_ref() {
         .into_iter()
         .map(|record| (i64::try_from(record.index).expect("index"), record))
         .collect();
-    let versions = archive
-        .keys()
-        .copied()
-        .filter(|slot| *slot != 1)
-        .map(|slot| (slot, slot))
-        .collect();
+    let mut versions = SlotVersions::new(0);
+    for &slot in archive.keys() {
+        if slot != 1 {
+            versions.insert(slot, slot);
+        }
+    }
     let stream = Stream {
         archive: &archive,
         subtypes: &stream_subtype_table(&archive, header.metadata.save_format_version),

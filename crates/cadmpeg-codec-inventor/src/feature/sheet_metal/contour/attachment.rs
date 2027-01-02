@@ -103,7 +103,7 @@ pub(super) fn read(
                 let signature = attachment
                     .edges
                     .iter()
-                    .map(|edge| Some((*versions.get(&edge.entity_index)?, edge.sample.clone())))
+                    .map(|edge| Some((versions.get(edge.entity_index)?, edge.sample.clone())))
                     .collect::<Option<Vec<_>>>();
                 let Some(signature) = signature else {
                     continue;
@@ -118,7 +118,7 @@ pub(super) fn read(
                 }
                 signatures.insert(key.clone(), signature);
                 for edge in &mut attachment.edges {
-                    edge.revision = versions.get(&edge.entity_index).copied();
+                    edge.revision = versions.get(edge.entity_index);
                 }
                 attachment.state = Some(state_ref);
                 resolved.insert(key, attachment);
