@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::legacy_cache::CacheContract;
-use cadmpeg_ir::geometry::pcurve::{CirclePcurve, Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::pcurve::{CirclePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, LinearSweepSurfaceConstruction};
 use cadmpeg_ir::geometry::{
@@ -543,7 +543,7 @@ fn a_shared_conic_pcurve_too_long_for_both_bodies_leaves_out_only_one() {
             let point = point.unwrap().position().get();
             plane.project_direction(point.vector_from(plane.origin().get()))
         });
-        let center = Point2::new((start.u + end.u) / 2.0, (start.v + end.v) / 2.0);
+        let center = Point2::new(f64::midpoint(start.u, end.u), f64::midpoint(start.v, end.v));
         let radius = (start.u - center.u).hypot(start.v - center.v);
         let x_axis = Point2::new((start.u - center.u) / radius, (start.v - center.v) / radius);
         (center, x_axis, Point2::new(-x_axis.v, x_axis.u), radius)
@@ -552,7 +552,7 @@ fn a_shared_conic_pcurve_too_long_for_both_bodies_leaves_out_only_one() {
     geometry.pcurves.push(Pcurve {
         id: pcurve.clone(),
         geometry: PcurveGeometry::Circle(circle),
-        metadata: Default::default(),
+        metadata: PcurveMetadata::default(),
     });
     let half = std::f64::consts::PI;
     for (coedge, turns) in [(first, 0.0), (second, 4.0)] {
