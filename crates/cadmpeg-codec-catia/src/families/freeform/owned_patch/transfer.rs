@@ -792,7 +792,10 @@ fn fit_recovered_ends(
     let affected = admitted
         .iter()
         .copied()
-        .filter(|&i| patches[i].recovery.endpoint_vertex_shift > 0.)
+        .filter(|&i| {
+            patches[i].recovery.endpoint_vertex_shift > 0.
+                || matches!(patches[i].surface_fit, Some(SheetSurfaceFit::Extrusion))
+        })
         .flat_map(|i| &patches[i].sides)
         .flat_map(|side| side.vertices.map(|v| v.0))
         .collect::<BTreeSet<_>>();

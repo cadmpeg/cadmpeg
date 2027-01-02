@@ -2837,6 +2837,7 @@ fn fit_ring(
     };
     let mut spline_endpoint_shift_mm = 0.0_f64;
     let mut paired_vertices = BTreeSet::new();
+    let mut endpoint_vertex_shift = 0.0_f64;
     let mut tensor_station_vertices = BTreeSet::new();
     let mut extended_join_used = false;
     let joints = if trims.len() == 2 {
@@ -2959,7 +2960,18 @@ fn fit_ring(
                             site,
                         )
                     });
-                candidate
+                candidate.or_else(|| {
+                    if !recover || !matches!(carrier, Carrier::Plane(_)) {
+                        return None;
+                    }
+                    let pair =
+                        joint_recovery::planar_split([&trims[i], &trims[j]], stations, site)?;
+                    let a = site(trims[i].uv(pair[0])?)?;
+                    let b = site(trims[j].uv(pair[1])?)?;
+                    endpoint_vertex_shift = endpoint_vertex_shift.max(a.distance(b) * 0.5);
+                    paired_vertices.insert(trims[i].vertices[usize::from(topological[i])]);
+                    Some(pair)
+                })
             })
             .collect::<Option<Vec<_>>>()?
     };
@@ -3279,6 +3291,7 @@ fn fit_ring(
         recovery: super::SheetBoundaryRecovery {
             untransferred_plane_bounds,
             rolling_extension_mm,
+            endpoint_vertex_shift,
             spherical_station_shift_mm,
             spline_endpoint_shift_mm,
             paired_station_vertex,

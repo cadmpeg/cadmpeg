@@ -1198,6 +1198,12 @@ The sheet-owned form with a compact array marker can use `14 <K:u16le>`
 after the knot array. This header supplies the repeated site count and
 precedes the first UV channel.
 
+For a sheet-owned count between 256 and 511, a second form uses
+`14 <low byte of K> <4n+1>`, where `n` repeats the leading extrapolation
+count. Accept this reading only with the trailer `07 01 04 m:u8 00`
+and when the active interval equals knots `n` and `K-1-m`. The trailing
+count `m` excludes the sites following the active interval.
+
 The compact tag is separate from a physical file offset, record ordinal, allocation reference, and framed header token. Numeric equality supplies a candidate for an admitted typed identity relation; uniqueness and that relation's chart and endpoint invariants must also hold. Tags in separate factories or documents do not define a common identity.
 
 The complete consolidated A-family width-1/2/3 class-`34` surface and B-family width-1/2/3 class-`27`, `28`, `29`, `2a`, `2b`, and `2d` carrier payloads store geometry without their own persistent surface tag. The class-`2d` profile reference names its profile. A unique construction or geometric witness can bind one of these carriers as neutral support geometry. Such a binding does not assign `op1` to the carrier record. An unresolved support retains its tag and pcurve; numeric proximity and equal geometric loci do not supply the missing identity relation.
@@ -1527,6 +1533,7 @@ referenced curve. Lane indices are zero-based.
 
 | References | Tail | Assigned lanes |
 | --- | --- | --- |
+| 2 | `00 a:f64le 04 span:u8 b:f64le` | Lane 0 uses extended-tagged `a` and lane 1 uses absolute `b`. |
 | 2 | `80 t:f64le 04 span:u8` | Lane 1 uses the extended spline-span tag. |
 | 3 | `81 t:f64le 04 span:u8` | Lane 1 uses the extended spline-span tag. |
 | 3 | `80 a:f64le b:f64le compact:u8` | When only the final tag position holds a compact code, lane 1 uses absolute `a`; lane 2 uses compact-tagged `b`. |
@@ -1812,6 +1819,19 @@ station agrees with the fitted endpoint and the point lies within
 face can also locate a corner when a second face confirms the position
 on a shared edge. Each incident curve end and vertex must lie within
 the CADIR coincidence tolerance (0.01 mm) of the chosen point.
+
+A plane and cylinder may split their common generator at different
+stations. When both edges at the split agree in identity, retry the
+cylinder at the plane's split point. A planar trim can also project its
+stored station onto the adjacent trim within 0.001 mm. For two lines
+without such a projection, only a unique pair of ends within 0.002 mm
+can share their midpoint.
+
+At a plane, cylinder and rolling surface junction, nearby indirect
+stations may locate a common point within 0.001 mm of each station.
+Otherwise the cylinder and rolling surface can corroborate the station
+on their shared edge when it lies on the plane within 0.001 mm.
+The same incident-edge coincidence check applies.
 
 At a recovered corner the decoder can extend the rolling surface fit
 within the native rail limits. It moves the end poles of a clamped edge

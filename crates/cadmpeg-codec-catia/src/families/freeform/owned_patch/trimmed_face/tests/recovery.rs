@@ -478,3 +478,25 @@ fn five_alternate_lines_report_reached_bound() {
     assert!(face.patch(None).is_none());
     assert!(face.take_alternate_lines_bounded());
 }
+
+#[test]
+fn planar_split_needs_one_nearby_endpoint_pair_or_a_projectable_station() {
+    let definition = cylinder_section();
+    let template = sheet(&definition, 0.1).outer.trims.remove(0);
+    let line = |lo, hi| Trim {
+        pcurve: PcurveGeometry::Line(line_geometry([[lo, 0.], [hi, 0.]]).expect("line")).into(),
+        ..template.clone()
+    };
+    let recover = |a: &Trim, b: &Trim, sites| {
+        joint_recovery::planar_split([a, b], sites, |[x, y]| Some(Point3::new(x, y, 0.)))
+    };
+    let a = line(0., 1.);
+    assert_eq!(
+        recover(&a, &line(1. + 1.5 * GAP_MM, 2.), [None; 2]),
+        Some([1., 0.])
+    );
+    assert!(recover(&a, &line(1. + 3. * GAP_MM, 2.), [None; 2]).is_none());
+    assert!(recover(&a, &a, [None; 2]).is_none());
+    let [s, t] = recover(&a, &line(0., 2.), [Some(0.5), None]).expect("station");
+    assert!((s - 0.5).abs() < 1.0e-9 && (t - 0.25).abs() < 1.0e-9);
+}

@@ -562,3 +562,39 @@ pub(super) fn extended_splines(
         .or_else(|| world_join_with_tolerance(sides, stations, &world, FITTED_JOIN_MM, false))
         .or_else(|| world_join_with_tolerance(sides, [None; 2], &world, FITTED_JOIN_MM, false))
 }
+
+/// Recover a planar split at a stored station. If both lines stop
+/// short, require a unique pair of ends with a common point within `GAP_MM`.
+pub(super) fn planar_split(
+    sides: [&Trim; 2],
+    stations: [Option<f64>; 2],
+    world: impl Fn([f64; 2]) -> Option<Point3>,
+) -> Option<[f64; 2]> {
+    for (i, other) in [(1, 0), (0, 1)] {
+        let Some(t) = stations[i] else {
+            continue;
+        };
+        let Some(pt) = sides[i].uv(t).and_then(&world) else {
+            continue;
+        };
+        if let Some(q) = world_projection(sides[other], pt, &world, super::GAP_MM) {
+            let mut pair = [t; 2];
+            pair[other] = q;
+            return Some(pair);
+        }
+    }
+    if !sides.iter().all(|s| s.pcurve.is_line()) {
+        return None;
+    }
+    let mut pair = None;
+    for a in sides[0].range {
+        for b in sides[1].range {
+            if world(sides[0].uv(a)?)?.distance(world(sides[1].uv(b)?)?) <= 2. * super::GAP_MM
+                && pair.replace([a, b]).is_some()
+            {
+                return None;
+            }
+        }
+    }
+    pair
+}
