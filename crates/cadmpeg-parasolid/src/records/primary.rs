@@ -233,8 +233,6 @@ pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, Co
     };
     let mut schemas = BTreeMap::<u16, Rc<SchemaPlan>>::new();
     let mut out = Vec::new();
-    // discarded-value: best-effort preallocation bounded by caller stream.len()
-    let _ = out.try_reserve(stream.len());
     let Some(prefix) = stream.get(..uf_offset) else {
         return Ok(None);
     };

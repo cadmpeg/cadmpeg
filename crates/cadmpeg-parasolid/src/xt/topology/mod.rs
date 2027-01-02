@@ -1463,13 +1463,6 @@ impl Graph {
         }
         self.fin_cache.clear();
         let fin_keys = self.by_kind.get(&NodeKind::Fin);
-        let fin_count = fin_keys.map_or(0, Vec::len);
-        if let Some(extra) = fin_count.checked_sub(self.fin_cache.capacity()) {
-            if extra > 0 {
-                // discarded-value: best-effort preallocation bounded by indexed fin keys
-                let _ = self.fin_cache.try_reserve(extra);
-            }
-        }
         for key in fin_keys.into_iter().flatten() {
             if let Some(decoded) = self.nodes.get(key).and_then(Node::decoded_fin) {
                 self.fin_cache.insert(key.1, decoded);

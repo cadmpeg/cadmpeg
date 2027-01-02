@@ -71,8 +71,6 @@ pub fn normalize_pre11004(
     let legacy_surfaces = LegacySurfaceSynthesis::collect(primary, &mut topology.next_xmt)?;
 
     let mut out = Vec::new();
-    // discarded-value: best-effort preallocation bounded by source.len()
-    let _ = out.try_reserve(source.len());
     write_header(&mut out);
 
     for node in primary.nodes() {

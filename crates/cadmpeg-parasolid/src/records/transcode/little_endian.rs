@@ -61,8 +61,6 @@ pub(crate) fn transcode_to_vec(
 ) -> Result<(Vec<u8>, Transcoded), CodecError> {
     let mut source = LittleEndian::new(stream, form);
     let mut out = Vec::new();
-    // discarded-value: best-effort preallocation bounded by caller stream.len()
-    let _ = out.try_reserve(stream.len());
     let transcoded = transcode(&mut source, |bytes| {
         out.extend_from_slice(bytes);
         Ok(())
