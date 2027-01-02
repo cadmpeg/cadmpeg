@@ -183,7 +183,6 @@ const REFERENCE_TAG: u32 = 0x10;
 const REFERENCE_MARK: u32 = 0x8000_0000;
 const WORD: usize = 4;
 const TWO_WORDS: usize = 2 * WORD;
-const MIN_SEPARATOR_NAME_BYTES: usize = WORD + 1;
 const TRIPLE: usize = 12;
 const REAL: usize = 8;
 

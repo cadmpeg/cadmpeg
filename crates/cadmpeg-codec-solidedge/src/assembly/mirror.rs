@@ -388,7 +388,6 @@ fn read_mirror(
     if pairs.is_empty() {
         return None;
     }
-    let pair_count = pairs.len().checked_div(PAIR_ENTRY_LEN)?;
     let mut seed_ids = Vec::new();
     let mut copy_ids = Vec::new();
     let mut seed_picks = Vec::new();
