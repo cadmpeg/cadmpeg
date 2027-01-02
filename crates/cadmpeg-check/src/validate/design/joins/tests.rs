@@ -211,3 +211,163 @@ fn reverse_chain_body_presence_matches_bottom_up_replay() {
         assert_eq!(got, want, "{label}");
     }
 }
+
+#[test]
+fn a_join_introduced_only_by_a_configuration_override_is_checked() {
+    use cadmpeg_ir::design::configuration::FeatureStateOverride;
+    use cadmpeg_ir::design::feature::FeatureDefinition;
+    use cadmpeg_ir::design::refs::Evaluated;
+    use cadmpeg_ir::test_support::design::{after, evaluation, feature, stored};
+
+    let mut ir = extruding(Boolean::NewBody);
+    let join_operation = FeatureOperation::Extrude(Box::new(Extrude::new(
+        Selection::new(Anchor::Input, Picks::Unread),
+        SolidOutput {
+            body: Some(BodyForm::Solid),
+            boolean: Some(JOIN),
+            ..SolidOutput::new()
+        },
+    )));
+    ir.design.configurations[1].overrides.features.insert(
+        feature("fillet"),
+        FeatureStateOverride {
+            definition: Some(FeatureDefinition::new(join_operation)),
+            ..FeatureStateOverride::new()
+        },
+    );
+    ir.design.evaluations.push(evaluation(
+        "large-after-extrude",
+        "large",
+        Evaluated::State(after("extrude")),
+        Some(stored(StateBase::Empty)),
+    ));
+    assert_finding(&ir, "design.join-input-holds-no-target-body");
+}
+
+fn prepend_sketches(ir: &mut CadIr, count: usize) {
+    use cadmpeg_ir::design::container::Container;
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    use cadmpeg_ir::design::feature::OperationFamily;
+    use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
+    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::test_support::design::{feature, id, unresolved};
+
+    let mut added_members = Vec::with_capacity(count);
+    for index in 0..count {
+        let key = format!("s{index}");
+        let sketch_id: SketchId = id("sketch", &key);
+        let mut record = unresolved(&key, OperationFamily::Sketch);
+        record.definition.operation = FeatureOperation::Sketch(sketch_id.clone());
+        ir.design.sketches.push(Sketch::new(
+            sketch_id,
+            feature(&key),
+            SketchPlane::Block,
+            SketchSolve::new(EvaluationStatus::Current),
+        ));
+        ir.design.features.push(record);
+        added_members.push(Member::Feature(feature(&key)));
+    }
+    let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+        panic!("timeline container must be ordered");
+    };
+    added_members.append(members);
+    *members = added_members;
+}
+
+#[test]
+fn joins_check_skips_state_walk_for_non_join_features() {
+    use std::sync::Arc;
+
+    use crate::validate::design::index::DesignIndex;
+    use crate::validate::design::states::States;
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::queries::design::DesignRecords;
+
+    let mut ir = extruding(Boolean::NewBody);
+    prepend_sketches(&mut ir, 400);
+
+    let records = Arc::new(DesignRecords::new(&ir));
+    let index = DesignIndex::with_records(records);
+    let ids = ModelIndex::build(&ir);
+    let states = States::new(&ir);
+    let mut findings = Vec::new();
+    super::check(&index, &ids, &states, &mut findings);
+
+    assert!(findings.is_empty(), "{findings:#?}");
+    assert_eq!(index.stateless_steps(), 0);
+}
+
+#[test]
+fn joins_check_and_anchored_states_step_linearly_across_stateless_history() {
+    use std::sync::Arc;
+
+    use crate::validate::design::index::DesignIndex;
+    use crate::validate::design::selections::{anchored_states, Site};
+    use crate::validate::design::states::States;
+    use crate::validate::design::Holder;
+    use cadmpeg_ir::design::container::Container;
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::OperationFamily;
+    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::queries::design::DesignRecords;
+    use cadmpeg_ir::test_support::design::{feature, unresolved};
+
+    let sketch_count = 400;
+    let join_count = 40;
+    let mut ir = extruding(JOIN);
+    set_base(&mut ir, 0, StateBase::Empty);
+    prepend_sketches(&mut ir, sketch_count);
+    for index in 0..join_count {
+        let key = format!("j{index}");
+        let mut record = unresolved(&key, OperationFamily::Extrude);
+        record.suppressed = Some(Dimension::Literal(true));
+        record.definition.operation = FeatureOperation::Extrude(Box::new(Extrude::new(
+            Selection::new(Anchor::Input, Picks::Unread),
+            SolidOutput {
+                body: Some(BodyForm::Solid),
+                boolean: Some(JOIN),
+                ..SolidOutput::new()
+            },
+        )));
+        ir.design.features.push(record);
+        let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+            panic!("timeline container must be ordered");
+        };
+        members.insert(sketch_count + index, Member::Feature(feature(&key)));
+    }
+
+    let records = Arc::new(DesignRecords::new(&ir));
+    let index = DesignIndex::with_records(records);
+    let ids = ModelIndex::build(&ir);
+    let states = States::new(&ir);
+    let mut findings = Vec::new();
+    super::check(&index, &ids, &states, &mut findings);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.rule.as_str() == "design.join-input-holds-no-target-body"),
+        "expected join finding in {findings:#?}"
+    );
+
+    let input = Anchor::Input;
+    for feature in &ir.design.features {
+        let site = Site {
+            holder: Holder::Definition(feature),
+            anchor: &input,
+            owner: index.owner_definition(feature.id.as_str()),
+        };
+        let resolved = anchored_states(&index, &states, site);
+        assert!(resolved.len() <= ir.design.configurations.len());
+    }
+
+    let total_positions = ir.design.features.len() + 1;
+    let config_count = ir.design.configurations.len().max(1);
+    let max_linear_steps = total_positions * config_count;
+    assert!(
+        index.stateless_steps() <= max_linear_steps,
+        "expected linear stateless steps <= {max_linear_steps}, got {}",
+        index.stateless_steps()
+    );
+}

@@ -240,3 +240,64 @@ fn a_root_file_does_not_span_a_component_files_embedded_definition_with_same_key
         "root falsely spanned component embedded definition: {spanned:?}"
     );
 }
+
+#[test]
+fn spans_marked_and_may_span_visit_each_spanned_definition_once() {
+    use crate::ids::{OccurrenceId, ProductDefinitionId};
+    use crate::topology::Unstated;
+
+    let build_assembly = |count: usize, mark_last: bool, mark_root: bool| -> CadIr {
+        let mut ir = document();
+        if mark_root {
+            ir.model.product_definitions[0].unstated = Some(Unstated::Members);
+        }
+        for index in 0..count {
+            let def_key = format!("comp{index}");
+            let occ_key = format!("occ{index}");
+            let def_id: ProductDefinitionId = id("definition", &def_key);
+            let occ_id: OccurrenceId = id("occurrence", &occ_key);
+            ir.model.product_definitions[0]
+                .occurrences
+                .push(occ_id.clone());
+            ir.model
+                .occurrences
+                .push(Occurrence::new(occ_id, def_id.clone(), None));
+            let mut definition = ProductDefinition::new(def_id, Storage::Embedded);
+            if mark_last && index + 1 == count {
+                definition.unstated = Some(Unstated::Members);
+            }
+            ir.model.product_definitions.push(definition);
+        }
+        ir
+    };
+
+    let root = "test:design:definition#part";
+    let count = 200;
+
+    let unmarked = build_assembly(count, false, false);
+    let records = DesignRecords::new(&unmarked);
+    for index in 0..count {
+        let component = format!("test:design:definition#comp{index}");
+        assert!(!records.spans_marked(root));
+        assert!(records.may_span(root, &component));
+        assert!(!records.may_span(root, "test:design:definition#absent"));
+    }
+    assert_eq!(records.marked_definition_visits(), count + 1);
+    assert!(!records.spans_marked("test:design:definition#missing"));
+    assert_eq!(records.marked_definition_visits(), count + 1);
+
+    let marked_leaf = build_assembly(count, true, false);
+    let records = DesignRecords::new(&marked_leaf);
+    for _ in 0..count {
+        assert!(records.spans_marked(root));
+        assert!(records.may_span(root, "test:design:definition#absent"));
+    }
+    assert!(records.marked_definition_visits() <= count + 1);
+
+    let marked_root = build_assembly(count, false, true);
+    let records = DesignRecords::new(&marked_root);
+    for _ in 0..count {
+        assert!(records.spans_marked(root));
+    }
+    assert_eq!(records.marked_definition_visits(), 1);
+}
