@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed monotone OM indexes retain the bounds needed to enumerate records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::{EntityRecord, FixedEntityRecord};
 use cadmpeg_core::decode::View;
@@ -353,7 +354,10 @@ impl<'a> FixedObjectTable<'a> {
         }
         let (count, offs_start, run, ids_start) = best?;
         let offsets_end = offs_start.checked_add(run.checked_mul(4)?)?;
-        let mut offsets = Vec::with_capacity(run.checked_add(usize::from(run == count))?);
+        if run.checked_add(usize::from(run == count)).is_none() {
+            return None;
+        }
+        let mut offsets = Vec::new();
         for word in section.get(offs_start..offsets_end)?.chunks_exact(4) {
             offsets.push(View::u32_le_at(word, 0)?);
         }
@@ -361,7 +365,7 @@ impl<'a> FixedObjectTable<'a> {
             offsets.push(max_off_u32);
         }
         let ids_end = ids_start.checked_add(count.checked_mul(4)?)?;
-        let mut object_ids = Vec::with_capacity(count);
+        let mut object_ids = Vec::new();
         let mut by_oid = std::collections::BTreeMap::new();
         for (i, word) in section.get(ids_start..ids_end)?.chunks_exact(4).enumerate() {
             let oid = View::u32_le_at(word, 0)?;

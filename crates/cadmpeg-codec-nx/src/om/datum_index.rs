@@ -2,6 +2,8 @@
 //! Terminal datum-plane index lanes with derived token positions.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::compact::{CheckedOffset, CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex};
 use cadmpeg_core::decode::View;
@@ -107,10 +109,10 @@ pub(crate) fn scan(bytes: &[u8]) -> Vec<DatumIndexLane> {
         let Some(mut at) = start.checked_add(2_usize) else {
             continue;
         };
-        let Some(expected) = declared_count.checked_sub(1_u8) else {
+        if declared_count.checked_sub(1_u8).is_none() {
             continue;
-        };
-        let mut indices = Vec::with_capacity(usize::from(expected));
+        }
+        let mut indices = Vec::new();
         let mut complete = true;
         for _ in 1..declared_count {
             let Some(atom) = bytes.get(at..).and_then(CompactIndexAtom::read) else {
