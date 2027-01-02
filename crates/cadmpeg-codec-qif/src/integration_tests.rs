@@ -462,10 +462,8 @@ fn truncations_and_session_limits_behave_safely() {
         full.len().saturating_sub(1),
     ] {
         let slice = full.get(..cut).unwrap_or(full);
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = QifCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = QifCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        drop(QifCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(QifCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
     }
 
     let mut strict = DecodeOptions::default();

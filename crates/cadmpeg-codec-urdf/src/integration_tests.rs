@@ -92,8 +92,7 @@ fn truncations_and_session_limits_never_panic() {
         MODEL.len().saturating_sub(1),
     ] {
         let slice = MODEL.get(..cut).unwrap_or(MODEL);
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = decode(slice);
+        drop(decode(slice));
     }
 
     let mut strict = DecodeOptions::default();

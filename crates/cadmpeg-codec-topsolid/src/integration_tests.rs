@@ -591,10 +591,8 @@ fn truncations_and_limit_scopes_behave_safely() {
         full.len().saturating_sub(1),
     ] {
         let slice = full.get(..cut).unwrap_or(&full);
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = TopSolidCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = TopSolidCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        drop(TopSolidCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(TopSolidCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
     }
 
     let mut session_opts = DecodeOptions::default();

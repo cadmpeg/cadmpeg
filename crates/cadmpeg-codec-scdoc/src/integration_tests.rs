@@ -308,13 +308,11 @@ fn truncations_and_part_limit_refusals_isolate_cleanly() {
         full.len().saturating_sub(1),
     ] {
         let slice = full.get(..cut).unwrap_or(&full);
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = ScdocCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = ScdocCodec.decode(
+        drop(ScdocCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(ScdocCodec.decode(
             &mut Cursor::new(slice),
             &decode_options(DecodeDepth::Design),
-        );
+        ));
     }
 
     // Tight per-expand limit isolates the XML member instead of aborting the whole archive.
