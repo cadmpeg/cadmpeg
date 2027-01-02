@@ -1063,6 +1063,56 @@ fn a_stored_pcurve_range_that_misses_the_vertices_does_not_stop_the_edge_recover
 }
 
 #[test]
+fn an_edge_that_keeps_its_carrier_leaves_no_recovered_curve() {
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve};
+
+    let mut ir = unit_cube().unwrap();
+    let construction: cadmpeg_ir::ids::ProceduralCurveId =
+        "test:model:construction#coarse".try_into().unwrap();
+    let curve = ir.geometry.edges[0].curve().unwrap().clone();
+    for carrier in &mut ir.geometry.curves {
+        if carrier.id == curve {
+            carrier.geometry = CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: carrier.geometry.solved().cloned(),
+            };
+        }
+    }
+    let context = IntcurveSupportContext::without_discontinuities(
+        [IntcurveSupportSide::new(), IntcurveSupportSide::new()],
+        [0.0, 1.0],
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction,
+        ProceduralCurveDefinition::SurfaceCurve {
+            family: SurfaceCurveFamily::Parametric {
+                context,
+                tail: None,
+            },
+            fit_tolerance: Some(
+                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.1).unwrap(),
+            ),
+        },
+    ));
+    ir.geometry.edges[0].tolerance = Some(cadmpeg_ir::scalar::PositiveLength::new(1.0e-6).unwrap());
+    let coedge = coedges_for_first_edge(&ir)[0];
+    attach_pcurve(&mut ir, coedge, false, 0.0);
+    let recovered = recover(&ir);
+    assert!(recovered.recovered_edges.is_empty());
+    assert_eq!(recovered.document.geometry.curves, ir.geometry.curves);
+    assert_eq!(
+        recovered.document.geometry.procedural_curves,
+        ir.geometry.procedural_curves
+    );
+    assert_eq!(recovered.document.geometry.edges, ir.geometry.edges);
+    assert_eq!(recovered.document.geometry.coedges, ir.geometry.coedges);
+}
+
+#[test]
 fn a_tolerant_edge_with_an_unknown_curve_is_recovered_from_its_pcurve() {
     let mut ir = unit_cube().unwrap();
     let curve = ir.geometry.edges[0].curve().unwrap().clone();
@@ -1085,6 +1135,9 @@ fn a_tolerant_edge_with_an_unknown_curve_is_recovered_from_its_pcurve() {
         .iter()
         .find(|curve| Some(&curve.id) == edge.curve())
         .expect("a recovered carrier");
+    let replaced = recovered.document.geometry.curves.iter();
+    assert!(replaced.clone().all(|carrier| carrier.id != curve));
+    assert_eq!(replaced.count(), ir.geometry.curves.len());
     assert!(!matches!(
         recovered_curve.geometry,
         cadmpeg_ir::geometry::CurveGeometry::Solved(

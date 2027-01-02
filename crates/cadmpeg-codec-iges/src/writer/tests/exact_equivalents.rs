@@ -12,15 +12,19 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
+use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::surface_payloads::{
     ExtrusionSurfaceConstruction, RevolutionSurfaceConstruction,
 };
 use cadmpeg_ir::geometry::{
-    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    SurfaceGeometry,
 };
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -318,6 +322,47 @@ fn a_wire_body_transform_is_placed_into_its_geometry() {
             transformed(rows, [4.0, 6.0, 3.0]),
         ],
     );
+}
+
+#[test]
+fn a_solid_with_a_coarse_edge_curve_writes_no_free_geometry() {
+    let mut ir = cube_with_pcurves(true);
+    add_document_root(&mut ir);
+    let construction: cadmpeg_ir::ids::ProceduralCurveId =
+        "test:model:construction#coarse".try_into().expect("an id");
+    let curve = ir.geometry.edges[0].curve().expect("a cube edge").clone();
+    for carrier in &mut ir.geometry.curves {
+        if carrier.id == curve {
+            carrier.geometry = CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: carrier.geometry.solved().cloned(),
+            };
+        }
+    }
+    let context = IntcurveSupportContext::without_discontinuities(
+        [IntcurveSupportSide::new(), IntcurveSupportSide::new()],
+        [0.0, 1.0],
+    )
+    .expect("a support context");
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction,
+        ProceduralCurveDefinition::SurfaceCurve {
+            family: SurfaceCurveFamily::Parametric {
+                context,
+                tail: None,
+            },
+            fit_tolerance: Some(FitTolerance::try_new(0.1).expect("a tolerance")),
+        },
+    ));
+    ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-6);
+    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
+    assert!(
+        charged(&losses, "iges/writer.free-geometry-omitted").is_empty(),
+        "{losses:#?}"
+    );
+    let read = decoded(&bytes);
+    assert_eq!(read.geometry.bodies.len(), 1, "{:#?}", read.geometry.bodies);
+    assert_eq!(read.geometry.edges.len(), ir.geometry.edges.len());
 }
 
 #[test]

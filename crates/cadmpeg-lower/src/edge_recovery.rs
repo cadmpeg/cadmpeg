@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
+use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -35,6 +36,7 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
@@ -185,6 +187,10 @@ impl TolerantEdges<'_> {
     /// where the recovered curve does not hold. `replaced_pairs` states the
     /// place of each replaced edge in `ir` and in `working`.
     ///
+    /// The document holds no curve that recovery made and no edge takes, and no
+    /// replaced carrier that nothing uses any more: a writer would state either
+    /// one as a free curve.
+    ///
     /// # Errors
     ///
     /// Returns [`ResourceLimit`] when an evaluation refuses to continue.
@@ -210,11 +216,71 @@ impl TolerantEdges<'_> {
             &mut sampled,
             context,
         )?;
+        restore_uses(&working, replaced_pairs, &recovered_edges, &mut document);
+        self.drop_left_over(ir, replaced_pairs, &working, &mut document, context)?;
         Ok(EdgeRecovery {
             document: Cow::Owned(document),
             recovered_edges,
             sampled,
         })
+    }
+
+    /// Removes the curves that recovery added to `working` and the replaced
+    /// carriers of `ir` where nothing in `document` uses them, with what only
+    /// they used.
+    fn drop_left_over(
+        &self,
+        ir: &CadIr,
+        replaced_pairs: &[(usize, usize)],
+        working: &CadIr,
+        document: &mut CadIr,
+        context: &DecodeContext<'_>,
+    ) -> Result<(), ResourceLimit> {
+        let held: HashSet<&CurveId, FastBuildHasher> = working
+            .geometry
+            .curves
+            .iter()
+            .map(|curve| &curve.id)
+            .collect();
+        let replaced: HashSet<&CurveId, FastBuildHasher> = replaced_pairs
+            .iter()
+            .filter_map(|&(ordinal, _)| ir.geometry.edges[ordinal].curve())
+            .collect();
+        match drop_unused_carriers(context, document, &[], |carrier| match carrier {
+            Carrier::Curve(curve) => !held.contains(&curve.id) || replaced.contains(&curve.id),
+            _ => false,
+        }) {
+            Err(CodecError::ResourceLimit(limit)) => Err(limit),
+            dropped => {
+                debug_assert!(dropped.is_ok(), "only a refused resource ends the walk");
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Gives the coedges of each replaced edge that recovery did not keep the
+/// pcurve uses they have in `working`.
+fn restore_uses(
+    working: &CadIr,
+    replaced_pairs: &[(usize, usize)],
+    recovered_edges: &HashSet<EdgeId>,
+    document: &mut CadIr,
+) {
+    let restored: HashSet<&EdgeId, FastBuildHasher> = replaced_pairs
+        .iter()
+        .map(|&(_, ordinal)| &working.geometry.edges[ordinal].id)
+        .filter(|edge| !recovered_edges.contains(*edge))
+        .collect();
+    for (coedge, before) in document
+        .geometry
+        .coedges
+        .iter_mut()
+        .zip(&working.geometry.coedges)
+    {
+        if restored.contains(&before.edge) {
+            coedge.pcurves.clone_from(&before.pcurves);
+        }
     }
 }
 
