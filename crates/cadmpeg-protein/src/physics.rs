@@ -113,7 +113,7 @@ fn physical_density_for_aspects(
     by_guid: &HashMap<String, &DecodedRecord>,
     issues: &mut Vec<String>,
 ) -> Option<PositiveReal> {
-    let aspects = physmat
+    let aspects: &[String] = physmat
         .properties
         .get("physmat_aspects")
         .map_or(&[], DecodedProperty::connections);
