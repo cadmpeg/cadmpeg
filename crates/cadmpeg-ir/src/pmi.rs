@@ -1378,39 +1378,6 @@ cadmpeg_core::named_optional_field!(
     DefinedAreaUnit,
     "defined_area_unit"
 );
-macro_rules! pmi_definition_targets {
-    ($definition:expr, $iter:ident, $targets:ident $(, $mutability:tt)?) => {
-        match $definition {
-            Self::DatumTarget { basis, .. } => basis.$iter().collect(),
-            Self::GeometricTolerance { zones, .. } => zones
-                .$iter()
-                .flat_map(|zone| & $($mutability)? zone.projections)
-                .flat_map(zones::ToleranceProjection::$targets)
-                .collect(),
-            Self::Dimension(dimension) => match & $($mutability)? dimension.dimension {
-                PmiDimensionKind::CurveLength { path } => path.$iter().collect(),
-                _ => Vec::new(),
-            },
-            Self::Datum { .. }
-            | Self::DatumSystem { .. }
-            | Self::Note { .. }
-            | Self::Presentation(_) => Vec::new(),
-        }
-    };
-}
-
-impl PmiDefinition {
-    /// Every instance target held inside this definition.
-    pub(crate) fn instance_targets(&self) -> Vec<&InstanceTarget<PmiTarget>> {
-        pmi_definition_targets!(self, iter, targets)
-    }
-
-    /// Every mutable instance target held inside this definition.
-    pub(crate) fn instance_targets_mut(&mut self) -> Vec<&mut InstanceTarget<PmiTarget>> {
-        pmi_definition_targets!(self, iter_mut, targets_mut, mut)
-    }
-}
-
 cadmpeg_core::named_optional_field!(
     deserialize_defined_area_second_unit,
     PmiValue,
