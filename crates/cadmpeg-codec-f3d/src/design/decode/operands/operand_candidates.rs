@@ -205,7 +205,9 @@ pub(crate) fn bind_edge_operand_candidates(
     }
 }
 
-fn sketch_profile_selection_at(
+/// The offset of the record `selection_delta` records behind the profile record,
+/// when each indexed header behind `paired_at` numbers the next of them.
+pub(super) fn sketch_profile_selection_at(
     bytes: &[u8],
     profile_record_index: u32,
     paired_at: usize,

@@ -6,7 +6,9 @@ use super::extrude_selections::utf16_decimal_u64;
 use super::face_sources::for_each_member_header;
 use super::face_sources::{indexed_operand_headers, OperandHeaderIndex};
 use super::lost_references::{lost_references, PROFILE_REFERENCE_LOST};
-use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_text_picks};
+use super::operand_candidates::{
+    sketch_profile_other_selection, sketch_profile_selection_at, sketch_profile_text_picks,
+};
 use super::tail_marker::{
     nested_record_delta, sketch_profile_selection_delta, NESTED_WITHOUT_MARKER,
 };
@@ -517,22 +519,9 @@ pub(super) fn parse_sketch_profile_region_selection_frame(
             .is_some_and(|(needed, left)| needed <= left)
     };
 
-    let next_header = |position, expected| {
-        let at = next_indexed_record_offset(bytes, position)?;
-        (indexed_record_header_at(bytes, at)?.record_index == expected).then_some(at)
-    };
-    let mut predecessor = paired_at;
-    for delta in 1..selection_delta {
-        predecessor = next_header(
-            predecessor.checked_add(indexed_header::LEN)?,
-            profile_record_index.checked_add(delta)?,
-        )?;
-    }
     let selection_record_index = profile_record_index.checked_add(selection_delta)?;
-    let selection_at = next_header(
-        predecessor.checked_add(indexed_header::LEN)?,
-        selection_record_index,
-    )?;
+    let selection_at =
+        sketch_profile_selection_at(bytes, profile_record_index, paired_at, selection_delta)?;
     let class_tag = exact_indexed_header_at(bytes, selection_at, selection_record_index)?;
     if bytes.get(
         selection_at.checked_add(region_selection::ZERO_RUN_10)?
