@@ -2,12 +2,16 @@
 //! Face tessellations over the IR example documents.
 
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, HyperbolaCurve, LineCurve, PlaneSurface,
-    TorusSurface,
+    CircleCurve, ConeSurface, CylinderSurface, HyperbolaCurve, LineCurve, ParabolaCurve,
+    PlaneSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId};
+use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
+use cadmpeg_ir::geometry::{
+    CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition, Curve, CurveGeometry,
+    SolvedCurveGeometry, SolvedSurfaceGeometry,
+};
+use cadmpeg_ir::ids::{BodyId, CurveId, FaceId, RegionId, ShellId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Body, BodyKind, FaceLoops, Region, Sense, Shell};
 use cadmpeg_ir::CadIr;
@@ -1306,10 +1310,14 @@ fn a_tight_torus_fillet_respects_a_low_vertex_limit() {
     assert!(mesh.refinement_exhausted);
 }
 
-#[test]
-fn the_display_chord_grows_with_an_edge_that_has_one_vertex() {
-    let radius = 1000.0;
-    let mut ir = CadIr::empty();
+/// The display chord of a planar face whose only edge is `rim`, from its first
+/// corner to its last.
+fn display_chord(
+    mut ir: CadIr,
+    rim: SolvedCurveGeometry,
+    range: [f64; 2],
+    corners: &[Point3],
+) -> f64 {
     push_surface(
         &mut ir,
         "plane",
@@ -1322,23 +1330,14 @@ fn the_display_chord_grows_with_an_edge_that_has_one_vertex() {
             .unwrap(),
         ),
     );
-    push_corners(&mut ir, &[Point3::new(radius, 0.0, 0.0)]);
-    let rim = SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .unwrap(),
-    );
+    push_corners(&mut ir, corners);
     let ring = vec![push_side(
         &mut ir,
         "rim",
         "disc",
         rim,
-        [0.0, std::f64::consts::TAU],
-        [0, 0],
+        range,
+        [0, corners.len() - 1],
         Sense::Forward,
     )];
     let loop_id = push_loop(&mut ir, "disc", "disc", ring);
@@ -1357,7 +1356,72 @@ fn the_display_chord_grows_with_an_edge_that_has_one_vertex() {
         .bodies
         .push(Body::new(body.clone(), BodyKind::Sheet));
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-    let options = crate::display::display_options(&index, &body);
+    crate::display::display_options(&index, &body).chord
+}
+
+#[test]
+fn the_display_chord_grows_with_an_edge_that_has_one_vertex() {
+    let radius = 1000.0;
+    let rim = SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .unwrap(),
+    );
+    let corner = [Point3::new(radius, 0.0, 0.0)];
+    let chord = display_chord(CadIr::empty(), rim, [0.0, std::f64::consts::TAU], &corner);
     // The disc is 2000 mm across, and the chord is 2e-3 of the diagonal.
-    assert!(options.chord > 4.0, "{}", options.chord);
+    assert!(chord > 4.0, "{chord}");
+}
+
+#[test]
+fn the_display_chord_grows_with_a_polyline_a_composite_and_a_parabola() {
+    let corner = [Point3::new(1000.0, 0.0, 0.0)];
+    let square = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0], [1.0, 0.0]]
+        .map(|[x, y]| Point3::new(1000.0 * x, 1000.0 * y, 0.0));
+    let polyline = SolvedCurveGeometry::Polyline(
+        PolylineCurve::new(
+            PolylineSamples::Unparameterized {
+                points: square.to_vec(),
+            },
+            0.1,
+        )
+        .unwrap(),
+    );
+    let chord = display_chord(CadIr::empty(), polyline.clone(), [0.0, 4.0], &corner);
+    assert!(chord > 4.0, "polyline {chord}");
+
+    let mut ir = CadIr::empty();
+    let child = id(CurveId::mint, "curve", "child");
+    ir.geometry
+        .curves
+        .push(Curve::new(child.clone(), CurveGeometry::Solved(polyline)));
+    let composite = SolvedCurveGeometry::Composite {
+        segments: CompositeCurveSegments::try_from(vec![CompositeCurveSegment {
+            curve: child,
+            same_sense: true,
+            transition: CompositeCurveTransition::Continuous,
+        }])
+        .unwrap(),
+        self_intersect: None,
+    };
+    let chord = display_chord(ir, composite, [0.0, 1.0], &corner);
+    assert!(chord > 4.0, "composite {chord}");
+
+    // The ends are 2000 mm apart, and the vertex lies 1000 mm from their chord.
+    let parabola = SolvedCurveGeometry::Parabola(
+        ParabolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            250.0,
+        )
+        .unwrap(),
+    );
+    let ends = [-1000.0, 1000.0].map(|y| Point3::new(1000.0, y, 0.0));
+    let chord = display_chord(CadIr::empty(), parabola, [-2.0, 2.0], &ends);
+    assert!(chord > 4.4, "parabola {chord}");
 }
