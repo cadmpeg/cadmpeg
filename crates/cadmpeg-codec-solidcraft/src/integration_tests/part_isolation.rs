@@ -3,10 +3,10 @@
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{LimitScope, ResourceLimits};
+use cadmpeg_core::decode::{DecodePolicy, LimitScope, ResourceLimits};
 use cadmpeg_core::json;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::unknown::part::record_undecoded_kind;
 use cadmpeg_test_support::zip_fixture::{archive, deflate_stored_block, RawEntry, DEFLATE};
@@ -94,10 +94,15 @@ fn per_expand_limit_on_cache_payload_gives_up_cache_and_keeps_history() {
         RawEntry::stored("cache/model.json", &manifest),
         RawEntry::compressed("cache/bodies.bin", DEFLATE, &deflated, &payload),
     ]);
-    let options = DecodeOptions::default().with_limits(ResourceLimits {
-        max_decompressed_bytes_per_expand: 1024,
-        ..ResourceLimits::default()
-    });
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_decompressed_bytes_per_expand: 1024,
+                ..ResourceLimits::default()
+            },
+        },
+        ..DecodeOptions::default()
+    };
     let result = SolidcraftCodec
         .decode(&mut Cursor::new(&bytes), &options)
         .unwrap();
@@ -126,10 +131,15 @@ fn per_expand_limit_on_blob_does_not_fuse_session() {
         RawEntry::stored("document.json", &doc_bytes),
         RawEntry::compressed(&name, DEFLATE, &deflated, &payload),
     ]);
-    let options = DecodeOptions::default().with_limits(ResourceLimits {
-        max_decompressed_bytes_per_expand: 1024,
-        ..ResourceLimits::default()
-    });
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_decompressed_bytes_per_expand: 1024,
+                ..ResourceLimits::default()
+            },
+        },
+        ..DecodeOptions::default()
+    };
     let result = SolidcraftCodec
         .decode(&mut Cursor::new(&bytes), &options)
         .unwrap();
@@ -146,7 +156,7 @@ fn per_expand_limit_on_blob_does_not_fuse_session() {
 
 #[test]
 fn corrupt_history_preserves_cached_geometry() {
-    let fixture = include_bytes!("../tests/fixtures/cli-saved.sc");
+    let fixture = include_bytes!("../../tests/fixtures/cli-saved.sc");
     let members = crate::test_support::members(fixture);
     let doc_bytes = &members
         .iter()
@@ -182,10 +192,15 @@ fn corrupt_history_preserves_cached_geometry() {
             ("cache/bodies.bin", payload),
         ],
     );
-    let options = DecodeOptions::default().with_limits(ResourceLimits {
-        max_recursion_depth: 4,
-        ..ResourceLimits::default()
-    });
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_recursion_depth: 4,
+                ..ResourceLimits::default()
+            },
+        },
+        ..DecodeOptions::default()
+    };
     let result = SolidcraftCodec
         .decode(&mut Cursor::new(&bytes), &options)
         .unwrap();
@@ -227,14 +242,18 @@ fn session_scoped_limits_propagate_out_of_decode() {
             ..ResourceLimits::default()
         },
     ] {
-        let options = DecodeOptions::default().with_limits(limits);
+        let options = DecodeOptions {
+            policy: DecodePolicy { limits },
+            ..DecodeOptions::default()
+        };
         let error = SolidcraftCodec
             .decode(&mut Cursor::new(&bytes), &options)
             .unwrap_err();
         assert!(
             matches!(
                 error,
-                CodecError::ResourceLimit(limit) if limit.scope == LimitScope::Session
+                DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+                    if limit.scope == LimitScope::Session
             ),
             "expected Session-scoped ResourceLimit, got {error:?}"
         );
