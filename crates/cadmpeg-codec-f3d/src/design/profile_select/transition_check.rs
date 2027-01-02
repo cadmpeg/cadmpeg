@@ -15,7 +15,8 @@ use super::{
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
     analytic_segment_intersections, boundary_use_carrier, boundary_use_samples, detached_curves,
-    entities_share_carrier, profile_nesting, run_together, sketch_geometry_parameter_range,
+    entities_share_carrier, profile_nesting, run_together, sketch_entity_endpoints,
+    sketch_geometry_parameter_range,
 };
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -65,6 +66,9 @@ pub(super) enum ShownBy {
     /// The material that the step changes, read over every region of the
     /// Sketch.
     Material,
+    /// As `Material`, where the stored rings decide the regions over which the
+    /// step has nothing to change.
+    MaterialAndNames,
 }
 
 #[derive(Default)]
@@ -321,11 +325,11 @@ pub(super) fn of_extrude(
     }
     resolution.profile_work.note_skips_of(&work);
     match stored {
-        Some(stored) if stored.complete => compare(shown, stored, sketch, resolution),
+        Some(stored) if stored.complete => compare((shown, shown_by), stored, sketch, resolution),
         _ if work.skipped() => Ok(Checked::Unread),
         Some(mut stored) => {
             let coincident = stored.take_coincident();
-            let checked = compare(shown, stored, sketch, resolution)?;
+            let checked = compare((shown, shown_by), stored, sketch, resolution)?;
             // A taken region that a shown region covers changes nothing.
             let shown_regions = match shown {
                 PlanarProfileRef::SketchRegions { regions, .. } => regions.as_slice(),
@@ -608,7 +612,7 @@ fn of_open_group(
 }
 
 fn compare(
-    shown: &PlanarProfileRef,
+    (shown, shown_by): (&PlanarProfileRef, ShownBy),
     stored: Stored,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -663,7 +667,8 @@ fn compare(
     }
     let named = stored.absent || adds_no_outline(&regions, &stored, sketch, resolution);
     let held = holds_outline(&regions, &stored, sketch, resolution);
-    let is_left = held || !fills_hole && left_by_edits(&regions, &stored, sketch, resolution);
+    let is_left =
+        held || !fills_hole && left_by_edits((&regions, shown_by), &stored, sketch, resolution);
     if !is_left
         || !(named || rejoins_rings(&regions, &stored, sketch, resolution))
         || lies_on_other_sides(&regions, &stored, sketch, resolution)?
@@ -1089,7 +1094,7 @@ pub(super) fn joins_boundary_inside(
 }
 
 /// The lines and arcs of the boundary of `region`.
-fn boundary_segments(
+pub(super) fn boundary_segments(
     region: &SketchProfileRegion,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -1135,8 +1140,12 @@ fn adds_no_outline(
 
 /// Whether an edit of the Sketch after the pick can have taken each stored
 /// outline curve that is around none of `regions` off its ring.
+///
+/// Changed material shows the picked regions by themselves. When each exterior
+/// ring that names such a curve names the whole outline of a region too, its
+/// other curves left it, however many they are.
 fn left_by_edits(
-    regions: &[SketchProfileRegion],
+    (regions, shown_by): (&[SketchProfileRegion], ShownBy),
     stored: &Stored,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -1175,9 +1184,11 @@ fn left_by_edits(
                 let mut rings = rings.iter().filter(|ring| ring.contains(curve)).peekable();
                 rings.peek().is_some()
                     && rings.all(|ring| {
-                        outlines
-                            .iter()
-                            .any(|outline| closes_without(curve, ring, outline, stored, resolution))
+                        outlines.iter().any(|outline| {
+                            (shown_by != ShownBy::Faces
+                                && outline.iter().all(|other| ring.contains(other)))
+                                || closes_without(curve, ring, outline, stored, resolution)
+                        })
                     })
             };
             !closes
@@ -1375,6 +1386,8 @@ fn were_joined(
             .is_some_and(|detached| detached == [true, true])
 }
 
+/// Whether the stored rings name all curves of `regions` that they give a side
+/// with the area on the other side.
 fn lies_on_other_sides(
     regions: &[SketchProfileRegion],
     stored: &Stored,
@@ -1397,7 +1410,9 @@ fn lies_on_other_sides(
             let Some(stated) = stored.sides.get(curve) else {
                 continue;
             };
-            if stated[usize::from(*reversed)] {
+            if stated[usize::from(*reversed)]
+                || twin_states_side(curve, *reversed, stored, resolution)?
+            {
                 return Ok(false);
             }
             other = true;
@@ -1435,6 +1450,59 @@ fn fills_stored_hole(
             .iter()
             .all(|(curve, reversed)| stored.bare_holes.get(curve) == Some(&!*reversed))
     }))
+}
+
+/// Whether the stored rings name a second curve along the whole of `curve`, with
+/// the area on the left of a walk along `curve`, or of a walk against it where
+/// `reversed` holds. A closed curve has no such second curve.
+fn twin_states_side(
+    curve: &SketchEntityId,
+    reversed: bool,
+    stored: &Stored,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let tolerance = resolution.linear_tolerance;
+    let near = |a: Point2, b: Point2| distance(a, b) <= tolerance;
+    let find = |id: &SketchEntityId| {
+        let entity = resolution.profile_work.find_entity(resolution.entities, id);
+        entity.filter(|entity| !entity.construction)
+    };
+    let Some(own) = find(curve) else {
+        return Ok(false);
+    };
+    let Some([start, end]) = sketch_entity_endpoints(own, resolution.ctx)? else {
+        return Ok(false);
+    };
+    if near(start, end) {
+        return Ok(false);
+    }
+    for (id, stated) in &stored.sides {
+        if id == curve {
+            continue;
+        }
+        let Some(twin) = find(id) else {
+            continue;
+        };
+        let Some([from, to]) = sketch_entity_endpoints(twin, resolution.ctx)? else {
+            continue;
+        };
+        let is_against = near(start, to) && near(end, from);
+        if !(is_against || near(start, from) && near(end, to)) {
+            continue;
+        }
+        let segments = own
+            .geometry
+            .whole_segment()
+            .zip(twin.geometry.whole_segment());
+        let runs_along = match segments {
+            Some((own, twin)) => near(own.middle(), twin.middle()),
+            None => run_together(own, twin, tolerance),
+        };
+        if runs_along && stated[usize::from(reversed != is_against)] {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Each boundary curve of `region`, and whether the traversal that has the

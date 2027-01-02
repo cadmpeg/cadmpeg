@@ -1104,6 +1104,40 @@ fn cut_beside_air_at(divider: Segment, form: Form, left: &[Segment], members: &[
     )
 }
 
+/// The ring also names the outer side of the left part, with the area beyond it.
+/// The long sides can have another number of pieces now than the ring counts.
+#[test]
+fn a_part_over_air_is_left_out_when_the_rings_give_the_area_to_its_other_sides() {
+    let segments = [
+        RECTANGLE[0],
+        RECTANGLE[1],
+        RECTANGLE[2],
+        (LEFT, (0.0, 0.0), (0.0, 10.0)),
+        (DIVIDER, (8.0, 10.0), (8.0, 0.0)),
+        SECOND,
+    ];
+    for pieces in [3, 4] {
+        let members = [
+            (BOTTOM, [2, pieces]),
+            (UNLISTED, [1, 1]),
+            (TOP, [2, pieces]),
+            (DIVIDER, [1, 1]),
+            (LEFT, [1, 1]),
+        ];
+        for form in [Form::Counted, Form::Group] {
+            let bound = bind_with_work(
+                &ProfileGeometryWork::new(),
+                form,
+                &segments,
+                &[],
+                &[(0, false, &members)],
+                (None, After::CutBesideAir),
+            );
+            assert_middle_part_without_a_ring_curve(&bound);
+        }
+    }
+}
+
 #[test]
 fn a_part_over_air_is_left_out_when_the_rings_omit_an_older_side_of_it() {
     const LATER: u64 = LOST + 6;
@@ -1474,22 +1508,40 @@ fn a_ring_curve_that_a_lengthened_curve_of_the_ring_cuts_off_is_no_part_of_the_o
 }
 
 /// The ring also names a line on from `UNLISTED` past the top side. It is on
-/// the line of an outline curve, and off the outline.
+/// the line of an outline curve, and off the outline. The ring names every
+/// curve of the outline.
 #[test]
-fn two_ring_curves_off_the_outline_keep_the_native_pick() {
+fn ring_curves_off_an_outline_that_their_ring_names_left_the_ring() {
     const BEYOND: u64 = 124;
     let mut ring = RING_OVER_CORNER.to_vec();
     ring.push((BEYOND, [1, 1]));
     let further = [CUT_CORNER, (BEYOND, (12.0, 10.0), (12.0, 14.0))];
     for form in [Form::Counted, Form::Group] {
         let bound = cut_beside(form, &further, &[(0, false, &ring)]);
-        assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+        assert_middle_part_without_a_ring_curve(&bound);
+    }
+}
+
+/// The line `FORMER` ran along `DIVIDER` when the ring was stored, and runs
+/// beside it now.
+#[test]
+fn a_ring_curve_beside_an_outline_curve_left_the_ring() {
+    let beside: Segment = (FORMER, (8.5, 0.0), (8.5, 9.0));
+    let ring = [
+        (BOTTOM, [2, 3]),
+        (UNLISTED, [1, 1]),
+        (TOP, [2, 3]),
+        (DIVIDER, [1, 1]),
+        (FORMER, [1, 1]),
+    ];
+    for form in [Form::Counted, Form::Group] {
+        let bound = cut_beside(form, &[beside], &[(0, false, &ring)]);
+        assert_middle_part_without_a_ring_curve(&bound);
     }
 }
 
 #[test]
 fn a_ring_curve_off_the_outline_without_a_sign_of_an_edit_keeps_the_native_pick() {
-    let beside: Segment = (FORMER, (12.0, 6.0), (20.0, 6.0));
     let partly_named: [Member; 4] = [
         (UNLISTED, [1, 1]),
         (FORMER, [1, 1]),
@@ -1505,8 +1557,7 @@ fn a_ring_curve_off_the_outline_without_a_sign_of_an_edit_keeps_the_native_pick(
         (DIVIDER, [1, 1]),
     ];
     let lost: [Member; 2] = [(BOTTOM, [2, 3]), (LOST, [1, 1])];
-    let cases: [(Segment, Stored<'_>); 3] = [
-        (beside, &[(0, false, &RING_OVER_CORNER)]),
+    let cases: [(Segment, Stored<'_>); 2] = [
         (CUT_CORNER, &[(0, false, &partly_named)]),
         (CUT_CORNER, &[(0, false, &closed), (1, false, &lost)]),
     ];
