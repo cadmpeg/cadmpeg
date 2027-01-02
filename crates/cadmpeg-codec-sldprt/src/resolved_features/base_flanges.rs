@@ -392,6 +392,7 @@ mod tests {
     #[test]
     fn the_stream_of_the_active_configuration_states_the_side() {
         let mut reversed = stream((0, 0));
+        reversed.id = "reversed".into();
         reversed.configuration = Some("1".into());
         let mut forward = stream((0, 1));
         forward.configuration = Some("0".into());
