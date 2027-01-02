@@ -4919,11 +4919,11 @@
                         "kind": "polynomial",
                         "points": [
                           {
-                            "u": 2.7755575615628943e-16,
+                            "u": 6.283185307179586,
                             "v": 1.0
                           },
                           {
-                            "u": 2.7755575615628943e-16,
+                            "u": 6.283185307179586,
                             "v": 6.0
                           }
                         ]
@@ -8039,11 +8039,11 @@
               "kind": "polynomial",
               "points": [
                 {
-                  "u": 2.7755575615628943e-16,
+                  "u": 6.283185307179586,
                   "v": 1.0
                 },
                 {
-                  "u": 2.7755575615628943e-16,
+                  "u": 6.283185307179586,
                   "v": 6.0
                 }
               ]
@@ -9936,7 +9936,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "df4caa2164456e77d8635d90cee0d1dc6b8736ffbe5abb5aac573f9483b2da52",
+    "content_digest": "43fe82558a7b495202372366b20ead735e46449e5dbc81b88c92977b029f03b9",
     "decode_digest": "1e5276868fd608f6f70c24729d22e979d41cb3cadfe70eae55673ea7f907d068",
     "file_digests": {},
     "retained_records": {

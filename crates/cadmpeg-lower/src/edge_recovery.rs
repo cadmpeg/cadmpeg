@@ -217,44 +217,43 @@ impl TolerantEdges<'_> {
             context,
         )?;
         restore_uses(&working, replaced_pairs, &recovered_edges, &mut document);
-        self.drop_left_over(ir, replaced_pairs, &working, &mut document, context)?;
+        drop_left_over(ir, replaced_pairs, &working, &mut document, context)?;
         Ok(EdgeRecovery {
             document: Cow::Owned(document),
             recovered_edges,
             sampled,
         })
     }
+}
 
-    /// Removes the curves that recovery added to `working` and the replaced
-    /// carriers of `ir` where nothing in `document` uses them, with what only
-    /// they used.
-    fn drop_left_over(
-        &self,
-        ir: &CadIr,
-        replaced_pairs: &[(usize, usize)],
-        working: &CadIr,
-        document: &mut CadIr,
-        context: &DecodeContext<'_>,
-    ) -> Result<(), ResourceLimit> {
-        let held: HashSet<&CurveId, FastBuildHasher> = working
-            .geometry
-            .curves
-            .iter()
-            .map(|curve| &curve.id)
-            .collect();
-        let replaced: HashSet<&CurveId, FastBuildHasher> = replaced_pairs
-            .iter()
-            .filter_map(|&(ordinal, _)| ir.geometry.edges[ordinal].curve())
-            .collect();
-        match drop_unused_carriers(context, document, &[], |carrier| match carrier {
-            Carrier::Curve(curve) => !held.contains(&curve.id) || replaced.contains(&curve.id),
-            _ => false,
-        }) {
-            Err(CodecError::ResourceLimit(limit)) => Err(limit),
-            dropped => {
-                debug_assert!(dropped.is_ok(), "only a refused resource ends the walk");
-                Ok(())
-            }
+/// Removes the curves that recovery added to `working` and the replaced
+/// carriers of `ir` where nothing in `document` uses them, with what only
+/// they used.
+fn drop_left_over(
+    ir: &CadIr,
+    replaced_pairs: &[(usize, usize)],
+    working: &CadIr,
+    document: &mut CadIr,
+    context: &DecodeContext<'_>,
+) -> Result<(), ResourceLimit> {
+    let held: HashSet<&CurveId, FastBuildHasher> = working
+        .geometry
+        .curves
+        .iter()
+        .map(|curve| &curve.id)
+        .collect();
+    let replaced: HashSet<&CurveId, FastBuildHasher> = replaced_pairs
+        .iter()
+        .filter_map(|&(ordinal, _)| ir.geometry.edges[ordinal].curve())
+        .collect();
+    match drop_unused_carriers(context, document, &[], |carrier| match carrier {
+        Carrier::Curve(curve) => !held.contains(&curve.id) || replaced.contains(&curve.id),
+        _ => false,
+    }) {
+        Err(CodecError::ResourceLimit(limit)) => Err(limit),
+        dropped => {
+            debug_assert!(dropped.is_ok(), "only a refused resource ends the walk");
+            Ok(())
         }
     }
 }
