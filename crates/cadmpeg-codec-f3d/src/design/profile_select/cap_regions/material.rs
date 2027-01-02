@@ -67,7 +67,9 @@ const PERPENDICULAR_WALL: f64 = 1.0e-9;
 // resource-cap: MAX_COLUMN_FACES = 4
 const MAX_COLUMN_FACES: usize = 20_000_000;
 // resource-cap: MAX_WALL_CHORDS = 4
-const MAX_WALL_CHORDS: usize = 60_000;
+const MAX_WALL_CHORDS: usize = 400_000;
+// resource-cap: MAX_CHORD_TESTS = 4
+const MAX_CHORD_TESTS: usize = 200_000_000;
 const EVERYWHERE: Aabb2 = Aabb2 {
     min_u: f64::NEG_INFINITY,
     min_v: f64::NEG_INFINITY,
@@ -1140,6 +1142,19 @@ impl Change {
         })
     }
 
+    /// The number of pieces around the faces that have chords along a wall.
+    fn chords(&self) -> usize {
+        let faces = self.before.faces().chain(self.after.faces());
+        faces
+            .filter_map(|face| match &face.cover {
+                Cover::Sheet(sheet) => Some(sheet),
+                Cover::Half(_) | Cover::Unread { .. } => None,
+            })
+            .filter(|sheet| sheet.pieces.len() > sheet.middles.len())
+            .map(|sheet| sheet.pieces.len())
+            .sum()
+    }
+
     /// Whether either state has a face on a cylinder across the normal.
     fn has_half(&self) -> bool {
         let mut faces = self.before.faces().chain(self.after.faces());
@@ -1553,7 +1568,7 @@ fn has_few_chords(outlines: &[Outline<'_>], faces: usize) -> bool {
         let points = outline.sides.len().checked_add(faces)?.checked_mul(4)?;
         sum.checked_add(points.checked_mul(chords)?)
     });
-    compared.is_some_and(|compared| compared <= MAX_COLUMN_FACES)
+    compared.is_some_and(|compared| compared <= MAX_CHORD_TESTS)
 }
 
 fn outlines<'a>(
@@ -1903,7 +1918,7 @@ fn picked(
     if points.checked_mul(faces)? > MAX_COLUMN_FACES {
         return None;
     }
-    if !has_few_chords(outlines, faces) {
+    if points.checked_mul(change.chords())? > MAX_CHORD_TESTS || !has_few_chords(outlines, faces) {
         return None;
     }
     let mut readings = Vec::with_capacity(sampled.len());

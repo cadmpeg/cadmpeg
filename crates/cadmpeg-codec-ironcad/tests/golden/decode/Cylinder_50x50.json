@@ -303,27 +303,27 @@
           "sense": "reversed"
         },
         {
-          "edge": "ironcad:brep:edge#seam:17",
-          "id": "ironcad:brep:fin#seam:17:0",
+          "edge": "ironcad:brep:edge#seam:brep:17",
+          "id": "ironcad:brep:fin#seam:brep:17:0",
           "owner_loop": "ironcad:brep:loop#42",
           "pcurves": [
             {
-              "pcurve": "ironcad:brep:pcurve#cylinder:seam:17:0"
+              "pcurve": "ironcad:brep:pcurve#cylinder:seam:brep:17:0"
             }
           ],
-          "radial_next": "ironcad:brep:fin#seam:17:1",
+          "radial_next": "ironcad:brep:fin#seam:brep:17:1",
           "sense": "forward"
         },
         {
-          "edge": "ironcad:brep:edge#seam:17",
-          "id": "ironcad:brep:fin#seam:17:1",
+          "edge": "ironcad:brep:edge#seam:brep:17",
+          "id": "ironcad:brep:fin#seam:brep:17:1",
           "owner_loop": "ironcad:brep:loop#42",
           "pcurves": [
             {
-              "pcurve": "ironcad:brep:pcurve#cylinder:seam:17:1"
+              "pcurve": "ironcad:brep:pcurve#cylinder:seam:brep:17:1"
             }
           ],
-          "radial_next": "ironcad:brep:fin#seam:17:0",
+          "radial_next": "ironcad:brep:fin#seam:brep:17:0",
           "sense": "reversed"
         }
       ],
@@ -395,7 +395,7 @@
               }
             }
           },
-          "id": "ironcad:brep:crv#seam:17"
+          "id": "ironcad:brep:crv#seam:brep:17"
         }
       ],
       "edges": [
@@ -429,7 +429,7 @@
         },
         {
           "carrier": {
-            "curve": "ironcad:brep:crv#seam:17",
+            "curve": "ironcad:brep:crv#seam:brep:17",
             "param_range": [
               0.0,
               50.0
@@ -439,7 +439,7 @@
             "end": "ironcad:brep:vertex#12",
             "start": "ironcad:brep:vertex#28"
           },
-          "id": "ironcad:brep:edge#seam:17"
+          "id": "ironcad:brep:edge#seam:brep:17"
         }
       ],
       "faces": [
@@ -514,9 +514,9 @@
           "boundary": {
             "coedges": [
               "ironcad:brep:fin#39",
-              "ironcad:brep:fin#seam:17:0",
+              "ironcad:brep:fin#seam:brep:17:0",
               "ironcad:brep:fin#27",
-              "ironcad:brep:fin#seam:17:1"
+              "ironcad:brep:fin#seam:brep:17:1"
             ],
             "kind": "ring",
             "vertex_uses": []
@@ -631,7 +631,7 @@
               "v": 0.0
             }
           },
-          "id": "ironcad:brep:pcurve#cylinder:seam:17:0",
+          "id": "ironcad:brep:pcurve#cylinder:seam:brep:17:0",
           "metadata": {
             "form": {},
             "kind": "general"
@@ -649,7 +649,7 @@
               "v": 0.0
             }
           },
-          "id": "ironcad:brep:pcurve#cylinder:seam:17:1",
+          "id": "ironcad:brep:pcurve#cylinder:seam:brep:17:1",
           "metadata": {
             "form": {},
             "kind": "general"
@@ -3778,7 +3778,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "7fed1fe5ed178808231a8a180e1ec313fb7e42ee4534aad192f1c0a3da19a310",
+    "content_digest": "a2e7620a3f7b3303487c02712156fb38ba630ee814c9209841e6aa1a8ff4cc56",
     "decode_digest": "9ef6166cbf7c9e3f3841a4f931f7d0c78e06e155e26911b6ca500d66f120eb6c",
     "file_digests": {},
     "retained_records": {

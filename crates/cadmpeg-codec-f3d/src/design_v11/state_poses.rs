@@ -10,9 +10,10 @@
 //! first entry, and no state before that feature has a pose of it.
 //!
 //! The table of an instance is read where its path resolves to occurrences,
-//! every operation has a timeline position, the entry at its cursor equals
-//! the current placement, and the table of each instance that contains it is
-//! read.
+//! every operation after the first has a timeline position, and the table of
+//! each instance that contains it is read. Where the entry at its cursor is
+//! not the current placement, no item holds the last move of the instance: the
+//! states hold the poses of the table, and a loss names them.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -22,6 +23,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
+use cadmpeg_ir::design::ops::assembly::creating_features;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
@@ -47,7 +49,8 @@ type Instance = Vec<OccurrenceId>;
 struct Track {
     /// The placement that its last occurrence resolves to.
     stored: Transform,
-    /// The timeline position from which every occurrence of the path exists.
+    /// The timeline position from which every occurrence of the path exists and
+    /// has its current owner.
     exists_from: usize,
     /// The timeline position of each entry and the pose after it in the frame
     /// of the scope's definition, in timeline order.
@@ -76,6 +79,13 @@ impl Track {
         Some(self.entries.get(self.entry_at(position)?)?.1)
     }
 
+    /// Whether the table states a pose before the item at `position`.
+    fn states_before(&self, position: usize) -> bool {
+        position
+            .checked_sub(1)
+            .is_none_or(|before| self.at(before).is_some())
+    }
+
     fn current(&self) -> Option<Transform> {
         self.entries
             .get(self.current)
@@ -83,25 +93,19 @@ impl Track {
     }
 }
 
-/// Why the states do not take the poses of a track.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Unproven {
-    /// The entry at the cursor of the table, or of the table of a containing
-    /// occurrence, is not the current placement.
-    Differs,
+/// How the entry at the cursor of a track stands to the current placement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cursor {
+    /// The entry is the current placement.
+    Current,
+    /// The entry states another pose in the same container.
+    Moved,
     /// No track of a containing occurrence gives the frame to compare in.
     Unchecked,
 }
 
-impl Unproven {
-    /// The words of the loss after "each occurrence".
-    const fn reason(self) -> &'static str {
-        match self {
-            Self::Differs => "whose operation table, or that of an occurrence that contains it, states another pose at the saved timeline position",
-            Self::Unchecked => "whose operation table is not compared with that pose, because the decoder reads no poses of an occurrence that contains it from a table",
-        }
-    }
-}
+/// The words of the loss of [`Cursor::Unchecked`] after "each occurrence".
+const UNCHECKED: &str = "whose operation table is not compared with that pose, because the decoder reads no poses of an occurrence that contains it from a table";
 
 /// The occurrence poses that the operation tables of a scope state.
 #[derive(Default)]
@@ -111,8 +115,11 @@ pub(super) struct StatePoses {
     /// The features that change poses or create an occurrence, and nothing
     /// else of the membership, where the tables state the poses before them.
     read: BTreeSet<FeatureId>,
-    /// The first position with an occurrence of a dropped track, by cause.
-    unproven_from: BTreeMap<Unproven, usize>,
+    /// The first position with an occurrence of a dropped track.
+    unchecked_from: Option<usize>,
+    /// The first position with an occurrence that no item moved to its current
+    /// placement.
+    moved_from: Option<usize>,
 }
 
 /// States in the evaluations of `scope` the poses that the operation tables
@@ -154,18 +161,21 @@ pub(crate) fn state(
             }
         }
     }
-    if !poses.unproven_from.is_empty() {
+    if poses.unchecked_from.is_some() || poses.moved_from.is_some() {
         let current = ir
             .design
             .evaluations
             .iter()
             .filter_map(current_feature)
             .collect::<BTreeSet<_>>();
-        losses.extend(poses.unproven_from.iter().filter_map(|(cause, from)| {
-            gap.unproven((*from, cause.reason()), &current, |feature| {
-                poses.reads(feature)
-            })
+        losses.extend(poses.unchecked_from.and_then(|from| {
+            gap.unproven((from, UNCHECKED), &current, |feature| poses.reads(feature))
         }));
+        losses.extend(
+            poses
+                .moved_from
+                .and_then(|from| gap.uncaptured(from, &current)),
+        );
     }
     losses.extend(poses.flags_assumed(&ir.design.evaluations));
     poses.state(&mut ir.design.evaluations);
@@ -258,16 +268,20 @@ impl StatePoses {
         poses
             .tracks
             .retain(|instance, _| !contested.contains(instance));
-        poses.drop_unproven();
+        poses.drop_unchecked();
         if complete {
             poses.read = moved
                 .into_iter()
                 .filter(|(feature, instances)| {
+                    let Some(position) = poses.positions.get(*feature) else {
+                        return false;
+                    };
                     model.moves.contains(*feature)
                         && instances.iter().all(|instance| {
                             instance
                                 .as_ref()
-                                .is_some_and(|instance| poses.tracks.contains_key(instance))
+                                .and_then(|instance| poses.tracks.get(instance))
+                                .is_some_and(|track| track.states_before(*position))
                         })
                 })
                 .map(|(feature, _)| feature.clone())
@@ -330,55 +344,50 @@ impl StatePoses {
         })
     }
 
-    /// Drops each track whose entry at the cursor is not shown to be the
-    /// current placement, and each track inside a dropped one.
-    fn drop_unproven(&mut self) {
-        let mut causes = BTreeMap::<Instance, Unproven>::new();
+    /// Drops each track inside an instance without one, and finds the first
+    /// position with an instance that no item moved to its current placement.
+    fn drop_unchecked(&mut self) {
         loop {
             let dropped = self
                 .tracks
                 .iter()
-                .filter_map(|(instance, track)| {
-                    Some((instance.clone(), self.unproven(instance, track, &causes)?))
-                })
+                .filter(|(instance, track)| self.cursor(instance, track) == Cursor::Unchecked)
+                .map(|(instance, _)| instance.clone())
                 .collect::<Vec<_>>();
             if dropped.is_empty() {
-                return;
+                break;
             }
-            for (instance, cause) in dropped {
+            for instance in dropped {
                 if let Some(track) = self.tracks.remove(&instance) {
-                    self.unproven_from
-                        .entry(cause)
-                        .and_modify(|from| *from = track.exists_from.min(*from))
-                        .or_insert(track.exists_from);
+                    let from = self.unchecked_from.unwrap_or(track.exists_from);
+                    self.unchecked_from = Some(track.exists_from.min(from));
                 }
-                causes.insert(instance, cause);
             }
         }
+        self.moved_from = self
+            .tracks
+            .iter()
+            .filter(|(instance, track)| self.cursor(instance, track) == Cursor::Moved)
+            .map(|(_, track)| track.exists_from)
+            .min();
     }
 
-    /// Why the entry at the cursor of `track` is not shown to be the current
-    /// placement of `instance`, if so. `causes` has the dropped instances.
-    fn unproven(
-        &self,
-        instance: &[OccurrenceId],
-        track: &Track,
-        causes: &BTreeMap<Instance, Unproven>,
-    ) -> Option<Unproven> {
-        let (_, outer) = instance.split_last()?;
-        let expected = if outer.is_empty() {
-            Some(track.stored)
-        } else if let Some(container) = self.tracks.get(outer) {
-            container
-                .current()
-                .and_then(|container| container.compose(track.stored).ok())
-        } else {
-            return Some(causes.get(outer).copied().unwrap_or(Unproven::Unchecked));
+    /// How the entry at the cursor of `track` stands to the current placement
+    /// of `instance` in the instance that contains it.
+    fn cursor(&self, instance: &[OccurrenceId], track: &Track) -> Cursor {
+        let expected = match instance.split_last() {
+            Some((_, [])) => Some(track.stored),
+            Some((_, outer)) => self
+                .tracks
+                .get(outer)
+                .and_then(Track::current)
+                .and_then(|container| container.compose(track.stored).ok()),
+            None => None,
         };
         match track.current().zip(expected) {
-            Some((world, expected)) if agree(world, expected) => None,
-            Some(_) => Some(Unproven::Differs),
-            None => Some(Unproven::Unchecked),
+            Some((world, expected)) if agree(world, expected) => Cursor::Current,
+            Some(_) => Cursor::Moved,
+            None => Cursor::Unchecked,
         }
     }
 
@@ -506,6 +515,11 @@ struct Model<'a> {
     creates: BTreeSet<&'a FeatureId>,
     /// The first timeline position and feature that names each occurrence.
     created: BTreeMap<&'a OccurrenceId, (usize, &'a FeatureId)>,
+    /// The occurrences that a feature creates and no `Place` of the timeline
+    /// names.
+    otherwise_created: BTreeSet<&'a OccurrenceId>,
+    /// The occurrence to which each cut-and-paste gives another owner.
+    pasted: BTreeMap<&'a FeatureId, &'a OccurrenceId>,
 }
 
 impl<'a> Model<'a> {
@@ -537,6 +551,10 @@ impl<'a> Model<'a> {
                 *first = (*position, *feature);
             }
         }
+        let otherwise_created = creating_features(&ir.design.features)
+            .into_keys()
+            .filter(|occurrence| !created.contains_key(occurrence))
+            .collect();
         Self {
             scope: scope.definition.as_str(),
             owners: ir
@@ -568,6 +586,18 @@ impl<'a> Model<'a> {
             moves: of_kind(moves_only),
             creates: of_kind(creates_only),
             created,
+            otherwise_created,
+            pasted: ir
+                .design
+                .features
+                .iter()
+                .filter_map(|feature| match &feature.definition.operation {
+                    FeatureOperation::Place(place) if place.is_cut_paste() => {
+                        Some((&feature.id, &place.occurrence))
+                    }
+                    _ => None,
+                })
+                .collect(),
         }
     }
 
@@ -580,9 +610,7 @@ impl<'a> Model<'a> {
                 .iter()
                 .map(|number| tables.numbers.get(number).copied())
                 .collect::<Option<Vec<_>>>()?,
-            [record] => vec![*record],
-            // The frame of a path of several references is not settled (DR-1253).
-            _ => return None,
+            records => records.to_vec(),
         };
         let mut owner = self.scope;
         let mut instance = Vec::with_capacity(records.len());
@@ -596,6 +624,16 @@ impl<'a> Model<'a> {
             instance.push((*occurrence).clone());
         }
         (!instance.is_empty()).then_some(instance)
+    }
+
+    /// The position from which `occurrence` exists. One that no feature creates
+    /// exists in every state (§6.7), and its table gives no pose before `first`.
+    /// `None` where a feature other than a `Place` creates it.
+    fn exists_from(&self, occurrence: &OccurrenceId, first: usize) -> Option<usize> {
+        match self.created.get(occurrence) {
+            Some((position, _)) => Some(*position),
+            None => (!self.otherwise_created.contains(occurrence)).then_some(first),
+        }
     }
 
     /// The track of `instance` that `history` states, whose entries have the
@@ -612,18 +650,38 @@ impl<'a> Model<'a> {
             .values()
             .find(|(occurrence, _, _)| *occurrence == last)?
             .2;
+        // A component that another item makes has a creating operation that is
+        // no timeline item. Its entry is the first and gives the pose until
+        // the next one.
+        let first = steps.first()?.map_or(0, |(_, position)| position);
         let exists_from = instance
             .iter()
-            .map(|occurrence| Some(self.created.get(occurrence)?.0))
+            .map(|occurrence| self.exists_from(occurrence, first))
             .collect::<Option<Vec<_>>>()?
             .into_iter()
             .max()?;
+        // The table of a path that a cut-and-paste makes starts at that item.
+        // The item is not read, so a loss names the states before it.
+        let starts_at_paste = steps
+            .first()?
+            .and_then(|(feature, _)| self.pasted.get(feature))
+            .is_some_and(|occurrence| instance.contains(occurrence));
+        let exists_from = if starts_at_paste {
+            exists_from.max(first)
+        } else {
+            exists_from
+        };
         let entries = history
             .entries
             .iter()
             .zip(steps)
-            .map(|(entry, step)| {
-                let (_, position) = (*step)?;
+            .enumerate()
+            .map(|(index, (entry, step))| {
+                let position = match step {
+                    Some((_, position)) => *position,
+                    None if index == 0 => first,
+                    None => return None,
+                };
                 if entry.removed() {
                     return None;
                 }
