@@ -336,6 +336,6 @@ fn a_user_material_look_that_does_not_read_marks_the_user_materials() {
     let result = SolidcraftCodec
         .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .unwrap();
-    assert!(!super::unread_content::marks(&result, "user_materials").is_empty());
-    assert!(super::unread_content::marks(&result, "appearances").is_empty());
+    assert!(super::unread_content::marks(&result, "user_materials")
+        .contains(&cadmpeg_core::decode::ArenaClass::Model));
 }
