@@ -5341,7 +5341,12 @@ fn project_design_history(
         &mut stream_votes::StreamVotes::new(part.active),
     );
     crate::resolved_features::holes::
-        enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {});
+        enrich_history_cosmetic_thread_diameters_without_hole_constructions(
+            &mut parameter_projection,
+            lanes,
+            &stream_votes::StreamVotes::new(part.active),
+            |_, _| {},
+        );
     let nodes = crate::node_read::read(
         &semantic_projection,
         &datums,

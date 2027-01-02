@@ -273,7 +273,12 @@ fn project_configuration_design_states_within(
             &mut observe,
         );
         crate::resolved_features::holes::
-            enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut projection, scoped_lanes, observe);
+            enrich_history_cosmetic_thread_diameters_without_hole_constructions(
+                &mut projection,
+                scoped_lanes,
+                &StreamVotes::default(),
+                observe,
+            );
         crate::pmi::enrich_history_parameters_with_nodes(&mut projection, pmi_dimensions, nodes);
         let mut parameter_values = BTreeMap::new();
         let mut observed = HashSet::new();

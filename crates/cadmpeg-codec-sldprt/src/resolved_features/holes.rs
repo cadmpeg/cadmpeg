@@ -796,10 +796,11 @@ mod thread_diameter_tests {
 pub(crate) fn enrich_history_cosmetic_thread_diameters_without_hole_constructions(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
     mut observed: impl FnMut(&str, &str),
 ) {
     let mut projection = histories.to_vec();
-    enrich_history_hole_constructions(&mut projection, lanes, &StreamVotes::default());
+    enrich_history_hole_constructions(&mut projection, lanes, votes);
     enrich_history_cosmetic_thread_diameters(&mut projection, lanes);
     let mut fallback_parameters = HashMap::new();
     for feature in projection.iter().flat_map(|history| &history.features) {
