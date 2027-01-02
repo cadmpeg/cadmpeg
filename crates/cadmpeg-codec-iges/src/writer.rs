@@ -8089,7 +8089,7 @@ fn encode_nurbs(
     let part = nurbs_over(nurbs, range)?;
     let nurbs = part.as_ref();
     let control_count = nurbs.control_points().len();
-    let weights = match nurbs.weights() {
+    let weights: Vec<FiniteReal> = match nurbs.weights() {
         Some(weights) => {
             if weights.iter().any(|weight| weight.get() <= 0.0) {
                 return Err(CodecError::NotImplemented(
