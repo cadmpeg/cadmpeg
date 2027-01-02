@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The profile of an Extrude, and the profile and the axis of a Revolve, in
-//! another component (f3d.md §3.1).
+//! The profile of an Extrude, the profile and the axis of a Revolve, and the
+//! Sketch curves that split a body or faces, in another component (f3d.md §3.1).
+
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_ir::design::ops::body::{Split, SplitMode, SplitTool};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickContext, Picked, Picks};
+use cadmpeg_ir::design::selection::{
+    MemberOrder, Members, OrderedSelection, PickContext, PickTarget, Picked, Picks, Selection,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
@@ -19,6 +24,13 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const HOLDER: &str = "the component that holds the profile selection";
 const OPERAND_HOLDER: &str = "the component that holds a selection of the feature";
+
+/// The operand whose placement at the pick a feature keeps.
+#[derive(Clone, Copy)]
+enum Placed {
+    Profile,
+    Tool,
+}
 
 pub(super) fn state(
     profile: &mut OrderedSelection,
@@ -60,7 +72,7 @@ pub(super) fn state(
         }
         return;
     };
-    if let Some(context) = place(&reach, HOLDER, native_options, source) {
+    if let Some(context) = place(&reach, (HOLDER, Placed::Profile), native_options, source) {
         reached(profile, &context);
     }
 }
@@ -93,7 +105,8 @@ fn state_without_component(
     let picked = sole
         .filter(|places| confirmed != Some(false) && !coincides(places))
         .and_then(|places| places.source.placement_in(&places.own));
-    let stated = picked.is_some_and(|picked| state_placement(picked, native_options, source));
+    let stated = picked
+        .is_some_and(|picked| state_placement(picked, Placed::Profile, native_options, source));
     let placed = stored
         .iter()
         .all(|places| coincides(places) || stated && covered.contains(&places));
@@ -166,7 +179,8 @@ pub(super) fn state_faces(
     if stands && own_stated && own_confirmed == Some(true) {
         return true;
     }
-    let stated = own_confirmed != Some(false) && state_placement(picked, native_options, source);
+    let stated = own_confirmed != Some(false)
+        && state_placement(picked, Placed::Profile, native_options, source);
     if !stated || own_confirmed.is_none() {
         source.unread.push(HOLDER);
     }
@@ -258,7 +272,14 @@ pub(in crate::design_v11) fn state_revolve(
     if !stands {
         source.unread.push(OPERAND_HOLDER);
     }
-    let context = reach.and_then(|reach| place(&reach, OPERAND_HOLDER, native_options, source));
+    let context = reach.and_then(|reach| {
+        place(
+            &reach,
+            (OPERAND_HOLDER, Placed::Profile),
+            native_options,
+            source,
+        )
+    });
     if let Some(context) = context {
         reached(profile, &context);
         if let Some(InputReference::Picks(selection)) = &mut axis.reference {
@@ -267,9 +288,68 @@ pub(in crate::design_v11) fn state_revolve(
     }
 }
 
-pub(in crate::design_v11) fn charge(source: &mut Source<'_>) {
-    let stored = source.scope.operand_places.as_slice();
-    if !stored.iter().all(|places| stands(places, source)) {
+/// State the component of the Sketch curves that split a body or faces. Returns
+/// the record of their operand group where it stores two places, and charges the
+/// places that the owners do not confirm and that do not stand.
+pub(in crate::design_v11) fn state_split(
+    split: &mut Split,
+    source: &mut Source<'_>,
+) -> Option<u32> {
+    let Split {
+        mode:
+            SplitMode::ByTools {
+                tools: SplitTool::Geometry { tools, .. },
+                ..
+            },
+        native_options,
+        ..
+    } = split
+    else {
+        return None;
+    };
+    let picks = named(tools);
+    let are_curves = picks
+        .iter()
+        .all(|pick| pick.context.is_none() && matches!(pick.target, PickTarget::SketchEntity(_)));
+    if !are_curves || lacks_component(picks, source) {
+        return None;
+    }
+    let record = picked_record(picks.first()?)?;
+    let group = source.read.groups(source.scope).iter().find(|group| {
+        let mut members = group.members().iter();
+        members.any(|member| member.value == record)
+    })?;
+    let record = group.record_index;
+    let mut stored = source.scope.operand_places.iter();
+    let places = stored.find(|places| places.group_record_index == record)?;
+    let Some(reach) = source.read.profile_reach(places, source.component, picks) else {
+        let stored = std::slice::from_ref(places);
+        if !source
+            .read
+            .profiles_stand(stored, source.component, picks, agree)
+        {
+            source.unread.push(OPERAND_HOLDER);
+        }
+        return Some(record);
+    };
+    let context = place(
+        &reach,
+        (OPERAND_HOLDER, Placed::Tool),
+        native_options,
+        source,
+    );
+    if let Some(context) = context {
+        reached(tools, &context);
+    }
+    Some(record)
+}
+
+/// Charge the operand groups that need a context and have none. The groups
+/// `standing` state one that gives the placement at the pick.
+pub(in crate::design_v11) fn charge(standing: &BTreeSet<u32>, source: &mut Source<'_>) {
+    let stored = source.scope.operand_places.iter();
+    let mut stored = stored.filter(|places| !standing.contains(&places.group_record_index));
+    if !stored.all(|places| stands(places, source)) {
         source.unread.push(OPERAND_HOLDER);
     }
 }
@@ -286,16 +366,18 @@ fn stands(places: &DesignProfilePlaces, source: &Source<'_>) -> bool {
         .place_stands(places, (source.component, None), agree)
 }
 
-fn named(selection: &OrderedSelection) -> &[Picked] {
+fn named<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
     match &selection.picks {
         Picks::Named(members) => members.as_slice(),
         _ => &[],
     }
 }
 
+/// The context that places the component of an operand, where that component
+/// stands in another frame than the feature or has moved since the pick.
 fn place(
     reach: &ProfileReach,
-    holder: &'static str,
+    (holder, placed): (&'static str, Placed),
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> Option<PickContext> {
@@ -303,19 +385,21 @@ fn place(
         .present
         .is_some_and(|present| agree(present, reach.picked))
     {
-        return None;
+        // A component in the frame of the feature needs no context (DR-4719).
+        return (!agree(Transform::identity(), reach.picked)).then(|| reach.context.clone());
     }
-    if !state_placement(reach.picked, native_options, source) {
+    if !state_placement(reach.picked, placed, native_options, source) {
         source.unread.push(holder);
         return None;
     }
     Some(reach.context.clone())
 }
 
-/// Keep the placement `picked` of the component of the profile at the pick.
+/// Keep the placement `picked` of the component of `placed` at the pick.
 /// Returns whether it is rigid; no other one is kept.
 fn state_placement(
     picked: Transform,
+    placed: Placed,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> bool {
@@ -323,17 +407,22 @@ fn state_placement(
     let Some(placement) = rigid.then(|| frame(picked)).flatten() else {
         return false;
     };
-    source
-        .unread
-        .push("the placement of the component of the profile at the pick, which f3d:ProfilePlacement holds");
-    native_options.insert(
-        cadmpeg_ir::codec_name!("f3d:ProfilePlacement"),
-        NativeOption::Frame(placement),
-    );
+    let (name, kept) = match placed {
+        Placed::Profile => (
+            cadmpeg_ir::codec_name!("f3d:ProfilePlacement"),
+            "the placement of the component of the profile at the pick, which f3d:ProfilePlacement holds",
+        ),
+        Placed::Tool => (
+            cadmpeg_ir::codec_name!("f3d:ToolPlacement"),
+            "the placement of the component of the splitting tool at the pick, which f3d:ToolPlacement holds",
+        ),
+    };
+    source.unread.push(kept);
+    native_options.insert(name, NativeOption::Frame(placement));
     true
 }
 
-fn reached(selection: &mut OrderedSelection, context: &PickContext) {
+fn reached<O: MemberOrder>(selection: &mut Selection<O>, context: &PickContext) {
     let picks = named(selection).iter().map(|pick| Picked {
         context: Some(context.clone()),
         ..pick.clone()

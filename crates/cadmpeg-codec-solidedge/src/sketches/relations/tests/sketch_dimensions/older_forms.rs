@@ -5,6 +5,8 @@
 use super::*;
 use cadmpeg_ir::design::ops::sketch::{DistanceAxis, RadialMeasure};
 
+mod point_indices;
+
 /// The operand count offsets with their entry lengths.
 const OLDER: [(usize, usize); 4] = [(112, 38), (100, 38), (92, 30), (88, 22)];
 const CURRENT: [usize; 6] = [144, 140, 136, 124, 120, 104];
@@ -287,20 +289,6 @@ fn two_selected_points_state_the_distance_of_the_orientation() {
 }
 
 #[test]
-fn two_points_without_a_selector_stay_unread() {
-    for (orientation, value) in [
-        (ALIGNED, 0.005),
-        (HORIZONTAL, 0.003),
-        (VERTICAL, 0.004),
-        (ALIGNED, 0.0061),
-    ] {
-        let operands = [(FLAT, 0), (SLANTED, 0)];
-        let result = older_doc(older_dim((88, 22), 1, orientation, &operands, value));
-        assert_refused(&result, SolidEdgeLossCode::SketchRelationsUnread);
-    }
-}
-
-#[test]
 fn parallel_lines_state_their_distance_in_each_form() {
     for form in OLDER {
         let operands = [(SLANTED, 0), (PARALLEL, 0)];
@@ -314,11 +302,11 @@ fn parallel_lines_state_their_distance_in_each_form() {
     }
     let operands = [(SLANTED, 0), (PARALLEL, 0)];
     let result = older_doc(older_dim((88, 22), 1, ALIGNED, &operands, 0.0025));
-    assert_refused(&result, SolidEdgeLossCode::SketchRelationsUnread);
+    assert_refused(&result, SolidEdgeLossCode::SketchRelationDisagrees);
 }
 
 #[test]
-fn entries_without_a_selector_that_name_one_line_state_its_length_or_its_extent() {
+fn short_entries_that_name_one_line_state_its_length_or_its_extent() {
     let operands = [(SLANTED, 0), (SLANTED, 0)];
     for (orientation, value, axis) in [
         (ALIGNED, 0.005, DistanceAxis::Aligned),
@@ -331,7 +319,7 @@ fn entries_without_a_selector_that_name_one_line_state_its_length_or_its_extent(
         assert!((length - value * 1000.0).abs() < 1e-9);
     }
     let result = older_doc(older_dim((88, 22), 1, ALIGNED, &operands, 0.0025));
-    assert_refused(&result, SolidEdgeLossCode::SketchRelationsUnread);
+    assert_refused(&result, SolidEdgeLossCode::SketchRelationDisagrees);
 }
 
 #[test]

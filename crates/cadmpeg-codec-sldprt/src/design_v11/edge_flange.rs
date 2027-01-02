@@ -42,6 +42,7 @@ use super::parameters::Entries;
 use super::sheet_metal::{native_position, restate_native};
 use super::sketch::selection;
 use super::swept::Context;
+use crate::design_read::sketches::SketchPlacement;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::BaseFlange;
@@ -236,8 +237,41 @@ pub(super) fn length_of(parameters: &[DesignParameter], id: &ParameterId) -> Opt
     quantity_of(parameters, id, Quantity::LENGTH)
 }
 
-fn angle_of(parameters: &[DesignParameter], id: &ParameterId) -> Option<f64> {
+pub(super) fn angle_of(parameters: &[DesignParameter], id: &ParameterId) -> Option<f64> {
     quantity_of(parameters, id, Quantity::ANGLE)
+}
+
+/// The frame of a sketch in the model.
+pub(super) struct SketchFrame {
+    origin: Vec3,
+    normal: Vec3,
+    across: Vec3,
+    up: Vec3,
+}
+
+impl SketchFrame {
+    pub(super) fn of(placement: &SketchPlacement) -> Option<Self> {
+        let (origin, normal, across) = placement.resolved()?;
+        let (origin, normal, across) = (origin.get(), normal.get(), across.get());
+        let normal = sheet::unit([normal.x, normal.y, normal.z])?;
+        let across = sheet::unit([across.x, across.y, across.z])?;
+        Some(Self {
+            origin: [origin.x, origin.y, origin.z],
+            normal,
+            across,
+            up: cross(normal, across),
+        })
+    }
+
+    pub(super) fn place(&self, point: Point2) -> Vec3 {
+        sheet::add(
+            self.origin,
+            sheet::add(
+                sheet::scale(self.across, point.u),
+                sheet::scale(self.up, point.v),
+            ),
+        )
+    }
 }
 
 fn polygon(
@@ -249,18 +283,7 @@ fn polygon(
         .sketches
         .iter()
         .find(|record| &record.id == sketch)?;
-    let (origin, normal, across) = record.placement.resolved()?;
-    let (origin, normal, across) = (origin.get(), normal.get(), across.get());
-    let origin = [origin.x, origin.y, origin.z];
-    let normal = sheet::unit([normal.x, normal.y, normal.z])?;
-    let across = sheet::unit([across.x, across.y, across.z])?;
-    let up = cross(normal, across);
-    let place = |u: f64, v: f64| {
-        sheet::add(
-            origin,
-            sheet::add(sheet::scale(across, u), sheet::scale(up, v)),
-        )
-    };
+    let frame = SketchFrame::of(&record.placement)?;
     let curves = super::profile_check::curves(sketch, inputs.entities).ok()?;
     let [profile] = record.profiles.as_slice() else {
         return None;
@@ -274,7 +297,7 @@ fn polygon(
             return None;
         };
         let (start, end) = (start.get(), end.get());
-        let (mut first, mut second) = (place(start.u, start.v), place(end.u, end.v));
+        let (mut first, mut second) = (frame.place(start), frame.place(end));
         if usage.reversed {
             std::mem::swap(&mut first, &mut second);
         }
@@ -288,7 +311,7 @@ fn polygon(
         previous_end = Some(second);
     }
     let closing = sheet::sub(*ring.first()?, previous_end?);
-    (sheet::dot(closing, closing).sqrt() <= sheet::PICK_TOLERANCE).then_some((ring, normal))
+    (sheet::dot(closing, closing).sqrt() <= sheet::PICK_TOLERANCE).then_some((ring, frame.normal))
 }
 
 fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::design::ids::SketchId> {

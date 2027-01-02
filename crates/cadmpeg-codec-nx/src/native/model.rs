@@ -113,7 +113,7 @@ use super::features::{
     feature_operation_body_identity_segment_uses, feature_operation_body_image_segment_uses,
     feature_operation_body_partition_uses, feature_operation_body_writes,
     feature_operation_common_frames, feature_operation_labels, feature_operation_object_references,
-    feature_operation_records, feature_operation_state_journal_uses,
+    feature_operation_records, feature_operation_saves, feature_operation_state_journal_uses,
     feature_operation_terminal_frames, feature_parameter_bindings, feature_parameter_uses,
     feature_payload_strings, feature_sketch_construction_inputs,
     feature_sketch_construction_payloads, feature_sketch_datum_csys_dependencies,
@@ -947,7 +947,7 @@ impl NativeModel {
         let feature_operation_state_journal_uses = feature_operation_state_journal_uses(
             &feature_operation_labels,
             &feature_operation_records,
-            &feature_operation_terminal_frames,
+            &feature_operation_saves(container)?,
             &operation_state_journal_groups,
         );
         let feature_payload_strings = feature_payload_strings(container)?;

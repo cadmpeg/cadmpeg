@@ -34,6 +34,7 @@ use crate::records::FeatureHistory;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
+use crate::resolved_features::hems::Hem;
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
 use crate::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::sole::{sole, unanimous};
@@ -77,6 +78,7 @@ pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalK
 pub(super) struct Inputs<'a> {
     pub(super) base_flanges: &'a [BaseFlange],
     pub(super) edge_flanges: &'a [EdgeFlange],
+    pub(super) hems: &'a [Hem],
     pub(super) rules: &'a [SheetMetalRule],
     pub(super) conversions: &'a [Conversion],
     pub(super) overridden: &'a [Override],

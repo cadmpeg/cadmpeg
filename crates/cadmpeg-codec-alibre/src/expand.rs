@@ -207,6 +207,9 @@ pub(crate) fn decode_assembly<'a>(
         .as_ref()
         .is_some_and(|record| record.is_carried_version(2));
     let step_props = crate::properties::step_document_properties(&part);
+    losses.extend(crate::properties::disagreement_loss(
+        &step_props.disagreeing,
+    ));
     let mut attributes = BTreeMap::new();
     if let Some(version) = &model.product_version {
         attributes.insert("product_version".to_owned(), version.clone());
@@ -223,11 +226,11 @@ pub(crate) fn decode_assembly<'a>(
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
     let constituents =
-        readable(container.stream(ctx, CONSTITUENTS_STREAM))?.and_then(references::constituents);
+        readable(container.stream(ctx, CONSTITUENTS_STREAM))?.map(references::constituents);
     let mut carried = Vec::new();
     if constituents
-        .as_deref()
-        .is_some_and(|records| references::repeats(records, own.as_ref()))
+        .as_ref()
+        .is_some_and(|read| read.damaged == 0 && references::repeats(&read.records, own.as_ref()))
     {
         carried.push(CONSTITUENTS_STREAM);
     }
@@ -241,9 +244,18 @@ pub(crate) fn decode_assembly<'a>(
         carried.push(LIGHT_CONFIGURATION_STREAM);
     }
     losses.extend(container.undecoded_streams_loss(ctx, &carried));
-    losses.extend(reference_losses(&model, constituents.as_deref()));
+    losses.extend(
+        constituents
+            .as_ref()
+            .and_then(references::Constituents::note)
+            .map(|message| AlibreLossCode::AssemblyRecordUnreadable.note(message)),
+    );
+    losses.extend(reference_losses(&model, constituents.as_ref()));
     if let Some(message) = part.unread.message() {
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(message));
+    }
+    if let Some(message) = part.rounded_message() {
+        losses.push(AlibreLossCode::HistoryIntegerRounded.note(message));
     }
     losses.extend(model_losses(&model));
     let settings = crate::presentation::read(&part);
@@ -496,16 +508,14 @@ fn own_reference<'a>(
 
 fn reference_losses(
     model: &Assembly,
-    constituents: Option<&[references::Record]>,
+    constituents: Option<&references::Constituents>,
 ) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let stated = model
         .inclusions
         .iter()
         .filter_map(|inclusion| inclusion.reference.as_ref());
-    if let Some(difference) =
-        constituents.and_then(|records| references::difference(records, stated))
-    {
+    if let Some(difference) = constituents.and_then(|read| references::difference(read, stated)) {
         losses.push(AlibreLossCode::AssemblyReferenceMismatch.note(format!(
             "the CONSTITUENTS stream differs from the references of the inclusions, which the decode follows: {difference}"
         )));
@@ -953,9 +963,14 @@ fn decode_file<'a>(
     wants_datums: bool,
 ) -> Result<FileDecode, CodecError> {
     let container = AlibreContainer::open(ctx, view)?;
-    if let (Some(expected), Some(actual)) = (expected, container.document_guid(ctx)?) {
-        if !actual.eq_ignore_ascii_case(expected) {
-            return Ok(FileDecode::OtherDocument(actual));
+    let mut unchecked = None;
+    if let Some(expected) = expected {
+        match container.document_guid(ctx)? {
+            Some(actual) if !actual.eq_ignore_ascii_case(expected) => {
+                return Ok(FileDecode::OtherDocument(actual));
+            }
+            Some(_) => {}
+            None => unchecked = Some(expected),
         }
     }
     let mut facts = Facts {
@@ -963,7 +978,7 @@ fn decode_file<'a>(
         reference: own_reference(ctx, &container)?,
         ..Facts::default()
     };
-    let decoded = match container.kind() {
+    let mut decoded = match container.kind() {
         DocumentKind::Part => crate::decode::decode_part(ctx, token, view, &container, &mut facts)?,
         DocumentKind::Assembly => decode_assembly(
             ctx,
@@ -981,6 +996,14 @@ fn decode_file<'a>(
             ));
         }
     };
+    if let Some(expected) = unchecked {
+        decoded.body.losses.push(
+            AlibreLossCode::AssemblyMemberDocumentUnchecked.note(format!(
+                "the component file of the definition {id} states no document GUID and is placed \
+                 for the reference to the document {expected}"
+            )),
+        );
+    }
     Ok(FileDecode::Decoded(Box::new(decoded), Box::new(facts)))
 }
 

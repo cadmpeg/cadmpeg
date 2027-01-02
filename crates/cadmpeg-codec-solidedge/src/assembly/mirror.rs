@@ -36,6 +36,7 @@ use crate::layout::{
 };
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::reference_planes;
+use crate::slots::unit_axis;
 use crate::units::MM_PER_M;
 
 const COPY_FEATURE_CLASS: &str = "CLSID_JAssemblyCopyFeature";
@@ -139,7 +140,7 @@ fn read_making(bytes: &[u8]) -> Option<Making> {
         .map(|value| value * MM_PER_M);
     let normal = View::finite_f64s_le_at::<3>(bytes, external::PART_PLANE_NORMAL)?;
     if !point.iter().all(|value| value.is_finite())
-        || (dot(normal, normal).sqrt() - 1.0).abs() > EPS_AXIS
+        || unit_axis(Vector3::from(normal), EPS_AXIS).is_none()
     {
         return None;
     }
@@ -304,8 +305,8 @@ fn mirror_plane(
             let point = View::finite_f64s_le_at::<3>(tail, assembly_plane_tail::POINT)?;
             let normal = View::finite_f64s_le_at::<3>(tail, assembly_plane_tail::NORMAL)?;
             let x_axis = View::finite_f64s_le_at::<3>(tail, assembly_plane_tail::X_AXIS)?;
-            if (dot(normal, normal).sqrt() - 1.0).abs() > EPS_AXIS
-                || (dot(x_axis, x_axis).sqrt() - 1.0).abs() > EPS_AXIS
+            if unit_axis(Vector3::from(normal), EPS_AXIS).is_none()
+                || unit_axis(Vector3::from(x_axis), EPS_AXIS).is_none()
                 || dot(normal, x_axis).abs() > EPS_AXIS
             {
                 return None;

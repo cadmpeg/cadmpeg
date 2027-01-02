@@ -531,7 +531,7 @@ fn sole(values: &BTreeSet<bool>) -> Option<bool> {
 }
 
 /// The placed instances of each definition by name.
-struct Instances<'a> {
+pub(super) struct Instances<'a> {
     root: Option<&'a str>,
     /// The index of the occurrence, or `None` where two have the name.
     named: BTreeMap<(&'a str, &'a str), Option<usize>>,
@@ -540,7 +540,7 @@ struct Instances<'a> {
 }
 
 impl<'a> Instances<'a> {
-    fn of(projection: &'a AssemblyProjection) -> Self {
+    pub(super) fn of(projection: &'a AssemblyProjection) -> Self {
         let owners: HashMap<_, _> =
             cadmpeg_ir::products::first_listing(&projection.definitions, |definition| {
                 &definition.occurrences
@@ -568,7 +568,7 @@ impl<'a> Instances<'a> {
 
     /// The occurrences that `path` leads to from the root definition, by
     /// index, or `None` where a name is missing or not unique.
-    fn resolve(&self, path: &'a [String]) -> Option<Vec<usize>> {
+    pub(super) fn resolve(&self, path: &'a [String]) -> Option<Vec<usize>> {
         let mut definition = self.root?;
         let mut steps = Vec::new();
         for name in path {

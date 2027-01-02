@@ -19,8 +19,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SheetMetalRuleId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    AngleRange, BendAllowance, BendEquations, BendQuantity, BendSpec, BendTableAngle, NormalSide,
-    Relief, SheetMetal, SheetMetalKind, SheetMetalRule,
+    k_factor_in_sheet, AngleRange, BendAllowance, BendEquations, BendQuantity, BendSpec,
+    BendTableAngle, NormalSide, Relief, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol};
@@ -214,6 +214,7 @@ fn option_key(name: &str) -> Option<CodecName> {
 fn allowance(method: f64, value: f64) -> Option<BendAllowance> {
     if is(method, METHOD_NEUTRAL_FACTOR) {
         return FiniteReal::new(value)
+            .filter(|factor| k_factor_in_sheet(factor.get()))
             .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor)));
     }
     let length = Node::stored(value * MM_PER_M, UnitSymbol::Mm.into())?;
@@ -315,7 +316,7 @@ fn rule(
         let (loss, reason) = match (method, selected, value) {
             (_, Some(_), Some(value)) => (
                 SolidEdgeLossCode::SheetMetalBendValueUnstated,
-                format!("the bend value {value} gives no length in millimetres"),
+                format!("the bend value {value} gives no bend allowance"),
             ),
             (Some(code), Some(_), None) => (
                 SolidEdgeLossCode::SheetMetalBendMethodUnread,
@@ -404,9 +405,17 @@ pub(crate) fn project_rule<'a>(
         }
     }
     match table.and_then(|table| rule(&table.sheet_metal, definition, &mut notes)) {
-        Ok(Some(rule)) => {
+        Ok(Some(mut rule)) => {
             ctx.charge_entities(1, "project Solid Edge sheet-metal rule")?;
             losses.extend(notes);
+            losses.extend(
+                cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+                    std::slice::from_mut(&mut rule),
+                    &[],
+                )
+                .into_iter()
+                .map(|refused| SolidEdgeLossCode::SheetMetalBendValueUnstated.note(refused)),
+            );
             ir.design.sheet_metal_rules.push(rule);
         }
         Ok(None) => {}
@@ -736,3 +745,14 @@ pub(crate) mod unfold;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod allowance_tests {
+    use super::{allowance, METHOD_NEUTRAL_FACTOR};
+
+    #[test]
+    fn a_neutral_factor_outside_the_sheet_gives_no_allowance() {
+        assert!(allowance(METHOD_NEUTRAL_FACTOR, 0.44).is_some());
+        assert!(allowance(METHOD_NEUTRAL_FACTOR, 1.5).is_none());
+    }
+}

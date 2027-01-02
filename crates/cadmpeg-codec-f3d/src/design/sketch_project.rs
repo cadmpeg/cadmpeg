@@ -230,9 +230,9 @@ fn text_frame_curve_records<'a>(
 }
 
 /// Each point that a Sketch owns, with the stream and the entity suffix of the
-/// Sketch, and with the persistent number that names the point there. The center
-/// of a fillet arc repeats the number of an earlier point of the Sketch; the
-/// number names the earlier point alone.
+/// Sketch, and with the persistent number that names the point there. A later
+/// point can repeat the number of an earlier point of the Sketch; the number
+/// names the earlier point alone.
 fn owned_points(
     points: &[SketchPoint],
 ) -> impl Iterator<Item = (&SketchPoint, (&str, u32), Option<u64>)> {

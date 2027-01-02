@@ -137,6 +137,7 @@ fn a_fix_on_one_point_states_the_point_that_the_selector_names() {
         (circle(), 0, 0x4, Some(DefiningRole::Center), (3.0, 4.0)),
         (hole(), 0, 0x4, None, (5.0, 6.0)),
         (sketch_point(), 0, 0x4, None, (8.0, 9.0)),
+        (sketch_point(), 0, 0x40, None, (8.0, 9.0)),
         (arc(1), 0, 0x4, Some(DefiningRole::Center), (3.0, 4.0)),
         (arc(1), 1, 0x1, Some(DefiningRole::Start), (13.0, 4.0)),
         (arc(1), 2, 0x2, Some(DefiningRole::End), (3.0, 14.0)),
@@ -315,5 +316,25 @@ fn a_fix_on_a_whole_curve_states_the_curve() {
         assert!(fixed_entity(&result).id.as_str().ends_with("#200"));
         assert_eq!(result.ir().design.sketch_entities.len(), 2);
         assert_eq!(result.ir().design.sketch_constraints.len(), 1);
+    }
+}
+
+#[test]
+fn a_point_and_a_spline_with_older_class_names_read_as_the_current_classes() {
+    for ((current, body), selector, older) in [
+        (sketch_point(), 0x4, "Point Object"),
+        (spline(), 0x1, "BspCurve Object"),
+    ] {
+        let read = |class| {
+            let result = fixed((class, body.clone()), fix_body(0, 0, selector));
+            assert!(!charges(&result, SolidEdgeLossCode::SketchRelationsUnread));
+            assert_checks(&result);
+            fixed_entity(&result);
+            let assumed = charges(&result, SolidEdgeLossCode::FeatureLegacyOperandsAssumed);
+            (result.ir().design.sketch_entities.clone(), assumed)
+        };
+        let (expected, assumed) = read(current);
+        assert!(!assumed);
+        assert_eq!(read(older), (expected, true), "{older}");
     }
 }

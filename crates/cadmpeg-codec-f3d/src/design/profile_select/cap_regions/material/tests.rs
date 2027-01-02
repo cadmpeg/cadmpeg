@@ -14,15 +14,17 @@ use crate::test_support::history::{delta_state, edge_sample, history, plane_face
 use cadmpeg_f3d_native::history_records::{
     AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalEdge, AsmHistoricalEntityDelta, AsmHistoricalEnvelope, AsmHistoricalFaceSense,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPickTags, AsmHistoricalPlane,
+    AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::BTreeSet;
 
+mod curved_sides;
 mod cylinders;
 mod idle_regions;
 mod islands;
@@ -252,12 +254,24 @@ fn picked_regions(
 /// The picked regions, and how many regions the names rule out.
 fn regions_with_names(
     entities: &[SketchEntity],
-    [before, after]: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
+    states: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
     travel: &ExtrudeTravel,
     names: Option<&RingNames>,
 ) -> Option<(Vec<SketchProfileRegion>, usize)> {
-    let states = [(2, after), (1, before)]
-        .into_iter()
+    regions_after(entities, states.into(), travel, names)
+}
+
+/// As [`regions_with_names`], for a step from the first of `states` to the last
+/// one.
+fn regions_after(
+    entities: &[SketchEntity],
+    states: Vec<(AsmHistoricalTopology, Vec<AsmEntityVersion>)>,
+    travel: &ExtrudeTravel,
+    names: Option<&RingNames>,
+) -> Option<(Vec<SketchProfileRegion>, usize)> {
+    let last = i64::try_from(states.len()).unwrap();
+    let states = (1..)
+        .zip(states)
         .map(|(state, (topology, versions))| {
             (
                 delta_state(
@@ -269,13 +283,13 @@ fn regions_with_names(
                 versions,
             )
         })
-        .collect();
+        .collect::<Vec<_>>();
     let history = history(
         "synthetic:test:history#changed-material".into(),
         0,
         None,
         false,
-        states,
+        states.into_iter().rev().collect(),
     );
     let shown = crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
@@ -290,7 +304,7 @@ fn regions_with_names(
                 profile_work: &work,
                 ctx,
             },
-            (2, 1),
+            (last, 1),
             travel,
             names,
         )
@@ -318,6 +332,34 @@ fn a_cut_through_a_body_shows_the_region_whose_material_it_removes() {
     assert_eq!(
         picked(&before, &after, DesignExtrudeOperation::Cut),
         Some(middle_cell())
+    );
+}
+
+#[test]
+fn a_step_after_a_state_that_changes_no_body_shows_its_region() {
+    let before = body(&[block(10, [0.0, 3.0], -1.0, 2.0)]);
+    let after = body(&[
+        block(11, [0.0, 1.0], -1.0, 2.0),
+        block(12, [2.0, 3.0], -1.0, 2.0),
+    ]);
+    let through = travel(
+        DesignExtrudeOperation::Cut,
+        TravelSides::One(TravelEnd::ThroughAll),
+    );
+    let picked_after = |between: AsmHistoricalTopology| {
+        let states = [&before, &between, &after].map(|state| (state.clone(), Vec::new()));
+        regions_after(&cells(), states.into(), &through, None).map(|(regions, _)| regions.len())
+    };
+    let mut tagged = before.clone();
+    tagged.pick_tags.push(AsmHistoricalPickTags {
+        entity_ref: 10_000,
+        entity_kind: AsmHistoricalEntityKind::Face,
+        picks: vec![3],
+    });
+    assert_eq!(picked_after(tagged), Some(1));
+    assert_eq!(
+        picked_after(body(&[block(10, [0.0, 3.0], -1.0, 1.5)])),
+        None
     );
 }
 
@@ -1440,7 +1482,7 @@ fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
     let cut = DesignExtrudeOperation::Cut;
     let through = travel(cut, TravelSides::One(TravelEnd::ThroughAll));
     let work = ProfileGeometryWork::new();
-    let outlines = outlines(&sampled, &entities, &work).unwrap();
+    let outlines = outlines(&sampled, &entities, &work, TOLERANCE).unwrap();
     let shown = super::picked(&change, &through, (&sampled, &outlines), TOLERANCE);
     shown.is_some_and(|(shown, _)| {
         let regions = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();

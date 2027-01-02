@@ -48,6 +48,11 @@ pub fn assemble_short_closing_slot(tail_length: usize) -> Option<OptionalTailRef
         .find(|slot| BASE.checked_add(slot.width()) == Some(tail_length))
 }
 
+/// The length of the tail of a `Base Feature` scope that a paste object owns:
+/// the 76-byte tail with a reference to the object in its null closing slot.
+pub const PASTE_OWNED_TAIL_LENGTH: usize =
+    crate::layout::ordinary_rigid_group_tail_76::LEN + NAMED_TAIL_REFERENCE_WIDTH - 1;
+
 /// Whether an unlabeled scope of every kind can store a tail of this length.
 pub fn common_scope_tail_length(tail_length: usize) -> bool {
     matches!(tail_length, 72 | 76 | 77 | 78 | 82 | 87 | 88 | 104 | 110)
@@ -65,6 +70,7 @@ pub fn parameter_scope_tail_length_is_valid(kind: impl AsRef<str>, tail_length: 
                         .is_some_and(|bytes| bytes.is_multiple_of(NAMED_TAIL_REFERENCE_WIDTH))
                 }) || assemble_short_closing_slot(tail_length).is_some()
             }
+            "Base Feature" => tail_length == PASTE_OWNED_TAIL_LENGTH,
             "Canvas" => tail_length == crate::layout::canvas_scope_tail_98::LEN,
             "Hole" => matches!(tail_length, 98 | 108 | 109 | 119 | 120),
             _ => false,
@@ -137,7 +143,7 @@ pub fn fixed_tail_previous_history_offset(
         ("CopyPasteBodies", 110) | ("Hole", 109) => Some(53),
         ("Hole", 119) => Some(63),
         ("CoilPrimitive", 88) => None,
-        (_, 72 | 76) => Some(30),
+        ("Base Feature", PASTE_OWNED_TAIL_LENGTH) | (_, 72 | 76) => Some(30),
         (_, 77 | 78) => Some(31),
         (_, 87 | 88) if second_tail_reference => Some(41),
         (_, 87) => Some(31),

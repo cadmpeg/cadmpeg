@@ -132,31 +132,31 @@ pub(super) fn parting_surface(mut reader: Reader<'_>, name: NonBlankString) -> F
     }))
 }
 
-/// The patches of a shut-off surface, one over each loop, where the walk read them. Each loop is
-/// one segment of the boundary. A sole loop gives each of its edges as a segment.
+/// The patches of a shut-off surface, one over each loop, where the walk read them. A sole loop
+/// gives each of its edges as a segment of the boundary. The edges of several loops are a profile,
+/// because each of its closed loops bounds a region of its own.
 pub(super) fn shut_off(
     reader: &mut Reader<'_>,
     loops: &[(Named, u32)],
     output: SheetOutput,
 ) -> FeatureOperation {
     reader.out.molds.push(reader.feature.id.clone());
-    let outer = match loops {
-        [(edges, _)] => edges.chunks(1).collect::<Vec<_>>(),
-        _ => loops.iter().map(|(edges, _)| &edges[..]).collect(),
+    let bounds = if let [(edges, _)] = loops {
+        let segments = edges.chunks(1);
+        let outer = segments.map(|edge| PatchEdge::new(reader.mold_path(edge)));
+        PatchBounds::Loops {
+            outer: outer.collect(),
+            inner: Vec::new(),
+        }
+    } else {
+        let edges = loops.iter().flat_map(|(edges, _)| edges.iter().cloned());
+        PatchBounds::Profile(reader.mold_path(&edges.collect::<Vec<_>>()))
     };
-    let outer = outer
-        .into_iter()
-        .map(|edges| PatchEdge::new(reader.mold_path(edges)));
-    let outer = outer.collect();
     let words = loops.iter().map(|(_, word)| {
         let word = i64::from(*word);
         NativeOption::Integer(Dimension::Literal(word))
     });
     let words = option("loop_words", NativeOption::List(words.collect()));
-    let bounds = PatchBounds::Loops {
-        outer,
-        inner: Vec::new(),
-    };
     FeatureOperation::Patch(Box::new(Patch {
         native_options: words.into_iter().collect(),
         ..Patch::new(bounds, output)

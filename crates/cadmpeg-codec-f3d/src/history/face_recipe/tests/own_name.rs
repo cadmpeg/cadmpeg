@@ -3,7 +3,7 @@
 //! operand names.
 
 use super::FaceRecipeIndex;
-use crate::history::face_recipe::own_name::repeated_names;
+use crate::history::face_recipe::own_name::{face_before_change, repeated_names};
 use crate::test_support::history::{
     changed_boundary_operand, face_name_tag, face_operand_21, tetrahedron_topology,
     unlocated_recipe_reference,
@@ -60,6 +60,35 @@ fn two_named_faces_that_bind_the_same_nodes_need_a_complete_name() {
     assert_eq!(admitted(&[100]), Some(100));
     assert_eq!(admitted(&[101, 102]), Some(101));
     assert_eq!(admitted(&[100, 101]), None);
+}
+
+#[test]
+fn a_negative_reference_beside_positive_ones_names_the_face_before_the_change() {
+    let mut topology = tetrahedron_topology();
+    let named = |operand: &DesignFaceOperand, topology: &AsmHistoricalTopology| {
+        face_before_change(operand, topology, &WorkBudget::new(10_000)).unwrap()
+    };
+    let unchanged = changed_boundary_operand();
+    let mut changed = unchanged.clone();
+    let mut change = changed.recipe_references[0].clone();
+    change.design_reference = -7;
+    changed.recipe_references.insert(1, change);
+    topology.persistent_subentity_tags = vec![
+        face_name_tag(100, "face0", &[0]),
+        face_name_tag(101, "face0", &[0, 7]),
+    ]
+    .into();
+    assert_eq!(named(&changed, &topology), Some(100));
+    assert_eq!(named(&unchanged, &topology), None);
+    let mut negative = changed.clone();
+    negative.recipe_references[0].design_reference = -1;
+    assert_eq!(named(&negative, &topology), None);
+    topology.persistent_subentity_tags = vec![
+        face_name_tag(100, "face0", &[0]),
+        face_name_tag(101, "face0", &[0]),
+    ]
+    .into();
+    assert_eq!(named(&changed, &topology), None);
 }
 
 #[test]

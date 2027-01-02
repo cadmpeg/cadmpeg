@@ -15,6 +15,7 @@ mod component_insert;
 mod fidelity;
 mod layers;
 mod recovery;
+mod replaced_definitions;
 mod sketches;
 
 mod work_axes;

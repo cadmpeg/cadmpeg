@@ -3,6 +3,7 @@
 //! bounded header/stream metadata extraction.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compound::ledger::{stream_part, StreamLedger};
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_container::property_set::frame::{Dictionary, NamePadding, PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{
@@ -38,9 +39,10 @@ const MAX_OLE_STRINGS: usize = 4096;
 
 /// Extracts document metadata, version, document kind, sheets, and external
 /// `.m3d`/`.a3d`/`.cdw` references from a legacy KOMPAS-3D OLE2 CFBF container.
-pub(crate) fn extract_ole2_metadata(
-    ctx: &DecodeContext<'_>,
-    snapshot: &CompoundSnapshot<'_>,
+pub(crate) fn extract_ole2_metadata<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+    ledger: &mut StreamLedger<'a>,
     losses: &mut Vec<LossNote>,
 ) -> Result<KompasMetadata, CodecError> {
     let mut meta = KompasMetadata::default();
@@ -53,7 +55,7 @@ pub(crate) fn extract_ole2_metadata(
         "MetaInfo.xml",
     ] {
         if let Some(entry) = snapshot.stream(stream_name) {
-            if let Some(view) = read_bounded_stream(ctx, snapshot, entry, losses)? {
+            if let Some(view) = read_bounded_stream(ctx, snapshot, entry, ledger)? {
                 let bytes = view.window();
                 if xml::looks_like_kompas_xml(bytes)
                     || bytes.iter().copied().find(|b| !b.is_ascii_whitespace()) == Some(b'<')
@@ -79,7 +81,7 @@ pub(crate) fn extract_ole2_metadata(
 
     // 2. Parse OLE2 `\x05SummaryInformation` and `\x05DocumentSummaryInformation`.
     if let Some(entry) = snapshot.stream(SUMMARY_INFO_STREAM) {
-        if let Some(view) = read_bounded_stream(ctx, snapshot, entry, losses)? {
+        if let Some(view) = read_bounded_stream(ctx, snapshot, entry, ledger)? {
             if let Err(reason) = parse_ole_property_stream(view, &mut meta) {
                 losses.push(KompasLossCode::MetadataUnreadable.note(format!(
                     "OLE2 `{SUMMARY_INFO_STREAM}` could not be parsed ({reason})"
@@ -88,7 +90,7 @@ pub(crate) fn extract_ole2_metadata(
         }
     }
     if let Some(entry) = snapshot.stream(DOC_SUMMARY_INFO_STREAM) {
-        if let Some(view) = read_bounded_stream(ctx, snapshot, entry, losses)? {
+        if let Some(view) = read_bounded_stream(ctx, snapshot, entry, ledger)? {
             if let Err(reason) = parse_ole_property_stream(view, &mut meta) {
                 losses.push(KompasLossCode::MetadataUnreadable.note(format!(
                     "OLE2 `{DOC_SUMMARY_INFO_STREAM}` could not be parsed ({reason})"
@@ -120,7 +122,7 @@ pub(crate) fn extract_ole2_metadata(
         scanned = scanned
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("OLE2 stream scan count overflow"))?;
-        if let Some(view) = read_bounded_stream(ctx, snapshot, stream, losses)? {
+        if let Some(view) = read_bounded_stream(ctx, snapshot, stream, ledger)? {
             let slice = view.window();
             let cap = slice.len().min(MAX_OLE_SCAN_BYTES);
             if slice.len() > MAX_OLE_SCAN_BYTES {
@@ -240,37 +242,32 @@ fn read_bounded_stream<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
     entry: &CompoundStreamEntry,
-    losses: &mut Vec<LossNote>,
+    ledger: &mut StreamLedger<'a>,
 ) -> Result<Option<View<'a>>, CodecError> {
     let len = entry.logical_size();
     if len == 0 {
         return Ok(None);
     }
-    if len > MAX_OLE_STREAM_BYTES {
-        losses.push(KompasLossCode::StreamUnreadable.note(format!(
+    let error = if len > MAX_OLE_STREAM_BYTES {
+        CodecError::NotImplemented(format!(
             "OLE2 stream `{}` ({len} bytes) exceeds admission bound ({MAX_OLE_STREAM_BYTES} bytes)",
             entry.path()
-        )));
-        return Ok(None);
-    }
-    if let Some(chain_err) = entry.chain_error() {
-        losses.push(KompasLossCode::StreamUnreadable.note(format!(
+        ))
+    } else if let Some(chain_err) = entry.chain_error() {
+        CodecError::NotImplemented(format!(
             "OLE2 stream `{}` has a damaged sector chain ({chain_err})",
             entry.path()
-        )));
-        return Ok(None);
-    }
-    match snapshot.open(ctx, entry) {
-        Ok(view) => Ok(Some(view)),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
-        Err(error) => {
-            losses.push(KompasLossCode::StreamUnreadable.note(format!(
-                "OLE2 stream `{}` could not be opened: {error}",
-                entry.path()
-            )));
-            Ok(None)
+        ))
+    } else {
+        match snapshot.open(ctx, entry) {
+            Ok(view) => return Ok(Some(view)),
+            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+            Err(error) => error,
         }
-    }
+    };
+    let part = |bytes| stream_part("kompas", cadmpeg_ir::stream_name!("kompas:"), entry, bytes);
+    ledger.inventory(snapshot, entry, part, Some(&error))?;
+    Ok(None)
 }
 
 fn parse_ole_property_stream(

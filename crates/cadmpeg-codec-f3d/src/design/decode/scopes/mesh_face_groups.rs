@@ -1,9 +1,11 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::layout::{mesh_face_group_uuid as uuid, mesh_face_groups_scope_prefix as prefix};
+use crate::layout::mesh_face_group_uuid as uuid;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference, Reference};
+use cadmpeg_f3d_native::bytes::{
+    empty_prologue_end, lp_ascii_filtered_view, take_reference, Reference,
+};
 use cadmpeg_f3d_native::records::feature::mesh_face_groups::{
     registered_kind, DesignMeshFaceGroups,
 };
@@ -36,12 +38,7 @@ pub(super) fn decode_prefix(
         let start = usize::try_from(scope.byte_offset()).ok()?;
         let end = usize::try_from(scope.reference_count_offset()).ok()?;
         let bytes = bytes.get(..end)?;
-        if bytes.get(start.checked_add(prefix::ZERO_RUN)?..start.checked_add(prefix::LEN)?)?
-            != [0; prefix::LEN - prefix::ZERO_RUN]
-        {
-            return None;
-        }
-        let mut at = start.checked_add(prefix::LEN)?;
+        let mut at = empty_prologue_end(bytes, start)?;
         if scope.kind() == DesignFeatureKind::GenerateFaceGroups {
             let mut owners = Vec::new();
             for _ in 0..3 {

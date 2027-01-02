@@ -11,11 +11,31 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::f64::consts::TAU;
 
+/// What the geometry of a leaf is to the file.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LeafSource {
+    /// The file stores it.
+    Stored,
+    /// The file stores this arc.
+    Arc(RationalArc),
+    /// The decoder joined it from stored segments.
+    Joined,
+}
+
+impl LeafSource {
+    fn arc(self) -> Option<RationalArc> {
+        match self {
+            Self::Arc(arc) => Some(arc),
+            Self::Stored | Self::Joined => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum DecodedCurve {
     Leaf {
         geometry: CurveGeometry,
-        arc: Option<RationalArc>,
+        source: LeafSource,
         warnings: Diagnostics,
     },
     Compound {
@@ -30,24 +50,31 @@ impl DecodedCurve {
     pub(crate) fn leaf(geometry: CurveGeometry, warnings: Diagnostics) -> Self {
         Self::Leaf {
             geometry,
-            arc: None,
+            source: LeafSource::Stored,
             warnings,
         }
     }
 
-    /// Whether the decoder computes the carrier: it joins the segments of a
-    /// polycurve, and it makes a spline of an arc whose stored domain is not
-    /// its angle.
+    /// Whether the decoder computes the geometry of a leaf: it joins stored
+    /// segments, and it makes a spline of an arc whose stored domain is not its
+    /// angle. A compound states its segments as the file does.
     pub(crate) fn is_computed(&self) -> bool {
         match self {
+            Self::Leaf {
+                source: LeafSource::Joined,
+                ..
+            } => true,
             Self::Leaf { .. } => !self.arcs().as_slice().is_empty(),
-            Self::Compound { .. } => true,
+            Self::Compound { .. } => false,
         }
     }
 
     pub(crate) fn arcs(&self) -> CoordinateArcs {
         match self {
-            Self::Leaf { geometry, arc, .. } => arc
+            Self::Leaf {
+                geometry, source, ..
+            } => source
+                .arc()
                 .filter(|_| {
                     matches!(
                         geometry,
@@ -75,7 +102,10 @@ impl DecodedCurve {
     fn arcs_over(&self, target: [FiniteReal; 2]) -> Vec<RationalArc> {
         let target = target.map(FiniteReal::get);
         match self {
-            Self::Leaf { geometry, arc, .. } => arc
+            Self::Leaf {
+                geometry, source, ..
+            } => source
+                .arc()
                 .filter(|_| !keeps_circle(geometry, target))
                 .and_then(|arc| arc.over(target))
                 .into_iter()

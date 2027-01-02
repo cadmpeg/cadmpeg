@@ -122,10 +122,7 @@ impl Reader<'_> {
     ) -> Selection<O> {
         if let Some(stored) = stored {
             bodies.native = vec![stored].try_into().ok();
-            let feature = &self.feature.id;
-            if self.out.named_bodies.last() != Some(feature) {
-                self.out.named_bodies.push(feature.clone());
-            }
+            self.out.named_bodies.push(self.feature.id.clone());
         }
         bodies
     }

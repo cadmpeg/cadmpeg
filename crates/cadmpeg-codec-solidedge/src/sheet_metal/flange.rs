@@ -370,7 +370,15 @@ fn bend_method(
         if let Some(key) = option_key("neutral_factor") {
             options.insert(key, NativeOption::Real(Dimension::Literal(value)));
         }
-        return allowance(METHOD_NEUTRAL_FACTOR, value.get());
+        let allowance = allowance(METHOD_NEUTRAL_FACTOR, value.get());
+        if allowance.is_none() {
+            unread(
+                losses,
+                object,
+                &format!("the neutral factor {} gives no bend allowance", value.get()),
+            );
+        }
+        return allowance;
     }
     let method = take(
         losses,
@@ -416,7 +424,7 @@ fn bend_method(
         unread(
             losses,
             object,
-            &format!("the {what} {value} gives no length in millimetres"),
+            &format!("the {what} {value} gives no bend allowance"),
         );
     }
     allowance
