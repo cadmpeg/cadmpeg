@@ -14,33 +14,51 @@ use crate::design::sketches::SketchFrame;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-/// The part of space between the floor of a Cut and the plane that it starts in.
-struct Swept<'a> {
-    frame: SketchFrame,
-    regions: &'a [Region],
-    /// The heights of the floor and of the start plane along the normal.
-    heights: [f64; 2],
-    tolerance: f64,
+/// The part of space between the end face of an Extrude and the plane that it
+/// starts in.
+pub(super) struct Swept<'a> {
+    pub(super) frame: SketchFrame,
+    pub(super) regions: &'a [Region],
+    /// The heights of the end face and of the start plane along the normal.
+    pub(super) heights: [f64; 2],
+    pub(super) tolerance: f64,
 }
 
 impl Swept<'_> {
     fn holds(&self, point: Point3) -> bool {
+        let place = self.frame.project(point);
+        self.reaches(point, self.tolerance)
+            && self
+                .regions
+                .iter()
+                .any(|region| within(place, region) || self.meets(place, region))
+    }
+
+    /// Whether `point` lies inside, away from each bound.
+    pub(super) fn encloses(&self, point: Point3) -> bool {
+        let place = self.frame.project(point);
+        self.reaches(point, -self.tolerance)
+            && self
+                .regions
+                .iter()
+                .any(|region| within(place, region) && !self.meets(place, region))
+    }
+
+    fn reaches(&self, point: Point3, margin: f64) -> bool {
         let height = point
             .vector_from(super::ORIGIN)
             .dot(self.frame.normal.get());
-        let [floor, mouth] = self.heights;
-        let place = self.frame.project(point);
-        height >= floor.min(mouth) - self.tolerance
-            && height <= floor.max(mouth) + self.tolerance
-            && self.regions.iter().any(|region| {
-                within(place, region)
-                    || region
-                        .iter()
-                        .flatten()
-                        .any(|piece| piece.distance(place) <= self.tolerance)
-            })
+        let [end, start] = self.heights;
+        height >= end.min(start) - margin && height <= end.max(start) + margin
+    }
+
+    fn meets(&self, place: Point2, region: &Region) -> bool {
+        region
+            .iter()
+            .flatten()
+            .any(|piece| piece.distance(place) <= self.tolerance)
     }
 }
 
@@ -131,7 +149,7 @@ impl Inputs<'_> {
 
     /// The faces of the state after `step` that the state before does not hold,
     /// without the ones that take the place of a face in the same plane.
-    fn made_faces(&self, step: &Step, index: &HistoricalTopologyIndex<'_>) -> Vec<i64> {
+    pub(super) fn made_faces(&self, step: &Step, index: &HistoricalTopologyIndex<'_>) -> Vec<i64> {
         let before = HistoricalTopologyIndex::new(&step.before);
         let gone = step
             .before
@@ -161,7 +179,7 @@ impl Inputs<'_> {
     }
 
     /// Whether `swept` holds each point of `these` that `those` lacks.
-    fn changes_points_in(
+    pub(super) fn changes_points_in(
         &self,
         swept: &Swept<'_>,
         these: &AsmHistoricalTopology,
