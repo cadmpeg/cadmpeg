@@ -534,3 +534,44 @@ fn rejects_malformed_utf8_and_broken_xml() {
         Err(DecodeFailure::Codec(CodecError::Malformed(_)))
     ));
 }
+
+#[test]
+fn survives_truncation_missing_header_and_propagates_session_limit() {
+    use std::io::Cursor;
+
+    use cadmpeg_core::decode::{InspectOptions, LimitScope};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    use crate::IdxCodec;
+
+    let minimal =
+        b"<EDMDDataSet><Body><EDMDItem id=\"i1\" ItemType=\"single\"/></Body></EDMDDataSet>";
+    let decoded = decode_bytes(minimal).expect("missing Header must still decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| IdxLossCode::UnitAssumed.matches(l)));
+
+    let len = minimal.len();
+    for cut in [0, 1, 16, len / 2, len - 1] {
+        // discarded-value: panic-freedom sweep over truncated prefixes
+        let _ = IdxCodec.inspect(
+            &mut Cursor::new(&minimal[..cut]),
+            &InspectOptions::default(),
+        );
+        // discarded-value: panic-freedom sweep over truncated prefixes
+        let _ = IdxCodec.decode(&mut Cursor::new(&minimal[..cut]), &DecodeOptions::default());
+    }
+
+    let mut session_opts = DecodeOptions::default();
+    session_opts.policy.limits.max_input_bytes = 0;
+    let err = IdxCodec
+        .decode(&mut Cursor::new(&minimal[..]), &session_opts)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! IDF container inspection and document decode into [`cadmpeg_ir::CadIr`].
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::BTreeMap;
 
@@ -22,7 +29,7 @@ pub(crate) fn summary(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
-    let work = work_budget(root.window().len())?;
+    let work = work_budget(root.window().len());
     let parsed = parser::parse(ctx, root, false, &work)?;
     let declared = parsed.declared_entries();
 
@@ -63,7 +70,7 @@ pub(crate) fn summary(
 }
 
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-    let work = work_budget(root.window().len())?;
+    let work = work_budget(root.window().len());
     let parsed = parser::parse(ctx, root, ctx.container_only(), &work)?;
     let declared = parsed.declared_entries();
     let mut losses = parsed.losses.clone();
@@ -107,11 +114,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     })
 }
 
-fn work_budget(len: usize) -> Result<WorkBudget, CodecError> {
-    let scaled = len
-        .checked_mul(2)
-        .ok_or_else(|| CodecError::Malformed("IDF input length overflow".to_owned()))?;
-    Ok(WorkBudget::new(MAX_PARSE_WORK.max(scaled)))
+fn work_budget(len: usize) -> WorkBudget {
+    let scaled = len.checked_mul(2).unwrap_or(usize::MAX);
+    WorkBudget::new(MAX_PARSE_WORK.max(scaled))
 }
 
 fn build_source_attributes(

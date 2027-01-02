@@ -81,3 +81,41 @@ fn a_document_without_physics_becomes_a_model_that_falls() {
         assert_eq!(attribute(&decoded, key), Some(value), "{key}");
     }
 }
+
+#[test]
+fn survives_truncation_invalid_attrs_and_propagates_session_limit() {
+    use cadmpeg_core::decode::{InspectOptions, LimitScope};
+
+    let sample = br#"<mujoco model="bound"><compiler inertiagrouprange="5 1"/><worldbody><body name="b"><geom type="sphere" size="0.1"/></body></worldbody></mujoco>"#;
+    let decoded = decode(sample).expect("invalid compiler attr must still decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code.local_code() == "attribute.invalid"));
+
+    let len = sample.len();
+    for cut in [0, 1, 16, len / 2, len - 1] {
+        // discarded-value: panic-freedom sweep over truncated prefixes
+        let _ = MjcfCodec.inspect(
+            &mut std::io::Cursor::new(&sample[..cut]),
+            &InspectOptions::default(),
+        );
+        // discarded-value: panic-freedom sweep over truncated prefixes
+        let _ = MjcfCodec.decode(
+            &mut std::io::Cursor::new(&sample[..cut]),
+            &DecodeOptions::default(),
+        );
+    }
+
+    let mut session_opts = DecodeOptions::default();
+    session_opts.policy.limits.max_input_bytes = 0;
+    let err = MjcfCodec
+        .decode(&mut std::io::Cursor::new(&sample[..]), &session_opts)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}
