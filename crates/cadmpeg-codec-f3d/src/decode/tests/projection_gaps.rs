@@ -92,7 +92,7 @@ use cadmpeg_f3d_native::records::{
 };
 
 fn design_projection_gaps(native: &F3dNative) -> DesignProjectionGaps {
-    super::super::design_projection_gaps(native, &Sketches::default()).unwrap()
+    super::super::design_projection_gaps(native, &Sketches::default())
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         )
         .unwrap(),
     );
-    let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
+    let gaps = super::super::design_projection_gaps(&native, &sketches);
     assert_eq!(gaps.native_sketch_relations.count(), 5);
     assert_eq!(gaps.native_equal_ellipses.count(), 2);
     assert_eq!(gaps.native_dimensions.count(), 1);
@@ -227,7 +227,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
         ));
-    super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
+    super::super::report_design_projection_gaps(&mut report, &native, &sketches);
     let named = report
         .losses
         .iter()
@@ -378,7 +378,7 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
             });
     }
 
-    let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
+    let gaps = super::super::design_projection_gaps(&native, &sketches);
     assert_eq!(gaps.withheld_equal_ellipse_groups.count(), 2);
     assert_eq!(gaps.native_equal_ellipses.count(), 0);
     assert_eq!(gaps.native_dimensions.count(), 1);
@@ -387,7 +387,7 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
         ));
-    super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
+    super::super::report_design_projection_gaps(&mut report, &native, &sketches);
     let named = report
         .losses
         .iter()
@@ -415,8 +415,7 @@ fn fixture_text_style_gaps_have_a_distinct_loss_count() {
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,
             ));
-        super::super::report_design_projection_gaps(&mut report, &native, &Sketches::default())
-            .unwrap();
+        super::super::report_design_projection_gaps(&mut report, &native, &Sketches::default());
         let code = if case.neutral_state {
             crate::loss::F3dLossCode::SketchTextUnprojected
         } else {
@@ -540,14 +539,14 @@ fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
         });
     }
 
-    let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
+    let gaps = super::super::design_projection_gaps(&native, &sketches);
     assert_eq!(gaps.one_operand_offset_frames.count(), 1);
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
         ));
-    super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
+    super::super::report_design_projection_gaps(&mut report, &native, &sketches);
     let named = report
         .losses
         .iter()
@@ -572,8 +571,7 @@ fn fixture_pattern_states_have_a_distinct_native_retention_loss_count() {
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,
             ));
-        super::super::report_design_projection_gaps(&mut report, &native, &Sketches::default())
-            .unwrap();
+        super::super::report_design_projection_gaps(&mut report, &native, &Sketches::default());
         let code = if neutral_state {
             crate::loss::F3dLossCode::SketchRelationUnprojected
         } else {
@@ -667,7 +665,7 @@ fn design_projection_gaps_count_ownerless_geometry_once() {
             .unwrap()
             .owner_reference = owner;
         native.sketch_surfaces.first_mut().unwrap().owner_reference = owner;
-        let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
+        let gaps = super::super::design_projection_gaps(&native, &sketches);
         assert_eq!(
             [
                 gaps.unprojected_sketch_points.count(),
@@ -685,7 +683,7 @@ fn design_projection_gaps_count_ownerless_geometry_once() {
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,
             ));
-        super::super::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
+        super::super::report_design_projection_gaps(&mut report, &native, &sketches);
         for code in [
             F3dLossCode::SketchPointUnprojected,
             F3dLossCode::SketchCurveUnprojected,
@@ -718,7 +716,7 @@ fn design_projection_gaps_count_ownerless_geometry_once() {
         .unwrap()
         .owner_reference = None;
     native.sketch_surfaces.first_mut().unwrap().owner_reference = None;
-    let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
+    let gaps = super::super::design_projection_gaps(&native, &sketches);
     assert_eq!(
         [
             gaps.unprojected_sketch_points.count(),

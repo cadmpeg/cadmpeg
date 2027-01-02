@@ -6,6 +6,7 @@
 //! emits `dwf/w2d.decode-pending` honestly instead of silently skipping data.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_ir::tessellation::{strip_indices, StripSwap};
 use std::f64::consts::TAU;
@@ -205,7 +206,7 @@ pub(crate) fn parse_single_byte_opcode(
             if num_contours > MAX_W2D_BINARY_CONTOURS {
                 return Err("binary W2D contour count exceeded MAX_W2D_BINARY_CONTOURS".to_owned());
             }
-            let mut contours = Vec::with_capacity(num_contours);
+            let mut contours = Vec::new();
             for _ in 0..num_contours {
                 let count = read_whip_count(&mut view)?;
                 let pts = read_absolute_points_i32(&mut view, count)?;
@@ -388,7 +389,7 @@ pub(crate) fn parse_extended_binary_opcode(
         }
         EXBO_DRAW_CONTOUR_SET_32R => {
             let num_contours = read_u32_count(&mut view, MAX_W2D_BINARY_CONTOURS, "contour set")?;
-            let mut contours = Vec::with_capacity(num_contours);
+            let mut contours = Vec::new();
             for _ in 0..num_contours {
                 let count = read_u32_count(&mut view, MAX_W2D_BINARY_POINTS, "contour")?;
                 let pts = read_absolute_points_i32(&mut view, count)?;
@@ -565,7 +566,7 @@ fn emit_binary_poly(pts: &[[i32; 2]], close: bool, state: &mut W2dState) -> Resu
     if pts.len() < 2 {
         return Ok(());
     }
-    let mut mapped = Vec::with_capacity(pts.len());
+    let mut mapped = Vec::new();
     for &[x, y] in pts {
         let pt = state
             .transform
@@ -673,7 +674,7 @@ fn emit_binary_contour_set(
         if contour.len() < 3 {
             continue;
         }
-        let mut ring = Vec::with_capacity(contour.len());
+        let mut ring = Vec::new();
         for [x, y] in contour {
             let pt = state
                 .transform
@@ -705,7 +706,7 @@ fn emit_binary_polytriangle(pts: &[[i32; 2]], state: &mut W2dState) -> Result<()
     if pts.len() < 3 {
         return Ok(());
     }
-    let mut positions = Vec::with_capacity(pts.len());
+    let mut positions = Vec::new();
     for &[x, y] in pts {
         let pt = state
             .transform
@@ -767,7 +768,7 @@ fn read_relative_points_i16(
     count: usize,
     origin: &mut [i32; 2],
 ) -> Result<Vec<[i32; 2]>, String> {
-    let mut pts = Vec::with_capacity(count);
+    let mut pts = Vec::new();
     for _ in 0..count {
         let (Some(dx), Some(dy)) = (read_i16(view), read_i16(view)) else {
             return Err("truncated relative 16-bit W2D point list".to_owned());
@@ -780,7 +781,7 @@ fn read_relative_points_i16(
 }
 
 fn read_absolute_points_i32(view: &mut View<'_>, count: usize) -> Result<Vec<[i32; 2]>, String> {
-    let mut pts = Vec::with_capacity(count);
+    let mut pts = Vec::new();
     for _ in 0..count {
         let (Some(x), Some(y)) = (read_i32(view), read_i32(view)) else {
             return Err("truncated absolute 32-bit W2D point list".to_owned());

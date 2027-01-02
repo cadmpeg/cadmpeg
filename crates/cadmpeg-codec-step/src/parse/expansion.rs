@@ -3,6 +3,8 @@
 //! anchor, and an occurrence that the REFERENCE section binds to one.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -418,28 +420,37 @@ pub(super) fn null_circular_anchor_references(anchors: &mut [AnchorEntry]) -> Ve
         .collect::<BTreeMap<_, _>>();
     let cycles = graph::cycles(anchors.len(), |index| {
         let mut found = Vec::new();
-        targets(&anchors[index].value, &indices, &mut found);
+        if let Some(anchor) = anchors.get(index) {
+            targets(&anchor.value, &indices, &mut found);
+        }
         found
     });
     let mut diagnostics = Vec::new();
     for set in cycles.sets {
         let mut nulled = false;
         for &index in &set {
-            nulled |= null(&mut anchors[index].value, &|uri| {
-                local_anchor(uri, &indices).is_some_and(|target| set.binary_search(&target).is_ok())
-            });
+            if let Some(anchor) = anchors.get_mut(index) {
+                nulled |= null(&mut anchor.value, &|uri| {
+                    local_anchor(uri, &indices)
+                        .is_some_and(|target| set.binary_search(&target).is_ok())
+                });
+            }
         }
         if nulled {
-            let first = set[0];
+            let Some(&first) = set.first() else {
+                continue;
+            };
             let members = set
                 .iter()
-                .map(|&index| format!("<{}>", names[index]))
+                .filter_map(|&index| names.get(index).map(|name| format!("<{name}>")))
                 .collect::<Vec<_>>()
                 .join(", ");
-            diagnostics.push((
-                anchors[first].span.start,
-                format!("circular anchor reference ({members}); set to $"),
-            ));
+            if let Some(first_anchor) = anchors.get(first) {
+                diagnostics.push((
+                    first_anchor.span.start,
+                    format!("circular anchor reference ({members}); set to $"),
+                ));
+            }
         }
     }
     diagnostics

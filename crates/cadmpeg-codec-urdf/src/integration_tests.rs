@@ -108,3 +108,30 @@ fn stem_with_disallowed_xml_character_reports_replacement() {
         "expected text.characters-omitted loss when replacing disallowed XML characters in mesh folder name: {losses:?}"
     );
 }
+
+#[test]
+fn truncations_and_session_limits_never_panic() {
+    use cadmpeg_core::decode::LimitScope;
+
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        MODEL.len() / 2,
+        MODEL.len().saturating_sub(1),
+    ] {
+        let slice = MODEL.get(..cut).unwrap_or(MODEL);
+        drop(decode(slice));
+    }
+
+    let mut strict = DecodeOptions::default();
+    strict.policy.limits.max_input_bytes = 0;
+    let err = UrdfCodec
+        .decode(&mut Cursor::new(MODEL), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+}

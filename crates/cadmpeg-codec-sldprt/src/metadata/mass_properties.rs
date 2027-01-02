@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Declared geometry measures from saved mass-property caches.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
@@ -108,7 +110,7 @@ pub(crate) fn append(
         not_compared(losses, "the active configuration has no body");
         return Ok(());
     }
-    let mut body_ids = Vec::with_capacity(bodies.len());
+    let mut body_ids = Vec::new();
     for body_id in bodies {
         let Some(body) = ir.geometry.bodies.iter().find(|body| body.id == *body_id) else {
             not_compared(

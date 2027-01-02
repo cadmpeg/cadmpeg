@@ -3,6 +3,8 @@
 //! proxy share (`docs/formats/solidedge.md` §5.2, §5.5).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -68,7 +70,7 @@ pub(super) fn spline_body(bytes: &[u8]) -> Option<PcurveNurbs> {
             return None;
         }
         previous = Some(value);
-        knots.extend(std::iter::repeat_n(value, multiplicity));
+        knots.extend((0..multiplicity).map(|_| value));
     }
     if total_knots != max_knots {
         return None;

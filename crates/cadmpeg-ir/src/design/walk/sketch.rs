@@ -99,7 +99,7 @@ walk_fields! {
             Equal { members },
             EqualDistance { first, second },
             Fixed { of },
-            Distance { value, a, b, doubled: _, along },
+            Distance { value, a, b, doubled: _, sides: _, along },
             Angle { value, sector: _, between },
             Pattern(f0),
             Pierce { point: _, curve },

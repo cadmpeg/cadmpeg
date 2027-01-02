@@ -13,6 +13,7 @@
 //! the current placement.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
@@ -289,8 +290,8 @@ fn project_joint(
     let Some(value) = node.value(unit) else {
         return Err(operands_native("the constraint stores no value parameter of its unit").into());
     };
-    let mut connectors = Vec::with_capacity(2);
-    let mut placed = Vec::with_capacity(2);
+    let mut connectors = Vec::new();
+    let mut placed = Vec::new();
     for (position, side) in node.sides.iter().enumerate() {
         let (context, transform) = placed_side(occurrences, root, side).map_err(Failure::Reject)?;
         let turned = node.turned(position);
@@ -393,13 +394,13 @@ fn occurrence_context(id: &OccurrenceId) -> PickContext {
 }
 
 fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejection> {
-    let capacity = later.len().checked_add(1).ok_or_else(|| {
-        Rejection::new(
+    if later.len().checked_add(1).is_none() {
+        return Err(Rejection::new(
             InventorLossCode::AssemblyConstraintPathNative,
             "a path has too many steps",
-        )
-    })?;
-    let mut steps = Vec::with_capacity(capacity);
+        ));
+    }
+    let mut steps = Vec::new();
     steps.push(PathStep::new(StepRef::Occurrence(id.clone())));
     for step in later {
         let text = NonBlankString::new(step.to_string()).ok_or_else(|| {
@@ -660,8 +661,8 @@ fn explicit_angle(
         )
         .into());
     }
-    let mut connectors = Vec::with_capacity(2);
-    let mut placed = Vec::with_capacity(3);
+    let mut connectors = Vec::new();
+    let mut placed = Vec::new();
     for (position, side) in node.sides.iter().enumerate() {
         let (context, transform) = placed_side(occurrences, root, side).map_err(Failure::Reject)?;
         if position < 2 {
@@ -1226,8 +1227,8 @@ fn motion_joint(
     node: &ConstraintNode<'_>,
     kind: ProjectedKind,
 ) -> Result<Feature, Failure> {
-    let mut connectors = Vec::with_capacity(2);
-    let mut placed = Vec::with_capacity(2);
+    let mut connectors = Vec::new();
+    let mut placed = Vec::new();
     for side in &node.sides {
         let (context, transform) = placed_side(occurrences, root, side)?;
         connectors.push(frame_connector(side, &context, node.suppressed())?);

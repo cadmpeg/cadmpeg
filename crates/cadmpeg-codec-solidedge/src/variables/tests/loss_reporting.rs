@@ -223,6 +223,7 @@ fn direct_zero_e_alias_on_unnamed_sketch_dim_binds_parameter_or_reports_mismatch
                 b: Operand::Entity(p1.clone()),
                 along: Some(DistanceAxis::Horizontal),
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(Length::new(mm).unwrap()),
             },
         );
@@ -303,6 +304,7 @@ fn unnamed_sketch_dim_formulas_and_zero_m_links_emit_grouped_losses() {
                 b: Operand::Entity(p1.clone()),
                 along: Some(DistanceAxis::Horizontal),
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(Length::new(15.0).unwrap()),
             },
         );

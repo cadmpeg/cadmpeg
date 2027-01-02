@@ -7,6 +7,8 @@
 //! representation.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -105,7 +107,9 @@ fn table_of_contents(file: View<'_>) -> Result<Vec<(String, View<'_>)>, CodecErr
     let mut out = Vec::new();
     for _ in 0..sections {
         let record = view.req_take(usdc_section::LEN)?;
-        let name = &record[usdc_section::NAME..usdc_section::START];
+        let name = record
+            .get(usdc_section::NAME..usdc_section::START)
+            .ok_or_else(|| malformed("a section record is truncated"))?;
         let name: Vec<u8> = name.iter().copied().take_while(|byte| *byte != 0).collect();
         let name = String::from_utf8(name).map_err(|_| malformed("a section name is not text"))?;
         let start = View::i64_le_at(record, usdc_section::START)
@@ -157,7 +161,10 @@ fn tokens<'a>(
             .iter()
             .position(|byte| *byte == 0)
             .ok_or_else(|| malformed("a token is not terminated"))?;
-        *slot = String::from_utf8(rest[..end].to_vec())
+        let token = rest
+            .get(..end)
+            .ok_or_else(|| malformed("a token is not terminated"))?;
+        *slot = String::from_utf8(token.to_vec())
             .map_err(|_| malformed("a token is not UTF-8 text"))?;
         rest = rest
             .get(end..)
@@ -304,10 +311,22 @@ fn specs<'a>(
     let types = compressed_u32(ctx, &mut view, length)?;
     let mut out = ctx.alloc_filled(length, empty, "usdc_specs")?;
     for (index_in, slot) in out.iter_mut().enumerate() {
+        let path_raw = paths
+            .get(index_in)
+            .copied()
+            .ok_or_else(|| malformed("a spec path index is out of range"))?;
+        let set_raw = sets
+            .get(index_in)
+            .copied()
+            .ok_or_else(|| malformed("a spec field-set index is out of range"))?;
+        let kind = types
+            .get(index_in)
+            .copied()
+            .ok_or_else(|| malformed("a spec type index is out of range"))?;
         *slot = Spec {
-            path: index(u64::from(paths[index_in]), "a spec path")?,
-            field_set: index(u64::from(sets[index_in]), "a spec field set")?,
-            kind: types[index_in],
+            path: index(u64::from(path_raw), "a spec path")?,
+            field_set: index(u64::from(set_raw), "a spec field set")?,
+            kind,
         };
     }
     Ok(out)
@@ -356,7 +375,10 @@ fn uncompressed_paths(
                 .ok_or_else(|| malformed("a path item is truncated"))?;
             let element = View::u32_le_at(header, usdc_path_item::ELEMENT_TOKEN)
                 .ok_or_else(|| malformed("a path item is truncated"))?;
-            let bits = header[usdc_path_item::BITS];
+            let bits = header
+                .get(usdc_path_item::BITS)
+                .copied()
+                .ok_or_else(|| malformed("a path item is truncated"))?;
             let path_index = index(u64::from(path_index), "a path index")?;
             let element = index(u64::from(element), "a path element")?;
             match parent {
@@ -439,7 +461,10 @@ fn compressed_paths<'a>(
                     },
                 )?,
                 Some(parent) => {
-                    let element = elements[current];
+                    let element = elements
+                        .get(current)
+                        .copied()
+                        .ok_or_else(|| malformed("a path element leaves the table"))?;
                     let token = index(element.unsigned_abs(), "a path element")?;
                     if token >= tokens {
                         return Err(malformed("a path element names no token"));
@@ -455,7 +480,10 @@ fn compressed_paths<'a>(
                     )?;
                 }
             }
-            let jump = jumps[current];
+            let jump = jumps
+                .get(current)
+                .copied()
+                .ok_or_else(|| malformed("a path jump leaves the table"))?;
             let child = jump > 0 || jump == -1;
             let sibling = jump >= 0;
             if child {
@@ -516,9 +544,18 @@ pub(super) fn read<'a>(
         return Err(malformed("the bootstrap header is truncated"));
     }
     let version = [
-        bytes[bootstrap::MAJOR],
-        bytes[bootstrap::MINOR],
-        bytes[bootstrap::PATCH],
+        bytes
+            .get(bootstrap::MAJOR)
+            .copied()
+            .ok_or_else(|| malformed("the bootstrap header is truncated"))?,
+        bytes
+            .get(bootstrap::MINOR)
+            .copied()
+            .ok_or_else(|| malformed("the bootstrap header is truncated"))?,
+        bytes
+            .get(bootstrap::PATCH)
+            .copied()
+            .ok_or_else(|| malformed("the bootstrap header is truncated"))?,
     ];
     let sections = table_of_contents(file)?;
     let section = |name: &str| {

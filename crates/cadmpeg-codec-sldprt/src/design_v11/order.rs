@@ -9,6 +9,8 @@
 //! members form in that order; a folder whose members no longer form one run
 //! is dropped.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::graph::{dependency_order, keyed_cycles};
@@ -26,7 +28,7 @@ pub(super) fn regeneration_order<'a>(
     orders: impl IntoIterator<Item = &'a [FeatureId]>,
 ) -> Option<LossNote> {
     let order = order(timeline, picks, orders)?;
-    let mut position = vec![0; order.len()];
+    let mut position: Vec<usize> = order.iter().map(|_| 0).collect();
     for (at, &index) in order.iter().enumerate() {
         position[index] = at;
     }
@@ -109,7 +111,7 @@ fn order<'a>(
     }
     let order = sorted(marked_edges.union(&picked_edges), &serialized).or_else(|| {
         let preferred = sorted(&marked_edges, &serialized)?;
-        let mut priority = vec![0; preferred.len()];
+        let mut priority: Vec<usize> = preferred.iter().map(|_| 0).collect();
         for (rank, index) in preferred.into_iter().enumerate() {
             priority[index] = rank;
         }
@@ -156,7 +158,7 @@ fn sorted<'a>(
     edges: impl IntoIterator<Item = &'a (usize, usize)>,
     priority: &[usize],
 ) -> Option<Vec<usize>> {
-    let mut sources = vec![Vec::new(); priority.len()];
+    let mut sources: Vec<Vec<usize>> = priority.iter().map(|_| Vec::new()).collect();
     for &(source, consumer) in edges {
         sources[consumer].push(source);
     }

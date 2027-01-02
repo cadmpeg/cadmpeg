@@ -4,6 +4,8 @@
 //! structures.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -1502,7 +1504,10 @@ fn starts_with_any_3dxc_root_tag(bytes: &[u8]) -> bool {
         let Some(capacity) = tag.len().checked_add(1) else {
             return false;
         };
-        let mut needle = Vec::with_capacity(capacity);
+        let mut needle = Vec::new();
+        if needle.try_reserve_exact(capacity).is_err() {
+            return false;
+        }
         needle.push(b'<');
         needle.extend_from_slice(tag.as_bytes());
         starts_with_tag_ignore_ascii_case(bytes, &needle)

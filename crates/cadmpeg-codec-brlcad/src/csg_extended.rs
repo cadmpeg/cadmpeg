@@ -7,6 +7,7 @@
 //! millimeters.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::f64::consts::{PI, TAU};
 
@@ -329,7 +330,10 @@ fn parse_pipe(
         )));
         return None;
     }
-    let mut points = Vec::with_capacity(count);
+    let mut points = Vec::new();
+    if points.try_reserve_exact(count).is_err() {
+        return None;
+    }
     for _ in 0..count {
         let point = read_vec3_be(&mut view)?;
         let id = read_f64_finite_be(&mut view)?;
@@ -432,13 +436,18 @@ fn lower_profile_prism(
         return Ok(false);
     };
 
-    let mut vertices = Vec::with_capacity(
-        n_pts
-            .checked_mul(2)
-            .and_then(|c| c.checked_add(2))
-            .unwrap_or(0),
-    );
-    let mut curve_normals = Vec::with_capacity(n_pts);
+    let mut vertices = Vec::new();
+    let v_cap = n_pts
+        .checked_mul(2)
+        .and_then(|c| c.checked_add(2))
+        .unwrap_or(0);
+    if vertices.try_reserve_exact(v_cap).is_err() {
+        return Ok(false);
+    }
+    let mut curve_normals = Vec::new();
+    if curve_normals.try_reserve_exact(n_pts).is_err() {
+        return Ok(false);
+    }
 
     // Place cap fan centers strictly inside the cross-section so the back-face
     // cap triangle is non-degenerate.
@@ -550,7 +559,13 @@ fn lower_rpc(
 ) -> Result<bool, CodecError> {
     const SEGMENTS: usize = 24;
     let b_len = v_len(rpc.b);
-    let mut profile = Vec::with_capacity(SEGMENTS.checked_add(1).unwrap_or(0));
+    let mut profile = Vec::new();
+    if profile
+        .try_reserve_exact(SEGMENTS.checked_add(1).unwrap_or(0))
+        .is_err()
+    {
+        return Ok(false);
+    }
     let seg_f = f64::from(u32::try_from(SEGMENTS).unwrap_or(1));
     for i in 0..=SEGMENTS {
         let t = -1.0 + 2.0 * (f64::from(u32::try_from(i).unwrap_or(0)) / seg_f);
@@ -589,7 +604,13 @@ fn lower_rhc(
     if !k.is_finite() || k <= 0.0 {
         return Ok(false);
     }
-    let mut profile = Vec::with_capacity(SEGMENTS.checked_add(1).unwrap_or(0));
+    let mut profile = Vec::new();
+    if profile
+        .try_reserve_exact(SEGMENTS.checked_add(1).unwrap_or(0))
+        .is_err()
+    {
+        return Ok(false);
+    }
     let seg_f = f64::from(u32::try_from(SEGMENTS).unwrap_or(1));
     for i in 0..=SEGMENTS {
         let t = -1.0 + 2.0 * (f64::from(u32::try_from(i).unwrap_or(0)) / seg_f);
@@ -909,8 +930,13 @@ fn lower_eto(
     let v_f = f64::from(v_u32);
 
     let total_verts = U_SLICES.checked_mul(V_SEGS).unwrap_or(0);
-    let mut vertices = Vec::with_capacity(total_verts);
-    let mut normals = Vec::with_capacity(total_verts);
+    let mut vertices = Vec::new();
+    let mut normals = Vec::new();
+    if vertices.try_reserve_exact(total_verts).is_err()
+        || normals.try_reserve_exact(total_verts).is_err()
+    {
+        return Ok(false);
+    }
 
     for iu in 0..U_SLICES {
         let theta = TAU * (f64::from(u32::try_from(iu).unwrap_or(0)) / u_f);
@@ -962,7 +988,13 @@ fn lower_eto(
         false
     };
 
-    let mut triangles = Vec::with_capacity(total_verts.checked_mul(2).unwrap_or(0));
+    let mut triangles = Vec::new();
+    if triangles
+        .try_reserve_exact(total_verts.checked_mul(2).unwrap_or(0))
+        .is_err()
+    {
+        return Ok(false);
+    }
     for iu in 0..u_u32 {
         let next_u = if iu.checked_add(1) == Some(u_u32) {
             0
@@ -1154,15 +1186,23 @@ fn lower_pipe(
     };
 
     let mut vertices = Vec::new();
-    let mut outer_normals = Vec::with_capacity(n_st.checked_mul(SLICES).unwrap_or(0));
-    let mut inner_normals = if is_hollow {
-        Vec::with_capacity(n_st.checked_mul(SLICES).unwrap_or(0))
-    } else {
-        Vec::new()
-    };
+    let ring_cap = n_st.checked_mul(SLICES).unwrap_or(0);
+    let mut outer_normals = Vec::new();
+    if outer_normals.try_reserve_exact(ring_cap).is_err() {
+        return Ok(false);
+    }
+    let mut inner_normals = Vec::new();
+    if is_hollow && inner_normals.try_reserve_exact(ring_cap).is_err() {
+        return Ok(false);
+    }
 
-    let mut outer_ring_starts = Vec::with_capacity(n_st);
-    let mut inner_ring_starts = Vec::with_capacity(n_st);
+    let mut outer_ring_starts = Vec::new();
+    let mut inner_ring_starts = Vec::new();
+    if outer_ring_starts.try_reserve_exact(n_st).is_err()
+        || inner_ring_starts.try_reserve_exact(n_st).is_err()
+    {
+        return Ok(false);
+    }
 
     for (st_idx, st) in stations.iter().enumerate() {
         if st_idx > 0 {
