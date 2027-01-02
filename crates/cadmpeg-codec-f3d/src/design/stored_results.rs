@@ -88,7 +88,9 @@ fn results(
     let own = [scope];
     let members = match group {
         Some(group) => group,
-        None if is_derived_base(scope) => return None,
+        None if is_derived_base(scope) => {
+            return scope.derived_base_without_bodies.then(Vec::new);
+        }
         None => &own,
     };
     let bodies = members

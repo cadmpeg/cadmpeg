@@ -14,6 +14,8 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::{BodyForm, NativeOption};
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::topology::BodyKind;
 
 #[derive(Clone, Copy, Debug)]
 enum Made {
@@ -36,6 +38,7 @@ fn swept_document(operation: DesignExtrudeOperation, flag: Option<u8>, made: Mad
     *slot = Some(DesignSweepScope {
         construction: Some(DesignSweepConstruction {
             profile_scaling: None,
+            guide_faces: None,
             operation,
             operation_offset: 25,
             values: crate::test_support::reals([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),
@@ -117,10 +120,20 @@ fn inferred(stated: &Stated) -> Option<&str> {
 }
 
 fn projected(mut document: Document, scope_histories: &ScopeHistories) -> Document {
+    let scopes = &document.records.design_parameter_scopes;
+    let made = scopes.iter().map(|scope| {
+        let changed = crate::design::made::Made::Changed {
+            bodies: scope.output_bodies.clone(),
+            unbound: Vec::new(),
+            inactive: false,
+        };
+        (scope.id.clone(), changed)
+    });
     let kinds = crate::history::feature_outputs::inserted_body_kinds(
-        &document.records.design_parameter_scopes,
+        scopes,
         &document.records.histories,
         scope_histories,
+        &made.collect(),
     );
     for scope in &mut document.records.design_parameter_scopes {
         scope.inserted_body_kind = kinds.get(&scope.id).copied();
@@ -283,22 +296,73 @@ fn a_contradicted_or_unknown_solid_flag_keeps_the_inferred_form_and_names_the_fl
 }
 
 #[test]
-fn a_solid_flag_over_mixed_or_unusable_bodies_leaves_the_body_form_unstated() {
+fn a_solid_flag_states_the_form_where_the_made_bodies_state_none() {
+    use DesignExtrudeOperation::NewBody;
     let solid = "its solid flag at offset 36 names a solid body, and a body that the feature makes is not a resolved solid";
     let sheet = "its solid flag at offset 36 names a surface body, and a body that the feature makes is not a resolved sheet";
-    for (flag, made, named) in [
-        (1, Made::Mixed, solid),
-        (0, Made::Mixed, sheet),
-        (0, Made::General, sheet),
-        (7, Made::Mixed, "its solid flag at offset 36 stores 7"),
+    for (flag, made, expected, named) in [
+        (1, Made::Nothing, BodyForm::Solid, solid),
+        (1, Made::Mixed, BodyForm::Solid, solid),
+        (0, Made::Nothing, BodyForm::Sheet, sheet),
+        (0, Made::Mixed, BodyForm::Sheet, sheet),
+        (0, Made::General, BodyForm::Sheet, sheet),
     ] {
-        let stated = swept(DesignExtrudeOperation::NewBody, Some(flag), made);
-        assert_eq!(body(&stated), None, "{flag} {made:?}");
-        assert_eq!(inferred(&stated), None, "{flag} {made:?}");
-        assert!(stated.marked, "{flag} {made:?}");
+        let stated = swept(NewBody, Some(flag), made);
+        assert_eq!(body(&stated), Some(expected), "{flag} {made:?}");
+        let note = inferred(&stated).expect("the assumed body form");
         assert!(
-            stated.lost(&format!("the body form ({named})")),
-            "{flag} {made:?}"
+            note.ends_with(&format!("the body form follows its solid flag; {named}.")),
+            "{note}"
         );
+    }
+}
+
+#[test]
+fn an_unknown_solid_flag_over_mixed_bodies_leaves_the_body_form_unstated() {
+    let stated = swept(DesignExtrudeOperation::NewBody, Some(7), Made::Mixed);
+    assert_eq!(body(&stated), None);
+    assert_eq!(inferred(&stated), None);
+    assert!(stated.marked);
+    assert!(stated.lost("the body form (its solid flag at offset 36 stores 7)"));
+}
+
+#[test]
+fn a_solid_flag_that_the_inserted_bodies_repeat_charges_no_assumption() {
+    for (flag, closed, expected) in [(1, true, BodyForm::Solid), (0, false, BodyForm::Sheet)] {
+        let mut document = inserting_document(DesignExtrudeOperation::NewBody, closed, true);
+        let DesignScopePayloadMut::Sweep(Some(scope)) =
+            document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("sweep scope")
+        };
+        scope.construction.as_mut().unwrap().solid_flag = Some(DesignStoredFlag {
+            value: flag,
+            offset: 36,
+        });
+        let stated = projected(document, &ScopeHistories::default()).stated();
+        assert_eq!(body(&stated), Some(expected));
+        assert_eq!(inferred(&stated), None);
+    }
+}
+
+#[test]
+fn a_scope_with_a_solid_flag_and_a_made_body_states_no_inserted_kind() {
+    for (bodies, expected) in [
+        (Vec::new(), Some(BodyKind::Solid)),
+        (vec![BodyId::mint("test:model:body#1").unwrap()], None),
+    ] {
+        let mut document = inserting_document(DesignExtrudeOperation::NewBody, true, true);
+        let scope = &mut document.records.design_parameter_scopes[0];
+        scope.output_bodies = bodies;
+        let DesignScopePayloadMut::Sweep(Some(sweep)) = scope.payload_mut() else {
+            panic!("sweep scope")
+        };
+        sweep.construction.as_mut().unwrap().solid_flag = Some(DesignStoredFlag {
+            value: 1,
+            offset: 36,
+        });
+        let document = projected(document, &ScopeHistories::default());
+        let scope = &document.records.design_parameter_scopes[0];
+        assert_eq!(scope.inserted_body_kind, expected);
     }
 }

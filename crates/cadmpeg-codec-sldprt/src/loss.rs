@@ -202,6 +202,10 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk reads a length, angle, scaler or integer parameter
     /// that the scan of the named scalars does not take.
     FeatureInputParameterWithoutScalar => ("feature.input-parameter-without-scalar", Warning, FeatureHistoryRetained),
+    /// The archive walk reads a parameter that belongs to no feature: the
+    /// unnamed second size of a circle that another dimension of its sketch
+    /// sizes.
+    FeatureInputParameterUnowned => ("feature.input-parameter-unowned", Info, DecodeDiagnostic),
     FeatureInputClassMapUnreconciled => ("feature.input-class-map-unreconciled", Warning, FeatureHistoryRetained),
     FeatureInputMapCountUnstated => ("feature.input-map-count-unstated", Warning, FeatureHistoryRetained),
     /// The file states no `swVersion` that selects the object layouts of a
@@ -419,8 +423,8 @@ pub(crate) enum SldprtLossCode {
     AssemblyMateValueUnread => ("assembly.mate-value-unread", Warning, AssemblyPlacementsNotTransferred),
     AssemblyComponentsExternal => ("assembly.components-external", Info, AssemblyComponentsExternal),
     AssemblyVirtualComponentsNotTransferred => ("assembly.virtual-components-not-transferred", Warning, AssemblyComponentsExternal),
-    /// The bodies of a component after the cuts of the assembly are stored by
-    /// a key that no decoded record names, so they join no occurrence.
+    /// The bodies of a component after the cuts of the assembly are stored in
+    /// a section that is not joined to one placed component.
     AssemblyCutComponentsNotPlaced => ("assembly.cut-components-not-placed", Warning, AssemblyComponentsExternal),
     AssemblyPlacementUnresolved => ("assembly.placement-unresolved", Error, AssemblyPlacementsNotTransferred),
     AssemblyComponentStateUnread => ("assembly.component-state-unread", Warning, AssemblyPlacementsNotTransferred),
@@ -431,6 +435,9 @@ pub(crate) enum SldprtLossCode {
     /// The assembly gives a flexible part a shape of its own, which is not
     /// transferred; the occurrence keeps the shape of the part document.
     AssemblyFlexiblePartShapeNotTransferred => ("assembly.flexible-part-shape-not-transferred", Error, AssemblyPlacementsNotTransferred),
+    /// A component shows the solids that the assembly changed, and an unchanged
+    /// solid or a surface body of its part is not stated for it.
+    AssemblyComponentSurfaceBodiesUnstated => ("assembly.component-surface-bodies-unstated", Warning, GeometryNotTransferred),
     /// The assembly hides or shows a component inside a sub-assembly, and the
     /// record of that choice is not resolved.
     AssemblyNestedVisibilityNotTransferred => ("assembly.nested-visibility-not-transferred", Warning, AssemblyPlacementsNotTransferred),
@@ -651,6 +658,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationSinglePoint => ("design.sketch-relation-single-point", Warning, DecodeDiagnostic),
     /// A relation-table row of row flag `1`, which the design leaves out.
     DesignSketchRelationNotApplied => ("design.sketch-relation-not-applied", Warning, DecodeDiagnostic),
+    /// A sketch refers to a silhouette of a face that has more than one.
+    DesignSketchSilhouetteUnplaced => ("design.sketch-silhouette-unplaced", Warning, DecodeDiagnostic),
     /// A relation to an entity outside its sketch that the design does not name.
     DesignSketchReferenceUnnamed => ("design.sketch-reference-unnamed", Warning, DecodeDiagnostic),
     /// A point or a tangent that a relation holds on an ellipse, past the ends of the arc.
@@ -928,6 +937,7 @@ mod tests {
                 "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.input-parameter-without-scalar",
+                "feature.input-parameter-unowned",
                 "feature.input-class-map-unreconciled",
                 "feature.input-map-count-unstated",
                 "feature.input-archive-version-unstated",
@@ -1109,6 +1119,7 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
                 "assembly.flexible-part-shape-not-transferred",
+                "assembly.component-surface-bodies-unstated",
                 "assembly.nested-visibility-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.mirror-not-typed",
@@ -1243,6 +1254,7 @@ mod tests {
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
+                "design.sketch-silhouette-unplaced",
                 "design.sketch-reference-unnamed",
                 "design.sketch-relation-past-arc-assumed",
                 "design.sketch-dimension-unstated",

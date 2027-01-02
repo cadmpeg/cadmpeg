@@ -321,6 +321,17 @@ fn a_derived_base_that_its_record_does_not_name_keeps_its_base_origin_and_loss()
 }
 
 #[test]
+fn a_derived_base_whose_frame_states_no_body_is_stored_geometry_without_one() {
+    let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), SCOPE);
+    assert!(contributed(&Document::new([scope.clone()]).stated()).is_none());
+    scope.derived_base_without_bodies = true;
+    let stated = Document::new([scope]).stated();
+    assert_eq!(contributed(&stated), Some(&[][..]));
+    assert!(stated.lost("the source of the derive"));
+    assert!(!stated.lost("the frame"));
+}
+
+#[test]
 fn a_scope_that_only_the_record_names_leaves_the_link_and_a_loss() {
     let source = cadmpeg_core::json!({ "kind": "body", "record_index": 855, "matches_source_identity": true });
     let stated = derived_from(Some(&[

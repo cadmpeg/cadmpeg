@@ -77,6 +77,8 @@ fn operand_components_stand_on_a_scope_that_sweeps_a_profile() {
     };
     assert!(hold(DesignFeatureKind::Revolve, 0x21 << 32));
     assert!(hold(DesignFeatureKind::Loft, PROFILE));
+    assert!(hold(DesignFeatureKind::Split, 0x21 << 32));
+    assert!(!hold(DesignFeatureKind::Split, 0x4 << 32));
     assert!(!hold(DesignFeatureKind::Revolve, 0x8 << 32));
     assert!(!hold(DesignFeatureKind::Extrude, PROFILE));
 }

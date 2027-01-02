@@ -9,6 +9,7 @@ use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
+use cadmpeg_core::serde_erase::json;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -86,6 +87,19 @@ fn derived_base_scopes_group_by_owner_when_their_states_chain() {
         derived(10, 2, 3, Some(5)),
     ];
     assert_eq!(grouped(&chained), [vec![10], vec![70, 79, 88]]);
+}
+
+#[test]
+fn only_a_derived_base_that_changes_no_state_states_that_it_has_no_body() {
+    let reads = |mut scope: DesignParameterScope| {
+        scope.derived_base_without_bodies = true;
+        let wire = json::to_value(&scope).unwrap();
+        json::from_value::<DesignParameterScope>(wire)
+            .is_ok_and(|read| read.derived_base_without_bodies)
+    };
+    assert!(reads(derived(10, 5, 5, None)));
+    assert!(!reads(derived(10, 4, 5, None)));
+    assert!(!reads(scope(DesignFeatureKind::Form, 10, 5, 5, None)));
 }
 
 fn timeline(items: &[u64]) -> DesignFeatureTimeline {

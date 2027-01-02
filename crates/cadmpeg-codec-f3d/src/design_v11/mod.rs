@@ -38,8 +38,10 @@ mod boundary_fill;
 mod captured_positions;
 mod coil;
 mod combine_tools;
+mod component_mirror;
 pub(crate) mod configurations;
 mod datum;
+mod datum_contexts;
 pub(crate) mod derived_context;
 mod draft;
 mod emboss;
@@ -430,6 +432,11 @@ pub(crate) fn project(
             losses,
         );
     }
+    let mirrors = component_mirror::Items::new(
+        records,
+        &ir.model.product_definitions,
+        &ir.model.occurrences,
+    );
     let removal_options = removed_occurrences::options(ir, &records.removed_occurrences);
     let mut documents = timeline::project(
         ctx,
@@ -439,6 +446,7 @@ pub(crate) fn project(
         timeline::ItemRecords {
             types: &records.design_types,
             removals: Some(&removal_options),
+            mirrors: Some(&mirrors),
         },
         &records.design_timeline_groups,
         losses,
@@ -536,6 +544,13 @@ pub(crate) fn project(
             )?;
             Some((feature.id.clone(), owner))
         })
+        .chain(mirrors.iter().filter_map(|item| {
+            let owner = item.owner(
+                &ir.model.product_definitions,
+                &records.design_component_naming_spaces,
+            )?;
+            Some((item.feature(), owner))
+        }))
         .collect::<HashMap<_, _>>();
     let unstated = unstated_components(scope_records);
     let mut placement_losses = Vec::new();
@@ -712,6 +727,7 @@ pub(crate) fn project(
         Some(tails) => tails?,
         None => root_body_tails.to_vec(),
     };
+    index.mirrors = mirrors.clone();
     index.body_tails = [body_tails.as_slice(), member_body_tails].concat();
     let inserted = merged_document.then(|| combine_tools::Inserted {
         assets: held_assets,
@@ -719,6 +735,7 @@ pub(crate) fn project(
         visibilities: &records.body_visibilities,
         definitions: &ir.model.product_definitions,
         occurrences: &ir.model.occurrences,
+        places: &component_places,
         current: scopes
             .iter()
             .filter(|(_, (_, projected))| !projected.containers.is_empty())
@@ -755,7 +772,7 @@ pub(crate) fn project(
             &mut projected.features,
             &projected.containers,
             &projected.items,
-            records,
+            (records, &mirrors),
             &component_places,
             &spanned,
         );
@@ -1045,6 +1062,7 @@ pub(crate) fn project(
         .union(&native_incomplete)
         .cloned()
         .collect::<BTreeSet<_>>();
+    stored.retain(|feature| mirrors.of_step(feature.scope).is_none());
     gaps::report(records, &stored, &ir.design, &reported, histories, losses);
     for (definition, prefix, bodiless, range) in unwalked {
         if retain_member_scopes
@@ -1349,10 +1367,7 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                 "scope {}: the stored states do not establish production of bodies {}.",
                 scope.definition,
-                missing
-                    .iter()
-                    .map(BodyId::as_str)
-                    .collect::<crate::loss::named_records::NamedRecords>()
+                states::join(missing.iter().map(BodyId::as_str))
             )));
         }
     }
@@ -1607,7 +1622,7 @@ fn unread_scope(
     if !later.is_empty() {
         losses.push(F3dLossCode::HistoryStateUnread.note(format!(
             "scope {definition}: the states after features {} are not stated: they lie in a timeline after the first of the scope.",
-            later.into_iter().collect::<crate::loss::named_records::NamedRecords>()
+            states::join(later)
         )));
     }
 }

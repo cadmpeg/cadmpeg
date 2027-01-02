@@ -25,6 +25,7 @@ pub(super) mod consumed;
 
 const UNREAD_BODIES: &str = "the bodies of the base feature";
 const UNREAD_DERIVE: &str = "the source and the frame of the derived bodies";
+const UNREAD_SOURCE: &str = "the source of the derive";
 const UNREAD_PLACEMENT: &str = "the placement of the moved bodies";
 
 fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
@@ -218,6 +219,7 @@ fn outputs(source: &Source<'_>) -> Option<FeatureOperation> {
 }
 
 pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let empty = source.scope.derived_base_without_bodies;
     let results = source.read.derived_bases(source.scope).and_then(|group| {
         group
             .scopes
@@ -228,7 +230,8 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
     let mut operation = results
         .and_then(|results| source.read.bound_bodies(source.scope, results))
         .map(bodies)
-        .or_else(|| outputs(source))?;
+        .or_else(|| outputs(source))
+        .or_else(|| empty.then(|| bodies(Vec::new())))?;
     let link = source
         .read
         .derived_context(source.scope)
@@ -250,11 +253,14 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
                     .unread
                     .push("the sources of the other scopes of the derive record");
             }
-            source.unread.push(super::derived_context::UNREAD_FRAME);
+            if !empty {
+                source.unread.push(super::derived_context::UNREAD_FRAME);
+            }
             source
                 .unread
                 .push(super::derived_context::UNREAD_ASSOCIATIVITY);
         }
+        _ if empty => source.unread.push(UNREAD_SOURCE),
         _ => source.unread.push(UNREAD_DERIVE),
     }
     Some(operation)
