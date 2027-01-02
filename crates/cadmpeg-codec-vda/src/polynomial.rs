@@ -252,9 +252,9 @@ fn points_match(a: Point3, b: Point3, tolerance: f64) -> bool {
 }
 
 fn clamped_bezier_knots(breakpoints: &[f64], degree: usize) -> Result<Vec<f64>, String> {
-    let Some(seg_count) = breakpoints.len().checked_sub(1) else {
+    if breakpoints.is_empty() {
         return Ok(Vec::new());
-    };
+    }
     let mut knots = Vec::new();
     if let Some(&first) = breakpoints.first() {
         for _ in 0..=degree {
