@@ -60,7 +60,7 @@ pub(super) struct Rectangle {
 }
 
 /// The knot interval of one direction of a spline surface.
-fn knot_interval(knots: &[f64], degree: u32) -> Option<[f64; 2]> {
+pub(super) fn knot_interval(knots: &[f64], degree: u32) -> Option<[f64; 2]> {
     let order = usize::try_from(degree).ok()?.checked_add(1)?;
     nurbs_pcurve_parameter_domain(degree, knots, knots.len().checked_sub(order)?)
         .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)

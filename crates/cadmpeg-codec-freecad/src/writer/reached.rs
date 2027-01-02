@@ -8,13 +8,12 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
@@ -39,12 +38,7 @@ const HALVINGS: u32 = 5;
 
 /// The poles of `form`: the height parameter and the place of each.
 pub(super) fn poles(form: &RevolvedForm) -> impl Iterator<Item = (f64, Point3)> + '_ {
-    let heights = match form.profile {
-        RevolvedProfile::Ruled { slope: 0.0, .. } => [None, None],
-        RevolvedProfile::Ruled { radius, slope, .. } => [Some(-radius / slope), None],
-        RevolvedProfile::Circular { offset: 0.0, .. } => [Some(-FRAC_PI_2), Some(FRAC_PI_2)],
-        RevolvedProfile::Circular { .. } => [None, None],
-    };
+    let heights = form.profile.poles();
     (heights.into_iter().flatten()).map(move |v| (v, form.origin + form.z.scale(form.height_at(v))))
 }
 

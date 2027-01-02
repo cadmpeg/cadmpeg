@@ -33,6 +33,7 @@ use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
 use crate::space::cross;
 
+use super::bounds::knot_interval;
 use super::input::{
     Affine2, Affine3, BodyLoss, CurveInput, CurveInputKind, CurveParam, PcurveInput,
     PcurveInputKind,
@@ -60,9 +61,7 @@ pub(crate) fn carrier_range(
         let CurveInputKind::Nurbs { degree, knots, .. } = &base.kind else {
             return None;
         };
-        let degree = usize::try_from(*degree).ok()?;
-        let end = knots.len().checked_sub(degree.checked_add(1)?)?;
-        return Some([*knots.get(degree)?, *knots.get(end)?]);
+        return knot_interval(knots, *degree);
     };
     let [a, b] = stated.map(|t| on_carrier(curves, index, t, scale).map(|(carrier, _)| carrier));
     let (a, b) = (a?, b?);
