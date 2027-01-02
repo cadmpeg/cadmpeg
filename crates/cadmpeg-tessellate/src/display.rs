@@ -3,8 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId};
@@ -155,6 +153,7 @@ fn grow_carrier(
 }
 
 /// How deeply composite curves are followed into their segments.
+// resource-cap: MAX_COMPOSITE_NESTING = 2
 const MAX_COMPOSITE_NESTING: u8 = 16;
 
 /// Grows the bounds by the points of a conic over `range`, or by the whole
@@ -171,16 +170,31 @@ fn grow_conic(
         grow_ring(center, frame, major, minor, grow);
         return;
     };
+    let at = |angle: f64| {
+        let (sin, cos) = angle.portable_sin_cos();
+        [major * cos, minor * sin]
+    };
+    grow_plane_curve(center, frame, [start, end], at, grow);
+}
+
+/// Grows the bounds by points at even steps over a range of a curve, which
+/// `at` states along the reference of `frame` and across it.
+fn grow_plane_curve(
+    origin: Point3,
+    frame: &OrthonormalFrame3,
+    [start, end]: [f64; 2],
+    at: impl Fn(f64) -> [f64; 2],
+    grow: &mut dyn FnMut(Point3),
+) {
     let u = frame.reference().as_raw();
     let w = frame.axis().as_raw();
     let [vx, vy, vz] = cadmpeg_ir::math::array::cross([w.x, w.y, w.z], [u.x, u.y, u.z]);
     for step in 0..=8_u8 {
-        let angle = start + (end - start) * f64::from(step) / 8.0;
-        let (sin, cos) = angle.portable_sin_cos();
+        let [along, across] = at(start + (end - start) * f64::from(step) / 8.0);
         grow(Point3::new(
-            center.x + major * cos * u.x + minor * sin * vx,
-            center.y + major * cos * u.y + minor * sin * vy,
-            center.z + major * cos * u.z + minor * sin * vz,
+            origin.x + along * u.x + across * vx,
+            origin.y + along * u.y + across * vy,
+            origin.z + along * u.z + across * vz,
         ));
     }
 }
@@ -230,16 +244,20 @@ fn grow_curve<'a>(
                 }
             });
         }
-        SolvedCurveGeometry::Parabola(_) | SolvedCurveGeometry::Hyperbola(_) => {
-            // Without a range the curve is unbounded.
-            let Some([start, end]) = range else {
-                return;
-            };
-            for step in 0..=8_u8 {
-                let parameter = start + (end - start) * f64::from(step) / 8.0;
-                if let Ok(point) = curve_point(EvaluationAdmission::Standard, geometry, parameter) {
-                    grow(point.get());
-                }
+        // Without a range a parabola and a hyperbola are unbounded.
+        SolvedCurveGeometry::Parabola(parabola) => {
+            if let Some(range) = range {
+                let focal = parabola.focal_distance().magnitude().get();
+                let at = |t: f64| [focal * t * t, 2.0 * focal * t];
+                grow_plane_curve(parabola.vertex().get(), parabola.frame(), range, at, grow);
+            }
+        }
+        SolvedCurveGeometry::Hyperbola(hyperbola) => {
+            if let Some(range) = range {
+                let major = hyperbola.major_radius().get();
+                let minor = hyperbola.minor_radius().get();
+                let at = |t: f64| [major * t.portable_cosh(), minor * t.portable_sinh()];
+                grow_plane_curve(hyperbola.center().get(), hyperbola.frame(), range, at, grow);
             }
         }
         SolvedCurveGeometry::Polyline(polyline) => {

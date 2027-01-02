@@ -6,7 +6,7 @@ use std::io::Cursor;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions, DecodeResult};
 use cadmpeg_ir::ContainerKind;
 
 use crate::loss::Shapr3dLossCode;
@@ -680,6 +680,28 @@ fn decodes_raw_sqlite_shapr_and_emits_root_product_definition() {
         .any(|def| !def.bodies.is_empty()));
 }
 
+/// The decode of an archive that holds one shape.
+fn decode_one_shape(shape: &[u8]) -> DecodeResult {
+    let db = sqlite_db_with_tables(&[TableData {
+        name: "Shapes",
+        sql: "CREATE TABLE Shapes(ShapeID BLOB, ShapeData BLOB, Hidden BOOL, ShapeName BLOB)",
+        without_rowid: false,
+        rows: vec![(
+            1,
+            vec![
+                Field::Blob(b"\x05"),
+                Field::Blob(shape),
+                Field::Int(0),
+                Field::Text("UF"),
+            ],
+        )],
+    }]);
+    let archive = zip_archive(&[("workspace", &db)], true);
+    Shapr3dCodec
+        .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
+        .unwrap()
+}
+
 #[test]
 fn decodes_shape_with_user_fields_and_reports_unverified_delta() {
     let cube = cube_stream();
@@ -699,24 +721,7 @@ fn decodes_shape_with_user_fields_and_reports_unverified_delta() {
     }
     uf_stream.extend_from_slice(&[0, 1, 0, 1]);
 
-    let db = sqlite_db_with_tables(&[TableData {
-        name: "Shapes",
-        sql: "CREATE TABLE Shapes(ShapeID BLOB, ShapeData BLOB, Hidden BOOL, ShapeName BLOB)",
-        without_rowid: false,
-        rows: vec![(
-            1,
-            vec![
-                Field::Blob(b"\x05"),
-                Field::Blob(&uf_stream),
-                Field::Int(0),
-                Field::Text("UF"),
-            ],
-        )],
-    }]);
-    let archive = zip_archive(&[("workspace", &db)], true);
-    let decoded = Shapr3dCodec
-        .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_one_shape(&uf_stream);
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 6);
     assert!(decoded
@@ -730,24 +735,7 @@ fn decodes_shape_with_user_fields_and_reports_unverified_delta() {
     let mut set_stream = uf_stream.clone();
     let last_word = set_stream.len() - 5;
     set_stream[last_word] = 1;
-    let set_db = sqlite_db_with_tables(&[TableData {
-        name: "Shapes",
-        sql: "CREATE TABLE Shapes(ShapeID BLOB, ShapeData BLOB, Hidden BOOL, ShapeName BLOB)",
-        without_rowid: false,
-        rows: vec![(
-            1,
-            vec![
-                Field::Blob(b"\x05"),
-                Field::Blob(&set_stream),
-                Field::Int(0),
-                Field::Text("UF"),
-            ],
-        )],
-    }]);
-    let set_archive = zip_archive(&[("workspace", &set_db)], true);
-    let set_decoded = Shapr3dCodec
-        .decode(&mut Cursor::new(&set_archive), &DecodeOptions::default())
-        .unwrap();
+    let set_decoded = decode_one_shape(&set_stream);
     let partial: Vec<&str> = set_decoded
         .report()
         .losses
@@ -764,24 +752,7 @@ fn decodes_shape_with_user_fields_and_reports_unverified_delta() {
         .unwrap()
         .unread_losses();
     assert!(stored.stop_offset.is_some());
-    let cut_db = sqlite_db_with_tables(&[TableData {
-        name: "Shapes",
-        sql: "CREATE TABLE Shapes(ShapeID BLOB, ShapeData BLOB, Hidden BOOL, ShapeName BLOB)",
-        without_rowid: false,
-        rows: vec![(
-            1,
-            vec![
-                Field::Blob(b"\x05"),
-                Field::Blob(cut),
-                Field::Int(0),
-                Field::Text("UF"),
-            ],
-        )],
-    }]);
-    let cut_archive = zip_archive(&[("workspace", &cut_db)], true);
-    let decoded = Shapr3dCodec
-        .decode(&mut Cursor::new(&cut_archive), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_one_shape(cut);
     assert!(decoded
         .report()
         .losses
