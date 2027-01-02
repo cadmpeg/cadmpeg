@@ -6255,10 +6255,10 @@ impl RevolutionSweep {
                 "IGES Type 120 angular_interval sweep {sweep} is outside (0, {TAU} + {ANGULAR_TOLERANCE}]"
             )));
         }
-        if !covers_full_turn(sweep, 0.0) {
-            Ok(Self::Partial(sweep))
-        } else {
+        if covers_full_turn(sweep, 0.0) {
             Ok(Self::Full)
+        } else {
+            Ok(Self::Partial(sweep))
         }
     }
 

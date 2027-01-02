@@ -251,7 +251,7 @@ fn grow_curve<'a>(
             let Some(nesting) = nesting.checked_sub(1) else {
                 return;
             };
-            for segment in segments.iter() {
+            for segment in segments {
                 if !seen.insert(&segment.curve) {
                     continue;
                 }
