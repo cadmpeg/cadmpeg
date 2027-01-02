@@ -1090,6 +1090,7 @@ fn a_bound_sketch_dimension_is_named_by_its_parameter_of_the_owner_scope() {
             b: operand("end"),
             along: None,
             doubled: None,
+            sides: None,
             value: Dimension::Parameter(parameter),
         },
     );
@@ -1100,6 +1101,37 @@ fn a_bound_sketch_dimension_is_named_by_its_parameter_of_the_owner_scope() {
         "design.dimension-constraint-binds-parameter-states-name",
     );
     assert_finding(&ir, "design.dimension-binds-parameter-not-owner-scope");
+}
+
+#[test]
+fn a_distance_has_a_side_at_a_circle_alone() {
+    use cadmpeg_ir::design::ops::sketch::CircleSide::{Center, Far, Near};
+
+    const RULE: &str = "design.distance-side-names-no-circle";
+
+    let sided = |sides| {
+        let mut ir = sketched();
+        let circle = PlanarCurve::Circle {
+            center: point(3.0, 0.0),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
+        };
+        let circle = sketch_entity("circle", circle, Vec::new());
+        ir.design.sketch_entities.push(circle);
+        ir.design.sketch_constraints.push(constraint(
+            "distance",
+            SketchRelation::Distance {
+                a: operand("start"),
+                b: operand("circle"),
+                along: None,
+                doubled: None,
+                sides: Some(sides),
+                value: Dimension::Literal(cadmpeg_ir::scalar::Length::new(4.0).unwrap()),
+            },
+        ));
+        ir
+    };
+    assert_finding(&sided([Near, Far]), RULE);
+    assert_no_finding(&sided([Center, Far]), RULE);
 }
 
 #[test]

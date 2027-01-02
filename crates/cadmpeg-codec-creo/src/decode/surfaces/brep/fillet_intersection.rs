@@ -357,7 +357,10 @@ fn carrier_with_domain(
         };
     let bounds = FixedCoordinates { u_bounds, v_bounds };
 
-    let mut samples = Vec::with_capacity(record.samples.len());
+    let mut samples = Vec::new();
+    if samples.try_reserve_exact(record.samples.len()).is_err() {
+        return Ok(None);
+    }
     for sample in &record.samples {
         let [u, v] = sample[domain_index];
         let residual = sample[residual_index];

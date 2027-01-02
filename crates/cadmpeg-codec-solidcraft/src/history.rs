@@ -1726,7 +1726,7 @@ fn region_targets(
             })
             .collect()
     };
-    let mut targets = Vec::with_capacity(count);
+    let mut targets = Vec::new();
     for loop_index in 0..count {
         let matched = face_refs[match_face(loop_index, &face_refs, &entities)?];
         let outer = to_uses(&matched.outer);
@@ -2479,7 +2479,7 @@ fn parse_reserved_body_names(document: &Map<String, Value>) -> (Vec<String>, boo
     match document.get("reserved_body_names") {
         None | Some(Value::Null) => (Vec::new(), false),
         Some(Value::Array(items)) => {
-            let mut names = Vec::with_capacity(items.len());
+            let mut names = Vec::new();
             let mut unread = false;
             for item in items {
                 match item.as_str() {

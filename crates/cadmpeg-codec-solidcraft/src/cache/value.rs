@@ -11,6 +11,8 @@
 //! a value past the slice limits, and trailing bytes.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -109,7 +111,14 @@ impl Reader<'_> {
                 }
                 if tag == TAG_ARRAY {
                     let count = self.length(MAX_ITEMS, "array")?;
-                    let mut items = Vec::with_capacity(count);
+                    let count = self
+                        .view
+                        .counted(cadmpeg_core::decode::u64_from_index(count), 1)
+                        .ok_or_else(|| {
+                            CodecError::malformed("body slice array exceeds remaining bytes")
+                        })?
+                        .get();
+                    let mut items = Vec::new();
                     let next_depth = depth
                         .checked_add(1)
                         .ok_or_else(|| CodecError::malformed("body slice nests too deeply"))?;
@@ -119,6 +128,13 @@ impl Reader<'_> {
                     Value::Array(items)
                 } else {
                     let count = self.length(MAX_ITEMS, "object")?;
+                    let count = self
+                        .view
+                        .counted(cadmpeg_core::decode::u64_from_index(count), 5)
+                        .ok_or_else(|| {
+                            CodecError::malformed("body slice object exceeds remaining bytes")
+                        })?
+                        .get();
                     let mut members = Map::new();
                     let mut last: Option<String> = None;
                     let next_depth = depth

@@ -31,9 +31,14 @@ use crate::design::cell_content::formula::{
 use crate::design::cell_content::{self, CellContent, CellKind};
 use crate::design::names::{refused, Names};
 use crate::design::neutral::{self, stored_unit, Assigned, Operand, Operands};
-use crate::design::stored::{StoredParameter, StoredValue};
+use crate::design::stored::StoredParameter;
+use crate::facts::StoredValue;
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
+use crate::property_type::{
+    is_single_sub_link, link_form, property_quantity, property_type, LinkForm, StoredKind,
+    STRING_TAG,
+};
 
 const CONSTRAINT_LIST: &str = "Sketcher::PropertyConstraintList";
 
@@ -440,11 +445,16 @@ impl<'a> Catalog<'a> {
     }
 }
 
+fn value_kind(type_name: &str) -> StoredKind {
+    property_type(type_name).map_or(StoredKind::Other, |spec| spec.value)
+}
+
 /// The kind of the value of a property of type `type_name`, or of its
 /// component `sub` (§5.12, Kind). A link property's `Label` and `Label2`
 /// are those of the object it names.
 pub(crate) fn property_kind(type_name: &str, sub: &[String]) -> Kind {
     let sub = sub.iter().map(String::as_str).collect::<Vec<_>>();
+    let stated = value_kind(type_name);
     let quantity = match (type_name.strip_prefix("App::Property"), sub.as_slice()) {
         (Some("Placement"), ["Base", "x" | "y" | "z"])
         | (Some("VectorDistance" | "Position"), ["x" | "y" | "z"]) => Quantity::LENGTH,
@@ -453,14 +463,22 @@ pub(crate) fn property_kind(type_name: &str, sub: &[String]) -> Kind {
             Some("Placement"),
             ["Rotation", "Axis", "x" | "y" | "z"] | ["Rotation", "Yaw" | "Pitch" | "Roll"],
         ) => Quantity::REAL,
-        (Some("Bool"), []) => return Kind::Boolean,
-        (Some("String" | "Enumeration" | "File" | "FileIncluded" | "Font"), [])
-        | (Some("Enumeration"), ["String"])
-        | (
-            Some("Link" | "LinkChild" | "LinkGlobal" | "LinkHidden" | "XLink"),
-            ["Label" | "Label2"],
-        ) => return Kind::Text,
-        (Some(name), []) => match property_quantity(name) {
+        (_, []) if stated == StoredKind::Boolean => return Kind::Boolean,
+        (_, [])
+            if matches!(
+                stated,
+                StoredKind::Text | StoredKind::Enumeration | StoredKind::FileIncluded
+            ) =>
+        {
+            return Kind::Text
+        }
+        (Some("Enumeration"), [STRING_TAG]) => return Kind::Text,
+        (_, ["Label" | "Label2"])
+            if matches!(link_form(type_name), Some(LinkForm::Link | LinkForm::XLink)) =>
+        {
+            return Kind::Text
+        }
+        (_, []) => match property_quantity(type_name) {
             Some(quantity) => quantity,
             None => return Kind::Unknown,
         },
@@ -471,60 +489,19 @@ pub(crate) fn property_kind(type_name: &str, sub: &[String]) -> Kind {
 
 pub(crate) fn property_python(type_name: &str, sub: &[String]) -> Python {
     let sub = sub.iter().map(String::as_str).collect::<Vec<_>>();
+    let stated = value_kind(type_name);
     match (type_name.strip_prefix("App::Property"), sub.as_slice()) {
-        (Some("Integer" | "IntegerConstraint" | "Percent" | "Bool"), []) => Python::Int,
-        (Some("Float" | "FloatConstraint" | "Precision"), [])
-        | (
+        (_, []) if matches!(stated, StoredKind::Integer | StoredKind::Boolean) => Python::Int,
+        (_, []) if stated == StoredKind::Number => Python::Float,
+        (
             Some("Placement"),
             ["Rotation", "Axis", "x" | "y" | "z"] | ["Rotation", "Yaw" | "Pitch" | "Roll"],
         ) => Python::Float,
-        (
-            Some(
-                "LinkSub" | "LinkSubChild" | "LinkSubGlobal" | "LinkSubHidden" | "XLinkSub"
-                | "XLinkSubHidden" | "Color" | "IntegerSet",
-            ),
-            [],
-        ) => Python::Refused,
-        (Some("PythonObject"), []) => Python::Opaque,
+        (_, []) if is_single_sub_link(type_name) => Python::Refused,
+        (_, []) if matches!(stated, StoredKind::Color | StoredKind::IntegerSet) => Python::Refused,
+        (_, []) if stated == StoredKind::PythonObject => Python::Opaque,
         _ => Python::Object,
     }
-}
-
-pub(crate) fn property_quantity(name: &str) -> Option<Quantity> {
-    Some(match name {
-        "Length" | "Distance" => Quantity::LENGTH,
-        "Angle" => Quantity::ANGLE,
-        "Area" => Quantity::of(2, 0, 0, 0),
-        "Volume" => Quantity::of(3, 0, 0, 0),
-        "Mass" => Quantity::of(0, 1, 0, 0),
-        "Time" => Quantity::of(0, 0, 0, 1),
-        "Frequency" => Quantity::of(0, 0, 0, -1),
-        "Force" => Quantity::of(1, 1, 0, -2),
-        "Pressure"
-        | "Stress"
-        | "ShearModulus"
-        | "YoungsModulus"
-        | "YieldStrength"
-        | "UltimateTensileStrength"
-        | "CompressiveStrength" => Quantity::of(-1, 1, 0, -2),
-        "Speed" | "Velocity" => Quantity::of(1, 0, 0, -1),
-        "Acceleration" => Quantity::of(1, 0, 0, -2),
-        "Power" => Quantity::of(2, 1, 0, -3),
-        "Work" | "Moment" => Quantity::of(2, 1, 0, -2),
-        "Density" => Quantity::of(-3, 1, 0, 0),
-        "InverseLength" => Quantity::of(-1, 0, 0, 0),
-        "InverseArea" => Quantity::of(-2, 0, 0, 0),
-        "InverseVolume" => Quantity::of(-3, 0, 0, 0),
-        "VolumeFlowRate" => Quantity::of(3, 0, 0, -1),
-        "KinematicViscosity" => Quantity::of(2, 0, 0, -1),
-        "DynamicViscosity" => Quantity::of(-1, 1, 0, -1),
-        "SpecificEnergy" => Quantity::of(2, 0, 0, -2),
-        "DissipationRate" => Quantity::of(2, 0, 0, -3),
-        "Float" | "FloatConstraint" | "Precision" | "Integer" | "IntegerConstraint" | "Percent" => {
-            Quantity::REAL
-        }
-        _ => return None,
-    })
 }
 
 fn cell_values<'a>(

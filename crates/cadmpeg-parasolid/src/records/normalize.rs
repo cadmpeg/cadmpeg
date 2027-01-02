@@ -70,7 +70,7 @@ pub fn normalize_pre11004(
     let mut topology = RegionSynthesis::collect(primary)?;
     let legacy_surfaces = LegacySurfaceSynthesis::collect(primary, &mut topology.next_xmt)?;
 
-    let mut out = Vec::with_capacity(source.len());
+    let mut out = Vec::new();
     write_header(&mut out);
 
     for node in primary.nodes() {
@@ -197,7 +197,9 @@ fn write_normalized_node(
                 out.push(byte);
             } else if kind == node_type::ATTRIB_DEF && field.name == "legal_owners" {
                 let mut padded = bytes.to_vec();
-                padded.resize(14, 0);
+                if let Some(pad) = 14_usize.checked_sub(padded.len()) {
+                    padded.extend((0..pad).map(|_| 0_u8));
+                }
                 out.extend_from_slice(padded.get(..14).unwrap_or(&padded));
             } else {
                 out.extend_from_slice(bytes);
@@ -425,7 +427,10 @@ impl RegionSynthesis {
             } else {
                 b'V'
             };
-            let mut region_xmts = Vec::with_capacity(owned.len());
+            let mut region_xmts = Vec::new();
+            region_xmts
+                .try_reserve_exact(owned.len())
+                .map_err(|_| CodecError::malformed("synthetic REGION list allocation failed"))?;
             for _ in &owned {
                 next_xmt = next_xmt
                     .checked_add(1)
@@ -662,7 +667,8 @@ fn transpose_v_major_to_u_major(
     if src.len() != expected {
         return None;
     }
-    let mut dst = Vec::with_capacity(expected);
+    let mut dst = Vec::new();
+    dst.try_reserve_exact(expected).ok()?;
     for iu in 0..n_u {
         for iv in 0..n_v {
             let start = iv
@@ -674,7 +680,7 @@ fn transpose_v_major_to_u_major(
             if !pole.iter().all(|v| v.is_finite()) {
                 return None;
             }
-            if vertex_dim == 4 && pole[3] <= 0.0 {
+            if vertex_dim == 4 && pole.get(3).is_some_and(|&w| w <= 0.0) {
                 return None;
             }
             dst.extend_from_slice(pole);
@@ -687,7 +693,9 @@ fn compress_knots(knots: &[f64], expected_len: usize) -> Option<(Vec<f64>, Vec<u
     if knots.len() != expected_len || knots.is_empty() {
         return None;
     }
-    if knots.iter().any(|knot| !knot.is_finite()) || knots.windows(2).any(|at| at[1] < at[0]) {
+    if knots.iter().any(|knot| !knot.is_finite())
+        || knots.windows(2).any(|at| matches!(at, [a, b] if b < a))
+    {
         return None;
     }
     let (distinct, runs) = knot_runs(knots);

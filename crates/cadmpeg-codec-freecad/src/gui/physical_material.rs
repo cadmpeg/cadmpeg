@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The physical material that an object names beside its appearance.
 
+use crate::property_type::MATERIAL_TAG;
 use std::collections::HashMap;
 
 use super::plan::{provider_identity_key, shape_appearance_provider, AppearancePlan};
@@ -17,9 +18,7 @@ pub(super) fn assign(plan: &mut AppearancePlan, graph: &Graph, properties: &[Pro
         })
         .filter_map(|property| {
             let uuid = property
-                .values()
-                .first()
-                .filter(|value| value.tag == "PropertyMaterial")?
+                .unrepeated(MATERIAL_TAG)?
                 .attributes
                 .get("uuid")
                 .filter(|uuid| !uuid.is_empty())?;

@@ -3,6 +3,8 @@
 //! and `Body` sections (`ZZZ == 1`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View};
@@ -149,10 +151,14 @@ fn parse_gzip_header(raw: &[u8]) -> Option<usize> {
     if raw.len() < GZIP_HEADER_MIN_BYTES {
         return None;
     }
-    if raw[0] != GZIP_ID1 || raw[1] != GZIP_ID2 || raw[2] != GZIP_CM_DEFLATE {
+    let (Some(&id1), Some(&id2), Some(&cm), Some(&flg)) =
+        (raw.first(), raw.get(1), raw.get(2), raw.get(3))
+    else {
+        return None;
+    };
+    if id1 != GZIP_ID1 || id2 != GZIP_ID2 || cm != GZIP_CM_DEFLATE {
         return None;
     }
-    let flg = raw[3];
     if (flg & GZIP_FLG_RESERVED) != 0 {
         return None;
     }

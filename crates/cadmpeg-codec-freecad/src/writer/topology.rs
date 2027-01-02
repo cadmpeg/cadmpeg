@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral topology to text B-rep construction.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -530,7 +532,7 @@ impl Shapes<'_, '_, '_, '_> {
         if let Some(trimmed) = trimmed {
             self.state_trims(&written, sense, trimmed);
         }
-        let mut children = Vec::with_capacity(wires.len());
+        let mut children = Vec::new();
         for (position, edges) in wires.into_iter().enumerate() {
             let id = format!("{}:wire:{position}", face.id);
             children.push((self.add(&id, "Wi\n".to_owned(), edges), sense));
@@ -570,7 +572,7 @@ fn spline_text(
 }
 
 fn knots_text(knots: &[f64], multiplicities: &[usize]) -> String {
-    let mut runs = Vec::with_capacity(2 * knots.len());
+    let mut runs = Vec::new();
     for (knot, count) in knots.iter().zip(multiplicities) {
         runs.extend([number(*knot), count.to_string()]);
     }
@@ -796,7 +798,7 @@ fn finish(shapes: Shapes<'_, '_, '_, '_>, uses: &[(usize, Option<Transform>)]) -
     let count = shapes.records.len() + usize::from(compound);
     let mut located = 0_usize;
     let mut locations = String::new();
-    let mut roots = Vec::with_capacity(uses.len());
+    let mut roots = Vec::new();
     for &(root, transform) in uses {
         let location = transform.map_or(0, |transform| {
             located += 1;

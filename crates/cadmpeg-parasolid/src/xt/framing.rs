@@ -10,7 +10,10 @@
 //! [`FixedLayout`] as `&dyn FixedLayout`, so one shared grammar serves every
 //! fixed-record profile. The XMT readers below carry no layout input.
 #![deny(clippy::disallowed_methods)]
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(clippy::arithmetic_side_effects, clippy::indexing_slicing)
+)]
 
 use crate::xmt::past_escape;
 use cadmpeg_core::decode::View;
@@ -232,7 +235,7 @@ pub(crate) fn owned_frame<const N: usize>(
         NonNullXmt::try_from(xmt).ok()?;
         let mut at = identity_at.checked_add(6)?.checked_add(extra)?;
         let references = read_sequence_at::<N>(stream, &mut at)?;
-        NonNullXmt::try_from(references[1]).ok()?;
+        NonNullXmt::try_from(*references.get(1)?).ok()?;
         tail(&mut at)?;
         stream.get(pos..at).map(|_| ())
     };

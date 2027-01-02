@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Per-lane cached native payload scans shared within one decode or projection pass.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
@@ -139,8 +141,8 @@ pub(crate) struct LaneScanCache<'a> {
 
 impl<'a> LaneScanCache<'a> {
     pub(crate) fn new(histories: &'a [FeatureHistory], lanes: &'a [FeatureInputLane]) -> Self {
-        let mut entries = Vec::with_capacity(lanes.len());
-        let mut by_ptr = HashMap::with_capacity(lanes.len());
+        let mut entries = Vec::new();
+        let mut by_ptr = HashMap::new();
         for (index, lane) in lanes.iter().enumerate() {
             by_ptr.insert(std::ptr::from_ref(lane).addr(), index);
             entries.push(CachedLane::new(histories, lane));

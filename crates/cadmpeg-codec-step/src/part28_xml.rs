@@ -8,10 +8,13 @@
 //! namespace binding may invoke [`decode_part28_xml`] or [`write_part28_xml`].
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use cadmpeg_core::xml::{escaped_xml, remove_omission_marks, XmlPlace};
 use cadmpeg_ir::document::CadIr;
 use roxmltree::{Document, Node, ParsingOptions};
 
@@ -438,7 +441,15 @@ pub fn decode_part28_xml(
     }
 
     // Pass 2: parse entity arguments and resolve every ref / href against id_to_num.
-    let mut records = Vec::with_capacity(entity_nodes.len());
+    let mut records = Vec::new();
+    records
+        .try_reserve_exact(entity_nodes.len())
+        .map_err(|_| Part28XmlError::MalformedXml {
+            detail: format!(
+                "allocation failed for {} Part 28 XML entities",
+                entity_nodes.len()
+            ),
+        })?;
     for el in entity_nodes {
         let entity_id = el.attribute("id").map(str::trim).unwrap_or_default();
         let entity_ns = el.tag_name().namespace();
@@ -448,7 +459,11 @@ pub fn decode_part28_xml(
                 actual: entity_ns.map(str::to_owned),
             });
         }
-        let numeric_id = id_to_num[entity_id];
+        let numeric_id = *id_to_num
+            .get(entity_id)
+            .ok_or_else(|| Part28XmlError::MalformedXml {
+                detail: format!("entity {entity_id:?} missing numeric id mapping"),
+            })?;
         let local_name = el.tag_name().name();
         let partials = if local_name == "COMPLEX" {
             let mut list = Vec::new();
@@ -615,8 +630,7 @@ fn write_population_xml(
 
     for rec in &population.records {
         let id_str = format!("i{}", rec.id);
-        if rec.partials.len() == 1 {
-            let partial = &rec.partials[0];
+        if let [partial] = rec.partials.as_slice() {
             writeln!(&mut out, "    <ap:{} id=\"{id_str}\">", partial.name).map_err(fmt_err)?;
             for arg in &partial.args {
                 out.push_str("      <arg>");
@@ -644,6 +658,11 @@ fn write_population_xml(
         }
     }
     out.push_str("  </uos>\n</iso_10303_28>\n");
+    if remove_omission_marks(&mut out) {
+        return Err(Part28XmlError::Codec {
+            message: "a text holds characters that XML 1.0 has no form for".to_owned(),
+        });
+    }
     Ok(out.into_bytes())
 }
 
@@ -1004,19 +1023,16 @@ fn decode_hex(hex: &str, entity_id: &str, field: &str) -> Result<Vec<u8>, Part28
         });
     }
     let bytes = hex.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len() / 2);
-    let mut idx = 0_usize;
-    while idx < bytes.len() {
-        let pair = std::str::from_utf8(
-            &bytes[idx..idx
-                .checked_add(2)
-                .ok_or_else(|| Part28XmlError::InvalidValue {
-                    entity_id: entity_id.to_owned(),
-                    field: field.to_owned(),
-                    detail: "hex index overflow".to_owned(),
-                })?],
-        )
-        .map_err(|e| Part28XmlError::InvalidValue {
+    let mut out = Vec::new();
+    let pair_count = bytes.len() / 2;
+    out.try_reserve_exact(pair_count)
+        .map_err(|_| Part28XmlError::InvalidValue {
+            entity_id: entity_id.to_owned(),
+            field: field.to_owned(),
+            detail: format!("allocation failed for {pair_count} hex bytes"),
+        })?;
+    for pair_bytes in bytes.chunks_exact(2) {
+        let pair = std::str::from_utf8(pair_bytes).map_err(|e| Part28XmlError::InvalidValue {
             entity_id: entity_id.to_owned(),
             field: field.to_owned(),
             detail: e.to_string(),
@@ -1027,13 +1043,6 @@ fn decode_hex(hex: &str, entity_id: &str, field: &str) -> Result<Vec<u8>, Part28
             detail: e.to_string(),
         })?;
         out.push(val);
-        idx = idx
-            .checked_add(2)
-            .ok_or_else(|| Part28XmlError::InvalidValue {
-                entity_id: entity_id.to_owned(),
-                field: field.to_owned(),
-                detail: "hex index overflow".to_owned(),
-            })?;
     }
     Ok(out)
 }
@@ -1087,30 +1096,11 @@ fn write_text_el(
 }
 
 fn xml_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    escaped_xml(s, XmlPlace::Content)
 }
 
 fn xml_escape_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    escaped_xml(s, XmlPlace::Attribute)
 }
 
 #[cfg(test)]

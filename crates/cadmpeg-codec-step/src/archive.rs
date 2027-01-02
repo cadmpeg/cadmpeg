@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Packages of a STEP Part 21 exchange: GZIP streams and ZIP archives.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use cadmpeg_core::container::ContainerRole;
 
 use std::collections::HashMap;
@@ -164,7 +167,10 @@ pub(crate) fn list_roots(
     {
         let text = archive.open_owned(ctx, &index.name)?;
         let declared = root_index::declared_roots(&String::from_utf8_lossy(&text));
-        let mut choices = Vec::with_capacity(declared.names.len());
+        let mut choices = Vec::new();
+        choices
+            .try_reserve_exact(declared.names.len())
+            .map_err(|_| CodecError::malformed("stpa.ini root list exceeds available memory"))?;
         for name in declared.names {
             let kind = match archive.entry(&name) {
                 None => ArchiveRootKind::Missing,
@@ -691,9 +697,13 @@ fn has_uri_scheme(uri: &str) -> bool {
     let Some(colon) = uri.find(':') else {
         return false;
     };
-    let scheme = &uri[..colon];
-    !scheme.is_empty()
-        && scheme.as_bytes()[0].is_ascii_alphabetic()
+    let Some(scheme) = uri.get(..colon) else {
+        return false;
+    };
+    scheme
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphabetic)
         && scheme
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))

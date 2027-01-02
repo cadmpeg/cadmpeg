@@ -2,6 +2,8 @@
 //! The OLE property-set streams of a scene (§1.4).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -238,7 +240,7 @@ fn read_profile(
 }
 
 fn entries(section: &Section<'_>) -> (Vec<PropertyEntry>, usize) {
-    let mut stored: Vec<PropertyEntry> = Vec::with_capacity(section.property_count());
+    let mut stored: Vec<PropertyEntry> = Vec::new();
     let mut seen = BTreeMap::new();
     let mut repeated = 0_usize;
     for entry in section.properties() {
