@@ -362,9 +362,7 @@ impl<'a> DesignIndex<'a> {
             }
             let mut deps = Vec::new();
             drop(deps.try_reserve_exact(index.len()));
-            for _ in 0..index.len() {
-                deps.push(Vec::new());
-            }
+            deps.extend((0..index.len()).map(|_| Vec::new()));
             for (&from, needed) in &self.dependencies {
                 let from_idx = index[from];
                 deps[from_idx] = needed.iter().map(|&to| index[to]).collect();
@@ -412,9 +410,7 @@ impl<'a> DesignIndex<'a> {
         let dense = self.dense_features();
         let mut first_at = Vec::new();
         drop(first_at.try_reserve_exact(dense.deps.len()));
-        for _ in 0..dense.deps.len() {
-            first_at.push(u32::MAX);
-        }
+        first_at.extend((0..dense.deps.len()).map(|_| u32::MAX));
         let mut stack: Vec<usize> = Vec::new();
         let mark = |id: &str,
                     cutoff: u32,

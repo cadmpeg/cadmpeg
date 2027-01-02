@@ -91,14 +91,10 @@ pub(super) fn check_resolved_states<'a>(
     let bottoms: Vec<(Bottom<'_>, Vec<usize>)> = bottoms.into_iter().collect();
     let mut by_record = Vec::new();
     drop(by_record.try_reserve_exact(evaluations.len()));
-    for _ in 0..evaluations.len() {
-        by_record.push(Vec::new());
-    }
+    by_record.extend((0..evaluations.len()).map(|_| Vec::new()));
     let mut ruled = Vec::new();
     drop(ruled.try_reserve_exact(evaluations.len()));
-    for _ in 0..evaluations.len() {
-        ruled.push(Vec::new());
-    }
+    ruled.extend((0..evaluations.len()).map(|_| Vec::new()));
     let mut committed_bottoms = 0_usize;
     if bottoms.len() >= 2 && resolved_workers > 1 {
         let weights: Vec<usize> = bottoms
@@ -307,9 +303,7 @@ fn run_forked_walk<'c, 'd, 'g>(
         let rules = StateRules::new(fork_ctx, native);
         let mut ruled = Vec::new();
         drop(ruled.try_reserve_exact(evaluations.len()));
-        for _ in 0..evaluations.len() {
-            ruled.push(Vec::new());
-        }
+        ruled.extend((0..evaluations.len()).map(|_| Vec::new()));
         let walked = rules.run(rule_workers, &mut ruled, walk_fn).ok()?;
         let mut results = Vec::new();
         for (at, mut found, stored) in walked {
@@ -665,16 +659,12 @@ pub(in crate::validate) fn check_process_states<'a>(
     let offset = ir.design.evaluations.len();
     let mut ruled: Vec<Vec<Finding>> = Vec::new();
     drop(ruled.try_reserve_exact(states.len()));
-    for _ in 0..states.len() {
-        ruled.push(Vec::new());
-    }
+    ruled.extend((0..states.len()).map(|_| Vec::new()));
     let unproduced = BTreeSet::new();
     let found = rules.run(workers, &mut ruled, |checks| {
         let mut found: Vec<Vec<Finding>> = Vec::new();
         drop(found.try_reserve_exact(states.len()));
-        for _ in 0..states.len() {
-            found.push(Vec::new());
-        }
+        found.extend((0..states.len()).map(|_| Vec::new()));
         forest.walk(
             |bottom| resolver.bottom(true, bottom),
             |at, record, state| {
