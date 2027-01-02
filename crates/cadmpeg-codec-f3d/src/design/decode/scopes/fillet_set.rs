@@ -79,7 +79,7 @@ pub(super) fn fillet_scope_prefix(
     cursor = cursor.checked_add(4)?;
     let rolling_ball = *frame.get(cursor)?;
     let compact_version =
-        type_version(types, scope.record_index, SCOPE_TYPE_GUID) == Some(COMPACT_SCOPE_VERSION);
+        types.version_of(scope.record_index, SCOPE_TYPE_GUID) == Some(COMPACT_SCOPE_VERSION);
     let forms: &[DesignFilletSetListForm] = if compact_version {
         &[
             DesignFilletSetListForm::Compact,
@@ -418,14 +418,6 @@ fn owners_hold(
         })
 }
 
-/// The type version of a record whose registered type is `guid`.
-fn type_version(types: &StreamTypes<'_>, record_index: u32, guid: &str) -> Option<u32> {
-    types
-        .get(u64::from(record_index))
-        .filter(|(registered, _)| registered.eq_ignore_ascii_case(guid))
-        .map(|(_, version)| version)
-}
-
 /// Whether the type table gives a record another type or type version. A record
 /// without a row states none.
 fn states_another_type(
@@ -433,11 +425,8 @@ fn states_another_type(
     record_index: u32,
     (guid, version): (&str, u32),
 ) -> bool {
-    types
-        .get(u64::from(record_index))
-        .is_some_and(|(registered, stated)| {
-            stated != version || !registered.eq_ignore_ascii_case(guid)
-        })
+    types.contains_key(u64::from(record_index))
+        && types.version_of(record_index, guid) != Some(version)
 }
 
 /// The set at `start`, and whether its layout is assumed. The layout that the
@@ -452,7 +441,8 @@ fn stored_set(
     let earlier = |layout: &EarlierConstantLayout| {
         Some((earlier_constant_set(layout, bytes, start, types)?, true))
     };
-    type_version(types, record_index, SET_TYPE_GUID)
+    types
+        .version_of(record_index, SET_TYPE_GUID)
         .and_then(EarlierConstantLayout::of_version)
         .and_then(|layout| earlier(&layout))
         .or_else(|| {

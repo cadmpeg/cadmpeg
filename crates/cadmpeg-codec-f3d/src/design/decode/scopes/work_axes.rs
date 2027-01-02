@@ -655,8 +655,9 @@ fn axis_entity(
     let block = PropertyBlock::read(bytes, start.checked_add(scope_prefix::PROPERTY_PRESENCE)?)?;
     let mut at = block.end().checked_add(scope_body::AXIS_ENTITY_MARKER)?;
     let (target, _) = take_reference(bytes, &mut at)?.into_local()?;
-    let (guid, _) = registrations.entities.get(target)?;
-    guid.eq_ignore_ascii_case(ORIGIN_AXIS_TYPE_GUID)
+    registrations
+        .entities
+        .is(target, ORIGIN_AXIS_TYPE_GUID)
         .then(|| u32::try_from(target).ok())
         .flatten()
 }
@@ -707,8 +708,12 @@ pub(super) fn decode_work_axis(
         .filter_map(|candidate| candidate.record_index)
         .collect::<HashSet<_>>();
     for (ordinal, record_index) in scope.reference_members().values().enumerate() {
-        let registered = registrations.entities.get(u64::from(*record_index));
-        if registered.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID))
+        let registered = registrations
+            .entities
+            .version_of(*record_index, POINT_DIRECTION_TYPE_GUID);
+        if registrations
+            .entities
+            .is_other(*record_index, POINT_DIRECTION_TYPE_GUID)
         {
             continue;
         }
@@ -735,7 +740,7 @@ pub(super) fn decode_work_axis(
             else {
                 continue;
             };
-            if registered.is_some_and(|(_, expected)| expected != version) {
+            if registered.is_some_and(|expected| expected != version) {
                 continue;
             }
             let mut candidate = DesignWorkAxisCandidate {
@@ -777,9 +782,9 @@ pub(super) fn decode_work_axis(
                     let Ok(target) = u32::try_from(target) else {
                         continue;
                     };
-                    let registered = registrations.entities.get(u64::from(target));
-                    if registered
-                        .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(POINT_DATA_TYPE_GUID))
+                    if registrations
+                        .entities
+                        .is_other(target, POINT_DATA_TYPE_GUID)
                         || inline
                             .is_some_and(|guid| !guid.eq_ignore_ascii_case(POINT_DATA_TYPE_GUID))
                     {
@@ -788,6 +793,9 @@ pub(super) fn decode_work_axis(
                     if !endpoint_targets.insert(target) {
                         continue;
                     }
+                    let registered = registrations
+                        .entities
+                        .version_of(target, POINT_DATA_TYPE_GUID);
                     let mut endpoint = AxisEndpoint {
                         record_index: target,
                         unique_frame: records
@@ -797,7 +805,7 @@ pub(super) fn decode_work_axis(
                                     source,
                                     *start,
                                     POINT_DATA_TYPE_GUID,
-                                    registered.map(|(_, version)| version),
+                                    registered,
                                     registrations,
                                 )
                             })
@@ -814,7 +822,7 @@ pub(super) fn decode_work_axis(
                         ) else {
                             continue;
                         };
-                        if registered.is_some_and(|(_, expected)| expected != version) {
+                        if registered.is_some_and(|expected| expected != version) {
                             continue;
                         }
                         let mut reading = AxisEndpointReading {
@@ -857,8 +865,7 @@ pub(super) fn decode_work_axis(
         {
             evidence.candidates.push(DesignWorkAxisCandidate {
                 record_index: Some(*record_index),
-                version: registered
-                    .map_or(ReadField::Unread, |(_, version)| ReadField::Value(version)),
+                version: registered.map_or(ReadField::Unread, ReadField::Value),
                 ..Default::default()
             });
         }

@@ -65,7 +65,9 @@ fn states_color(bytes: &[u8]) -> bool {
         && word(block::NAME_LENGTH, block::NAME_LENGTH_VALUE)
         && bytes.get(block::NAME..block::TYPE_LENGTH) == Some(&block::NAME_VALUE)
         && word(block::TYPE_LENGTH, block::TYPE_LENGTH_VALUE)
-        && bytes.get(block::TYPE_GUID..block::COLOR) == Some(&block::TYPE_GUID_VALUE)
+        && bytes
+            .get(block::TYPE_GUID..block::COLOR)
+            .is_some_and(|guid| guid.eq_ignore_ascii_case(&block::TYPE_GUID_VALUE))
         && (0_usize..4).all(|channel| {
             channel
                 .checked_mul(4)
