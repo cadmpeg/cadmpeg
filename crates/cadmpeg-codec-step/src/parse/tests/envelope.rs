@@ -950,3 +950,50 @@ fn bo_model_does_not_compose_with_explicit_part21_file_reference() {
         );
     }
 }
+
+#[test]
+fn detects_step_xml_after_doctype_with_declarations() {
+    let codec = StepCodec::default();
+    let part28 = b"<?xml version='1.0'?>\n\
+        <!DOCTYPE iso_10303_28 [\n\
+          <!ENTITY m \"1\">\n\
+          <!ENTITY q \"] >\">\n\
+          <!-- ]> -->\n\
+          <?pi ]> ?>\n\
+        ]>\n\
+        <iso_10303_28/>\n";
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&codec, part28),
+        Confidence::Medium
+    );
+    let error = codec
+        .decode(
+            &mut Cursor::new(part28.as_slice()),
+            &DecodeOptions::default(),
+        )
+        .expect_err("Part 28 XML with DOCTYPE declarations is refused by dialect");
+    assert_unsupported_dialect(error, "step:part28-xml", "STEP Part 28 XML encoding");
+
+    let ap242_bo_model = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+        <!DOCTYPE Uos [\n\
+          <!ENTITY m \"1\">\n\
+          <!-- ]> -->\n\
+        ]>\n\
+        <Uos xmlns=\"http://standards.iso.org/iso/ts/10303/-3001/-ed-2/tech/xml-schema/bo_model\"/>\n";
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&codec, ap242_bo_model),
+        Confidence::Medium
+    );
+    assert!(crate::encodings::is_ap242_bo_model_xml(ap242_bo_model));
+
+    let ap242_domain_model = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+        <!DOCTYPE Uos [ <!ENTITY m ']>'> ]>\n\
+        <Uos xmlns=\"https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model\"/>\n";
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&codec, ap242_domain_model),
+        Confidence::Medium
+    );
+    assert!(crate::encodings::is_ap242_domain_model_xml(
+        ap242_domain_model
+    ));
+}
