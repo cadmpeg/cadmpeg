@@ -384,7 +384,9 @@ several items, or an export whose items are not in the order of the drawn lines.
 ### PS-6545. Crossed transformation items of an occurrence relationship
 
 **Question.** In which frame is each transformation item of an occurrence
-relationship whose two representations each list only the item of the other one?
+relationship whose two representations each list only the item of the other one,
+and which item is the pose of the component in the assembly when both items
+differ from the identity?
 
 **Known.** The form is a `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` with
 an `ITEM_DEFINED_TRANSFORMATION`, in which `rep_2` alone lists
@@ -398,22 +400,46 @@ inverse of the placement of the other:
 - By the item lists, each item is in the frame of the representation that lists
   it.
 
-The form occurs with the assembly as `rep_1`, in two variants. In one, each end
-is the representation of its own product definition; the assembly lists the pose
-and the component lists the identity. In the other, an untransformed
-`SHAPE_REPRESENTATION_RELATIONSHIP` joins the component end to the
-representation of the product definition; the component end lists the pose and
-the assembly lists the identity. In both variants the item that is not the
-identity is the pose of the component in the assembly. The order gives this
-placement in the second variant and its inverse in the first. The item lists
-give this placement in the first variant and its inverse in the second.
+Two writers produce this form with the assembly as `rep_1` and with one item
+equal to the identity:
 
-`step.md` §8 reads crossed items by order and charges
-`product.occurrence-placement-inferred` where the two readings differ.
+- One writer joins the products' own representations directly, lists the pose
+  in the assembly representation as `transform_item_2`, and lists the identity
+  in the component representation as `transform_item_1`.
+- Another writer joins the component end through an untransformed
+  `SHAPE_REPRESENTATION_RELATIONSHIP` to the representation of the product
+  definition, lists the pose on the component side as `transform_item_1`, and
+  lists the identity in the assembly representation as `transform_item_2`.
+
+In both writers, the item that is not the identity is the pose of the component
+in the assembly, and its value differs from usage to usage while the other item
+has the identity value. In the first writer, usages of the same parent and
+child pair also share the identity entity identifier; in the second writer,
+each usage emits its own identity entity. Neither the endpoint order nor the
+item lists select the pose for both writers: the item lists give the pose for
+the first writer and its inverse for the second, while the endpoint order gives
+the pose for the second writer and its inverse for the first.
+
+A third writer emits crossed items that are both the identity, so the choice
+does not affect the placement. For a usage whose pose is a rotation and a
+translation in free space with no contacting neighbour, the two readings give
+symmetric positions that geometry cannot decide. No crossed relationship with
+two non-identity poses is known.
+
+`step.md` §8 takes the non-identity item as the pose of the component in the
+assembly when exactly one item equals the identity, and charges
+`product.occurrence-placement-inferred`, naming that item and stating that this
+is assumed. When both items differ from the identity, it keeps the endpoint
+order and, when the opposite order gives another placement, charges
+`product.occurrence-placement-inferred`, stating that the placement is not
+decided. When both items equal the identity, it charges no
+loss.
 
 **Need.** A file with crossed items from a writer whose documentation states the
 frame of each item, or from an assembly whose component positions are known, for
-each of the two variants. Build an assembly with one component that is turned
-about one axis and shifted along another, and save it. Compare the
-representation that lists each item, the order of the two representations, and
-the position of the component in the source system.
+each writer variant and for a case with two non-identity poses. Build an
+assembly with one component that is turned about one axis and shifted along
+another, and save it; include a case where the component frame is not the
+identity. Compare the representation that lists each item, the order of the two
+representations, whether one item stays constant across usages (by value or by
+entity identifier), and the position of the component in the source system.

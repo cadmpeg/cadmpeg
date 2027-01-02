@@ -3411,9 +3411,21 @@ Rule WR2 of ISO 10303-43 `representation_relationship_with_transformation`
 requires `rep_1` to use `transform_item_1` and `rep_2` to use
 `transform_item_2`. The items are crossed where `rep_2` alone lists
 `transform_item_1` and `rep_1` alone lists `transform_item_2`. CADIR decision:
-crossed items also follow the order of the endpoints. This is an assumption
-(open item PS-6545). It charges `product.occurrence-placement-inferred` where
-the opposite order gives another placement.
+where the items are crossed and exactly one of them equals the identity
+transform, the other item is taken as the pose of the component in the assembly
+(open item PS-6545). Identity is compared exactly, with omitted axes at the
+defaults of ISO 10303-42, so a small displacement or rotation counts as a pose
+and not as the identity. This charges `product.occurrence-placement-inferred`,
+naming the item that was taken as the pose and stating that this is assumed.
+Where both items differ from the identity, the endpoint order is kept and,
+where the opposite order gives another placement,
+`product.occurrence-placement-inferred` states that the placement is not
+decided. Where both items equal the identity, no loss is charged. A relation
+whose items are not crossed follows the endpoint order without this rule, also
+where one item equals the identity. This rule applies before placement
+statements are compared, so it affects agreement and contradiction checks
+between statements of one usage. Both the product tree and the
+configuration-control record take the same placement.
 An occurrence placement belongs to its defining relationship and representation
 context. The endpoints of the `SHAPE_REPRESENTATION_RELATIONSHIP` that a
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` names are `rep_1`, the shape
