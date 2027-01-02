@@ -1889,7 +1889,8 @@ impl Attached<'_> {
 
 pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
     attachment_mode(scope, object).is_some()
-        && support_property(scope.source, object).is_some_and(crate::native::has_link)
+        && crate::native::support_property(|name| scope.source.property(object, name))
+            .is_some_and(|chosen| crate::native::names_support(&chosen))
 }
 
 fn attachment_mode(scope: &Scope<'_>, object: &str) -> Option<&'static str> {
@@ -1937,6 +1938,18 @@ pub(super) fn attachment(
         return construction;
     };
     if links.is_empty() {
+        if let Some(detail) =
+            support_property(scope.source, object).and_then(PropertyRecord::unreadable)
+        {
+            losses.push(
+                attached
+                    .code(FreecadLossCode::DesignSketchSupportUnread)
+                    .note(format!(
+                        "{} stores an unreadable attachment support: {detail}",
+                        attached.label
+                    )),
+            );
+        }
         if let Some(mode) = NonBlankString::new(mode.to_owned()) {
             option(
                 settings,

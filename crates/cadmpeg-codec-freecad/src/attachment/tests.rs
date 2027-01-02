@@ -504,3 +504,67 @@ fn property_link_sub_support_sets_flat_face_in_file_order() {
         );
     }
 }
+
+#[test]
+fn unreadable_attachment_support_does_not_fall_back_to_legacy_support() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="PartDesign::Feature" name="Base" id="1"/>
+ <Object type="Part::Box" name="Box" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Base"><Properties Count="0"/></Object>
+ <Object name="Box"><Properties Count="8">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Support" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Face2"/></LinkSub></Property>
+  <Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="2"><Link obj="Base" sub="Face1"/></LinkSubList></Property>
+  <Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/></Property>
+  <Property name="AttachmentOffset" type="App::PropertyPlacement"><PropertyPlacement Px="1" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode");
+    let namespace = result.ir().native.namespace_any("fcstd").expect("native");
+    let attachments = namespace
+        .arena_as::<crate::native::AttachmentRecord>("attachments")
+        .expect("attachments");
+    let attachment = attachments
+        .iter()
+        .find(|record| record.object == "fcstd:native:object#Box")
+        .expect("Box attachment");
+    assert!(
+        attachment.supports.is_empty(),
+        "unreadable AttachmentSupport must not fall back to legacy Support: {:?}",
+        attachment.supports
+    );
+    assert_eq!(
+        attachment.map_mode.map(|mode| mode.to_string()),
+        Some("5".to_owned())
+    );
+    assert!(attachment.placement().is_some());
+    assert!(attachment.offset().is_some());
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("AttachmentSupport")),
+        "expected loss for unreadable AttachmentSupport: {:?}",
+        result.report().losses
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code.local_code() == "feature.operand-not-transferred"
+                && loss.message.contains("unreadable attachment support")
+        }),
+        "expected feature loss for unreadable attachment support: {:?}",
+        result.report().losses
+    );
+}

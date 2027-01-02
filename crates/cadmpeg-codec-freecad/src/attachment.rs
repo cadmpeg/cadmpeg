@@ -7,8 +7,8 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::enumeration::Enumeration;
 use crate::native::{
-    has_link, legacy_support, stored_property, support_property, AttachmentRecord, ChosenSupport,
-    LinkTarget, ObjectRecord, PropertyRecord, SUPPORT_NAMES,
+    has_link, legacy_support, property, stored_property, support_property, AttachmentRecord,
+    ChosenSupport, LinkTarget, ObjectRecord, PropertyRecord, SUPPORT_NAMES,
 };
 use crate::product::{readable_property, stored_frame};
 
@@ -26,12 +26,12 @@ pub(crate) fn transfer(
             continue;
         };
         let mode = stored_property(owned, "MapMode");
-        let chosen = attachment_support(&object.type_name, |name| stored_property(owned, name));
+        let chosen = attachment_support(&object.type_name, |name| property(owned, name));
         if let Some(chosen) = &chosen {
             if let Some(replaced) = chosen.replaced {
                 losses.push(
                     crate::loss::FreecadLossCode::PersistencePropertyRepeated.note(format!(
-                        "object {} carries both {} and {}; took {} (later non-empty in file order) and dropped {}",
+                        "object {} carries both {} and {}; took {} (later in file order) and dropped {}",
                         object.id(),
                         SUPPORT_NAMES[0],
                         SUPPORT_NAMES[1],
@@ -41,14 +41,15 @@ pub(crate) fn transfer(
                 );
             }
         }
-        let support = chosen.map(|chosen| chosen.property);
+        let support = chosen
+            .map(|chosen| chosen.property)
+            .filter(|property| property.unreadable().is_none());
         let placement = stored_property(owned, "Placement")
             .and_then(crate::placement::placement_matrix_unreported);
         let supports = readable_property(losses, support, support_links)?;
         let stored_mode = readable_property(losses, mode, map_mode_value)?;
-        let map_mode = if takes_attachment(&object.type_name, &|name| stored_property(owned, name))
-        {
-            match effective_map_mode_value(|name| stored_property(owned, name)) {
+        let map_mode = if takes_attachment(&object.type_name, &|name| property(owned, name)) {
+            match effective_map_mode_value(|name| property(owned, name)) {
                 Some(Ok(FLAT_FACE)) => Some(FLAT_FACE),
                 _ => stored_mode,
             }
