@@ -756,7 +756,7 @@ pub(crate) fn probe_member_head(
         ZipCompression::Stored => {
             let slice = stored.window();
             let len = slice.len().min(MAX_PROBE_BYTES);
-            Ok(Some(slice[..len].to_vec()))
+            Ok(Some(slice.get(..len).unwrap_or(slice).to_vec()))
         }
         ZipCompression::Deflate => ctx.inflate_probe(stored, MAX_PROBE_BYTES, false),
         ZipCompression::Zstd | ZipCompression::Unsupported(_) => Ok(None),
@@ -936,7 +936,7 @@ fn parse_binary_magic_header(
     framing: &'static str,
 ) -> Option<ParsedStreamHeader> {
     let head_len = bytes.len().min(MAX_HEADER_LINE_BYTES);
-    let head = &bytes[..head_len];
+    let head = bytes.get(..head_len).unwrap_or(bytes);
     let lower_ascii: String = head
         .iter()
         .map(|&b| {
@@ -991,7 +991,11 @@ fn parse_binary_magic_header(
         framing,
         version,
         application,
-        header_line: metadata::sanitize_value(&lower_ascii[..lower_ascii.len().min(128)]),
+        header_line: metadata::sanitize_value(
+            lower_ascii
+                .get(..lower_ascii.len().min(128))
+                .unwrap_or(&lower_ascii),
+        ),
         body_offset: header_end,
     })
 }
@@ -1016,7 +1020,7 @@ fn extract_version_token(lower_ascii: &str, generation: StreamGeneration) -> Opt
 
 fn extract_header_line(bytes: &[u8]) -> (&[u8], usize, bool) {
     let cap = bytes.len().min(MAX_HEADER_LINE_BYTES);
-    let window = &bytes[..cap];
+    let window = bytes.get(..cap).unwrap_or(bytes);
 
     // Check for `\n` first; otherwise handle NUL-delimited header blocks like `TopSolid\0V7.18\0TopPrt\0`.
     if let Some(nl) = bytes::find_byte(window, b'\n') {
@@ -1025,7 +1029,7 @@ fn extract_header_line(bytes: &[u8]) -> (&[u8], usize, bool) {
             .and_then(|s| s.strip_suffix(b"\r"))
             .map_or(nl, <[u8]>::len);
         let next = nl.checked_add(1).unwrap_or(window.len());
-        return (&window[..end], next, true);
+        return (window.get(..end).unwrap_or(window), next, true);
     }
 
     if let Some(first_nul) = bytes::find_byte(window, 0) {
@@ -1036,7 +1040,9 @@ fn extract_header_line(bytes: &[u8]) -> (&[u8], usize, bool) {
             let Some(next_nul) = bytes::find_from(window, &[0], cursor) else {
                 break;
             };
-            let segment = &window[cursor..next_nul];
+            let Some(segment) = window.get(cursor..next_nul) else {
+                break;
+            };
             if segment.is_empty()
                 || segment.len() > 64
                 || !segment.iter().all(|&b| (0x20..=0x7e).contains(&b))
@@ -1056,7 +1062,7 @@ fn extract_header_line(bytes: &[u8]) -> (&[u8], usize, bool) {
             };
             count = next_count;
         }
-        return (&window[..cursor], cursor, true);
+        return (window.get(..cursor).unwrap_or(window), cursor, true);
     }
 
     (window, cap, false)
