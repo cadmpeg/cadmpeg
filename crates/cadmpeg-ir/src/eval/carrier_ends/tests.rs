@@ -58,6 +58,7 @@ fn the_allowance_at_a_curve_end_is_the_sum_of_part_10_or_the_floor() {
     assert_eq!(allowance(0.5, &[Some(0.1)], None), 0.5);
 }
 
+#[test]
 fn raw_nurbs_domain_is_not_treated_as_edge_trim() {
     let pcurve = Pcurve {
         id: "test:model:pcurve#pcurve"
