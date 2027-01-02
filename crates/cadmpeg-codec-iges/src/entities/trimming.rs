@@ -994,7 +994,7 @@ fn source_curve_control_polygon_within_bounds(
     let Some([u_map, v_map]) = pcurve_parameter_map(source_map, support) else {
         return Ok(false);
     };
-    let controls = match ctx.run_part(|| {
+    let Ok(Some(controls)) = ctx.run_part(|| {
         source_curve_control_intervals(
             index,
             curve_id,
@@ -1004,9 +1004,9 @@ fn source_curve_control_polygon_within_bounds(
             &mut BTreeSet::new(),
             ctx,
         )
-    })? {
-        Ok(Some(controls)) => controls,
-        Ok(None) | Err(_) => return Ok(false),
+    })?
+    else {
+        return Ok(false);
     };
     if controls.is_empty() {
         return Ok(false);

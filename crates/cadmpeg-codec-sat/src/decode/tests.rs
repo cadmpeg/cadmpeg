@@ -1249,7 +1249,7 @@ fn sphere_losses_with(
         &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::SatCodec),
         cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
-        Some((graph, false)),
+        (Some((graph, false)), false),
         (&header, BTreeMap::new()),
         Some(stream.terminator),
         super::layers(&evidence),
