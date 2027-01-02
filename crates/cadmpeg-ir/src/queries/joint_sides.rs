@@ -25,7 +25,9 @@ use crate::design::construction::FrameAxis;
 use crate::design::dimension::Dimension;
 use crate::design::feature::Feature;
 use crate::design::ops::joint::{turn_within, Meeting};
-use crate::design::ops::shared::{AxisLimits, DriveAxis, Joint, JointConnector, JointKind};
+use crate::design::ops::shared::{
+    AxisLimits, DriveAxis, Joint, JointConnector, JointKind, JointMotion,
+};
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::CadIr;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
@@ -36,7 +38,7 @@ use crate::queries::design::DesignRecords;
 use crate::queries::{
     CurrentOccurrence, CurrentProducts, Held, Holders, OccurrenceState, Placement, Shows, Standing,
 };
-use crate::scalar::UnitVector3;
+use crate::scalar::{FiniteVector3, UnitVector3};
 use crate::transform::Transform;
 
 /// The largest deviation from a rotation in a placement that a source states
@@ -325,6 +327,22 @@ impl<'ir> JointSides<'ir> {
         Some(Transform::from(placed.scaled_rigid(ROTATION_TOLERANCE)?.0))
     }
 
+    /// The place in the document of the frame of `side` for a joint that leaves
+    /// the freedoms `free`.
+    ///
+    /// A scaled rigid frame keeps its rotation and stretched origin. On a
+    /// stretched part, a joint with one free axis keeps the stretched origin,
+    /// the stretched direction of that axis at unit length, and the nearest
+    /// right-handed axes at right angles to it. A joint with no free axis or
+    /// more than one requires its stretched axes (or its two free axes) to stay
+    /// at right angles. `None` where the component is not placed, mirrors,
+    /// collapses, or shears those axes.
+    #[must_use]
+    pub fn placed_for(&self, side: &JointSide<'ir>, free: &[DriveAxis]) -> Option<Transform> {
+        let placed = self.placement(side.component)?.compose(side.frame).ok()?;
+        stretched_frame(placed, free)
+    }
+
     /// The coordinate `freedom` of a joint where the document places its
     /// components, in radians or millimetres. A rotation is the turn that the
     /// limits of the joint hold where one is there. `None` where the joint has
@@ -346,8 +364,14 @@ impl<'ir> JointSides<'ir> {
         {
             return None;
         }
+        let free = motion_freedoms(motion);
         let meeting = self.meeting(joint)?;
-        let apart = self.apart(&self.of(feature, joint)?)?;
+        let sides = self.of(feature, joint)?;
+        let first = self
+            .placed_for(&sides[0], &free)?
+            .try_inverse_affine()
+            .ok()?;
+        let apart = first.compose(self.placed_for(&sides[1], &free)?).ok()?;
         let met = meeting.first.try_inverse_affine().ok()?;
         let met = met.compose(apart).ok()?.compose(meeting.second).ok()?;
         let coordinate = freedom.coordinate(&met);
@@ -369,7 +393,8 @@ impl<'ir> JointSides<'ir> {
 
     /// The axis about or along which `freedom` of a joint moves, in the
     /// coordinates of the document. `None` where the document does not place
-    /// the joint, or where a placement mirrors or shears its first component.
+    /// the joint, or where a placement mirrors or shears its first component
+    /// past what the joint's motion admits.
     #[must_use]
     pub fn axis(
         &self,
@@ -378,10 +403,15 @@ impl<'ir> JointSides<'ir> {
         freedom: DriveAxis,
     ) -> Option<(Point3, Vector3)> {
         let [first, _] = self.of(feature, joint)?;
-        let met = self
-            .placed(&first)?
-            .compose(self.meeting(joint)?.first)
-            .ok()?;
+        let frame = match &joint.kind {
+            JointKind::Motion {
+                motion, axes: None, ..
+            } if motion.leaves(freedom) == Some(true) => {
+                self.placed_for(&first, &motion_freedoms(motion))?
+            }
+            _ => self.placed(&first)?,
+        };
+        let met = frame.compose(self.meeting(joint)?.first).ok()?;
         let (DriveAxis::Rotation { axis: about } | DriveAxis::Translation { axis: about }) =
             freedom;
         axis(&met, about)
@@ -440,6 +470,122 @@ pub(crate) fn axis(frame: &Transform, about: FrameAxis) -> Option<(Point3, Vecto
         frame.apply_point(Point3::new(0.0, 0.0, 0.0))?.get(),
         *UnitVector3::normalized(along.get())?.as_raw(),
     ))
+}
+
+fn motion_freedoms(motion: &JointMotion) -> Vec<DriveAxis> {
+    DriveAxis::ALL
+        .into_iter()
+        .filter(|freedom| motion.leaves(*freedom) == Some(true))
+        .collect()
+}
+
+const fn axis_index(axis: FrameAxis) -> usize {
+    match axis {
+        FrameAxis::X => 0,
+        FrameAxis::Y => 1,
+        FrameAxis::Z => 2,
+    }
+}
+
+/// The indices of `(axis, next, after)` in right-handed cyclic order.
+const fn cyclic(axis: FrameAxis) -> (usize, usize, usize) {
+    match axis {
+        FrameAxis::X => (0, 1, 2),
+        FrameAxis::Y => (1, 2, 0),
+        FrameAxis::Z => (2, 0, 1),
+    }
+}
+
+fn free_axes(free: &[DriveAxis]) -> [bool; 3] {
+    let mut used = [false; 3];
+    for freedom in free {
+        let (DriveAxis::Rotation { axis } | DriveAxis::Translation { axis }) = *freedom;
+        used[axis_index(axis)] = true;
+    }
+    used
+}
+
+/// The right-handed rigid frame of a placed connector for a joint with freedoms
+/// `free`.
+fn stretched_frame(placed: Transform, free: &[DriveAxis]) -> Option<Transform> {
+    if let Some((rigid, _)) = placed.scaled_rigid(ROTATION_TOLERANCE) {
+        return Some(Transform::from(rigid));
+    }
+    if placed.orientation() != Some(1.0) {
+        return None;
+    }
+    match free_axes(free) {
+        [true, false, false] => orthonormal_on_axis(placed, FrameAxis::X),
+        [false, true, false] => orthonormal_on_axis(placed, FrameAxis::Y),
+        [false, false, true] => orthonormal_on_axis(placed, FrameAxis::Z),
+        [false, true, true] => orthogonal_pair(placed, FrameAxis::X),
+        [true, false, true] => orthogonal_pair(placed, FrameAxis::Y),
+        [true, true, false] => orthogonal_pair(placed, FrameAxis::Z),
+        [false, false, false] | [true, true, true] => orthogonal_triple(placed),
+    }
+}
+
+/// Keeps the stretched `main` axis at unit length and picks the nearest
+/// right-handed orthonormal pair in the plane perpendicular to it.
+fn orthonormal_on_axis(placed: Transform, main: FrameAxis) -> Option<Transform> {
+    let columns = placed.linear_columns().map(FiniteVector3::get);
+    let (main, first, second) = cyclic(main);
+    let along = *UnitVector3::normalized(columns[main])?.as_raw();
+    let largest = [columns[first], columns[second]]
+        .into_iter()
+        .flat_map(|column| [column.x.abs(), column.y.abs(), column.z.abs()])
+        .fold(0.0_f64, f64::max);
+    if !largest.is_finite() || largest <= 0.0 {
+        return None;
+    }
+    let scaled =
+        |column: Vector3| Vector3::new(column.x / largest, column.y / largest, column.z / largest);
+    let first_column = scaled(columns[first]);
+    let second_column = scaled(columns[second]);
+    let projected_first = first_column - along.scale(first_column.dot(along));
+    let projected_second = second_column - along.scale(second_column.dot(along));
+    let nearest = projected_first + projected_second.cross(along);
+    let nearest = nearest - along.scale(nearest.dot(along));
+    let first_axis = *UnitVector3::normalized(nearest)?.as_raw();
+    let second_axis = *UnitVector3::normalized(along.cross(first_axis))?.as_raw();
+    let mut basis = [Vector3::new(0.0, 0.0, 0.0); 3];
+    basis[main] = along;
+    basis[first] = first_axis;
+    basis[second] = second_axis;
+    let rigid = Transform::from_columns(basis)?.nearest_rigid(ROTATION_TOLERANCE)?;
+    Some(Transform::from(rigid).with_translation(placed.translation()))
+}
+
+/// Accepts two stretched free axes (the ones other than `omitted`) only when
+/// they stay at right angles.
+fn orthogonal_pair(placed: Transform, omitted: FrameAxis) -> Option<Transform> {
+    let columns = placed.linear_columns().map(FiniteVector3::get);
+    let (other, first, second) = cyclic(omitted);
+    let first_axis = *UnitVector3::normalized(columns[first])?.as_raw();
+    let second_axis = *UnitVector3::normalized(columns[second])?.as_raw();
+    if first_axis.dot(second_axis).abs() > ROTATION_TOLERANCE {
+        return None;
+    }
+    let third_axis = *UnitVector3::normalized(first_axis.cross(second_axis))?.as_raw();
+    let mut basis = [Vector3::new(0.0, 0.0, 0.0); 3];
+    basis[first] = first_axis;
+    basis[second] = second_axis;
+    basis[other] = third_axis;
+    let rigid = Transform::from_columns(basis)?.nearest_rigid(ROTATION_TOLERANCE)?;
+    Some(Transform::from(rigid).with_translation(placed.translation()))
+}
+
+/// Accepts all three stretched axes only when they stay mutually at right
+/// angles.
+fn orthogonal_triple(placed: Transform) -> Option<Transform> {
+    let columns = placed.linear_columns().map(FiniteVector3::get);
+    let basis = [
+        *UnitVector3::normalized(columns[0])?.as_raw(),
+        *UnitVector3::normalized(columns[1])?.as_raw(),
+        *UnitVector3::normalized(columns[2])?.as_raw(),
+    ];
+    let rigid = Transform::from_columns(basis)?.nearest_rigid(ROTATION_TOLERANCE)?;
+    Some(Transform::from(rigid).with_translation(placed.translation()))
 }
 
 #[cfg(test)]

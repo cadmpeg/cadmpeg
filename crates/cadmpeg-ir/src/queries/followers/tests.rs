@@ -672,3 +672,54 @@ fn a_grounded_component_stands_still_in_the_component_that_holds_it() {
     assert_eq!(nested(false), Some(-1.0));
     assert_eq!(nested(true), None);
 }
+
+#[test]
+fn a_follower_on_a_stretched_part_keeps_its_placed_coordinate_and_axis() {
+    let mut ir = document(
+        &[("a", HINGE), ("nut", SLIDE)],
+        &[(
+            "rack",
+            Coupling::RackPinion {
+                ratio: FiniteReal::new(0.1).map(Dimension::Literal),
+                pitch_radius: None,
+            },
+            ["a", "nut"],
+        )],
+    );
+    // Scale the hinged component unequally while keeping its quarter turn about z.
+    let stretched = Transform::affine([
+        [0.0, -1.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    ir.model.occurrences[0].transform = Some(stretched);
+    // Rate is 1 / 0.1 = 10 mm/rad; nut is at 5 mm where a is at pi/2.
+    let rows = found(&ir);
+    assert_eq!(rows.len(), 1);
+    assert_row(rows[0], ("nut", "a", 10.0, 5.0 - 10.0 * FRAC_PI_2));
+
+    // A coupling without named joints finds the hinge on a stretched part too.
+    let unnamed = among(
+        &[
+            held("a", HINGE, 0.0, Way::Up),
+            held("b", HINGE, 30.0, Way::Up),
+        ],
+        gear(-1.0),
+        [("a", frame(0.0, Way::Up)), ("b", frame(30.0, Way::Up))],
+        |ir| {
+            let occ = ir
+                .model
+                .occurrences
+                .iter_mut()
+                .find(|occ| occ.id == id("a"))
+                .unwrap();
+            occ.transform = Transform::affine([
+                [2.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ]);
+        },
+    );
+    assert_eq!(unnamed, Some(-1.0));
+}

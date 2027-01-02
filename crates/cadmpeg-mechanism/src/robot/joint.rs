@@ -18,7 +18,7 @@ use cadmpeg_ir::queries::joint_trees::applied_motion;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeReal};
 use cadmpeg_ir::transform::Transform;
 
-use super::{rigid, Builder, Pose, METRE, ROTATION_TOLERANCE};
+use super::{Builder, Pose, METRE, ROTATION_TOLERANCE};
 
 /// A joint between two links.
 #[derive(Debug, Clone)]
@@ -264,8 +264,7 @@ impl<'ir> Builder<'ir> {
         let mut frames = [Transform::identity(); 2];
         let mut places = [self.world; 2];
         for side in 0..2 {
-            let placement = self.sides.placement(sides[side].component)?;
-            let frame = rigid(placement.compose(sides[side].frame).ok()?)?;
+            let frame = self.sides.placed_for(&sides[side], &free)?;
             frames[side] = frame.compose(steps[side]).ok()?;
             if let Some(component) = sides[side].component {
                 places[side] = self.place(Some(*self.of.get(component)?));
