@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use super::curve::CurveChart;
 use super::surface::canal::{CanalChart, CanalSupport, SupportChart};
-use super::surface::procedural::ProceduralChart;
+use super::surface::procedural::{ProceduralChart, ResolvedProcedural};
 use super::surface::Chart;
 use super::{Carrier, Shape};
 use crate::cached_values::Placement;
@@ -147,7 +147,7 @@ impl<'ir> Carrier<'ir> {
         let mut support = surface;
         let mut seen = std::collections::HashSet::new();
         let mut reach = 0.0_f64;
-        let mut distance = 0.0;
+        let mut total_distance = 0.0_f64;
         loop {
             if !seen.insert(support.id.as_str()) {
                 return Ok(None);
@@ -161,9 +161,10 @@ impl<'ir> Carrier<'ir> {
             else {
                 break;
             };
-            distance = offset_distance.get();
+            let distance = offset_distance.get();
+            total_distance += distance;
             reach += distance.abs() * body.scale;
-            if !reach.is_finite() {
+            if !reach.is_finite() || !total_distance.is_finite() {
                 return Ok(None);
             }
             let Some(next) = owners.surface(offset_support.as_str()) else {
@@ -179,17 +180,21 @@ impl<'ir> Carrier<'ir> {
             Chart::Nurbs(nurbs) => {
                 nurbs.evaluation = Some(&surface.id);
                 nurbs.offset_reach = reach;
-                if let (2, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(net))) =
-                    (seen.len(), &support.geometry)
+                if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(net)) =
+                    &support.geometry
                 {
                     nurbs.column_offset = Some(if net.normal_reversed() {
-                        -distance
+                        -total_distance
                     } else {
-                        distance
+                        total_distance
                     });
                 }
             }
-            Chart::Procedural(procedural) => procedural.surface = &surface.id,
+            Chart::Procedural(procedural) => {
+                procedural.surface = &surface.id;
+                procedural.resolved = ResolvedProcedural::resolve(&owners.index, &surface.id)
+                    .map(std::sync::Arc::new);
+            }
             _ => return Ok(None),
         }
         carrier.surface = surface;
@@ -282,6 +287,8 @@ impl<'ir> Carrier<'ir> {
             seed_counts,
             clamps,
             linear_v,
+            resolved: ResolvedProcedural::resolve(&owners.index, &surface.id)
+                .map(std::sync::Arc::new),
         };
         match definition? {
             ProceduralSurfaceDefinition::LinearSweep(sweep) => {

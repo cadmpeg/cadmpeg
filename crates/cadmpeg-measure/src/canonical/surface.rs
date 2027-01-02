@@ -470,6 +470,16 @@ impl<'ir> NurbsChart<'ir> {
         u: f64,
         v: f64,
     ) -> Measure<Partials> {
+        if let Some(distance) = self.column_offset {
+            if distance == 0.0 {
+                return eval_placed_partials(eval, &self.placement, |admission| {
+                    cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v, None)
+                });
+            }
+            let support = procedural::nurbs_second_partials(eval, self.surface, u, v)?;
+            let local = procedural::apply_offset_partials(eval, support, distance)?;
+            return Ok(self.placement.partials(local.point, local.du, local.dv));
+        }
         eval_placed_partials(eval, &self.placement, |admission| match self.evaluation {
             Some(surface) => cadmpeg_ir::eval::model_surface_partials_by_id_plain(
                 admission, eval.index, surface, u, v,
@@ -1070,7 +1080,7 @@ impl<'ir> Chart<'ir> {
     ) -> Measure<Option<[f64; 2]>> {
         match self {
             Self::Nurbs(nurbs) => nurbs.invert(eval, point, seed, tolerance),
-            Self::Procedural(procedural) => procedural.invert(eval, point, seed, tolerance),
+            Self::Procedural(procedural) => procedural.invert(eval, self, point, seed, tolerance),
             Self::Canal(canal) => canal.invert(eval, self, point, seed, tolerance),
             analytic => Ok(analytic.closed_invert(point)),
         }
@@ -1100,7 +1110,7 @@ impl<'ir> Chart<'ir> {
                 .invert_with_partials(eval, point, seed, tolerance, span_hint)?
                 .map(|(uv, partials)| (uv, Some(partials)))),
             Self::Procedural(procedural) => Ok(procedural
-                .invert(eval, point, seed, tolerance)?
+                .invert(eval, self, point, seed, tolerance)?
                 .map(|uv| (uv, None))),
             Self::Canal(canal) => Ok(canal
                 .invert(eval, self, point, seed, tolerance)?
