@@ -68,6 +68,9 @@ pub(super) struct Couplings {
     tendons: Vec<Tendon>,
     /// The couplings without a prim that `mimics` hold in both engines.
     held: BTreeSet<FeatureId>,
+    /// Linear couplings already represented by a source mimic schema in
+    /// `solver_settings`, mapped to their two coupled joint features.
+    stated_mimics: BTreeMap<FeatureId, [FeatureId; 2]>,
     /// The coordinate, in radians or millimetres, that is the zero of the prim
     /// of a joint that follows.
     zeros: BTreeMap<FeatureId, f64>,
@@ -80,12 +83,38 @@ impl Couplings {
     /// The couplings of `ir` in a layer of `length` millimetres per unit.
     pub(super) fn new(ir: &CadIr, length: f64) -> Self {
         let coupled = queries::Couplings::new(ir);
-        let prims = ir.design.features.iter().filter_map(|feature| {
-            let prim = prim(feature, &coupled.of(feature)?, length)?;
-            Some((feature.id.clone(), prim))
-        });
+        let stated = Stated::of(ir);
+        let mut prims = BTreeMap::new();
+        let mut stated_mimics = BTreeMap::new();
+        for feature in &ir.design.features {
+            let Some(found) = coupled.of(feature) else {
+                continue;
+            };
+            let linear = matches!(
+                &feature.definition.operation,
+                FeatureOperation::Joint(joint) if matches!(
+                    joint.kind,
+                    JointKind::Coupling { coupling: Coupling::Linear { .. }, .. }
+                )
+            );
+            let pair = ordered_pair(&found.ends[0].feature.id, &found.ends[1].feature.id);
+            if linear && stated.mimic_pairs.contains(&pair) {
+                stated_mimics.insert(
+                    feature.id.clone(),
+                    [
+                        found.ends[0].feature.id.clone(),
+                        found.ends[1].feature.id.clone(),
+                    ],
+                );
+                continue;
+            }
+            if let Some(prim) = prim(feature, &found, length) {
+                prims.insert(feature.id.clone(), prim);
+            }
+        }
         Self {
-            prims: prims.collect(),
+            prims,
+            stated_mimics,
             ..Self::default()
         }
     }
@@ -173,6 +202,11 @@ impl Couplings {
     ) {
         self.prims
             .retain(|_, prim| prim.members.iter().all(&attached));
+        for (id, members) in &self.stated_mimics {
+            if members.iter().all(&attached) {
+                self.held.insert(id.clone());
+            }
+        }
         let found = followers(ir, |end| {
             attached(&end.feature.id) && moves(end.feature, end.freedom)
         });
@@ -188,7 +222,9 @@ impl Couplings {
         for mut follower in found {
             let ends = [follower.follower, follower.leader];
             let [own, leader] = ends.map(|end| &end.feature.id);
-            if stated.followers.contains(own) {
+            if stated.followers.contains(own)
+                || stated.mimic_pairs.contains(&ordered_pair(own, leader))
+            {
                 continue;
             }
             let [own_turned, leader_turned] = ends.map(|end| turned(&end).unwrap_or(0.0));
@@ -232,12 +268,22 @@ impl Couplings {
     }
 }
 
+fn ordered_pair<'a>(a: &'a FeatureId, b: &'a FeatureId) -> [&'a FeatureId; 2] {
+    if a <= b {
+        [a, b]
+    } else {
+        [b, a]
+    }
+}
+
 /// The joints that solver schemas of the source name.
 #[derive(Default)]
 struct Stated<'ir> {
     /// The joints with a mimic schema, and those that they follow.
     followers: BTreeSet<&'ir FeatureId>,
     leaders: BTreeSet<&'ir FeatureId>,
+    /// Unordered joint pairs already coupled by a source mimic schema.
+    mimic_pairs: BTreeSet<[&'ir FeatureId; 2]>,
     /// The start position of a joint, in radians or millimetres.
     placed: BTreeMap<&'ir FeatureId, f64>,
 }
@@ -273,11 +319,12 @@ impl<'ir> Stated<'ir> {
             }
             for value in settings.values.values() {
                 if let SolverValue::Targets { targets } = value {
-                    let joints = targets.iter().filter_map(|target| match &target.entity {
-                        SolverTarget::Joint { joint } => Some(joint),
-                        _ => None,
-                    });
-                    stated.leaders.extend(joints);
+                    for target in targets {
+                        if let SolverTarget::Joint { joint: leader } = &target.entity {
+                            stated.leaders.insert(leader);
+                            stated.mimic_pairs.insert(ordered_pair(joint, leader));
+                        }
+                    }
                 }
             }
         }

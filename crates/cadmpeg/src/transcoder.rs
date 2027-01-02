@@ -640,9 +640,8 @@ fn add_simulation(
     let added = document.add_simulation(&ctx, simulation.density);
     let finished = ctx.finish_session();
     added.map_err(|error| match error {
-        cadmpeg_mechanism::MechanismError::Measure(cadmpeg_measure::MeasureError::Codec(error)) => {
-            measure(error)
-        }
+        cadmpeg_mechanism::MechanismError::Measure(cadmpeg_measure::MeasureError::Codec(error))
+        | cadmpeg_mechanism::MechanismError::Codec(error) => measure(error),
         error => ApplicationError::from(anyhow::Error::new(error)),
     })?;
     finished.map_err(measure)

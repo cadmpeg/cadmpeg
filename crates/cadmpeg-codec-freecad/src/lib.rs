@@ -42,6 +42,7 @@ mod placement;
 mod process;
 mod product;
 mod property_type;
+mod raw_member;
 mod real_list;
 mod type_names;
 mod visibility;

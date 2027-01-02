@@ -395,6 +395,7 @@ impl F3dIncrementalDecoder {
         if self.snapshot.is_some()
             && self.unapplied.is_empty()
             && pending_delta_slots == Some(planned_slots)
+            && planned_slots.len() <= rev_tree.len()
         {
             let Some(snapshot) = self.snapshot.take() else {
                 return HotUnitOutcome::IncompleteTable;
@@ -499,7 +500,10 @@ impl F3dIncrementalDecoder {
     }
 
     /// Decodes `versions` incrementally by materializing ONLY `delta_slots`
-    /// (or all active slots on initial step / refill) from `archive`.
+    /// (or all active slots on initial step / refill) from `archive`. A step
+    /// that changes more slots than its table holds, such as a step to an
+    /// empty state, refills a fresh snapshot: the step would remove each row
+    /// of the leaving records one by one.
     pub(super) fn decode_unit_from_versions(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -509,12 +513,15 @@ impl F3dIncrementalDecoder {
         source: &UnitSource<'_, '_>,
         workers: usize,
     ) -> HotUnitOutcome {
-        let (snapshot, slots, refill) = match (self.snapshot.take(), delta_slots) {
-            (Some(snapshot), Some(delta)) => {
-                let mut changed = std::mem::take(&mut self.unapplied);
-                changed.extend_from_slice(delta);
-                changed.sort_unstable();
-                changed.dedup();
+        let changed = delta_slots.map(|delta| {
+            let mut changed = std::mem::take(&mut self.unapplied);
+            changed.extend_from_slice(delta);
+            changed.sort_unstable();
+            changed.dedup();
+            changed
+        });
+        let (snapshot, slots, refill) = match (self.snapshot.take(), changed) {
+            (Some(snapshot), Some(changed)) if changed.len() <= versions.len() => {
                 (snapshot, changed, false)
             }
             _ => {

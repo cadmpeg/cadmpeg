@@ -1027,7 +1027,7 @@ modules = [
     "src/native/element_map.rs",
     "src/native/entry_read.rs",
     "src/process.rs",
-    "src/writer/raw_member.rs",
+    "src/raw_member.rs",
 ]
 
 [cadmpeg-codec-idf]
@@ -1305,6 +1305,8 @@ modules = [
     "src/om/body_scalar_triple.rs",
     "src/om/body_write.rs",
     "src/om/branch_items.rs",
+    "src/om/class_fields.rs",
+    "src/om/class_record.rs",
     "src/om/color.rs",
     "src/om/column_row.rs",
     "src/om/column_row/scan.rs",
@@ -1316,6 +1318,7 @@ modules = [
     "src/om/counted_pattern_references.rs",
     "src/om/csys_descriptor.rs",
     "src/om/datum_csys.rs",
+    "src/om/datum_definitions.rs",
     "src/om/datum_index.rs",
     "src/om/datum_plane_header.rs",
     "src/om/delete_references.rs",

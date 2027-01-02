@@ -185,6 +185,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDimText_c" => |r| sketch::dimtext(r),
         "moDimController" => |r| feature::dim_controller(r),
         "moAEMRotationalMotor" => |r| feature::motion_feature(r),
+        "moDimPlaneEntTag_c" => |r| refdim::plane_entity(r),
         "moDimTolerance_c" => |r| feature::dimension::dimtol(r),
         "moDisplayAngularDim_c" => |r| feature::dimension::displaydim(r),
         "moDisplayCircularPattCntDim_c" => |r| feature::dimension::displaydim(r),

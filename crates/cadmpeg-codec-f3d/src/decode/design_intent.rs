@@ -37,6 +37,7 @@ use crate::design::decode::dimension_frames as frames;
 use crate::design::scope_members::{OperandPlaces, Operands, ScopeGroups};
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::loss::named_records::NamedRecords;
+use cadmpeg_f3d_native::history_records::framing::HistoryFraming;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
@@ -431,12 +432,23 @@ fn decode_asm_history(
     given_up: &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 ) -> Result<Option<(AsmHistory, Option<cadmpeg_asm::history::ArchiveKey>)>, CodecError> {
     scan.with_entry_bytes(&history_brep.name, |bytes| {
+        let scanned;
+        let framing = match &history_brep.scanned_history {
+            Some(container::ScannedHistory::Framed(framed)) => &framed.framing,
+            Some(container::ScannedHistory::Unusable) | None => {
+                scanned = HistoryFraming::scan(
+                    bytes,
+                    history_ref_width(history_brep),
+                    history_brep.history_boundary.unwrap_or(0),
+                );
+                &scanned
+            }
+        };
         let outcome = crate::history::decode_with_budget_from_pool(
             ctx,
             bytes,
             (scan.pool_scope(), &history_brep.name),
-            history_ref_width(history_brep),
-            history_brep.history_boundary.unwrap_or(0),
+            framing,
             scan.history_pool(),
             budget,
         );
@@ -2365,6 +2377,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 .list(&design.design_face_operands),
             targets: &targets,
             limit_faces: &limit_faces,
+            places: &limit_places,
             resolution: crate::design::profile_select::ExtrudeProfileResolution {
                 entities: &sketches.entities,
                 spatial_sketches: &sketches.spatial,
@@ -2429,6 +2442,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_construction_operand_groups,
         &design.design_record_headers,
         &extrusions,
+        &lost,
     )?;
     sketchless.extend(
         crate::design::decode::operands::sketch_profiles::unregistered_sketch_profiles(
@@ -2651,6 +2665,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     );
     losses.extend(crate::history::combine_tools::tool_occurrence_losses(
         &design.design_body_recipe_operands,
+        &design.design_parameter_scopes,
         &prereqs.design_component_naming_spaces,
         &prereqs.design_component_occurrences,
         products.occurrences,

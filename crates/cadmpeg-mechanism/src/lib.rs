@@ -62,6 +62,8 @@ pub enum MechanismError {
     Placement(EnumerationFailure),
     /// The bodies cannot be measured.
     Measure(MeasureError),
+    /// The decode session refused further work.
+    Codec(CodecError),
 }
 
 impl std::fmt::Display for MechanismError {
@@ -75,6 +77,7 @@ impl std::fmt::Display for MechanismError {
                 }
             }
             Self::Measure(error) => error.fmt(f),
+            Self::Codec(error) => error.fmt(f),
         }
     }
 }
@@ -84,7 +87,9 @@ impl std::error::Error for MechanismError {}
 impl From<MechanismError> for CodecError {
     fn from(error: MechanismError) -> Self {
         match error {
-            MechanismError::Measure(MeasureError::Codec(error)) => error,
+            MechanismError::Measure(MeasureError::Codec(error)) | MechanismError::Codec(error) => {
+                error
+            }
             error => Self::malformed(error),
         }
     }
@@ -95,8 +100,8 @@ impl From<MechanismError> for CodecError {
 ///
 /// # Errors
 ///
-/// Refuses an assembly whose placements do not resolve, and a measurement that
-/// exceeds the limits of `ctx`.
+/// Refuses an assembly whose placements do not resolve, and mate solving or a
+/// measurement that exceeds the limits of `ctx`.
 pub fn complete(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -165,7 +170,7 @@ pub fn complete(
         open,
         unnamed,
         bent,
-    } = mates::solve(ir, &mut assembly);
+    } = mates::solve(ctx, ir, &mut assembly).map_err(MechanismError::Codec)?;
     for (features, code, what) in [
         (
             unread,

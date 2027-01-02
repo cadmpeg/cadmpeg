@@ -4,7 +4,9 @@
 //! A model is one file: its meshes are in the text. Each link is a `body` in
 //! the body that holds it. `MuJoCo` holds the joints of a tree exactly, and
 //! has no joint that closes a loop: there, a second body with a share of the
-//! mass is on that joint, and a weld holds it on the link.
+//! mass is on that joint, and a weld holds it on the link. Chains deeper than
+//! `MuJoCo`'s 496-body nesting limit are cut the same way into separate trees
+//! under `worldbody` joined by stiff welds.
 //!
 //! The coordinates of the joints are those of the document, so that limits and
 //! targets keep their values. A drive is an actuator, whose control is the
@@ -49,14 +51,18 @@ const HIDDEN: u8 = 3;
 
 pub(crate) fn plan(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<ExportBody, CodecError> {
     let (robot, mut losses) = Robot::of(ctx, ir)?;
-    let nested = nested(&robot);
-    if nested > MOST_NESTED {
+    let layout = Layout::of(&robot);
+    if !layout.cuts.is_empty() {
+        let cuts = layout.cuts.len();
+        let nested = layout.uncut_nested;
         losses.push(MjcfLossCode::ModelTooDeep.note(format!(
-            "MuJoCo reads {MOST_NESTED} bodies in one another, and a chain of joints has {nested}"
+            "MuJoCo reads at most {MOST_NESTED} nested bodies and this chain has {nested}; \
+             inserted {cuts} stiff weld cut(s) to stay within {MOST_NESTED} bodies \
+             (welds are slightly soft; use URDF for an uncut tree without welds)"
         )));
     }
     let mut body = ExportBody::synthesized(
-        write(&robot).into_bytes(),
+        write_with(&robot, &layout).into_bytes(),
         ir,
         ArenaCoverage::Declared(COVERAGE),
         NativeDispositions::dropped("which the MJCF writer does not write"),
@@ -65,9 +71,109 @@ pub(crate) fn plan(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<ExportBody, Co
     Ok(body)
 }
 
+/// How a [`Robot`] is laid out in XML so no `<body>` nests beyond [`MOST_NESTED`].
+struct Layout {
+    /// Maximum `<body>` nesting depth if no chain were cut.
+    uncut_nested: usize,
+    /// `cut[i]` is `true` when link `i` is detached to `<worldbody>` with a
+    /// `<freejoint>` and held to its parent by a stiff `<equality><weld>`.
+    cut: Vec<bool>,
+    /// Indices of cut links, in link order.
+    cuts: Vec<usize>,
+    /// Composed world pose of every link (populated only when `cuts` is non-empty).
+    world: Vec<Pose>,
+}
+
+impl Layout {
+    fn of(robot: &Robot) -> Self {
+        let count = robot.links.len();
+        let uncut_nested = nested(robot);
+
+        // Any parent hosting a moving child link or a moving loop shadow body
+        // needs room for at least one child `<body>`, so it cannot sit at depth
+        // `MOST_NESTED`.
+        let mut needs_child_body: Vec<bool> = robot.links.iter().map(|_| false).collect();
+        for link in &robot.links {
+            if let Held::By(hold) = &link.held {
+                if !hold.joint.freedoms.is_empty() {
+                    if let Some(parent) = hold.parent {
+                        needs_child_body[parent] = true;
+                    }
+                }
+            }
+        }
+        for (_, hold) in &robot.loops {
+            if !hold.joint.freedoms.is_empty() {
+                if let Some(parent) = hold.parent {
+                    needs_child_body[parent] = true;
+                }
+            }
+        }
+
+        let mut depths: Vec<usize> = Vec::with_capacity(count);
+        let mut cut: Vec<bool> = robot.links.iter().map(|_| false).collect();
+        let mut cuts = Vec::new();
+        for (index, link) in robot.links.iter().enumerate() {
+            let max_depth = if needs_child_body[index] {
+                MOST_NESTED - 1
+            } else {
+                MOST_NESTED
+            };
+            let depth = match &link.held {
+                Held::Free(_) => 1,
+                Held::By(hold) => {
+                    let natural = within(&depths, hold);
+                    if natural > max_depth {
+                        cut[index] = true;
+                        cuts.push(index);
+                        1
+                    } else {
+                        natural
+                    }
+                }
+            };
+            depths.push(depth);
+        }
+        debug_assert_eq!(!cuts.is_empty(), uncut_nested > MOST_NESTED);
+
+        let mut world: Vec<Pose> = Vec::new();
+        if !cuts.is_empty() {
+            world.reserve(count);
+            for link in &robot.links {
+                let pose = match &link.held {
+                    Held::Free(place) => normalize_pose(*place),
+                    Held::By(hold) => match hold.parent {
+                        None => normalize_pose(hold.place),
+                        Some(parent) => normalize_pose(world[parent].then(&hold.place)),
+                    },
+                };
+                world.push(pose);
+            }
+        }
+
+        Self {
+            uncut_nested,
+            cut,
+            cuts,
+            world,
+        }
+    }
+}
+
+/// Keeps accumulated world-pose quaternions unit-length and canonical (`w >= 0`,
+/// no `-0.0`) across deep chains.
+fn normalize_pose(pose: Pose) -> Pose {
+    let clean = |v: f64| if v == 0.0 { 0.0 } else { v };
+    let rotation = crate::math::quat_normalize(pose.rotation)
+        .unwrap_or_else(|| Pose::default().rotation)
+        .map(clean);
+    let position = pose.position.map(clean);
+    Pose { position, rotation }
+}
+
 /// The most bodies in one another.
 fn nested(robot: &Robot) -> usize {
-    let mut depths: Vec<usize> = Vec::new();
+    let mut depths: Vec<usize> = Vec::with_capacity(robot.links.len());
     for link in &robot.links {
         let depth = match &link.held {
             Held::By(hold) => within(&depths, hold),
@@ -75,7 +181,11 @@ fn nested(robot: &Robot) -> usize {
         };
         depths.push(depth);
     }
-    let loops = robot.loops.iter().map(|(_, hold)| within(&depths, hold));
+    let loops = robot
+        .loops
+        .iter()
+        .filter(|(_, hold)| !hold.joint.freedoms.is_empty())
+        .map(|(_, hold)| within(&depths, hold));
     depths.iter().copied().chain(loops).max().unwrap_or(0)
 }
 
@@ -118,7 +228,12 @@ enum Step<'r> {
     Close,
 }
 
+#[cfg(test)]
 fn write(robot: &Robot) -> String {
+    write_with(robot, &Layout::of(robot))
+}
+
+fn write_with(robot: &Robot, layout: &Layout) -> String {
     let mut out = String::new();
     put!(out, "<mujoco model=\"{}\">\n", robot.name);
     put!(
@@ -132,9 +247,9 @@ fn write(robot: &Robot) -> String {
         0.0 - robot.gravity
     );
     assets(robot, &mut out);
-    bodies(robot, &mut out);
+    bodies(robot, layout, &mut out);
     excludes(robot, &mut out);
-    equalities(robot, &mut out);
+    equalities(robot, layout, &mut out);
     drives(robot, &mut out);
     out.push_str("</mujoco>\n");
     out
@@ -167,7 +282,7 @@ fn second(link: &Link, hold: &Hold) -> String {
     format!("{}:{}", link.name, hold.joint.name)
 }
 
-fn bodies(robot: &Robot, out: &mut String) {
+fn bodies(robot: &Robot, layout: &Layout, out: &mut String) {
     let count = robot.links.len();
     let mut within: Vec<Vec<Step<'_>>> = std::iter::repeat_with(Vec::new).take(count + 1).collect();
     let mut shares: Vec<f64> = robot.links.iter().map(|_| 1.0).collect();
@@ -181,12 +296,31 @@ fn bodies(robot: &Robot, out: &mut String) {
     for (link, _) in split() {
         shares[*link] += 1.0;
     }
+    // A cut link with a moving joint also places a second body on its parent to
+    // host its joint freedoms, sharing the link's mass.
+    let cut_shadows = || {
+        layout
+            .cuts
+            .iter()
+            .filter_map(|&index| match &robot.links[index].held {
+                Held::By(hold) if !hold.joint.freedoms.is_empty() => Some((index, hold)),
+                _ => None,
+            })
+    };
+    for (link, _) in cut_shadows() {
+        shares[link] += 1.0;
+    }
     for (index, link) in robot.links.iter().enumerate() {
-        let (hold, place) = match &link.held {
-            Held::Free(place) => (None, *place),
-            Held::By(hold) => (Some(hold), hold.place),
+        let (holder, hold, place) = if layout.cut[index] {
+            (count, None, layout.world[index])
+        } else {
+            let (hold, place) = match &link.held {
+                Held::Free(place) => (None, *place),
+                Held::By(hold) => (Some(hold), hold.place),
+            };
+            let holder = hold.and_then(|hold| hold.parent).unwrap_or(count);
+            (holder, hold, place)
         };
-        let holder = hold.and_then(|hold| hold.parent).unwrap_or(count);
         within[holder].push(Step::Open {
             name: Cow::Borrowed(&link.name),
             link,
@@ -194,6 +328,17 @@ fn bodies(robot: &Robot, out: &mut String) {
             place,
             share: 1.0 / shares[index],
             index: Some(index),
+        });
+    }
+    for (index, hold) in cut_shadows() {
+        let link = &robot.links[index];
+        within[hold.parent.unwrap_or(count)].push(Step::Open {
+            name: Cow::Owned(second(link, hold)),
+            link,
+            hold: Some(hold),
+            place: hold.place,
+            share: 1.0 / shares[index],
+            index: None,
         });
     }
     for (index, hold) in split() {
@@ -363,13 +508,21 @@ fn excludes(robot: &Robot, out: &mut String) {
     out.push_str("  </contact>\n");
 }
 
-fn equalities(robot: &Robot, out: &mut String) {
-    if robot.loops.is_empty() && robot.followers.is_empty() {
+fn equalities(robot: &Robot, layout: &Layout, out: &mut String) {
+    if robot.loops.is_empty() && layout.cuts.is_empty() && robot.followers.is_empty() {
         return;
     }
     out.push_str("  <equality>\n");
-    for (link, hold) in &robot.loops {
-        let link = &robot.links[*link];
+    let loop_holds = robot.loops.iter().map(|(link, hold)| (*link, hold));
+    let cut_holds = layout
+        .cuts
+        .iter()
+        .filter_map(|&index| match &robot.links[index].held {
+            Held::By(hold) => Some((index, hold)),
+            Held::Free(_) => None,
+        });
+    for (link, hold) in loop_holds.chain(cut_holds) {
+        let link = &robot.links[link];
         let other = if hold.joint.freedoms.is_empty() {
             let parent = hold.parent.map(|parent| robot.links[parent].name.as_str());
             parent.unwrap_or("world").to_owned()

@@ -11,7 +11,14 @@
 //! parent-indexed [`EnclosingScopeNode`], so `D` nested definitions cost
 //! `O(D)` nodes in total rather than one ancestor array per checkpoint.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -455,7 +462,10 @@ impl DefVisitor for CheckpointBuilder {
         self.next_ordinal = next;
         let checkpoint = if self.due(start) {
             for at in self.noded..self.open.len() {
-                let parent = at.checked_sub(1).and_then(|below| self.open[below].node);
+                let parent = at
+                    .checked_sub(1)
+                    .and_then(|below| self.open.get(below))
+                    .and_then(|entry| entry.node);
                 let Ok(node) = u32::try_from(self.nodes.len()) else {
                     self.overflow = true;
                     return false;
@@ -464,7 +474,9 @@ impl DefVisitor for CheckpointBuilder {
                     parent,
                     byte_end: 0,
                 });
-                self.open[at].node = Some(node);
+                if let Some(entry) = self.open.get_mut(at) {
+                    entry.node = Some(node);
+                }
             }
             self.noded = self.open.len();
             let Ok(enclosing_depth) = u32::try_from(self.open.len()) else {
@@ -609,10 +621,16 @@ impl ByteSubtypeTable {
             StoragePreference::Restartable => None,
         };
         let (storage, reservation) = if let Some(reservation) = dense_reservation {
+            let mut defs = Vec::new();
+            defs.try_reserve_exact(total).map_err(|_| {
+                MaterializeError::Malformed(cadmpeg_core::CodecError::malformed(
+                    "subtype definition table allocation failed",
+                ))
+            })?;
             let mut dense = DenseBuilder {
                 archive,
                 revision: RevisionId::from_index(0),
-                defs: Vec::with_capacity(total),
+                defs,
                 open: Vec::new(),
                 overflow: false,
             };
@@ -1135,14 +1153,14 @@ impl ReferenceReach {
             return 0;
         }
         let local_idx = self.intern(index);
-        if self.order[local_idx] == UNVISITED {
+        if self.order.get(local_idx).copied() == Some(UNVISITED) {
             self.explore(table, lease, local_idx);
         }
-        let component = self.component[local_idx];
+        let component = self.component.get(local_idx).copied().unwrap_or(UNVISITED);
         if component == UNVISITED {
             0
         } else {
-            self.reach[component]
+            self.reach.get(component).copied().unwrap_or(0)
         }
     }
 
@@ -1156,19 +1174,29 @@ impl ReferenceReach {
         let Some(next_order) = self.next_order.checked_add(1) else {
             return;
         };
-        self.order[local_idx] = self.next_order;
-        self.low[local_idx] = self.next_order;
+        if let Some(slot) = self.order.get_mut(local_idx) {
+            *slot = self.next_order;
+        }
+        if let Some(slot) = self.low.get_mut(local_idx) {
+            *slot = self.next_order;
+        }
         self.next_order = next_order;
         stack.push(local_idx);
-        self.on_stack[local_idx] = true;
-        let global_idx = self.global[local_idx];
+        if let Some(slot) = self.on_stack.get_mut(local_idx) {
+            *slot = true;
+        }
+        let Some(&global_idx) = self.global.get(local_idx) else {
+            return;
+        };
         let Some(def) = table.def(lease, global_idx) else {
             return;
         };
         let Some(refs) = geometry_refs(lease, &def) else {
             return;
         };
-        self.followed[local_idx] = true;
+        if let Some(slot) = self.followed.get_mut(local_idx) {
+            *slot = true;
+        }
         let mut targets = Vec::new();
         let mut lazy = false;
         let def_count = self.def_count;
@@ -1201,7 +1229,9 @@ impl ReferenceReach {
             if let Some(next_lazy) = self.lazy_vertices.checked_add(1) {
                 self.lazy_vertices = next_lazy;
             }
-            self.edges[local_idx] = Edges::Lazy(def);
+            if let Some(slot) = self.edges.get_mut(local_idx) {
+                *slot = Edges::Lazy(def);
+            }
             return;
         }
         if let Some(next_stored) = self.stored_edges.checked_add(targets.len()) {
@@ -1211,13 +1241,15 @@ impl ReferenceReach {
             .into_iter()
             .map(|target| self.intern(target))
             .collect();
-        self.edges[local_idx] = Edges::Stored(targets);
+        if let Some(slot) = self.edges.get_mut(local_idx) {
+            *slot = Edges::Stored(targets);
+        }
     }
 
     fn next_target(&mut self, index: usize, cursor: &mut EdgeCursor<'_>) -> Option<usize> {
         match cursor {
             EdgeCursor::Stored(position) => {
-                let Edges::Stored(edges) = &self.edges[index] else {
+                let Edges::Stored(edges) = self.edges.get(index)? else {
                     return None;
                 };
                 let target = *edges.get(*position)?;
@@ -1233,12 +1265,13 @@ impl ReferenceReach {
     }
 
     fn cursor_of<'l>(&self, lease: &ArchiveLease<'l>, index: usize) -> EdgeCursor<'l> {
-        match &self.edges[index] {
-            Edges::Stored(_) => EdgeCursor::Stored(0),
-            Edges::Lazy(def) => match geometry_refs(lease, def) {
+        match self.edges.get(index) {
+            Some(Edges::Stored(_)) => EdgeCursor::Stored(0),
+            Some(Edges::Lazy(def)) => match geometry_refs(lease, def) {
                 Some(refs) => EdgeCursor::Lazy(refs),
                 None => EdgeCursor::Stored(usize::MAX),
             },
+            None => EdgeCursor::Stored(usize::MAX),
         }
     }
 
@@ -1253,20 +1286,25 @@ impl ReferenceReach {
         while let Some((index, mut cursor)) = frames.pop() {
             if let Some(target) = self.next_target(index, &mut cursor) {
                 frames.push((index, cursor));
-                let order = self.order[target];
+                let order = self.order.get(target).copied().unwrap_or(UNVISITED);
                 if order == UNVISITED {
                     self.visit(table, lease, target, &mut stack);
                     let target_cursor = self.cursor_of(lease, target);
                     frames.push((target, target_cursor));
-                } else if self.on_stack[target] {
-                    self.low[index] = self.low[index].min(order);
+                } else if self.on_stack.get(target).copied().unwrap_or(false) {
+                    if let Some(slot) = self.low.get_mut(index) {
+                        *slot = (*slot).min(order);
+                    }
                 }
                 continue;
             }
+            let index_low = self.low.get(index).copied().unwrap_or(UNVISITED);
             if let Some(&(parent, _)) = frames.last() {
-                self.low[parent] = self.low[parent].min(self.low[index]);
+                if let Some(slot) = self.low.get_mut(parent) {
+                    *slot = (*slot).min(index_low);
+                }
             }
-            if self.low[index] == self.order[index] {
+            if index_low == self.order.get(index).copied().unwrap_or(UNVISITED) {
                 self.close_component(lease, index, &mut stack);
             }
         }
@@ -1279,8 +1317,12 @@ impl ReferenceReach {
         let component = self.reach.len();
         let mut members = Vec::new();
         while let Some(member) = stack.pop() {
-            self.on_stack[member] = false;
-            self.component[member] = component;
+            if let Some(slot) = self.on_stack.get_mut(member) {
+                *slot = false;
+            }
+            if let Some(slot) = self.component.get_mut(member) {
+                *slot = component;
+            }
             members.push(member);
             if member == root {
                 break;
@@ -1289,14 +1331,14 @@ impl ReferenceReach {
         let mut below = 0_usize;
         let followed = members
             .iter()
-            .filter(|&&member| self.followed[member])
+            .filter(|&&member| self.followed.get(member).copied().unwrap_or(false))
             .count();
         for &member in &members {
             let mut cursor = self.cursor_of(lease, member);
             while let Some(target) = self.next_target(member, &mut cursor) {
-                let other = self.component[target];
+                let other = self.component.get(target).copied().unwrap_or(UNVISITED);
                 if other != UNVISITED && other != component {
-                    below = below.max(self.reach[other]);
+                    below = below.max(self.reach.get(other).copied().unwrap_or(0));
                 }
             }
         }

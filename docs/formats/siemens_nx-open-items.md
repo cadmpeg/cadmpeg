@@ -226,33 +226,33 @@ or assign its semantic role.
 
 ### OM-03. `DATUM_PLANE` parametric inputs and matrix-free planes
 
-**Question.** Which serialized relations identify the parametric construction inputs of `DATUM_PLANE` / `EXTRACT_DATUM_PLANE` operations, and how is an in-plane axis stored on `DatumPlane` records that omit `e0 40 01 00 61`?
+**Question.** How do the constraints of a `DATUM_PLANE` other than one distance construct the plane, what does an `EXTRACT_DATUM_PLANE` copy, and how is an in-plane axis stored on `DatumPlane` records that omit `e0 40 01 00 61`?
 
-**Known.** `siemens_nx.md` §7.1 defines the `feature_history` -> `model` join that states the resolved `PlaneValue` (`origin`, `normal`, and stored `UGS::MATRIX` `x_axis`) for `DATUM_PLANE` and `EXTRACT_DATUM_PLANE`, while keeping construction inputs `Unread`. `siemens_nx.md` §7.1 also defines the `DATUM_PLANE` scalar-pair and 40-byte descriptor lanes.
+**Known.** `siemens_nx.md` §7.1 "**Inputs of a datum plane.**" defines the parameter object of a `DATUM_PLANE` and a plane at a distance from a plane or a face. §7.1 also defines the `feature_history` -> `model` join that states the resolved `PlaneValue` (`origin`, `normal`, and stored `UGS::MATRIX` `x_axis`), and the `DATUM_PLANE` scalar-pair and 40-byte descriptor lanes. Other constraints are objects of other children of `UGS::CONSTR_PARMS` in the same list, and a plane can have more than one. The number of `UGS::DATUM_PARMS` goes with the constraints. It is 19 for one distance. The short of `UGS::DATUM_PARMS` can be 2. In an `EXTRACT_DATUM_PLANE`, the link of `UGS::DATUM_extract_parms` is null and its id names the result.
 
-**Need.** We must identify the parametric input references (support faces, offset distances, angles, parent datums) and any stored in-plane axis record for `DatumPlane` objects without `e0 40 01 00 61`.
+**Need.** Make a datum plane at an angle about an edge, one in the middle between two faces, and one tangent to a cylinder. Save each, change one option (the angle, the alternate solution, the direction of the normal), save again, and compare the two `UGS::DPLANE_CONSTR_PARMS`. For the copy, extract a datum plane from a second feature and compare which object of the record names the source.
 
 **Conflict.** The control and branch bytes are section-local class selectors; descriptor blocks carry an identity, schema index, and label without establishing parametric input roles.
 
 ### OM-04. `DATUM_CSYS` parametric inputs
 
-**Question.** Which serialized relations identify the parametric construction inputs (references, offsets, and orientation rules) of a `DATUM_CSYS` operation?
+**Question.** How do the rules of a coordinate system construct it that are neither a plane with a direction and a point nor a point with two directions, in which direction does an edge run, and what does the parameter of a point on an edge measure?
 
-**Known.** `siemens_nx.md` §7.1 defines the eight-reference `DATUM_CSYS` lane whose slots 0 and 1 resolve to a `UGS::CSYS` frame and whose slots 2, 3, and 4 resolve through the external-object link table to `model`-section `DatumAxis` objects stating the resolved `FrameValue`, while keeping construction inputs `Unread`.
+**Known.** `siemens_nx.md` §7.1 "**Inputs of a coordinate system.**" defines the path from a `DATUM_CSYS` to the object whose class is the rule, and two rules. §7.1 also defines the eight-reference `DATUM_CSYS` lane whose slots state the resolved `FrameValue`. Another rule is an object of another child of `UGS::XFORM_parms`. The truth of `UGS::DIRR_line_parms` is 0 or 1 for an edge, and the vector can run with or against the direction from the start to the end of the edge in the stored body for each of the two. The parameter of a point on an edge is a `UGS::SCALAR` with a value such as 0, 1, or 0.5. Newer releases hold a version object in `UGS::SO_parms`, whose class `UGS::System::NativeVersioningService` has a field list that is not known, so the definition does not read there.
 
-**Need.** We must identify how the remaining slots, descriptor blocks, and scalar pairs specify the parametric inputs and constraints that construct the frame.
+**Need.** Make a block and a coordinate system with its X axis along an edge and its origin at the end of this edge. Save it. Then reverse the X axis, save, and take the other end, and save. Compare the `UGS::DIRR_line_parms`, the `UGS::SCALAR`, and the FIN senses of the edge. For the other rules, make a coordinate system that is offset from another one, change one distance and then one angle, and compare the objects that the `UGS::XFORM` names.
 
 **Conflict.** Scalar fields, scalar pairs, fixed pairs, and descriptor lanes have separate frames and no serialized input-role relation.
 
-### OM-06. OM registry signature and storage semantics
+### OM-06. Field lists and storage semantics of a class
 
-**Question.** How is the eight-byte class signature constructed, and what semantic domains do class and field storage values represent?
+**Question.** How is the first half of the eight-byte class signature constructed, what own fields does a class have whose field list is not known, and what semantic domains do class and field storage values represent?
 
-**Known.** `siemens_nx.md` §3.3 "A complete `UGS::` class declaration has one storage token, one base token," and §3.3 "The class reference token is a one-based ordinal into the maximal contiguous" define the complete token grammar, opaque signature, section-local reference join, and independently framed plain-name fields.
+**Known.** `siemens_nx.md` §3.3 "A complete `UGS::` class declaration has one storage token, one base token," and §3.3 "The class reference token is a one-based ordinal into the maximal contiguous" define the complete token grammar, section-local reference join, and independently framed plain-name fields. §3.4 "**Field lists.**" defines the second half of the signature, and the field lists of some classes.
 
-**Need.** We must know the complete inputs and algorithm for the class signature and the serialized or runtime relations that assign a storage value to type, cardinality, visibility, access, or object-record binding. A controlled class-registration trace or primary schema definition must supply those relations.
+**Need.** For a class without a field list, save a part before and after one change to an object of the class, compare the fields of its record, and find the lists that agree with the record and the hash. For the storage values, a controlled class-registration trace or primary schema definition must supply the relations that assign them to type, cardinality, visibility, access, or object-record binding.
 
-**Conflict.** A class name can have different signatures, so the name alone does not determine the bytes. Equal storage values and names do not identify one declaration or establish a value grammar. The reference ordinal and field owner ordinal provide structural joins only.
+**Conflict.** A class name can have different signatures, so the name alone does not determine the bytes. Two classes with equal own fields have equal hashes of them. Equal storage values and names do not identify one declaration. The reference ordinal and field owner ordinal provide structural joins only.
 
 ### OM-08. Blend-created faces
 

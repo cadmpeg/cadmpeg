@@ -2,7 +2,14 @@
 //! Autodesk Navisworks (`.nwd`, `.nwc`) header detection, framing parsing,
 //! and Compound File Binary (OLE2) wrapper disambiguation.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{
@@ -418,9 +425,8 @@ fn read_bounded_cfb_stream<'a>(
             entry.path()
         )));
     }
-    match snapshot.open(ctx, entry) {
+    match ctx.run_part(|| snapshot.open(ctx, entry))? {
         Ok(view) => Ok(Ok(view)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => Ok(Err(format!(
             "CFB stream `{}` could not be opened: {error}",
             entry.path()
@@ -546,13 +552,15 @@ pub(crate) fn parse_labeled_binary_header(bytes: &[u8]) -> Option<ParsedHeader> 
             canonical = true;
             if let Some(after_kind) = bytes.get(cursor..scan_end) {
                 if let Some(ver_end) = after_kind.iter().position(|&b| b == 0) {
-                    if let Ok(ver_str) = std::str::from_utf8(&after_kind[..ver_end]) {
-                        if let Some(v) = parse_version_token(ver_str) {
-                            version = Some(v);
-                            cursor = cursor.checked_add(ver_end)?.checked_add(1)?;
-                        } else if ver_str.eq_ignore_ascii_case("lizlib") {
-                            has_lizlib = true;
-                            cursor = cursor.checked_add(ver_end)?.checked_add(1)?;
+                    if let Some(ver_bytes) = after_kind.get(..ver_end) {
+                        if let Ok(ver_str) = std::str::from_utf8(ver_bytes) {
+                            if let Some(v) = parse_version_token(ver_str) {
+                                version = Some(v);
+                                cursor = cursor.checked_add(ver_end)?.checked_add(1)?;
+                            } else if ver_str.eq_ignore_ascii_case("lizlib") {
+                                has_lizlib = true;
+                                cursor = cursor.checked_add(ver_end)?.checked_add(1)?;
+                            }
                         }
                     }
                 }
@@ -670,7 +678,7 @@ fn is_dotted_version(s: &str) -> bool {
 
 fn extract_header_line(bytes: &[u8]) -> (&[u8], usize) {
     let limit = bytes.len().min(MAX_HEADER_LINE_BYTES);
-    let window = &bytes[..limit];
+    let window = bytes.get(..limit).unwrap_or(bytes);
     for (idx, &b) in window.iter().enumerate() {
         if b == b'\n' {
             let line_end = match idx.checked_sub(1) {
@@ -678,14 +686,14 @@ fn extract_header_line(bytes: &[u8]) -> (&[u8], usize) {
                 _ => idx,
             };
             let next = idx.checked_add(1).unwrap_or(window.len());
-            return (&window[..line_end], next);
+            return (window.get(..line_end).unwrap_or(window), next);
         }
         if b == 0 {
             let next = idx.checked_add(1).unwrap_or(window.len());
-            return (&window[..idx], next);
+            return (window.get(..idx).unwrap_or(window), next);
         }
     }
-    (window, limit)
+    (window, window.len())
 }
 
 fn sanitize_ascii(bytes: &[u8]) -> String {

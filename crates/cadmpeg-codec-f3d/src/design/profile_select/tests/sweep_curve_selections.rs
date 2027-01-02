@@ -144,7 +144,7 @@ fn a_sweep_takes_the_circle_that_its_curve_selection_names() {
     .unwrap();
     let picked = DesignProfileRegionGroup {
         region: exterior(&whole(&[1])),
-        further: Vec::new(),
+        ..DesignProfileRegionGroup::default()
     };
     assert_eq!(
         sections(vec![circle], picked),
@@ -176,6 +176,7 @@ fn a_sweep_takes_both_parts_of_a_divided_rectangle() {
     let picked = DesignProfileRegionGroup {
         region: exterior(&whole(&[1, 2, 3, 4, 5, 6])),
         further: vec![part(&[1, 5, 6], 0), part(&[2, 3, 4], 1)],
+        ..DesignProfileRegionGroup::default()
     };
     let (regions, codes) = sections(shapes, picked);
     let divider = BTreeSet::from([7, 8]);
@@ -202,7 +203,7 @@ fn a_sweep_whose_curve_selection_closes_no_ring_has_a_loss() {
     let shapes = vec![line((0.0, 0.0), (1.0, 0.0)), line((5.0, 0.0), (6.0, 0.0))];
     let picked = DesignProfileRegionGroup {
         region: exterior(&whole(&[1, 2])),
-        further: Vec::new(),
+        ..DesignProfileRegionGroup::default()
     };
     let unresolved = F3dLossCode::FeatureProfileRegionUnresolved.kind();
     assert_eq!(
@@ -225,7 +226,7 @@ fn a_sweep_with_a_changed_curve_is_read_with_its_loss() {
     entries.push((5, [0, 2, 3]));
     let picked = DesignProfileRegionGroup {
         region: exterior(&entries),
-        further: Vec::new(),
+        ..DesignProfileRegionGroup::default()
     };
     let changed = F3dLossCode::FeatureProfileChangedCurveAssumed.kind();
     assert_eq!(

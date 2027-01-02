@@ -214,6 +214,7 @@ struct Tallies {
     joint_properties: Vec<String>,
     solver_properties: Vec<String>,
     physics_properties: Vec<String>,
+    coupling_conflicts: Vec<String>,
     trims: Vec<String>,
     trim_regions: Vec<String>,
     boundaries: Vec<String>,
@@ -314,7 +315,10 @@ struct Builder<'s, 'l, 'c, 'a> {
     bodied: BTreeSet<String>,
     meshed: BTreeSet<String>,
     pending_joints: Vec<physics::PendingJoint>,
+    admitted_joints: BTreeSet<String>,
     joint_features: BTreeMap<cadmpeg_ir::products::JointId, cadmpeg_ir::design::ids::FeatureId>,
+    joint_bodies: BTreeMap<cadmpeg_ir::design::ids::FeatureId, [Option<String>; 2]>,
+    pending_tendons: Vec<String>,
     pending_physx: Vec<physx::PendingSettings>,
     admitted: u64,
     design_beyond_depth: bool,
@@ -359,7 +363,10 @@ pub(crate) fn build<'a>(
         bodied: BTreeSet::new(),
         meshed: BTreeSet::new(),
         pending_joints: Vec::new(),
+        admitted_joints: BTreeSet::new(),
         joint_features: BTreeMap::new(),
+        joint_bodies: BTreeMap::new(),
+        pending_tendons: Vec::new(),
         pending_physx: Vec::new(),
         admitted,
         design_beyond_depth: false,
@@ -474,6 +481,7 @@ pub(crate) fn build<'a>(
     builder.materials_with_data()?;
     builder.joints(pending)?;
     builder.finish_physx()?;
+    builder.couplings()?;
     if builder.reads_design() {
         builder.design()?;
     }
@@ -604,17 +612,11 @@ impl Builder<'_, '_, '_, '_> {
             .type_name()
             .and_then(crate::schema::physics::JointType::of)
         {
-            self.tallies.schemas(prim, |schema| {
-                schema.starts_with(DRIVE_API_PREFIX)
-                    || schema.starts_with(LIMIT_API_PREFIX)
-                    || crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_some()
-            });
-            let data = crate::schema::physics::joint(prim, kind, &mut self.issues);
-            self.pending_joints.push(physics::PendingJoint {
-                path: prim.path.clone(),
-                chained: false,
-                data,
-            });
+            self.collect_joint(prim, kind);
+            return Ok(false);
+        }
+        if physics::coupling::is_tendon_type(prim.type_name()) {
+            self.pending_tendons.push(prim.path.clone());
             return Ok(false);
         }
         if self.chains.link(prim) {
@@ -642,7 +644,7 @@ impl Builder<'_, '_, '_, '_> {
             Role::Mesh | Role::NurbsPatch if self.is_fallback_brep(prim) => {
                 return Ok(false);
             }
-            Role::Group if holds_only_shading(stage, prim, &self.chains) => {
+            Role::Group if holds_only_unplaced(stage, prim, &self.chains) => {
                 for child in prim.children.clone() {
                     self.collect_unplaced(child)?;
                 }
@@ -1915,23 +1917,66 @@ fn definition_name<'p>(prim: &'p Prim<'_>, key: &str) -> &'p str {
         .unwrap_or(&prim.name)
 }
 
-fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>, chains: &Chains) -> bool {
-    !prim.children.is_empty()
-        && prim.children.iter().all(|child| {
-            stage.prims.get(*child).is_some_and(|child| {
-                child
-                    .type_name()
-                    .and_then(crate::schema::physics::JointType::of)
-                    .is_some()
-                    || physx::is_scene_type(child.type_name())
-                    || chains.link(child)
-                    || match role(child.type_name()) {
-                        Role::Consumed => true,
-                        Role::Group => holds_only_shading(stage, child, chains),
-                        _ => false,
-                    }
-            })
+fn is_unplaced_container(prim: &Prim<'_>) -> bool {
+    matches!(prim.type_name(), None | Some("Scope"))
+        && !prim.children.is_empty()
+        && prim.external.is_empty()
+        && crate::schema::physx::applied(prim).iter().all(|schema| {
+            let base = crate::schema::physx::split(schema).0;
+            !matches!(
+                base,
+                "PhysicsRigidBodyAPI"
+                    | "PhysicsMassAPI"
+                    | "PhysicsCollisionAPI"
+                    | "PhysicsMeshCollisionAPI"
+                    | "PhysicsArticulationRootAPI"
+            ) && !matches!(
+                crate::schema::physx::holder(base),
+                Some(
+                    crate::schema::physx::Holder::Body
+                        | crate::schema::physx::Holder::Articulation
+                        | crate::schema::physx::Holder::Collision
+                )
+            )
         })
+}
+
+fn is_unplaced_leaf(prim: &Prim<'_>, chains: &Chains) -> bool {
+    prim.type_name()
+        .and_then(crate::schema::physics::JointType::of)
+        .is_some()
+        || physx::is_scene_type(prim.type_name())
+        || physics::coupling::is_tendon_type(prim.type_name())
+        || physics::is_unread_physics_type(prim.type_name())
+        || chains.link(prim)
+        || role(prim.type_name()) == Role::Consumed
+}
+
+/// Whether `prim` is a non-transformable container whose descendants are all
+/// shading or physics prims that do not form assembly components.
+fn holds_only_unplaced(stage: &Stage<'_>, prim: &Prim<'_>, chains: &Chains) -> bool {
+    if !is_unplaced_container(prim) {
+        return false;
+    }
+    let mut pending = prim.children.clone();
+    let mut seen = BTreeSet::new();
+    while let Some(index) = pending.pop() {
+        if !seen.insert(index) {
+            continue;
+        }
+        let Some(child) = stage.prims.get(index) else {
+            return false;
+        };
+        if is_unplaced_leaf(child, chains) {
+            continue;
+        }
+        if is_unplaced_container(child) {
+            pending.extend(child.children.iter().copied());
+        } else {
+            return false;
+        }
+    }
+    true
 }
 
 fn group_property_read(prim: &Prim<'_>, name: &str) -> bool {
@@ -2360,6 +2405,15 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
             "{} joint properties were not transferred: {}",
             tallies.joint_properties.len(),
             joined(tallies.joint_properties.iter().cloned())
+        ),
+    );
+    push(
+        UsdLossCode::CouplingConflict,
+        !tallies.coupling_conflicts.is_empty(),
+        format!(
+            "{} conflicting joint couplings were not transferred: {}",
+            tallies.coupling_conflicts.len(),
+            joined(tallies.coupling_conflicts.iter().cloned())
         ),
     );
     push(
