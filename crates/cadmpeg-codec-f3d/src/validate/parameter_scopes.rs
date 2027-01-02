@@ -236,6 +236,22 @@ pub(super) fn combine_tool_places_hold(scope: &DesignParameterScope) -> bool {
     })
 }
 
+/// Whether each stored pair of places of a `WorkPlane` belongs to one input and
+/// to another record of its reference table, and names two places.
+pub(super) fn input_places_hold(scope: &DesignParameterScope) -> bool {
+    let mut held = HashSet::new();
+    scope.input_places.iter().all(|located| {
+        let places = &located.places;
+        let group = places.group_record_index;
+        scope.kind() == DesignFeatureKind::WorkPlane
+            && located.input != group
+            && scope.names_record(located.input)
+            && scope.names_record(group)
+            && held.insert(located.input)
+            && places.own.keys != places.source.keys
+    })
+}
+
 /// Whether each stored tool entity of `scope` belongs to one tool of a
 /// `Combine` that stores no cross-document body.
 pub(super) fn combine_tool_entities_hold(scope: &DesignParameterScope) -> bool {
@@ -2060,6 +2076,7 @@ pub(super) fn validate_parameter_scopes(
         check("operand_places", operand_places_hold(scope, &scope_groups));
         check("combine_tool_entities", combine_tool_entities_hold(scope));
         check("combine_tool_places", combine_tool_places_hold(scope));
+        check("input_places", input_places_hold(scope));
         check("unique_index", unique_index);
         if !failed.is_empty() {
             findings.push(Finding {

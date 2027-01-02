@@ -5,7 +5,9 @@ use super::*;
 use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, PlaneValue};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, InputReference, PlaneValue,
+};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -475,12 +477,37 @@ fn a_plane_finds_the_faces_of_another_component_and_keeps_its_own_frame() {
         (slots, losses, plane)
     };
 
-    let midway = input("midway", &[101, 102], serde_json::Value::Null);
-    let (slots, losses, _) = place(midway, &[&[1], &[2]], Vec::new());
-    assert_eq!(slots, [Some(1), Some(2)]);
-    assert!(losses.is_empty(), "{losses:?}");
+    let contexts = |plane: &Construction<kinds::Plane>| {
+        let Some(InputReference::Picks(selection)) = &plane.inputs[0].reference else {
+            panic!("expected picks")
+        };
+        let Picks::Named(members) = &selection.picks else {
+            panic!("expected named picks")
+        };
+        let picks = members.as_slice().iter();
+        picks.map(|pick| pick.context.is_some()).collect::<Vec<_>>()
+    };
+    let elsewhere = cadmpeg_core::json!({"kind": "occurrence", "value": []});
 
-    // The parent lies 2 mm behind the plane, and no face lies there.
+    let mut midway = input("midway", &[101, 102], serde_json::Value::Null);
+    for placed in [false, true] {
+        if placed {
+            for pick in 0..2 {
+                midway["reference"]["value"]["picks"]["value"][pick]["context"] = elsewhere.clone();
+            }
+        }
+        let (slots, losses, plane) = place(midway.clone(), &[&[1], &[2]], Vec::new());
+        assert_eq!(slots, [Some(1), Some(2)]);
+        assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(contexts(&plane), [placed; 2]);
+        let (slots, losses, plane) = place(midway.clone(), &[&[1], &[99]], Vec::new());
+        assert_eq!(slots, [Some(1), None]);
+        assert_code(&losses, F3dLossCode::FeatureDatumElementUnresolved);
+        assert_eq!(contexts(&plane), [placed; 2]);
+    }
+
+    // The parent lies 2 mm behind the plane, and no face lies there. Its pick
+    // then states the parent in the component of the plane.
     let along = cadmpeg_core::json!({"kind": "length", "value": {
         "kind": "parameter", "value": "f3d:model:parameter#d1"
     }});
@@ -493,12 +520,14 @@ fn a_plane_finds_the_faces_of_another_component_and_keeps_its_own_frame() {
             "u_axis": {"x": 0.0, "y": 1.0, "z": 0.0}
         }
     });
+    offset["reference"]["value"]["picks"]["value"][0]["context"] = elsewhere;
     let inferred = F3dLossCode::WorkPlaneOffsetParentInferred
         .note("assumed")
         .about("f3d:model:feature#datum");
     let (slots, losses, plane) = place(offset, &[&[1]], vec![inferred]);
     assert_eq!(slots, [None]);
     assert_code(&losses, F3dLossCode::WorkPlaneOffsetParentInferred);
+    assert_eq!(contexts(&plane), [false]);
     let Some(InputReference::Picks(selection)) = &plane.inputs[0].reference else {
         panic!("expected picks")
     };

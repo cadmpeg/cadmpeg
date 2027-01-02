@@ -154,21 +154,13 @@ fn body_split(in_part: bool, holder: &str, places: &[&str]) -> Document {
 }
 
 /// The body context of the component `uuid`.
-fn body_context(uuid: &str) -> String {
+pub(in crate::design_v11) fn body_context(uuid: &str) -> String {
     uuid.replacen("aaaaaaaa", "cccccccc", 1)
 }
 
-/// The document with the recipe of the tool 101, which names a body of the
-/// component `holder`.
-fn with_body_tool(
-    mut document: Document,
-    holder: &str,
-    owner: cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandOwner,
-) -> Document {
+/// The document whose components store their body contexts.
+pub(in crate::design_v11) fn with_body_contexts(mut document: Document) -> Document {
     use cadmpeg_f3d_native::records::recipes::DesignComponentBodyContext;
-    use cadmpeg_f3d_native::records::topology::body_recipe::{
-        DesignBodyRecipeOperand, DesignComponentBody,
-    };
 
     for space in &mut document.records.design_component_naming_spaces {
         let uuid = body_context(space.context_uuid.as_str());
@@ -179,6 +171,21 @@ fn with_body_tool(
             blob_names: Vec::new(),
         });
     }
+    document
+}
+
+/// The document with the recipe of the tool 101, which names a body of the
+/// component `holder`.
+fn with_body_tool(
+    document: Document,
+    holder: &str,
+    owner: cadmpeg_f3d_native::records::topology::body_recipe::DesignOperandOwner,
+) -> Document {
+    use cadmpeg_f3d_native::records::topology::body_recipe::{
+        DesignBodyRecipeOperand, DesignComponentBody,
+    };
+
+    let mut document = with_body_contexts(document);
     let mut draft = crate::design::test_support::body_recipe_operand_draft(STREAM, SCOPE, 101);
     draft.context_id = body_context(holder).try_into().unwrap();
     draft.owner = owner;
