@@ -4,9 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::sketch::{Derivation, DerivationMode};
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked};
 
@@ -73,15 +71,13 @@ fn admit(
 
 /// The element of another document that the external object `id` stands for.
 fn external_element(id: u32) -> Result<OrderedSelection, CodecError> {
-    let name = NonBlankString::new(format!("{EXTERNAL_CLASS} {id}"))
-        .ok_or_else(|| CodecError::malformed("external source name is blank"))?;
-    Ok(OrderedSelection::one(
-        Anchor::Input,
-        Picked {
-            native: Some(NativeName::text(cadmpeg_ir::codec_id!("solidedge"), name)),
-            ..Picked::new(PickTarget::Native { within: None })
-        },
-    ))
+    let pick = Picked::native_text(
+        PickTarget::Native { within: None },
+        cadmpeg_ir::codec_id!("solidedge"),
+        format!("{EXTERNAL_CLASS} {id}"),
+    )
+    .ok_or_else(|| CodecError::malformed("external source name is blank"))?;
+    Ok(OrderedSelection::one(Anchor::Input, pick))
 }
 
 /// States each result curve of a `CLSID_JOffsetCns2d` record with external
