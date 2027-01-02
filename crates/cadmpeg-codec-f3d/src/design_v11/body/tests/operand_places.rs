@@ -362,3 +362,32 @@ fn a_path_of_a_sketch_line_and_another_entity_is_charged_outside_the_frame_of_th
         );
     }
 }
+
+/// The places of the locators stand, and the Sketch belongs to a component that
+/// stands apart from them.
+#[test]
+fn a_path_of_a_sketch_line_and_another_entity_is_charged_where_the_sketch_stands_apart() {
+    for (z, charged) in [(0.0, false), (5.0, true)] {
+        let mut document = of_root_lines(OF_LINES[0], 0.0, 0.0);
+        let mut other = document.occurrences[0].clone();
+        other.id = occurrence("2");
+        other.prototype = component("m");
+        other.transform = raised(z);
+        document.definitions[0].occurrences.push(other.id.clone());
+        document.occurrences.push(other);
+        document
+            .sketch_components
+            .insert(line_sketch(), component("m"));
+        document.records.design_construction_operand_groups[1] =
+            group(1, 110, &[102, 199], DesignOperandRole::ROLE_0X5);
+        document.records.design_parameter_scopes[0]
+            .operand_places
+            .remove(0);
+        let stated = document.stated();
+        let FeatureOperation::Sweep(sweep) = &stated.operation else {
+            panic!("expected a sweep")
+        };
+        assert!(picks(&sweep.path).iter().all(|pick| pick.context.is_none()));
+        assert_eq!(stated.lost(HOLDER), charged, "{z}: {:?}", stated.losses);
+    }
+}
