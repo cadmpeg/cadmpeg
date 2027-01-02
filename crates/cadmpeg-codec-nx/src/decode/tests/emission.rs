@@ -1231,6 +1231,36 @@ fn a_swept_or_spun_surface_with_a_zero_vector_is_charged() {
 }
 
 #[test]
+fn an_offset_surface_or_trimmed_curve_with_a_field_that_does_not_read_is_charged() {
+    // The node type, its length, and where its first real number is.
+    for (kind, len, real) in [(60, 31, 23), (133, 85, 21)] {
+        let mut stream = topology_partition_stream();
+        let mut node = record(kind, len);
+        put_ref(&mut node, 2, 200);
+        node[18] = b'+';
+        if kind == 60 {
+            node[19] = b'V';
+            node[20] = 1;
+            put_ref(&mut node, 21, 6);
+        } else {
+            put_ref(&mut node, 19, 6);
+        }
+        put_f64(&mut node, real, f64::INFINITY);
+        stream.extend(node);
+        let result = decode_prt(prt_with_partition(&stream));
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("has a field that does not read")),
+            "node type {kind}: {:?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
 fn a_record_with_a_null_support_or_basis_is_charged() {
     // The node type, its length, and where each needed reference is.
     for (kind, len, references) in [

@@ -726,6 +726,37 @@ fn decodes_shape_with_user_fields_and_reports_unverified_delta() {
         .all(|loss| !Shapr3dLossCode::BodyUnreadable.matches(loss)
             && !Shapr3dLossCode::BodyPartial.matches(loss)));
 
+    // A user-field word that is not zero is reported once.
+    let mut set_stream = uf_stream.clone();
+    let last_word = set_stream.len() - 5;
+    set_stream[last_word] = 1;
+    let set_db = sqlite_db_with_tables(&[TableData {
+        name: "Shapes",
+        sql: "CREATE TABLE Shapes(ShapeID BLOB, ShapeData BLOB, Hidden BOOL, ShapeName BLOB)",
+        without_rowid: false,
+        rows: vec![(
+            1,
+            vec![
+                Field::Blob(b"\x05"),
+                Field::Blob(&set_stream),
+                Field::Int(0),
+                Field::Text("UF"),
+            ],
+        )],
+    }]);
+    let set_archive = zip_archive(&[("workspace", &set_db)], true);
+    let set_decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&set_archive), &DecodeOptions::default())
+        .unwrap();
+    let partial: Vec<&str> = set_decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| Shapr3dLossCode::BodyPartial.matches(loss))
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(partial.len(), 1, "{partial:?}");
+
     // A stop is stated at a byte of the stored stream, user-field words included.
     let cut = &uf_stream[..uf_stream.len() - 16];
     let stored = cadmpeg_parasolid::records::PrimaryRecords::read(cut)

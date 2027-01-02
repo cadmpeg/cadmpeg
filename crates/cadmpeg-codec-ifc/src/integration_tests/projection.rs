@@ -679,6 +679,32 @@ fn a_triangulated_face_set_selects_its_points_through_pn_index() {
 }
 
 #[test]
+fn normals_as_many_as_the_pn_index_entries_are_reported_unread() {
+    let body = "\
+        #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+        #2=IFCUNITASSIGNMENT((#1));\n\
+        #10=IFCPROJECT('p',$,'P',$,$,$,$,$,#2);\n\
+        #20=IFCCARTESIANPOINTLIST3D(((9.,9.,9.),(0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n\
+        #21=IFCTRIANGULATEDFACESET(#20,((0.,0.,1.),(0.,0.,1.),(0.,0.,1.)),.F.,((1,2,3)),(2,3,4));\n\
+        #40=IFCSHAPEREPRESENTATION(#9,'Body','Tessellation',(#21));\n\
+        #41=IFCPRODUCTDEFINITIONSHAPE($,$,(#40));\n\
+        #42=IFCWALL('w',$,'W',$,$,$,#41,$);\n\
+        #43=IFCRELAGGREGATES('ra',$,$,$,#10,(#42));\n";
+
+    let (ir, losses) = decode_ir(&synthetic_ifc("IFC4", "2;1", body));
+    let [mesh] = ir.model.tessellations.as_slice() else {
+        panic!("one mesh: {}", ir.model.tessellations.len());
+    };
+    assert!(mesh.vertex_normals().is_empty());
+    let unread: Vec<&str> = losses
+        .iter()
+        .map(|loss| loss.message.as_str())
+        .filter(|message| message.contains("Normals"))
+        .collect();
+    assert_eq!(unread.len(), 1, "{unread:?}");
+}
+
+#[test]
 fn a_file_with_meshes_states_transferred_geometry() {
     let body = "\
         #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
