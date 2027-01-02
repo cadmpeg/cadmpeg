@@ -510,7 +510,7 @@ impl<'ir> Stage<'_, 'ir> {
         if !suspects.is_empty() {
             let results = self.faces(measured, &suspects, Work::Orientation)?;
             for (&(face, _), (result, exhausted)) in suspects.iter().zip(&results) {
-                if !exhausted {
+                if !exhausted && !self.measurer.uses_starved_edge(face, &measured.starved) {
                     if let Some(Err(missing)) = &result.flux {
                         if missing.reason != UnavailableReason::EvaluationWorkExhausted {
                             measured
@@ -600,11 +600,12 @@ impl<'ir> Stage<'_, 'ir> {
 
     fn split_unchartable_suspects(
         &self,
-        measured: &Measured<'ir>,
+        measured: &mut Measured<'ir>,
         faces: &[(&'ir Face, FaceNeeds)],
     ) -> (Vec<(&'ir Face, FaceNeeds)>, Vec<(&'ir Face, FaceNeeds)>) {
         let owners = &self.measurer.owners;
         let placements = self.placements;
+        let in_faces: BTreeSet<&'ir str> = faces.iter().map(|(face, _)| face.id.as_str()).collect();
         let mut shells: BTreeSet<&'ir ShellId> = BTreeSet::new();
         for &(face, _) in faces {
             if let Some(body) = owners.face_body(face) {
@@ -635,11 +636,30 @@ impl<'ir> Stage<'_, 'ir> {
                 };
                 match input.unchartable_rank(face) {
                     Some(0) => {
-                        chosen.insert(face.id.as_str());
-                        fallback = None;
-                        break;
+                        if !in_faces.contains(face.id.as_str())
+                            && !self.measurer.uses_starved_edge(face, &measured.starved)
+                        {
+                            if let Some(Err(missing)) = measured
+                                .faces
+                                .get(face.id.as_str())
+                                .and_then(|prev| prev.flux.as_ref())
+                            {
+                                if missing.reason != UnavailableReason::EvaluationWorkExhausted {
+                                    measured
+                                        .unsummed_shells
+                                        .entry(shell.as_str())
+                                        .or_insert_with(|| missing.clone());
+                                    fallback = None;
+                                    break;
+                                }
+                            }
+                        } else if in_faces.contains(face.id.as_str()) {
+                            chosen.insert(face.id.as_str());
+                            fallback = None;
+                            break;
+                        }
                     }
-                    Some(_) if fallback.is_none() => {
+                    Some(_) if fallback.is_none() && in_faces.contains(face.id.as_str()) => {
                         fallback = Some(face.id.as_str());
                     }
                     _ => {}
@@ -2149,7 +2169,7 @@ mod tests {
         measured.closed = stage.closed(&measured.edges, |_| true);
         let closed = measured.closed.clone();
         stage.origins(&mut measured, &closed);
-        let (suspects, _) = stage.split_unchartable_suspects(&measured, &all_faces);
+        let (suspects, _) = stage.split_unchartable_suspects(&mut measured, &all_faces);
         assert_eq!(
             suspects
                 .iter()

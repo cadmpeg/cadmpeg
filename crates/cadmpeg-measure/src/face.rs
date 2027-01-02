@@ -863,6 +863,13 @@ impl<'ir> FaceInput<'_, 'ir> {
         let Some(surface) = self.owners.surface(face.surface.as_str()) else {
             return Some(0);
         };
+        if self
+            .owners
+            .sampled
+            .is_some_and(|items| items.contains_key(surface.id.as_str()))
+        {
+            return None;
+        }
         match &surface.geometry {
             SurfaceGeometry::Solved(geometry)
                 if matches!(geometry.unplaced(), SolvedSurfaceGeometry::Unknown { .. }) =>
