@@ -415,7 +415,12 @@ pub(in crate::design_v11) fn state_group<O: MemberOrder>(
         return;
     };
     let picks = named(selection);
-    if source.is_of_member() || picks.is_empty() || !picks.iter().all(is_sketch_geometry) {
+    if source.is_of_member() || !picks.iter().any(is_sketch_geometry) {
+        return;
+    }
+    if !picks.iter().all(is_sketch_geometry) {
+        let settled = coincides(places) && stands(places, source);
+        source.sketch_groups.insert(record, settled);
         return;
     }
     let settled = match source.read.profile_reach(places, source.component, picks) {
