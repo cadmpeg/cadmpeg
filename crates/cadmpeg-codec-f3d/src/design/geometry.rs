@@ -79,7 +79,7 @@ const MAX_CROSSING_RUN_MATCH_WORK: usize = 50_000_000;
 // resource-cap: MAX_SUBDIVISIONS = 4
 const MAX_SUBDIVISIONS: usize = 100_000;
 
-// resource-cap: MAX_CACHED_ARRANGEMENT_SPAN_BYTES = 4
+// resource-cap: MAX_CACHED_ARRANGEMENT_SPAN_BYTES = N
 const MAX_CACHED_ARRANGEMENT_SPAN_BYTES: usize = 32 * 1024 * 1024;
 
 type MemberFaceCacheKey = (
@@ -1571,7 +1571,7 @@ impl CachedCurveSpans {
                     continue;
                 };
                 let Some(est_bytes) = estimated_nurbs_spans_bytes(curve).and_then(|bytes| {
-                    bytes.checked_add(std::mem::size_of::<OnceLock<Option<PlanarSpans>>>())
+                    bytes.checked_add(std::mem::size_of::<(usize, OnceLock<Option<PlanarSpans>>)>())
                 }) else {
                     continue;
                 };

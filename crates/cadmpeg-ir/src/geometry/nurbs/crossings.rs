@@ -214,7 +214,8 @@ impl PlanarSpans {
     }
 
     fn of_pieces(pieces: impl IntoIterator<Item = Option<Piece>>) -> Option<Self> {
-        let pieces = pieces.into_iter().collect::<Option<Vec<_>>>()?;
+        let mut pieces = pieces.into_iter().collect::<Option<Vec<_>>>()?;
+        pieces.shrink_to_fit();
         let (first, last) = (pieces.first()?, pieces.last()?);
         Some(Self {
             domain: [first.range[0], last.range[1]],
