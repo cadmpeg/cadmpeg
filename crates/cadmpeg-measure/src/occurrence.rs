@@ -8,8 +8,10 @@
 //! subtree composes the same way downward: an occurrence `C` in the part that
 //! `O` places is placed by `placement(O) ∘ T(C)`. An occurrence without a
 //! stated placement is measured at the origin of its owner, and the space
-//! names it. A body that a subtree member shows is placed by its own transform
-//! first, then by that member's placement. The queried occurrence ignores its
+//! names it. An occurrence whose values the document leaves open is measured as
+//! the records hold it, and the space names what leaves it open. A body that a
+//! subtree member shows is placed by its own transform first, then by that
+//! member's placement. The queried occurrence ignores its
 //! own suppression so it can be measured directly; descendant occurrences in
 //! its subtree respect suppression and inactive definitions.
 
@@ -18,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::placed::{PlacementRefusal, MAX_PLACED_INSTANCES};
-use cadmpeg_ir::queries::{CurrentInstance, Placement, Shows};
+use cadmpeg_ir::queries::{Placement, ShownInstance, Shows, Unsettled};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -31,6 +33,8 @@ pub(crate) struct Space<'ir> {
     pub(crate) report: OccurrenceMeasures,
     pub(crate) placements: BTreeMap<&'ir str, Transform>,
     pub(crate) bodies: BTreeSet<&'ir str>,
+    /// The records that leave an occurrence of the space open.
+    pub(crate) open_by: BTreeSet<Unsettled<'ir>>,
 }
 
 impl Space<'_> {
@@ -112,16 +116,18 @@ pub(crate) fn space<'ir>(
     let mut failure = FirstFailure::default();
     let mut at_origin = AtOrigin::default();
     let path = chain.clone().unwrap_or_else(|| vec![target]);
-    let CurrentInstance {
+    let instance = ir.current_instance(&path)?;
+    let definitions = instance.definitions;
+    let mut open_by = BTreeSet::from_iter(instance.shown.reason());
+    let ShownInstance {
         placements: steps,
         prototype,
         entry,
-        products,
-    } = ir.current_instance(&path)?;
+    } = instance.shown.or_as_held();
     let local =
         |definition: &ProductDefinition| !matches!(definition.storage, Storage::External(_));
     let mut world = None;
-    let entry = entry.map(|entry| (entry, &products.definitions[entry]));
+    let entry = entry.map(|entry| (entry, &definitions[entry]));
     let prototype = entry
         .filter(|(_, shown)| local(shown.stored))
         .map(|_| prototype.as_str());
@@ -188,16 +194,18 @@ pub(crate) fn space<'ir>(
             }
         };
     if let Some((_, shown)) = entry.filter(|_| prototype.is_some()) {
-        place(shown.bodies, world, &mut failure);
+        place(shown.bodies.or_as_held(), world, &mut failure);
     }
     let mut members: Vec<Member<'ir>> = Vec::new();
     let mut pending = VecDeque::from_iter(entry.map(|(entry, _)| (name, entry, world)));
     'subtree: while let Some((parent, entry, placement)) = pending.pop_front() {
-        for child in &products.definitions[entry].occurrences {
+        for child in &definitions[entry].occurrences {
             let child_name = child.stored.id.as_str();
+            open_by.extend(child.state.reason());
+            let child = child.state.or_as_held();
             let shown = match child.shows {
                 Shows::Nothing(_) => continue,
-                Shows::Definition(entry) => Some((entry, &products.definitions[entry])),
+                Shows::Definition(entry) => Some((entry, &definitions[entry])),
                 Shows::Unheld => None,
                 Shows::Cyclic => {
                     failure.note(
@@ -245,7 +253,7 @@ pub(crate) fn space<'ir>(
                     })
                     .ok()
             });
-            let child_bodies = held.map_or(&[][..], |(_, shown)| shown.bodies);
+            let child_bodies = held.map_or(&[][..], |(_, shown)| shown.bodies.or_as_held());
             place(child_bodies, child_placement, &mut failure);
             members.push(Member {
                 occurrence: child_name,
@@ -302,6 +310,7 @@ pub(crate) fn space<'ir>(
         },
         placements,
         bodies,
+        open_by,
     })
 }
 

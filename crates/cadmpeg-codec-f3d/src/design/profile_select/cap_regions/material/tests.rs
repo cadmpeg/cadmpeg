@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{PlaneFrame, Sampled};
-use super::{changed_regions, outlines, Change};
+use super::{changed_regions, outlines, Change, Undecided};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
 use crate::design::profile_select::ring_names::RingNames;
@@ -260,7 +260,7 @@ fn regions_with_names(
     travel: &ExtrudeTravel,
     names: Option<&RingNames>,
 ) -> Option<(Vec<SketchProfileRegion>, usize)> {
-    regions_after(entities, states.into(), travel, names)
+    regions_by(entities, states.into(), travel, (names, Undecided::Refused))
 }
 
 /// As [`regions_with_names`], for a step from the first of `states` to the last
@@ -270,6 +270,17 @@ fn regions_after(
     states: Vec<(AsmHistoricalTopology, Vec<AsmEntityVersion>)>,
     travel: &ExtrudeTravel,
     names: Option<&RingNames>,
+) -> Option<(Vec<SketchProfileRegion>, usize)> {
+    regions_by(entities, states, travel, (names, Undecided::Refused))
+}
+
+/// As [`regions_after`], with the given reading of the regions that the names
+/// decide neither way.
+fn regions_by(
+    entities: &[SketchEntity],
+    states: Vec<(AsmHistoricalTopology, Vec<AsmEntityVersion>)>,
+    travel: &ExtrudeTravel,
+    rings: (Option<&RingNames>, Undecided),
 ) -> Option<(Vec<SketchProfileRegion>, usize)> {
     let last = i64::try_from(states.len()).unwrap();
     let states = (1..)
@@ -308,7 +319,7 @@ fn regions_after(
             },
             (last, 1),
             travel,
-            names,
+            rings,
         )
     })
     .unwrap()?;
