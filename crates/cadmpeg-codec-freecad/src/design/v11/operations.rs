@@ -171,8 +171,7 @@ fn termination_limit<A, Q>(
     }
 }
 
-/// The span of a feature that runs to both sides of its sketch, where the limit
-/// is an amount or the whole part.
+/// The span of a feature that runs to both sides of its sketch.
 fn extent_span<S, Q: Clone>(
     extent: &crate::design::operand::ReadExtent<S>,
     mut limit: impl FnMut(&S, bool, &mut Vec<&'static str>) -> Limit<Q>,
@@ -188,6 +187,9 @@ fn extent_span<S, Q: Clone>(
         ReadExtent::Symmetric(side) => match limit(side, false, dropped) {
             Limit::Amount(amount) => Some(Span::symmetric(amount, SymmetricMeasure::Total)),
             Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
+            other @ (Limit::Next | Limit::Last | Limit::ToPlane(_) | Limit::ToGeometry { .. }) => {
+                Some(Span::symmetric_limit(other))
+            }
             _ => {
                 dropped.push("mirrored termination");
                 None

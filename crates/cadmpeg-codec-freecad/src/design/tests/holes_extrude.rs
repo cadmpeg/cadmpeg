@@ -1280,4 +1280,129 @@ fn pad_up_to_last_with_taper_has_no_draft() {
     );
 }
 
+#[test]
+fn midplane_pad_and_pocket_keep_non_length_terminations() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="10">
+ <Object type="Sketcher::SketchObject" name="Sketch" id="1"/>
+ <Object type="Part::Box" name="Target" id="2"/>
+ <Object type="PartDesign::Pad" name="PadLast" id="3"/>
+ <Object type="PartDesign::Pad" name="PadFirst" id="4"/>
+ <Object type="PartDesign::Pad" name="PadFace" id="5"/>
+ <Object type="PartDesign::Pad" name="PadShape" id="6"/>
+ <Object type="PartDesign::Pocket" name="PocketAll" id="7"/>
+ <Object type="PartDesign::Pocket" name="PocketFirst" id="8"/>
+ <Object type="PartDesign::Pocket" name="PocketFace" id="9"/>
+ <Object type="PartDesign::Pocket" name="PocketShape" id="10"/>
+</Objects>
+<ObjectData Count="10">
+ <Object name="Sketch"><Properties Count="0"/></Object>
+ <Object name="Target"><Properties Count="3">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="PadLast"><Properties Count="3">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="1"/></Property>
+  <Property name="Midplane" type="App::PropertyBool"><Bool value="true"/></Property>
+ </Properties></Object>
+ <Object name="PadFirst"><Properties Count="3">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="2"/></Property>
+  <Property name="Midplane" type="App::PropertyBool"><Bool value="true"/></Property>
+ </Properties></Object>
+ <Object name="PadFace"><Properties Count="4">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="3"/></Property>
+  <Property name="Midplane" type="App::PropertyBool"><Bool value="true"/></Property>
+  <Property name="UpToFace" type="App::PropertyLinkSub"><LinkSub value="Target" count="1"><Sub value="Face1"/></LinkSub></Property>
+ </Properties></Object>
+ <Object name="PadShape"><Properties Count="4">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="5"/></Property>
+  <Property name="Midplane" type="App::PropertyBool"><Bool value="true"/></Property>
+  <Property name="UpToShape" type="App::PropertyLinkSub"><LinkSub value="Target" count="1"><Sub value="Face2"/></LinkSub></Property>
+ </Properties></Object>
+ <Object name="PocketAll"><Properties Count="3">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="1"/></Property>
+  <Property name="Midplane" type="App::PropertyBool"><Bool value="true"/></Property>
+ </Properties></Object>
+ <Object name="PocketFirst"><Properties Count="3">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="2"/></Property>
+  <Property name="Midplane" type="App::PropertyBool"><Bool value="true"/></Property>
+ </Properties></Object>
+ <Object name="PocketFace"><Properties Count="4">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="3"/></Property>
+  <Property name="Midplane" type="App::PropertyBool"><Bool value="true"/></Property>
+  <Property name="UpToFace" type="App::PropertyLinkSub"><LinkSub value="Target" count="1"><Sub value="Face1"/></LinkSub></Property>
+ </Properties></Object>
+ <Object name="PocketShape"><Properties Count="4">
+  <Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="5"/></Property>
+  <Property name="Midplane" type="App::PropertyBool"><Bool value="true"/></Property>
+  <Property name="UpToShape" type="App::PropertyLinkSub"><LinkSub value="Target" count="1"><Sub value="Face2"/></LinkSub></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("decodes");
+    let extrude = |name: &str| {
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .unwrap();
+        let Operation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("{name}");
+        };
+        extrude
+    };
+    assert!(
+        matches!(
+            &extrude("PocketAll").span,
+            Some(Span::Between { start, end })
+                if matches!(start.as_ref(), Limit::ThroughAll)
+                    && matches!(end.as_ref(), Limit::ThroughAll)
+        ),
+        "PocketAll: {:?}",
+        extrude("PocketAll").span
+    );
+    for (name, expected) in [
+        ("PadLast", "last"),
+        ("PadFirst", "next"),
+        ("PadFace", "geometry"),
+        ("PadShape", "geometry"),
+        ("PocketFirst", "next"),
+        ("PocketFace", "geometry"),
+        ("PocketShape", "geometry"),
+    ] {
+        let span = &extrude(name).span;
+        let Some(Span::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(limit),
+        }) = span
+        else {
+            panic!("{name}: expected symmetric limit, got {span:?}");
+        };
+        match (expected, limit.as_ref()) {
+            ("last", Limit::Last)
+            | ("next", Limit::Next)
+            | ("geometry", Limit::ToGeometry { .. }) => {}
+            _ => panic!("{name}: unexpected limit {limit:?}"),
+        }
+    }
+}
+
 mod remaining;
