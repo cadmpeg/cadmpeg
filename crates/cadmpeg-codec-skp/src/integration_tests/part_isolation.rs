@@ -3,9 +3,9 @@
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{LimitScope, ResourceLimits};
+use cadmpeg_core::decode::{DecodePolicy, LimitScope, ResourceLimits};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use cadmpeg_test_support::zip_fixture::{archive, deflate_stored_block, RawEntry, DEFLATE};
 
 use crate::loss::SkpLossCode;
@@ -85,10 +85,15 @@ fn per_expand_limit_on_meta_dat_preserves_model_and_session() {
             RawEntry::stored("model.dat", &model),
         ],
     );
-    let options = DecodeOptions::default().with_limits(ResourceLimits {
-        max_decompressed_bytes_per_expand: 1024,
-        ..ResourceLimits::default()
-    });
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_decompressed_bytes_per_expand: 1024,
+                ..ResourceLimits::default()
+            },
+        },
+        ..DecodeOptions::default()
+    };
     let result = SkpCodec.decode(&mut Cursor::new(&bytes), &options).unwrap();
     let attrs = &result.ir().source.as_ref().unwrap().attributes;
     assert_eq!(attrs["skp.version"], "24.0.1");
@@ -114,10 +119,15 @@ fn damaged_model_section_preserves_sibling_sections() {
     let axes = vec![0_u8; 96];
     let model = build_model_dat(&[(0x01F9, &bad_camera), (0x01FB, &axes)]);
     let bytes = build_vff_skp("24.0.1", 1, 17, &[("model.dat", &model)]);
-    let options = DecodeOptions::default().with_limits(ResourceLimits {
-        max_recursion_depth: 4,
-        ..ResourceLimits::default()
-    });
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_recursion_depth: 4,
+                ..ResourceLimits::default()
+            },
+        },
+        ..DecodeOptions::default()
+    };
     let result = SkpCodec.decode(&mut Cursor::new(&bytes), &options).unwrap();
     let attrs = &result.ir().source.as_ref().unwrap().attributes;
     assert_eq!(attrs["skp.version"], "24.0.1");
@@ -155,17 +165,23 @@ fn classic_damaged_version_map_and_thumbnail_preserve_header() {
 fn session_scoped_limits_propagate_out_of_skp_decode() {
     let model = build_model_dat(&[]);
     let bytes = build_vff_skp("24.0.1", 1, 17, &[("model.dat", &model)]);
-    let options = DecodeOptions::default().with_limits(ResourceLimits {
-        max_input_bytes: 0,
-        ..ResourceLimits::default()
-    });
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_input_bytes: 0,
+                ..ResourceLimits::default()
+            },
+        },
+        ..DecodeOptions::default()
+    };
     let error = SkpCodec
         .decode(&mut Cursor::new(&bytes), &options)
         .unwrap_err();
     assert!(
         matches!(
             error,
-            CodecError::ResourceLimit(limit) if limit.scope == LimitScope::Session
+            DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+                if limit.scope == LimitScope::Session
         ),
         "expected Session-scoped ResourceLimit, got {error:?}"
     );

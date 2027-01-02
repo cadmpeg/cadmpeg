@@ -491,14 +491,14 @@ pub(crate) fn read_vff_model(
         &mut state.model,
         &mut xml_count,
         &mut texture_count,
-    );
+    )?;
     load_style_xmls(
         ctx,
         snapshot,
         &mut state.model,
         state.working_style_name.as_deref(),
         &mut xml_count,
-    );
+    )?;
     summarize_diagnostics(&state, meta, losses);
 
     Ok(Some((state.model, summary)))
