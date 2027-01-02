@@ -203,8 +203,11 @@ pub(crate) fn summary(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
-    let work_bytes = root.window().len().checked_mul(4).unwrap_or(usize::MAX);
-    let work = WorkBudget::new(MAX_PARSE_WORK.max(work_bytes));
+    let input_len = root.window().len();
+    let work_bytes = input_len
+        .checked_mul(4)
+        .map_or(input_len, |scaled| MAX_PARSE_WORK.max(scaled));
+    let work = WorkBudget::new(work_bytes);
     let parsed = parse(ctx, root, &work)?;
     let declared = declared_entries(&parsed);
 

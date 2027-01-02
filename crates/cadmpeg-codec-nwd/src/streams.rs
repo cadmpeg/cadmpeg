@@ -212,8 +212,10 @@ pub(crate) fn scan_body(
     let scan_len = total_body_len.min(MAX_BODY_SCAN_BYTES);
     let scan_end = body_start.checked_add(scan_len).unwrap_or(full.len());
 
-    let budget_floor = scan_len.checked_mul(2).unwrap_or(usize::MAX);
-    let work = WorkBudget::new(MAX_CONTAINER_WORK.max(budget_floor));
+    let budget = scan_len
+        .checked_mul(2)
+        .map_or(scan_len, |doubled| MAX_CONTAINER_WORK.max(doubled));
+    let work = WorkBudget::new(budget);
     let mut result = StreamScanResult {
         body_len: total_body_len,
         scan_capped: total_body_len > MAX_BODY_SCAN_BYTES,
