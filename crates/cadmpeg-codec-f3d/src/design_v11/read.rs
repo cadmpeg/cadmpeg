@@ -3904,6 +3904,67 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// The curves of the one loop that the profile selection `record` of `scope`
+    /// picks in a spatial Sketch, each of them whole and in stored order.
+    /// `None` where the Sketch is known to lie in another component than
+    /// `component`, that of the feature.
+    pub(super) fn spatial_selection_loop(
+        &self,
+        scope: &'a DesignParameterScope,
+        component: Option<&ProductDefinitionId>,
+        record: u32,
+    ) -> Option<Vec<&'a SketchEntity<Spatial>>> {
+        let stream = native_stream(&scope.id)?;
+        let selection = Self::by_scope_record(scope, record, &self.index.profile_curves)?;
+        if !selection.valid_layout()
+            || selection.reference_lost()
+            || !selection.complete_loop_groups()
+        {
+            return None;
+        }
+        let owner = selection.owner_text.parse::<u32>().ok()?;
+        let PickTarget::Native {
+            within: Some(NativeOwner::SpatialSketch(sketch)),
+        } = self.within(stream, u64::from(owner))?
+        else {
+            return None;
+        };
+        let holder = self
+            .spatial_sketch_owners
+            .get(&sketch)
+            .and_then(|owner| self.sketch_owner_components.get(*owner));
+        if holder
+            .zip(component)
+            .is_some_and(|(holder, component)| holder != component)
+        {
+            return None;
+        }
+        let mut regions = selection.regions();
+        let (Some(region), None) = (regions.next(), regions.next()) else {
+            return None;
+        };
+        let [only] = region.as_slice() else {
+            return None;
+        };
+        only.entries
+            .iter()
+            .map(|entry| {
+                let name = crate::design::sketch_curves::CurveName::of_entry(
+                    stream,
+                    owner,
+                    entry.primary_id,
+                    entry.secondary_id,
+                );
+                let curve = self.index.curves.sole(name)?;
+                let PickTarget::SpatialSketchEntity(id) = self.sketch_entity(&curve.id)? else {
+                    return None;
+                };
+                let entity = *self.spatial_entities_by_id.get(&id)?;
+                (entity.sketch == sketch).then_some(entity)
+            })
+            .collect()
+    }
+
     /// A point of the plane of the spatial Sketch curves that `scope` selects.
     fn spatial_profile_point(&self, scope: &'a DesignParameterScope) -> Option<FinitePoint3> {
         let DesignSelectedProfile::SpatialEntities(entities) = self.resolved_profile(scope)? else {

@@ -17,6 +17,8 @@ use super::read::{Read, Together};
 use crate::design::patch::{self, Bounds, Condition};
 use cadmpeg_f3d_native::records::feature::surface_ops::DesignSurfacePatchNormalState;
 
+mod spatial_loop;
+
 pub(super) fn patch(
     ctx: &DecodeContext<'_>,
     source: &mut Source<'_>,
@@ -39,14 +41,28 @@ pub(super) fn patch(
     }
     let bounds = match &stored.bounds {
         Some(Bounds::Sketch(groups)) => {
+            let loops = groups
+                .iter()
+                .map(|group| spatial_loop::of_group(ctx, source, group))
+                .collect::<Result<Vec<_>, _>>()?;
             let mut listed = Listed::default();
-            let complete = groups.iter().all(|group| {
+            let complete = groups.iter().zip(&loops).all(|(group, held)| {
+                // The curves of several loops in one list do not keep the
+                // loops apart.
+                if let (Some(held), [_]) = (held, loops.as_slice()) {
+                    listed.add::<Ordered>(held.picks(), Together::Alone);
+                    return true;
+                }
                 let Some(profile) = source.read.profile::<Ordered>(scope, group, None) else {
                     return false;
                 };
                 match profile.picks {
                     Picks::Named(members) => {
-                        listed.add::<Ordered>(members.into_vec(), Together::Alone);
+                        let mut picks = members.into_vec();
+                        if let (Some(held), [pick]) = (held, picks.as_mut_slice()) {
+                            pick.witness = Some(held.witness());
+                        }
+                        listed.add::<Ordered>(picks, Together::Alone);
                     }
                     // A boundary group that selects more than its members name.
                     Picks::Rule {
