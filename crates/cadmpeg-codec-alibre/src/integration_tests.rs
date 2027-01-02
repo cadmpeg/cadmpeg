@@ -1285,3 +1285,138 @@ fn a_loft_measures_the_volume_of_its_step_twin() {
         [LOFT_HALF_WIDTH, LOFT_HALF_WIDTH, LOFT_HEIGHT],
     );
 }
+
+#[test]
+fn damaged_sab_stream_preserves_step_history_and_records_given_up_part() {
+    let patched = with_sab(BOX, |stream| {
+        let kernel = crate::dialect::kernel_stream(stream).expect("valid ACIS header");
+        for byte in &mut stream[kernel.records_at..] {
+            *byte = 0xff;
+        }
+    });
+    let result = decode(&patched);
+    assert!(!result.report().geometry_transferred());
+    assert!(result.ir().geometry.bodies.is_empty());
+    assert!(
+        !result.ir().design.features.is_empty(),
+        "STEP_DATA history should survive a damaged SAB_DATA record stream"
+    );
+    let unreadable = cadmpeg_ir::unknown::part::Cause::Unreadable.kind();
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| { loss.code == unreadable && loss.message.contains("alibre:SAB_DATA") }),
+        "expected unreadable given-up part for alibre:SAB_DATA: {:?}",
+        result.report().losses
+    );
+    assert!(
+        !loss_kinds(&result).contains(&AlibreLossCode::GeometryFramedWithoutCarriers.kind()),
+        "given-up SAB_DATA should not also report framed-without-carriers"
+    );
+    let unknowns = result
+        .ir()
+        .native
+        .own(cadmpeg_ir::codec::Codec::native_token(&AlibreCodec))
+        .and_then(|ns| ns.arenas().get("unknowns"))
+        .expect("unknowns arena");
+    assert!(
+        unknowns
+            .iter()
+            .any(|record| record.id().starts_with("alibre:source:part#")),
+        "expected given-up part stub in unknowns arena"
+    );
+}
+
+#[test]
+fn unreadable_sab_and_step_streams_both_give_up_cleanly() {
+    let patched = with_sab(BOX, |stream| {
+        let kernel = crate::dialect::kernel_stream(stream).expect("valid ACIS header");
+        for byte in &mut stream[kernel.records_at..] {
+            *byte = 0xff;
+        }
+    });
+    let keyword = b"\nDATA;";
+    let at = patched
+        .windows(keyword.len())
+        .position(|window| window == keyword)
+        .unwrap();
+    let mut both_bad = patched;
+    both_bad[at + 4] = b'X';
+    let result = decode(&both_bad);
+    assert!(!result.report().geometry_transferred());
+    assert!(result.ir().design.features.is_empty());
+    let unreadable = cadmpeg_ir::unknown::part::Cause::Unreadable.kind();
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == unreadable && loss.message.contains("alibre:SAB_DATA")));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == unreadable && loss.message.contains("alibre:STEP_DATA")));
+    assert!(loss_kinds(&result).contains(&AlibreLossCode::HistoryStreamUnread.kind()));
+}
+
+#[test]
+fn corrupt_sab_fat_chain_preserves_step_history() {
+    let sectors = sab_sectors(BOX);
+    let mut patched = BOX.to_vec();
+    // Corrupt the last FAT entry of SAB_DATA so opening the stream fails.
+    patched[sectors.last_fat_entry..sectors.last_fat_entry + 4]
+        .copy_from_slice(&0xffff_fff0_u32.to_le_bytes());
+    let result = decode(&patched);
+    assert!(!result.report().geometry_transferred());
+    assert!(
+        !result.ir().design.features.is_empty(),
+        "STEP_DATA history should survive an unreadable SAB_DATA stream"
+    );
+    let unreadable = cadmpeg_ir::unknown::part::Cause::Unreadable.kind();
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == unreadable && loss.message.contains("alibre:SAB_DATA")),
+        "{:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn readable_part_recovers_part_scope_and_propagates_session_scope() {
+    use cadmpeg_core::decode::{LimitScope, ResourceLimit};
+
+    let arena = DecodeArena::new();
+    let mut part_policy = DecodePolicy::default();
+    part_policy.limits.max_recursion_depth = 0;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &part_policy).unwrap();
+
+    let recovered = crate::container::readable_part(&ctx, || {
+        let _depth = ctx.enter_nested("synthetic part nesting")?;
+        Ok(())
+    });
+    assert_eq!(recovered.unwrap(), None);
+    assert!(
+        ctx.resource_refusal().is_none(),
+        "part-scoped refusal must not fuse the session"
+    );
+
+    let mut session_policy = DecodePolicy::default();
+    session_policy.limits.max_entities = 0;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &session_policy).unwrap();
+    let fatal = crate::container::readable_part(&ctx, || {
+        ctx.charge_entities(1, "synthetic session cap")?;
+        Ok(())
+    });
+    assert!(matches!(
+        fatal,
+        Err(cadmpeg_core::CodecError::ResourceLimit(ResourceLimit {
+            scope: LimitScope::Session,
+            ..
+        }))
+    ));
+}

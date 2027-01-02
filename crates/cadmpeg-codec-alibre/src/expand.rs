@@ -9,7 +9,6 @@
 //! definition, with the loss that says so.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::error::readable;
 use cadmpeg_core::text::{is_guid_hyphenated, NamedCount};
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,7 +52,7 @@ use crate::assembly::{
 };
 use crate::configurations;
 use crate::container::{
-    AlibreContainer, DocumentKind, CONSTITUENTS_STREAM, LIGHT_CONFIGURATION_STREAM,
+    readable_part, AlibreContainer, DocumentKind, CONSTITUENTS_STREAM, LIGHT_CONFIGURATION_STREAM,
     PROPERTIES_STREAM, STEP_STREAM, VERSION_STREAM,
 };
 use crate::dialect::classify_assembly;
@@ -197,12 +196,12 @@ pub(crate) fn decode_assembly<'a>(
     }
     facts.configurations = configurations::stated(&part);
     let own = own_reference(ctx, container)?;
-    let prop_meta = readable(container.stream(ctx, PROPERTIES_STREAM))?
+    let prop_meta = readable_part(ctx, || container.stream(ctx, PROPERTIES_STREAM))?
         .and_then(|stream| crate::properties::read_and_verify(stream, &part, false));
-    let light_config_carried = readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?
-        .is_some_and(|stream| {
-            crate::light_config::is_carried(stream, &part, DocumentKind::Assembly)
-        });
+    let light_config_carried =
+        readable_part(ctx, || container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?.is_some_and(
+            |stream| crate::light_config::is_carried(stream, &part, DocumentKind::Assembly),
+        );
     let version_carried = own
         .as_ref()
         .is_some_and(|record| record.is_carried_version(2));
@@ -225,8 +224,8 @@ pub(crate) fn decode_assembly<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    let constituents =
-        readable(container.stream(ctx, CONSTITUENTS_STREAM))?.map(references::constituents);
+    let constituents = readable_part(ctx, || container.stream(ctx, CONSTITUENTS_STREAM))?
+        .map(references::constituents);
     let mut carried = Vec::new();
     if constituents
         .as_ref()
@@ -243,7 +242,7 @@ pub(crate) fn decode_assembly<'a>(
     if light_config_carried {
         carried.push(LIGHT_CONFIGURATION_STREAM);
     }
-    losses.extend(container.undecoded_streams_loss(ctx, &carried));
+    losses.extend(container.undecoded_streams_loss(ctx, &carried)?);
     losses.extend(
         constituents
             .as_ref()
@@ -503,7 +502,7 @@ fn own_reference<'a>(
     ctx: &DecodeContext<'a>,
     container: &AlibreContainer<'a>,
 ) -> Result<Option<references::Record>, CodecError> {
-    Ok(readable(container.stream(ctx, VERSION_STREAM))?.and_then(references::version))
+    Ok(readable_part(ctx, || container.stream(ctx, VERSION_STREAM))?.and_then(references::version))
 }
 
 fn reference_losses(
