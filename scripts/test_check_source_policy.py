@@ -2166,5 +2166,102 @@ mod tests {
         self.assertEqual(self.findings("unchecked_integer_method"), [])
 
 
+class AllocationBoundariesTests(TempSourceCase):
+    def write_workspace(self, crates: tuple[str, ...] = ("cadmpeg-a", "cadmpeg-b", "cadmpeg-test-support")) -> None:
+        members = ", ".join(f'"crates/{crate}"' for crate in crates)
+        self.write("Cargo.toml", f'[workspace]\nmembers = [{members}]\n')
+        for crate in crates:
+            self.write(f"crates/{crate}/Cargo.toml", f'[package]\nname = "{crate}"\n')
+
+    def test_valid_manifest_and_attribute_forms_pass(self) -> None:
+        self.write_workspace()
+        self.write("crates/cadmpeg-a/src/deny.rs", "#![deny(clippy::disallowed_methods)]\n")
+        self.write("crates/cadmpeg-a/src/warn.rs", "#![warn(clippy::indexing_slicing, clippy::disallowed_methods)]\n")
+        self.write("crates/cadmpeg-a/src/cfg.rs",
+                   "// doc\n#![cfg_attr(not(test), deny(clippy::disallowed_methods))]\n")
+        self.write("crates/cadmpeg-b/src/lib.rs", "pub fn ok() {}\n")
+        self.write(
+            "docs/allocation-boundaries.toml",
+            'require_all_crates = true\n\n'
+            '[cadmpeg-a]\nmodules = ["src/cfg.rs", "src/deny.rs", "src/warn.rs"]\n\n'
+            '[cadmpeg-b]\nexempt = "not yet migrated to clippy::disallowed_methods"\n',
+        )
+        self.assertEqual(self.findings("allocation_boundaries"), [])
+        self.assertEqual(self.findings("lint_suppression"), [])
+
+    def test_rejects_bad_manifest_and_missing_or_misplaced_attrs(self) -> None:
+        self.write_workspace(("cadmpeg-a", "cadmpeg-b"))
+        cases = {
+            "src/missing.rs": "pub fn f() {}\n",
+            "src/outer.rs": "#[deny(clippy::disallowed_methods)]\npub fn f() {}\n",
+            "src/gated_only.rs": "#![cfg_attr(test, deny(clippy::disallowed_methods))]\n",
+            "src/nested.rs": "mod inner { #![deny(clippy::disallowed_methods)] }\n",
+            "src/after_item.rs": "pub fn f() {}\n#![deny(clippy::disallowed_methods)]\n",
+        }
+        for rel, body in cases.items():
+            self.write(f"crates/cadmpeg-a/{rel}", body)
+        listed = ", ".join(f'"{rel}"' for rel in sorted(cases))
+        self.write(
+            "docs/allocation-boundaries.toml",
+            f'require_all_crates = true\n\n[cadmpeg-a]\nmodules = [{listed}, "src/missing.rs"]\n',
+        )
+        findings = self.findings("allocation_boundaries")
+        self.assertEqual(
+            {item.path for item in findings},
+            {*(f"crates/cadmpeg-a/{rel}" for rel in cases), "docs/allocation-boundaries.toml"},
+        )
+        messages = [item.message for item in findings if item.path == "docs/allocation-boundaries.toml"]
+        self.assertTrue(any("duplicate" in msg for msg in messages), messages)
+        self.assertTrue(any("cadmpeg-b" in msg for msg in messages), messages)
+
+
+class IndexingBoundariesTests(TempSourceCase):
+    def write_workspace(self, crates: tuple[str, ...] = ("cadmpeg-a", "cadmpeg-b", "cadmpeg-test-support")) -> None:
+        members = ", ".join(f'"crates/{crate}"' for crate in crates)
+        self.write("Cargo.toml", f'[workspace]\nmembers = [{members}]\n')
+        for crate in crates:
+            self.write(f"crates/{crate}/Cargo.toml", f'[package]\nname = "{crate}"\n')
+
+    def test_valid_manifest_and_attribute_forms_pass(self) -> None:
+        self.write_workspace()
+        self.write("crates/cadmpeg-a/src/deny.rs", "#![deny(clippy::indexing_slicing)]\n")
+        self.write("crates/cadmpeg-a/src/warn.rs", "#![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]\n")
+        self.write("crates/cadmpeg-a/src/cfg.rs",
+                   "// doc\n#![cfg_attr(not(test), deny(clippy::indexing_slicing))]\n")
+        self.write("crates/cadmpeg-b/src/lib.rs", "pub fn ok() {}\n")
+        self.write(
+            "docs/indexing-boundaries.toml",
+            'require_all_crates = true\n\n'
+            '[cadmpeg-a]\nmodules = ["src/cfg.rs", "src/deny.rs", "src/warn.rs"]\n\n'
+            '[cadmpeg-b]\nexempt = "not yet migrated to clippy::indexing_slicing"\n',
+        )
+        self.assertEqual(self.findings("indexing_boundaries"), [])
+        self.assertEqual(self.findings("lint_suppression"), [])
+
+    def test_rejects_bad_manifest_and_missing_or_misplaced_attrs(self) -> None:
+        self.write_workspace(("cadmpeg-a", "cadmpeg-b"))
+        cases = {
+            "src/missing.rs": "pub fn f() {}\n",
+            "src/outer.rs": "#[warn(clippy::indexing_slicing)]\npub fn f() {}\n",
+            "src/gated_only.rs": "#![cfg_attr(test, warn(clippy::indexing_slicing))]\n",
+            "src/after_item.rs": "pub fn f() {}\n#![warn(clippy::indexing_slicing)]\n",
+        }
+        for rel, body in cases.items():
+            self.write(f"crates/cadmpeg-a/{rel}", body)
+        listed = ", ".join(f'"{rel}"' for rel in sorted(cases))
+        self.write(
+            "docs/indexing-boundaries.toml",
+            f'require_all_crates = true\n\n[cadmpeg-a]\nmodules = [{listed}, "src/stale.rs"]\n',
+        )
+        findings = self.findings("indexing_boundaries")
+        self.assertEqual(
+            {item.path for item in findings},
+            {*(f"crates/cadmpeg-a/{rel}" for rel in cases), "docs/indexing-boundaries.toml"},
+        )
+        messages = [item.message for item in findings if item.path == "docs/indexing-boundaries.toml"]
+        self.assertTrue(any("Stale entry" in msg for msg in messages), messages)
+        self.assertTrue(any("cadmpeg-b" in msg for msg in messages), messages)
+
+
 if __name__ == "__main__":
     unittest.main()
