@@ -11,7 +11,7 @@ use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    ConstructionInput, InputReference, PlaneValue, Relation, ScalarDimension, Subject,
+    AxisValue, ConstructionInput, InputReference, PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -27,6 +27,7 @@ use cadmpeg_ir::units::Tolerances;
 use super::body::{self, Source};
 use super::{read, selections};
 use crate::design::datum::{axis, position, Frame};
+use crate::design::decode::operands::datum_inputs::CENTER_OF_FACE;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::datum_input::DesignDatumInput;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -1359,7 +1360,11 @@ pub(super) fn axis(
         "the line of the axis or a point of its inputs",
     );
     for input in &mut axis.inputs {
-        name_sketch_point(input, source);
+        name_input(input, source, |held| sketch_point(held, source));
+    }
+    if name_sketch_normal(&mut axis, source) {
+        let assumed = F3dLossCode::FeatureWorkAxisNormalAtPointRolesAssumed.kind();
+        source.assumed.retain(|loss| loss.code != assumed);
     }
     Ok(Some(datum(
         DatumElement::Axis(Construction::new(axis.inputs, axis.line)),
@@ -1367,35 +1372,95 @@ pub(super) fn axis(
     )))
 }
 
-fn name_sketch_point(input: &mut ConstructionInput, source: &Source<'_>) {
+/// Name the Sketch whose plane the first input of an axis selects, where the
+/// stored line runs along the normal of the Sketch and through the point that
+/// the second input selects. Whether it names one.
+fn name_sketch_normal(axis: &mut axis::Axis, source: &Source<'_>) -> bool {
+    let (Some(line), [plane, point]) = (axis.line.as_ref(), axis.inputs.as_mut_slice()) else {
+        return false;
+    };
+    let point = &*point;
+    plane.role.is_some()
+        && name_input(plane, source, |held| {
+            sketch_normal(held.sketch_scope_record_index?, line, point, source)
+        })
+}
+
+fn sketch_normal(
+    record: u32,
+    line: &AxisValue,
+    point: &ConstructionInput,
+    source: &Source<'_>,
+) -> Option<PickTarget> {
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    use cadmpeg_ir::math::portable::Portable;
+
+    let Some(InputReference::Picks(selection)) = &point.reference else {
+        return None;
+    };
+    let point = source.read.point_position(selection)?.get();
+    let owner = &source.read.scope(source.scope, record)?.product_owner;
+    let (sketch, feature, frame) = source.read.sketch_for_scope(source.scope, record)?;
+    if *owner != source.scope.product_owner
+        || !source.read.precedes_if_ordered(&feature, source.feature)
+    {
+        return None;
+    }
+    let tolerances = source.read.tolerances;
+    let (normal, direction) = (Vector3::from(frame.z_axis), Vector3::from(line.direction));
+    let origin = line.origin.get();
+    let beside = cadmpeg_ir::design::sketch_measure::Straight::new(
+        Vector3::new(origin.x, origin.y, origin.z),
+        direction,
+    )
+    .distance(Vector3::new(point.x, point.y, point.z));
+    (direction.dot(normal) > 0.0
+        && direction.cross(normal).norm() <= tolerances.angular.get().portable_sin()
+        && beside <= tolerances.linear.get())
+    .then_some(PickTarget::SketchFrame {
+        sketch,
+        entity: PrincipalEntity::XyPlane,
+    })
+}
+
+/// Give the one pick of `input` the target that `target` reads from the
+/// selection of its record. Whether it reads one.
+fn name_input(
+    input: &mut ConstructionInput,
+    source: &Source<'_>,
+    target: impl FnOnce(&DesignDatumInput) -> Option<PickTarget>,
+) -> bool {
     let Some(InputReference::Picks(selection)) = &mut input.reference else {
-        return;
+        return false;
     };
     let Picks::Named(members) = &mut selection.picks else {
-        return;
+        return false;
     };
     let [pick] = members.as_slice() else {
-        return;
+        return false;
     };
     let Some(NativeNameValue::Integers(record)) = pick.native.as_ref().map(|name| &name.value)
     else {
-        return;
+        return false;
     };
     let target = source
         .scope
         .datum_inputs
         .iter()
         .find(|held| record.as_slice() == [i64::from(held.record_index)])
-        .and_then(|held| sketch_point(held, source));
-    if let Some(target) = target {
-        let named = Picked {
-            target,
-            ..pick.clone()
-        };
-        if let Ok(named) = Members::new(vec![named]) {
-            *members = named;
-        }
-    }
+        .and_then(target);
+    let Some(target) = target else {
+        return false;
+    };
+    let named = Picked {
+        target,
+        ..pick.clone()
+    };
+    let Ok(named) = Members::new(vec![named]) else {
+        return false;
+    };
+    *members = named;
+    true
 }
 
 pub(super) fn point(
@@ -1423,6 +1488,12 @@ pub(super) fn point(
         ) =>
         {
             Some(Relation::Coincident)
+        }
+        Form::Native {
+            reference_type: CENTER_OF_FACE,
+            inputs,
+        } if matches!(inputs.as_slice(), [input] if selects_entity(input, source)) => {
+            Some(Relation::Center)
         }
         Form::Native { reference_type, .. } => {
             source.unstated(format!(
@@ -1459,6 +1530,16 @@ pub(super) fn point(
         DatumElement::Points(vec![Construction::new(inputs, Some(position))]),
         NativeOptions::new(),
     ))
+}
+
+/// Whether the recipe of `input` names one B-rep entity that agrees with the
+/// stored geometry of the datum.
+fn selects_entity(input: &DesignWorkPointInput, source: &Source<'_>) -> bool {
+    source
+        .scope
+        .datum_inputs
+        .iter()
+        .any(|held| held.record_index == input.record_index() && held.entity.is_some())
 }
 
 fn point_reference(

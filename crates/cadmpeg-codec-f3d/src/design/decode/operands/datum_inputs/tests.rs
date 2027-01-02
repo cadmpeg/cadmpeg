@@ -4,6 +4,7 @@ use super::limit_vertices;
 use super::{read, DatumBody, DatumInputName, DatumInputPick, DatumInputRecords, DatumLocus};
 use crate::container::ContainerScan;
 use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
+use crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID;
 use crate::test_support::indexed_header;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
@@ -71,7 +72,12 @@ fn selection(name: &[u8], program: &[i32]) -> (Vec<u8>, usize, usize) {
     (bytes, record_at, name_at)
 }
 
-fn type_row(stream: &str, byte_offset: u64, guid: &str, record: u32) -> SegmentType {
+fn type_row(
+    stream: &str,
+    byte_offset: u64,
+    (guid, version): (&str, u32),
+    record: u32,
+) -> SegmentType {
     SegmentType::try_new(
         format!("{stream}:design-type#{byte_offset}"),
         SegmentTypeData {
@@ -80,13 +86,23 @@ fn type_row(stream: &str, byte_offset: u64, guid: &str, record: u32) -> SegmentT
                 value: u64::from(record),
                 offset: 0,
             }]),
-            ..crate::design::test_support::design_type(guid, None, 3, "Fusion", Vec::new())
+            ..crate::design::test_support::design_type(guid, None, version, "Fusion", Vec::new())
         },
     )
     .unwrap()
 }
 
 fn axis_input(
+    reference_type: u32,
+    input: u32,
+    selected: (Vec<u8>, usize, usize),
+    kind: ConstructionRecipeKind,
+) -> Vec<DatumInputPick> {
+    axis_input_among(Held::default(), reference_type, input, selected, kind)
+}
+
+fn axis_input_among(
+    held: Held<'_>,
     reference_type: u32,
     input: u32,
     (bytes, record_at, name_at): (Vec<u8>, usize, usize),
@@ -127,16 +143,13 @@ fn axis_input(
         }],
         ..DesignWorkAxisConstruction::default()
     });
-    read_scope(
-        &scope,
-        Held::default(),
-        (bytes.as_slice(), record_at, name_at),
-        kind,
-    )
+    read_scope(&scope, held, (bytes.as_slice(), record_at, name_at), kind)
 }
 
 #[derive(Clone, Copy, Default)]
 struct Held<'a> {
+    /// The type version of the selection where it is a sketch-profile selection.
+    profile: Option<u32>,
     groups: &'a [DesignConstructionOperandGroup],
     sketch_points: &'a [SketchPoint],
     decals: &'a [DesignDecalImage],
@@ -180,14 +193,14 @@ fn with_records<T>(
         class_tag: "369".to_owned().try_into().unwrap(),
         record_index: SELECTION,
     };
-    let selection_guid = if held.sketch_points.is_empty() {
-        RECIPE_GUID
-    } else {
-        "5A1BF548-241F-46FD-9FB5-E4B05126EB9D"
+    let selection_type = match held.profile {
+        Some(version) => (SKETCH_PROFILE_TYPE_GUID, version),
+        None if held.sketch_points.is_empty() => (RECIPE_GUID, 3),
+        None => ("5A1BF548-241F-46FD-9FB5-E4B05126EB9D", 3),
     };
     let types = [
-        type_row(&meta, 0, selection_guid, SELECTION),
-        type_row(&meta, 1, POINT_DATA_TYPE_GUID, POINT),
+        type_row(&meta, 0, selection_type, SELECTION),
+        type_row(&meta, 1, (POINT_DATA_TYPE_GUID, 3), POINT),
     ];
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
@@ -272,6 +285,59 @@ fn a_recipe_input_of_an_axis_is_sought_where_its_rule_puts_it() {
     }
 }
 
+/// A sketch-profile selection whose record-timestamp table lists the Sketch
+/// scope `sketch` and names `owner` as its owner.
+fn profile_selection(sketch: u32, owner: u32) -> Vec<u8> {
+    let reference = |bytes: &mut Vec<u8>, record: u32| {
+        bytes.push(1);
+        bytes.extend_from_slice(&u64::from(record).to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+    };
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"369", SELECTION);
+    indexed_header(&mut bytes, *b"261", SELECTION);
+    indexed_header(&mut bytes, *b"408", SELECTION + 1);
+    bytes.extend_from_slice(&[0; 14]);
+    bytes.extend_from_slice(&[1, 1, 1, 0, 0, 0]);
+    reference(&mut bytes, sketch);
+    bytes.extend_from_slice(&[0; 8]);
+    reference(&mut bytes, owner);
+    bytes.extend_from_slice(&[0; 16]);
+    indexed_header(&mut bytes, *b"414", SELECTION + 2);
+    bytes
+}
+
+#[test]
+fn a_profile_input_of_an_axis_normal_at_a_point_names_its_sketch() {
+    const SKETCH: u32 = 77;
+    let named = |reference_type, version, owner| {
+        let held = Held {
+            profile: Some(version),
+            ..Held::default()
+        };
+        let selected = (profile_selection(SKETCH, owner), 0, 1);
+        let kind = ConstructionRecipeKind::Face;
+        let picks = axis_input_among(held, reference_type, SELECTION, selected, kind);
+        let [pick] = picks.as_slice() else {
+            panic!("one input, found {picks:?}")
+        };
+        assert_eq!(pick.record_index, SELECTION);
+        pick.name.clone()
+    };
+    assert_eq!(named(18, 0, SELECTION), DatumInputName::SketchPlane(SKETCH));
+    for (reference_type, version, owner) in [
+        (19, 0, SELECTION),
+        (18, 1, SELECTION),
+        (18, 0, SELECTION + 7),
+    ] {
+        assert_eq!(
+            named(reference_type, version, owner),
+            DatumInputName::Unread,
+            "{reference_type} {version} {owner}"
+        );
+    }
+}
+
 fn point_limit(
     locators: u32,
     sketch_points: &[SketchPoint],
@@ -334,11 +400,10 @@ fn a_vertex_recipe_limits_an_extrude_in_its_own_occurrence() {
     assert!(point_limit(0, &[], selected, ConstructionRecipeKind::BoundedFace).is_empty());
 }
 
-#[test]
-fn a_sketch_point_limits_an_extrude() {
-    const ID: &str = "sketch-point#7";
-    let stream = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/BulkStream.dat"));
-    let mut point = crate::design::test_support::sketch_point_draft(format!("{stream}:{ID}"), 7);
+/// What limits an Extrude whose target selects the sketch point `id` and ends
+/// at the record `successor`.
+fn sketch_point_limit(id: &str, successor: u32) -> Vec<DatumInputPick> {
+    let mut point = crate::design::test_support::sketch_point_draft(id.to_owned(), 7);
     point.owner_reference = Some(304);
     let point = SketchPoint::try_from(point).unwrap();
     let bytes = crate::design::test_support::nested_selection_envelope(
@@ -348,17 +413,27 @@ fn a_sketch_point_limits_an_extrude() {
         [*b"260", *b"278", *b"364", *b"368"],
         &super::super::tests::compact_identity(304, 7),
         *b"348",
-        SELECTION + 4,
+        successor,
     );
     let selected = (bytes.as_slice(), 0, 1);
-    let picks = point_limit(0, &[point], selected, ConstructionRecipeKind::Vertex);
-    let [pick] = picks.as_slice() else {
-        panic!("one point, found {picks:?}")
-    };
-    assert_eq!(pick.record_index, SELECTION);
-    assert_eq!(
-        pick.name,
-        DatumInputName::SketchPoint(format!("{stream}:{ID}"))
+    point_limit(0, &[point], selected, ConstructionRecipeKind::Vertex)
+}
+
+#[test]
+fn a_sketch_point_limits_an_extrude_also_before_left_out_records() {
+    let stream = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/BulkStream.dat"));
+    let id = format!("{stream}:sketch-point#7");
+    for successor in [SELECTION + 4, SELECTION + 29] {
+        let picks = sketch_point_limit(&id, successor);
+        let [pick] = picks.as_slice() else {
+            panic!("one point, found {picks:?}")
+        };
+        assert_eq!(pick.record_index, SELECTION);
+        assert_eq!(pick.name, DatumInputName::SketchPoint(id.clone()));
+    }
+    assert!(
+        sketch_point_limit(&id, SELECTION + 3).is_empty(),
+        "the identity record has a second header"
     );
 }
 
@@ -493,6 +568,7 @@ fn decal_targets(
             decals: std::slice::from_ref(&image),
             bodies: std::slice::from_ref(&body),
             sketch_points,
+            profile: None,
         },
         (bytes.as_slice(), record_at, name_at),
         ConstructionRecipeKind::Face,
@@ -620,7 +696,7 @@ fn a_null_and_local_point_direction_carrier_is_unread() {
         record_index: SELECTION,
     };
     let types = [
-        type_row(&meta, 0, RECIPE_GUID, SELECTION),
+        type_row(&meta, 0, (RECIPE_GUID, 3), SELECTION),
         SegmentType::try_new(
             format!("{meta}:design-type#1"),
             SegmentTypeData {

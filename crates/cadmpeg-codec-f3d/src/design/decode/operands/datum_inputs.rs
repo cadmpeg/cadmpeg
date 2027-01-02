@@ -6,7 +6,10 @@ use super::entity_selections::parse_work_point_sketch_point_frame;
 use super::face_sources::{indexed_operand_headers, OperandHeaderIndex};
 use super::limit_places::LimitPlaces;
 use super::recipe_operands::{parse_recipe_operand, RecipeOperandTerminator};
-use super::work_constructions::{recipe_envelope_end, resolve_sketch_point_selection};
+use super::work_constructions::{
+    recipe_envelope_end, resolve_sketch_point_selection, sketch_profile_owner,
+    SKETCH_PROFILE_TYPE_GUID,
+};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypesIndex;
 use crate::design::decode::scopes::point_data::exact_point_data_construction;
@@ -41,6 +44,8 @@ use std::collections::HashMap;
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 const POINT_ON_VERTEX: [u32; 2] = [1, 10];
+/// The `refType` of a point at the centre of a torus or a sphere.
+pub(crate) const CENTER_OF_FACE: u32 = 16;
 
 mod axis_rule {
     pub(super) const AXIS_OF_REVOLUTION: u32 = 6;
@@ -56,6 +61,8 @@ pub(crate) enum DatumLocus {
     Line(Point3, Vector3),
     Normal(Point3, Vector3),
     Axis(Point3, Vector3),
+    /// A torus or a sphere with its centre at the point.
+    Center(Point3),
     /// A face at the point whose outward normal there is the unit vector.
     Facing {
         point: Point3,
@@ -85,6 +92,8 @@ pub(crate) struct DatumRecipe {
 pub(crate) enum DatumInputName {
     Unread,
     SketchPoint(String),
+    /// The plane of the Sketch whose scope has this record index.
+    SketchPlane(u32),
     Recipe(DatumRecipe),
     Body(DatumBody),
 }
@@ -320,7 +329,13 @@ impl Reader<'_, '_> {
                 let Some(construction) = scope.work_point_construction() else {
                     return Ok(Vec::new());
                 };
-                let locus = DatumLocus::Point(point(construction.position));
+                let position = point(construction.position);
+                let locus = match construction.rule.inputs() {
+                    [_] if construction.rule.reference_type() == CENTER_OF_FACE => {
+                        DatumLocus::Center(position)
+                    }
+                    _ => DatumLocus::Point(position),
+                };
                 construction
                     .rule
                     .inputs()
@@ -485,6 +500,11 @@ impl Reader<'_, '_> {
             };
             let name = if self.types.is(record, POINT_DATA_TYPE_GUID) {
                 self.vertex_point(record)?
+            } else if ordinal == 0
+                && reference_type == Some(axis_rule::NORMAL_AT_POINT)
+                && self.types.is(record, SKETCH_PROFILE_TYPE_GUID)
+            {
+                self.sketch_plane(record)
             } else {
                 let locus = line().and_then(|(origin, direction)| match reference_type? {
                     axis_rule::AXIS_OF_REVOLUTION
@@ -504,6 +524,17 @@ impl Reader<'_, '_> {
             names.push((record, name));
         }
         Ok(names)
+    }
+
+    /// The Sketch that the sketch-profile selection `record` names.
+    fn sketch_plane(&self, record: u32) -> DatumInputName {
+        self.headers
+            .get(&(self.stream, record))
+            .filter(|_| self.types.version_of(record, SKETCH_PROFILE_TYPE_GUID) == Some(0))
+            .and_then(|header| sketch_profile_owner(self.bytes, self.records, header))
+            .map_or(DatumInputName::Unread, |owner| {
+                DatumInputName::SketchPlane(owner.sketch_record_index)
+            })
     }
 
     fn vertex_point(&self, record: u32) -> Result<DatumInputName, CodecError> {

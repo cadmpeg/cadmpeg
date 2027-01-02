@@ -588,13 +588,11 @@ impl WorkPointSelectionHeader {
         frame_len: u64,
         arity_err: &'static str,
     ) -> Result<Self, String> {
-        let (Some(identity_record_index), Some(next_record_index)) =
-            (record_index.checked_add(3), record_index.checked_add(4))
-        else {
+        let Some(identity_record_index) = record_index.checked_add(3) else {
             return Err(arity_err.into());
         };
         if identity_record_index != draft.identity_record_index
-            || next_record_index != draft.next_record_index
+            || draft.next_record_index <= identity_record_index
         {
             return Err(arity_err.into());
         }
@@ -621,7 +619,7 @@ impl WorkPointSelectionHeader {
             serialization_form: draft.serialization_form,
             identity_record_index,
             identity_record_offset: draft.identity_record_offset,
-            next_record_index,
+            next_record_index: draft.next_record_index,
             next_byte_offset,
         })
     }
@@ -690,7 +688,7 @@ impl DesignWorkPointPlaneSelection {
             record_index,
             draft.header,
             29,
-            "carrier.identity_record_index/next_record_index must follow record_index by 3/4",
+            "carrier.identity_record_index must follow record_index by 3 and precede next_record_index",
         )?;
         let primary_identity_offset = header
             .identity_record_offset
@@ -755,7 +753,7 @@ impl DesignWorkPointOriginPlaneSelection {
             record_index,
             draft.header,
             29,
-            "carrier.identity_record_index/next_record_index must follow record_index by 3/4",
+            "carrier.identity_record_index must follow record_index by 3 and precede next_record_index",
         )?;
         let primary_identity_offset = header
             .identity_record_offset
@@ -1190,6 +1188,34 @@ mod serialize;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_selection_ends_at_any_record_after_its_identity_record() {
+        let guid = |s: &str| DesignRelaxedGuidText::try_from(s.to_owned()).unwrap();
+        for (next_record_index, admitted) in [(14, true), (31, true), (13, false), (12, false)] {
+            let selection = DesignWorkPointPlaneSelection::try_new(
+                10,
+                DesignWorkPointPlaneSelectionDraft {
+                    header: WorkPointSelectionHeaderDraft {
+                        class_tag: "311".to_owned().try_into().unwrap(),
+                        asset_id: guid("11111111-1111-1111-1111-111111111111"),
+                        asset_id_offset: 100,
+                        context_id: guid("22222222-2222-2222-2222-222222222222"),
+                        context_id_offset: 200,
+                        serialization_form: SelectionSerializationForm::One,
+                        identity_record_index: 13,
+                        identity_record_offset: 300,
+                        next_record_index,
+                        next_byte_offset: 329,
+                    },
+                    primary_identity: 43,
+                    primary_identity_offset: 321,
+                    work_plane_scope_record_index: 5,
+                },
+            );
+            assert_eq!(selection.is_ok(), admitted, "{next_record_index}");
+        }
+    }
 
     #[test]
     fn work_point_selection_round_trips_serialization_form_one() {

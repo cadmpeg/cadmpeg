@@ -84,7 +84,9 @@ pub(super) fn prepare_datum_inputs<'a>(
         let sought = match &pick.name {
             DatumInputName::Recipe(recipe) => Sought::Recipe(recipe),
             DatumInputName::Body(body) => Sought::Body(body),
-            DatumInputName::Unread | DatumInputName::SketchPoint(_) => continue,
+            DatumInputName::Unread
+            | DatumInputName::SketchPoint(_)
+            | DatumInputName::SketchPlane(_) => continue,
         };
         let states = states.entry(pick.scope).or_insert_with(|| {
             let Some(scope) = scopes.get(pick.scope) else {
@@ -205,9 +207,12 @@ pub(super) fn finish_datum_inputs(
             .remove(&position)
             .filter(|entities| entities.len() == 1)
             .and_then(|entities| entities.into_iter().next());
-        let point_native_id = match pick.name {
-            DatumInputName::SketchPoint(id) => Some(id),
-            DatumInputName::Unread | DatumInputName::Recipe(_) | DatumInputName::Body(_) => None,
+        let (point_native_id, sketch_scope_record_index) = match pick.name {
+            DatumInputName::SketchPoint(id) => (Some(id), None),
+            DatumInputName::SketchPlane(sketch) => (None, Some(sketch)),
+            DatumInputName::Unread | DatumInputName::Recipe(_) | DatumInputName::Body(_) => {
+                (None, None)
+            }
         };
         let Some(scope) = scopes.get_mut(pick.scope) else {
             continue;
@@ -228,11 +233,13 @@ pub(super) fn finish_datum_inputs(
             None => (None, None),
         };
         let limit = scope.extrude_prologue().is_some();
-        if frame || limit || entity.is_some() || point_native_id.is_some() {
+        let in_sketch = point_native_id.is_some() || sketch_scope_record_index.is_some();
+        if frame || limit || entity.is_some() || in_sketch {
             scope.datum_inputs.push(DesignDatumInput {
                 record_index: pick.record_index,
                 entity,
                 point_native_id,
+                sketch_scope_record_index,
                 position,
             });
         }
@@ -344,11 +351,12 @@ impl<'a> Surroundings<'a> {
                 recipe_topologies,
             )?;
         }
+        let centered = matches!(recipe.locus, DatumLocus::Center(_));
         let lanes = reference_lanes(&references)
             .into_iter()
             .map(|lane| {
                 lane.iter()
-                    .filter(|reference| reference.design_reference >= 0)
+                    .filter(|reference| centered || reference.design_reference >= 0)
                     .flat_map(|reference| &reference.candidate_faces)
                     .filter_map(|face| stable_ref(face.as_str()))
                     .filter(|face| self.boundaries.contains(*face))
@@ -401,6 +409,9 @@ impl<'a> Surroundings<'a> {
                         .iter()
                         .any(|&edge| self.edge_is_unchecked(edge, recipe.locus));
             return Ok(Some((kind, *slot, unchecked)));
+        }
+        if centered {
+            return Ok(None);
         }
         let ranks = agreeing
             .iter()
@@ -550,6 +561,11 @@ impl<'a> Surroundings<'a> {
         if let DatumLocus::Facing { point, normal, .. } = locus {
             return self.faces(face, point, normal) == Some(true);
         }
+        if let DatumLocus::Center(point) = locus {
+            return self
+                .round_center(face)
+                .is_some_and(|center| center.distance(point) <= EPS_DATUM_INPUT_MM);
+        }
         let Some(surface) = surface_of_face(self.topology, face) else {
             return false;
         };
@@ -600,7 +616,19 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Axis(point, direction) => {
                 normal_to(point, direction) || on_line(point, direction)
             }
-            DatumLocus::Facing { .. } | DatumLocus::Unplaced => false,
+            DatumLocus::Center(_) | DatumLocus::Facing { .. } | DatumLocus::Unplaced => false,
+        }
+    }
+
+    /// The centre of the torus or the sphere of `face`.
+    fn round_center(&self, face: i64) -> Option<Point3> {
+        match &self.samples.get(&face)?.surface {
+            HistoricalFaceSurface::Sphere(sphere) => Some(sphere.center().get()),
+            HistoricalFaceSurface::Torus(torus) => Some(torus.center().get()),
+            HistoricalFaceSurface::Plane(_)
+            | HistoricalFaceSurface::Cylinder(_)
+            | HistoricalFaceSurface::Cone(_)
+            | HistoricalFaceSurface::Nurbs(_) => None,
         }
     }
 
@@ -616,7 +644,10 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Line(point, direction) | DatumLocus::Axis(point, direction) => {
                 straight.is_some_and(|line| same_line(line, (point, direction)))
             }
-            DatumLocus::Normal(..) | DatumLocus::Facing { .. } | DatumLocus::Unplaced => false,
+            DatumLocus::Normal(..)
+            | DatumLocus::Center(_)
+            | DatumLocus::Facing { .. }
+            | DatumLocus::Unplaced => false,
         }
     }
 

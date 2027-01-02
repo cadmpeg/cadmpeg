@@ -56,6 +56,7 @@ mod foreign_offset_parent;
 mod line_angle_plane;
 mod one_selection_work_plane;
 mod path_work_plane;
+mod sketch_normal_axis;
 mod sketch_points;
 mod three_point_plane;
 mod work_point_origin_plane;

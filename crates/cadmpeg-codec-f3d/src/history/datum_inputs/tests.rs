@@ -19,7 +19,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
@@ -219,8 +219,28 @@ fn entity(kind: DesignDatumEntityKind, slot: i64, ranked: bool) -> Vec<DesignDat
             ranked,
         }),
         point_native_id: None,
+        sketch_scope_record_index: None,
         position: None,
     }]
+}
+
+#[test]
+fn a_sketch_plane_input_keeps_the_scope_of_its_sketch() {
+    let inputs = read_among(
+        DesignFeatureKind::WorkAxis,
+        &[(HISTORY, vec![(4, state())])],
+        &HistoryDraft::default(),
+        &[MODEL_BLOB],
+        DatumInputName::SketchPlane(77),
+    );
+    assert_eq!(
+        inputs,
+        [DesignDatumInput {
+            record_index: RECORD,
+            sketch_scope_record_index: Some(77),
+            ..DesignDatumInput::default()
+        }]
+    );
 }
 
 #[test]
@@ -697,5 +717,68 @@ fn datum_face_normal_and_on_line_direction_tolerances_are_symmetric() {
             expected_non_empty,
             "angle={angle} line={line_hit:?}"
         );
+    }
+}
+
+/// The faces of the shared topology, each with the name "6" of the Design
+/// reference `reference`, on `surfaces`.
+fn named_rounds(surfaces: [HistoricalFaceSurface; 3], reference: i64) -> AsmHistoricalTopology {
+    let mut topology = state();
+    topology.persistent_subentity_tags = [10, 11, 12]
+        .map(|face| crate::test_support::history::face_name_tag(face, "6", &[reference]))
+        .to_vec()
+        .into();
+    topology.face_samples = (10..)
+        .zip(surfaces)
+        .map(|(face, surface)| AsmHistoricalFaceSample {
+            face,
+            surface,
+            reversed: false,
+        })
+        .collect::<Vec<_>>()
+        .into();
+    topology
+}
+
+#[test]
+fn a_centre_is_that_of_the_one_named_torus_or_sphere_around_it() {
+    let beside = Point3::new(40.0, 30.0, 4.0);
+    let torus = |center| {
+        HistoricalFaceSurface::Torus(TorusSurface::try_new(center, Z, X, 6.0, 2.0).unwrap())
+    };
+    let sphere = |center| {
+        HistoricalFaceSurface::Sphere(SphereSurface::try_new(center, Z, X, RADIUS).unwrap())
+    };
+    let plane = || HistoricalFaceSurface::Plane(PlaneSurface::try_new(CORNER, Z, X).unwrap());
+    for (case, surfaces, selected) in [
+        ("torus", [plane(), torus(CORNER), torus(beside)], Some(11)),
+        (
+            "sphere",
+            [plane(), sphere(beside), sphere(CORNER)],
+            Some(12),
+        ),
+        ("none", [plane(), torus(beside), sphere(beside)], None),
+        ("two", [plane(), torus(CORNER), sphere(CORNER)], None),
+    ] {
+        for reference in [301, -5] {
+            let inputs = read_among(
+                DesignFeatureKind::WorkPoint,
+                &[(
+                    HISTORY,
+                    vec![(4, named_rounds(surfaces.clone(), reference))],
+                )],
+                &HistoryDraft::default(),
+                &[MODEL_BLOB],
+                DatumInputName::Recipe(DatumRecipe {
+                    kind: ConstructionRecipeKind::Face,
+                    references: vec![unlocated_recipe_reference(1, "6", reference, &[])],
+                    locus: DatumLocus::Center(CORNER),
+                }),
+            );
+            let expected = selected.map_or_else(Vec::new, |slot| {
+                entity(DesignDatumEntityKind::Face, slot, false)
+            });
+            assert_eq!(inputs, expected, "{case} {reference}");
+        }
     }
 }

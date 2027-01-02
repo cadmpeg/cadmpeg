@@ -455,7 +455,8 @@ pub(super) struct WorkPointSketchPointFrame {
 /// record is a separate four-record envelope. The marked identity stores nine
 /// zero bytes, a one-byte presence marker, and two marked `u32` slots
 /// separated by zero `u32` values; the compact identity stores ten zero bytes
-/// and two `u64` slots. The following record is the point-data record.
+/// and two `u64` slots. The stream can leave out record indices after the
+/// identity record.
 pub(super) fn parse_work_point_sketch_point_frame(
     bytes: &[u8],
     record_index: u32,
@@ -468,7 +469,7 @@ pub(super) fn parse_work_point_sketch_point_frame(
         next_at,
         next_record_index,
     } = nested_identity::<3>(bytes, prefix.after_context_id, record_index)?;
-    if next_record_index != record_index.checked_add(4)? {
+    if next_record_index <= record_index.checked_add(3)? {
         return None;
     }
     let (identity_form, sketch_record_index, point_persistent_id) =

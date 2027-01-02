@@ -57,6 +57,7 @@ fn resolved_end_with(
             ranked: false,
         }),
         point_native_id: None,
+        sketch_scope_record_index: None,
         position: None,
     }];
     let picks = cadmpeg_core::json!({

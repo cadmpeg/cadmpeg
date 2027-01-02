@@ -33,6 +33,7 @@ fn vertex(record_index: u32, z: f64) -> DesignDatumInput {
             ranked: false,
         }),
         point_native_id: None,
+        sketch_scope_record_index: None,
         position: Some(at(z)),
     }
 }
@@ -193,6 +194,7 @@ fn a_sketch_point_ends_the_travel_as_a_pick_of_its_sketch() {
         record_index: 131,
         entity: None,
         point_native_id: Some(SKETCH_POINT.to_owned()),
+        sketch_scope_record_index: None,
         position: None,
     };
     let held = SketchEntity::<Spatial> {

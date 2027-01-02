@@ -893,19 +893,28 @@ pub(crate) fn registered_sketch_profile(registrations: &Registrations<'_>, recor
     registered_only_as(registrations, record, SKETCH_PROFILE_TYPE_GUID, &[0])
 }
 
-/// Parse the owning sketch record from the 77-byte nested record `record + 1`
-/// following a `4BD53E5A` v0 sketch-profile selection header.
+/// The owning sketch record of the `4BD53E5A` v0 sketch-profile selection that
+/// `header` opens.
 fn work_plane_sketch_profile_input(
     bytes: &[u8],
     records: &crate::metastream::IndexedRecordOffsets,
     registrations: &Registrations<'_>,
     header: &DesignRecordHeader,
 ) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneSketchProfileInput> {
+    registered_sketch_profile(registrations, header.record_index)
+        .then(|| sketch_profile_owner(bytes, records, header))
+        .flatten()
+}
+
+/// Parse the owning sketch record from the 77-byte nested record `record + 1`
+/// following the header of a sketch-profile selection.
+pub(super) fn sketch_profile_owner(
+    bytes: &[u8],
+    records: &crate::metastream::IndexedRecordOffsets,
+    header: &DesignRecordHeader,
+) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneSketchProfileInput> {
     const PREFIX: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0];
     let record_index = header.record_index;
-    if !registered_sketch_profile(registrations, record_index) {
-        return None;
-    }
     let nested_index = record_index.checked_add(1)?;
     let headers = records.headers();
     let after_header = usize::try_from(header.byte_offset)
