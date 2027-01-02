@@ -416,13 +416,17 @@ fn a_dimension_parameter_takes_no_name_that_the_feature_already_holds() {
     let parameters = &result.ir().design.parameters;
     assert_eq!(parameters.len(), 2, "{parameters:?}");
     assert_eq!(parameters[0].owner, parameters[1].owner);
-    assert_eq!(
-        parameters
-            .iter()
-            .map(|parameter| parameter.name.as_ref().map(|name| name.as_str()))
-            .collect::<Vec<_>>(),
-        [Some("k1"), None]
-    );
+    let mut names = parameters
+        .iter()
+        .map(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+        })
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    assert_eq!(names, [None, Some("k1")]);
     // The records and the dimensions are two lists, so neither gives a place.
     assert!(parameters
         .iter()
