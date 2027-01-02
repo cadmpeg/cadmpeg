@@ -224,13 +224,9 @@ fn damaged_surface_truncations_and_session_limits_behave_safely() {
     // Bogus huge surface/curve degree alongside valid Style & Group survives cleanly.
     let mut bad = test_support::minimal_header_only();
     bad.extend_from_slice(
-        b"Surface.h.v=00000010\n\
-Surface.degM=9999999\n\
-Surface.degN=9999999\n\
+        b"Surface 00000010 00646464 80030001 9999999 9999999\n\
 AddSurface\n\
-Curve.h.v=00000020\n\
-Curve.isExact=1\n\
-Curve.degree=9999999\n\
+Curve 00000020 1 9999999 00000010 00000010\n\
 AddCurve\n\
 Style.h.v=00000100\n\
 Style.name=kept\n\

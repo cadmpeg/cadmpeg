@@ -484,7 +484,8 @@ fn damaged_header_huge_counts_and_truncations_survive_without_panic() {
     let huge_hdr = b"\
 H1 = HEADER / 999999999\n\
 VDA-FS 2.0\n\
-\x01\x02CTRL\n";
+P1 = POINT / 1.0, 2.0, 3.0\n\
+END\n";
     let decoded_hdr = decode_default(huge_hdr);
     assert_cadir_valid(decoded_hdr.ir());
     assert!(decoded_hdr
