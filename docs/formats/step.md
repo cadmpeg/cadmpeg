@@ -3403,7 +3403,8 @@ is `transform_item_2` composed with the inverse of `transform_item_1`. If the
 relationship endpoints are parent-to-child, CADIR swaps the two items before
 computing that same child-to-parent transform. Neither endpoint order nor
 item order is ignored; an endpoint pairing that is absent or ambiguous leaves
-the placement unresolved.
+the placement unresolved, except for a usage that relates a product definition
+to itself, as stated below.
 Rule WR2 of ISO 10303-43 `representation_relationship_with_transformation`
 requires `rep_1` to use `transform_item_1` and `rep_2` to use
 `transform_item_2`. The items are crossed where `rep_2` alone lists
@@ -3478,8 +3479,8 @@ belong to separate representations joined by a
 ### Order of the placement statements
 
 Several records can state a placement for one
-`NEXT_ASSEMBLY_USAGE_OCCURRENCE`. CADIR decision: the strongest rank that holds
-exactly one statement places the usage.
+`NEXT_ASSEMBLY_USAGE_OCCURRENCE`. CADIR decision: the strongest rank that states
+one placement places the usage.
 
 | Rank | Statement | Loss that the rank charges when it places the usage |
 | --- | --- | --- |
@@ -3488,17 +3489,25 @@ exactly one statement places the usage.
 | 3 | Relationship through a linked representation, in two contexts | `product.occurrence-placement-inferred` |
 | 4 | `MAPPED_ITEM` in the representation of the assembly | `product.occurrence-placement-inferred` |
 
-- **Several statements of one rank:** at rank 1 the usage is ambiguous, and no
-  lower rank places it. At another rank they state nothing, also when they are
-  equal, and the next rank decides. Equal mapped items of the assembly are one
-  statement.
+- **Several statements of one rank:** at rank 1 the usage is ambiguous, also
+  when the statements are equal, and no lower rank places it. At rank 2 or
+  rank 3, statements that all equal the first one in record order count as one
+  statement and no record of that group gets a contradiction loss; otherwise
+  the rank states nothing, and the next rank decides. At rank 4, equal mapped
+  items of the assembly count as one statement; otherwise the rank states
+  nothing.
 - **Another placement:** each statement of another rank that differs from the
   placement charges `product.occurrence-placement-contradicted`, which names it.
   A `MAPPED_ITEM` of the assembly names no usage, so its difference from rank 1
   charges nothing. Two placements are equal where their translations agree
-  within 0.001 mm and the images of the axes within 1e-6: a direction with six
-  decimals has this rounding, and it moves a point one metre from the origin by
-  0.001 mm.
+  within 0.001 mm and the images of the axes within 4e-6. Two placements each
+  compose two written directions; with six decimals each direction can be off
+  by at most 0.87e-6, which gives about 3.5e-6. The distance limit does not grow
+  with distance, because the same comparison decides whether two statements
+  count as one, and a growing limit could join two distinct placements. A file
+  with six decimals and items far from the origin can therefore get
+  `product.occurrence-placement-contradicted`; that loss is true there, because
+  the file states two different numbers.
 - **No placement of its own:** a record that names the usage and for which no
   placement resolves states nothing. Where another statement places the usage,
   it charges `product.occurrence-placement-unread`, which names the record.
@@ -4877,9 +4886,9 @@ and risk consequences into the `step` native `configuration_control` arena.
   the same `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, also where the document has no
   occurrence of it. An ambiguous usage and one without a placement state none.
   The writer relates the shape representation of the component view, as `rep_1`,
-  to the one of the assembly view, as `rep_2`. It writes no placement for an occurrence without one, and
-  none for a placement that is not a proper rigid motion, which it charges
-  `occurrence.placement-not-rigid`.
+  to the one of the assembly view, as `rep_2`. It writes no placement for an
+  occurrence without one, and none for a placement that is not a proper rigid
+  motion, which it charges `occurrence.placement-not-rigid`.
 - Occurrence-scoped edits update only the target occurrence transform without
   moving siblings or reassigning revision-bound documents, inspections, or
   approvals.

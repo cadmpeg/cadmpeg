@@ -20,13 +20,24 @@ use crate::reader::{named_parameter, RecordExt, ValueExt};
 
 const RELATION: &str = "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION";
 
-/// The rounding of a direction component that has six decimals.
-const AXIS_ROUNDING: f64 = 1.0e-6;
-/// What `AXIS_ROUNDING` moves a point one metre from the origin, in millimetres.
+/// Two placements each compose two written directions; with six decimals each
+/// direction can be off by at most 0.87e-6, which gives about 3.5e-6.
+const AXIS_ROUNDING: f64 = 4.0e-6;
+/// Fixed limit in millimetres: `same_placement` decides whether two statements
+/// count as one, so the limit does not grow with distance.
 const TRANSLATION_ROUNDING: f64 = 1.0e-3;
 
 fn same_placement(left: Transform, right: Transform) -> bool {
     left.agrees_with(right, TRANSLATION_ROUNDING, AXIS_ROUNDING)
+}
+
+fn all_agree(statements: &[Statement]) -> bool {
+    let Some(first) = statements.first() else {
+        return false;
+    };
+    statements[1..]
+        .iter()
+        .all(|other| same_placement(first.transform, other.transform))
 }
 
 /// What states a placement, strongest first: the table in
@@ -85,9 +96,10 @@ impl Statements {
         self.by_rank.entry(rank).or_default().push(statement);
     }
 
-    /// The strongest rank with one statement places the usage. Several
-    /// statements of one rank state nothing, and several of the usage itself
-    /// leave it ambiguous.
+    /// The strongest rank that states one placement places the usage. Equal
+    /// statements of one link rank count as one when all agree with the first
+    /// in record order; several statements of rank 1 leave it ambiguous, also
+    /// when they agree.
     fn decide(mut self) -> UsagePlacement {
         if let Some(own) = self.by_rank.get(&Rank::Usage).filter(|own| own.len() > 1) {
             let mut records = own.iter().map(|own| own.record).collect::<Vec<_>>();
@@ -95,12 +107,17 @@ impl Statements {
             records.dedup();
             return UsagePlacement::Ambiguous(records);
         }
-        let chosen = self
-            .by_rank
-            .iter_mut()
-            .find(|(_, statements)| statements.len() == 1)
-            .and_then(|(&rank, statements)| Some((rank, statements.pop()?)));
-        let Some((rank, chosen)) = chosen else {
+        let chosen_rank = self.by_rank.iter().find_map(|(&rank, statements)| {
+            let single = match rank {
+                Rank::Usage | Rank::AssemblyItem => statements.len() == 1,
+                Rank::Link | Rank::LinkAcrossContexts => all_agree(statements),
+            };
+            single.then_some(rank)
+        });
+        let Some((rank, chosen)) = chosen_rank.and_then(|rank| {
+            let first = self.by_rank.remove(&rank)?.into_iter().next()?;
+            Some((rank, first))
+        }) else {
             let of = |rank| self.by_rank.get(&rank).into_iter().flatten();
             return UsagePlacement::NotStated(NotStated {
                 several_links: of(Rank::Link)
@@ -121,18 +138,31 @@ impl Statements {
             Rank::LinkAcrossContexts => assumed.push(Assumption::EqualFrames),
             Rank::AssemblyItem => assumed.push(Assumption::AssemblyItem),
         }
+        let mut contradicted_by = Vec::new();
+        for (&other_rank, statements) in &self.by_rank {
+            if (rank, other_rank) == (Rank::Usage, Rank::AssemblyItem) {
+                continue;
+            }
+            if matches!(other_rank, Rank::Link | Rank::LinkAcrossContexts)
+                && all_agree(statements)
+                && statements
+                    .first()
+                    .is_some_and(|first| same_placement(transform, first.transform))
+            {
+                continue;
+            }
+            contradicted_by.extend(
+                statements
+                    .iter()
+                    .filter(|other| !same_placement(transform, other.transform))
+                    .map(|other| other.record),
+            );
+        }
         UsagePlacement::Placed(Placed {
             record,
             transform,
             assumed,
-            contradicted_by: self
-                .by_rank
-                .iter()
-                .filter(|(&other, _)| (rank, other) != (Rank::Usage, Rank::AssemblyItem))
-                .flat_map(|(_, statements)| statements)
-                .filter(|other| !same_placement(transform, other.transform))
-                .map(|other| other.record)
-                .collect(),
+            contradicted_by,
             unread: self.unread,
         })
     }
@@ -584,9 +614,26 @@ struct RelationEnds {
 /// that they map.
 #[derive(Default)]
 struct Mapped {
-    /// The first two placements, and the first one that differs from both.
-    placed: Vec<(u64, Transform)>,
+    /// The first placement.
+    first: Option<(u64, Transform)>,
+    /// The first placement that differs from `first` under `same_placement`.
+    different: Option<Box<(u64, Transform)>>,
+    /// Whether the representation holds more than one placement.
+    several: bool,
     unread: Option<u64>,
+}
+
+impl Mapped {
+    fn push(&mut self, item: u64, transform: Transform) {
+        let Some((_, first)) = self.first else {
+            self.first = Some((item, transform));
+            return;
+        };
+        self.several = true;
+        if self.different.is_none() && !same_placement(first, transform) {
+            self.different = Some(Box::new((item, transform)));
+        }
+    }
 }
 
 /// The mapped items of each representation, each representation read once.
@@ -597,29 +644,38 @@ struct MappedItems<'a> {
 }
 
 impl MappedItems<'_> {
-    /// What the items of `representation` state for the representations `of`
-    /// that they map.
-    fn placements<'s>(
-        &'s mut self,
-        representation: u64,
-        of: &'s BTreeSet<u64>,
-    ) -> Vec<(u64, &'s Mapped)> {
+    fn all_in(&mut self, representation: u64) -> &BTreeMap<u64, Mapped> {
         if !self.by_representation.contains_key(&representation) {
             let mapped = self.read(representation);
             self.by_representation.insert(representation, mapped);
         }
-        let mapped = &self.by_representation[&representation];
+        &self.by_representation[&representation]
+    }
+
+    /// Visits what the items of `representation` state for the representations
+    /// `of` that they map until `visit` returns `false`.
+    fn for_each_in(
+        &mut self,
+        representation: u64,
+        of: &BTreeSet<u64>,
+        mut visit: impl FnMut(&Mapped) -> bool,
+    ) {
+        let mapped = self.all_in(representation);
         // The smaller side bounds the work where many usages share the larger.
         if mapped.len() <= of.len() {
-            mapped
-                .iter()
-                .filter(|(id, _)| of.contains(id))
-                .map(|(&id, mapped)| (id, mapped))
-                .collect()
+            for (id, entry) in mapped {
+                if of.contains(id) && !visit(entry) {
+                    break;
+                }
+            }
         } else {
-            of.iter()
-                .filter_map(|&id| Some((id, mapped.get(&id)?)))
-                .collect()
+            for id in of {
+                if let Some(entry) = mapped.get(id) {
+                    if !visit(entry) {
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -649,10 +705,7 @@ impl MappedItems<'_> {
                 mapped.unread.get_or_insert(id);
                 continue;
             };
-            let differs = mapped.placed.iter().all(|(_, other)| *other != transform);
-            if mapped.placed.len() < 2 || (mapped.placed.len() == 2 && differs) {
-                mapped.placed.push((id, transform));
-            }
+            mapped.push(id, transform);
         }
         result
     }
@@ -682,8 +735,15 @@ fn collect_usage_items(items: &mut MappedItems<'_>, statements: &mut BTreeMap<u6
             continue;
         };
         let statements = statements.entry(*usage_id).or_default();
-        for (_, mapped) in items.placements(representation, child) {
-            for &(_, transform) in &mapped.placed {
+        // Two statements from one record suffice to mark rank 1 ambiguous and
+        // still name every competing record.
+        let mut first_added = false;
+        items.for_each_in(representation, child, |mapped| {
+            for (_, transform) in mapped
+                .first
+                .into_iter()
+                .chain(mapped.several.then_some(mapped.first).flatten())
+            {
                 statements.add(
                     Rank::Usage,
                     Statement {
@@ -692,9 +752,24 @@ fn collect_usage_items(items: &mut MappedItems<'_>, statements: &mut BTreeMap<u6
                         assumed: Vec::new(),
                     },
                 );
+                if first_added {
+                    return false;
+                }
+                first_added = true;
             }
             statements.unread.extend(mapped.unread);
-        }
+            true
+        });
+    }
+}
+
+fn push_distinct(distinct: &mut Vec<(u64, Transform)>, item: u64, transform: Transform) {
+    if distinct.len() < 2
+        && distinct
+            .iter()
+            .all(|(_, other)| !same_placement(*other, transform))
+    {
+        distinct.push((item, transform));
     }
 }
 
@@ -709,36 +784,47 @@ fn collect_assembly_items(
     let records = items.records;
     let pair = |usage: &Usage| (usage.parent_definition, usage.child_definition);
     let single_usages = unique_keys(records.usages.values().map(pair));
-    let mut by_pair = BTreeMap::<(u64, u64), Vec<(u64, Transform)>>::new();
+    let mut by_parent = BTreeMap::<u64, BTreeMap<u64, Vec<(u64, Transform)>>>::new();
     for (usage_id, usage) in records.usages {
-        let representations = records.definition_representations;
-        let (Some(parent), Some(child)) = (
-            representations.get(&usage.parent_definition),
-            representations.get(&usage.child_definition),
-        ) else {
+        let Some(parent) = records
+            .definition_representations
+            .get(&usage.parent_definition)
+        else {
             continue;
         };
-        let placed = by_pair.entry(pair(usage)).or_insert_with(|| {
-            let mut distinct = Vec::<(u64, Transform)>::new();
+        let by_child = by_parent.entry(usage.parent_definition).or_insert_with(|| {
+            let mut by_child = BTreeMap::<u64, Vec<(u64, Transform)>>::new();
             for &representation in parent {
-                for (mapped_representation, mapped) in items.placements(representation, child) {
-                    if definitions_by_representation[&mapped_representation].len() != 1 {
+                for (mapped_representation, mapped) in items.all_in(representation) {
+                    let Some(definitions) =
+                        definitions_by_representation.get(mapped_representation)
+                    else {
+                        continue;
+                    };
+                    if definitions.len() != 1 {
                         continue;
                     }
-                    for &(item, transform) in &mapped.placed {
-                        if distinct.len() < 2
-                            && distinct.iter().all(|(_, other)| *other != transform)
-                        {
-                            distinct.push((item, transform));
-                        }
+                    let Some(&child) = definitions.first() else {
+                        continue;
+                    };
+                    let distinct = by_child.entry(child).or_default();
+                    for (item, transform) in mapped
+                        .first
+                        .into_iter()
+                        .chain(mapped.different.as_deref().copied())
+                    {
+                        push_distinct(distinct, item, transform);
                     }
                 }
             }
-            distinct
+            by_child
         });
+        let Some(placed) = by_child.get(&usage.child_definition) else {
+            continue;
+        };
         let statements = statements.entry(*usage_id).or_default();
         if single_usages.contains(&pair(usage)) {
-            for &(record, transform) in placed.iter() {
+            for &(record, transform) in placed {
                 statements.add(
                     Rank::AssemblyItem,
                     Statement {

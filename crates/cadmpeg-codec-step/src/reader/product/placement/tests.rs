@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::report::loss::LossKind;
 
 use crate::loss::StepLossCode;
@@ -90,15 +91,13 @@ enum Placement {
 }
 use Placement::{At, NoOccurrence, Unplaced};
 
-/// The placement of the usage and the losses about it, in the order of their
-/// codes.
-fn answer(text: &str, root_items: &[u32]) -> (Placement, BTreeSet<LossKind>) {
+fn decode_placement(text: &str, root_items: &[u32]) -> DecodeResult {
     let root_items = root_items
         .iter()
         .map(|item| format!("#{item}"))
         .collect::<Vec<_>>()
         .join(",");
-    let result = decode_patched(
+    decode_patched(
         ASSEMBLY,
         &[
             (
@@ -116,7 +115,13 @@ fn answer(text: &str, root_items: &[u32]) -> (Placement, BTreeSet<LossKind>) {
             ),
         ],
         text,
-    );
+    )
+}
+
+/// The placement of the usage and the losses about it, in the order of their
+/// codes.
+fn answer(text: &str, root_items: &[u32]) -> (Placement, BTreeSet<LossKind>) {
+    let result = decode_placement(text, root_items);
     let placement = result
         .ir()
         .model
@@ -174,7 +179,7 @@ fn assert_answer(stated: &[(Source, f64)], placement: &Placement, losses: &[Step
 /// and where the second states 40.
 #[test]
 fn every_pair_of_sources_has_the_answer_of_the_stronger_one() {
-    let pairs: [(Source, Source, Placement, &[_], &[_]); 15] = [
+    let pairs: [(Source, Source, Placement, &[_], &[_]); 13] = [
         (Direct, Direct, NoOccurrence, &[], &[]),
         (Direct, UsageItem, NoOccurrence, &[], &[]),
         (UsageItem, UsageItem, NoOccurrence, &[], &[]),
@@ -190,16 +195,8 @@ fn every_pair_of_sources_has_the_answer_of_the_stronger_one() {
             &[CONTRADICTED],
         ),
         (UsageItem, AssemblyItem, At(25.0), &[], &[]),
-        (Link, Link, Unplaced, &[UNRESOLVED], &[UNRESOLVED]),
         (Link, LinkAcrossContexts, At(25.0), &[], &[CONTRADICTED]),
         (Link, AssemblyItem, At(25.0), &[], &[CONTRADICTED]),
-        (
-            LinkAcrossContexts,
-            LinkAcrossContexts,
-            Unplaced,
-            &[UNRESOLVED],
-            &[UNRESOLVED],
-        ),
         (
             LinkAcrossContexts,
             AssemblyItem,
@@ -219,6 +216,18 @@ fn every_pair_of_sources_has_the_answer_of_the_stronger_one() {
         assert_answer(&[(*first, 25.0), (*second, 25.0)], placement, agreeing);
         assert_answer(&[(*first, 25.0), (*second, 40.0)], placement, contradicting);
     }
+    assert_answer(&[(Link, 25.0), (Link, 25.0)], &At(25.0), &[]);
+    assert_answer(&[(Link, 25.0), (Link, 40.0)], &Unplaced, &[UNRESOLVED]);
+    assert_answer(
+        &[(LinkAcrossContexts, 25.0), (LinkAcrossContexts, 25.0)],
+        &At(25.0),
+        &[INFERRED],
+    );
+    assert_answer(
+        &[(LinkAcrossContexts, 25.0), (LinkAcrossContexts, 40.0)],
+        &Unplaced,
+        &[UNRESOLVED],
+    );
     assert_answer(
         &[(AssemblyItem, 25.0), (AssemblyItem, 25.0)],
         &At(25.0),
@@ -256,10 +265,90 @@ fn a_rank_with_several_statements_leaves_the_usage_to_the_next_rank() {
     ] {
         assert_answer(&[links[0], links[1], (next, x)], &At(x), losses);
     }
+}
+
+#[test]
+fn agreeing_links_count_as_one_statement() {
+    assert_answer(&[(Link, 25.0), (Link, 25.0), (Link, 25.0)], &At(25.0), &[]);
+    assert_answer(
+        &[
+            (LinkAcrossContexts, 25.0),
+            (LinkAcrossContexts, 25.0),
+            (LinkAcrossContexts, 25.0),
+        ],
+        &At(25.0),
+        &[INFERRED],
+    );
+    assert_answer(
+        &[(Link, 25.0), (Link, 25.0), (LinkAcrossContexts, 25.0)],
+        &At(25.0),
+        &[],
+    );
+    assert_answer(
+        &[(Link, 25.0), (Link, 25.0), (LinkAcrossContexts, 40.0)],
+        &At(25.0),
+        &[CONTRADICTED],
+    );
     assert_answer(
         &[(Link, 25.0), (Link, 25.0), (AssemblyItem, 25.0)],
         &At(25.0),
+        &[],
+    );
+    assert_answer(
+        &[(Link, 25.0), (Link, 25.0), (AssemblyItem, 40.0)],
+        &At(25.0),
+        &[CONTRADICTED],
+    );
+    assert_answer(
+        &[
+            (LinkAcrossContexts, 25.0),
+            (LinkAcrossContexts, 25.0),
+            (AssemblyItem, 25.0),
+        ],
+        &At(25.0),
         &[INFERRED],
+    );
+    assert_answer(
+        &[
+            (LinkAcrossContexts, 25.0),
+            (LinkAcrossContexts, 25.0),
+            (AssemblyItem, 40.0),
+        ],
+        &At(25.0),
+        &[INFERRED, CONTRADICTED],
+    );
+    assert_answer(
+        &[(Link, 25.0), (Link, 25.0), (Link, 40.0)],
+        &Unplaced,
+        &[UNRESOLVED],
+    );
+    assert_answer(
+        &[
+            (Link, 25.0),
+            (Link, 25.0),
+            (Link, 40.0),
+            (AssemblyItem, 25.0),
+        ],
+        &At(25.0),
+        &[INFERRED, CONTRADICTED],
+    );
+    // All links are checked against the first link in record order; when that
+    // group agrees with the placement, no record in it is charged.
+    let ordered = |link_x: [f64; 2]| {
+        let mut text = String::new();
+        for (id, (source, x)) in
+            (100..)
+                .step_by(10)
+                .zip([(Direct, 25.0), (Link, link_x[0]), (Link, link_x[1])])
+        {
+            text.push_str(&records(source, id, x).0);
+        }
+        answer(&text, &[])
+    };
+    assert_eq!(ordered([25.0008, 25.0014]), (At(25.0), BTreeSet::new()));
+    assert_eq!(
+        ordered([25.0014, 25.0008]),
+        (At(25.0), BTreeSet::from([CONTRADICTED.kind()]))
     );
 }
 
@@ -272,6 +361,116 @@ fn placements_that_differ_by_rounding_are_no_contradiction() {
         &At(25.0),
         &[CONTRADICTED],
     );
+}
+
+/// Two placements each compose two directions rounded to six decimals, giving
+/// about 3.5e-6 across four directions; the axis limit is 4e-6.
+#[test]
+fn placements_that_differ_only_by_a_turn_respect_the_axis_limit() {
+    for (angle, expected) in [
+        (3.0e-6_f64, BTreeSet::new()),
+        (5.0e-6_f64, BTreeSet::from([CONTRADICTED.kind()])),
+    ] {
+        let (direct, _) = records(Direct, 100, 25.0);
+        let (link, _) = records(Link, 110, 25.0);
+        let link = link.replace(
+            "#111=AXIS2_PLACEMENT_3D('',#110,#32,#33);",
+            &format!(
+                "#118=DIRECTION('',({:.15},{:.15},0.));\n#111=AXIS2_PLACEMENT_3D('',#110,#32,#118);",
+                angle.cos(),
+                angle.sin()
+            ),
+        );
+        for text in [format!("{direct}{link}"), format!("{link}{direct}")] {
+            assert_eq!(
+                answer(&text, &[]),
+                (At(25.0), expected.clone()),
+                "angle {angle}"
+            );
+        }
+    }
+}
+
+#[test]
+fn near_equal_assembly_items_count_as_one_and_keep_a_third_different_item() {
+    assert_answer(
+        &[(AssemblyItem, 25.0), (AssemblyItem, 25.0005)],
+        &At(25.0),
+        &[INFERRED],
+    );
+    assert_answer(
+        &[
+            (AssemblyItem, 25.0),
+            (AssemblyItem, 25.0),
+            (AssemblyItem, 40.0),
+        ],
+        &Unplaced,
+        &[UNRESOLVED],
+    );
+    assert_answer(
+        &[
+            (AssemblyItem, 25.0),
+            (AssemblyItem, 25.0005),
+            (AssemblyItem, 40.0),
+        ],
+        &Unplaced,
+        &[UNRESOLVED],
+    );
+    assert_answer(
+        &[
+            (AssemblyItem, 25.0),
+            (AssemblyItem, 25.0005),
+            (AssemblyItem, 25.0012),
+        ],
+        &Unplaced,
+        &[UNRESOLVED],
+    );
+}
+
+#[test]
+fn several_mapped_items_in_one_usage_record_are_ambiguous() {
+    for second_x in [25.0, 40.0] {
+        let first = records(AssemblyItem, 100, 25.0).0;
+        let second = records(AssemblyItem, 110, second_x).0;
+        let text = format!(
+            "{first}{second}#105=SHAPE_REPRESENTATION('',(#103,#113),#21);\n#106=SHAPE_DEFINITION_REPRESENTATION(#13,#105);\n"
+        );
+        assert_eq!(
+            answer(&text, &[]),
+            (
+                NoOccurrence,
+                BTreeSet::from([cadmpeg_ir::unknown::part::record_undecoded_kind()])
+            ),
+            "second_x {second_x}"
+        );
+    }
+    // Two records in the same rank: even when the first has two items, both
+    // competing records remain opaque.
+    let first = records(AssemblyItem, 100, 25.0).0;
+    let second = records(AssemblyItem, 110, 40.0).0;
+    let other = records(UsageItem, 120, 60.0).0;
+    let text = format!(
+        "{first}{second}{other}#105=SHAPE_REPRESENTATION('',(#103,#113),#21);\n#106=SHAPE_DEFINITION_REPRESENTATION(#13,#105);\n"
+    );
+    let result = decode_placement(&text, &[]);
+    assert!(result
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .all(|occurrence| occurrence.name.as_deref() != Some("Placed child")));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()));
+    let unknowns = result.ir().native_unknowns("step").unwrap();
+    let unknown_ids = unknowns
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect::<BTreeSet<_>>();
+    assert!(unknown_ids.contains("step:data:shape_definition_representation#106"));
+    assert!(unknown_ids.contains("step:data:shape_definition_representation#126"));
 }
 
 /// A representation that a plain relationship joins to itself has no second
