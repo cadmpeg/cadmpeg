@@ -17,7 +17,7 @@
 
 use super::curve_cells::{is_identity, locus_at, marker_locus, shorter_head_locus, Locus};
 use super::lane_cache::LaneScanCache;
-use super::profiles::DEGENERATE_LINE_PLACEHOLDER;
+use super::profiles::{DEGENERATE_ARC_PLACEHOLDER, DEGENERATE_LINE_PLACEHOLDER};
 use super::SKETCH_ANGLE_TOLERANCE;
 use crate::declaration::declaration_at;
 use crate::design_read::sketches::{
@@ -50,6 +50,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
 const EPS_ARC_RADIUS_M: f64 = 1.0e-9;
+/// [`LINEAR_RESOLUTION_MM`] in metres.
+const EPS_ARC_CHORD_M: f64 = 1.0e-8;
 const EPS_PLANE_OFFSET_M: f64 = 1.0e-9;
 
 /// The f32 `-1` at +13 and +31 of every record head.
@@ -1868,6 +1870,15 @@ pub(super) fn listed_entity(
     ) else {
         return Some(Err(ChordConflict::PointUnread));
     };
+    let apart =
+        |point: [f64; 2]| (point[0] - center_m[0]).hypot(point[1] - center_m[1]) > EPS_ARC_RADIUS_M;
+    if !apart(start_m) && !apart(end_m) {
+        return entity(
+            SketchGeometry::native(cadmpeg_core::nonblank_const!(DEGENERATE_ARC_PLACEHOLDER)),
+            (start != end).then_some([start_at, end_at]),
+            Some(center_at),
+        );
+    }
     if start == end {
         return match arc_geometry(center_m, start_m, end_m, ArcSweep::Full, project) {
             Some(circle) => entity(circle, None, Some(center_at)),
@@ -2409,7 +2420,7 @@ fn arc_geometry(
         ArcSweep::Clockwise => (end, start),
     };
     let end_radius_m = (end[0] - center[0]).portable_hypot(end[1] - center[1]);
-    if (end_radius_m - radius_m).abs() > EPS_ARC_RADIUS_M {
+    if (end_radius_m - radius_m).abs() > EPS_ARC_CHORD_M {
         return None;
     }
     let angle_m = |point: [f64; 2]| (point[1] - center[1]).portable_atan2(point[0] - center[0]);

@@ -6608,7 +6608,9 @@ pub(crate) fn thinspec(r: &mut Reader<'_>) -> Res<V> {
     let wall = r.u32()?;
     r.u32()?;
     r.thin_walls.push((at, wall));
-    r.ptr(None)?;
+    if !r.ptr(None)?.is_null() {
+        r.wall_caps.push(at);
+    }
     for z in [12_usize, 8, 10] {
         if r.zeros(r.p, z) && (z == 12 || at_obj(r, r.p, z)) {
             r.skip(z);

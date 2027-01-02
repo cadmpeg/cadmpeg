@@ -2110,8 +2110,8 @@ prototype only when both records are in the same section and the prototype's
 the same order. A missing or non-unique join leaves the prototype chart origin
 undefined.
 
-The `tab_cyl` surface `v` parameter runs over `[0, |sweep|]` in document
-length units along the unit sweep direction, matching the stored pcurve `v`
+The `v` parameter of a `tab_cyl` surface from a cubic-curve replay or from a
+prototype `dum_array` runs over `[0, |sweep|]` in document length units along the unit sweep direction, matching the stored pcurve `v`
 coordinates on adjacent edges.
 
 When a `tab_cyl` prototype carries `type = 19`, `degree = 3`, a contiguous
@@ -2128,6 +2128,48 @@ and origin yields the model-space cubic Bezier directrix; the third column of
 along that axis from the owning row's six-scalar `00 0c 9a` frame, or from
 incident ruling pcurves spanning `[0, length]` when the frame span is zero;
 when both are present they must agree.
+
+A complete `tab_cyl` row with a control-point directrix states its own frame
+and directrix. Its positional body, after the surface-row header, is:
+
+```text
+<u0> <v0> <u1> <v1> <corner A: 3> <corner B: 3> [f7 <ref>] e3
+<local_sys: 12> e3
+<curve_id> 13 e2 [<color_ci>] 01 00 03 18 e6 0f e6
+f8 04 f7 <id0> fb e2
+f7 <ref> <P0: 3> f1 f7 <id0> e2 <P1: 3> e2 <P2: 3> e2 <P3: 3>
+f2 f7 <ref> f6 e3
+```
+
+The ten envelope scalars use the surface-row scalar lane. `local_sys` and the
+points use the member-frame scalars of §9.1, and `local_sys` also uses the
+repeats `e4`, `e5`, and `e6`. The curve fields are `id`, `type = 19`, `gen_info`,
+an optional `color`, `flip = 1`, `tan_cond = 0`, `degree = 3`, `params`,
+`c_pnts`, `dum_array`, and the null `max_deg_fast_eval`.
+
+The first instance of a structure names its fields, and the later instances
+state the same fields in the same order without names. The surface structure
+opens with `srf_prim_ptr(tab_cyl)` and the curve structure with
+`curve(b_spline)`, each before its `e3`. The two structures take their names
+independently. A named `local_sys` states `f9 04 03`, a named `flip` states
+`f1` before its value, a named `params` states `f8 08`, and a named `dum_array`
+states `f8 03` in place of the reference before `P0`. A named curve ends with
+`max_deg_fast_eval f2 f6 f2 f7 <ref> e3`.
+
+`local_sys` is a right-handed orthonormal row-major matrix and then an origin.
+The surface is `O + M (C(u) + (0, 0, v))`, where `C` is the cubic Bezier curve
+of the four points over `[0, 1]`. The row uses the part `u0..u1`, `v0..v1` of
+this chart. Both intervals increase, and `v` can start at any value. `u0` and
+`u1` can pass the ends of `[0, 1]` by `1e-6`. The pcurves of incident edges use
+the same chart. Corners A and B are two opposite corners of the model-space
+box of that part of the surface.
+
+The reader computes this box from the ends and the interior turns of each
+coordinate. Each side must agree with the stored corners within `1e-9` of the
+largest of one and the two stored coordinates of that axis, in magnitude. A row
+that fails this check or an interval rule transfers no surface and charges
+`creo/geometry.tabulated-cylinder-row-unverified`. The transfer keeps the
+carrier of a row that another `tab_cyl` production has placed.
 
 The direction/directrix form of a `geom_type = 2c` positional body begins with
 a three-scalar model-space sweep-direction frame followed by the bytes

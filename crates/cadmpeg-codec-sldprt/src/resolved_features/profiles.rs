@@ -325,6 +325,13 @@ impl ExactProfiles {
         self.word(lane, span, |walk| &walk.thin_walls)
     }
 
+    /// Whether a thin specification in `span` of the lane `lane` holds the
+    /// dimension display of its cap ends.
+    pub(crate) fn wall_caps(&self, lane: &str, span: &std::ops::Range<usize>) -> bool {
+        let caps = self.slice(lane, |walk| &walk.wall_caps);
+        caps.iter().any(|at| span.contains(at))
+    }
+
     pub(crate) fn combine_word(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
         self.word(lane, span, |walk| &walk.combine_words)
     }
@@ -2112,6 +2119,7 @@ enum MarkerGeometryFailure {
 
 const MARKER_GEOMETRY_PLACEHOLDER: &str = "sldprt:marker-geometry:";
 pub(super) const DEGENERATE_LINE_PLACEHOLDER: &str = "sldprt:marker-geometry:degenerate-line";
+pub(super) const DEGENERATE_ARC_PLACEHOLDER: &str = "sldprt:marker-geometry:degenerate-arc";
 const ARC_POINTS_PLACEHOLDER: &str = "sldprt:marker-geometry:arc-points";
 
 fn marker_placeholder(geometry: &SketchGeometry) -> Option<&str> {
@@ -2244,6 +2252,7 @@ pub(crate) fn finalize_unread_marker_entities(
             "1" => ("line-or-circle", SldprtLossCode::SketchHandleUnresolved),
             "2" | "arc-points" => ("arc", SldprtLossCode::SketchHandleUnresolved),
             "degenerate-line" => ("line-or-circle", SldprtLossCode::SketchLineDegenerate),
+            "degenerate-arc" => ("arc", SldprtLossCode::SketchArcDegenerate),
             _ => continue,
         };
         let marker = entity
@@ -2259,6 +2268,11 @@ pub(crate) fn finalize_unread_marker_entities(
         losses.push(code.note(match code {
             SldprtLossCode::SketchLineDegenerate => format!(
                 "sketch {} entity {}: the two read endpoints of {role} handle {marker} coincide; the entity keeps its marker role",
+                entity.sketch,
+                entity.id()
+            ),
+            SldprtLossCode::SketchArcDegenerate => format!(
+                "sketch {} entity {}: the centre and the two ends of {role} handle {marker} coincide, so that the arc has no extent; the entity keeps its marker role",
                 entity.sketch,
                 entity.id()
             ),

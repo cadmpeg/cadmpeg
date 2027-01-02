@@ -9,9 +9,11 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind,
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::ExternalDocument;
-use cadmpeg_test_support::product_state::{self, documents, occurrence, Extent};
+use cadmpeg_test_support::product_state::{
+    self, arrangement, configuration, documents, marked_arrangements, occurrence, Extent,
+};
 
-use crate::reason::{Category, UnavailableReason};
+use crate::reason::{Category, CaveatCode, UnavailableReason};
 use crate::report::{MeasureReport, RowPlacement};
 use crate::select::Selection;
 use crate::session::MeasureError;
@@ -38,6 +40,7 @@ fn at_chain(chain: &[OccurrenceId]) -> RowPlacement {
     RowPlacement::Instance {
         chain: chain.iter().map(|id| id.as_str().to_owned()).collect(),
         unstated_placement: None,
+        unsettled_by: None,
     }
 }
 
@@ -470,5 +473,82 @@ fn an_occurrence_is_measured_where_the_current_state_has_it() {
         assert!((high.z - low.z - height).abs() < 1e-6, "{name}");
         let block = report.occurrence().as_ref().expect("the occurrence");
         assert!(block.unstated_placements().is_empty(), "{name}");
+    }
+}
+
+fn open_by(report: &MeasureReport) -> Vec<&str> {
+    let caveats = report.caveats().iter();
+    let open = caveats.filter(|caveat| caveat.code() == CaveatCode::InstanceUnsettled);
+    open.filter_map(|caveat| caveat.entity()).collect()
+}
+
+/// The part `tall-1` is suppressed as its record holds it, and the marked
+/// configuration can state another value (`cadir-v11.md` §5.11). No row stands
+/// for the part, so the report names the configuration.
+#[test]
+fn a_part_that_an_open_state_leaves_out_is_named_in_the_report() {
+    let mut documents = documents().into_iter();
+    let mut stated = documents
+        .find(|stated| stated.name == "suppressed by the active configuration")
+        .expect("the document");
+    let tall = occurrence("tall-1");
+    let mut occurrences = stated.ir.model.occurrences.iter_mut();
+    let held = occurrences.find(|held| held.id == tall);
+    held.expect("the occurrence").suppressed = Some(true);
+    let all = || Selection {
+        instances: true,
+        ..Selection::default()
+    };
+    let named = Selection {
+        occurrence: Some(tall),
+        ..Selection::default()
+    };
+    for selection in [all(), named.clone()] {
+        let report = try_measure(&stated.ir, &selection).expect("measured");
+        assert!(open_by(&report).is_empty());
+    }
+    product_state::mark(&mut stated.ir, "open");
+    let open = configuration("open");
+    for selection in [all(), named] {
+        let report = try_measure(&stated.ir, &selection).expect("measured");
+        assert_eq!(open_by(&report), [open.as_str()]);
+    }
+    let bodies = try_measure(&stated.ir, &Selection::default()).expect("measured");
+    for body in bodies.bodies() {
+        assert_eq!(body.visible(), &None, "{}", body.body());
+    }
+}
+
+/// Each row inside an instance that the marked arrangement is in force in
+/// names it, and no other row does (`measurement.md`, Placement space).
+#[test]
+fn a_row_names_the_marked_arrangement_that_leaves_it_open() {
+    let spread = arrangement("spread");
+    let all = Selection {
+        instances: true,
+        ..Selection::default()
+    };
+    for held in marked_arrangements() {
+        let report = try_measure(&held.ir, &all).expect("measured");
+        assert_eq!(report.bodies().len(), 9, "{}", held.name);
+        for body in report.bodies() {
+            let RowPlacement::Instance {
+                chain,
+                unsettled_by,
+                ..
+            } = body.placement()
+            else {
+                panic!("an instance row: {}", held.name);
+            };
+            let inside = held.open.iter().any(|rig| rig.as_str() == chain[0]);
+            let expected = inside.then_some(spread.as_str());
+            assert_eq!(
+                unsettled_by.as_deref(),
+                expected,
+                "{}: {chain:?}",
+                held.name
+            );
+        }
+        assert_eq!(open_by(&report), [spread.as_str()], "{}", held.name);
     }
 }
