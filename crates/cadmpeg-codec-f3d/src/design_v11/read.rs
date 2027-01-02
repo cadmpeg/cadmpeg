@@ -412,6 +412,13 @@ pub(super) struct OperandReach {
     pub(super) stands: bool,
 }
 
+/// The Sketch whose geometry a pick names.
+#[derive(Clone, Copy)]
+enum PickedSketch<'p> {
+    Planar(&'p SketchId),
+    Spatial(&'p SpatialSketchId),
+}
+
 pub(super) struct ProfileReach {
     pub(super) context: PickContext,
     pub(super) picked: Transform,
@@ -1915,7 +1922,7 @@ impl<'a> Read<'a> {
         }
     }
 
-    pub(super) fn picked_sketch<'p>(&self, pick: &'p Picked) -> Option<&'p SketchId>
+    fn picked_sketch<'p>(&self, pick: &'p Picked) -> Option<PickedSketch<'p>>
     where
         'a: 'p,
     {
@@ -1924,13 +1931,31 @@ impl<'a> Read<'a> {
             | PickTarget::SketchRegion { sketch, .. }
             | PickTarget::Native {
                 within: Some(NativeOwner::Sketch(sketch)),
-            } => Some(sketch),
+            } => Some(PickedSketch::Planar(sketch)),
             PickTarget::SketchEntity(id) => self
                 .planar_entities
                 .iter()
                 .find(|entity| entity.id == *id)
-                .map(|entity| &entity.sketch),
+                .map(|entity| PickedSketch::Planar(&entity.sketch)),
+            PickTarget::Native {
+                within: Some(NativeOwner::SpatialSketch(sketch)),
+            } => Some(PickedSketch::Spatial(sketch)),
+            PickTarget::SpatialSketchEntity(id) => self
+                .spatial_entities_by_id
+                .get(id)
+                .map(|entity| PickedSketch::Spatial(&entity.sketch)),
             _ => None,
+        }
+    }
+
+    /// The component that `sketch` states.
+    fn sketch_component(&self, sketch: PickedSketch<'_>) -> Option<&ProductDefinitionId> {
+        match sketch {
+            PickedSketch::Planar(sketch) => self.sketch_components.get(sketch),
+            PickedSketch::Spatial(sketch) => {
+                let owner = *self.spatial_sketch_owners.get(sketch)?;
+                self.sketch_owner_components.get(owner)
+            }
         }
     }
 
@@ -1977,7 +2002,7 @@ impl<'a> Read<'a> {
             .iter()
             .map(|pick| {
                 self.picked_sketch(pick)
-                    .and_then(|sketch| self.sketch_components.get(sketch))
+                    .and_then(|sketch| self.sketch_component(sketch))
             })
             .filter(|sketch| component.is_none() || *sketch != component)
             .collect::<Vec<_>>();
@@ -2007,7 +2032,7 @@ impl<'a> Read<'a> {
         let source = held.named_since(&places.source.keys, definition)?;
         let holds = |pick: &Picked| {
             self.picked_sketch(pick).is_some_and(|sketch| {
-                self.sketch_components.get(sketch).unwrap_or(definition) == source.definition
+                self.sketch_component(sketch).unwrap_or(definition) == source.definition
             })
         };
         if own.definition != component.unwrap_or(definition) || !picks.iter().all(holds) {
@@ -2024,12 +2049,12 @@ impl<'a> Read<'a> {
         })
     }
 
-    /// Whether each of `picks` names a planar Sketch that states its component:
+    /// Whether each of `picks` names a Sketch that states its component:
     /// the model owner of the Sketch reads and belongs to the span of the scope.
     pub(super) fn sketches_state_component(&self, picks: &[Picked]) -> bool {
         picks.iter().all(|pick| {
             self.picked_sketch(pick)
-                .and_then(|sketch| self.sketch_components.get(sketch))
+                .and_then(|sketch| self.sketch_component(sketch))
                 .is_some_and(|component| self.scope.spanned.contains(component))
         })
     }
@@ -2060,7 +2085,7 @@ impl<'a> Read<'a> {
         };
         let sketches = sketches
             .into_iter()
-            .map(|sketch| leads(&places.source.keys, self.sketch_components.get(sketch)));
+            .map(|sketch| leads(&places.source.keys, self.sketch_component(sketch)));
         let led = std::iter::once(leads(&places.own.keys, owner))
             .chain(sketches)
             .collect::<Vec<_>>();

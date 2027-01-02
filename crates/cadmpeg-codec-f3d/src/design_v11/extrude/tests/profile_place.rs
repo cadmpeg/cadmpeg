@@ -61,6 +61,30 @@ pub(in crate::design_v11) fn raised(z: f64) -> Option<Transform> {
     ])
 }
 
+/// The place of a component that a quarter turn about its X axis moves.
+pub(in crate::design_v11) fn turned_place(keys: &[&str]) -> DesignOccurrencePlace {
+    DesignOccurrencePlace {
+        placement: [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap(),
+        ..place(keys, 0.0)
+    }
+}
+
+/// The transform of an occurrence at [`turned_place`].
+pub(in crate::design_v11) fn turned() -> Option<Transform> {
+    Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+    ])
+}
+
 fn places(document: &mut Document, own: DesignOccurrencePlace, source: DesignOccurrencePlace) {
     let extrude = document.records.design_parameter_scopes[0].extrude_mut();
     extrude.unwrap().extrude_profile_places = vec![DesignProfilePlaces {
@@ -360,22 +384,123 @@ fn a_member_whose_sketch_states_no_component_keeps_the_rules_of_a_member() {
     assert_charged_alone(&outside.stated(), true);
 }
 
+/// `document` with a curve of a spatial Sketch of `owner` as its profile.
+fn of_spatial_curve(document: Document, owner: Option<ProductDefinitionId>) -> Document {
+    let (mut document, edge) = super::spatial_profile::with_spatial_point(document, 0.0);
+    document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+        profile: Some(DesignSelectedProfile::SpatialEntities(vec![edge])),
+        ..DesignSweptSelection::default()
+    });
+    document.sketch_components.clear();
+    document.spatial_sketch_component = owner;
+    document
+}
+
+/// `document` with a native pick within a spatial Sketch of `owner` as its
+/// profile.
+fn within_spatial_sketch(document: Document, owner: Option<ProductDefinitionId>) -> Document {
+    let mut document = of_spatial_curve(document, owner);
+    document.records.design_parameter_scopes[0].swept_selection = None;
+    document.sketches.records.clear();
+    document.sketches.entities.clear();
+    document
+}
+
+fn spatial_context(stated: &Stated) -> Option<&PickContext> {
+    let [pick] = picks(&extrude(stated).profile) else {
+        panic!("one pick")
+    };
+    assert!(
+        matches!(
+            pick.target,
+            PickTarget::SpatialSketchEntity(_)
+                | PickTarget::Native {
+                    within: Some(NativeOwner::SpatialSketch(_))
+                }
+        ),
+        "{pick:?}"
+    );
+    pick.context.as_ref()
+}
+
+fn from_root() -> PickContext {
+    PickContext::InContext {
+        assembly: cadmpeg_ir::design::selection::DefinitionRef::new(crate::tree::file_root_id()),
+        own: Some(path(&["1"])),
+        target: None,
+    }
+}
+
+type OfSpatialSketch = fn(Document, Option<ProductDefinitionId>) -> Document;
+
+const OF_SPATIAL_SKETCH: [OfSpatialSketch; 2] = [of_spatial_curve, within_spatial_sketch];
+
 #[test]
-fn a_member_profile_of_a_spatial_sketch_is_charged_where_the_component_is_stated() {
-    for z in [10.0, 30.0] {
-        let member = of_member(z).stating_component();
-        let (mut document, edge) = super::spatial_profile::with_spatial_point(member, 0.0);
-        document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
-            profile: Some(DesignSelectedProfile::SpatialEntities(vec![edge])),
-            ..DesignSweptSelection::default()
-        });
-        let stated = document.stated();
+fn a_profile_of_a_spatial_sketch_follows_the_rules_of_a_planar_one() {
+    let root = crate::tree::file_root_id;
+    for select in OF_SPATIAL_SKETCH {
+        let stands = select(of_root_sketch(10.0), Some(root())).stated();
+        assert_eq!(spatial_context(&stands), Some(&from_root()));
+        assert_uncharged(&stands);
+
+        let moved = select(of_root_sketch(30.0), Some(root())).stated();
+        assert_eq!(spatial_context(&moved), Some(&from_root()));
+        assert_eq!(height(&moved), Some(-10.0));
+        assert!(noted_with(&moved, OMITTED, PLACEMENT));
+        assert!(!noted_with(&moved, OMITTED, HOLDER));
+
+        let mut document = select(of_root_sketch(0.0), Some(root()));
+        places(&mut document, place(&["1"], 0.0), place(&[], 0.0));
+        let one_frame = document.stated();
+        assert_eq!(spatial_context(&one_frame), None);
+        assert_uncharged(&one_frame);
+
+        for z in [10.0, 30.0] {
+            let elsewhere = select(of_root_sketch(z), Some(component("n"))).stated();
+            assert_charged_alone(&elsewhere, true);
+        }
+    }
+}
+
+#[test]
+fn a_member_profile_of_a_spatial_sketch_follows_the_rules_of_a_planar_one() {
+    let root = crate::tree::file_root_id;
+    for select in OF_SPATIAL_SKETCH {
+        for (z, kept) in [(10.0, None), (30.0, Some(-10.0))] {
+            let member = of_member(z).stating_component();
+            let stated = select(member, Some(root())).stated();
+            assert_eq!(spatial_context(&stated), Some(&from_root()), "{z}");
+            assert_eq!(height(&stated), kept, "{z}");
+            assert!(!noted_with(&stated, OMITTED, HOLDER), "{z}");
+        }
+        let member = of_member(10.0).stating_component();
+        let unread = select(member, None).stated();
+        assert_eq!(spatial_context(&unread), None);
+        assert_eq!(height(&unread), Some(-10.0));
+        assert!(noted_with(&unread, OMITTED, PLACEMENT));
+        assert!(noted_with(&unread, OMITTED, HOLDER), "{:?}", unread.losses);
+    }
+}
+
+/// The normal of the Sketch plane is the Z axis of the root component, which is
+/// the Y axis of the turned component of the Extrude.
+#[test]
+fn the_direction_of_a_spatial_profile_lies_in_the_component_of_the_extrude() {
+    for (present, moved) in [(turned(), false), (raised(0.0), true)] {
+        let mut document = length(of_root_sketch(0.0), "AlongDistance", 8.0);
+        places(&mut document, turned_place(&["1"]), place(&[], 0.0));
+        document.occurrences[0].transform = present;
+        let stated = of_spatial_curve(document, Some(crate::tree::file_root_id())).stated();
+        assert_eq!(spatial_context(&stated), Some(&from_root()));
+        assert_eq!(noted_with(&stated, OMITTED, PLACEMENT), moved);
+        let Some(ExtrudeDirection::Along { direction, .. }) = &extrude(&stated).direction else {
+            panic!("a fixed direction: {:?}", extrude(&stated).direction)
+        };
+        let direction = *direction.resolved.unwrap().as_raw();
         assert!(
-            noted_with(&stated, OMITTED, HOLDER),
-            "{z}: {:?}",
-            stated.losses
+            (direction - Vector3::new(0.0, 1.0, 0.0)).norm() < 1e-12,
+            "{direction:?}"
         );
-        assert_charged_alone(&stated, true);
     }
 }
 

@@ -40,6 +40,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::{withdraw_all, LossNote};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::transform::Transform;
 
 use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
@@ -142,8 +143,9 @@ pub(super) fn extrude(
         );
     }
     let mut profile = profile(source);
+    let mut sketch_placement = None;
     if !profile_place::state_faces(&mut profile, &mut native_options, source) {
-        profile_place::state(&mut profile, &mut native_options, source);
+        sketch_placement = profile_place::state(&mut profile, &mut native_options, source);
         profile_place::charge_unplaced_faces(source, losses);
     }
     let Extent {
@@ -273,7 +275,8 @@ pub(super) fn extrude(
         )).with_entity(source.feature.as_str()));
     }
     let targets = targets(prologue.operation(), source);
-    let direction = reversed.map(|reversed| travel(&profile, reversed, source.read));
+    let direction =
+        reversed.map(|reversed| travel(&profile, reversed, sketch_placement, source.read));
     Some(FeatureOperation::Extrude(Box::new(Extrude {
         direction,
         origin,
@@ -284,10 +287,23 @@ pub(super) fn extrude(
     })))
 }
 
-fn travel(profile: &OrderedSelection, reversed: bool, read: &Read<'_>) -> ExtrudeDirection {
+/// The direction of travel in the component of the Extrude. `placement` takes
+/// the Sketch of the profile into that component.
+fn travel(
+    profile: &OrderedSelection,
+    reversed: bool,
+    placement: Option<Transform>,
+    read: &Read<'_>,
+) -> ExtrudeDirection {
     let normal = match &profile.picks {
         Picks::Named(picks) => read.spatial_curves_normal(picks.as_slice()),
         _ => None,
+    };
+    let normal = match placement {
+        Some(placement) => {
+            normal.and_then(|normal| profile_place::placed_direction(normal, placement))
+        }
+        None => normal,
     };
     match normal {
         Some(normal) => ExtrudeDirection::Along {

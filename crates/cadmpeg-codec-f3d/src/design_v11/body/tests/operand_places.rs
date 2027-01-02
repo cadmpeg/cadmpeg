@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operand groups of a Sweep, a Loft and the flanges in another component.
 
-use super::split_sketch_tool::with_sketch_lines;
+use super::split_sketch_tool::{in_spatial_sketch, with_sketch_lines};
 use super::*;
 use crate::design_v11::extrude::tests::profile_place::{component, path, place, raised};
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
@@ -152,7 +152,7 @@ fn line_sketch() -> SketchId {
     SketchId::mint("synthetic:test:sketch#tool").unwrap()
 }
 
-/// The contexts of the picks, by operand group. Each group picks one Sketch line.
+/// The contexts of the picks, by operand group. Each group picks one Sketch entity.
 fn contexts(stated: &Stated) -> Vec<Option<&PickContext>> {
     let operands = match &stated.operation {
         FeatureOperation::Sweep(sweep) => {
@@ -190,7 +190,10 @@ fn contexts(stated: &Stated) -> Vec<Option<&PickContext>> {
                 panic!("expected one pick")
             };
             assert!(
-                matches!(pick.target, PickTarget::SketchEntity(_)),
+                matches!(
+                    pick.target,
+                    PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_)
+                ),
                 "{pick:?}"
             );
             pick.context.as_ref()
@@ -231,6 +234,51 @@ fn sketch_lines_of_another_component_name_it_where_it_stands_as_at_the_pick() {
                 stated.losses
             );
         }
+    }
+}
+
+#[test]
+fn entities_of_a_spatial_sketch_name_its_component_where_it_stands_as_at_the_pick() {
+    for held in OF_LINES {
+        for (owner, picked, z, has_context, charged) in [
+            (None, 1.0, 10.0, true, false),
+            (None, 0.0, 0.0, false, false),
+            (None, 1.0, 30.0, false, true),
+            (Some("other"), 1.0, 10.0, false, true),
+        ] {
+            let mut document = in_spatial_sketch(of_root_lines(held, picked, z));
+            document.spatial_sketch_component = owner.map(component);
+            let stated = document.stated();
+            let context = has_context.then(|| from_part(None));
+            let held = contexts(&stated);
+            assert!(
+                held.iter().all(|held| *held == context.as_ref()),
+                "{picked} {z}: {held:?}"
+            );
+            assert_eq!(
+                stated.lost(HOLDER),
+                charged,
+                "{picked} {z}: {:?}",
+                stated.losses
+            );
+        }
+    }
+}
+
+#[test]
+fn a_feature_of_the_root_component_names_the_component_of_its_spatial_sketch() {
+    for held in OF_LINES {
+        let mut document = in_spatial_sketch(of_root_lines(held, 1.0, 10.0));
+        document.component = None;
+        document.spatial_sketch_component = Some(component("n"));
+        for places in &mut document.records.design_parameter_scopes[0].operand_places {
+            std::mem::swap(&mut places.own, &mut places.source);
+        }
+        let stated = document.stated();
+        let context = PickContext::Occurrence(path(&["1"]));
+        let held = contexts(&stated);
+        assert!(held.iter().all(|held| *held == Some(&context)), "{held:?}");
+        assert!(!stated.lost(HOLDER), "{:?}", stated.losses);
     }
 }
 
