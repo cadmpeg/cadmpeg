@@ -35,10 +35,12 @@ pub(crate) const fn type_id(hex: &str) -> [u8; 16] {
         let Some(odd) = even.checked_add(1) else {
             break;
         };
-        if odd >= digits.len() {
+        let (Some(&hi), Some(&lo), Some(slot)) =
+            (digits.get(even), digits.get(odd), result.get_mut(index))
+        else {
             break;
-        }
-        result[index] = (nibble(digits[even]) << 4) | nibble(digits[odd]);
+        };
+        *slot = (nibble(hi) << 4) | nibble(lo);
         let Some(next) = index.checked_add(1) else {
             break;
         };

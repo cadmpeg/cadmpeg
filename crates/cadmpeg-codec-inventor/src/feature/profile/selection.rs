@@ -531,15 +531,18 @@ fn tangent_continuous(edges: &[ProfileEdge], curves: &[SweepCurve]) -> bool {
         .windows(2)
         .zip(curves.windows(2))
         .all(|(pair, curves)| {
-            let joint = [pair[0].start, pair[0].end]
+            let ([first, second], [first_curve, second_curve]) = (pair, curves) else {
+                return false;
+            };
+            let joint = [first.start, first.end]
                 .into_iter()
-                .find(|point| near3(*point, pair[1].start) || near3(*point, pair[1].end));
+                .find(|point| near3(*point, second.start) || near3(*point, second.end));
             let Some(joint) = joint else {
                 return false;
             };
             match (
-                inward_tangent(&pair[0], &curves[0], joint),
-                inward_tangent(&pair[1], &curves[1], joint),
+                inward_tangent(first, first_curve, joint),
+                inward_tangent(second, second_curve, joint),
             ) {
                 (Some(before), Some(after)) => {
                     (before.x + after.x)

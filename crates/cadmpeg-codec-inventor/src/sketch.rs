@@ -4020,7 +4020,7 @@ pub(crate) fn block_curve_offsets(curves: &[&PmDcSketchEntity]) -> Option<Vec<u3
                 if curve_ends(points) == Some(CurveEnds::Closed)
         )
     };
-    let mut offsets = vec![0; curves.len()];
+    let mut offsets: Vec<u32> = (0..curves.len()).map(|_| 0).collect();
     let mut next = 0u32;
     for (offset, _) in offsets
         .iter_mut()

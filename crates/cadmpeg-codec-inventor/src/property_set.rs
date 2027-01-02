@@ -242,7 +242,7 @@ fn walk_property_set<'a>(
     let mut entries: Vec<SectionEntry> = stream.sections().collect();
     if entries
         .windows(2)
-        .any(|pair| pair[0].fmtid == pair[1].fmtid)
+        .any(|pair| matches!(pair, [left, right] if left.fmtid == right.fmtid))
     {
         return Err(CodecError::malformed(
             "OLE property-set stream duplicates a section FMTID",
@@ -251,7 +251,7 @@ fn walk_property_set<'a>(
     entries.sort_by_key(|entry| entry.offset);
     if entries
         .windows(2)
-        .any(|pair| pair[0].offset == pair[1].offset)
+        .any(|pair| matches!(pair, [left, right] if left.offset == right.offset))
     {
         return Err(CodecError::malformed(
             "OLE property-set section offsets are duplicated",
@@ -362,10 +362,13 @@ fn parse_section<'a>(
         });
     }
     properties.sort_by_key(|property| property.id);
-    if let Some(pair) = properties.windows(2).find(|pair| pair[0].id == pair[1].id) {
+    if let Some([left, _]) = properties
+        .windows(2)
+        .find(|pair| matches!(pair, [left, right] if left.id == right.id))
+    {
         return Err(CodecError::malformed(format_args!(
             "OLE property set duplicates property id {}",
-            pair[0].id
+            left.id
         )));
     }
     Ok(PropertySection {

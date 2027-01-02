@@ -919,13 +919,13 @@ fn resolve_force_alias<'a>(
     else {
         return None;
     };
-    if numerators.references().len() != 1
-        || !denominators.references().is_empty()
-        || derived.index() != 0
-    {
+    let [num] = numerators.references() else {
+        return None;
+    };
+    if !denominators.references().is_empty() || derived.index() != 0 {
         return None;
     }
-    let base = base_at(token, numerators.references()[0].index(), units)?;
+    let base = base_at(token, num.index(), units)?;
     is_force_alias(base).then_some(ResolvedUnit {
         dimension: PmDcUnitDimension::Force,
         symbol: FORCE_SYMBOL,
@@ -950,14 +950,14 @@ fn resolve_unit<'a>(
     else {
         return None;
     };
-    if numerators.references().len() == 2
-        && denominators.references().len() == 2
-        && derived.index() != 0
-    {
-        let n0 = base_at(token, numerators.references()[0].index(), units)?;
-        let n1 = base_at(token, numerators.references()[1].index(), units)?;
-        let d0 = base_at(token, denominators.references()[0].index(), units)?;
-        let d1 = base_at(token, denominators.references()[1].index(), units)?;
+    if let ([num0, num1], [den0, den1]) = (numerators.references(), denominators.references()) {
+        if derived.index() != 0 {
+            return None;
+        }
+        let n0 = base_at(token, num0.index(), units)?;
+        let n1 = base_at(token, num1.index(), units)?;
+        let d0 = base_at(token, den0.index(), units)?;
+        let d1 = base_at(token, den1.index(), units)?;
         let is_kg = |u: &PmDcUnit| {
             u.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(KILOGRAM_TYPE)
                 && matches!(
@@ -1002,13 +1002,13 @@ fn resolve_unit<'a>(
         }
         return None;
     }
-    if numerators.references().len() != 1
-        || !denominators.references().is_empty()
-        || derived.index() != 0
-    {
+    let [num] = numerators.references() else {
+        return None;
+    };
+    if !denominators.references().is_empty() || derived.index() != 0 {
         return None;
     }
-    let base = base_at(token, numerators.references()[0].index(), units)?;
+    let base = base_at(token, num.index(), units)?;
     let PmDcUnitKind::Base {
         dimension,
         symbol,

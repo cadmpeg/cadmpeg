@@ -318,8 +318,10 @@ pub(super) fn loft_sections<'a>(
     property: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<PartialLoft<'a>> {
     let slots = source.properties.references();
+    let &[s0, s1, s2, _, _, _, _, s7, s8, s9, s10, _, _, s13] = slots else {
+        return None;
+    };
     if source.properties.marker() != 2
-        || slots.len() != 14
         || slots.iter().enumerate().any(|(slot, reference)| {
             reference.index() != 0 && ![0, 1, 2, 7, 8, 9, 10, 13].contains(&slot)
         })
@@ -334,16 +336,15 @@ pub(super) fn loft_sections<'a>(
         Some(list.references())
     };
     if !matches!(
-        operands.record(slots[2])?.kind,
+        operands.record(s2)?.kind,
         PmDcFeaturePropertyKind::Boolean { value: false, .. }
     ) {
         return None;
     }
-    let PmDcFeaturePropertyKind::Boolean { value: closed, .. } = operands.record(slots[9])?.kind
-    else {
+    let PmDcFeaturePropertyKind::Boolean { value: closed, .. } = operands.record(s9)?.kind else {
         return None;
     };
-    let mode_record = operands.record(slots[10])?;
+    let mode_record = operands.record(s10)?;
     if mode_record.identity.type_id.as_str()
         != crate::pmdc::type_id_string(crate::feature::loft_sweep::LOFT_MODE_TYPE)
     {
@@ -360,8 +361,8 @@ pub(super) fn loft_sections<'a>(
     if mode > 1 {
         return None;
     }
-    let boolean = operands.boolean(slots[1], slots[13])?;
-    let members = section_list(slots[0])?;
+    let boolean = operands.boolean(s1, s13)?;
+    let members = section_list(s0)?;
     if members.len() < 2 {
         return None;
     }
@@ -385,8 +386,8 @@ pub(super) fn loft_sections<'a>(
     }
     let mut rails = Vec::new();
     let mut centerline = None;
-    if slots[7].index() != 0 {
-        let auxiliary = section_list(slots[7])?;
+    if s7.index() != 0 {
+        let auxiliary = section_list(s7)?;
         if auxiliary.is_empty() {
             return None;
         }
@@ -411,8 +412,8 @@ pub(super) fn loft_sections<'a>(
     }
     let mut point_map = Vec::new();
     let mut point_map_native = false;
-    if slots[8].index() != 0 {
-        match operands.record(slots[8]) {
+    if s8.index() != 0 {
+        match operands.record(s8) {
             Some(record) => match &record.kind {
                 PmDcFeaturePropertyKind::References {
                     family: PmDcFeatureReferenceFamily::MappedPoints,

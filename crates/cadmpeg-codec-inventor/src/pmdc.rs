@@ -42,7 +42,8 @@ pub(crate) fn type_id_eq(hex: &str, value: [u8; 16]) -> bool {
     let bytes = hex.as_bytes();
     bytes.len() == 32
         && value.iter().zip(bytes.chunks_exact(2)).all(|(&b, pair)| {
-            pair[0] == DIGITS[usize::from(b >> 4)] && pair[1] == DIGITS[usize::from(b & 0xf)]
+            matches!(pair, [hi, lo] if DIGITS.get(usize::from(b >> 4)) == Some(hi)
+                && DIGITS.get(usize::from(b & 0xf)) == Some(lo))
         })
 }
 

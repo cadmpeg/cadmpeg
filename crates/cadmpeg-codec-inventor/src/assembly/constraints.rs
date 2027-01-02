@@ -735,7 +735,9 @@ fn context_levels(mut tail: Cursor<'_>, steps: usize) -> Option<Vec<CompactMatri
     if list_count == expected {
         return Some(matrices);
     }
-    if steps == 1 && matrices.len() == 1 && matrices[0].rows() == Transform::identity().rows() {
+    if steps == 1
+        && matches!(matrices.as_slice(), [only] if only.rows() == Transform::identity().rows())
+    {
         return Some(Vec::new());
     }
     None
