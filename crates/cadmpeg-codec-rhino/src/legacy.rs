@@ -641,14 +641,14 @@ impl V1Records<'_, '_> {
         if crate::loss::PartError::is_limit(&error) {
             return Err(error);
         }
-        self.refuse_part(chunk, family, error)
+        self.refuse_part(chunk, family, &error)
     }
 
     fn refuse_part(
         &mut self,
         chunk: &crate::chunks::Chunk,
         family: &str,
-        error: CodecError,
+        error: &CodecError,
     ) -> Result<(), CodecError> {
         self.diagnostics.push(format!(
             "V1 {family} at offset {}: {error}",
@@ -656,7 +656,7 @@ impl V1Records<'_, '_> {
         ));
         self.give_up(
             chunk,
-            Cause::Unreadable.of(&error),
+            Cause::Unreadable.of(error),
             RhinoLossCode::ObjectFamilyNotTransferred,
             format_args!("V1 {family} does not decode: {error}"),
         )
@@ -2740,7 +2740,7 @@ pub(crate) fn decode_v1(
                     direct_records.push(record);
                     records.keep_typed(&chunk)?;
                 }
-                Err(error) => records.refuse_part(&chunk, "direct record", error)?,
+                Err(error) => records.refuse_part(&chunk, "direct record", &error)?,
             }
         } else if chunk.typecode == TCODE_LEGACY_CRV && !chunk.short() {
             let decoded_curve = ctx.run_part(|| {
@@ -2816,7 +2816,7 @@ pub(crate) fn decode_v1(
                     bump_usize(&mut decoded_curves)?;
                     records.keep_typed(&chunk)?;
                 }
-                Err(error) => records.refuse_part(&chunk, "curve", error)?,
+                Err(error) => records.refuse_part(&chunk, "curve", &error)?,
             }
         } else if matches!(chunk.typecode, TCODE_LEGACY_FAC | TCODE_LEGACY_SHL) && !chunk.short() {
             let transferred = ctx.run_part(|| {
@@ -2840,7 +2840,7 @@ pub(crate) fn decode_v1(
                     records.keep_typed(&chunk)?;
                     bump_usize(&mut decoded_breps)?;
                 }
-                Err(error) => records.refuse_part(&chunk, "Brep", error)?,
+                Err(error) => records.refuse_part(&chunk, "Brep", &error)?,
             }
         } else if chunk.typecode == TCODE_MESH_OBJECT && !chunk.short() {
             match ctx.run_part(|| {
@@ -2864,7 +2864,7 @@ pub(crate) fn decode_v1(
                     records.keep_typed(&chunk)?;
                     bump_usize(&mut decoded_meshes)?;
                 }
-                Err(error) => records.refuse_part(&chunk, "mesh", error)?,
+                Err(error) => records.refuse_part(&chunk, "mesh", &error)?,
             }
         } else {
             count_v1_omission(&mut omitted, chunk.typecode)?;
