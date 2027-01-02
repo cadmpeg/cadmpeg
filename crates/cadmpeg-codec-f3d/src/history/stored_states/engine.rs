@@ -229,6 +229,9 @@ pub(super) enum HotUnitOutcome {
     Result(UnitDecodeResult),
 }
 
+/// How many records that leave pay for the fresh decode of one record that stays.
+const KEPT_PER_LEAVING: usize = 16;
+
 /// The F3D side of the incremental engine at the last state it decoded: the
 /// ASM engine (temporarily removable so the Producer thread can execute Wave
 /// `W+1` while the Consumer updates `sketch_regions` and `retention` for Wave
@@ -242,6 +245,23 @@ pub(super) struct F3dEngineSnapshot {
 }
 
 impl F3dEngineSnapshot {
+    /// Whether to decode a step that changes the `changed` slots in a fresh
+    /// snapshot: the records it keeps are few against those that leave, so
+    /// their decode costs less than the removal of the rows of the others.
+    fn starts_fresh(&self, changed: &[i64], stays: impl Fn(i64) -> bool) -> bool {
+        self.asm.as_ref().is_some_and(|asm| {
+            let held = asm.admission();
+            let leaving = changed
+                .iter()
+                .filter(|&&slot| held.holds(slot) && !stays(slot))
+                .count();
+            held.live_slot_count()
+                .checked_sub(leaving)
+                .and_then(|kept| kept.checked_mul(KEPT_PER_LEAVING))
+                .is_some_and(|cost| cost <= leaving)
+        })
+    }
+
     fn new(scope: Option<BrepIdScope>, tolerances: Tolerances) -> Self {
         Self {
             asm: Some(AsmIncrementalEngine::new(
@@ -392,10 +412,11 @@ impl F3dIncrementalDecoder {
         source: &UnitSource<'_, '_>,
         workers: usize,
     ) -> HotUnitOutcome {
-        if self.snapshot.is_some()
-            && self.unapplied.is_empty()
+        if self.unapplied.is_empty()
             && pending_delta_slots == Some(planned_slots)
-            && planned_slots.len() <= rev_tree.len()
+            && self.snapshot.as_ref().is_some_and(|snapshot| {
+                !snapshot.starts_fresh(planned_slots, |slot| rev_tree.get(slot).is_some())
+            })
         {
             let Some(snapshot) = self.snapshot.take() else {
                 return HotUnitOutcome::IncompleteTable;
@@ -500,10 +521,7 @@ impl F3dIncrementalDecoder {
     }
 
     /// Decodes `versions` incrementally by materializing ONLY `delta_slots`
-    /// (or all active slots on initial step / refill) from `archive`. A step
-    /// that changes more slots than its table holds, such as a step to an
-    /// empty state, refills a fresh snapshot: the step would remove each row
-    /// of the leaving records one by one.
+    /// (or all active slots on initial step / refill) from `archive`.
     pub(super) fn decode_unit_from_versions(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -521,7 +539,9 @@ impl F3dIncrementalDecoder {
             changed
         });
         let (snapshot, slots, refill) = match (self.snapshot.take(), changed) {
-            (Some(snapshot), Some(changed)) if changed.len() <= versions.len() => {
+            (Some(snapshot), Some(changed))
+                if !snapshot.starts_fresh(&changed, |slot| versions.contains_key(slot)) =>
+            {
                 (snapshot, changed, false)
             }
             _ => {
