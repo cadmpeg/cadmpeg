@@ -1443,6 +1443,11 @@ fn a_moved_part_leaves_the_bodies_of_the_subassembly_in_one_definition() {
     let (decoded, losses) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
 
     assert_no_record_omitted(&losses);
+    let ex = cadmpeg_ir::queries::instances::without_nested_overrides(&ir).unwrap();
+    for d in &ex.model.product_definitions {
+        eprintln!("DBG {} bodies={:?} occ={:?} root={}", d.id.as_str(), d.bodies, d.occurrences, d.is_root());
+    }
+    eprintln!("DBG losses {losses:#?}");
     assert_eq!(
         (corners(decoded.ir()), decoded.ir().geometry.bodies.len()),
         (before, ir.geometry.bodies.len())
