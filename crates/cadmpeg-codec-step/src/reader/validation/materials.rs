@@ -20,7 +20,7 @@ use cadmpeg_ir::physics::material_data::{
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget, PrincipalInertia};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, NonNegativeReal, PositiveReal, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 
 use crate::ids::{self, kind};

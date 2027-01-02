@@ -585,7 +585,7 @@ fn support_section(
                 CylinderSectionLimits {
                     parallel: CYLINDER_PLANE_CONIC_TOLERANCE,
                     perpendicular: CYLINDER_PLANE_CONIC_TOLERANCE,
-                    contact: STANDARD_SURFACE_POINT_TOLERANCE / radius,
+                    contact: 0.0,
                 },
             )?;
             match section {
