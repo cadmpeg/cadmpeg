@@ -48,7 +48,17 @@ jobs:
 
       - uses: ./.github/actions/pinned-rust
 
-      - uses: ./.github/actions/cargo-job-count
+      # Two compiler processes peak near 9.4 GiB on this 16 GiB runner; four
+      # exhaust it (.github/build-setup.yml).
+      - name: Cap the job count and add swap
+        run: |
+          set -euo pipefail
+          echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android
+          sudo fallocate -l 16G /build-swap
+          sudo chmod 600 /build-swap
+          sudo mkswap /build-swap
+          sudo swapon /build-swap
 
       - name: Build
         env:
