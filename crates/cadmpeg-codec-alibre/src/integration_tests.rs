@@ -880,6 +880,7 @@ const FREE_SECTOR: u32 = 0xffff_ffff;
 struct SabSectors {
     offsets: Vec<usize>,
     length: usize,
+    first_fat_entry: usize,
     last_fat_entry: usize,
 }
 
@@ -910,6 +911,7 @@ fn sab_sectors(bytes: &[u8]) -> SabSectors {
         directory = fat_next(directory);
     }
     let (mut id, length) = found.expect("SAB_DATA entry");
+    let first_fat_entry = fat + 4 * usize::try_from(id).unwrap();
     let mut offsets = Vec::new();
     let mut last_fat_entry = 0;
     while id < 0xffff_fff0 {
@@ -920,6 +922,7 @@ fn sab_sectors(bytes: &[u8]) -> SabSectors {
     SabSectors {
         offsets,
         length,
+        first_fat_entry,
         last_fat_entry,
     }
 }
@@ -1365,8 +1368,9 @@ fn unreadable_sab_and_step_streams_both_give_up_cleanly() {
 fn corrupt_sab_fat_chain_preserves_step_history() {
     let sectors = sab_sectors(BOX);
     let mut patched = BOX.to_vec();
-    // Corrupt the last FAT entry of SAB_DATA so opening the stream fails.
-    patched[sectors.last_fat_entry..sectors.last_fat_entry + 4]
+    // Corrupt the first FAT entry of SAB_DATA so its sector chain leaves the
+    // allocation table and opening the stream fails.
+    patched[sectors.first_fat_entry..sectors.first_fat_entry + 4]
         .copy_from_slice(&0xffff_fff0_u32.to_le_bytes());
     let result = decode(&patched);
     assert!(!result.report().geometry_transferred());
