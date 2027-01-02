@@ -2656,7 +2656,7 @@ fn planar_trim(
             .iter()
             .map(|polygon| {
                 cadmpeg_ir::numeric::planar::polygon_area_twice(&polygon.points)
-                    .map_or(0.0, |area| area.get())
+                    .map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get)
             })
             .collect();
         let outer_index = cadmpeg_ir::design::regions::nesting::outer_of_all(

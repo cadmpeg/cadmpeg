@@ -1439,7 +1439,10 @@ type ChordRun = Option<(Vec<cadmpeg_ir::math::Point2>, f64)>;
 /// The chords of `curve` over `domain`, from its start to its end, or the other
 /// way where `reversed`. `None` for a periodic curve.
 fn nurbs_run(curve: &PcurveNurbs, [start, end]: [f64; 2], reversed: bool) -> ChordRun {
-    let poles = curve.control_points().into_iter().map(|pole| pole.get());
+    let poles = curve
+        .control_points()
+        .into_iter()
+        .map(cadmpeg_ir::scalar::FinitePoint2::get);
     let [min, max] = cadmpeg_ir::numeric::planar::points_bounds(poles)?;
     let error = (max.u - min.u).max(max.v - min.v) * LOOP_CHORD_RELATIVE_ERROR;
     PlanarSpans::build(curve)?.chord_run(
