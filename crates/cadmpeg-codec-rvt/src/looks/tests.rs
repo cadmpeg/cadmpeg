@@ -462,6 +462,6 @@ fn a_negative_density_adds_a_loss() {
     let _ = emit_looks_ir(&ctx, &model, &mut ir, &mut losses).expect("emit looks");
     let charged = losses
         .iter()
-        .filter(|loss| loss.code == crate::loss::RvtLossCode::MaterialUnreadable.kind());
+        .filter(|loss| RvtLossCode::MaterialUnreadable.matches(loss));
     assert_eq!(charged.count(), 1, "{losses:?}");
 }

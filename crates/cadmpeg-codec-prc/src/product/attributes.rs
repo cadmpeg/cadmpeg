@@ -615,6 +615,6 @@ mod tests {
         let [loss] = losses.as_slice() else {
             panic!("{losses:?}");
         };
-        assert_eq!(loss.code, PrcLossCode::TreeAttributeUnsupported.kind());
+        assert!(PrcLossCode::TreeAttributeUnsupported.matches(loss));
     }
 }

@@ -792,5 +792,5 @@ fn a_negative_part_density_adds_a_loss() {
     let [loss] = losses.as_slice() else {
         panic!("{losses:?}");
     };
-    assert_eq!(loss.code, IronCadLossCode::PropertyUnread.kind());
+    assert_eq!(loss.code, IronCadLossCode::PropertyUnread.note("").code);
 }

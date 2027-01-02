@@ -256,7 +256,7 @@ fn parse_dimension(subtype: MarkupSubtype, tokens: &[&str]) -> Option<ParsedSema
         };
         let nominal_val = PmiValue::new(nominal_scalar * unit_scale, quantity)?;
         let tolerance = parse_sym_value(glued_tol, is_angle, unit_scale, quantity)?;
-        return Some(dimension(dim_kind, is_angle, nominal_val, Some(tolerance)));
+        return Some(dimension(&dim_kind, is_angle, nominal_val, Some(tolerance)));
     }
     let (nom_raw, saw_deg) = strip_degree(nom_tok);
     if is_angle && !saw_deg {
@@ -281,7 +281,7 @@ fn parse_dimension(subtype: MarkupSubtype, tokens: &[&str]) -> Option<ParsedSema
 
     let rest = &tokens[idx..];
     let tolerance = parse_dimension_tolerance(rest, is_angle, unit_scale, quantity)?;
-    Some(dimension(dim_kind, is_angle, nominal_val, tolerance))
+    Some(dimension(&dim_kind, is_angle, nominal_val, tolerance))
 }
 
 /// The record of a dimension of `kind`. Only an angle states the unit of its

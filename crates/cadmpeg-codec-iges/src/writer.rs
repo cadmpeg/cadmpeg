@@ -8247,6 +8247,7 @@ fn encode_nurbs(
         parameter_body: parameters.into_bytes(),
         extent: nurbs
             .control_points()
+            .into_iter()
             .map(|point| point.coordinates().map(FiniteReal::get))
             .collect(),
         transform: None,

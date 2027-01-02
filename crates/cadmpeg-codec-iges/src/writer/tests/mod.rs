@@ -610,7 +610,6 @@ fn encode_uses_neutral_linear_tolerance_as_global_floor() {
         PointId::mint("test:model:point#resolution-floor").expect("identity grammar"),
         cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
-        None,
     ));
 
     let (report, written) = write_at(&ir, IgesVersion::V5_3);

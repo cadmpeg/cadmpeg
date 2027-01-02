@@ -1417,11 +1417,11 @@ fn render_domain_model_pmi(
             .ok();
             if let [(_, dat_uid, modifiers)] = compartment {
                 writeln!(emitter.out, r#"          <Datum uidRef="{dat_uid}"/>"#).ok();
-                write_datum_modifiers(emitter, "          ", modifiers, &ann.id);
+                write_datum_modifiers(&mut emitter, "          ", modifiers, &ann.id);
             } else {
                 for (_, dat_uid, modifiers) in compartment {
                     writeln!(emitter.out, r#"          <Datum uidRef="{dat_uid}">"#).ok();
-                    write_datum_modifiers(emitter, "            ", modifiers, &ann.id);
+                    write_datum_modifiers(&mut emitter, "            ", modifiers, &ann.id);
                     writeln!(emitter.out, r"          </Datum>").ok();
                 }
             }

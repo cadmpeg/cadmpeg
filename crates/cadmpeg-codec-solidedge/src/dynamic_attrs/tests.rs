@@ -253,7 +253,7 @@ fn run_project(cfb_bytes: &[u8], design_bodies: &[BodyId], ir: &mut CadIr) -> Op
     let member = DocStreams::root(&snapshot);
     let tt_view = member.read(&ctx, "PSMtypetable").unwrap().unwrap();
     let types = TypeTable::parse(tt_view.window()).unwrap();
-    project(&ctx, &member, None, design_bodies, ir).unwrap();
+    project(&ctx, &member, None, design_bodies, ir, &mut Vec::new()).unwrap();
     // Run again with a dummy root cluster so `types` is passed.
     let _ = types;
     member.undecoded_streams_loss().map(|l| l.message)
@@ -280,7 +280,15 @@ fn run_with_empty_root(
     let sm0 = SpaceMap::parse(sm0_view.window()).unwrap();
     let maps = vec![(0, sm0)];
     let c0 = Cluster::parse_many(c0_view.window(), &maps).unwrap();
-    project(&ctx, &member, Some((&c0, &types)), design_bodies, ir).unwrap();
+    project(
+        &ctx,
+        &member,
+        Some((&c0, &types)),
+        design_bodies,
+        ir,
+        &mut Vec::new(),
+    )
+    .unwrap();
     member.undecoded_streams_loss().map(|l| l.message)
 }
 

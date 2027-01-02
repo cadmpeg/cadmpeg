@@ -625,7 +625,7 @@ fn equal_and_reversed_deviations_stay_in_the_options() {
         let mut entities = linear(0, "20", 20.0, ",0,1,13");
         entities.push(entity(406, 29, PROPERTY, deviations));
         let result = decoded(&entities);
-        let pmi = annotation(&result, &Stem::directory(11));
+        let pmi = annotation(&result, &Stem::directory(11_u32));
         assert!(dimension(&result, 11).tolerance.is_none(), "{deviations}");
         assert_eq!(
             pmi.native_options
