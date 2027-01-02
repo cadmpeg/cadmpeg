@@ -378,3 +378,42 @@ several items, or an export whose items are not in the order of the drawn lines.
 **Known.** `crates/cadmpeg-codec-step/src/reader/tessellation.rs:213` retains the mesh as detached and charges `tessellation.item-body-unresolved` when the tessellation item does not resolve to one decoded body.
 
 **Need.** AP242 exports containing both exact and tessellated representations where tessellation items lack a direct body link, inspected to identify the indirect association path used by receiving viewers.
+
+## 8. Product structure
+
+### PS-6545. Crossed transformation items of an occurrence relationship
+
+**Question.** In which frame is each transformation item of an occurrence
+relationship whose two representations each list only the item of the other one?
+
+**Known.** The form is a `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` with
+an `ITEM_DEFINED_TRANSFORMATION`, in which `rep_2` alone lists
+`transform_item_1` and `rep_1` alone lists `transform_item_2`. Rule WR2 of ISO
+10303-43 requires the opposite. ISO 10303-43 does not state how a receiver reads
+a relationship that breaks the rule. Two readings exist, and each gives the
+inverse of the placement of the other:
+
+- By order, `transform_item_1` is in the frame of `rep_1` and
+  `transform_item_2` is in the frame of `rep_2`.
+- By the item lists, each item is in the frame of the representation that lists
+  it.
+
+The form occurs with the assembly as `rep_1`, in two variants. In one, each end
+is the representation of its own product definition; the assembly lists the pose
+and the component lists the identity. In the other, an untransformed
+`SHAPE_REPRESENTATION_RELATIONSHIP` joins the component end to the
+representation of the product definition; the component end lists the pose and
+the assembly lists the identity. In both variants the item that is not the
+identity is the pose of the component in the assembly. The order gives this
+placement in the second variant and its inverse in the first. The item lists
+give this placement in the first variant and its inverse in the second.
+
+`step.md` §8 reads crossed items by order and charges
+`product.occurrence-placement-inferred` where the two readings differ.
+
+**Need.** A file with crossed items from a writer whose documentation states the
+frame of each item, or from an assembly whose component positions are known, for
+each of the two variants. Build an assembly with one component that is turned
+about one axis and shifted along another, and save it. Compare the
+representation that lists each item, the order of the two representations, and
+the position of the component in the source system.

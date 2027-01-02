@@ -18,6 +18,7 @@ cadmpeg_core::named_optional_field!(
     "derived_from_revision"
 );
 cadmpeg_core::named_optional_field!(deserialize_release_status, String, "release_status");
+cadmpeg_core::named_optional_field!(deserialize_transform, [f64; 16], "transform");
 cadmpeg_core::named_optional_field!(deserialize_product_id, String, "product_id");
 cadmpeg_core::named_optional_field!(deserialize_start_serial, u64, "start_serial");
 cadmpeg_core::named_optional_field!(deserialize_end_serial, u64, "end_serial");
@@ -534,8 +535,14 @@ pub(crate) struct StepManagedOccurrence {
     pub(crate) reference_designator: Option<String>,
     #[serde(default)]
     pub(crate) part_number: String,
-    /// Row-major 4x4 homogeneous placement transform in millimetres.
-    pub(crate) transform: [f64; 16],
+    /// Row-major 4x4 homogeneous placement in millimetres, where the usage
+    /// has a resolved one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_transform"
+    )]
+    pub(crate) transform: Option<[f64; 16]>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1167,7 +1174,7 @@ pub(crate) fn edit_occurrence_transform(
     else {
         return Err(format!("occurrence '{occurrence_id}' not found"));
     };
-    occ.transform = new_transform;
+    occ.transform = Some(new_transform);
     Ok(())
 }
 

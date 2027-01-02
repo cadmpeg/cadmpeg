@@ -141,14 +141,23 @@ pub(super) fn is_representation_name(name: &str) -> bool {
 }
 
 pub(super) fn relationship_endpoints(record: &RawRecord) -> Option<(u64, u64)> {
-    let relationship = record.partial("SHAPE_REPRESENTATION_RELATIONSHIP")?;
-    let base = record.partial("REPRESENTATION_RELATIONSHIP");
-    let mut ends = relationship
-        .parameters
+    record.partial("SHAPE_REPRESENTATION_RELATIONSHIP")?;
+    first_two_references(
+        record,
+        &[
+            "SHAPE_REPRESENTATION_RELATIONSHIP",
+            "REPRESENTATION_RELATIONSHIP",
+        ],
+    )
+}
+
+fn first_two_references(record: &RawRecord, partials: &[&str]) -> Option<(u64, u64)> {
+    let mut references = partials
         .iter()
-        .chain(base.into_iter().flat_map(|base| base.parameters.iter()))
+        .filter_map(|name| record.partial(name))
+        .flat_map(|partial| &partial.parameters)
         .filter_map(ValueExt::reference);
-    Some((ends.next()?, ends.next()?))
+    Some((references.next()?, references.next()?))
 }
 
 /// Builds a `SHAPE_REPRESENTATION_RELATIONSHIP` adjacency graph.
@@ -204,4 +213,201 @@ pub(super) fn joined(representation: u64, related: &BTreeMap<u64, BTreeSet<u64>>
         }
     }
     joined
+}
+
+/// The representation of a definition that another representation stands for.
+#[derive(Clone, Copy)]
+pub(super) struct StandsFor {
+    pub(super) representation: u64,
+    /// Both representations have the same context instance, so their items
+    /// share one coordinate space (ISO 10303-43 §4.2).
+    pub(super) same_context: bool,
+}
+
+/// How relationships other than occurrence placements join representations.
+pub(super) struct RepresentationLinks {
+    stands_for: BTreeMap<u64, StandsFor>,
+    cycles: Cycles,
+}
+
+impl RepresentationLinks {
+    /// `owned` holds the representations of definitions, and
+    /// `occurrence_relations` the relationships that place a usage.
+    pub(super) fn new<T>(
+        exchange: &Exchange,
+        owned: &BTreeMap<u64, T>,
+        occurrence_relations: &BTreeSet<u64>,
+    ) -> Self {
+        let related = related(exchange);
+        let mut groups = BTreeMap::new();
+        for &start in related.keys() {
+            if !groups.contains_key(&start) {
+                let members = joined(start, &related);
+                groups.extend(members.into_iter().map(|member| (member, start)));
+            }
+        }
+        let plain = related
+            .iter()
+            .flat_map(|(&end, others)| others.range(end..).map(move |&other| (end, other)));
+        let transformed = exchange
+            .entities("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
+            .filter_map(|(id, record)| {
+                let (first, second) = first_two_references(
+                    record,
+                    &[
+                        "SHAPE_REPRESENTATION_RELATIONSHIP",
+                        "REPRESENTATION_RELATIONSHIP",
+                        "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION",
+                    ],
+                )?;
+                let inside_a_group = groups
+                    .get(&first)
+                    .is_some_and(|group| groups.get(&second) == Some(group));
+                (inside_a_group || !occurrence_relations.contains(&id)).then_some((first, second))
+            });
+        let mut cycles = Cycles::of(&plain.chain(transformed).collect::<Vec<_>>());
+
+        let mut members = BTreeMap::<u64, Vec<u64>>::new();
+        for (&member, &group) in &groups {
+            members.entry(group).or_default().push(member);
+        }
+        let context = |id: u64| {
+            exchange
+                .records()
+                .get(id)
+                .and_then(super::geometry::representation_context)
+        };
+        let mut stands_for = BTreeMap::new();
+        for group in members.values() {
+            let mut classes = BTreeSet::new();
+            let one_path = group
+                .iter()
+                .all(|&member| classes.insert(cycles.class(member)));
+            let mut owners = group.iter().filter(|member| owned.contains_key(member));
+            let (true, Some(&representation), None) = (one_path, owners.next(), owners.next())
+            else {
+                continue;
+            };
+            let own_context = context(representation);
+            for &member in group.iter().filter(|&&member| member != representation) {
+                stands_for.insert(
+                    member,
+                    StandsFor {
+                        representation,
+                        same_context: own_context.is_some() && context(member) == own_context,
+                    },
+                );
+            }
+        }
+        Self { stands_for, cycles }
+    }
+
+    /// What `representation` stands for, which is itself if no links lead to a
+    /// definition.
+    pub(super) fn stands_for(&self, representation: u64) -> StandsFor {
+        self.stands_for
+            .get(&representation)
+            .copied()
+            .unwrap_or(StandsFor {
+                representation,
+                same_context: true,
+            })
+    }
+
+    /// Whether links lead from `first` to `second`.
+    pub(super) fn connect(&self, first: u64, second: u64) -> bool {
+        self.cycles.root(first) == self.cycles.root(second)
+    }
+}
+
+/// The cycles of an undirected graph, over a spanning forest.
+struct Cycles {
+    nodes: BTreeMap<u64, TreeNode>,
+    /// A representation on a cycle, and one nearer to the root on that cycle.
+    merged: BTreeMap<u64, u64>,
+}
+
+struct TreeNode {
+    root: u64,
+    parent: u64,
+    /// The position in the walk, which reaches a parent before its children.
+    order: usize,
+}
+
+impl Cycles {
+    fn of(links: &[(u64, u64)]) -> Self {
+        let mut adjacent = BTreeMap::<u64, Vec<(usize, u64)>>::new();
+        for (link, &(first, second)) in links.iter().enumerate() {
+            adjacent.entry(first).or_default().push((link, second));
+            adjacent.entry(second).or_default().push((link, first));
+        }
+        let mut nodes = BTreeMap::new();
+        let mut tree_links = BTreeSet::new();
+        for &root in adjacent.keys() {
+            if nodes.contains_key(&root) {
+                continue;
+            }
+            nodes.insert(
+                root,
+                TreeNode {
+                    root,
+                    parent: root,
+                    order: nodes.len(),
+                },
+            );
+            let mut pending = vec![root];
+            while let Some(parent) = pending.pop() {
+                for &(link, next) in &adjacent[&parent] {
+                    let order = nodes.len();
+                    if let std::collections::btree_map::Entry::Vacant(slot) = nodes.entry(next) {
+                        slot.insert(TreeNode {
+                            root,
+                            parent,
+                            order,
+                        });
+                        tree_links.insert(link);
+                        pending.push(next);
+                    }
+                }
+            }
+        }
+        let mut cycles = Self {
+            nodes,
+            merged: BTreeMap::new(),
+        };
+        for (link, &(first, second)) in links.iter().enumerate() {
+            if !tree_links.contains(&link) {
+                cycles.close(first, second);
+            }
+        }
+        cycles
+    }
+
+    /// Merges the cycle that a link outside the forest closes.
+    fn close(&mut self, first: u64, second: u64) {
+        let (mut first, mut second) = (self.class(first), self.class(second));
+        while first != second {
+            if self.nodes[&first].order < self.nodes[&second].order {
+                std::mem::swap(&mut first, &mut second);
+            }
+            let parent = self.nodes[&first].parent;
+            self.merged.insert(first, parent);
+            first = self.class(parent);
+        }
+    }
+
+    /// The same value for two representations that cycles join.
+    fn class(&mut self, mut node: u64) -> u64 {
+        while let Some(&next) = self.merged.get(&node) {
+            if let Some(&after) = self.merged.get(&next) {
+                self.merged.insert(node, after);
+            }
+            node = next;
+        }
+        node
+    }
+
+    fn root(&self, node: u64) -> u64 {
+        self.nodes.get(&node).map_or(node, |found| found.root)
+    }
 }

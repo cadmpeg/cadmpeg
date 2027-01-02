@@ -6,7 +6,7 @@ use crate::ids::{key_word, kind};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{named_parameter, RecordExt, ValueExt};
-use cadmpeg_core::decode::{u64_from_index, unique_index, unique_keys, DecodeContext};
+use cadmpeg_core::decode::{u64_from_index, unique_index, DecodeContext};
 use cadmpeg_core::graph::{reached, Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
@@ -29,6 +29,9 @@ use super::topology::TopologyData;
 use super::StageOutcome;
 
 mod bodies;
+pub(super) mod placement;
+
+use placement::{usage_placements, ProductRecords, UsagePlacements};
 
 // resource-cap: MAX_OCCURRENCES = 4
 pub(crate) const MAX_OCCURRENCES: usize = 100_000;
@@ -69,6 +72,7 @@ pub(super) struct ProductData {
     pub(super) product_definition_ids_by_source: BTreeMap<u64, Vec<ProductDefinitionId>>,
     pub(super) product_definition_ids_by_shape: BTreeMap<u64, ProductDefinitionId>,
     pub(super) prototypes_by_definition: BTreeMap<u64, ProductDefinitionId>,
+    pub(super) placements: UsagePlacements,
     /// The loss of each definition whose shape representation holds no body.
     pub(super) without_body: BTreeMap<u64, LossNote>,
 }
@@ -462,52 +466,13 @@ pub(super) fn decode(
             source: None,
         };
     }
-    let OccurrencePlacements {
-        placements,
-        ambiguous: ambiguous_placements,
-        competing: competing_placements,
-        unclaimed: unclaimed_placements,
-    } = occurrence_placements(
+    let placements = usage_placements(ProductRecords {
         exchange,
         geometry,
-        &pds,
-        &definition_representations,
-        &usages,
-        &mut losses,
-    );
-    for (&usage_id, source_ids) in &ambiguous_placements {
-        if competing_placements.contains_key(&usage_id) {
-            continue;
-        }
-        let records = join_product_references(source_ids.iter().copied());
-        let context_dependent = source_ids.iter().all(|id| {
-            exchange.records().get(*id).is_some_and(|record| {
-                record
-                    .partial("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
-                    .is_some()
-            })
-        });
-        let placement_kind = if context_dependent {
-            "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
-        } else {
-            "occurrence-owned mapped"
-        };
-
-        exchange.lost().give_up(
-            usage_id,
-            Cause::Undecoded,
-            format!("NAUO #{usage_id} has multiple resolved {placement_kind} placements ({records}); no neutral occurrence was admitted and the source placement relations remain opaque"),
-        );
-    }
-    for (&usage_id, source_ids) in &competing_placements {
-        let records = join_product_references(source_ids.iter().copied());
-
-        exchange.lost().give_up(
-            usage_id,
-            Cause::Undecoded,
-            format!("NAUO #{usage_id} has resolved context-dependent and occurrence-owned mapped placements ({records}); no neutral occurrence was admitted and the source placement relations remain opaque"),
-        );
-    }
+        pds: &pds,
+        definition_representations: &definition_representations,
+        usages: &usages,
+    });
     let mut usages_by_parent = BTreeMap::<u64, Vec<u64>>::new();
     for (&usage_id, usage) in &usages {
         let grouped = usages_by_parent.entry(usage.parent_definition).or_default();
@@ -536,7 +501,7 @@ pub(super) fn decode(
             let Some(prototype) = definition_prototypes.get(&usage.child_definition).cloned()
             else {
                 processed_usages.insert(usage_id);
-                if !ambiguous_placements.contains_key(&usage_id) {
+                if !placements.is_ambiguous(usage_id) {
                     exchange.lost().give_up_for(
                         usage_id,
                         Cause::Undecoded,
@@ -555,14 +520,14 @@ pub(super) fn decode(
                 Ok(()) => {}
                 Err(Refusal::Depth) => {
                     processed_usages.insert(usage_id);
-                    if !ambiguous_placements.contains_key(&usage_id) {
+                    if !placements.is_ambiguous(usage_id) {
                         depth_truncated.push(usage_id);
                     }
                     continue;
                 }
                 Err(Refusal::Cycle) => {
                     processed_usages.insert(usage_id);
-                    if !ambiguous_placements.contains_key(&usage_id) {
+                    if !placements.is_ambiguous(usage_id) {
                         exchange.lost().give_up_for(
                             usage_id,
                             Cause::Unreadable,
@@ -574,7 +539,7 @@ pub(super) fn decode(
                     continue;
                 }
             }
-            if ambiguous_placements.contains_key(&usage_id) {
+            if placements.is_ambiguous(usage_id) {
                 processed_usages.insert(usage_id);
                 continue;
             }
@@ -587,13 +552,8 @@ pub(super) fn decode(
                 break 'roots;
             }
             processed_usages.insert(usage_id);
-            let transform = placements.get(&usage_id).copied();
-            if transform.is_none() {
-                losses.push(StepLossCode::NauoPlacementUnresolved.note(format!(
-                    "NAUO #{usage_id} has no resolved occurrence transform"
-                )));
-            }
-            let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
+            let mut occurrence =
+                Occurrence::new(id.clone(), prototype, placements.transform(usage_id));
             occurrence.name = usage.name.as_deref().map(std::borrow::ToOwned::to_owned);
             ir.model.occurrences.push(occurrence);
             owned.entry(owner).or_default().push(id);
@@ -605,6 +565,7 @@ pub(super) fn decode(
             typed.insert(usage_id);
         }
     }
+    placements.charge(exchange, |usage| typed.contains(&usage), &mut losses);
     for definition in &mut ir.model.product_definitions {
         if let Some(occurrences) = owned.remove(&definition.id) {
             definition.occurrences.extend(occurrences);
@@ -717,16 +678,7 @@ pub(super) fn decode(
             typed.insert(id);
         }
     }
-    for (&usage_id, source_ids) in &ambiguous_placements {
-        typed.remove(&usage_id);
-        for &source_id in source_ids {
-            typed.remove(&source_id);
-        }
-    }
-    for source_id in unclaimed_placements
-        .into_iter()
-        .chain(unclaimed_body_mapped_items)
-    {
+    for source_id in placements.opaque().chain(unclaimed_body_mapped_items) {
         typed.remove(&source_id);
     }
     Ok(StageOutcome {
@@ -734,6 +686,7 @@ pub(super) fn decode(
             product_definition_ids_by_source,
             product_definition_ids_by_shape,
             prototypes_by_definition: definition_prototypes,
+            placements,
             without_body,
         },
         claims: typed.into(),
@@ -1013,286 +966,6 @@ pub(super) fn definition_representations(
     result
 }
 
-struct OccurrencePlacements {
-    placements: BTreeMap<u64, Transform>,
-    ambiguous: BTreeMap<u64, Vec<u64>>,
-    competing: BTreeMap<u64, Vec<u64>>,
-    unclaimed: BTreeSet<u64>,
-}
-
-fn for_each_mapped_item_placement(
-    representation: u64,
-    exchange: &Exchange,
-    geometry: &GeometryData,
-    losses: &mut Vec<LossNote>,
-    unclaimed: &mut BTreeSet<u64>,
-    mut visit: impl FnMut(u64, Transform),
-) {
-    let Some(record) = exchange.records().get(representation) else {
-        return;
-    };
-    let Some(items) = super::representation::items(record) else {
-        return;
-    };
-    for item_id in items {
-        let Some(item) = exchange.records().get(item_id) else {
-            continue;
-        };
-        if item.partial("MAPPED_ITEM").is_none() {
-            continue;
-        }
-        let (mapped_representation, transform) =
-            match mapped_item_placement(item, exchange, geometry) {
-                Ok(Some(placement)) => placement,
-                Ok(None) => continue,
-                Err(error) => {
-                    unclaimed.insert(item_id);
-                    losses.push(StepLossCode::DecodeWarning.note(format!(
-                        "MAPPED_ITEM #{item_id} has an invalid placement: {error}"
-                    )));
-                    continue;
-                }
-            };
-        visit(mapped_representation, transform);
-    }
-}
-
-fn occurrence_placements(
-    exchange: &Exchange,
-    geometry: &GeometryData,
-    pds: &BTreeMap<u64, u64>,
-    definition_representations: &BTreeMap<u64, BTreeSet<u64>>,
-    usages: &BTreeMap<u64, Usage>,
-    losses: &mut Vec<LossNote>,
-) -> OccurrencePlacements {
-    let mut ambiguous = BTreeMap::new();
-    let mut competing = BTreeMap::new();
-    let mut unclaimed = BTreeSet::new();
-    let mut definitions_by_representation = BTreeMap::<u64, BTreeSet<u64>>::new();
-    for (&definition, representations) in definition_representations {
-        for &representation in representations {
-            let definitions = definitions_by_representation
-                .entry(representation)
-                .or_default();
-            definitions.insert(definition);
-        }
-    }
-    let mut result = BTreeMap::new();
-    let mut context_candidates = BTreeMap::<u64, Vec<u64>>::new();
-    for (record_id, record) in exchange.entities("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") {
-        match occurrence_placement(
-            record,
-            exchange,
-            geometry,
-            pds,
-            usages,
-            definition_representations,
-        ) {
-            Ok(Some((usage, transform))) => {
-                if usages.contains_key(&usage) {
-                    let grouped = context_candidates.entry(usage).or_default();
-
-                    grouped.push(record_id);
-                    result.insert(usage, transform);
-                }
-            }
-            Ok(None) => {}
-            Err(error) => {
-                losses.push(StepLossCode::DecodeWarning.note(format!(
-                    "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION #{record_id} has an invalid placement: {error}"
-                )));
-            }
-        }
-    }
-    for (&usage, source_ids) in &context_candidates {
-        if source_ids.len() > 1 {
-            let mut copied = Vec::new();
-
-            copied.extend_from_slice(source_ids);
-            let mut source_ids = copied;
-            source_ids.sort_unstable_by(Ord::cmp);
-            source_ids.dedup();
-            ambiguous.insert(usage, source_ids);
-        }
-    }
-    let mut occurrence_representations = BTreeMap::<u64, Vec<(u64, u64)>>::new();
-    for (record_id, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
-        let Some(shape) = named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 0)
-            .and_then(ValueExt::reference)
-        else {
-            continue;
-        };
-        let Some(&usage) = pds.get(&shape) else {
-            continue;
-        };
-        if !usages.contains_key(&usage) {
-            continue;
-        }
-        let Some(representation) = named_parameter(record, "SHAPE_DEFINITION_REPRESENTATION", 1)
-            .and_then(ValueExt::reference)
-        else {
-            continue;
-        };
-
-        let grouped = occurrence_representations.entry(usage).or_default();
-
-        grouped.push((record_id, representation));
-    }
-    for (&usage_id, representations) in &occurrence_representations {
-        let Some(usage) = usages.get(&usage_id) else {
-            continue;
-        };
-        let Some(child_representations) = definition_representations.get(&usage.child_definition)
-        else {
-            continue;
-        };
-        let mut candidates = Vec::new();
-        for &(source_id, representation) in representations {
-            for_each_mapped_item_placement(
-                representation,
-                exchange,
-                geometry,
-                losses,
-                &mut unclaimed,
-                |mapped_representation, transform| {
-                    if child_representations.contains(&mapped_representation) {
-                        candidates.push((source_id, transform));
-                    }
-                },
-            );
-        }
-        if result.contains_key(&usage_id)
-            && context_candidates
-                .get(&usage_id)
-                .is_some_and(|source_ids| !source_ids.is_empty())
-            && !candidates.is_empty()
-        {
-            let original = &context_candidates[&usage_id];
-            let mut source_ids = Vec::new();
-
-            source_ids.extend_from_slice(original);
-
-            source_ids.extend(candidates.iter().map(|(source_id, _)| *source_id));
-            source_ids.sort_unstable_by(Ord::cmp);
-            source_ids.dedup();
-            result.remove(&usage_id);
-            let mut copied = Vec::new();
-
-            copied.extend_from_slice(&source_ids);
-            ambiguous.insert(usage_id, copied);
-            competing.insert(usage_id, source_ids);
-            continue;
-        }
-        match candidates.as_slice() {
-            [(_, transform)] => {
-                result.insert(usage_id, *transform);
-            }
-            [] => {}
-            _ => {
-                let mut source_ids = Vec::new();
-
-                source_ids.extend(candidates.iter().map(|(source_id, _)| *source_id));
-                source_ids.sort_unstable_by(Ord::cmp);
-                source_ids.dedup();
-                ambiguous.insert(usage_id, source_ids);
-            }
-        }
-    }
-    let mut inferred = Vec::new();
-    let single_usages = unique_keys(
-        usages
-            .values()
-            .map(|usage| (usage.parent_definition, usage.child_definition)),
-    );
-    let mut mapped_by_parent = BTreeMap::new();
-    for (&usage_id, usage) in usages {
-        if result.contains_key(&usage_id) || ambiguous.contains_key(&usage_id) {
-            continue;
-        }
-        // A parent representation's MAPPED_ITEM identifies its child through
-        // the mapping source's mapped representation and that representation's
-        // SHAPE_DEFINITION_REPRESENTATION. `representation.items` is a SET,
-        // so admission cannot depend on member or record order.
-        let Some(parent_representations) = definition_representations.get(&usage.parent_definition)
-        else {
-            continue;
-        };
-        let entry = mapped_by_parent.entry(usage.parent_definition);
-        if let std::collections::btree_map::Entry::Vacant(slot) = entry {
-            let mut by_child = BTreeMap::new();
-            for &parent_representation in parent_representations {
-                for_each_mapped_item_placement(
-                    parent_representation,
-                    exchange,
-                    geometry,
-                    losses,
-                    &mut unclaimed,
-                    |mapped_representation, transform| {
-                        let Some(mapped_definitions) =
-                            definitions_by_representation.get(&mapped_representation)
-                        else {
-                            return;
-                        };
-                        if mapped_definitions.len() == 1 {
-                            for &child in mapped_definitions {
-                                let placements = by_child.entry(child).or_insert_with(Vec::new);
-                                if placements.len() < 2 && !placements.contains(&transform) {
-                                    placements.push(transform);
-                                }
-                            }
-                        }
-                    },
-                );
-            }
-            slot.insert(by_child);
-        }
-        let Some(placements) =
-            mapped_by_parent[&usage.parent_definition].get(&usage.child_definition)
-        else {
-            continue;
-        };
-        if placements.len() == 1
-            && single_usages.contains(&(usage.parent_definition, usage.child_definition))
-        {
-            result.insert(usage_id, placements[0]);
-            inferred.push(usage_id);
-        } else if !placements.is_empty() {
-            losses.push(StepLossCode::DecodeWarning.note(format!(
-                "NAUO #{usage_id} has an ambiguous mapped-item placement"
-            )));
-        }
-    }
-    if !inferred.is_empty() {
-        let listed = inferred
-            .iter()
-            .map(|usage_id| format!("#{usage_id}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        losses.push(StepLossCode::OccurrencePlacementInferred.note(format!(
-            "{} NEXT_ASSEMBLY_USAGE_OCCURRENCE record(s) take their placement from a parent representation's MAPPED_ITEM that no STEP relationship associates with them: {listed}",
-            inferred.len()
-        )));
-    }
-    OccurrencePlacements {
-        placements: result,
-        ambiguous,
-        competing,
-        unclaimed,
-    }
-}
-
-fn mapped_item_placement(
-    item: &RawRecord,
-    exchange: &Exchange,
-    geometry: &GeometryData,
-) -> Result<Option<(u64, Transform)>, TransformError> {
-    let Some((representation, origin, target)) = mapped_item_definition(item, exchange) else {
-        return Ok(None);
-    };
-    Ok(mapped_item_transform(origin, target, geometry)?
-        .map(|transform| (representation, transform)))
-}
-
 pub(super) fn mapped_item_transform(
     origin: u64,
     target: u64,
@@ -1338,110 +1011,6 @@ pub(super) fn mapped_item_definition(
     let target =
         named_parameter(item, "MAPPED_ITEM", target_index).and_then(ValueExt::reference)?;
     Some((representation, origin, target))
-}
-
-enum OccurrencePlacementSource {
-    ItemDefined { from_id: u64, to_id: u64 },
-    FunctionalOperator { operator_id: u64, invert: bool },
-}
-
-fn occurrence_placement(
-    record: &RawRecord,
-    exchange: &Exchange,
-    geometry: &GeometryData,
-    pds: &BTreeMap<u64, u64>,
-    usages: &BTreeMap<u64, Usage>,
-    definition_representations: &BTreeMap<u64, BTreeSet<u64>>,
-) -> Result<Option<(u64, Transform)>, TransformError> {
-    let Some((usage, source)) =
-        occurrence_placement_definition(record, exchange, pds, usages, definition_representations)
-    else {
-        return Ok(None);
-    };
-    let transform = match source {
-        OccurrencePlacementSource::ItemDefined { from_id, to_id } => {
-            mapped_item_transform(from_id, to_id, geometry)?
-        }
-        OccurrencePlacementSource::FunctionalOperator {
-            operator_id,
-            invert,
-        } => {
-            let Some(operator) = geometry.transformation_operators.get(&operator_id).copied()
-            else {
-                return Ok(None);
-            };
-            if invert {
-                Some(operator.try_inverse_affine()?)
-            } else {
-                Some(operator)
-            }
-        }
-    };
-    Ok(transform.map(|transform| (usage, transform)))
-}
-
-fn occurrence_placement_definition(
-    record: &RawRecord,
-    exchange: &Exchange,
-    pds: &BTreeMap<u64, u64>,
-    usages: &BTreeMap<u64, Usage>,
-    definition_representations: &BTreeMap<u64, BTreeSet<u64>>,
-) -> Option<(u64, OccurrencePlacementSource)> {
-    let relation = exchange.records().get(
-        named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
-            .and_then(ValueExt::reference)?,
-    )?;
-    let usage = *pds.get(
-        &named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 1)
-            .and_then(ValueExt::reference)?,
-    )?;
-    let usage_data = usages.get(&usage)?;
-    let child_representations = definition_representations.get(&usage_data.child_definition)?;
-    let parent_representations = definition_representations.get(&usage_data.parent_definition)?;
-    let relation_representations = super::representation::relationship_endpoints(relation)?;
-    let transform_id = relation
-        .partial("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")?
-        .parameters
-        .first()?
-        .reference()?;
-    let transform = exchange.records().get(transform_id)?;
-    let child_to_parent = child_representations.contains(&relation_representations.0)
-        && parent_representations.contains(&relation_representations.1);
-    let parent_to_child = parent_representations.contains(&relation_representations.0)
-        && child_representations.contains(&relation_representations.1);
-    if transform.partial("ITEM_DEFINED_TRANSFORMATION").is_some() {
-        let item_one = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 2)
-            .and_then(ValueExt::reference)?;
-        let item_two = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 3)
-            .and_then(ValueExt::reference)?;
-        let (from_id, to_id) = match (child_to_parent, parent_to_child) {
-            (true, false) => (item_one, item_two),
-            (false, true) => (item_two, item_one),
-            _ => return None,
-        };
-        return Some((
-            usage,
-            OccurrencePlacementSource::ItemDefined { from_id, to_id },
-        ));
-    }
-    if transform
-        .partial("CARTESIAN_TRANSFORMATION_OPERATOR_3D")
-        .is_some()
-    {
-        let invert = match (child_to_parent, parent_to_child) {
-            (true, false) => false,
-            (false, true) => true,
-            _ => return None,
-        };
-        return Some((
-            usage,
-            OccurrencePlacementSource::FunctionalOperator {
-                operator_id: transform_id,
-                invert,
-            },
-        ));
-    }
-    None
 }
 
 fn transformation_item(id: u64, geometry: &GeometryData) -> Option<Transform> {

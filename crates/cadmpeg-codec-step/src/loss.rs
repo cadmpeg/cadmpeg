@@ -267,6 +267,10 @@ pub(crate) enum StepLossCode {
     AngleUnitFactorCorrected,
     LengthUnitContradicted,
     OccurrencePlacementInferred,
+    /// A weaker statement gives a usage another placement than the one it has.
+    OccurrencePlacementContradicted,
+    /// A record names a placed usage and no placement resolves for the record.
+    OccurrencePlacementUnread,
     CompositeOmitted,
     CsgPlantOrientationAmbiguous,
     CsgPlantOrientationUnresolved,
@@ -679,6 +683,8 @@ impl StepLossCode {
             Self::AngleUnitFactorCorrected => "geometry.angle-unit-factor-corrected",
             Self::LengthUnitContradicted => "geometry.length-unit-contradicted",
             Self::OccurrencePlacementInferred => "product.occurrence-placement-inferred",
+            Self::OccurrencePlacementContradicted => "product.occurrence-placement-contradicted",
+            Self::OccurrencePlacementUnread => "product.occurrence-placement-unread",
             Self::CompositeOmitted => "product.composite-omitted",
             Self::CsgPlantOrientationAmbiguous => "csg.plant-orientation-ambiguous",
             Self::CsgPlantOrientationUnresolved => "csg.plant-orientation-unresolved",
@@ -1037,6 +1043,8 @@ impl StepLossCode {
             | Self::AngleUnitFactorCorrected
             | Self::LengthUnitContradicted
             | Self::OccurrencePlacementInferred
+            | Self::OccurrencePlacementContradicted
+            | Self::OccurrencePlacementUnread
             | Self::TorusSheetUnresolved
             | Self::RevolvedSphereUnresolved
             | Self::TorusSheetAssumed
@@ -1485,6 +1493,8 @@ mod tests {
                 "geometry.angle-unit-factor-corrected",
                 "geometry.length-unit-contradicted",
                 "product.occurrence-placement-inferred",
+                "product.occurrence-placement-contradicted",
+                "product.occurrence-placement-unread",
                 "product.composite-omitted",
                 "csg.plant-orientation-ambiguous",
                 "csg.plant-orientation-unresolved",
