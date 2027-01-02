@@ -252,7 +252,7 @@ fn parse_material_xml_doc(
     let use_alpha = mat_el.attribute("useTrans").is_some_and(|v| v == "1");
     let opacity = crate::model::opacity_from_transparency(use_alpha, raw_trans);
     let alpha = Some(opacity);
-    let alpha_byte = Fraction::new(opacity).map_or(u8::MAX, Fraction::to_byte);
+    let alpha_byte = Fraction::new(opacity).unwrap_or(Fraction::ONE).to_byte();
     let color = match (red, green, blue) {
         (Some(r), Some(g), Some(b)) => Some(Rgba {
             r,

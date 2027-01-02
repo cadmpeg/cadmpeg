@@ -2382,7 +2382,10 @@ impl Lowerer<'_> {
             .and_then(Value::as_f64)
             .or_else(|| c.as_vec()?.get(3)?.as_f64());
         if stated.is_some_and(|stated| Fraction::new(stated).is_none()) {
-            self.counts.unread_opacities = self.counts.unread_opacities.saturating_add(1);
+            let count = &mut self.counts.unread_opacities;
+            if checked_inc(count, "OpenSCAD unread opacity count").is_err() {
+                self.counts.capped = true;
+            }
             return parse_color_arg(&c, Some(&Value::Number(1.0)));
         }
         parse_color_arg(&c, alpha.as_ref())

@@ -660,7 +660,7 @@ fn register_material(
         *color
     };
     let opacity = crate::model::opacity_from_transparency(*use_transparency, Some(*transparency));
-    let alpha_byte = Fraction::new(opacity).map_or(u8::MAX, Fraction::to_byte);
+    let alpha_byte = Fraction::new(opacity).unwrap_or(Fraction::ONE).to_byte();
     let Some(idx) = MaterialIdx::from_usize(model.materials.len()) else {
         return Ok(None);
     };
