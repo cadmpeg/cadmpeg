@@ -387,7 +387,9 @@ fn opening_frame<'l>(
         })
         .and_then(|axis| {
             let first = *rims.first()?.points.first()?;
-            OrthonormalFrame3::new(axis, unit(first - axis.scale(first.dot(axis)))?)
+            let reference = UnitVector3::normalized(axis)?
+                .perpendicular_direction_above(first, PARALLEL_SINE)?;
+            OrthonormalFrame3::new(axis, *reference.as_raw())
         })
         .ok_or(Unsettled::Reason(
             "no loop supplies a sphere axis with one winding",

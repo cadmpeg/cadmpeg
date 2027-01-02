@@ -5786,21 +5786,10 @@ fn decode_line_components(
     // legacy sketches can retain a small component along the line direction;
     // remove that component so the typed carrier maintains its orthonormal
     // invariant without changing the line's endpoints or orientation side.
-    let dot = direction.as_raw().dot(*stored_normal.as_raw());
-    let stored_raw = *stored_normal.as_raw();
-    let along = direction.as_raw().scale(dot);
-    let projected_normal = Vector3::new(
-        stored_raw.x - along.x,
-        stored_raw.y - along.y,
-        stored_raw.z - along.z,
-    );
-    let projected_length = projected_normal.norm();
-    let normal = if projected_length.is_finite()
-        && projected_length > EPS_SKETCH_DECODE_LINE_COMPONENTS_E12
-    {
-        let Some(normal) = UnitVector3::normalized(projected_normal) else {
-            return Ok(None);
-        };
+    let normal = if let Some(normal) = direction.perpendicular_direction_above(
+        *stored_normal.as_raw(),
+        EPS_SKETCH_DECODE_LINE_COMPONENTS_E12,
+    ) {
         normal
     } else {
         // Spatial line carriers can store a unit auxiliary vector parallel to

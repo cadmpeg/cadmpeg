@@ -527,7 +527,10 @@ pub(crate) fn axial_sweep(
     if !max_step.is_finite() || max_step <= 0.0 {
         return None;
     }
-    let radial = |point: &Point3| axis.perpendicular_part(point.vector_from(origin)).unit();
+    let radial = |point: &Point3| {
+        axis.perpendicular_direction(point.vector_from(origin))
+            .map(|direction| *direction.as_raw())
+    };
     let mut previous = radial(first)?;
     let mut turn = 0.0;
     for point in &points[1..] {

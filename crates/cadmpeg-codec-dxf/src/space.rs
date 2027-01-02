@@ -389,6 +389,14 @@ pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+/// The unit direction of the part of `value` across the unit vector `axis`.
+pub(crate) fn normalize_across(value: [f64; 3], axis: [f64; 3]) -> Option<[f64; 3]> {
+    let across = UnitVector3::normalized(axis.into())?
+        .perpendicular_direction_above(value.into(), MIN_NORM)?;
+    let across = across.as_raw();
+    Some([across.x, across.y, across.z])
+}
+
 pub(crate) fn normalize(v: [f64; 3]) -> Option<[f64; 3]> {
     if !all_finite(v) {
         return None;

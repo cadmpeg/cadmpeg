@@ -2035,13 +2035,7 @@ impl Lowerer<'_> {
             return Ok(());
         };
         // Orthogonalize normal against major direction to satisfy OrthonormalFrame3.
-        let dot = raw_n[0] * major_dir[0] + raw_n[1] * major_dir[1] + raw_n[2] * major_dir[2];
-        let orth_n = [
-            raw_n[0] - dot * major_dir[0],
-            raw_n[1] - dot * major_dir[1],
-            raw_n[2] - dot * major_dir[2],
-        ];
-        let Some(axis) = space::normalize(orth_n) else {
+        let Some(axis) = space::normalize_across(raw_n, major_dir) else {
             self.bump_degenerate();
             return Ok(());
         };

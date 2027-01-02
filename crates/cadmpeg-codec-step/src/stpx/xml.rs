@@ -323,13 +323,7 @@ pub(super) fn parse_axis_placement(
             };
             let z = vec_normalize(axis)
                 .ok_or_else(|| AxisPlacementError::new("Axis", "zero or degenerate vector"))?;
-            let proj = vec_dot(unit_ref, z);
-            let ortho_x = [
-                unit_ref[0] - proj * z[0],
-                unit_ref[1] - proj * z[1],
-                unit_ref[2] - proj * z[2],
-            ];
-            if vec_normalize(ortho_x).is_none() {
+            if normalize_across(unit_ref, z).is_none() {
                 return Err(AxisPlacementError::new(
                     "RefDirection",
                     format!("vector '{text}' is parallel to Axis"),
@@ -356,6 +350,14 @@ fn vec_normalize(v: [f64; 3]) -> Option<[f64; 3]> {
         return None;
     }
     Some([v[0] / n, v[1] / n, v[2] / n])
+}
+
+/// The unit direction of the part of `value` across the unit vector `axis`.
+fn normalize_across(value: [f64; 3], axis: [f64; 3]) -> Option<[f64; 3]> {
+    let across = cadmpeg_ir::scalar::UnitVector3::normalized(axis.into())?
+        .perpendicular_direction_above(value.into(), MIN_DIRECTION_NORM)?;
+    let across = across.as_raw();
+    Some([across.x, across.y, across.z])
 }
 
 fn vec_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -389,13 +391,7 @@ fn axis_placement_frame(
             .map(|v| [v.x, v.y, v.z])
             .ok_or_else(|| AxisPlacementError::new("Axis", "zero or degenerate vector"))?,
     };
-    let proj = vec_dot(raw_x, z);
-    let ortho_x = [
-        raw_x[0] - proj * z[0],
-        raw_x[1] - proj * z[1],
-        raw_x[2] - proj * z[2],
-    ];
-    let x = vec_normalize(ortho_x).ok_or_else(|| {
+    let x = normalize_across(raw_x, z).ok_or_else(|| {
         let field = if placement.ref_direction.is_some() {
             "RefDirection"
         } else {

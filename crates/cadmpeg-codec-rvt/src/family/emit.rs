@@ -95,6 +95,9 @@ fn unread_selection() -> OrderedSelection {
 }
 
 const REF_PLANE_LEN_TOL_FT: f64 = 1.0e-9;
+/// The sine of the angle between the line of a reference plane and its cut
+/// vector at or below which the two give no normal.
+const REF_PLANE_MIN_SINE: f64 = 1.0e-12;
 
 /// Emits one decoded [`FamilyDoc`] into `ir` and accumulates module statistics.
 /// Precomputed model-definition index built once across all embedded families
@@ -374,22 +377,16 @@ pub(super) fn emit_family_doc_indexed(
                 rp.cut_vec[2] / cut_n,
             ];
             let n_raw = cross3(x_raw, c_raw);
-            let proj = dot3(n_raw, x_raw);
-            let n_orth = [
-                n_raw[0] - proj * x_raw[0],
-                n_raw[1] - proj * x_raw[1],
-                n_raw[2] - proj * x_raw[2],
-            ];
-            if let (Some(origin), Some(normal), Some(x_axis)) = (
-                point3_ft_to_finite(rp.bubble_end),
-                unit_vec3(n_orth),
-                unit_vec3(x_raw),
-            ) {
-                Some(PlaneValue {
-                    origin,
-                    normal,
-                    x_axis,
-                })
+            if let (Some(origin), Some(x_axis)) =
+                (point3_ft_to_finite(rp.bubble_end), unit_vec3(x_raw))
+            {
+                x_axis
+                    .perpendicular_direction_above(n_raw.into(), REF_PLANE_MIN_SINE)
+                    .map(|normal| PlaneValue {
+                        origin,
+                        normal,
+                        x_axis,
+                    })
             } else {
                 None
             }

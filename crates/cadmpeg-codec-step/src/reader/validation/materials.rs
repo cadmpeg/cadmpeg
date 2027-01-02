@@ -720,17 +720,10 @@ fn decode_axis2_placement_rotation(
     };
     let z = read_dir(2, records)?;
     let x_raw = read_dir(3, records)?;
-    let dot = x_raw[0] * z[0] + x_raw[1] * z[1] + x_raw[2] * z[2];
-    let x_proj = [
-        x_raw[0] - dot * z[0],
-        x_raw[1] - dot * z[1],
-        x_raw[2] - dot * z[2],
-    ];
-    let x_len = (x_proj[0] * x_proj[0] + x_proj[1] * x_proj[1] + x_proj[2] * x_proj[2]).sqrt();
-    if !x_len.is_finite() || x_len <= AXIS_VECTOR_MIN_LENGTH {
-        return Err("its principal axes X and Z directions are parallel");
-    }
-    let x = [x_proj[0] / x_len, x_proj[1] / x_len, x_proj[2] / x_len];
+    let x = UnitVector3::normalized(z.into())
+        .and_then(|z| z.perpendicular_direction_above(x_raw.into(), AXIS_VECTOR_MIN_LENGTH))
+        .ok_or("its principal axes X and Z directions are parallel")?;
+    let x = [x.as_raw().x, x.as_raw().y, x.as_raw().z];
     let y = [
         z[1] * x[2] - z[2] * x[1],
         z[2] * x[0] - z[0] * x[2],

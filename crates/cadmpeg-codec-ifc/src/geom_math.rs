@@ -349,6 +349,14 @@ pub(crate) fn normalize(v: Vec3) -> Option<Vec3> {
     Some([v[0] * inv, v[1] * inv, v[2] * inv])
 }
 
+/// The unit direction of the part of `value` across the unit vector `axis`.
+pub(crate) fn normalize_across(value: Vec3, axis: Vec3) -> Option<Vec3> {
+    let across = cadmpeg_ir::scalar::UnitVector3::normalized(axis.into())?
+        .perpendicular_direction_above(value.into(), MIN_NORMAL_LEN)?;
+    let across = across.as_raw();
+    Some([across.x, across.y, across.z])
+}
+
 pub(crate) fn fallback_x_for_z(z: Vec3) -> Vec3 {
     let Some(unit) =
         cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(z))
@@ -362,13 +370,7 @@ pub(crate) fn fallback_x_for_z(z: Vec3) -> Vec3 {
 }
 
 pub(crate) fn orthonormal_xy_from_z(z: Vec3, hint_x: Vec3) -> (Vec3, Vec3) {
-    let proj = dot(hint_x, z);
-    let ortho_x = [
-        hint_x[0] - proj * z[0],
-        hint_x[1] - proj * z[1],
-        hint_x[2] - proj * z[2],
-    ];
-    let x = normalize(ortho_x).unwrap_or_else(|| fallback_x_for_z(z));
+    let x = normalize_across(hint_x, z).unwrap_or_else(|| fallback_x_for_z(z));
     let y = normalize(cross(z, x)).unwrap_or([0.0, 1.0, 0.0]);
     (x, y)
 }

@@ -15,16 +15,18 @@ use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
 
 /// Distance in millimetres within which a plane holds a fixed line.
 const FIXED_LINE_TOLERANCE: f64 = 1.0e-5;
 
 /// A point and the unit normal of a plane.
-type Plane = (Point3, Vector3);
+type Plane = (Point3, UnitVector3);
 
-/// A point and the direction, of any length, of a line.
+/// A point and the unit direction of a line.
 type Line = (Point3, Vector3);
 
 /// Selects the neutral face of a `Draft` with one anchor member, where no other
@@ -105,25 +107,18 @@ fn plane(rows: &StateRows<'_>, face: i64) -> Option<Plane> {
     let Carrier::Plane(row) = rows.carrier(face)? else {
         return None;
     };
-    let (origin, normal) = row.point_normal()?;
-    Some((origin, Vector3::from(normal)))
+    row.point_normal()
 }
 
 /// The line in which two planes meet, or `None` where they are parallel.
-fn common_line((origin, normal): Plane, (other, turned): Plane) -> Option<Line> {
-    let direction = normal.cross(turned);
-    let sine = direction.norm();
-    if sine <= EPS_HISTORY_PARALLEL_DIRECTIONS_E7 {
-        return None;
-    }
-    let across = direction.cross(normal);
-    let reach = other.vector_from(origin).dot(turned) / (sine * sine);
-    Some((origin.translated(across, reach), direction))
+fn common_line(from: Plane, to: Plane) -> Option<Line> {
+    let line = plane_plane(from, to, EPS_HISTORY_PARALLEL_DIRECTIONS_E7)?;
+    Some((line.origin().get(), *line.direction().as_raw()))
 }
 
 fn holds_line((origin, normal): Plane, (point, direction): Line) -> bool {
-    point.vector_from(origin).dot(normal).abs() <= FIXED_LINE_TOLERANCE
-        && direction.dot(normal).abs() <= EPS_HISTORY_PARALLEL_DIRECTIONS_E7 * direction.norm()
+    point.vector_from(origin).dot(*normal.as_raw()).abs() <= FIXED_LINE_TOLERANCE
+        && direction.dot(*normal.as_raw()).abs() <= EPS_HISTORY_PARALLEL_DIRECTIONS_E7
 }
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ use cadmpeg_ir::eval::foot::{surface_foot, Foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
 use cadmpeg_ir::geometry::nurbs::sides::{side_gap, NaturalBoundary, SIDE_CORNERS};
-use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
+use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode, TraceSpan};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
@@ -35,7 +35,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::polygon_area_twice;
 use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 
 mod sphere_cap;
 mod torus_band;
@@ -719,6 +719,8 @@ struct Surface {
     maps: [ParamMap; 2],
 }
 
+/// The surface that `profile` sweeps about an axis. `u` is the turn and `v`
+/// the profile parameter.
 fn revolved(
     profile: &NurbsCurveRecord<3>,
     origin: V3,
@@ -727,46 +729,15 @@ fn revolved(
     end: f64,
 ) -> Result<(NurbsSurfaceRecord, ParamMap), String> {
     let arc = turn(start, end)?;
-    let frames: Vec<[V3; 3]> = profile
-        .points
-        .iter()
-        .map(|point| {
-            let offset = sub(*point, origin);
-            let along = scaled(axis, dot(offset, axis));
-            let radial = sub(offset, along);
-            [add(origin, along), radial, cross(axis, radial)]
-        })
-        .collect();
-    let (points, weights) = arc
-        .poles()
-        .flat_map(|pole| {
-            frames
-                .iter()
-                .zip(&profile.weights)
-                .map(move |(&[center, x, y], weight)| {
-                    (pole.on(center, x, y), pole.weight.get() * weight)
-                })
-        })
-        .unzip();
-    let u_knots = arc.knots();
-    Ok((
-        NurbsSurfaceRecord {
-            u_order: 3,
-            v_order: profile.order,
-            u_count: u_knots
-                .len()
-                .checked_sub(3)
-                .ok_or_else(|| "revolved surface has too few u knots".to_owned())?,
-            v_count: profile.points.len(),
-            u_form: turn_form(start, end),
-            v_form: profile.form,
-            points,
-            weights,
-            u_knots,
-            v_knots: profile.knots.clone(),
-        },
-        ParamMap::Arc(arc),
-    ))
+    let axis = UnitVector3::normalized(axis.into()).ok_or("a surface axis has no direction")?;
+    let surface = NurbsSurface::revolved(&profile.curve(1.0)?, origin.into(), axis, arc, false)
+        .map_err(|error| error.to_string())?;
+    let mut record = NurbsSurfaceRecord::of(&surface)
+        .and_then(NurbsSurfaceRecord::transposed)
+        .ok_or("a revolved surface has a weight that is not positive")?;
+    record.u_form = turn_form(start, end);
+    record.v_form = profile.form;
+    Ok((record, ParamMap::Arc(arc)))
 }
 
 fn extruded(

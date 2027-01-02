@@ -97,7 +97,14 @@ fn unit(value: Vec3) -> Result<Vec3, CarrierRefusal> {
 }
 
 fn unit_across(value: Vec3, axis: Vec3) -> Result<Vec3, CarrierRefusal> {
-    unit(sub(value, scale(axis, dot(value, axis))))
+    let direction = vector3(unit(value)?);
+    UnitVector3::normalized(vector3(axis))
+        .and_then(|axis| axis.perpendicular_direction(direction))
+        .map(|across| {
+            let across = across.as_raw();
+            [across.x, across.y, across.z]
+        })
+        .ok_or(CarrierRefusal::Frame("a frame vector has zero length"))
 }
 
 fn perpendicular(a: Vec3, b: Vec3) -> bool {

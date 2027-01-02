@@ -13,7 +13,9 @@ pub(crate) mod scale;
 pub(crate) mod solid;
 
 use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};
-use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::{
+    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
+};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 
@@ -190,6 +192,32 @@ pub(crate) struct NurbsSurfaceRecord {
 }
 
 impl NurbsSurfaceRecord {
+    /// The record with `u` and `v` exchanged.
+    pub(crate) fn transposed(self) -> Option<Self> {
+        let order = (0..self.v_count)
+            .flat_map(|v| (0..self.u_count).map(move |u| (u, v)))
+            .map(|(u, v)| u.checked_mul(self.v_count)?.checked_add(v))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            u_order: self.v_order,
+            v_order: self.u_order,
+            u_count: self.v_count,
+            v_count: self.u_count,
+            u_form: self.v_form,
+            v_form: self.u_form,
+            points: order
+                .iter()
+                .map(|&at| self.points.get(at).copied())
+                .collect::<Option<_>>()?,
+            weights: order
+                .iter()
+                .map(|&at| self.weights.get(at).copied())
+                .collect::<Option<_>>()?,
+            u_knots: self.v_knots,
+            v_knots: self.u_knots,
+        })
+    }
+
     /// The record of `nurbs`, or `None` where a weight is not positive.
     pub(crate) fn of(nurbs: &NurbsSurface) -> Option<Self> {
         let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
@@ -306,6 +334,28 @@ pub(crate) fn stays_near(
 }
 
 impl NurbsCurveRecord<3> {
+    /// The curve with its points multiplied by `scale`. A curve that is not
+    /// periodic as stated is read as a curve that does not repeat.
+    pub(crate) fn curve(&self, scale: f64) -> Result<NurbsCurve, String> {
+        let points = self
+            .points
+            .iter()
+            .map(|point| finite_point(*point, scale).map(FinitePoint3::get))
+            .collect::<Result<Vec<_>, _>>()?;
+        let degree = self
+            .order
+            .checked_sub(1)
+            .and_then(|order| u32::try_from(order).ok())
+            .ok_or("a curve order exceeds u32")?;
+        let build = |periodic| {
+            NurbsPoles3::from_lanes(points.clone(), rational(&self.weights))
+                .and_then(|poles| NurbsCurve::new(degree, self.knots.clone(), poles, periodic))
+        };
+        build(self.form == Form::Periodic)
+            .or_else(|_| build(false))
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) fn collapsed(&self, tolerance: f64) -> bool {
         side_extent(self.points.iter().copied().map(Point3::from))
             .is_some_and(|extent| extent <= tolerance)

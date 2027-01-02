@@ -383,12 +383,8 @@ fn convert_camera(
         cam.up[2] / up_in_len,
     ];
     let proj_dot = dot(dir, up_in);
-    let up_ortho = [
-        up_in[0] - proj_dot * dir[0],
-        up_in[1] - proj_dot * dir[1],
-        up_in[2] - proj_dot * dir[2],
-    ];
-    let up = UnitVector3::normalized(Vector3::new(up_ortho[0], up_ortho[1], up_ortho[2]))?;
+    let up = UnitVector3::normalized(Vector3::from(dir))?
+        .perpendicular_direction(Vector3::from(up_in))?;
     if proj_dot.abs() > NORMAL_COSINE {
         losses.push(PrcLossCode::ViewMetadataOmitted.note(format!(
             "PRC view {:?} camera up vector orthogonalized against sight line (|dot|={:.4})",
@@ -490,12 +486,8 @@ fn orthogonalize_camera(
     let up_raw = Vector3::from(cam.up);
     let up_in = [up_raw.x, up_raw.y, up_raw.z];
     let proj_dot = dot(dir, up_in);
-    let up_ortho = [
-        up_in[0] - proj_dot * dir[0],
-        up_in[1] - proj_dot * dir[1],
-        up_in[2] - proj_dot * dir[2],
-    ];
-    let up = UnitVector3::normalized(Vector3::new(up_ortho[0], up_ortho[1], up_ortho[2]))?;
+    let up = UnitVector3::normalized(Vector3::from(dir))?
+        .perpendicular_direction(Vector3::from(up_in))?;
     if proj_dot.abs() > NORMAL_COSINE {
         losses.push(PrcLossCode::ViewMetadataOmitted.note(format!(
             "{label} camera up vector orthogonalized against sight line (|dot|={:.4})",

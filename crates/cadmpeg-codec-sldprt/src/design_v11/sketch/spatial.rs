@@ -287,13 +287,9 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
     let [first, last] = [arc.start, arc.end].map(|end| end.get().vector_from(center));
     let radius = first.norm();
     let normal = arc.normal;
-    let along = first.dot(normal);
-    let across = Vector3::new(
-        first.x - along * normal.x,
-        first.y - along * normal.y,
-        first.z - along * normal.z,
-    );
-    let across = *UnitVector3::normalized(across)?.as_raw();
+    let across = *UnitVector3::normalized(normal)?
+        .perpendicular_direction(first)?
+        .as_raw();
     let angle = first.cross(last).dot(normal).atan2(first.dot(last));
     let turn = if arc.start == arc.end {
         TAU

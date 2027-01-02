@@ -247,11 +247,15 @@ fn compute_perspective_fov_rad(cam: &FbxCameraAttr) -> Option<InteriorAngle> {
     InteriorAngle::new(fov_rad)
 }
 
+/// The shortest up vector, or part of it across the sight line, that has a
+/// direction.
+const MIN_UP_LENGTH: f64 = 1e-12;
+
 fn orthonormal_up(sight_dir: [f64; 3], raw_up: [f64; 3]) -> Option<UnitVector3> {
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let norm_vec = |v: [f64; 3]| -> Option<[f64; 3]> {
         let len_sq = dot(v, v);
-        if !len_sq.is_finite() || len_sq <= 1e-24 {
+        if !len_sq.is_finite() || len_sq <= MIN_UP_LENGTH * MIN_UP_LENGTH {
             return None;
         }
         let inv = 1.0 / len_sq.sqrt();
@@ -259,26 +263,16 @@ fn orthonormal_up(sight_dir: [f64; 3], raw_up: [f64; 3]) -> Option<UnitVector3> 
     };
 
     let candidate = norm_vec(raw_up).unwrap_or([0.0, 1.0, 0.0]);
-    let proj = dot(candidate, sight_dir);
-    let perp = [
-        candidate[0] - proj * sight_dir[0],
-        candidate[1] - proj * sight_dir[1],
-        candidate[2] - proj * sight_dir[2],
-    ];
-    let unit = norm_vec(perp).or_else(|| {
-        let fallback = if sight_dir[2].abs() < 0.9 {
+    let sight = UnitVector3::normalized(Vector3::from(sight_dir))?;
+    let across =
+        |up: [f64; 3]| sight.perpendicular_direction_above(Vector3::from(up), MIN_UP_LENGTH);
+    across(candidate).or_else(|| {
+        across(if sight_dir[2].abs() < 0.9 {
             [0.0, 0.0, 1.0]
         } else {
             [0.0, 1.0, 0.0]
-        };
-        let fp = dot(fallback, sight_dir);
-        norm_vec([
-            fallback[0] - fp * sight_dir[0],
-            fallback[1] - fp * sight_dir[1],
-            fallback[2] - fp * sight_dir[2],
-        ])
-    })?;
-    UnitVector3::new(Vector3::new(unit[0], unit[1], unit[2]))
+        })
+    })
 }
 
 /// Lowers parsed FBX `Camera` attributes into neutral CADIR [`SavedView`] records.

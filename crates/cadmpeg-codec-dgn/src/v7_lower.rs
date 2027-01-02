@@ -1559,12 +1559,9 @@ fn orthonormalize_frame(
         return None;
     }
     let x_axis = scale_vec(x_raw, 1.0 / x_len);
-    let z_orth = sub(z_raw, scale_vec(x_axis, vec_dot(z_raw, x_axis)));
-    let z_len = vec_norm(z_orth);
-    if !z_len.is_finite() || z_len <= MATRIX_DET_TOL {
-        return None;
-    }
-    let z_axis = scale_vec(z_orth, 1.0 / z_len);
+    let across = UnitVector3::normalized(x_axis.into())?
+        .perpendicular_direction_above(z_raw.into(), MATRIX_DET_TOL)?;
+    let z_axis = [across.as_raw().x, across.as_raw().y, across.as_raw().z];
     let y_axis = vec_cross(z_axis, x_axis);
     Some((x_axis, y_axis, z_axis))
 }

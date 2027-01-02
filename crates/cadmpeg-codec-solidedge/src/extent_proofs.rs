@@ -21,6 +21,7 @@ use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::geometry::{InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -412,26 +413,15 @@ fn tilted_about_hinge(
     angle_rad: f64,
 ) -> bool {
     let w_n = *witness.frame().axis().as_raw();
-    let n_n = Vector3::from(neutral.normal);
-    let hinge = w_n.cross(n_n);
-    let hinge_len = hinge.norm();
-    if hinge_len <= PARALLEL_SINE {
+    let Some(hinge) = plane_plane(
+        (witness.origin().get(), *witness.frame().axis()),
+        (neutral.origin.get(), neutral.normal),
+        PARALLEL_SINE,
+    ) else {
         return false;
-    }
-    let hinge_unit = hinge.scale(1.0 / hinge_len);
-    let cos_wn = w_n.dot(n_n);
-    let denom = 1.0 - cos_wn * cos_wn;
-    if denom <= PARALLEL_SINE * PARALLEL_SINE {
-        return false;
-    }
-    let origin = Point3::new(0.0, 0.0, 0.0);
-    let d1 = w_n.dot(witness.origin().get().vector_from(origin));
-    let d2 = n_n.dot(neutral.origin.get().vector_from(origin));
-    let a = (d1 - cos_wn * d2) / denom;
-    let b = (d2 - cos_wn * d1) / denom;
-    let wa = w_n.scale(a);
-    let nb = n_n.scale(b);
-    let hinge_point = Point3::new(wa.x + nb.x, wa.y + nb.y, wa.z + nb.z);
+    };
+    let hinge_unit = *hinge.direction().as_raw();
+    let hinge_point = hinge.origin().get();
     let r_n = *result.frame().axis().as_raw();
     let (_, dist) = result.project(hinge_point);
     dist.abs() <= DISTANCE_AGREEMENT

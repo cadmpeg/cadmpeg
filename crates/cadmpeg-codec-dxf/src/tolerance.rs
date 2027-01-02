@@ -470,21 +470,10 @@ pub(crate) fn tolerance_placement_transform(
 ) -> Option<Transform> {
     let origin = space::wcs_to_mm(ins_pt, mm_per_unit)?;
     let (def_ax, _def_ay, az) = space::arbitrary_axis_frame(extrusion)?;
-    let ax = if let Some(xdir) = x_axis_dir {
-        if let Some(xn) = space::normalize(xdir) {
-            let dot = xn[0] * az[0] + xn[1] * az[1] + xn[2] * az[2];
-            space::normalize([
-                xn[0] - dot * az[0],
-                xn[1] - dot * az[1],
-                xn[2] - dot * az[2],
-            ])
-            .unwrap_or(def_ax)
-        } else {
-            def_ax
-        }
-    } else {
-        def_ax
-    };
+    let ax = x_axis_dir
+        .and_then(space::normalize)
+        .and_then(|x| space::normalize_across(x, az))
+        .unwrap_or(def_ax);
     let ay = space::normalize(space::cross(az, ax))?;
     Transform::affine([
         [ax[0], ay[0], az[0], origin[0]],

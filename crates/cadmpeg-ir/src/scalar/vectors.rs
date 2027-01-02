@@ -317,6 +317,13 @@ impl UnitVector3 {
         }
         Self::normalized(second)
     }
+    /// [`Self::perpendicular_direction`], where the perpendicular part of
+    /// `value` is longer than `length`.
+    #[must_use]
+    pub fn perpendicular_direction_above(self, value: Vector3, length: f64) -> Option<Self> {
+        (self.perpendicular_part(value).norm() > length)
+            .then(|| self.perpendicular_direction(value))?
+    }
     /// Admit a unit direction.
     pub fn new(value: Vector3) -> Option<Self> {
         ((value.norm() - 1.0).abs() <= EPS_UNIT_FRAME).then_some(Self(value))
@@ -2057,6 +2064,17 @@ mod tests {
         ] {
             assert!(UnitVector2::new(rejected).is_none());
         }
+    }
+
+    #[test]
+    fn a_perpendicular_direction_above_a_length_refuses_a_shorter_part() {
+        let axis = UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+        let value = Vector3::new(0.5, 0.0, 7.0);
+        assert_eq!(
+            axis.perpendicular_direction_above(value, 0.25),
+            UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
+        );
+        assert_eq!(axis.perpendicular_direction_above(value, 0.5), None);
     }
 
     #[test]

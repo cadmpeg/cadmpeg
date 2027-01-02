@@ -142,28 +142,10 @@ fn curve_geometry(
             };
             geometry.map_err(|error| format!("analytic curve {index}: {error}"))
         }
-        (Catalog::Nurbs, index) => {
-            let record = &brep.nurbs_curves[index];
-            let points = record
-                .points
-                .iter()
-                .map(|point| finite_point(*point, scale).map(FinitePoint3::get))
-                .collect::<Result<Vec<_>, _>>()?;
-            let degree = record
-                .order
-                .checked_sub(1)
-                .and_then(|order| u32::try_from(order).ok())
-                .ok_or("a curve order exceeds u32")?;
-            let build = |periodic| {
-                NurbsPoles3::from_lanes(points.clone(), rational(&record.weights)).and_then(
-                    |poles| NurbsCurve::new(degree, record.knots.clone(), poles, periodic),
-                )
-            };
-            build(record.form == crate::brep::Form::Periodic)
-                .or_else(|_| build(false))
-                .map(SolvedCurveGeometry::Nurbs)
-                .map_err(|error| format!("NURBS curve {index}: {error}"))
-        }
+        (Catalog::Nurbs, index) => brep.nurbs_curves[index]
+            .curve(scale)
+            .map(SolvedCurveGeometry::Nurbs)
+            .map_err(|error| format!("NURBS curve {index}: {error}")),
     }
 }
 

@@ -16,8 +16,9 @@ use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::geometry::InlineSurface;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
@@ -597,37 +598,31 @@ struct Line {
 }
 
 fn intersection(first: &Parent, second: &Parent) -> Result<Line, String> {
-    let cross = first.normal.cross(second.normal);
-    let square = cross.dot(cross);
-    if square.sqrt() <= EPS_DIRECTION {
-        return Err("the two parents are parallel".to_owned());
-    }
-    let origin = add_vec(
-        second
-            .normal
-            .cross(cross)
-            .scale(first.origin.dot(first.normal)),
-        cross
-            .cross(first.normal)
-            .scale(second.origin.dot(second.normal)),
-    )
-    .scale(1.0 / square);
-    let direction = cross.scale(1.0 / square.sqrt());
+    let plane = |parent: &Parent| {
+        let Vector3 { x, y, z } = parent.origin;
+        Some((
+            Point3::new(x, y, z),
+            UnitVector3::normalized(parent.normal)?,
+        ))
+    };
+    let line = plane(first)
+        .zip(plane(second))
+        .and_then(|(first, second)| plane_plane(first, second, EPS_DIRECTION))
+        .ok_or("the two parents are parallel")?;
+    let origin = line.origin();
+    let direction = *line.direction();
     let axis = Construction::<kinds::Axis> {
         inputs: [&first.reference, &second.reference]
             .into_iter()
             .map(|reference| input(Subject::Whole, Relation::Coincident, reference.clone()))
             .collect(),
-        resolved: Some(AxisValue {
-            origin: finite_point(origin)?,
-            direction: UnitVector3::normalized(direction)
-                .ok_or("the line of the two parents has no direction")?,
-        }),
+        resolved: Some(AxisValue { origin, direction }),
         ..Construction::default()
     };
+    let at = origin.get();
     Ok(Line {
-        origin,
-        direction,
+        origin: Vector3::new(at.x, at.y, at.z),
+        direction: *direction.as_raw(),
         reference: InputReference::Built(Box::new(AnyConstruction::Axis(axis))),
     })
 }

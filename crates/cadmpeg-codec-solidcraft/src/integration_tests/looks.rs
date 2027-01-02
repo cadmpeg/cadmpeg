@@ -326,3 +326,16 @@ fn a_material_or_hidden_name_that_finds_no_body_is_reported() {
         );
     }
 }
+
+#[test]
+fn a_user_material_look_that_does_not_read_marks_the_user_materials() {
+    let bytes = crate::test_support::cached_design_editing(|document| {
+        document["materials"] = json!({"Body1": "Mine"});
+        document["user_materials"] = json!([{"name": "Mine", "appearance": {"name": "x"}}]);
+    });
+    let result = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap();
+    assert!(!super::unread_content::marks(&result, "user_materials").is_empty());
+    assert!(super::unread_content::marks(&result, "appearances").is_empty());
+}

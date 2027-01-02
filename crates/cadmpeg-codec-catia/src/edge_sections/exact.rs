@@ -476,7 +476,9 @@ fn common_axis_circle(solved: &[&SolvedSurfaceGeometry], points: &[Point3]) -> O
 
 fn circle(center: Point3, axis: Vector3, radius: f64, points: &[Point3]) -> Option<Arc> {
     let arm = points.first()?.vector_from(center);
-    let reference = sub_vec(arm, axis.scale(arm.dot(axis))).unit()?;
+    let reference = *UnitVector3::normalized(axis)?
+        .perpendicular_direction(arm)?
+        .as_raw();
     let across = axis.cross(reference);
     let sweep = sweep(points, |point| {
         let arm = point.vector_from(center);

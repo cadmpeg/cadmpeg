@@ -271,16 +271,8 @@ fn build_camera(vp: &ViewpointRecord) -> Option<ViewCamera> {
             }
         }
     };
-    let proj_len = dot(up_seed, sight_dir);
-    let up_ortho = [
-        up_seed[0] - proj_len * sight_dir[0],
-        up_seed[1] - proj_len * sight_dir[1],
-        up_seed[2] - proj_len * sight_dir[2],
-    ];
-    if vec_len(up_ortho) <= MIN_UP_PERP_LEN {
-        return None;
-    }
-    let up = UnitVector3::normalized(Vector3::new(up_ortho[0], up_ortho[1], up_ortho[2]))?;
+    let up = UnitVector3::normalized(Vector3::from(sight_dir))?
+        .perpendicular_direction_above(Vector3::from(up_seed), MIN_UP_PERP_LEN)?;
 
     let proj_kind = vp.projection.unwrap_or_else(|| {
         if vp.ortho_height.is_some()

@@ -37,8 +37,8 @@ use crate::facet_mesh::{
 pub(crate) use crate::geom_math::RawMesh;
 use crate::geom_math::{
     axis2_placement_any, cartesian_point_3d, cross, direction_3d, dot, fallback_x_for_z, normalize,
-    orthonormal_xy_from_z, revolve_turn, scale, sub, to_finite_point, Vec3, CIRCLE_SEGMENTS,
-    MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
+    normalize_across, orthonormal_xy_from_z, revolve_turn, scale, sub, to_finite_point, Vec3,
+    CIRCLE_SEGMENTS, MAX_MESH_TRIANGLES, MAX_MESH_VERTICES,
 };
 use crate::loss::IfcLossCode;
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
@@ -1606,13 +1606,7 @@ fn transport_normal(n: Vec3, t0: Vec3, t1: Vec3) -> Vec3 {
     } else {
         n
     };
-    let proj = dot(rot_n, t1);
-    normalize([
-        rot_n[0] - proj * t1[0],
-        rot_n[1] - proj * t1[1],
-        rot_n[2] - proj * t1[2],
-    ])
-    .unwrap_or_else(|| orthonormal_xy_from_z(t1, fallback_x_for_z(t1)).0)
+    normalize_across(rot_n, t1).unwrap_or_else(|| orthonormal_xy_from_z(t1, fallback_x_for_z(t1)).0)
 }
 
 fn points_close_3d(a: Vec3, b: Vec3) -> bool {
@@ -1657,13 +1651,7 @@ fn decode_fixed_reference_swept_area_solid(
     let mut frames = Vec::with_capacity(path.len());
     let mut prev_x: Option<Vec3> = None;
     for (i, &t) in tangents.iter().enumerate() {
-        let proj = dot(fixed_ref, t);
-        let cand_x = [
-            fixed_ref[0] - proj * t[0],
-            fixed_ref[1] - proj * t[1],
-            fixed_ref[2] - proj * t[2],
-        ];
-        let x_ax = normalize(cand_x)
+        let x_ax = normalize_across(fixed_ref, t)
             .or_else(|| {
                 prev_x.and_then(|px| {
                     let prev_t = i.checked_sub(1).map_or(t, |idx| tangents[idx]);
@@ -1749,10 +1737,7 @@ fn decode_surface_curve_swept_area_solid(
     for (i, (&pt, &t)) in path.iter().zip(tangents.iter()).enumerate() {
         let surf_n = reference_surface_normal(&surface, pt);
         let y_ax = surf_n
-            .and_then(|n| {
-                let proj = dot(n, t);
-                normalize([n[0] - proj * t[0], n[1] - proj * t[1], n[2] - proj * t[2]])
-            })
+            .and_then(|n| normalize_across(n, t))
             .or_else(|| {
                 prev_y.and_then(|py| {
                     let prev_t = i.checked_sub(1).map_or(t, |idx| tangents[idx]);
