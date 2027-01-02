@@ -736,7 +736,7 @@ fn mtc_occurrences_place_every_child_where_the_step_twin_does() {
         &result,
         NxLossCode::AssemblyOccurrencesUnresolved
     ));
-    assert!(has_loss(
+    assert!(!has_loss(
         &result,
         NxLossCode::AssemblyPlacementParentAssumed
     ));
@@ -1185,4 +1185,39 @@ fn a_link_without_a_file_leaves_the_child_to_the_roster() {
             NxLossCode::AssemblyPlacementFrameUnresolved
         ));
     }
+}
+
+#[test]
+fn an_occurrence_below_the_root_states_the_parent_of_a_placement() {
+    use crate::test_support::test_occurrences::{objects, section};
+    use crate::test_support::test_sections::{external_references, segmented_payload};
+
+    let with_section = |objects: &[Vec<u8>]| {
+        decode(prt_with_named_payloads(&[
+            (
+                "/Root/UG_PART/UG_PART",
+                segmented_payload(&[(6, 6, section(objects))]),
+            ),
+            (
+                "/Root/UG_PART/ExternalReferences",
+                external_references(6, &[1, 0], &["asm.prt", "child.prt"]),
+            ),
+        ]))
+    };
+    let mut objects = objects(&placement_with_translation(FRAME_UUID, [1.0, 2.0, 3.0]));
+    let stated = with_section(&objects);
+    assert_eq!(placed(&stated), [(1.0, Some("child.prt"), None)]);
+    assert!(!has_loss(
+        &stated,
+        NxLossCode::AssemblyPlacementParentAssumed
+    ));
+
+    // The occurrence of the component does not read.
+    objects[crate::test_support::test_occurrences::COMPONENT].truncate(8);
+    let unread = with_section(&objects);
+    assert_eq!(placed(&unread), [(1.0, Some("child.prt"), None)]);
+    assert!(has_loss(
+        &unread,
+        NxLossCode::AssemblyPlacementParentAssumed
+    ));
 }

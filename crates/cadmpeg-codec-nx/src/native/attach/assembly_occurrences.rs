@@ -415,6 +415,7 @@ pub(super) fn attach(
     let (mut joined_filenames, mut named) = (Vec::new(), Vec::new());
     let mut missing_documents = 0_usize;
     let mut without_state = 0_usize;
+    let mut without_parent = 0_usize;
     // The one name that the components of each part have.
     let mut names = BTreeMap::new();
     let component_name = |prototype_index: usize| {
@@ -481,8 +482,16 @@ pub(super) fn attach(
         let mut occurrence = Occurrence::new(id.clone(), definition, transform);
         occurrence.name = name.map(str::to_owned);
         occurrence.native_ref = native_record_id(placement.id.clone());
-        if let Some(states) = &states {
-            if let Some(component) = component_at(states, placement.source_offset) {
+        let component = states
+            .as_deref()
+            .and_then(|states| component_at(states, placement.source_offset));
+        if component.is_none() {
+            without_parent = without_parent.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("NX components without a parent exceed the count range")
+            })?;
+        }
+        if states.is_some() {
+            if let Some(component) = component {
                 occurrence.suppressed = Some(component.suppressed);
                 occurrence.overrides = suppressed_below(ctx, component)?;
             } else {
@@ -524,9 +533,11 @@ pub(super) fn attach(
             ))
         }
     });
-    losses.push(NxLossCode::AssemblyPlacementParentAssumed.note(format!(
-        "The {resolved} emitted NX placement(s) are attached to the assembly root by assumption; the serialized parent relation of a placement is unresolved."
-    )));
+    if without_parent != 0 {
+        losses.push(NxLossCode::AssemblyPlacementParentAssumed.note(format!(
+            "{without_parent} of {resolved} emitted NX placement(s) are attached to the assembly root by assumption; no occurrence record that reads shows them below it."
+        )));
+    }
     if model.om.assembly_children.restricted {
         losses.extend(named.iter().map(|occurrence| {
             NxLossCode::AssemblyPlacementPrototypeOrderAssumed.note(format!(
