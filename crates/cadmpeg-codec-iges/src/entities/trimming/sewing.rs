@@ -48,7 +48,6 @@ use track::{
 const CORNER_PARAMETER_RATIO: f64 = 1.0e-6;
 const MIN_SEW_TOLERANCE_MM: f64 = 1.0e-6;
 const EDGE_SAMPLES: usize = 12;
-const EDGE_SAMPLE_POINTS: usize = EDGE_SAMPLES + 1;
 const EDGE_SAMPLES_F64: f64 = 12.0;
 const KINK_ANGLE_COS_THRESHOLD: f64 = 0.999_999; // ~0.08 deg turn marks a C0 corner.
 const MIN_SOLID_VOLUME_MM3: f64 = 1.0e-12 / 6.0;
