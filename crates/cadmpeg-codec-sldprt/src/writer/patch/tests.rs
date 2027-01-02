@@ -1189,3 +1189,75 @@ fn stating_scalars_keeps_a_thin_revolve_value_only_scalar() {
     let (ordinary, ordinary_id) = build("moExtrusion_c", "90°");
     assert_eq!(ordinary[0].get(&ordinary_id), None);
 }
+
+/// A text of zero beside a stored number that differs from zero by rounding
+/// takes the new value.
+#[test]
+fn a_text_of_zero_takes_the_new_value_beside_a_number_that_rounding_left() {
+    let number = |value| ParameterValue::Number(FiniteReal::new(value).unwrap());
+    let scaled = super::text::stored_scale("0", Some(&number(1.0e-14)), Some(&number(30.0)));
+    assert_eq!(scaled.as_deref(), Some("30"));
+}
+
+/// A stream declares a class at its first object only, so a later object of the
+/// class is found by its name.
+#[test]
+fn a_rename_reaches_a_stream_that_declares_the_class_before_another_object() {
+    use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName, ObjectId};
+    let lane = |id: &str, names: &[(&str, u64)]| {
+        let mut lane = crate::test_support::history::bare_lane(id);
+        lane.classes = vec![FeatureInputClass {
+            id: format!("{id}:class"),
+            parent: id.to_owned(),
+            ordinal: 0,
+            offset: 0,
+            name: "moExtrusion_c".to_owned(),
+        }];
+        lane.names = (0..)
+            .zip(names)
+            .map(|(ordinal, (value, offset))| FeatureInputName {
+                id: format!("{id}:name#{ordinal}"),
+                parent: id.to_owned(),
+                ordinal,
+                offset: *offset,
+                object_id: ObjectId::from_value(ordinal),
+                value: (*value).to_owned(),
+            })
+            .collect();
+        lane
+    };
+    let behind_class = 6 + "moExtrusion_c".len() as u64;
+    let native = crate::native::SldprtNative {
+        feature_input_lanes: vec![
+            lane("first", &[("Boss", behind_class)]),
+            lane("second", &[("Base", behind_class), ("Boss", 100)]),
+        ],
+        ..Default::default()
+    };
+    let record = crate::records::Feature {
+        id: "boss".into(),
+        parent: "history".into(),
+        xml_tag: "Feature".into(),
+        tree_parent: None,
+        source_id: crate::records::FeatureSource::from_value(1),
+        ordinal: 1,
+        name: "Boss".into(),
+        kind: "Extrusion".into(),
+        input_class: Some("moExtrusion_c".into()),
+        suppressed: false,
+        parameters: std::collections::BTreeMap::new(),
+        dimension_properties: std::collections::BTreeMap::new(),
+        properties: std::collections::BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let renames =
+        super::carriers::feature_input_renames(&native, &record, &nonblank_literal!("Case"))
+            .ok()
+            .expect("a rename");
+    let renamed = renames
+        .iter()
+        .map(|rename| (rename.lane.as_str(), rename.name_index))
+        .collect::<Vec<_>>();
+    assert_eq!(renamed, [("first", 0), ("second", 1)]);
+}

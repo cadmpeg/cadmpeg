@@ -611,7 +611,7 @@ pub(super) fn history_value(
 }
 
 /// The rename of the object name of the record in each stream that holds it.
-fn feature_input_renames(
+pub(super) fn feature_input_renames(
     native: &SldprtNative,
     record: &crate::records::Feature,
     name: &NonBlankString,
