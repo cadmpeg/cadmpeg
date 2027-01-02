@@ -2,8 +2,11 @@
 //! Procedural carriers: bounded supports, directly evaluated extrusions,
 //! and solved caches with an admitted fit tolerance.
 
+use cadmpeg_ir::eval::subset_curve_interval;
+use cadmpeg_ir::eval::swept::MAX_OFFSET_DEPTH;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::nurbs::{nurbs_curve_parameter_domain, NurbsCurve};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
 use cadmpeg_ir::geometry::{
@@ -290,16 +293,49 @@ impl<'ir> Carrier<'ir> {
             linear_v,
             sweep,
         };
-        let resolved_sweep = |directrix: &CurveId, direction: Vector3| {
-            let curve = borrowed_nurbs_directrix(owners, directrix)?;
-            if !sweeps_area(curve, direction) {
-                return None;
+        let resolved_sweep = |directrix: &CurveId,
+                              direction: Vector3,
+                              period: Option<f64>,
+                              seeds: [f64; 2],
+                              clamp: Option<[f64; 2]>| {
+            let Some(resolved) = borrowed_nurbs_directrix(owners, directrix) else {
+                return (None, seeds, clamp);
+            };
+            if period.is_some() && resolved.subset.is_some() {
+                return (None, seeds, clamp);
             }
-            Sweep::new(curve, direction, body, None).map(std::sync::Arc::new)
+            let (seeds, clamp, map) = match resolved.subset {
+                Some(sub) => {
+                    let [low, high] = match clamp {
+                        Some([c0, c1]) => [c0.max(sub.domain[0]), c1.min(sub.domain[1])],
+                        None => sub.domain,
+                    };
+                    if !(low.is_finite() && high.is_finite() && low < high) {
+                        return (None, seeds, clamp);
+                    }
+                    (
+                        [low, high],
+                        Some([low, high]),
+                        Some(sub.into_directrix_map()),
+                    )
+                }
+                None => (seeds, clamp, None),
+            };
+            let sweep = sweeps_area(resolved.curve, direction)
+                .then(|| Sweep::new(resolved.curve, direction, body, map).map(std::sync::Arc::new))
+                .flatten();
+            (sweep, seeds, clamp)
         };
         match definition? {
             ProceduralSurfaceDefinition::LinearSweep(sweep) => {
                 let (period, seeds, clamp) = directrix_parameters(owners, sweep.directrix(), body)?;
+                let (resolved, seeds, clamp) = resolved_sweep(
+                    sweep.directrix(),
+                    sweep.direction().get(),
+                    period,
+                    seeds,
+                    clamp,
+                );
                 Some((
                     "linear_sweep",
                     chart(
@@ -308,7 +344,7 @@ impl<'ir> Carrier<'ir> {
                         [DIRECTRIX_SEED_COUNT, 0],
                         [clamp, None],
                         true,
-                        resolved_sweep(sweep.directrix(), sweep.direction().get()),
+                        resolved,
                     ),
                 ))
             }
@@ -319,6 +355,13 @@ impl<'ir> Carrier<'ir> {
             {
                 let (period, seeds, clamp) =
                     directrix_parameters(owners, extrusion.directrix(), body)?;
+                let (resolved, seeds, clamp) = resolved_sweep(
+                    extrusion.directrix(),
+                    extrusion.direction().get(),
+                    period,
+                    seeds,
+                    clamp,
+                );
                 Some((
                     "extrusion",
                     chart(
@@ -327,7 +370,7 @@ impl<'ir> Carrier<'ir> {
                         [DIRECTRIX_SEED_COUNT, 0],
                         [clamp, None],
                         true,
-                        resolved_sweep(extrusion.directrix(), extrusion.direction().get()),
+                        resolved,
                     ),
                 ))
             }
@@ -343,7 +386,11 @@ impl<'ir> Carrier<'ir> {
                 }
                 let directrix = borrowed_nurbs_directrix(owners, extrusion.directrix())?;
                 let direction = extrusion.direction().get();
-                let [lower, upper] = nurbs_curve_parameter_domain(directrix)?.endpoints();
+                let [nurbs_low, nurbs_high] =
+                    nurbs_curve_parameter_domain(directrix.curve)?.endpoints();
+                let [lower, upper] = directrix
+                    .subset
+                    .map_or([nurbs_low, nurbs_high], |sub| sub.domain);
                 let directrix_interval = extrusion
                     .parameter_interval()
                     .map(IncreasingParameterInterval::endpoints);
@@ -430,20 +477,43 @@ impl<'ir> Carrier<'ir> {
                     }
                     _ => return None,
                 };
-                let slack = EPS_KNOT_DOMAIN * (upper - lower).max(1.0);
-                if domain_stated
-                    .is_some_and(|[start, end]| start < lower - slack || end > upper + slack)
-                {
-                    return None;
-                }
-                if !sweeps_area(directrix, direction)
+                let slack = EPS_KNOT_DOMAIN * (nurbs_high - nurbs_low).max(1.0);
+                let map = match (map, directrix.subset) {
+                    (map, None) => {
+                        if domain_stated.is_some_and(|[start, end]| {
+                            start < lower - slack || end > upper + slack
+                        }) {
+                            return None;
+                        }
+                        map
+                    }
+                    (map, Some(sub)) => {
+                        if let Some([start, end]) = domain_stated {
+                            if start < lower || end > upper {
+                                return None;
+                            }
+                            let mapped0 = sub.apply(start)?;
+                            let mapped1 = sub.apply(end)?;
+                            let (m_low, m_high) = (mapped0.min(mapped1), mapped0.max(mapped1));
+                            if m_low < nurbs_low - slack || m_high > nurbs_high + slack {
+                                return None;
+                            }
+                        }
+                        Some(match map {
+                            Some(outer) => outer.compose_subset(sub.offset, sub.reversed)?,
+                            None => sub.into_directrix_map(),
+                        })
+                    }
+                };
+                if !sweeps_area(directrix.curve, direction)
                     || !low.is_finite()
                     || !high.is_finite()
                     || low >= high
                 {
                     return None;
                 }
-                let sweep = Sweep::new(directrix, direction, body, map).map(std::sync::Arc::new);
+                let sweep =
+                    Sweep::new(directrix.curve, direction, body, map).map(std::sync::Arc::new);
                 Some((
                     "extrusion",
                     chart(
@@ -484,23 +554,111 @@ const EPS_PARALLEL: f64 = 1.0e-12;
 
 const EPS_KNOT_DOMAIN: f64 = 1.0e-9;
 
+#[derive(Clone, Copy)]
+struct SubsetMap {
+    domain: [f64; 2],
+    offset: f64,
+    reversed: bool,
+}
+
+impl SubsetMap {
+    fn apply(self, t: f64) -> Option<f64> {
+        let leaf = if self.reversed {
+            self.offset - t
+        } else {
+            self.offset + t
+        };
+        leaf.is_finite().then_some(leaf)
+    }
+
+    fn into_directrix_map(self) -> DirectrixMap {
+        DirectrixMap::subset(self.offset, self.reversed)
+    }
+}
+
+struct BorrowedDirectrix<'ir> {
+    curve: &'ir NurbsCurve,
+    subset: Option<SubsetMap>,
+}
+
 fn borrowed_nurbs_directrix<'ir>(
     owners: &Owners<'_, 'ir>,
     directrix: &CurveId,
-) -> Option<&'ir NurbsCurve> {
-    if owners
-        .index
-        .procedural_curves_for_curve(directrix.as_str(), cadmpeg_ir::index::StandardIndex)
-        .is_some_and(|constructions| !constructions.is_empty())
-    {
-        return None;
-    }
-    match &owners.curve(directrix.as_str())?.geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)) if !spline.periodic() => {
-            Some(spline)
+) -> Option<BorrowedDirectrix<'ir>> {
+    let mut current = directrix.as_str();
+    let mut subset: Option<SubsetMap> = None;
+    let mut seen = Vec::new();
+    for depth in 0..=MAX_OFFSET_DEPTH {
+        let curve = owners.curve(current)?;
+        let procedural = owners
+            .index
+            .procedural_curves_for_curve(current, cadmpeg_ir::index::StandardIndex)
+            .and_then(|constructions| constructions.first().copied());
+        let Some(procedural) = procedural else {
+            return match &curve.geometry {
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)) if !spline.periodic() => {
+                    Some(BorrowedDirectrix {
+                        curve: spline,
+                        subset,
+                    })
+                }
+                _ => None,
+            };
+        };
+        if depth == MAX_OFFSET_DEPTH {
+            return None;
         }
-        _ => None,
+        let ProceduralCurveDefinition::Subset(item) = procedural.definition() else {
+            return None;
+        };
+        if depth > 0 {
+            if seen.is_empty() {
+                seen.push(directrix.as_str());
+            }
+            if seen.contains(&current) {
+                return None;
+            }
+            seen.push(current);
+        }
+        let [[_, span], [start, _]] = subset_curve_interval(item)?;
+        let sense = *item.sense();
+        subset = Some(match subset {
+            None => SubsetMap {
+                domain: [0.0, span],
+                offset: start,
+                reversed: !sense,
+            },
+            Some(prev) => {
+                let (low, high) = if prev.reversed {
+                    (prev.offset - span, prev.offset)
+                } else {
+                    (-prev.offset, span - prev.offset)
+                };
+                if !(low.is_finite() && high.is_finite()) {
+                    return None;
+                }
+                let domain = [prev.domain[0].max(low), prev.domain[1].min(high)];
+                if !(domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1]) {
+                    return None;
+                }
+                let offset = if sense {
+                    start + prev.offset
+                } else {
+                    start - prev.offset
+                };
+                if !offset.is_finite() {
+                    return None;
+                }
+                SubsetMap {
+                    domain,
+                    offset,
+                    reversed: if sense { prev.reversed } else { !prev.reversed },
+                }
+            }
+        });
+        current = item.source().as_str();
     }
+    None
 }
 
 fn sweeps_area(directrix: &NurbsCurve, direction: Vector3) -> bool {

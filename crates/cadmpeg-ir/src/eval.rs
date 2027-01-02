@@ -4185,7 +4185,8 @@ fn model_curve_differential_by_id_inner(
                         *definition_payload.parameter_range(),
                         *sense,
                         parameter,
-                    )?;
+                    )
+                    .ok_or(EvaluationFailure::NoValue)?;
                     let differential = model_curve_differential_by_id_inner(
                         admission,
                         index,
@@ -4273,25 +4274,36 @@ fn subset_source_parameter(
     interval: ParameterInterval,
     sense: bool,
     parameter: f64,
-) -> Result<f64, EvaluationFailure<Point3>> {
-    let interval =
-        IncreasingParameterInterval::new(interval.endpoints()).ok_or(EvaluationFailure::NoValue)?;
+) -> Option<f64> {
+    let interval = IncreasingParameterInterval::new(interval.endpoints())?;
     if !parameter.is_finite() || parameter < 0.0 {
-        return Err(EvaluationFailure::NoValue);
+        return None;
     }
     if interval
         .scaled_span()
         .finite()
         .is_ok_and(|span| parameter > span.get())
     {
-        return Err(EvaluationFailure::NoValue);
+        return None;
     }
     let [start, end] = interval.endpoints();
-    Ok(if sense {
+    Some(if sense {
         start + parameter
     } else {
         end - parameter
     })
+}
+
+/// The local `[0, span]` domain and mapped `[start, last]` parent interval of
+/// a curve subset, using the same endpoint rules as curve evaluation.
+pub fn subset_curve_interval(
+    subset: &crate::geometry::curve_payloads::SubsetCurveConstruction,
+) -> Option<[[f64; 2]; 2]> {
+    let interval = IncreasingParameterInterval::new(subset.parameter_range().endpoints())?;
+    let span = interval.scaled_span().finite().ok()?.get();
+    let start = subset_source_parameter(*subset.parameter_range(), *subset.sense(), 0.0)?;
+    let last = subset_source_parameter(*subset.parameter_range(), *subset.sense(), span)?;
+    Some([[0.0, span], [start, last]])
 }
 
 fn eval_directrix_point(
@@ -4928,7 +4940,8 @@ fn model_curve_point_by_id_inner(
                 *definition_payload.parameter_range(),
                 *definition_payload.sense(),
                 parameter,
-            )?;
+            )
+            .ok_or(EvaluationFailure::NoValue)?;
             model_curve_point_by_id_inner(admission, index, source, source_parameter)
         }
         ProceduralCurveDefinition::Helix(helix) => {
