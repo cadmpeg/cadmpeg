@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::cache::SnapshotCache;
+use super::topology_cache::TopologyQueryCache;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -16,10 +16,9 @@ use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::face::{
     prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
-use std::cell::{OnceCell, RefCell};
 use std::convert::Infallible;
 use std::ops::{Index, Range};
-use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 mod mixed_nodes;
 pub(super) mod own_name;
@@ -41,7 +40,7 @@ pub(super) fn bind_operation_operand<'a>(
     operand: &mut DesignFaceOperand,
     kind: &DesignFeatureKind,
     topology: &'a AsmHistoricalTopology,
-    indices: &mut SnapshotCache<'a, AsmHistoricalTopology, FaceRecipeIndex>,
+    indices: &mut TopologyQueryCache<'a>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     if operand.recipe_kind
         != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
@@ -53,7 +52,7 @@ pub(super) fn bind_operation_operand<'a>(
         operand.resolved_face_slots.clear();
         return None;
     }
-    let index = indices.get(topology, FaceRecipeIndex::new);
+    let index = indices.face_recipe(topology);
     let resolved = if matches!(kind, DesignFeatureKind::Shell) {
         index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
     } else {
@@ -129,16 +128,15 @@ struct ScratchBufs {
 }
 
 struct RecipeSource {
-    faces: LazyKeyedRows<i64>,
-    face_loops: LazyKeyedRows<AsmHistoricalRelation>,
-    loop_coedges: LazyKeyedRows<AsmHistoricalRelation>,
-    coedges: LazyKeyedRows<AsmHistoricalCoedge>,
-    edge_vertices: LazyKeyedRows<AsmHistoricalEdge>,
-    edge_endpoint_values: OnceCell<Option<(DenseRanks, Vec<[i64; 2]>)>>,
-    scratch: RefCell<ScratchBufs>,
+    faces: Arc<LazyKeyedRows<i64>>,
+    face_loops: Arc<LazyKeyedRows<AsmHistoricalRelation>>,
+    loop_coedges: Arc<LazyKeyedRows<AsmHistoricalRelation>>,
+    coedges: Arc<LazyKeyedRows<AsmHistoricalCoedge>>,
+    edge_vertices: Arc<LazyKeyedRows<AsmHistoricalEdge>>,
+    edge_endpoint_values: OnceLock<Option<(DenseRanks, Vec<[i64; 2]>)>>,
 }
 
-type BoundarySlots = Box<[OnceCell<Option<Box<FaceBoundaryData>>>]>;
+type BoundarySlots = Box<[OnceLock<Option<Box<FaceBoundaryData>>>]>;
 
 #[derive(Clone, Copy)]
 struct FaceSpan {
@@ -156,16 +154,31 @@ struct FlatFaceBoundaries {
 }
 
 impl RecipeSource {
-    fn new(topology: &AsmHistoricalTopology) -> Self {
+    fn from_rows(
+        faces: Arc<LazyKeyedRows<i64>>,
+        face_loops: Arc<LazyKeyedRows<AsmHistoricalRelation>>,
+        loop_coedges: Arc<LazyKeyedRows<AsmHistoricalRelation>>,
+        coedges: Arc<LazyKeyedRows<AsmHistoricalCoedge>>,
+        edge_vertices: Arc<LazyKeyedRows<AsmHistoricalEdge>>,
+    ) -> Self {
         Self {
-            faces: LazyKeyedRows::new(&topology.faces),
-            face_loops: LazyKeyedRows::new(&topology.face_loops),
-            loop_coedges: LazyKeyedRows::new(&topology.loop_coedges),
-            coedges: LazyKeyedRows::new(&topology.coedge_topology),
-            edge_vertices: LazyKeyedRows::new(&topology.edge_vertices),
-            edge_endpoint_values: OnceCell::new(),
-            scratch: RefCell::new(ScratchBufs::default()),
+            faces,
+            face_loops,
+            loop_coedges,
+            coedges,
+            edge_vertices,
+            edge_endpoint_values: OnceLock::new(),
         }
+    }
+
+    fn new(topology: &AsmHistoricalTopology) -> Self {
+        Self::from_rows(
+            Arc::new(LazyKeyedRows::new(&topology.faces)),
+            Arc::new(LazyKeyedRows::new(&topology.face_loops)),
+            Arc::new(LazyKeyedRows::new(&topology.loop_coedges)),
+            Arc::new(LazyKeyedRows::new(&topology.coedge_topology)),
+            Arc::new(LazyKeyedRows::new(&topology.edge_vertices)),
+        )
     }
 
     fn ensure_dense(&self) {
@@ -277,7 +290,7 @@ impl RecipeSource {
         face: i64,
         endpoints: &LazyEndpoints,
     ) -> Option<FaceBoundaryData> {
-        let mut scratch = self.scratch.borrow_mut();
+        let mut scratch = ScratchBufs::default();
         let mut boundary = Vec::new();
         let mut corners = Vec::new();
         let mut loop_boundaries = Vec::new();
@@ -338,11 +351,11 @@ struct FaceBoundaryData {
 }
 
 struct LazyEndpoints {
-    source: Rc<RecipeSource>,
+    source: Arc<RecipeSource>,
 }
 
 impl LazyEndpoints {
-    fn new(source: Rc<RecipeSource>) -> Self {
+    fn new(source: Arc<RecipeSource>) -> Self {
         Self { source }
     }
 
@@ -360,19 +373,19 @@ impl LazyEndpoints {
 }
 
 struct LazyBoundaries {
-    source: Rc<RecipeSource>,
-    endpoints: Rc<LazyEndpoints>,
-    slots: OnceCell<BoundarySlots>,
-    all_boundaries: OnceCell<FlatFaceBoundaries>,
+    source: Arc<RecipeSource>,
+    endpoints: Arc<LazyEndpoints>,
+    slots: OnceLock<BoundarySlots>,
+    all_boundaries: OnceLock<FlatFaceBoundaries>,
 }
 
 impl LazyBoundaries {
-    fn new(source: Rc<RecipeSource>, endpoints: Rc<LazyEndpoints>) -> Self {
+    fn new(source: Arc<RecipeSource>, endpoints: Arc<LazyEndpoints>) -> Self {
         Self {
             source,
             endpoints,
-            slots: OnceCell::new(),
-            all_boundaries: OnceCell::new(),
+            slots: OnceLock::new(),
+            all_boundaries: OnceLock::new(),
         }
     }
 
@@ -387,7 +400,7 @@ impl LazyBoundaries {
             let mut loops = Vec::with_capacity(loop_cap);
             let mut spans = vec![None; face_rows.len()].into_boxed_slice();
             let mut computed = vec![false; face_rows.len()];
-            let mut scratch = self.source.scratch.borrow_mut();
+            let mut scratch = ScratchBufs::default();
 
             if face_rows.in_key_order() {
                 let mut prev: Option<(i64, usize)> = None;
@@ -478,7 +491,7 @@ impl LazyBoundaries {
         let slots = self.slots.get_or_init(|| {
             self.source.ensure_dense();
             (0..self.source.faces.rows().len())
-                .map(|_| OnceCell::new())
+                .map(|_| OnceLock::new())
                 .collect()
         });
         slots[rank]
@@ -647,17 +660,17 @@ impl<T: Copy> Csr<T> {
 }
 
 struct LazyEdgeFaces {
-    source: Rc<RecipeSource>,
-    boundaries: Rc<LazyBoundaries>,
-    built: OnceCell<Csr<i64>>,
+    source: Arc<RecipeSource>,
+    boundaries: Arc<LazyBoundaries>,
+    built: OnceLock<Csr<i64>>,
 }
 
 impl LazyEdgeFaces {
-    fn new(source: Rc<RecipeSource>, boundaries: Rc<LazyBoundaries>) -> Self {
+    fn new(source: Arc<RecipeSource>, boundaries: Arc<LazyBoundaries>) -> Self {
         Self {
             source,
             boundaries,
-            built: OnceCell::new(),
+            built: OnceLock::new(),
         }
     }
 
@@ -776,9 +789,9 @@ impl VertexMaps {
 }
 
 struct LazyCorners {
-    source: Rc<RecipeSource>,
-    boundaries: Rc<LazyBoundaries>,
-    maps: Rc<OnceCell<VertexMaps>>,
+    source: Arc<RecipeSource>,
+    boundaries: Arc<LazyBoundaries>,
+    maps: Arc<OnceLock<VertexMaps>>,
 }
 
 impl LazyCorners {
@@ -801,9 +814,9 @@ impl Index<&i64> for LazyCorners {
 }
 
 struct LazyVertexEdges {
-    source: Rc<RecipeSource>,
-    boundaries: Rc<LazyBoundaries>,
-    maps: Rc<OnceCell<VertexMaps>>,
+    source: Arc<RecipeSource>,
+    boundaries: Arc<LazyBoundaries>,
+    maps: Arc<OnceLock<VertexMaps>>,
 }
 
 impl LazyVertexEdges {
@@ -818,9 +831,9 @@ impl LazyVertexEdges {
 }
 
 pub(super) struct FaceRecipeIndex {
-    boundaries: Rc<LazyBoundaries>,
+    boundaries: Arc<LazyBoundaries>,
     edge_faces: LazyEdgeFaces,
-    endpoints: Rc<LazyEndpoints>,
+    endpoints: Arc<LazyEndpoints>,
     corners: LazyCorners,
     vertex_edges: LazyVertexEdges,
 }
@@ -928,23 +941,43 @@ fn loop_corner_vertices_into(
 }
 
 impl FaceRecipeIndex {
-    pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
-        let source = Rc::new(RecipeSource::new(topology));
-        let endpoints = Rc::new(LazyEndpoints::new(Rc::clone(&source)));
-        let boundaries = Rc::new(LazyBoundaries::new(
-            Rc::clone(&source),
-            Rc::clone(&endpoints),
+    pub(super) fn from_rows(
+        faces: Arc<LazyKeyedRows<i64>>,
+        face_loops: Arc<LazyKeyedRows<AsmHistoricalRelation>>,
+        loop_coedges: Arc<LazyKeyedRows<AsmHistoricalRelation>>,
+        coedges: Arc<LazyKeyedRows<AsmHistoricalCoedge>>,
+        edge_vertices: Arc<LazyKeyedRows<AsmHistoricalEdge>>,
+    ) -> Self {
+        let source = Arc::new(RecipeSource::from_rows(
+            faces,
+            face_loops,
+            loop_coedges,
+            coedges,
+            edge_vertices,
         ));
-        let edge_faces = LazyEdgeFaces::new(Rc::clone(&source), Rc::clone(&boundaries));
-        let vertex_maps = Rc::new(OnceCell::new());
+        Self::from_source(source)
+    }
+
+    pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
+        Self::from_source(Arc::new(RecipeSource::new(topology)))
+    }
+
+    fn from_source(source: Arc<RecipeSource>) -> Self {
+        let endpoints = Arc::new(LazyEndpoints::new(Arc::clone(&source)));
+        let boundaries = Arc::new(LazyBoundaries::new(
+            Arc::clone(&source),
+            Arc::clone(&endpoints),
+        ));
+        let edge_faces = LazyEdgeFaces::new(Arc::clone(&source), Arc::clone(&boundaries));
+        let vertex_maps = Arc::new(OnceLock::new());
         let corners = LazyCorners {
-            source: Rc::clone(&source),
-            boundaries: Rc::clone(&boundaries),
-            maps: Rc::clone(&vertex_maps),
+            source: Arc::clone(&source),
+            boundaries: Arc::clone(&boundaries),
+            maps: Arc::clone(&vertex_maps),
         };
         let vertex_edges = LazyVertexEdges {
             source,
-            boundaries: Rc::clone(&boundaries),
+            boundaries: Arc::clone(&boundaries),
             maps: vertex_maps,
         };
         Self {
@@ -974,7 +1007,7 @@ impl FaceRecipeIndex {
         let corners = self.corners.get(&vertex)?;
         let mut current_edge = start_edge;
         let mut previous = None;
-        let mut visited = FastSet::default();
+        let mut visited = SmallVisited::new(corners.len());
         let mut faces = Vec::new();
         let mut direction_mask: u8 = 0;
         loop {
@@ -1040,7 +1073,7 @@ impl FaceRecipeIndex {
                 .map(|(index, _)| index)
         };
         let mut faces = Vec::new();
-        let mut visited = FastSet::default();
+        let mut visited = SmallVisited::new(corners.len());
         for start in leaving_by(edge) {
             let mut index = start;
             loop {
@@ -1595,9 +1628,7 @@ impl FaceRecipeIndex {
                 .into_iter()
                 .chain(loops)
                 .map(|range| &boundary[range])
-                .filter(move |ring| {
-                    ring.len() == count && ring.iter().collect::<FastSet<_>>().len() == count
-                }),
+                .filter(move |ring| ring.len() == count && all_distinct_edges(ring)),
         )
     }
 
@@ -1810,6 +1841,66 @@ fn cyclic_index(len: usize, start: usize, offset: usize, reverse: bool) -> Optio
     }
 }
 
+enum SmallVisited {
+    Bits { mask: u64, len: usize },
+    Set(FastSet<usize>),
+}
+
+impl SmallVisited {
+    #[inline]
+    fn new(capacity: usize) -> Self {
+        if capacity <= 64 {
+            Self::Bits { mask: 0, len: 0 }
+        } else {
+            Self::Set(FastSet::default())
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, index: usize) -> bool {
+        match self {
+            Self::Bits { mask, len } => {
+                let Ok(shift) = u32::try_from(index) else {
+                    return false;
+                };
+                let Some(bit) = 1_u64.checked_shl(shift) else {
+                    return false;
+                };
+                if *mask & bit != 0 {
+                    return false;
+                }
+                *mask |= bit;
+                if let Some(next) = len.checked_add(1) {
+                    *len = next;
+                }
+                true
+            }
+            Self::Set(set) => set.insert(index),
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Bits { len, .. } => *len,
+            Self::Set(set) => set.len(),
+        }
+    }
+}
+
+#[inline]
+fn all_distinct_edges(ring: &[i64]) -> bool {
+    if ring.len() <= 16 {
+        return (0..ring.len()).all(|i| {
+            i.checked_add(1)
+                .is_some_and(|start| !ring[start..].contains(&ring[i]))
+        });
+    }
+    let mut seen =
+        FastSet::with_capacity_and_hasher(ring.len(), std::hash::BuildHasherDefault::default());
+    ring.iter().all(|&edge| seen.insert(edge))
+}
+
 fn fan_matches_in(
     ordinals: &[i32],
     fan: &[i64],
@@ -1900,7 +1991,7 @@ mod prh16b_tests {
         use cadmpeg_f3d_native::history_records::{
             AsmHistoricalEdge, AsmHistoricalTopology, SharedVec,
         };
-        use std::rc::Rc;
+        use std::sync::Arc;
 
         let mut rows: Vec<AsmHistoricalEdge> = (0..128)
             .map(|i| AsmHistoricalEdge {
@@ -1929,8 +2020,8 @@ mod prh16b_tests {
             ..Default::default()
         };
         for topo in [&dup_sorted, &dup_unsorted] {
-            let source = Rc::new(RecipeSource::new(topo));
-            let endpoints = LazyEndpoints::new(Rc::clone(&source));
+            let source = Arc::new(RecipeSource::new(topo));
+            let endpoints = LazyEndpoints::new(Arc::clone(&source));
             assert_eq!(endpoints.get(1000), Some([0, 1]));
             assert_eq!(endpoints.get(1020), None);
             assert_eq!(endpoints.get(1021), None);
@@ -1950,7 +2041,7 @@ mod prh16b_tests {
             AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
             SharedVec,
         };
-        use std::rc::Rc;
+        use std::sync::Arc;
 
         // Build >= 64 edges so dense RankBlock + flat Vec<[i64; 2]> endpoints activate.
         let mut edges = Vec::new();
@@ -2026,11 +2117,11 @@ mod prh16b_tests {
             ..Default::default()
         };
 
-        let source = Rc::new(RecipeSource::new(&topology));
-        let endpoints = Rc::new(LazyEndpoints::new(Rc::clone(&source)));
-        let boundaries = Rc::new(LazyBoundaries::new(
-            Rc::clone(&source),
-            Rc::clone(&endpoints),
+        let source = Arc::new(RecipeSource::new(&topology));
+        let endpoints = Arc::new(LazyEndpoints::new(Arc::clone(&source)));
+        let boundaries = Arc::new(LazyBoundaries::new(
+            Arc::clone(&source),
+            Arc::clone(&endpoints),
         ));
 
         // LazyBoundaries triggers ensure_dense() on first access.

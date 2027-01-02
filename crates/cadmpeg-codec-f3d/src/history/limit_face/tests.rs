@@ -192,6 +192,7 @@ fn limit_after(
             scope_histories: &scope_histories,
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
+            state_indexes: None,
         },
         &mut Vec::new(),
     )
@@ -421,6 +422,7 @@ fn start_at_face_recovers_start_point_for_stored_cap_support() {
             scope_histories: &scope_histories,
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
+            state_indexes: None,
         },
         &mut Vec::new(),
     )

@@ -56,6 +56,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
+    pub(crate) state_indexes: Option<&'a crate::history::state_index::StateIndexStore>,
 }
 
 pub(crate) type LimitFaces = Vec<(String, DesignExtrudeLimitFace)>;
@@ -432,8 +433,12 @@ impl Inputs<'_> {
         else {
             return Ok(None);
         };
+        let shared_state = self.state_indexes.map(|store| store.get(history, state));
         let mut named_operand = operand.clone();
-        let mut recipes = RecipeTopologyCache::default();
+        let mut recipes = match &shared_state {
+            Some(shared) => RecipeTopologyCache::with_state(std::sync::Arc::clone(shared)),
+            None => RecipeTopologyCache::default(),
+        };
         for reference in &mut named_operand.recipe_references {
             bind_historical_recipe_reference_candidates(reference, &topology, &mut recipes)?;
         }
@@ -483,7 +488,10 @@ impl Inputs<'_> {
             .collect::<BTreeSet<_>>();
         let confirmed = sole(agreeing.iter().copied());
         let recipe_index = std::cell::OnceCell::new();
-        let recipes = || recipe_index.get_or_init(|| FaceRecipeIndex::new(&topology));
+        let recipes = || match &shared_state {
+            Some(shared) => shared.face_recipes(&topology),
+            None => recipe_index.get_or_init(|| FaceRecipeIndex::new(&topology)),
+        };
         let slot = confirmed
             .or_else(|| withdrawn.filter(|slot| candidates.contains(slot)))
             .or_else(|| sole(named.iter().chain(&fully_named).copied()))

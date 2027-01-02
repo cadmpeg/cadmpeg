@@ -264,6 +264,7 @@ fn run_steps(
             scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
+            state_indexes: None,
         },
     )
     .unwrap();
@@ -527,6 +528,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
             scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
+            state_indexes: None,
         },
     )
     .unwrap();

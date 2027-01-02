@@ -264,12 +264,77 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
         &self.rows
     }
 
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.len() == 0
+    }
+
+    #[inline]
+    pub fn at(&self, rank: usize) -> &T {
+        match self.order() {
+            Some(order) => &self.rows[order[rank]],
+            None => &self.rows[rank],
+        }
+    }
+
     #[inline]
     fn order(&self) -> Option<&[usize]> {
         if self.rows.in_key_order() {
             return None;
         }
         self.order.get_or_init(|| key_order(&self.rows)).as_deref()
+    }
+
+    #[inline]
+    pub fn rank(&self, key: i64) -> Option<usize> {
+        if self.rows.len() >= 64 {
+            if let Some(Some(dense)) = self.dense.get() {
+                return dense.rank(key);
+            }
+        }
+        let after = match self.order() {
+            Some(order) => order.partition_point(|&row| self.rows[row].key() <= key),
+            None => self.rows.partition_point(|row| row.key() <= key),
+        };
+        let rank = after.checked_sub(1)?;
+        (self.at(rank).key() == key).then_some(rank)
+    }
+
+    #[inline]
+    pub fn get(&self, key: i64) -> Option<&T> {
+        self.rank(key).map(|rank| self.at(rank))
+    }
+
+    pub fn each(&self, key: i64) -> impl Iterator<Item = &T> + '_ {
+        let start = match self.order() {
+            Some(order) => order.partition_point(|&row| self.rows[row].key() < key),
+            None => self.rows.partition_point(|row| row.key() < key),
+        };
+        (start..self.rows.len())
+            .map(|rank| self.at(rank))
+            .take_while(move |row| row.key() == key)
+    }
+
+    #[inline]
+    pub fn first(&self, key: i64) -> Option<&T> {
+        self.each(key).next()
+    }
+
+    #[inline]
+    pub fn at_most_one(&self, key: i64) -> Result<Option<&T>, Several> {
+        let Some(rank) = self.rank(key) else {
+            return Ok(None);
+        };
+        let repeated = rank
+            .checked_sub(1)
+            .is_some_and(|before| self.at(before).key() == key);
+        if repeated {
+            return Err(Several);
+        }
+        Ok(Some(self.at(rank)))
     }
 
     /// The rank in key order of the first row of `key`.
@@ -335,6 +400,13 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
         }
         let after = self.rows.partition_point(|row| row.key() <= key);
         last_if_sole(after, key, |rank| &self.rows[rank])
+    }
+}
+
+impl LazyKeyedRows<AsmHistoricalRelation> {
+    pub fn members(&self, owner: i64) -> Option<&[i64]> {
+        self.get(owner)
+            .map(|relation| relation.member_refs.as_slice())
     }
 }
 

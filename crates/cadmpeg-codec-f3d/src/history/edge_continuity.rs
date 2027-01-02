@@ -10,7 +10,6 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::selection::EdgeContextIndex;
 use super::topology_cache::TopologyQueryCache;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceSupportContext;
@@ -38,9 +37,7 @@ pub(super) fn support_boundary_edge_continuities<'a, 'b>(
     if edges.is_empty() {
         return Ok(continuities);
     }
-    let edge_contexts = topology_queries
-        .edge_contexts
-        .get(topology, EdgeContextIndex::new);
+    let edge_contexts = topology_queries.edge_context(topology);
     let mut edge_samples: FastMap<i64, Option<Point3>> = FastMap::default();
     for sample in &topology.edge_samples {
         cadmpeg_core::collections::insert_consistent(

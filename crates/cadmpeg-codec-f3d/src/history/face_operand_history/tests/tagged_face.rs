@@ -131,6 +131,7 @@ fn the_face_of_a_tag_is_reported_as_one_that_the_names_do_not_give() {
     select_tagged_face(
         &mut operand,
         &topology,
+        &crate::history::topology_cache::TopologyQueryCache::default(),
         &mut SnapshotCache::default(),
         0,
         &mut batch.withdrawals,

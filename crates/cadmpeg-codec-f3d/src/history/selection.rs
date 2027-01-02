@@ -5,7 +5,6 @@
 
 use super::body_closures::stable_ref;
 use super::brep_source::is_history_of_blob;
-use super::cache::SnapshotCache;
 use super::edge_operand_history::{design_axis, historical_edge_axis};
 use super::topology_rows::{plane_of_face, surface_of_face};
 use super::treatment_candidates::treatment_edge_candidates;
@@ -16,7 +15,6 @@ use super::{
 use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
-use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     fast_map::{FastMap, FastSet},
     same_axis_line,
@@ -147,18 +145,18 @@ pub(super) fn recipe_selector_candidates(
     selected
 }
 
-pub(super) struct EdgeContextIndex<'a> {
-    topology: &'a AsmHistoricalTopology,
+pub(super) struct EdgeContextIndex {
+    face_loops: cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
     incident_head: FastMap<i64, usize>,
     incident_next: Vec<Option<usize>>,
-    incident_coedges: Vec<&'a AsmHistoricalCoedge>,
-    loops: KeyedRows<'a, AsmHistoricalRelation>,
-    edges: KeyedRows<'a, AsmHistoricalCoedge>,
+    incident_coedges: Vec<(i64, i64)>,
+    loops: cadmpeg_f3d_native::history_records::keyed_rows::LazyKeyedRows<AsmHistoricalRelation>,
+    edges: cadmpeg_f3d_native::history_records::keyed_rows::LazyKeyedRows<AsmHistoricalCoedge>,
     faces: OnceLock<FastMap<i64, Option<i64>>>,
 }
 
-impl<'a> EdgeContextIndex<'a> {
-    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+impl EdgeContextIndex {
+    pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let count = topology.coedge_topology.len();
         let mut incident_head = FastMap::with_capacity_and_hasher(
             count.div_ceil(2),
@@ -170,30 +168,32 @@ impl<'a> EdgeContextIndex<'a> {
             let slot = incident_coedges.len();
             let prev = incident_head.insert(coedge.edge, slot);
             incident_next.push(prev);
-            incident_coedges.push(coedge);
+            incident_coedges.push((coedge.coedge, coedge.owner_loop));
         }
         Self {
-            topology,
+            face_loops: topology.face_loops.clone(),
             incident_head,
             incident_next,
             incident_coedges,
-            loops: KeyedRows::new(&topology.loop_coedges),
-            edges: KeyedRows::new(&topology.coedge_topology),
+            loops: cadmpeg_f3d_native::history_records::keyed_rows::LazyKeyedRows::new(
+                &topology.loop_coedges,
+            ),
+            edges: cadmpeg_f3d_native::history_records::keyed_rows::LazyKeyedRows::new(
+                &topology.coedge_topology,
+            ),
             faces: OnceLock::new(),
         }
     }
 
     pub(super) fn incident_face_pair(&self, edge: i64) -> Option<(i64, i64)> {
         let head = *self.incident_head.get(&edge)?;
-        let first = self.incident_coedges[head].owner_loop;
+        let first = self.incident_coedges[head].1;
         let next = self.incident_next[head]?;
         if self.incident_next[next].is_some() {
             return None;
         }
-        let second = self.incident_coedges[next].owner_loop;
-        let faces = self
-            .faces
-            .get_or_init(|| sole_owners(&self.topology.face_loops));
+        let second = self.incident_coedges[next].1;
+        let faces = self.faces.get_or_init(|| sole_owners(&self.face_loops));
         let first_face = (*faces.get(&first)?)?;
         let second_face = (*faces.get(&second)?)?;
         (first_face != second_face).then_some((first_face, second_face))
@@ -210,26 +210,21 @@ impl<'a> EdgeContextIndex<'a> {
                 incident_loops: Vec::new(),
             };
         };
-        let faces = self
-            .faces
-            .get_or_init(|| sole_owners(&self.topology.face_loops));
+        let faces = self.faces.get_or_init(|| sole_owners(&self.face_loops));
         let coedge_edge = |coedge| self.edges.sole(coedge).map(|row| row.edge);
         let mut incident_loops = Vec::new();
         let mut cursor = Some(head);
         while let Some(slot) = cursor {
-            let coedge = self.incident_coedges[slot];
+            let (coedge_id, owner_loop) = self.incident_coedges[slot];
             cursor = self.incident_next[slot];
             let Some(members) = self
                 .loops
-                .sole(coedge.owner_loop)
+                .sole(owner_loop)
                 .map(|relation| relation.member_refs.as_slice())
             else {
                 continue;
             };
-            let Some(ordinal) = members
-                .iter()
-                .position(|candidate| *candidate == coedge.coedge)
-            else {
+            let Some(ordinal) = members.iter().position(|candidate| *candidate == coedge_id) else {
                 continue;
             };
             let Ok(boundary_edge_count) = u32::try_from(members.len()) else {
@@ -255,7 +250,7 @@ impl<'a> EdgeContextIndex<'a> {
             let Some(&next_coedge) = members.get(next_index) else {
                 continue;
             };
-            let Some(face_slot) = faces.get(&coedge.owner_loop).copied().flatten() else {
+            let Some(face_slot) = faces.get(&owner_loop).copied().flatten() else {
                 continue;
             };
             let (Some(previous_edge_slot), Some(next_edge_slot)) =
@@ -265,8 +260,8 @@ impl<'a> EdgeContextIndex<'a> {
             };
             incident_loops.push(
                 cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeLoopContext {
-                    coedge_slot: coedge.coedge,
-                    loop_slot: coedge.owner_loop,
+                    coedge_slot: coedge_id,
+                    loop_slot: owner_loop,
                     face_slot,
                     boundary_edge_count,
                     coedge_ordinal,
@@ -1258,7 +1253,7 @@ fn historical_pattern_identity_axis_candidates(
             .collect::<Vec<_>>(),
         _ => {
             let mut axes = Vec::new();
-            let mut contexts = SnapshotCache::default();
+            let mut contexts = super::topology_cache::TopologyQueryCache::default();
             for edge in historical_identity_edges(kind, entity_ref, topology) {
                 let Some(axis) = historical_edge_axis(edge, topology, &mut contexts) else {
                     continue;
@@ -2303,7 +2298,14 @@ pub(super) fn prepare_edge_identity_history<'a>(
         .iter()
         .map(|operand| operand.local_id)
         .collect::<Vec<_>>();
-    let history_identities = HistoricalIdentityIndex::build(histories, local_ids.iter().copied());
+    let refs: FastSet<i64> = local_ids
+        .iter()
+        .copied()
+        .filter_map(|id| i64::try_from(id).ok())
+        .collect();
+    let histories_ref: Vec<&AsmHistory> = histories.iter().collect();
+    let queries = HistoricalIdentityIndex::query(&histories_ref, &refs);
+    let history_identities = HistoricalIdentityIndex::from_queries(&histories_ref, &refs, &queries);
     let multi_history = histories.len() > 1;
     let mut history_indices = FastMap::default();
     for (index, history) in histories.iter().enumerate() {
@@ -2360,9 +2362,10 @@ pub(super) fn prepare_edge_identity_history<'a>(
                     let history_index = indices[i];
                     (
                         history_index,
-                        HistoricalIdentityIndex::build(
-                            std::slice::from_ref(&histories[history_index]),
-                            local_ids.iter().copied(),
+                        HistoricalIdentityIndex::from_queries(
+                            &histories_ref[history_index..=history_index],
+                            &refs,
+                            &queries[history_index..=history_index],
                         ),
                     )
                 })
@@ -2371,6 +2374,7 @@ pub(super) fn prepare_edge_identity_history<'a>(
         } else {
             FastMap::default()
         };
+    drop(queries);
     let mut jobs = Vec::new();
     for (position, local_id, scope, previous_state_id, current_state_id, bound_history) in
         pre_entries
@@ -2517,25 +2521,25 @@ impl EdgeIdentityPlan<'_> {
                                 transition.topology.edges.deleted.clone(),
                             ),
                             None => {
-                                let mut preceding_faces = FastSet::default();
-                                for face in &topology.faces {
-                                    preceding_faces.insert(*face);
-                                }
+                                let preceding_faces =
+                                    cadmpeg_f3d_native::history_records::FamilySlots::new(
+                                        &topology.faces,
+                                    );
                                 let inserted_faces = result
                                     .faces
                                     .iter()
                                     .copied()
-                                    .filter(|face| !preceding_faces.contains(face))
+                                    .filter(|face| !preceding_faces.contains(*face))
                                     .collect::<Vec<_>>();
-                                let mut result_edges = FastSet::default();
-                                for edge in &result.edges {
-                                    result_edges.insert(*edge);
-                                }
+                                let result_edges =
+                                    cadmpeg_f3d_native::history_records::FamilySlots::new(
+                                        &result.edges,
+                                    );
                                 let deleted_edges = topology
                                     .edges
                                     .iter()
                                     .copied()
-                                    .filter(|edge| !result_edges.contains(edge))
+                                    .filter(|edge| !result_edges.contains(*edge))
                                     .collect::<Vec<_>>();
                                 (inserted_faces, deleted_edges)
                             }

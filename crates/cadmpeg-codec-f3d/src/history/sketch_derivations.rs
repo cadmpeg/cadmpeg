@@ -780,11 +780,15 @@ pub(super) fn visit_sketch_derivation_primary_group(
     topology: &AsmHistoricalTopology,
     plan: &SketchDerivationPlan<'_>,
     group: &[&SketchDerivationPrimaryJob],
+    shared_state: Option<std::sync::Arc<super::state_index::StateIndex>>,
     out: &mut Vec<SketchDerivationPrimaryOutcome>,
 ) {
     let history = &all[history_index];
     let state_id = history.states()[state_index].state_id;
-    let mut caches = SketchDerivationCaches::default();
+    let mut caches = match shared_state {
+        Some(state) => SketchDerivationCaches::with_state(state),
+        None => SketchDerivationCaches::default(),
+    };
     for job in group {
         let job_idx = job.job_idx;
         let outcome = eval_derivation_job(
@@ -985,6 +989,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 topology,
                 &plan,
                 &refs,
+                None,
                 out,
             );
         },
@@ -2086,6 +2091,16 @@ pub(crate) struct SketchDerivationCaches<'a> {
     live_vertices: SnapshotCache<'a, AsmHistoricalTopology, FamilySlots<'a>>,
 }
 
+impl SketchDerivationCaches<'_> {
+    pub(super) fn with_state(state: std::sync::Arc<super::state_index::StateIndex>) -> Self {
+        Self {
+            recipe_topologies: RecipeTopologyCache::with_state(std::sync::Arc::clone(&state)),
+            topology_queries: TopologyQueryCache::with_state(state),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ResultPickKind {
     Face,
@@ -2171,7 +2186,11 @@ pub(crate) fn resolve_face_source<'a>(
     let mut every_name = false;
     let mut face = None;
     if FaceRecipeIndex::reads(operand) {
-        let index = caches.face_recipes.get(topology, FaceRecipeIndex::new);
+        let index = if caches.topology_queries.shared_state().is_some() {
+            caches.topology_queries.face_recipe(topology)
+        } else {
+            caches.face_recipes.get(topology, FaceRecipeIndex::new)
+        };
         let work = || WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
         let read = match index.resolve_complete(operand, &work()) {
             Ok(None) => index.resolve_loop_program(operand, &work()),

@@ -100,26 +100,45 @@ pub(super) fn leaves_face_unchanged<'a>(
     if changed.is_none_or(|changed| changed.is_empty() || changed.contains(&face)) {
         return false;
     }
-    let surfaces = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == face)
-        .map(|binding| binding.carrier)
-        .collect::<FastSet<_>>();
-    let mut edges = FastSet::default();
-    let complete = topology_queries
-        .boundaries
-        .get(
-            topology,
-            cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
-        )
-        .visit_complete_edges(face, |edge| {
+    let (surfaces, complete) = if let Some(shared) = topology_queries.shared_state_arc() {
+        let surfaces = shared
+            .face_surfaces(topology)
+            .each(face)
+            .map(|binding| binding.carrier)
+            .collect::<FastSet<_>>();
+        let mut edges = FastSet::default();
+        let complete = shared.visit_complete_edges(topology, face, |edge| {
             edges.insert(edge);
             Some(())
         });
-    if complete.is_none() {
-        return false;
-    }
+        if complete.is_none() {
+            return false;
+        }
+        (surfaces, edges)
+    } else {
+        let surfaces = topology
+            .face_surfaces
+            .iter()
+            .filter(|binding| binding.entity == face)
+            .map(|binding| binding.carrier)
+            .collect::<FastSet<_>>();
+        let mut edges = FastSet::default();
+        let complete = topology_queries
+            .boundaries
+            .get(
+                topology,
+                cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
+            )
+            .visit_complete_edges(face, |edge| {
+                edges.insert(edge);
+                Some(())
+            });
+        if complete.is_none() {
+            return false;
+        }
+        (surfaces, edges)
+    };
+    let edges = complete;
     history
         .interval(state, previous_state_id)
         .is_some_and(|interval| {
@@ -421,6 +440,33 @@ pub(super) fn historical_loop_boundary(
     DesignHistoricalLoopBoundary::Positions(positions)
 }
 
+pub(super) fn preceding_support_face_slots_with(
+    result_faces: &[cadmpeg_ir::ids::FaceId],
+    result_topology: &AsmHistoricalTopology,
+    preceding_topology: &AsmHistoricalTopology,
+    preceding_state: Option<&super::state_index::StateIndex>,
+) -> Vec<i64> {
+    let mut support_faces = Vec::new();
+    if let Some(state) = preceding_state {
+        let surface_faces = state.surface_faces(preceding_topology);
+        for result_face in result_faces {
+            let Some(result_face) = stable_ref(result_face.as_str()) else {
+                continue;
+            };
+            let Some(carrier) = surface_of_face(result_topology, result_face) else {
+                continue;
+            };
+            if let [preceding_face] = surface_faces.faces_on(carrier) {
+                if !support_faces.contains(preceding_face) {
+                    support_faces.push(*preceding_face);
+                }
+            }
+        }
+        return support_faces;
+    }
+    preceding_support_face_slots(result_faces, result_topology, preceding_topology)
+}
+
 pub(super) fn preceding_support_face_slots(
     result_faces: &[cadmpeg_ir::ids::FaceId],
     result_topology: &AsmHistoricalTopology,
@@ -599,8 +645,12 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
         &face_slots(&preceding_faces),
         topology_queries,
     );
-    let preceding_support_face_slots =
-        preceding_support_face_slots(&result_faces, result.topology, preceding.topology);
+    let preceding_support_face_slots = preceding_support_face_slots_with(
+        &result_faces,
+        result.topology,
+        preceding.topology,
+        topology_queries.shared_state(),
+    );
     let preceding_support_face_boundary_ids = face_boundaries.intern(
         preceding.state,
         preceding.topology,

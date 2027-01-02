@@ -885,15 +885,11 @@ fn feature_side_face<'a>(
 fn record_recipe_face_bindings<'a>(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &'a AsmHistoricalTopology,
-    face_recipes: &mut SnapshotCache<
-        'a,
-        AsmHistoricalTopology,
-        super::face_recipe::FaceRecipeIndex,
-    >,
+    topology_queries: &mut TopologyQueryCache<'a>,
 ) {
     if operand.resolved_face_slots.is_empty() && operand.resolved_active_face.is_none() {
-        operand.recipe_face_bindings = face_recipes
-            .get(topology, super::face_recipe::FaceRecipeIndex::new)
+        operand.recipe_face_bindings = topology_queries
+            .face_recipe(topology)
             .complete_boundaries(operand);
     }
 }
@@ -940,7 +936,7 @@ pub(super) fn bind_historical_recipe_reference_candidates<'a>(
         (reference.token_integer, reference.discriminator),
         reference.design_reference,
     ) {
-        let tag = &index.topology.persistent_subentity_tags[tag_index];
+        let tag = &index.tags()[tag_index];
         match tag.entity_kind {
             AsmHistoricalEntityKind::Face => {
                 reference
@@ -973,10 +969,10 @@ pub(super) fn historical_recipe_faces<'a>(
     join: ReferenceJoin<'_>,
 ) -> Result<Vec<cadmpeg_ir::ids::FaceId>, cadmpeg_core::CodecError> {
     let index = recipe_topologies.get(topology);
-    let topology = index.topology;
+    let tags = index.tags();
     let mut faces = Vec::new();
     for tag_index in index.face_tags(design_reference) {
-        let tag = &topology.persistent_subentity_tags[tag_index];
+        let tag = &tags[tag_index];
         let face = historical_face_id(tag.entity_ref)?;
         let joined = match join {
             ReferenceJoin::Every => true,
@@ -1154,6 +1150,25 @@ impl FaceOperandPlan<'_> {
         group: Vec<FaceOperandJob<'_>>,
         batch: &mut FaceOperandBatch,
     ) {
+        self.visit_with_state(
+            histories,
+            (history_index, previous_index),
+            topology,
+            group,
+            None,
+            batch,
+        );
+    }
+
+    pub(super) fn visit_with_state(
+        &self,
+        histories: &[AsmHistory],
+        (history_index, previous_index): (usize, usize),
+        topology: &AsmHistoricalTopology,
+        group: Vec<FaceOperandJob<'_>>,
+        shared_state: Option<std::sync::Arc<super::state_index::StateIndex>>,
+        batch: &mut FaceOperandBatch,
+    ) {
         let Some(history) = histories.get(history_index) else {
             return;
         };
@@ -1161,7 +1176,10 @@ impl FaceOperandPlan<'_> {
             return;
         };
         let held = cadmpeg_f3d_native::history_records::HeldTopologies::new(histories);
-        let mut caches = FaceOperandCaches::default();
+        let mut caches = match shared_state {
+            Some(state) => FaceOperandCaches::with_state(state),
+            None => FaceOperandCaches::default(),
+        };
         for FaceOperandJob {
             position,
             scope,
@@ -1195,7 +1213,7 @@ impl FaceOperandPlan<'_> {
                     operand,
                     &scope.kind(),
                     topology,
-                    &mut caches.face_recipes,
+                    &mut caches.topology_queries,
                 );
                 let read = exhausted.is_none();
                 batch.withdrawals.losses.extend(exhausted);
@@ -1225,6 +1243,7 @@ impl FaceOperandPlan<'_> {
                 select_tagged_face(
                     operand,
                     topology,
+                    &caches.topology_queries,
                     &mut caches.pick_tags,
                     reported,
                     &mut batch.withdrawals,
@@ -1386,12 +1405,14 @@ fn bind_offset_face_motion(
 fn select_tagged_face<'a>(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &'a AsmHistoricalTopology,
+    topology_queries: &TopologyQueryCache<'a>,
     pick_tags: &mut SnapshotCache<'a, AsmHistoricalTopology, super::pick_tags::PickTagIndex>,
     reported: usize,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) {
-    let Some(face) = pick_tags
-        .get(topology, super::pick_tags::PickTagIndex::new)
+    let Some(face) = topology_queries
+        .pick_tags(topology)
+        .unwrap_or_else(|| pick_tags.get(topology, super::pick_tags::PickTagIndex::new))
         .sole(AsmHistoricalEntityKind::Face, operand.record_index())
     else {
         return;
@@ -1538,10 +1559,7 @@ fn bind_every_name_face<'a>(
     {
         return;
     }
-    let recipe_index = caches.face_recipes.get(
-        transition.topology,
-        super::face_recipe::FaceRecipeIndex::new,
-    );
+    let recipe_index = caches.topology_queries.face_recipe(transition.topology);
     let named = recipe_index
         .resolve_every_name(operand)
         .map(|face| (face, RecipeReading::EveryName))
@@ -1597,9 +1615,17 @@ pub(super) struct FaceOperandTransition<'a> {
 pub(super) struct FaceOperandCaches<'a> {
     pub(super) topology_queries: TopologyQueryCache<'a>,
     pub(super) recipe_topologies: RecipeTopologyCache<'a>,
-    pub(super) face_recipes:
-        SnapshotCache<'a, AsmHistoricalTopology, super::face_recipe::FaceRecipeIndex>,
     pick_tags: SnapshotCache<'a, AsmHistoricalTopology, super::pick_tags::PickTagIndex>,
+}
+
+impl FaceOperandCaches<'_> {
+    pub(super) fn with_state(state: std::sync::Arc<super::state_index::StateIndex>) -> Self {
+        Self {
+            topology_queries: TopologyQueryCache::with_state(std::sync::Arc::clone(&state)),
+            recipe_topologies: RecipeTopologyCache::with_state(state),
+            ..Self::default()
+        }
+    }
 }
 
 pub(super) fn bind_historical_face_operand_candidates<'a>(
@@ -1628,7 +1654,6 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     let FaceOperandCaches {
         topology_queries,
         recipe_topologies,
-        face_recipes,
         ..
     } = caches;
     let stream = cadmpeg_f3d_native::ids::native_stream(&operand.id);
@@ -1698,7 +1723,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     let mut recipe_face = None;
     let mut reading = RecipeReading::Unique;
     if reads_index {
-        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        let recipe_index = topology_queries.face_recipe(topology);
         match recipe_index.resolve_complete(
             operand,
             &cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK),
@@ -1754,7 +1779,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
             && is_profile_operand(operand, scope, operand_groups)
         {
-            let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+            let recipe_index = topology_queries.face_recipe(topology);
             match feature_side_face(operand, topology, recipe_topologies, recipe_index)? {
                 Ok(face) => {
                     recipe_face = face;
@@ -1772,7 +1797,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     let deletes_faces =
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::DeleteFace;
     let member_name = if reads_index && recipe_face.is_none() && deletes_faces {
-        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        let recipe_index = topology_queries.face_recipe(topology);
         own_name_face(operand, topology, recipe_index, withdrawals)
     } else {
         None
@@ -1792,7 +1817,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         deleted_name_face(operand, transition, member_name, withdrawals)
             .map(|face| (face, FaceNames::FirstOperand))
     } else if reads_index && recipe_face.is_none() && has_extrude_face_group {
-        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        let recipe_index = topology_queries.face_recipe(topology);
         if recipe_index.resolve_loop(operand).is_some() {
             None
         } else {
@@ -1804,10 +1829,10 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                 })
         }
     } else if reads_index && recipe_face.is_none() && is_drafted_face {
-        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        let recipe_index = topology_queries.face_recipe(topology);
         drafted_name_face(operand, transition, recipe_index, withdrawals)
     } else if reads_index && recipe_face.is_none() && is_treated_face {
-        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        let recipe_index = topology_queries.face_recipe(topology);
         treated_name_face(operand, transition, recipe_index, withdrawals)
     } else {
         None
@@ -1818,8 +1843,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             if deleted.is_none_or(|deleted| deleted.contains(&face)) {
                 select_recipe_face(operand, face, reading, withdrawals);
             } else {
-                let recipe_index =
-                    face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+                let recipe_index = topology_queries.face_recipe(topology);
                 let named = own_name_face(operand, topology, recipe_index, withdrawals)
                     .filter(|own| deleted.is_some_and(|faces| faces.contains(own)));
                 if let Some(named) = named {
@@ -1872,7 +1896,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             select_removed_face(operand, None, withdrawals);
         }
         if (has_extrude_face_group || records_shell_bindings) && reads_index {
-            record_recipe_face_bindings(operand, topology, face_recipes);
+            record_recipe_face_bindings(operand, topology, topology_queries);
         }
         return Ok(());
     };
@@ -2253,7 +2277,7 @@ let mut groups=matching_groups();
         let named = if feature_family == Some(crate::design::DesignFeatureFamily::Draft) {
             None
         } else {
-            let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+            let recipe_index = topology_queries.face_recipe(topology);
             face_of_own_names(operand, topology, recipe_index, withdrawals)
         };
         super::fallback_face::replace_contradicted_faces(operand, named, withdrawals);
@@ -2271,7 +2295,7 @@ let mut groups=matching_groups();
             )
         )
     {
-        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        let recipe_index = topology_queries.face_recipe(topology);
         if let Some(face) = face_of_own_names(operand, topology, recipe_index, withdrawals) {
             select_own_face(operand, face, withdrawals);
         }
@@ -2362,10 +2386,7 @@ let mut groups=matching_groups();
         && has_extrude_face_group
         && reads_index
     {
-        if let Some(face) = face_recipes
-            .get(topology, super::face_recipe::FaceRecipeIndex::new)
-            .resolve_loop(operand)
-        {
+        if let Some(face) = topology_queries.face_recipe(topology).resolve_loop(operand) {
             operand.resolved_face_slots = vec![face];
         }
     }
@@ -2468,7 +2489,7 @@ let mut groups=matching_groups();
     }
 
     if (has_extrude_face_group || records_shell_bindings) && reads_index {
-        record_recipe_face_bindings(operand, topology, face_recipes);
+        record_recipe_face_bindings(operand, topology, topology_queries);
     }
 
     Ok(())

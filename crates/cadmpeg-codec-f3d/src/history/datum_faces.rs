@@ -48,10 +48,9 @@ pub(crate) fn bind_datum_face_history(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
     order_records: OrderRecords<'_>,
-    recipes: &[ConstructionRecipe],
-    histories: &[AsmHistory],
-    scope_histories: &HistoryDraft,
+    (recipes, histories, scope_histories): (&[ConstructionRecipe], &[AsmHistory], &HistoryDraft),
     named_blobs: bool,
+    state_indexes: Option<&super::state_index::StateIndexStore>,
 ) -> Result<(), CodecError> {
     let kinds = [DesignFeatureKind::WorkPlane, DesignFeatureKind::WorkAxis];
     let order = crate::design::features::ordinals(scopes, order_records);
@@ -117,11 +116,18 @@ pub(crate) fn bind_datum_face_history(
         true,
         |histories,
          history,
-         _s,
+         state_index,
          topology,
          group,
          out: &mut Vec<(usize, Result<RecipeCandidates, CodecError>)>| {
-            let mut recipe_topologies = RecipeTopologyCache::default();
+            let mut recipe_topologies = match state_indexes.and_then(|store| {
+                histories
+                    .get(history)
+                    .map(|h| store.get_by_index(h, state_index))
+            }) {
+                Some(shared) => RecipeTopologyCache::with_state(shared),
+                None => RecipeTopologyCache::default(),
+            };
             let source = histories
                 .get(history)
                 .filter(|_| named_blobs)

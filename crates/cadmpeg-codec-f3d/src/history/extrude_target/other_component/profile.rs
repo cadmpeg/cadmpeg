@@ -123,7 +123,8 @@ impl Inputs<'_> {
         else {
             return Ok(None);
         };
-        let Some(slots) = named_slots(members, &topology, losses)? else {
+        let shared_state = self.state_indexes.map(|store| store.get(history, state));
+        let Some(slots) = named_slots(members, &topology, shared_state.as_ref(), losses)? else {
             return Ok(None);
         };
         let tolerances = (self.linear_tolerance, self.angular_tolerance);
@@ -158,10 +159,24 @@ impl Inputs<'_> {
 fn named_slots(
     members: &[&DesignFaceOperand],
     topology: &AsmHistoricalTopology,
+    shared_state: Option<&std::sync::Arc<crate::history::state_index::StateIndex>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<Vec<i64>>, CodecError> {
-    let index = FaceRecipeIndex::new(topology);
-    let mut recipes = RecipeTopologyCache::default();
+    let owned_index = shared_state
+        .is_none()
+        .then(|| FaceRecipeIndex::new(topology));
+    let index = match (
+        shared_state.map(std::sync::Arc::as_ref),
+        owned_index.as_ref(),
+    ) {
+        (Some(shared), _) => shared.face_recipes(topology),
+        (None, Some(index)) => index,
+        (None, None) => return Ok(None),
+    };
+    let mut recipes = match shared_state {
+        Some(shared) => RecipeTopologyCache::with_state(std::sync::Arc::clone(shared)),
+        None => RecipeTopologyCache::default(),
+    };
     let mut slots = Vec::new();
     for member in members {
         let mut operand = DesignFaceOperand::clone(member);

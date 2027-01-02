@@ -529,6 +529,7 @@ pub(crate) struct RelatedHistoryInputs<'a> {
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HistoryDraft,
     pub(crate) lineage_scopes: &'a std::collections::HashSet<String>,
+    pub(crate) state_indexes: Option<&'a super::state_index::StateIndexStore>,
 }
 
 pub(crate) struct RelatedHistoryOutputs {
@@ -574,6 +575,7 @@ pub(crate) fn bind_related_history_sweep(
         histories,
         scope_histories,
         lineage_scopes,
+        state_indexes,
     } = inputs;
 
     let edge_id_prep = super::selection::prepare_edge_identity_history(
@@ -702,6 +704,10 @@ pub(crate) fn bind_related_history_sweep(
                 }
             }
             let mut treatment_cache = super::treatment_index::TreatmentCache::default();
+            let shared_state = state_indexes.and_then(|store| {
+                all.get(history_index)
+                    .map(|history| store.get_by_index(history, previous_index))
+            });
             if !edge_id_group.is_empty() {
                 if let Some(plan) = edge_id_plan.as_ref() {
                     plan.visit(
@@ -721,7 +727,12 @@ pub(crate) fn bind_related_history_sweep(
                         (history_index, previous_index),
                         topology,
                         edge_op_group,
-                        (&stepped_by_state, &held, &mut treatment_cache),
+                        (
+                            &stepped_by_state,
+                            &held,
+                            &mut treatment_cache,
+                            shared_state.as_ref().map(std::sync::Arc::clone),
+                        ),
                         &mut out.edge_op,
                     );
                 }
@@ -738,12 +749,12 @@ pub(crate) fn bind_related_history_sweep(
             }
             if !face_op_group.is_empty() {
                 if let Some(plan) = face_op_plan.as_ref() {
-                    plan.visit(
+                    plan.visit_with_state(
                         all,
-                        history_index,
-                        previous_index,
+                        (history_index, previous_index),
                         topology,
                         face_op_group,
+                        shared_state,
                         &mut out.face_op,
                     );
                 }
@@ -825,6 +836,7 @@ pub(crate) struct PostRelatedHistoryInputs<'a> {
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HistoryDraft,
     pub(crate) model_blobs: &'a [String],
+    pub(crate) state_indexes: Option<&'a super::state_index::StateIndexStore>,
 }
 
 pub(crate) struct PostRelatedHistoryOutputs {
@@ -887,6 +899,7 @@ fn bind_post_related_history_sweep_workers(
         histories,
         scope_histories,
         model_blobs,
+        state_indexes,
     } = inputs;
 
     let (shell_plan, shell_jobs) = super::shell_walls::prepare_shell_wall_selections(
@@ -1014,7 +1027,16 @@ fn bind_post_related_history_sweep_workers(
                     }
                 }
             }
-            let mut recipe_topologies = super::recipe_index::RecipeTopologyCache::default();
+            let shared_state = state_indexes.and_then(|store| {
+                all.get(history_index)
+                    .map(|history| store.get_by_index(history, previous_index))
+            });
+            let mut recipe_topologies = match &shared_state {
+                Some(state) => super::recipe_index::RecipeTopologyCache::with_state(
+                    std::sync::Arc::clone(state),
+                ),
+                None => super::recipe_index::RecipeTopologyCache::default(),
+            };
             if !vertex_group.is_empty() {
                 super::vertex_recipes::visit_vertex_recipe_refs(
                     topology,
@@ -1030,6 +1052,7 @@ fn bind_post_related_history_sweep_workers(
                     topology,
                     &datum_group,
                     &mut recipe_topologies,
+                    shared_state.as_ref().map(std::sync::Arc::clone),
                     &mut out.datums,
                 );
             }
@@ -1051,6 +1074,7 @@ fn bind_post_related_history_sweep_workers(
                         topology,
                         plan,
                         &derivation_group,
+                        shared_state,
                         &mut out.derivations,
                     );
                 }
@@ -1560,6 +1584,7 @@ mod tests {
                             histories: &histories,
                             scope_histories: &HistoryDraft::default(),
                             model_blobs: &[],
+                            state_indexes: None,
                         },
                     )
                     .unwrap();

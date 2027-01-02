@@ -116,6 +116,7 @@ pub(super) fn visit_datum_input_group<'a>(
     topology: &'a AsmHistoricalTopology,
     jobs: &[&DatumInputJob<'_>],
     recipe_topologies: &mut RecipeTopologyCache<'a>,
+    shared_state: Option<std::sync::Arc<super::state_index::StateIndex>>,
     out: &mut Vec<Result<Found, CodecError>>,
 ) {
     let Some((held, state)) = histories
@@ -124,7 +125,10 @@ pub(super) fn visit_datum_input_group<'a>(
     else {
         return;
     };
-    let mut queries = TopologyQueryCache::default();
+    let mut queries = match shared_state {
+        Some(state) => TopologyQueryCache::with_state(state),
+        None => TopologyQueryCache::default(),
+    };
     let positions = VertexPositions::new(topology);
     let mut placed = Vec::new();
     for job in jobs {
@@ -272,6 +276,7 @@ pub(crate) fn bind(
                 topology,
                 &refs,
                 &mut names,
+                None,
                 out,
             );
         },

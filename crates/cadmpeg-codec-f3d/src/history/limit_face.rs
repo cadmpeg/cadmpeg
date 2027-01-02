@@ -221,11 +221,15 @@ pub(crate) fn bind(
                     .filter(|_| !start && is_sole),
                 start,
             };
+            let shared_state = input
+                .state_indexes
+                .map(|store| store.get(history, previous));
             bind_limit(
                 group,
                 &limit,
                 &before,
                 states.as_ref(),
+                shared_state.as_deref(),
                 input.operands,
                 (input.own_names, &mut kept, losses),
             );
@@ -246,6 +250,7 @@ fn bind_limit(
     limit: &Limit,
     before: &AsmHistoricalTopology,
     states: Option<&StateChange<'_>>,
+    shared_state: Option<&super::state_index::StateIndex>,
     operands: &mut [DesignFaceOperand],
     (own_names, kept, losses): (
         &mut Vec<OwnNameFace>,
@@ -264,7 +269,10 @@ fn bind_limit(
         if named_faces(operand, before).len() < 2 {
             continue;
         }
-        let recipes = recipes.get_or_insert_with(|| FaceRecipeIndex::new(before));
+        let recipes = match shared_state {
+            Some(shared) => shared.face_recipes(before),
+            None => recipes.get_or_insert_with(|| FaceRecipeIndex::new(before)),
+        };
         let binds = if recipes.resolve(operand) == Some(bound) {
             true
         } else {

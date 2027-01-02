@@ -119,9 +119,16 @@ impl Inputs<'_> {
         else {
             return Ok(None);
         };
+        let shared_state = self.state_indexes.map(|store| store.get(history, state));
         let mut names = names.to_vec();
-        let mut recipes = RecipeTopologyCache::default();
-        let mut queries = TopologyQueryCache::default();
+        let mut recipes = match &shared_state {
+            Some(shared) => RecipeTopologyCache::with_state(std::sync::Arc::clone(shared)),
+            None => RecipeTopologyCache::default(),
+        };
+        let mut queries = match shared_state {
+            Some(shared) => TopologyQueryCache::with_state(shared),
+            None => TopologyQueryCache::default(),
+        };
         let slot = common_recipe_vertex(&mut names, &topology, &mut recipes, &mut queries)?;
         let read = || {
             let slot = slot?;

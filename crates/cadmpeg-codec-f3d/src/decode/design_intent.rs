@@ -1220,6 +1220,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     let prereqs = &*settled;
     let order = prereqs.order_records();
     let asm_histories = std::mem::take(&mut design.asm_histories);
+    let mut state_indexes = crate::history::state_index::StateIndexStore::default();
     let (
         mut given_up,
         foot_origin_placements,
@@ -1303,6 +1304,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     geometry,
                     (&sketch_points, &sketch_curve_identities),
                     (&mut design, histories_ref),
+                    &mut state_indexes,
                 )?;
                 given_up.extend(related_given_up);
                 losses.extend(profile_losses);
@@ -2137,6 +2139,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             contradicted: &contradicted,
             linear_tolerance: geometry.tolerances.linear.get(),
             angular_tolerance: geometry.tolerances.angular.get(),
+            state_indexes: Some(&state_indexes),
         },
         &mut face_profile_losses,
     )?;
@@ -2167,7 +2170,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     let profile_groups =
         crate::design::scope_members::ScopeGroups::of(&design.design_construction_operand_groups);
     losses.extend(
-        crate::design::profile_select::bind_extrude_profile_selections(
+        crate::design::profile_select::bind_extrude_profile_selections_with(
             &mut extrusions,
             &crate::design::profile_select::ExtrudeBindInputs {
                 groups: &design.design_extrude_selection_groups,
@@ -2198,8 +2201,10 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     ctx,
                 },
             },
+            Some(state_indexes.rows_store()),
         )?,
     );
+    state_indexes.release_after_profiles();
     let profile_normals = crate::history::extrude_target::across_travel::ProfileSources {
         sketches: &sketches.planar,
         placements: &design.design_sketch_placements,
@@ -2248,6 +2253,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         scope_histories: &scope_histories,
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
+        state_indexes: Some(&state_indexes),
     };
     let vertex_names = crate::design::decode::operands::datum_inputs::limit_vertices(
         ctx,
@@ -2289,6 +2295,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         scope_histories: &scope_histories,
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
+        state_indexes: Some(&state_indexes),
     };
     let bound_faces =
         crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits, &mut losses)?;
@@ -2356,6 +2363,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &vertex_names,
         &other_components,
     )?;
+    state_indexes.release_recipes();
+    drop(state_indexes);
     let opposed_normals = crate::history::extrude_target::opposed_normal::read(
         scan,
         &extrusions,
@@ -2930,6 +2939,7 @@ fn extend_related_design_records(
         &[cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity],
     ),
     (design, asm_histories): (&mut DesignNative, &[AsmHistory]),
+    state_indexes: &mut crate::history::state_index::StateIndexStore,
 ) -> Result<RelatedDesignOutcome, CodecError> {
     let indices = collect_related_indices(design.sketch_relations.iter().flat_map(|relation| {
         let scope = cadmpeg_f3d_native::ids::native_stream(&relation.id)
@@ -3836,8 +3846,10 @@ fn extend_related_design_records(
             histories: asm_histories,
             scope_histories: &history_draft,
             lineage_scopes: &lineage_scopes,
+            state_indexes: Some(state_indexes),
         },
     );
+    state_indexes.release_after_related();
     let (face_boundaries, edge_selection_notes) = swept.edge_operands?;
     design.asm_face_boundaries = face_boundaries;
     swept.vertex_operands?;
@@ -3847,12 +3859,11 @@ fn extend_related_design_records(
         &mut face_operands,
         &design.design_parameter_scopes,
         prereqs.order_records(),
-        &prereqs.construction_recipes,
-        asm_histories,
-        &history_draft,
+        (&prereqs.construction_recipes, asm_histories, &history_draft),
         geometry.faces.iter().any(|face| {
             crate::history::brep_source::entity_brep_source(face.id.as_str()).is_some()
         }),
+        Some(state_indexes),
     )?;
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
@@ -3929,8 +3940,10 @@ fn extend_related_design_records(
             histories: asm_histories,
             scope_histories: &history_draft,
             model_blobs: &model.blob_names,
+            state_indexes: Some(state_indexes),
         },
     )?;
+    state_indexes.release_after_post_related();
     let shell_wall_selections = post_swept.shell_wall_selections;
     profile_losses.extend(post_swept.vertex_losses?);
     profile_losses.extend(post_swept.mirror_losses);

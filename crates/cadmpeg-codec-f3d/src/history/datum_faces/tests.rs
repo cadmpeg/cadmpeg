@@ -164,10 +164,9 @@ fn bind_in_blobs(
         std::slice::from_mut(&mut operand),
         &scopes,
         crate::design::test_support::order_of(&[timeline(order)]),
-        &recipes,
-        &[history],
-        &HistoryDraft::default(),
+        (&recipes, &[history], &HistoryDraft::default()),
         named_blobs,
+        None,
     )
     .unwrap();
     operand
@@ -310,10 +309,9 @@ fn a_datum_face_recipe_resolves_in_an_earlier_history_when_another_body_is_more_
             1,
             &[100, 150, 200],
         )]),
-        &recipes,
-        &[first, second],
-        &scope_histories,
+        (&recipes, &[first, second], &scope_histories),
         false,
+        None,
     )
     .unwrap();
     assert_eq!(op.candidate_faces, [face(10)]);
