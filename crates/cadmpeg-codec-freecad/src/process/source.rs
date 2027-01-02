@@ -206,7 +206,7 @@ pub(super) fn flag(property: &PropertyRecord) -> Option<bool> {
 }
 
 pub(super) fn strings(property: &PropertyRecord) -> Vec<&str> {
-    elements(
+    crate::facts::list_items(
         property,
         crate::property_type::STRING_LIST_TAG,
         crate::property_type::STRING_TAG,
@@ -216,7 +216,7 @@ pub(super) fn strings(property: &PropertyRecord) -> Vec<&str> {
 }
 
 pub(super) fn integers(property: &PropertyRecord) -> Option<Vec<i64>> {
-    elements(
+    crate::facts::list_items(
         property,
         crate::property_type::INTEGER_LIST_TAG,
         crate::property_type::INTEGER_ITEM_TAG,
@@ -225,25 +225,6 @@ pub(super) fn integers(property: &PropertyRecord) -> Option<Vec<i64>> {
     .into_iter()
     .map(|text| text.parse().ok())
     .collect()
-}
-
-fn elements<'p>(
-    property: &'p PropertyRecord,
-    root_tag: &str,
-    tag: &str,
-    attribute: &str,
-) -> Option<Vec<&'p str>> {
-    let (root, values) = property.values().split_first()?;
-    if root.tag != root_tag {
-        return None;
-    }
-    let count: usize = root.attributes.get("count")?.parse().ok()?;
-    let items = values
-        .iter()
-        .filter(|value| value.tag == tag)
-        .map(|value| value.attributes.get(attribute).map(String::as_str))
-        .collect::<Option<Vec<_>>>()?;
-    (items.len() == count).then_some(items)
 }
 
 pub(super) fn component(property: &PropertyRecord, axis: &str) -> Option<f64> {

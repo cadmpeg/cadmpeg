@@ -1950,7 +1950,8 @@ pub(super) fn attachment(
                     .note(format!(
                         "{} stores an unreadable attachment support: {detail}",
                         attached.label
-                    )),
+                    ))
+                    .about(attached.feature.as_str()),
             );
         }
         if let Some(mode) = NonBlankString::new(mode.to_owned()) {

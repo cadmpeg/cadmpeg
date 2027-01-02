@@ -110,7 +110,8 @@ impl<'p> Places<'p> {
             }
         } else {
             let name = format!(":{}", IdentityKey::encode_segment(&property.name));
-            let [value] = values else { return None };
+            let root = crate::property_type::property_type(&property.type_name)?.root?;
+            let value = property.sole_value(root)?;
             if !id.as_str().ends_with(&name) || !value.attributes.contains_key("value") {
                 return None;
             }
@@ -138,7 +139,8 @@ impl<'p> Places<'p> {
             .iter()
             .filter(|value| {
                 let path = value.attributes.get("path");
-                value.tag == "Expression" && path.is_some_and(|path| paths.contains(path))
+                value.tag == crate::property_type::EXPRESSION_TAG
+                    && path.is_some_and(|path| paths.contains(path))
             })
             .map(|value| (engine.id.as_str(), value.order))
             .collect()

@@ -106,45 +106,6 @@ pub(super) fn read(
         }
     } else {
         match mode {
-            0 => {
-                let angle = required!(read_angle("Angle")?);
-                if midplane {
-                    ReadExtent::Symmetric(ReadTermination::Blind(angle))
-                } else {
-                    ReadExtent::OneSided(ReadTermination::Blind(angle))
-                }
-            }
-            1 => {
-                let end = if kind == "PartDesign::Groove" {
-                    ReadTermination::ThroughAll
-                } else {
-                    ReadTermination::ToLast
-                };
-                if midplane {
-                    ReadExtent::Symmetric(end)
-                } else {
-                    ReadExtent::OneSided(end)
-                }
-            }
-            2 => {
-                if midplane {
-                    ReadExtent::Symmetric(ReadTermination::ToFirst)
-                } else {
-                    ReadExtent::OneSided(ReadTermination::ToFirst)
-                }
-            }
-            3 => {
-                let face = required!(super::singular_operand(properties, "UpToFace"));
-                let end = ReadTermination::ToFace {
-                    selection: links.selection(face),
-                    offset: None,
-                };
-                if midplane {
-                    ReadExtent::Symmetric(end)
-                } else {
-                    ReadExtent::OneSided(end)
-                }
-            }
             4 => {
                 let first = required!(read_angle("Angle")?);
                 let second = required!(read_angle("Angle2")?);
@@ -153,7 +114,27 @@ pub(super) fn read(
                     second: ReadTermination::Blind(second),
                 }
             }
-            _ => return Ok(None),
+            _ => {
+                let end = match mode {
+                    0 => ReadTermination::Blind(required!(read_angle("Angle")?)),
+                    1 if kind == "PartDesign::Groove" => ReadTermination::ThroughAll,
+                    1 => ReadTermination::ToLast,
+                    2 => ReadTermination::ToFirst,
+                    3 => {
+                        let face = required!(super::singular_operand(properties, "UpToFace"));
+                        ReadTermination::ToFace {
+                            selection: links.selection(face),
+                            offset: None,
+                        }
+                    }
+                    _ => return Ok(None),
+                };
+                if midplane {
+                    ReadExtent::Symmetric(end)
+                } else {
+                    ReadExtent::OneSided(end)
+                }
+            }
         }
     };
     if !within_turn(&extent) {

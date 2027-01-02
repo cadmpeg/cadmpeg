@@ -50,8 +50,11 @@ pub(crate) fn enrich(
                 for item in xml
                     .root_element()
                     .children()
-                    .filter(|n| n.has_tag_name("Map"))
-                    .flat_map(|n| n.children().filter(|n| n.has_tag_name("Item")))
+                    .filter(|n| n.has_tag_name(crate::property_type::MAP_TAG))
+                    .flat_map(|n| {
+                        n.children()
+                            .filter(|n| n.has_tag_name(crate::property_type::MAP_ITEM_TAG))
+                    })
                 {
                     let key = item.attribute("key").unwrap_or("");
                     let Some(value) = item.attribute("value") else {

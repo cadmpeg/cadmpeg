@@ -8,9 +8,9 @@ use super::techdraw::validate_gui_techdraw_list;
 use crate::drawing_formats::record_tag;
 use crate::native::property_bool_word;
 use crate::property_type::{
-    property_type, StoredKind, EXPRESSION_ENGINE_TAG, EXPRESSION_TAG, FILE_INCLUDED_TAG,
-    INTEGER_ITEM_TAG, INTEGER_LIST_TAG, INTEGER_SET_TAG, MAP_ITEM_TAG, MAP_TAG,
-    PERSISTENT_OBJECT_TAG, POINTS_TAG, STRING_LIST_TAG, STRING_TAG,
+    property_type, StoredKind, EXPRESSION_TAG, FILE_INCLUDED_TAG, INTEGER_ITEM_TAG,
+    INTEGER_LIST_TAG, INTEGER_SET_TAG, MAP_ITEM_TAG, MAP_TAG, PERSISTENT_OBJECT_TAG, POINTS_TAG,
+    STRING_LIST_TAG, STRING_TAG,
 };
 
 pub(crate) fn has_registered_property_grammar(property_name: &str, type_name: &str) -> bool {
@@ -43,7 +43,7 @@ pub(super) fn validate_gui_property(
             return validate_gui_geometry_value(property, property_name, type_name, tag);
         }
         "App::PropertyExpressionEngine" => {
-            return validate_gui_expression_engine(property, property_name);
+            return validate_gui_expression_engine(property, property_name, tag);
         }
         "Materials::PropertyMaterial" => {
             return validate_gui_attribute_value(property, property_name, tag, "uuid");
@@ -641,13 +641,14 @@ fn validate_gui_material(
 fn validate_gui_expression_engine(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
+    expected_tag: &str,
 ) -> Result<(), CodecError> {
     let root = crate::persistence::sole_tagged_element(
         property,
-        EXPRESSION_ENGINE_TAG,
+        expected_tag,
         format_args!("GUI property {property_name}"),
     )?;
-    let count = gui_list_count(root, property_name, EXPRESSION_ENGINE_TAG, "count")?;
+    let count = gui_list_count(root, property_name, expected_tag, "count")?;
     if root
         .children()
         .filter(|child| child.is_element() && child.has_tag_name(EXPRESSION_TAG))

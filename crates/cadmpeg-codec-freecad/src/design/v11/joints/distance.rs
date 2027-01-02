@@ -652,7 +652,9 @@ fn mapped_names(property: &PropertyRecord) -> impl Iterator<Item = &str> {
         .values()
         .iter()
         .find(|value| {
-            value.tag == "Sub" || (value.tag == "XLink" && value.attributes.contains_key("sub"))
+            value.tag == crate::property_type::SUB_TAG
+                || (value.tag == crate::property_type::XLINK_TAG
+                    && value.attributes.contains_key("sub"))
         })
         .into_iter()
         .flat_map(|value| {

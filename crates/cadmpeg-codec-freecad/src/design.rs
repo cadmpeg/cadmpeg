@@ -1833,7 +1833,7 @@ fn external_link_indices(
         let values = references
             .values()
             .iter()
-            .filter(|value| value.tag == "Link")
+            .filter(|value| value.tag == crate::property_type::LINK_TAG)
             .collect::<Vec<_>>();
         for (index, reference) in references.links().iter().enumerate() {
             let Some(reference) = reference else {

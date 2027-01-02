@@ -86,7 +86,7 @@ fn expressions(
         .iter()
         .map(|(path, expression)| {
             value(
-                "Expression",
+                crate::property_type::EXPRESSION_TAG,
                 &[("path", path.clone()), ("expression", expression.clone())],
                 vec![],
             )
@@ -97,7 +97,7 @@ fn expressions(
         "ExpressionEngine",
         "App::PropertyExpressionEngine",
         vec![value(
-            "ExpressionEngine",
+            crate::property_type::EXPRESSION_ENGINE_TAG,
             &[("count", bindings.len().to_string())],
             entries,
         )],

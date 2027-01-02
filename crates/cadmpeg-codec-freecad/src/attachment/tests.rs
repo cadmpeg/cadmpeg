@@ -562,7 +562,7 @@ fn unreadable_attachment_support_does_not_fall_back_to_legacy_support() {
     assert!(
         result.report().losses.iter().any(|loss| {
             loss.code.local_code() == "feature.operand-not-transferred"
-                && loss.message.contains("unreadable attachment support")
+                && loss.is_about("fcstd:design:feature#Box")
         }),
         "expected feature loss for unreadable attachment support: {:?}",
         result.report().losses

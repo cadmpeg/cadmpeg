@@ -314,7 +314,13 @@ impl Out<'_> {
                     ("count", subs.len().to_string()),
                 ],
                 subs.iter()
-                    .map(|sub| element("Sub", &[("value", sub.clone())], vec![]))
+                    .map(|sub| {
+                        element(
+                            crate::property_type::SUB_TAG,
+                            &[("value", sub.clone())],
+                            vec![],
+                        )
+                    })
                     .collect(),
             ),
         )
@@ -452,7 +458,7 @@ impl Out<'_> {
                 .into_iter()
                 .map(|(path, expression)| {
                     element(
-                        "Expression",
+                        crate::property_type::EXPRESSION_TAG,
                         &[("path", path), ("expression", expression)],
                         vec![],
                     )
@@ -463,7 +469,7 @@ impl Out<'_> {
                 "ExpressionEngine",
                 "App::PropertyExpressionEngine",
                 element(
-                    "ExpressionEngine",
+                    crate::property_type::EXPRESSION_ENGINE_TAG,
                     &[("count", values.len().to_string())],
                     values,
                 ),

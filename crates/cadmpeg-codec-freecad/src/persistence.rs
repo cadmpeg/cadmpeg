@@ -908,7 +908,7 @@ fn xlink(node: roxmltree::Node<'_, '_>) -> Result<Option<LinkTarget>, CodecError
                     "App::PropertyXLink uses count only for one or more Sub values".into(),
                 ));
             }
-            let children = counted_children(node, "Sub", "App::PropertyXLink")?;
+            let children = counted_children(node, SUB_TAG, "App::PropertyXLink")?;
             let mut subelements = Vec::new();
             for child in children {
                 if child.children().any(|value| value.is_element()) {

@@ -351,9 +351,12 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
             (Family::List, "CosmeticVertexList", Value::Other)
         }
         "TechDraw::PropertyGeomFormatList" => (Family::List, "GeomFormatList", Value::Other),
+        "App::PropertyExpressionEngine" => {
+            (Family::Expression, EXPRESSION_ENGINE_TAG, Value::Other)
+        }
         _ => {
             let family = match type_name {
-                "App::PropertyExpression" | "App::PropertyExpressionEngine" => Family::Expression,
+                "App::PropertyExpression" => Family::Expression,
                 "Part::PropertyPartShape" => Family::Geometry,
                 "Path::PropertyPath" => Family::String,
                 "Part::PropertyShapeHistory" | "Part::PropertyShapeCache" => Family::Unknown,

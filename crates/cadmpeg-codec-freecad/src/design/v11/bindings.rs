@@ -219,7 +219,7 @@ pub(super) fn unheld(
         let unheld = engine
             .values()
             .iter()
-            .filter(|entry| entry.tag == "Expression")
+            .filter(|entry| entry.tag == crate::property_type::EXPRESSION_TAG)
             .filter_map(|entry| {
                 let path = entry.attributes.get("path")?;
                 let expression = entry.attributes.get("expression")?;

@@ -333,7 +333,9 @@ pub(crate) fn states_nothing(property: &PropertyRecord) -> bool {
         return false;
     };
     property.type_name == "App::PropertyExpressionEngine"
-        && values.iter().all(|value| value.tag != "Expression")
+        && values
+            .iter()
+            .all(|value| value.tag != crate::property_type::EXPRESSION_TAG)
 }
 
 pub(crate) fn point(vector: FiniteVector<3>) -> Option<FinitePoint3> {
@@ -453,17 +455,11 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     };
     let items =
         |root_tag: &str, tag: &str, attribute: &str, of: &dyn Fn(&str) -> Option<NativeOption>| {
-            let (root, values) = property.values().split_first()?;
-            if root.tag != root_tag {
-                return None;
-            }
-            let count: usize = root.attributes.get("count")?.parse().ok()?;
-            let items = values
-                .iter()
-                .filter(|value| value.tag == tag)
-                .map(|value| of(value.attributes.get(attribute)?))
+            let items = list_items(property, root_tag, tag, attribute)?
+                .into_iter()
+                .map(of)
                 .collect::<Option<Vec<_>>>()?;
-            (items.len() == count).then_some(NativeOption::List(items))
+            Some(NativeOption::List(items))
         };
     let spec = property_type(kind)?;
     let root = spec.root;
@@ -526,6 +522,25 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
         }
         _ => None,
     }
+}
+
+pub(crate) fn list_items<'p>(
+    property: &'p PropertyRecord,
+    root_tag: &str,
+    tag: &str,
+    attribute: &str,
+) -> Option<Vec<&'p str>> {
+    let (root, values) = property.values().split_first()?;
+    if root.tag != root_tag {
+        return None;
+    }
+    let count: usize = root.attributes.get("count")?.parse().ok()?;
+    let items = values
+        .iter()
+        .filter(|value| value.tag == tag)
+        .map(|value| value.attributes.get(attribute).map(String::as_str))
+        .collect::<Option<Vec<_>>>()?;
+    (items.len() == count).then_some(items)
 }
 
 pub(crate) fn optional_vector_property(
