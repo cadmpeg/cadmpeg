@@ -704,8 +704,11 @@ directories name two child parts.
 The rules below select the child part of a placement whose link does not lead to a
 file name, such as one in a payload without a segment table that reads.
 
-Equal part references select one child part, and distinct part references
-select distinct child parts. The `O` children of the part are the slot-zero
+These rules take equal part references as one child part, and distinct part
+references as distinct child parts. Two rows can lead to one file, so the second
+rule is an assumption: the decoder charges
+`assembly.placement-prototype-order-assumed` for each placement whose child part
+comes from this order. The `O` children of the part are the slot-zero
 child names of the `/Root/UG_PART/ExternalReferences` entries whose
 slot-one code is `O`, in first serialized order, without the name at string
 ordinal zero (§9.1). When the number of distinct part references equals the

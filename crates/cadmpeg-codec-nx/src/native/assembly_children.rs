@@ -11,7 +11,6 @@ const RESTRICT_CODE: &str = "R";
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(in crate::native) struct AssemblyChildren {
     pub(in crate::native) names: Vec<String>,
-    pub(in crate::native) restricted: bool,
 }
 
 fn ordered_children(strings: &[String], entries: &[[u32; 4]]) -> AssemblyChildren {
@@ -43,12 +42,10 @@ fn ordered_children(strings: &[String], entries: &[[u32; 4]]) -> AssemblyChildre
             _ => {}
         }
     }
-    let all = ordered.len();
     if !restricting.is_empty() {
         ordered.retain(|name| restricting.contains(name));
     }
     AssemblyChildren {
-        restricted: ordered.len() != all,
         names: ordered.into_iter().map(str::to_owned).collect(),
     }
 }

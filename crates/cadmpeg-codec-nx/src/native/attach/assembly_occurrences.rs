@@ -538,13 +538,11 @@ pub(super) fn attach(
             "{without_parent} of {resolved} emitted NX placement(s) are attached to the assembly root by assumption; no occurrence record that reads shows them below it."
         )));
     }
-    if model.om.assembly_children.restricted {
-        losses.extend(named.iter().map(|occurrence| {
-            NxLossCode::AssemblyPlacementPrototypeOrderAssumed.note(format!(
-                "{occurrence}: the NX component occurrence takes its child part from the part-reference order after external-reference children without an `R` entry leave that order."
-            )).with_entity(occurrence.as_str())
-        }));
-    }
+    losses.extend(named.iter().map(|occurrence| {
+        NxLossCode::AssemblyPlacementPrototypeOrderAssumed.note(format!(
+            "{occurrence}: the NX component occurrence takes its child part from the part-reference order, because its link does not lead to a file name."
+        )).with_entity(occurrence.as_str())
+    }));
     losses.extend(joined_filenames.iter().map(|definition| {
         NxLossCode::AssemblyExternalFilenameAssumed.note(format!(
             "{definition}: the NX component takes the file name of the external reference whose stem is its part name, without regard to case; the source directory remains unresolved."

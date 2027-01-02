@@ -442,10 +442,14 @@ fn ascending_part_references_select_the_ordered_children() {
     assert_eq!(placed[2].0, Some("b.prt"));
     assert!(placed.iter().all(|(_, _, name)| name.is_none()));
     assert!(has_loss(&result, NxLossCode::AssemblyPlacementUnitAssumed));
-    assert!(!has_loss(
-        &result,
-        NxLossCode::AssemblyPlacementPrototypeOrderAssumed
-    ));
+    assert_eq!(
+        cadmpeg_test_support::losses::charged_kind(
+            &result.report().losses,
+            &NxLossCode::AssemblyPlacementPrototypeOrderAssumed.kind()
+        )
+        .len(),
+        3
+    );
     assert!(!has_loss(
         &result,
         NxLossCode::AssemblyPlacementFrameUnresolved
