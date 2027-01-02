@@ -251,7 +251,7 @@ pub(super) fn resolve_context_occurrence(
     let mut usage_ids = Vec::new();
     let mut claimed_records = vec![context_id, pds_id];
     let mut active = BTreeSet::new();
-    let resolved = match ctx.run_part(|| {
+    let Ok(resolved) = ctx.run_part(|| {
         resolve_usage_chain(
             usage_id,
             exchange,
@@ -260,9 +260,9 @@ pub(super) fn resolve_context_occurrence(
             &mut claimed_records,
             ctx,
         )
-    })? {
-        Ok(ok) => ok,
-        Err(_) => return Ok(None),
+    })?
+    else {
+        return Ok(None);
     };
     if !resolved || usage_ids.is_empty() {
         return Ok(None);
