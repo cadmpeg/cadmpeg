@@ -2062,6 +2062,30 @@ pub(super) fn entities_share_carrier(
     }
 }
 
+/// Whether two splines, or two elliptical curves, that are no construction
+/// geometry run along each other from end to end.
+pub(super) fn run_together(
+    left: &crate::design::sketches::SketchEntity,
+    right: &crate::design::sketches::SketchEntity,
+    tolerance: f64,
+) -> bool {
+    let whole = |entity: &crate::design::sketches::SketchEntity| {
+        let is_curved = matches!(
+            entity.geometry,
+            SketchGeometry::Curve(PlanarCurve::Nurbs(_) | PlanarCurve::Ellipse { .. })
+        );
+        (is_curved && !entity.construction).then(|| whole_curve_range(&entity.geometry))?
+    };
+    let ranges = whole(left).zip(whole(right));
+    ranges.is_some_and(|(left_range, right_range)| {
+        runs_coincide(
+            (&left.geometry, left_range),
+            (&right.geometry, right_range),
+            tolerance,
+        )
+    })
+}
+
 /// Whether two lines longer than `tolerance` lie on one line, or two arcs on
 /// one circle.
 fn segments_share_carrier(left: &PlanarSegment, right: &PlanarSegment, tolerance: f64) -> bool {

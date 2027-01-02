@@ -14,19 +14,24 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
 
 use super::body::Source;
-use super::extrude::profile_place::picked_record;
+use super::extrude::profile_place::{picked_record, state_split};
 use super::read::DatumReach;
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 
 /// State the component of each datum that `operation` picks in another
-/// component than its own. Returns the operand groups whose members are all
-/// such datums and stand as at the pick.
+/// component than its own, and of the Sketch curves that split a body or faces.
+/// Returns the operand groups whose places need no further charge: their members
+/// are all such datums and stand as at the pick, or they are such curves.
 pub(super) fn state(
     ctx: &DecodeContext<'_>,
     operation: &mut FeatureOperation,
     source: &mut Source<'_>,
 ) -> Result<BTreeSet<u32>, CodecError> {
+    let curves = match operation {
+        FeatureOperation::Split(split) => state_split(split, source),
+        _ => None,
+    };
     let mut contexts = Contexts {
         source,
         unplaced: BTreeSet::new(),
@@ -56,6 +61,7 @@ pub(super) fn state(
                     .all(|member| standing.contains(&member.value))
         })
         .map(|group| group.record_index)
+        .chain(curves)
         .collect())
 }
 

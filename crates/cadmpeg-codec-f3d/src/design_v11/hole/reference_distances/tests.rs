@@ -65,13 +65,15 @@ fn a_position_with_its_distances_or_without_a_known_side_stays() {
 }
 
 #[test]
-fn an_edge_with_its_middle_off_its_chord_has_no_line() {
+fn an_edge_that_leaves_its_chord_has_no_line() {
     let point = |x: f64, y: f64| FinitePoint3::new(Point3::new(x, y, 0.0)).unwrap();
-    let edge = |middle: f64| Witness {
+    let edge = |middle: f64, slope: f64| Witness {
         point: Some(point(5.0, middle)),
+        direction: UnitVector3::normalized(Vector3::new(-1.0, slope, 0.0)),
         endpoints: Some([point(0.0, 0.0), point(10.0, 0.0)]),
         ..Witness::default()
     };
-    assert!(line(&edge(0.0), 1.0e-6).is_some());
-    assert!(line(&edge(1.0), 1.0e-6).is_none());
+    assert!(line(&edge(0.0, 0.0), 1.0e-6).is_some());
+    assert!(line(&edge(1.0, 0.0), 1.0e-6).is_none());
+    assert!(line(&edge(0.0, 1.0), 1.0e-6).is_none());
 }

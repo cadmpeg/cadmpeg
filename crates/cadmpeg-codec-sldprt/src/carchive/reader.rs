@@ -1017,6 +1017,9 @@ pub(crate) struct WalkedProjection {
     pub(crate) held: Option<HeldCopy>,
     /// The place of a silhouette on its face.
     pub(crate) place: Option<SilhouettePlace>,
+    /// Where the record names an entity of a sketch block instance, the numbers of the features of
+    /// the instances that place an entity with its identifier. Each is in another host sketch.
+    pub(crate) blocks: Option<Vec<u32>>,
 }
 
 /// The place of a silhouette on its face: the parameters of the surface of the face in the middle
@@ -1694,6 +1697,12 @@ pub(crate) struct Reader<'b> {
     axes: Vec<usize>,
     /// Where the place of each silhouette on its face starts.
     silhouettes: Vec<(usize, Option<u32>)>,
+    /// The entities that the sketch blocks place: the number of the feature of the block instance,
+    /// and the identifier of the entity in the host sketch.
+    block_entities: Vec<(u32, u32)>,
+    /// The identifier in the host sketch of each sketch entity component that names an entity of a
+    /// block instance, by where the component starts.
+    block_references: LayeredMap<usize, u32>,
     pub(crate) names: LayeredMap<usize, String>,
     pub(crate) marks: Vec<MarkOwner>,
     /// Whether a jump took map indices for objects that no rule read.
@@ -1898,6 +1907,7 @@ snapshot_fields! {
         entities: LayeredMap<usize, Option<WalkedEntity>>,
         references: LayeredMap<usize, usize>,
         sketch_references: LayeredMap<usize, WalkedEntity>,
+        block_references: LayeredMap<usize, u32>,
         plane_face_refs: LayeredMap<usize, Vec<usize>>,
         scoped_face_refs: LayeredMap<usize, Vec<usize>>,
         strings: LayeredMap<usize, String>,
@@ -1978,6 +1988,7 @@ snapshot_fields! {
         contexts,
         axes,
         silhouettes,
+        block_entities,
         marks,
         hole_scopes,
         made_bodies,
@@ -2105,6 +2116,8 @@ impl<'b> Reader<'b> {
             contexts: Vec::new(),
             axes: Vec::new(),
             silhouettes: Vec::new(),
+            block_entities: Vec::new(),
+            block_references: LayeredMap::default(),
             fr_ids: LayeredMap::default(),
             active_face_refs: Vec::new(),
             names: LayeredMap::default(),
@@ -3251,6 +3264,18 @@ impl<'b> Reader<'b> {
         });
     }
 
+    /// Where the body of the object read at `at` starts.
+    pub(crate) fn body_of(&self, at: usize) -> Option<usize> {
+        let mut read = self.trace.iter().rev().take_while(|object| object.at >= at);
+        read.find(|object| object.at == at)
+            .map(|object| object.body)
+    }
+
+    /// Where the object with the map index `index` stands.
+    pub(crate) fn object_at(&self, index: u32) -> Option<usize> {
+        self.positions.get(&index).copied()
+    }
+
     /// What the component of the reference object at `at` names.
     pub(crate) fn referred(&self, at: usize) -> Option<WalkedEntity> {
         let mut read = self.trace.iter().rev();
@@ -3661,6 +3686,14 @@ impl<'b> Reader<'b> {
                 let curve = || self.sketch_references.get(&at).cloned();
                 self.component(at).or_else(curve)
             });
+        let blocks = reference.and_then(|reference| {
+            let entity = *self.block_references.get(&reference.body)?;
+            let placed = self
+                .block_entities
+                .iter()
+                .filter(|(_, host)| *host == entity);
+            Some(placed.map(|(instance, _)| *instance).collect())
+        });
         self.projections.push(WalkedProjection {
             at,
             axis,
@@ -3668,7 +3701,28 @@ impl<'b> Reader<'b> {
             foreign,
             held,
             place,
+            blocks,
         });
+    }
+
+    /// Keep that the block instance of the feature `instance` places the entity `entity` of its
+    /// host sketch.
+    pub(crate) fn note_block_entity(&mut self, instance: u32, entity: u32) {
+        self.block_entities.push((instance, entity));
+    }
+
+    /// Keep the identifier that stands here, where the handle `handle`, read at `handle_at`, of
+    /// the sketch entity component being read names an entity of a block instance.
+    pub(crate) fn note_block_reference(&mut self, handle_at: usize, handle: &Ptr) {
+        let named = self.pointed_at(handle_at, handle).and_then(|at| {
+            let object = self.trace.iter().rev().find(|object| object.at == at)?;
+            let instance = object.body.checked_add(size_of::<u16>())?;
+            i32::try_from(self.pu32(instance).ok()?).ok()?;
+            self.pu32(self.p).ok()
+        });
+        if let (Some(entity), Some(&(_, at))) = (named, self.open.last()) {
+            self.block_references.insert(at, entity);
+        }
     }
 
     /// Keep that the place of a silhouette on its face starts at `at`.

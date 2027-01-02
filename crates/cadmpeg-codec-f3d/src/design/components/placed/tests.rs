@@ -86,7 +86,10 @@ fn authored_partial_insert_retains_placement_and_an_unresolved_source() {
             .iter()
             .map(|loss| &loss.code)
             .collect::<Vec<_>>(),
-        [&F3dLossCode::ComponentInsertContainerAssumed.kind()]
+        [
+            &F3dLossCode::ComponentInsertLegacyFrameAssumed.kind(),
+            &F3dLossCode::ComponentInsertContainerAssumed.kind(),
+        ]
     );
     let mut placed_scope = [scope.clone()];
     let losses = placed(
