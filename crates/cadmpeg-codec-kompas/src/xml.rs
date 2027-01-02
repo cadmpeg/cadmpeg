@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded XML prefix sniffers and parsers for ASCON KOMPAS-3D `MetaInfo` and
 //! `MetaProductInfo` manifests.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::borrow::Cow;
 
@@ -613,14 +620,14 @@ pub(crate) fn decode_xml_text<'a>(
 
 fn decode_prefix_text(bytes: &[u8]) -> Option<String> {
     let cap = bytes.len().min(MAX_SNIFF_BYTES);
-    let slice = &bytes[..cap];
+    let slice = bytes.get(..cap)?;
     if let Some(rest) = slice.strip_prefix(UTF16LE_BOM) {
         let even = rest.len() & !1;
-        return decode_utf16(&rest[..even], true, "XML prefix").ok();
+        return decode_utf16(rest.get(..even)?, true, "XML prefix").ok();
     }
     if let Some(rest) = slice.strip_prefix(UTF16BE_BOM) {
         let even = rest.len() & !1;
-        return decode_utf16(&rest[..even], false, "XML prefix").ok();
+        return decode_utf16(rest.get(..even)?, false, "XML prefix").ok();
     }
     let stripped = slice.strip_prefix(UTF8_BOM).unwrap_or(slice);
     Some(String::from_utf8_lossy(stripped).into_owned())
@@ -633,16 +640,16 @@ fn decode_utf16(bytes: &[u8], little_endian: bool, label: &str) -> Result<String
             "{label} UTF-16 stream has odd byte length"
         )));
     }
-    let mut units = Vec::with_capacity(chunks.len());
-    for pair in chunks {
-        let code_unit = if little_endian {
-            View::u16_le_at(pair, 0)
-        } else {
-            View::u16_be_at(pair, 0)
-        }
-        .ok_or_else(|| CodecError::malformed(format!("{label} UTF-16 stream truncated")))?;
-        units.push(code_unit);
-    }
+    let units: Vec<u16> = chunks
+        .map(|pair| {
+            if little_endian {
+                View::u16_le_at(pair, 0)
+            } else {
+                View::u16_be_at(pair, 0)
+            }
+            .ok_or_else(|| CodecError::malformed(format!("{label} UTF-16 stream truncated")))
+        })
+        .collect::<Result<_, _>>()?;
     String::from_utf16(&units)
         .map_err(|_| CodecError::malformed(format!("{label} contains invalid UTF-16 surrogates")))
 }

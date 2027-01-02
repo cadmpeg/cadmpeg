@@ -4,6 +4,8 @@
 //! exporter pipeline.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -17,6 +19,7 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::part21::lex::BinaryValue;
+use cadmpeg_ir::part21::strings;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::SourceMeta;
 
@@ -163,34 +166,54 @@ impl Population {
             match rec.name.as_str() {
                 "FILE_DESCRIPTION" => {
                     if let Some(val) = rec.parameters.first() {
-                        header.description = extract_string_list(val);
+                        header.description = extract_string_list(exchange, val);
                     }
                     if let Some(val) = rec.parameters.get(1) {
-                        if let Some(s) = extract_single_string(val) {
+                        if let Some(s) = extract_single_string(exchange, val) {
                             header.implementation_level = s;
                         }
                     }
                 }
                 "FILE_NAME" => {
-                    if let Some(s) = rec.parameters.first().and_then(extract_single_string) {
+                    if let Some(s) = rec
+                        .parameters
+                        .first()
+                        .and_then(|value| extract_single_string(exchange, value))
+                    {
                         header.name = s;
                     }
-                    if let Some(s) = rec.parameters.get(1).and_then(extract_single_string) {
+                    if let Some(s) = rec
+                        .parameters
+                        .get(1)
+                        .and_then(|value| extract_single_string(exchange, value))
+                    {
                         header.timestamp = s;
                     }
                     if let Some(v) = rec.parameters.get(2) {
-                        header.author = extract_string_list(v);
+                        header.author = extract_string_list(exchange, v);
                     }
                     if let Some(v) = rec.parameters.get(3) {
-                        header.organization = extract_string_list(v);
+                        header.organization = extract_string_list(exchange, v);
                     }
-                    if let Some(s) = rec.parameters.get(4).and_then(extract_single_string) {
+                    if let Some(s) = rec
+                        .parameters
+                        .get(4)
+                        .and_then(|value| extract_single_string(exchange, value))
+                    {
                         header.preprocessor_version = s;
                     }
-                    if let Some(s) = rec.parameters.get(5).and_then(extract_single_string) {
+                    if let Some(s) = rec
+                        .parameters
+                        .get(5)
+                        .and_then(|value| extract_single_string(exchange, value))
+                    {
                         header.originating_system = s;
                     }
-                    if let Some(s) = rec.parameters.get(6).and_then(extract_single_string) {
+                    if let Some(s) = rec
+                        .parameters
+                        .get(6)
+                        .and_then(|value| extract_single_string(exchange, value))
+                    {
                         header.authorization = s;
                     }
                 }
@@ -198,13 +221,25 @@ impl Population {
             }
         }
 
-        let mut records = Vec::with_capacity(exchange.records().len());
+        let mut records = Vec::new();
+        records
+            .try_reserve_exact(exchange.records().len())
+            .map_err(|_| CodecError::malformed("EXPRESS population record allocation failed"))?;
         for (&id, raw) in exchange.records() {
-            let mut partials = Vec::with_capacity(raw.partials.len());
+            let mut partials = Vec::new();
+            partials
+                .try_reserve_exact(raw.partials.len())
+                .map_err(|_| {
+                    CodecError::malformed("EXPRESS population partial allocation failed")
+                })?;
             for partial in &raw.partials {
-                let mut args = Vec::with_capacity(partial.parameters.len());
+                let mut args = Vec::new();
+                args.try_reserve_exact(partial.parameters.len())
+                    .map_err(|_| {
+                        CodecError::malformed("EXPRESS population argument allocation failed")
+                    })?;
                 for value in &partial.parameters {
-                    args.push(convert_parse_value(value, ctx)?);
+                    args.push(convert_parse_value(exchange, value, ctx)?);
                 }
                 partials.push(PopulationPartial {
                     name: partial.name.as_str().to_owned(),
@@ -224,34 +259,33 @@ impl Population {
         out.push_str("FILE_DESCRIPTION((");
         write_p21_string_list(&mut out, &self.header.description);
         out.push_str("),'");
-        push_p21_escaped_str(&mut out, &self.header.implementation_level);
+        out.push_str(&strings::encode(&self.header.implementation_level));
         out.push_str("');\n");
 
         out.push_str("FILE_NAME('");
-        push_p21_escaped_str(&mut out, &self.header.name);
+        out.push_str(&strings::encode(&self.header.name));
         out.push_str("','");
-        push_p21_escaped_str(&mut out, &self.header.timestamp);
+        out.push_str(&strings::encode(&self.header.timestamp));
         out.push_str("',(");
         write_p21_string_list(&mut out, &self.header.author);
         out.push_str("),(");
         write_p21_string_list(&mut out, &self.header.organization);
         out.push_str("),'");
-        push_p21_escaped_str(&mut out, &self.header.preprocessor_version);
+        out.push_str(&strings::encode(&self.header.preprocessor_version));
         out.push_str("','");
-        push_p21_escaped_str(&mut out, &self.header.originating_system);
+        out.push_str(&strings::encode(&self.header.originating_system));
         out.push_str("','");
-        push_p21_escaped_str(&mut out, &self.header.authorization);
+        out.push_str(&strings::encode(&self.header.authorization));
         out.push_str("');\n");
 
         out.push_str("FILE_SCHEMA(('");
-        push_p21_escaped_str(&mut out, &self.header.schema_identifier);
+        out.push_str(&strings::encode(&self.header.schema_identifier));
         out.push_str("'));\nENDSEC;\nDATA;\n");
 
         for record in &self.records {
             write!(&mut out, "#{}=", record.id)
                 .map_err(|e| CodecError::malformed(format!("format Part 21 id: {e}")))?;
-            if record.partials.len() == 1 {
-                let partial = &record.partials[0];
+            if let [partial] = record.partials.as_slice() {
                 out.push_str(&partial.name);
                 out.push('(');
                 write_p21_args(&mut out, &partial.args)?;
@@ -326,8 +360,8 @@ impl Population {
     /// Computes a canonical table name for an entity record (alphabetically
     /// sorted partial names joined by `+` for complex entities, per ISO 10303-26).
     pub(crate) fn table_name(record: &PopulationRecord) -> String {
-        if record.partials.len() == 1 {
-            return record.partials[0].name.clone();
+        if let [partial] = record.partials.as_slice() {
+            return partial.name.clone();
         }
         let mut names: Vec<&str> = record.partials.iter().map(|p| p.name.as_str()).collect();
         names.sort_unstable();
@@ -350,22 +384,31 @@ pub(crate) fn ap242_schema_oid(schema: StepSchema) -> Option<&'static str> {
 /// Base EXPRESS schema identifier for AP242.
 pub(crate) const AP242_EXPRESS_SCHEMA: &str = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF";
 
-fn extract_single_string(value: &Value) -> Option<String> {
+/// The text a string token states, or its octets as UTF-8 where an escape of
+/// them states no text.
+fn extract_single_string(exchange: &Exchange, value: &Value) -> Option<String> {
     match value {
-        Value::String(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        Value::String(bytes) => Some(
+            exchange
+                .decode_string(bytes)
+                .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned()),
+        ),
         _ => None,
     }
 }
 
-fn extract_string_list(value: &Value) -> Vec<String> {
+fn extract_string_list(exchange: &Exchange, value: &Value) -> Vec<String> {
     match value {
-        Value::List(items) => items.iter().filter_map(extract_single_string).collect(),
-        Value::String(bytes) => vec![String::from_utf8_lossy(bytes).into_owned()],
-        _ => Vec::new(),
+        Value::List(items) => items
+            .iter()
+            .filter_map(|item| extract_single_string(exchange, item))
+            .collect(),
+        _ => extract_single_string(exchange, value).into_iter().collect(),
     }
 }
 
 fn convert_parse_value(
+    exchange: &Exchange,
     value: &Value,
     ctx: &DecodeContext<'_>,
 ) -> Result<PopulationValue, CodecError> {
@@ -385,24 +428,26 @@ fn convert_parse_value(
             )));
         }
         Value::Enumeration(text) => PopulationValue::Enumeration(text.as_str().to_owned()),
-        Value::String(bytes) => match std::str::from_utf8(bytes) {
-            Ok(s) => PopulationValue::String(s.to_owned()),
-            Err(_) => PopulationValue::RawStringBytes(bytes.to_vec()),
-        },
+        Value::String(bytes) => exchange.decode_string(bytes).map_or_else(
+            |_| PopulationValue::RawStringBytes(bytes.to_vec()),
+            PopulationValue::String,
+        ),
         Value::Binary(bin) => convert_binary(bin),
         Value::Resource(text) => PopulationValue::Resource(text.as_str().to_owned()),
         Value::Omitted => PopulationValue::Omitted,
         Value::Derived => PopulationValue::Derived,
         Value::List(items) => {
-            let mut out = Vec::with_capacity(items.len());
+            let mut out = Vec::new();
+            out.try_reserve_exact(items.len())
+                .map_err(|_| CodecError::malformed("EXPRESS population list allocation failed"))?;
             for item in items {
-                out.push(convert_parse_value(item, ctx)?);
+                out.push(convert_parse_value(exchange, item, ctx)?);
             }
             PopulationValue::List(out)
         }
         Value::Typed(name, inner) => PopulationValue::Typed(
             name.as_str().to_owned(),
-            Box::new(convert_parse_value(inner, ctx)?),
+            Box::new(convert_parse_value(exchange, inner, ctx)?),
         ),
     })
 }
@@ -421,25 +466,19 @@ fn write_p21_string_list(out: &mut String, items: &[String]) {
             out.push(',');
         }
         out.push('\'');
-        push_p21_escaped_str(out, item);
+        out.push_str(&strings::encode(item));
         out.push('\'');
-    }
-}
-
-fn push_p21_escaped_str(out: &mut String, s: &str) {
-    for ch in s.chars() {
-        if ch == '\'' {
-            out.push_str("''");
-        } else {
-            out.push(ch);
-        }
     }
 }
 
 fn push_hex_byte(out: &mut String, byte: u8) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    out.push(char::from(HEX[usize::from(byte >> 4)]));
-    out.push(char::from(HEX[usize::from(byte & 0x0F)]));
+    if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+        out.push(char::from(hi));
+    }
+    if let Some(&lo) = HEX.get(usize::from(byte & 0x0F)) {
+        out.push(char::from(lo));
+    }
 }
 
 fn push_p21_raw_bytes(out: &mut String, bytes: &[u8]) {
@@ -507,7 +546,7 @@ fn write_p21_value(out: &mut String, value: &PopulationValue) -> Result<(), Code
         }
         PopulationValue::String(s) => {
             out.push('\'');
-            push_p21_escaped_str(out, s);
+            out.push_str(&strings::encode(s));
             out.push('\'');
         }
         PopulationValue::RawStringBytes(bytes) => {
@@ -581,7 +620,13 @@ pub(crate) fn validate_reference_depth(
                 if let Some(last) = stack.last_mut() {
                     last.1 = next_slot;
                 }
-                let target = adj[&node][next_idx];
+                let Some(target) = adj
+                    .get(&node)
+                    .and_then(|targets| targets.get(next_idx))
+                    .copied()
+                else {
+                    continue;
+                };
                 if let Some(&child_height) = memo.get(&target) {
                     let Some(candidate) = child_height.checked_add(1) else {
                         return Err((node, max_ref_depth));
@@ -643,5 +688,32 @@ fn collect_refs(value: &PopulationValue, out: &mut Vec<u64>) {
         | PopulationValue::Resource(_)
         | PopulationValue::Omitted
         | PopulationValue::Derived => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PopulationValue;
+    use super::{Population, PopulationHeader, PopulationPartial, PopulationRecord};
+
+    #[test]
+    fn a_string_of_the_population_reads_back_from_its_part21_text() {
+        let text = "a\\b 'c' \u{eb}".to_owned();
+        let mut header = PopulationHeader::for_schema("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING");
+        header.name.clone_from(&text);
+        let population = Population {
+            header,
+            records: vec![PopulationRecord {
+                id: 1,
+                partials: vec![PopulationPartial {
+                    name: "DESCRIPTIVE_REPRESENTATION_ITEM".to_owned(),
+                    args: vec![PopulationValue::String(text.clone())],
+                }],
+            }],
+        };
+        let written = population.to_part21().expect("write Part 21");
+        let read = Population::from_part21(&written).expect("read Part 21");
+        assert_eq!(read.header.name, text);
+        assert_eq!(read.records, population.records);
     }
 }

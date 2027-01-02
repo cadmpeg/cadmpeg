@@ -56,11 +56,6 @@ pub(super) fn context_owner(
     context: u32,
     (context_at, paired): (usize, usize),
 ) -> Option<DesignPasteOwner> {
-    let is = |record: u32, guid: &str| {
-        types
-            .get(u64::from(record))
-            .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case(guid))
-    };
     let (collection, tail) = [
         (
             PLAIN_REFERENCE_LEN,
@@ -80,10 +75,12 @@ pub(super) fn context_owner(
         local_reference_target(bytes, at.checked_add(width)?, typed)
             .filter(|companion| *companion != 0)?;
         let collection = local_reference_target(bytes, at, typed)?;
-        is(collection, OWNER_TYPE).then_some((collection, tail))
+        types
+            .is(collection, OWNER_TYPE)
+            .then_some((collection, tail))
     })?;
     let component = u32::try_from(paired_owner(bytes, paired, context)?).ok()?;
-    (is(component, COMPONENT_GUID)
+    (types.is(component, COMPONENT_GUID)
         && records.offsets(collection).first().copied() == paired.checked_add(tail))
     .then_some(DesignPasteOwner {
         collection,
@@ -98,8 +95,8 @@ fn owners(
     types: &StreamTypes<'_>,
 ) -> HashMap<u64, u32> {
     let mut owners = HashMap::new();
-    for (context, (kind, version)) in types {
-        if !kind.eq_ignore_ascii_case(CONTEXT_TYPE) || version != CONTEXT_VERSION {
+    for (context, version) in types.of_type(CONTEXT_TYPE) {
+        if version != CONTEXT_VERSION {
             continue;
         }
         let Ok(context) = u32::try_from(context) else {

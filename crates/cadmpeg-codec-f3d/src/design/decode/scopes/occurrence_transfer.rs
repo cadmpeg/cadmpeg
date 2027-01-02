@@ -290,11 +290,7 @@ pub(super) fn exact_occurrence_transfer(
         .links_valid(
             scope,
             |index| u64::try_from(records.first_at_or_after(0, index)?).ok(),
-            |index, guid| {
-                types
-                    .get(u64::from(index))
-                    .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case(guid))
-            },
+            |index, guid| types.is(index, guid),
         )
         .then_some(value)
 }
@@ -440,12 +436,8 @@ fn paired_owner_collection(
     paired: usize,
     index: u32,
 ) -> Option<u64> {
-    paired_owner(bytes, paired, index).filter(|collection| {
-        *collection != 0
-            && types
-                .get(*collection)
-                .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(OWNER_TYPE))
-    })
+    paired_owner(bytes, paired, index)
+        .filter(|collection| *collection != 0 && types.is(*collection, OWNER_TYPE))
 }
 
 struct PlacementCarrier {
@@ -460,12 +452,7 @@ fn placement_carrier(
     types: &StreamTypes<'_>,
     relation: &RelationTargets,
 ) -> Option<PlacementCarrier> {
-    let is = |record: u32, guid: &str| {
-        types
-            .get(u64::from(record))
-            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(guid))
-    };
-    if !is(
+    if !types.is(
         relation.occurrence_record_index,
         OCCURRENCE_PLACEMENT_TYPE_GUID,
     ) {
@@ -486,7 +473,7 @@ fn placement_carrier(
             continue;
         }
         let component = reference(&mut carrier).filter(|&component| {
-            is(component, COMPONENT_GUID)
+            types.is(component, COMPONENT_GUID)
                 && records
                     .first_at_or_after(0, component)
                     .is_some_and(|component_at| component_at < relation.byte_offset)
@@ -508,7 +495,7 @@ fn component_owner(
     collection: u64,
     scope_at: usize,
 ) -> Option<DesignPasteOwner> {
-    if collection == 0 || !types.get(collection)?.0.eq_ignore_ascii_case(OWNER_TYPE) {
+    if collection == 0 || !types.is(collection, OWNER_TYPE) {
         return None;
     }
     let collection_record_index = u32::try_from(collection).ok()?;
@@ -606,11 +593,7 @@ fn cut_source_world_placement(
     index: u32,
 ) -> Option<SketchPlacementMatrix> {
     use crate::layout::assembly_wide_operand_path_locator as wide;
-    if !types
-        .get(u64::from(index))?
-        .0
-        .eq_ignore_ascii_case("2E3AC990-483D-4A55-8662-C064B976A957")
-    {
+    if !types.is(index, "2E3AC990-483D-4A55-8662-C064B976A957") {
         return None;
     }
     let mut found = None;

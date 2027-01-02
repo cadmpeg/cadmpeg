@@ -10,7 +10,7 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, InputReference};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, Witness,
@@ -70,10 +70,10 @@ pub(in crate::reader::design) fn support(
 
 pub(super) fn native(id: &str, within: Option<NativeOwner>) -> Mapping<Picked> {
     let mut picked = Picked::new(PickTarget::Native { within });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
-        value: NativeNameValue::Text(NonBlankString::new(id).ok_or("a selected id is blank")?),
-    });
+    picked.native = Some(NativeName::text(
+        cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+        NonBlankString::new(id).ok_or("a selected id is blank")?,
+    ));
     Ok(picked)
 }
 

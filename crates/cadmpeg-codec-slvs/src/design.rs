@@ -3,6 +3,8 @@
 //! and verified constraint lowering into neutral `cadmpeg-ir` design records.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -474,6 +476,7 @@ pub(crate) fn lower_design(
                     b: Operand::Entity(eb),
                     along: None,
                     doubled: None,
+                    sides: None,
                     value: Dimension::Literal(dist),
                 },
             )

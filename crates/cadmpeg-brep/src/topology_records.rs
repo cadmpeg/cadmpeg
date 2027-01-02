@@ -3,6 +3,7 @@
 //! and the binary form of a shape set store in one order.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;

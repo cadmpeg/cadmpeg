@@ -30,6 +30,7 @@ pub(crate) const UNREAD_PART: &str = "stream-remainder";
 const HEADER: &str = "header";
 const RECORD_EXTENSIONS: &str = "record-extensions";
 const CONCATENATED_STREAMS: &str = "concatenated-streams";
+const STREAM_RECORDS: &str = "stream-records";
 
 const GEOMETRY_NATIVE_NOTE: &str =
     "a geometry-depth decode omits the sat native record arenas; the source stream holds their records";
@@ -97,22 +98,37 @@ fn decode_binary(
     let mut extensions = None;
     let mut unread_tail = None;
     let mut unmarked_end = false;
+    let mut body_failure: Option<(usize, CodecError)> = None;
     let payload = if ctx.container_only() {
         None
     } else {
-        let solved = frame_binary(ctx, bytes, stream, header)?;
-        extensions = solved.removed.loss_text();
-        unmarked_end = solved.end == sab::PartitionEnd::Unmarked;
-        unread_tail = solved.unread_tail_loss();
-        Some(decode_with_header(
-            ctx,
-            &solved.records,
-            bytes,
-            Some(&header.metadata),
-            "stream",
-            cadmpeg_asm::asm_format!("sat"),
-            purpose(ctx),
-        )?)
+        match ctx.run_part(|| {
+            let solved = frame_binary(ctx, bytes, stream, header)?;
+            let ext = solved.removed.loss_text();
+            let unmarked = solved.end == sab::PartitionEnd::Unmarked;
+            let tail = solved.unread_tail_loss();
+            let brep = decode_with_header(
+                ctx,
+                &solved.records,
+                bytes,
+                Some(&header.metadata),
+                "stream",
+                cadmpeg_asm::asm_format!("sat"),
+                purpose(ctx),
+            )?;
+            Ok((brep, ext, unmarked, tail))
+        })? {
+            Ok((brep, ext, unmarked, tail)) => {
+                extensions = ext;
+                unmarked_end = unmarked;
+                unread_tail = tail;
+                Some(brep)
+            }
+            Err(error) => {
+                body_failure = Some((stream.offset(), error));
+                None
+            }
+        }
     };
     let mut attributes = BTreeMap::new();
     source_header_attributes(&header.metadata, header.family, &mut attributes);
@@ -124,15 +140,35 @@ fn decode_binary(
         ctx,
         token,
         Sha256Digest::digest(bytes),
-        payload.map(|brep| (brep, false)),
+        (payload.map(|brep| (brep, false)), body_failure.is_some()),
         (&header.metadata, attributes),
         None,
         layers(&evidence),
     )?;
+    let body_failed = body_failure.is_some();
+    if let Some((offset, error)) = body_failure {
+        let mut part = Part::at(
+            FORMAT,
+            STREAM_RECORDS,
+            cadmpeg_core::decode::u64_from_index(offset),
+            bytes.get(offset..).unwrap_or(&[]),
+            [ArenaClass::Model],
+        );
+        part = part.digest_only();
+        let cause = Cause::Unreadable.of(&error);
+        let loss = ctx.give_up_part(part, cause, error)?.commit(
+            ctx,
+            &mut result.ir,
+            &mut result.source_fidelity,
+        )?;
+        result.body.losses.push(loss);
+    }
     let whole = if extensions.is_some() {
         Some(RECORD_EXTENSIONS)
+    } else if unread_tail.is_some() {
+        Some(UNREAD_PART)
     } else {
-        unread_tail.is_some().then_some(UNREAD_PART)
+        body_failed.then_some(STREAM_RECORDS)
     };
     if let Some(text) = extensions {
         result.body.losses.push(
@@ -170,6 +206,7 @@ fn decode_text(
     token: NativeToken,
     bytes: &[u8],
 ) -> Result<Decoded, CodecError> {
+    let mut body_failure: Option<(usize, CodecError)> = None;
     let (
         text_header,
         branch,
@@ -201,25 +238,51 @@ fn decode_text(
             None,
         )
     } else {
-        let stream = sat::parse(ctx, bytes).map_err(|failure| {
-            failure.into_codec_error(ctx, |error| {
-                unsupported_unframed(
-                    &StreamEvidence::Text(None),
-                    format!("text stream does not frame: {error}"),
-                )
+        match ctx.run_part(|| {
+            sat::parse(ctx, bytes).map_err(|failure| {
+                failure.into_codec_error(ctx, |error| {
+                    unsupported_unframed(
+                        &StreamEvidence::Text(None),
+                        format!("text stream does not frame: {error}"),
+                    )
+                })
             })
-        })?;
-        (
-            stream.header,
-            stream.terminator,
-            Some(stream.records),
-            stream.framing,
-            stream.unread,
-            stream.concatenated_streams,
-            stream.unread_stream_layout,
-            stream.legacy_cache_tail_records > 0,
-            stream.removed.loss_text(),
-        )
+        })? {
+            Ok(stream) => (
+                stream.header,
+                stream.terminator,
+                Some(stream.records),
+                stream.framing,
+                stream.unread,
+                stream.concatenated_streams,
+                stream.unread_stream_layout,
+                stream.legacy_cache_tail_records > 0,
+                stream.removed.loss_text(),
+            ),
+            Err(error @ CodecError::ResourceLimit(_)) => {
+                let (header, branch) = sat::parse_container(bytes).map_err(|failure| {
+                    failure.into_codec_error(ctx, |err| {
+                        unsupported_unframed(
+                            &StreamEvidence::Text(None),
+                            format!("text container does not frame: {err}"),
+                        )
+                    })
+                })?;
+                body_failure = Some((0, error));
+                (
+                    header,
+                    branch,
+                    None,
+                    Vec::new(),
+                    None,
+                    false,
+                    false,
+                    false,
+                    None,
+                )
+            }
+            Err(error) => return Err(error),
+        }
     };
     let header = text_header.as_kernel_header();
     let mut attributes = BTreeMap::new();
@@ -248,15 +311,23 @@ fn decode_text(
         }
     }
     let payload = match records {
-        Some(records) => Some(decode_with_header(
-            ctx,
-            &records,
-            bytes,
-            Some(&header),
-            "stream",
-            cadmpeg_asm::asm_format!("sat"),
-            purpose(ctx),
-        )?),
+        Some(records) => match ctx.run_part(|| {
+            decode_with_header(
+                ctx,
+                &records,
+                bytes,
+                Some(&header),
+                "stream",
+                cadmpeg_asm::asm_format!("sat"),
+                purpose(ctx),
+            )
+        })? {
+            Ok(brep) => Some(brep),
+            Err(error) => {
+                body_failure = Some((0, error));
+                None
+            }
+        },
         None => None,
     };
     let extensions = !ctx.container_only() && header.has_extended_records();
@@ -266,6 +337,7 @@ fn decode_text(
         (body_wire, "body-wire"),
         (standalone_faces, "standalone-faces"),
         (concatenated_streams, CONCATENATED_STREAMS),
+        (body_failure.is_some(), STREAM_RECORDS),
     ]
     .into_iter()
     .find_map(|(holds, reason)| holds.then_some(reason));
@@ -273,11 +345,31 @@ fn decode_text(
         ctx,
         token,
         Sha256Digest::digest(bytes),
-        payload.map(|brep| (brep, whole.is_some())),
+        (
+            payload.map(|brep| (brep, whole.is_some())),
+            body_failure.is_some(),
+        ),
         (&header, attributes),
         Some(branch),
         (matched, kernel),
     )?;
+    if let Some((offset, error)) = body_failure {
+        let part = Part::at(
+            FORMAT,
+            STREAM_RECORDS,
+            cadmpeg_core::decode::u64_from_index(offset),
+            bytes.get(offset..).unwrap_or(&[]),
+            [ArenaClass::Model],
+        )
+        .digest_only();
+        let cause = Cause::Unreadable.of(&error);
+        let loss = ctx.give_up_part(part, cause, error)?.commit(
+            ctx,
+            &mut result.ir,
+            &mut result.source_fidelity,
+        )?;
+        result.body.losses.push(loss);
+    }
     crate::loss::text_stream_losses(
         text_header.diagnostics.iter().chain(
             framing
@@ -393,7 +485,7 @@ fn build_result(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     decode_digest: Sha256Digest,
-    payload: Option<(AsmBrep, bool)>,
+    (payload, body_failed): (Option<(AsmBrep, bool)>, bool),
     (header, attributes): (&KernelHeader, BTreeMap<String, String>),
     text_dialect: Option<KernelFamily>,
     (matched, kernel): (DialectMatch, DialectMatch),
@@ -413,12 +505,24 @@ fn build_result(
         )));
     }
 
+    let geometry_only = ctx.depth() == DecodeDepth::Geometry;
     let Some((brep, whole_stream)) = payload else {
+        let transfer = if body_failed {
+            cadmpeg_ir::report::decode::DecodeTransfer::at(
+                if geometry_only {
+                    DecodeDepth::Geometry
+                } else {
+                    DecodeDepth::Design
+                },
+                false,
+            )
+        } else {
+            cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
+        };
         return Ok(Decoded {
             ir,
             body: {
-                let mut body =
-                    DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {});
+                let mut body = DecodeBody::new(transfer);
                 body.losses = losses;
                 body
             },
@@ -426,11 +530,45 @@ fn build_result(
         });
     };
 
-    let geometry_only = ctx.depth() == DecodeDepth::Geometry;
-    let mut remainder = if geometry_only {
-        transfer_typed(ctx, &mut ir, brep)?.1
-    } else {
-        transfer_into_ir(ctx, &mut ir, token, brep)?.1
+    let base_source = ir.source.clone();
+    let base_tolerances = ir.tolerances;
+    let transfer = ctx.run_part(|| {
+        if geometry_only {
+            transfer_typed(ctx, &mut ir, brep).map(|(_, remainder)| remainder)
+        } else {
+            transfer_into_ir(ctx, &mut ir, token, brep).map(|(_, remainder)| remainder)
+        }
+    })?;
+    let mut remainder = match transfer {
+        Ok(remainder) => remainder,
+        Err(error) => {
+            ir = match base_source {
+                Some(source) => CadIr::decoded(source),
+                None => CadIr::empty(),
+            };
+            ir.tolerances = base_tolerances;
+            let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                if geometry_only {
+                    DecodeDepth::Geometry
+                } else {
+                    DecodeDepth::Design
+                },
+                false,
+            ));
+            body.losses = losses;
+            let mut source_fidelity = cadmpeg_ir::SourceFidelity::new(decode_digest);
+            let cause = Cause::Unreadable.of(&error);
+            let part = Part::at(FORMAT, STREAM_RECORDS, 0, &[], [ArenaClass::Model]).digest_only();
+            let loss =
+                ctx.give_up_part(part, cause, error)?
+                    .commit(ctx, &mut ir, &mut source_fidelity)?;
+            body.losses.push(loss);
+            return Ok(Decoded {
+                ir,
+                body,
+                source_fidelity,
+            });
+        }
     };
     let mut given_up = Vec::new();
     let mut kept = Vec::with_capacity(remainder.unknowns.len());

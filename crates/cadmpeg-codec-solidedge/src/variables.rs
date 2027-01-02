@@ -7,6 +7,8 @@
 //! and `CLSID_JDim` (`JDim Object`), and equations in `Assoc subsystem
 //! Standard Relation implementation`.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -355,7 +357,7 @@ fn feature_owner(
     if refs.len() != 1 {
         return None;
     }
-    let id = feature_id(refs[0]);
+    let id = feature_id(*refs.first()?);
     existing_features
         .contains(&id)
         .then_some(ParameterOwner::Feature(id))
@@ -651,7 +653,7 @@ fn parse_name_entries(
     owner: impl Fn(&[u8], &mut usize, usize) -> Result<OwnerTag, String>,
 ) -> NameTable {
     let mut at = name_manager_header::LEN;
-    let mut entries = Vec::with_capacity(count);
+    let mut entries = Vec::new();
     for ordinal in 0..count {
         let read = read_name(bytes, &mut at, ordinal)
             .and_then(|(object_id, name)| Ok((object_id, name, owner(bytes, &mut at, ordinal)?)));

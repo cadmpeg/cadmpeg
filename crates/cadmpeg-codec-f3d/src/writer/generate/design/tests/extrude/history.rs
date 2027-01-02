@@ -1252,6 +1252,7 @@ fn dimensioned_second_extrude() -> (CadIr, FeatureId, String) {
             b: operand("l3"),
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value: Dimension::Parameter(parameter_id("gap")),
         },
     ));

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{documents, find, find_creo, qualified, CatiaDocument, DocumentLink, NOT_FOUND};
+use super::{
+    documents, find, find_creo, qualified, unplaced_factories, CatiaDocument, DocumentLink,
+    NOT_FOUND,
+};
 
 #[test]
 fn a_component_is_found_by_the_last_parts_of_its_stored_path() {
@@ -113,4 +116,34 @@ fn a_creo_component_is_found_by_its_model_name_in_its_latest_version() {
     assert_eq!(found("FRAME").as_deref(), Some("frame.asm.1"));
     assert_eq!(found("PIN").as_deref(), Some("Pin.prt"));
     assert_eq!(found("NUT"), None);
+}
+
+#[test]
+fn the_factory_of_a_member_is_a_component_only_where_it_is_placed() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{GeneratedFrom, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::{CadIr, ExternalDocument};
+
+    let id = |key: &str| ProductDefinitionId::mint(format!("test:model:definition#{key}")).unwrap();
+    let member = ProductDefinition {
+        generated_from: Some(GeneratedFrom {
+            definition: Some(id("family")),
+            ..GeneratedFrom::new()
+        }),
+        ..ProductDefinition::root(id("member"), ExternalDocument::default())
+    };
+    let family = ProductDefinition::new(
+        id("family"),
+        Storage::External(ExternalDocument::path("family.prt")),
+    );
+    let mut ir = CadIr::empty();
+    ir.model.product_definitions.extend([member, family]);
+    let factory = id("family");
+    assert_eq!(unplaced_factories(&ir), [&factory].into());
+    ir.model.occurrences.push(Occurrence::new(
+        OccurrenceId::mint("test:model:occurrence#1").unwrap(),
+        id("family"),
+        None,
+    ));
+    assert!(unplaced_factories(&ir).is_empty());
 }

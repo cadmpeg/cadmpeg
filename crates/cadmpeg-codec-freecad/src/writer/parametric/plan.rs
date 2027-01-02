@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -190,7 +192,7 @@ fn history<'a>(
             }
         }
     }
-    let mut ordered = Vec::with_capacity(timeline.features.len());
+    let mut ordered = Vec::new();
     for placed in &timeline.features {
         let id = placed.feature;
         let feature = *features
