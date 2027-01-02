@@ -161,7 +161,9 @@ fn started(case: &Case) -> Vec<i64> {
     let [operand] = operands;
     assert_eq!(losses.len(), operand.resolved_face_slots.len());
     let assumed = F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind();
-    assert!(losses.iter().all(|loss| loss.code == assumed));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code == assumed && loss.is_about(&operand.id)));
     operand.resolved_face_slots
 }
 

@@ -634,6 +634,9 @@ fn marked_null_reference_flag(bytes: &[u8], at: usize) -> Option<bool> {
 enum UnclassedResultBodyCount {
     /// `u8 1`, six zero bytes, u32 count: the passive references repeat.
     Passive,
+    /// `u8 1`, four zero bytes, `u8 1`, a zero byte, u32 count: the passive
+    /// references repeat, and the flag of the null reference is set.
+    FlaggedPassive,
     /// `u8 1`, five zero bytes, `u8 1`, u32 count: the body suffixes repeat.
     BodySuffix,
 }
@@ -645,9 +648,9 @@ fn unclassed_result_body_count(
 ) -> Option<UnclassedResultBodyCount> {
     if bytes.get(count_field.checked_add(compact_count::COUNT_MARKER)?) != Some(&1)
         || bytes.get(
-            count_field.checked_add(compact_count::ZERO_RUN_5)?
-                ..count_field.checked_add(compact_count::REPEAT_MARKER)?,
-        ) != Some(&[0; 5])
+            count_field.checked_add(compact_count::ZERO_RUN_4)?
+                ..count_field.checked_add(compact_count::NULL_REFERENCE_FLAG)?,
+        ) != Some(&[0; 4])
         || usize::try_from(View::u32_le_at(
             bytes,
             count_field.checked_add(compact_count::BODY_COUNT)?,
@@ -657,9 +660,12 @@ fn unclassed_result_body_count(
     {
         return None;
     }
-    match bytes.get(count_field.checked_add(compact_count::REPEAT_MARKER)?)? {
-        0 => Some(UnclassedResultBodyCount::Passive),
-        1 => Some(UnclassedResultBodyCount::BodySuffix),
+    let flag = bytes.get(count_field.checked_add(compact_count::NULL_REFERENCE_FLAG)?)?;
+    let repeat = bytes.get(count_field.checked_add(compact_count::REPEAT_MARKER)?)?;
+    match (flag, repeat) {
+        (0, 0) => Some(UnclassedResultBodyCount::Passive),
+        (1, 0) => Some(UnclassedResultBodyCount::FlaggedPassive),
+        (0, 1) => Some(UnclassedResultBodyCount::BodySuffix),
         _ => None,
     }
 }
@@ -1668,7 +1674,10 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         } else {
             unclassed_result_body_count(bytes, count_field, body_count)
         };
-        let expanded = class_expanded || unclassed_count == Some(UnclassedResultBodyCount::Passive);
+        let flagged_passive = unclassed_count == Some(UnclassedResultBodyCount::FlaggedPassive);
+        let expanded = class_expanded
+            || flagged_passive
+            || unclassed_count == Some(UnclassedResultBodyCount::Passive);
         let compact =
             class_compact || unclassed_count == Some(UnclassedResultBodyCount::BodySuffix);
         let base_length = if legacy_290_261 {
@@ -1714,18 +1723,29 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             });
         }
         if expanded {
-            if bytes.get(cursor) != Some(&1)
-                || bytes.get(cursor.checked_add(1)?..cursor.checked_add(7)?) != Some(&[0; 6])
-                || usize::try_from(View::u32_le_at(bytes, cursor.checked_add(7)?)?).ok()?
+            let flag_at = cursor.checked_add(compact_count::NULL_REFERENCE_FLAG)?;
+            if flagged_passive {
+                null_reference_flag_offset = Some(u64::try_from(flag_at).ok()?);
+            }
+            if bytes.get(cursor.checked_add(compact_count::COUNT_MARKER)?) != Some(&1)
+                || bytes.get(cursor.checked_add(compact_count::ZERO_RUN_4)?..flag_at)
+                    != Some(&[0; 4])
+                || bytes.get(flag_at) != Some(&u8::from(flagged_passive))
+                || bytes.get(cursor.checked_add(compact_count::REPEAT_MARKER)?) != Some(&0)
+                || usize::try_from(View::u32_le_at(
+                    bytes,
+                    cursor.checked_add(compact_count::BODY_COUNT)?,
+                )?)
+                .ok()?
                     != body_count
             {
                 return None;
             }
-            cursor = cursor.checked_add(11)?;
+            cursor = cursor.checked_add(compact_count::LEN)?;
         } else if legacy_444_263 {
             if bytes.get(cursor.checked_add(compact_count::COUNT_MARKER)?) != Some(&1)
                 || bytes.get(
-                    cursor.checked_add(compact_count::ZERO_RUN_5)?
+                    cursor.checked_add(compact_count::ZERO_RUN_4)?
                         ..cursor.checked_add(compact_count::REPEAT_MARKER)?,
                 ) != Some(&[0; 5])
                 || bytes.get(cursor.checked_add(compact_count::REPEAT_MARKER)?) != Some(&0)
@@ -1742,7 +1762,7 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         } else if compact {
             if bytes.get(cursor.checked_add(compact_count::COUNT_MARKER)?) != Some(&1)
                 || bytes.get(
-                    cursor.checked_add(compact_count::ZERO_RUN_5)?
+                    cursor.checked_add(compact_count::ZERO_RUN_4)?
                         ..cursor.checked_add(compact_count::REPEAT_MARKER)?,
                 ) != Some(&[0; 5])
                 || bytes.get(cursor.checked_add(compact_count::REPEAT_MARKER)?) != Some(&1)
@@ -2036,7 +2056,7 @@ fn exact_typed_result_bodies(
     } else {
         if bytes.get(cursor.checked_add(compact_count::COUNT_MARKER)?) != Some(&1)
             || bytes.get(
-                cursor.checked_add(compact_count::ZERO_RUN_5)?
+                cursor.checked_add(compact_count::ZERO_RUN_4)?
                     ..cursor.checked_add(compact_count::REPEAT_MARKER)?,
             )? != [0; 5]
             || usize::try_from(View::u32_le_at(

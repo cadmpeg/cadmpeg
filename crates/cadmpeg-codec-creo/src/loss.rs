@@ -169,6 +169,9 @@ pub(crate) enum CreoLossCode {
     VisibGeomSurfaceAmbiguous => ("geometry.visibgeom-surface-ambiguous", Info, GeometryNotTransferred),
     SurfaceRowPackedReading => ("geometry.surface-row-packed-reading", Info, DecodeDiagnostic),
     SurfaceRowCompactReading => ("geometry.surface-row-compact-reading", Info, DecodeDiagnostic),
+    /// A surface array has more row headers than its count. The edges name those
+    /// at row starts, and the others are read as bytes of row bodies.
+    SurfaceRowStartReading => ("geometry.surface-row-start-reading", Info, DecodeDiagnostic),
     VisibGeomCurveAmbiguous => ("geometry.visibgeom-curve-ambiguous", Info, GeometryNotTransferred),
     SectionSegmentGeometryUnresolved => ("geometry.section-segment-unresolved", Warning, GeometryNotTransferred),
     CarrierVisibGeomPlanes => ("carrier.visibgeom-planes", Info, CarrierSummary),
@@ -211,6 +214,12 @@ pub(crate) enum CreoLossCode {
     FeatureDatumSourcesDiffer => ("feature.datum-sources-differ", Warning, FeatureHistoryRetained),
     /// The reference names of a feature disagree, so its step has no name.
     FeatureReferenceNamesDiffer => ("feature.reference-names-differ", Warning, FeatureHistoryRetained),
+    /// A mirrored copy is read as a mirror that follows its source, and no read field states it.
+    FeatureMirrorCopyAssumed => ("feature.mirror-copy-assumed", Warning, FeatureHistoryRetained),
+    /// A mirrored copy cannot be stated as a mirror, so its step stays as its own operation.
+    FeatureMirrorCopyUnread => ("feature.mirror-copy-unread", Warning, FeatureHistoryRetained),
+    /// A mirror step has the plane of its transform, but not the datum plane that it names.
+    FeatureMirrorPlaneReferenceUnread => ("feature.mirror-plane-reference-unread", Warning, FeatureHistoryRetained),
     FeatureCoordinateSystemAxesAssumed => ("feature.coordinate-system-axes-assumed", Warning, FeatureHistoryRetained),
     ExtrudeDirectionUnresolved => ("feature.extrude-direction-unresolved", Warning, FeatureHistoryRetained),
     ExtrudeStartUnresolved => ("feature.extrude-start-unresolved", Warning, FeatureHistoryRetained),
@@ -505,6 +514,7 @@ mod tests {
                 "geometry.visibgeom-surface-ambiguous",
                 "geometry.surface-row-packed-reading",
                 "geometry.surface-row-compact-reading",
+                "geometry.surface-row-start-reading",
                 "geometry.visibgeom-curve-ambiguous",
                 "geometry.section-segment-unresolved",
                 "carrier.visibgeom-planes",
@@ -546,6 +556,9 @@ mod tests {
                 "feature.datum-definition-unread",
                 "feature.datum-sources-differ",
                 "feature.reference-names-differ",
+                "feature.mirror-copy-assumed",
+                "feature.mirror-copy-unread",
+                "feature.mirror-plane-reference-unread",
                 "feature.coordinate-system-axes-assumed",
                 "feature.extrude-direction-unresolved",
                 "feature.extrude-start-unresolved",

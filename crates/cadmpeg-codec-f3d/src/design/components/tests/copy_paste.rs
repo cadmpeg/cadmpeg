@@ -155,6 +155,19 @@ fn a_copy_joins_the_occurrence_of_its_relation_alone() {
         (None, false)
     );
 
+    let copies = ["left", "right"].map(|instance| {
+        let parent =
+            cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{instance}"))
+                .unwrap();
+        let mut copy = occurrence.clone();
+        copy.id = cadmpeg_f3d_native::ids::nested_occurrence_id(&parent, &occurrence.id);
+        copy
+    });
+    assert_eq!(
+        joined(scope.clone(), &[], &carriers, &copies),
+        (Some(vec![copies[0].id.clone()]), false)
+    );
+
     let mut repeated = occurrence.clone();
     repeated.id = crate::record_ids::neutral_component_occurrence_id(
         &cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::try_from(
