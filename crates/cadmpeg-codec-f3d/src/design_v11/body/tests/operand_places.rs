@@ -111,8 +111,10 @@ fn a_member_that_states_its_component_keeps_the_charge_of_its_operands() {
     }
 }
 
-/// Each feature with the role of its second group of Sketch lines.
-const OF_LINES: [(fn() -> DesignParameterScope, Option<DesignOperandRole>); 4] = [
+/// A feature with the role of its second group of Sketch lines.
+type OfLines = (fn() -> DesignParameterScope, Option<DesignOperandRole>);
+
+const OF_LINES: [OfLines; 4] = [
     (|| scope(sweep()), Some(DesignOperandRole::ROLE_0X5)),
     (|| scope(loft()), Some(DesignOperandRole::PROFILE)),
     (|| scope(DesignFeatureKind::BaseFlange), None),
@@ -122,11 +124,7 @@ const OF_LINES: [(fn() -> DesignParameterScope, Option<DesignOperandRole>); 4] =
 /// The feature `held` in a component, with one line of a root Sketch in each
 /// group. The component was raised by `picked` centimetres at the pick and is by
 /// `z` millimetres now.
-fn of_root_lines(
-    (held, second): (fn() -> DesignParameterScope, Option<DesignOperandRole>),
-    picked: f64,
-    z: f64,
-) -> Document {
+fn of_root_lines((held, second): OfLines, picked: f64, z: f64) -> Document {
     let second = second.map(|role| group(1, 110, &[102], role));
     let groups = std::iter::once(group(0, 100, &[101], DesignOperandRole::PROFILE)).chain(second);
     let document = Document::new([held()]).groups(groups).occurrences(&["1"]);
