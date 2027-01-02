@@ -3,7 +3,7 @@
 //! component.
 
 use super::mirror_plane_placement::{owner, placed_at, whole, with_part, PART_UUID, ROOT_UUID};
-use super::split_sketch_tool::with_sketch_lines;
+use super::split_sketch_tool::{in_spatial_sketch, with_sketch_lines};
 use super::*;
 use crate::design_v11::extrude::tests::profile_place::{component, place, raised};
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
@@ -415,36 +415,41 @@ fn a_split_names_the_component_of_its_sketch_lines() {
     use cadmpeg_ir::design::options::NativeOption;
 
     const KEPT: &str = "the placement of the component of the splitting tool at the pick";
-    for (picked, z, has_context, kept) in [
-        (1.0, 10.0, true, None),
-        (1.0, 30.0, true, Some(-10.0)),
-        (0.0, 0.0, false, None),
-        (0.0, 30.0, true, Some(0.0)),
-    ] {
-        let stated = line_split(picked, z).stated();
-        let FeatureOperation::Split(split) = &stated.operation else {
-            panic!("expected a split")
-        };
-        let SplitMode::ByTools {
-            tools: SplitTool::Geometry { tools, .. },
-            ..
-        } = &split.mode
-        else {
-            panic!("expected curves")
-        };
-        let context = has_context.then(|| from_root(Some("1")));
-        assert_eq!(picks(tools).len(), 2);
-        assert!(picks(tools).iter().all(|pick| pick.context == context));
-        let mut options = split.native_options.iter();
-        let height = options.find_map(|(name, option)| match option {
-            NativeOption::Frame(frame) if name.as_str() == "f3d:ToolPlacement" => {
-                Some(frame.origin.get().z)
-            }
-            _ => None,
-        });
-        assert_eq!(height, kept, "{picked} {z}");
-        assert_eq!(stated.lost(KEPT), kept.is_some(), "{picked} {z}");
-        assert!(!stated.lost(HOLDER), "{picked} {z}: {:?}", stated.losses);
+    let splits: [fn(f64, f64) -> Document; 2] = [line_split, |picked, z| {
+        in_spatial_sketch(line_split(picked, z))
+    }];
+    for split in splits {
+        for (picked, z, has_context, kept) in [
+            (1.0, 10.0, true, None),
+            (1.0, 30.0, true, Some(-10.0)),
+            (0.0, 0.0, false, None),
+            (0.0, 30.0, true, Some(0.0)),
+        ] {
+            let stated = split(picked, z).stated();
+            let FeatureOperation::Split(split) = &stated.operation else {
+                panic!("expected a split")
+            };
+            let SplitMode::ByTools {
+                tools: SplitTool::Geometry { tools, .. },
+                ..
+            } = &split.mode
+            else {
+                panic!("expected curves")
+            };
+            let context = has_context.then(|| from_root(Some("1")));
+            assert_eq!(picks(tools).len(), 2);
+            assert!(picks(tools).iter().all(|pick| pick.context == context));
+            let mut options = split.native_options.iter();
+            let height = options.find_map(|(name, option)| match option {
+                NativeOption::Frame(frame) if name.as_str() == "f3d:ToolPlacement" => {
+                    Some(frame.origin.get().z)
+                }
+                _ => None,
+            });
+            assert_eq!(height, kept, "{picked} {z}");
+            assert_eq!(stated.lost(KEPT), kept.is_some(), "{picked} {z}");
+            assert!(!stated.lost(HOLDER), "{picked} {z}: {:?}", stated.losses);
+        }
     }
 }
 

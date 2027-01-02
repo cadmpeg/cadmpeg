@@ -96,18 +96,31 @@ fn body_split_reads_a_two_member_sketch_curve_tool_group() {
 }
 
 fn with_spatial_entities(document: Document) -> Document {
+    in_spatial_sketch(with_sketch_lines(document))
+}
+
+/// Put the sketch entities of `document` into a spatial Sketch of its feature.
+pub(super) fn in_spatial_sketch(mut document: Document) -> Document {
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
-    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchEntity, SpatialCurve};
+    use cadmpeg_ir::design::ops::sketch::{
+        EntityDefinition, SketchEntity, SketchSolve, SpatialCurve, SpatialSketch,
+    };
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::FinitePoint3;
-    let mut document = with_sketch_lines(document);
+    let sketch = SpatialSketchId::mint("synthetic:test:spatial-sketch#tool").unwrap();
+    document.sketches.spatial = vec![SpatialSketch::new(
+        sketch.clone(),
+        document.id(),
+        SketchSolve::new(EvaluationStatus::Current),
+    )];
     for (record, entity) in (101..).zip(std::mem::take(&mut document.sketches.entities)) {
         document.sketches.spatial_entities.push(SketchEntity {
             native_ref: entity.native_ref,
             ..SketchEntity::new(
                 SpatialSketchEntityId::mint(format!("synthetic:test:spatial-entity#{record}"))
                     .unwrap(),
-                SpatialSketchId::mint("synthetic:test:spatial-sketch#tool").unwrap(),
+                sketch.clone(),
                 EntityDefinition::Free(SpatialCurve::Point(
                     FinitePoint3::new(Point3::new(0.0, 0.0, 1.0)).unwrap(),
                 )),
@@ -196,4 +209,79 @@ fn a_curve_of_a_spatial_sketch_without_a_read_plane_leaves_the_cut_unread() {
 
     let (stated, _) = face_split_of(with_spatial_entities, 1, 1, StoredVector::Absent);
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
+}
+
+/// Spatial Sketch curves of the root component as the tool of a Split in a
+/// component that a quarter turn about the X axis places.
+fn with_curves_of_the_root_component(document: Document) -> Document {
+    use crate::design_v11::extrude::tests::profile_place::{
+        component, place, turned, turned_place,
+    };
+    use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+    use cadmpeg_f3d_native::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+    };
+    let mut document = with_spatial_entities(document).occurrences(&["1"]);
+    let placement = DesignSketchPlacement {
+        frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
+        id: format!("{STREAM}:placement#600"),
+        scope_record_index: None,
+        entity_id: "0_600".to_owned().try_into().unwrap(),
+        visibility: None,
+        class_tag: "256".to_owned().try_into().unwrap(),
+        record_index: 600,
+        paired_class_tag: "257".to_owned().try_into().unwrap(),
+        display_name: None,
+    };
+    let sketch = crate::record_ids::neutral_spatial_sketch_id(&placement);
+    document.records.design_sketch_placements.push(placement);
+    document.sketches.spatial[0].id = sketch.clone();
+    for entity in &mut document.sketches.spatial_entities {
+        entity.sketch = sketch.clone();
+    }
+    document.occurrences[0].prototype = component("n");
+    document.occurrences[0].transform = turned();
+    document.component = Some(component("n"));
+    document.records.design_parameter_scopes[0].operand_places = vec![DesignProfilePlaces {
+        group_record_index: 100,
+        own: turned_place(&["1"]),
+        source: place(&[], 0.0),
+    }];
+    document
+}
+
+/// The normal of the Sketch plane is the Z axis of the root component, which is
+/// the Y axis of the turned component.
+#[test]
+fn the_sweep_of_spatial_curves_of_another_component_lies_in_the_component_of_the_split() {
+    let (stated, method) = face_split_of(
+        with_curves_of_the_root_component,
+        1,
+        0,
+        StoredVector::Absent,
+    );
+    assert!(stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
+    let SplitMethod::Project(projected) = &method else {
+        panic!("a projection: {method:?}")
+    };
+    let ProjectionDirection::Along(along) = projected.as_ref() else {
+        panic!("a direction: {projected:?}")
+    };
+    let direction = *along.resolved.unwrap().as_raw();
+    assert!(
+        (direction - Vector3::new(0.0, 1.0, 0.0)).norm() < 1e-12,
+        "{direction:?}"
+    );
+    let FeatureOperation::Split(split) = &stated.operation else {
+        panic!("split")
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Geometry { tools, .. },
+        ..
+    } = &split.mode
+    else {
+        panic!("geometry tools")
+    };
+    assert_eq!(picks(tools).len(), 2);
+    assert!(picks(tools).iter().all(|pick| pick.context.is_some()));
 }

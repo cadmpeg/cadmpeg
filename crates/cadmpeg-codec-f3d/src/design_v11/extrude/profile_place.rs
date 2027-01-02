@@ -7,13 +7,14 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::names::NativeNameValue;
-use cadmpeg_ir::design::ops::body::{Split, SplitMode, SplitTool};
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::ops::body::{Split, SplitMethod, SplitMode, SplitTool};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, NativeOwner, OrderedSelection, PickContext, PickTarget, Picked, Picks,
     Selection,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
 
 use super::super::body::Source;
@@ -23,6 +24,7 @@ use crate::design::decode::operands::limit_places::{common_places, selects_profi
 use crate::loss::F3dLossCode;
 use crate::xref::operation_pose::agree;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::feature::split_face::DesignSplitFaceMethod;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
@@ -36,19 +38,21 @@ enum Placed {
     Tool,
 }
 
+/// State the component of the Sketch of `profile`. Returns the placement that
+/// takes the Sketch into the component of the Extrude, where the Extrude states it.
 pub(super) fn state(
     profile: &mut OrderedSelection,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
-) {
+) -> Option<Transform> {
     let stored = source.scope.extrude_profile_places();
     let Picks::Named(members) = &profile.picks else {
-        return;
+        return None;
     };
     let picks = members.as_slice();
     // The Extrude itself owns the sketch of a cap profile.
     if stored.is_empty() || source.scope.extrude_cap_profile().is_some() {
-        return;
+        return None;
     }
     let groups = source.read.groups(source.scope).iter();
     let count = groups.filter(|group| selects_profile(group)).count();
@@ -56,8 +60,7 @@ pub(super) fn state(
     if lacks_component(picks, source) {
         let covered = stored.iter().filter(|_| common.is_some());
         let covered = covered.collect::<Vec<_>>();
-        state_without_component(stored, &covered, picks, (HOLDER, native_options), source);
-        return;
+        return state_without_component(stored, &covered, picks, (HOLDER, native_options), source);
     }
     let reach =
         common.and_then(|places| source.read.profile_reach(places, source.component, picks));
@@ -65,15 +68,15 @@ pub(super) fn state(
         if !needs_no_context(stored, picks, source) {
             source.unread.push(HOLDER);
         }
-        return;
+        return None;
     };
-    if let Some(context) = place(&reach, (HOLDER, Placed::Profile), native_options, source) {
-        reached(profile, &context);
-    }
+    let context = place(&reach, (HOLDER, Placed::Profile), native_options, source)?;
+    reached(profile, &context);
+    Some(reach.picked)
 }
 
 /// Whether the feature belongs to an archive member, and it or one of `picks`
-/// states no component. A pick states one through its planar Sketch.
+/// states no component. A pick states one through its Sketch.
 fn lacks_component(picks: &[Picked], source: &Source<'_>) -> bool {
     source.lacks_member_component()
         || source.is_of_member() && !source.read.sketches_state_component(picks)
@@ -83,14 +86,14 @@ fn lacks_component(picks: &[Picked], source: &Source<'_>) -> bool {
 /// the feature or its Sketch states no component. The present placements then reach no reader,
 /// and a component that stands as at the pick needs the placement as well.
 /// `covered` are the entries of `stored` for the groups of `picks`; they give
-/// one placement.
+/// one placement. Returns the placement that the feature keeps.
 fn state_without_component(
     stored: &[DesignProfilePlaces],
     covered: &[&DesignProfilePlaces],
     picks: &[Picked],
     (holder, native_options): (&'static str, &mut NativeOptions),
     source: &mut Source<'_>,
-) {
+) -> Option<Transform> {
     let sole = covered.first();
     let confirmed = sole.and_then(|places| {
         source
@@ -100,14 +103,16 @@ fn state_without_component(
     let picked = sole
         .filter(|places| confirmed != Some(false) && !coincides(places))
         .and_then(|places| places.source.placement_in(&places.own));
-    let stated = picked
-        .is_some_and(|picked| state_placement(picked, Placed::Profile, native_options, source));
+    let kept =
+        picked.filter(|picked| state_placement(*picked, Placed::Profile, native_options, source));
+    let stated = kept.is_some();
     let placed = stored
         .iter()
         .all(|places| coincides(places) || stated && covered.contains(&places));
     if !placed || confirmed == Some(false) || stated && confirmed.is_none() {
         source.unread.push(holder);
     }
+    kept
 }
 
 /// Whether the component of the selection and the component of the feature had
@@ -341,6 +346,7 @@ pub(in crate::design_v11) fn state_split(
         mode:
             SplitMode::ByTools {
                 tools: SplitTool::Geometry { tools, .. },
+                method,
                 ..
             },
         native_options,
@@ -350,9 +356,13 @@ pub(in crate::design_v11) fn state_split(
         return None;
     };
     let picks = named(tools);
-    let are_curves = picks
-        .iter()
-        .all(|pick| pick.context.is_none() && matches!(pick.target, PickTarget::SketchEntity(_)));
+    let are_curves = picks.iter().all(|pick| {
+        pick.context.is_none()
+            && matches!(
+                pick.target,
+                PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_)
+            )
+    });
     if !are_curves || lacks_component(picks, source) {
         return None;
     }
@@ -379,8 +389,37 @@ pub(in crate::design_v11) fn state_split(
     );
     if let Some(context) = context {
         reached(tools, &context);
+        if sweeps_along_normals(source) {
+            if let Some(SplitMethod::Project(direction)) = method {
+                if let ProjectionDirection::Along(along) = direction.as_mut() {
+                    along.resolved = along
+                        .resolved
+                        .and_then(|normal| placed_direction(normal, reach.picked));
+                }
+            }
+        }
     }
     Some(record)
+}
+
+/// Whether the `Split` sweeps its curves along the normals of their Sketches. It
+/// stores every other direction itself.
+fn sweeps_along_normals(source: &Source<'_>) -> bool {
+    source.scope.split_face_operation().is_some_and(|stored| {
+        matches!(
+            stored.method(),
+            DesignSplitFaceMethod::SurfaceIntersection { .. }
+        )
+    })
+}
+
+/// `direction` of the component of a Sketch in the component of the feature,
+/// where `placement` takes the one into the other.
+pub(super) fn placed_direction(
+    direction: UnitVector3,
+    placement: Transform,
+) -> Option<UnitVector3> {
+    UnitVector3::new(placement.apply_vector(*direction.as_raw())?.get())
 }
 
 /// The selection of the members of `group` in a Sweep, a Loft or a flange, with
