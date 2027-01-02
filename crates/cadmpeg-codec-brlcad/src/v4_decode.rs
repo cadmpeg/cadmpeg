@@ -281,10 +281,9 @@ fn parse_v4_solid(granule: &[u8]) -> Option<V4Object> {
             }
             if s_cgtype == V4_CGTYPE_ARB4 {
                 // Canonical ARB4 collapse: repeat vertices if trailing slots stayed zero.
-                if let [v0a, v1, v2, v3, v4, v5, v6, v7] = vertices {
-                    if [v4, v5, v6, v7].iter().all(|&p| p == v0) {
-                        vertices = [v0a, v1, v2, v3, v3, v3, v3, v3];
-                    }
+                let [v0a, v1, v2, v3, v4, v5, v6, v7] = vertices;
+                if [v4, v5, v6, v7].iter().all(|&p| p == v0) {
+                    vertices = [v0a, v1, v2, v3, v3, v3, v3, v3];
                 }
             }
             ParsedCsgPrimitive::Arb8(ParsedArb8 { vertices })

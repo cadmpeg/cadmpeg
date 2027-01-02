@@ -28,7 +28,7 @@ use crate::container::{
     RepPayloadKind, MAX_AUX_XML_BYTES, MAX_REP_XML_BYTES, MAX_ROOT_XML_BYTES,
 };
 use crate::loss::ThreeDxmlLossCode;
-use crate::materials::{MaterialCatalog, MaterialStats};
+use crate::materials::{MaterialCatalog, MaterialSink, MaterialStats};
 use crate::tessellation::{self, AppearanceCache, ParsedXmlRep, RepLowerSink};
 use crate::views;
 use crate::xml::{self, ModelInventory, RepRefRecord};
@@ -118,6 +118,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             let (stats, graph) = build_product_structure(ctx, inventory, &mut ir)?;
             structure_stats = stats;
 
+            let mut decode_sink = DecodeSink {
+                ir: &mut ir,
+                losses: &mut losses,
+                given_up: &mut given_up,
+            };
             tess_stats = lower_representations(
                 ctx,
                 root,
@@ -125,9 +130,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 inventory,
                 &graph,
                 &mut appearances,
-                &mut ir,
-                &mut losses,
-                &mut given_up,
+                &mut decode_sink,
             )?;
 
             let catalog = load_material_catalog(
@@ -135,10 +138,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 root,
                 archive_ctx,
                 inventory,
-                &mut ir,
                 &mut mat_stats,
-                &mut losses,
-                &mut given_up,
+                &mut decode_sink,
             )?;
             let mut view_sink = ViewApplySink {
                 graph: &graph,
@@ -1012,6 +1013,12 @@ fn build_product_structure(
     Ok((stats, graph))
 }
 
+struct DecodeSink<'a> {
+    ir: &'a mut CadIr,
+    losses: &'a mut Vec<LossNote>,
+    given_up: &'a mut Vec<GivenUpPart>,
+}
+
 fn lower_representations(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
@@ -1019,9 +1026,7 @@ fn lower_representations(
     inventory: &ModelInventory,
     graph: &ProductGraphMaps,
     appearances: &mut AppearanceCache,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-    given_up: &mut Vec<GivenUpPart>,
+    sink: &mut DecodeSink<'_>,
 ) -> Result<TessellationStats, CodecError> {
     let mut stats = TessellationStats::default();
     let Some(root_def_idx) = graph.root_def_index else {
@@ -1064,7 +1069,7 @@ fn lower_representations(
     // 1. Lower inline <XMLRepresentation> elements first.
     for (inline_idx, inline_rep) in inventory.inline_xml_reps.iter().enumerate() {
         if decoded_count >= MAX_DECODED_XML_REPS {
-            losses.push(
+            sink.losses.push(
                 ThreeDxmlLossCode::TessellationInvalid
                     .note("XML representation decode count cap reached"),
             );
@@ -1089,9 +1094,11 @@ fn lower_representations(
             .owner_rep_id
             .as_deref()
             .unwrap_or("inline_xml_rep");
-        if let Some(parsed) = tessellation::parse_xml_rep_str(ctx, &inline_rep.xml, label, losses)?
+        if let Some(parsed) =
+            tessellation::parse_xml_rep_str(ctx, &inline_rep.xml, label, sink.losses)?
         {
-            let Some(owner_id) = ir
+            let Some(owner_id) = sink
+                .ir
                 .model
                 .product_definitions
                 .get(owner_idx)
@@ -1101,10 +1108,10 @@ fn lower_representations(
                 continue;
             };
             let mut body_ids = Vec::new();
-            let mut sink = RepLowerSink {
+            let mut rep_sink = RepLowerSink {
                 appearances,
-                ir,
-                losses,
+                ir: sink.ir,
+                losses: sink.losses,
             };
             tessellation::lower_parsed_rep(
                 ctx,
@@ -1112,9 +1119,9 @@ fn lower_representations(
                 &owner_id,
                 &mut body_ids,
                 &format!("inline_{inline_idx}"),
-                &mut sink,
+                &mut rep_sink,
             )?;
-            if let Some(owner) = ir.model.product_definitions.get_mut(owner_idx) {
+            if let Some(owner) = sink.ir.model.product_definitions.get_mut(owner_idx) {
                 owner.bodies.extend(body_ids);
             }
             if inline_rep.owner_rep_id.is_some()
@@ -1163,7 +1170,7 @@ fn lower_representations(
             continue;
         }
         if decoded_count >= MAX_DECODED_XML_REPS {
-            losses.push(
+            sink.losses.push(
                 ThreeDxmlLossCode::TessellationInvalid
                     .note("XML representation decode count cap reached"),
             );
@@ -1173,7 +1180,8 @@ fn lower_representations(
         let Some(entry) = container::resolve_member_name(snapshot, target) else {
             if is_declared_xml_tess {
                 increment_u64(&mut stats.missing_or_failed_xml_reps);
-                losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
+                sink.losses
+                    .push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
                     "referenced tessellated representation `{target}` is missing from the archive"
                 )));
             }
@@ -1188,8 +1196,8 @@ fn lower_representations(
                 snapshot,
                 &entry_name,
                 is_declared_xml_tess,
-                losses,
-                given_up,
+                sink.losses,
+                sink.given_up,
             )?;
             parsed_cache.insert(cache_key.clone(), parsed);
         }
@@ -1198,7 +1206,8 @@ fn lower_representations(
                 break;
             };
             decoded_count = next;
-            let Some(owner_id) = ir
+            let Some(owner_id) = sink
+                .ir
                 .model
                 .product_definitions
                 .get(def_idx)
@@ -1208,10 +1217,10 @@ fn lower_representations(
                 continue;
             };
             let mut body_ids = Vec::new();
-            let mut sink = RepLowerSink {
+            let mut rep_sink = RepLowerSink {
                 appearances,
-                ir,
-                losses,
+                ir: sink.ir,
+                losses: sink.losses,
             };
             tessellation::lower_parsed_rep(
                 ctx,
@@ -1219,9 +1228,9 @@ fn lower_representations(
                 &owner_id,
                 &mut body_ids,
                 &format!("r{assign_idx}"),
-                &mut sink,
+                &mut rep_sink,
             )?;
-            if let Some(owner) = ir.model.product_definitions.get_mut(def_idx) {
+            if let Some(owner) = sink.ir.model.product_definitions.get_mut(def_idx) {
                 owner.bodies.extend(body_ids);
             }
             if !parsed.meshes.is_empty() || !parsed.polylines.is_empty() || !parsed.had_errors {
@@ -1300,23 +1309,17 @@ fn load_material_catalog(
     root: View<'_>,
     archive_ctx: Option<(&ArchiveSnapshot<'_>, Option<&str>)>,
     inventory: &ModelInventory,
-    ir: &mut CadIr,
     mat_stats: &mut MaterialStats,
-    losses: &mut Vec<LossNote>,
-    given_up: &mut Vec<GivenUpPart>,
+    sink: &mut DecodeSink<'_>,
 ) -> Result<MaterialCatalog, CodecError> {
     let mut catalog = MaterialCatalog::default();
     let archive_snapshot = archive_ctx.map(|(snap, _)| snap);
-    catalog.ingest_inventory(
-        ctx,
-        root,
-        archive_snapshot,
-        "",
-        inventory,
-        mat_stats,
-        losses,
-        given_up,
-    )?;
+    let mut mat_sink = MaterialSink {
+        stats: mat_stats,
+        losses: sink.losses,
+        given_up: sink.given_up,
+    };
+    catalog.ingest_inventory(ctx, root, archive_snapshot, "", inventory, &mut mat_sink)?;
 
     let Some((snapshot, root_member)) = archive_ctx else {
         return Ok(catalog);
@@ -1376,7 +1379,7 @@ fn load_material_catalog(
                 ZipCompression::Stored | ZipCompression::Deflate | ZipCompression::Zstd
             )
         {
-            mat_stats.has_opaque_material_payload = true;
+            mat_sink.stats.has_opaque_material_payload = true;
             continue;
         }
         let entry_name = entry.name.clone();
@@ -1408,23 +1411,25 @@ fn load_material_catalog(
                     Some(snapshot),
                     &doc_key,
                     &aux_inv,
-                    mat_stats,
-                    losses,
-                    given_up,
+                    &mut mat_sink,
                 )?;
             }
             Err(error) => {
-                losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                mat_sink
+                    .losses
+                    .push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
                     "auxiliary material/image document `{entry_name}` could not be read: {error}"
                 )));
-                mat_stats.has_opaque_material_payload = true;
+                mat_sink.stats.has_opaque_material_payload = true;
                 let part = container::entry_part(root, snapshot, &entry_name);
-                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                mat_sink
+                    .given_up
+                    .push(ctx.give_up_part(part, Cause::Unreadable, error)?);
             }
         }
     }
 
-    catalog.extract_all_rep_images(ctx, root, Some(snapshot), ir, mat_stats, losses, given_up)?;
+    catalog.extract_all_rep_images(ctx, root, Some(snapshot), sink.ir, &mut mat_sink)?;
     Ok(catalog)
 }
 

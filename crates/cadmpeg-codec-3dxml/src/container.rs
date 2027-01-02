@@ -554,12 +554,9 @@ pub(crate) fn probe_rep_payload_kind(
             let len = slice.len().min(MAX_PAYLOAD_PROBE_BYTES);
             slice.get(..len).map(ToOwned::to_owned)
         }
-        ZipCompression::Deflate => {
-            match ctx.run_part(|| ctx.inflate_probe(stored, MAX_PAYLOAD_PROBE_BYTES, false))? {
-                Ok(head) => head,
-                Err(_) => None,
-            }
-        }
+        ZipCompression::Deflate => ctx
+            .run_part(|| ctx.inflate_probe(stored, MAX_PAYLOAD_PROBE_BYTES, false))?
+            .unwrap_or_default(),
         ZipCompression::Zstd | ZipCompression::Unsupported(_) => None,
     };
     Ok(head.as_deref().map(classify_rep_payload_bytes))
