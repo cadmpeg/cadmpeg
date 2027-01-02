@@ -851,6 +851,19 @@ journal rows and the audit rows.
 **Need.** Save one part again in each of several releases, and compare the number of each
 new entry with the release and with the message of its chain.
 
+### OM-70. Two readings of the object table of a section
+
+**Question.** Must a reader that has the class registry read any object table with the
+`base` of 14?
+
+**Known.** `siemens_nx.md` §3.4 counts the places from byte 12 of the section. The index form
+with the `base` of 14 is for a reader without the class registry: a bounded record starts two
+bytes behind its object, and record `i` has the ID of `object_id_table[i+1]`. The decoder
+reads the native object records with that form and the model objects from byte 12.
+
+**Need.** Save a part with a drawing and an assembly. Read each object table both ways, and
+compare the records, the object IDs and the references that resolve.
+
 ## 3. Assembly and material data
 
 ### AM-01. Fast-load structure stream

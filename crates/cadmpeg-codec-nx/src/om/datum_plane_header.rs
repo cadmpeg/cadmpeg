@@ -312,7 +312,7 @@ pub(crate) fn datum_plane_descriptor_reference_branch(
         record,
         form.separator(),
         form.suffix_parts(),
-        |b| CompactIndexAtom::read(b).map(|a| (a, a.raw().len())),
+        CompactIndexAtom::read_sized,
         |descriptor, object| DatumPlaneBranch::Single {
             form,
             descriptor: (descriptor, ()),
