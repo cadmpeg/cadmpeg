@@ -824,7 +824,7 @@ pub(crate) fn is_exact_chain(spans: impl IntoIterator<Item = ByteSpan>, len: Opt
     spans.first().is_some_and(|span| span.start() == 0)
         && spans
             .windows(2)
-            .all(|pair| pair[0].end() == pair[1].start())
+            .all(|pair| matches!(pair, [left, right] if left.end() == right.start()))
         && len.is_none_or(|len| spans.last().is_some_and(|span| span.end() == len))
 }
 
