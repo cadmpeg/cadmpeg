@@ -19,12 +19,14 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::physics::{PhysicsTarget, KG_PER_M3_TO_KG_PER_MM3};
 use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::report::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveReal};
 use cadmpeg_ir::CadIr;
 
 use crate::assembly::occurrence_id;
 use crate::container::DocStreams;
 use crate::feature_list::{feature_id, sketch_id};
+use crate::loss::SolidEdgeLossCode;
 use crate::psm::{cluster_entries, space_map_stream, Cluster, SpaceMap, TypeTable};
 use crate::units::MM_PER_M;
 
@@ -614,6 +616,7 @@ pub(crate) fn project<'a>(
     root_psm: Option<(&Cluster<'_>, &TypeTable)>,
     design_bodies: &[BodyId],
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let Some((_, types)) = root_psm else {
         return Ok(());
@@ -664,6 +667,16 @@ pub(crate) fn project<'a>(
         }
     }
     apply_names(root_psm, &extracted, design_bodies, ir);
+    let conflicting = [&extracted.object_names, &extracted.occurrence_names]
+        .iter()
+        .flat_map(|names| names.values())
+        .filter(|name| name.is_none())
+        .count();
+    if conflicting > 0 {
+        losses.push(SolidEdgeLossCode::AttributesNameConflict.note(format!(
+            "{conflicting} objects have names that differ between the attribute streams and were not named"
+        )));
+    }
     Ok(())
 }
 

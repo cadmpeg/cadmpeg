@@ -24,7 +24,7 @@ pub(crate) fn decode_triangulated_face_set(
     graph: &EntityGraph,
     item: &EntityRecord,
     length_to_mm: f64,
-) -> Result<RawMesh, &'static str> {
+) -> Result<(RawMesh, Option<&'static str>), &'static str> {
     let coords_id = item.ref_arg(0).ok_or("missing Coordinates reference")?;
     let raw_pts = read_point_list_3d(graph, coords_id, length_to_mm)?;
     if raw_pts.len() > MAX_MESH_VERTICES {
@@ -37,6 +37,7 @@ pub(crate) fn decode_triangulated_face_set(
         .ok_or("non-finite vertex coordinate")?;
     let vertex_count = vertices.len();
 
+    let mut unread = None;
     let normals = match item.list_arg(1) {
         Some(norm_list) if !norm_list.is_empty() => {
             let mut decoded = Vec::with_capacity(norm_list.len());
@@ -45,7 +46,12 @@ pub(crate) fn decode_triangulated_face_set(
                 let n = normalize(v).unwrap_or(v);
                 decoded.push(to_finite_vector(n).ok_or("non-finite normal vector")?);
             }
-            (decoded.len() == vertex_count).then_some(decoded)
+            if decoded.len() == vertex_count {
+                Some(decoded)
+            } else {
+                unread = Some("Normals does not state one normal for each point");
+                None
+            }
         }
         _ => None,
     };
@@ -82,7 +88,8 @@ pub(crate) fn decode_triangulated_face_set(
     if triangles.is_empty() {
         return Err("triangulated face set contains no triangles");
     }
-    over_used_points(&vertices, triangles, normals.as_deref())
+    let mesh = over_used_points(&vertices, triangles, normals.as_deref())?;
+    Ok((mesh, unread))
 }
 
 /// The row of the point list that each entry of a `PnIndex` names, or `None`

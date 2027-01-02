@@ -424,7 +424,8 @@ existing variable-table density) within `1e-6`, the decoder fills missing
 Missing feature, sketch (including sole-member `CLSID_JProfileSet`), and
 occurrence names are filled from the corresponding name sets without
 overwriting existing names; where a sketch is owned by a sketch feature, the
-name goes on the owning feature instead of the sketch. An assembly
+name goes on the owning feature instead of the sketch. An object that the name
+sets give two different names gets neither. An assembly
 physical-properties stream is
 accounted for only when all value fields are zero and fields 6..8 equal the
 identity frame. Any cluster whose schema or objects fail strict validation

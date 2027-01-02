@@ -625,7 +625,7 @@ fn read_profile_pattern(
                 ..
             } = circular.angular.spacing
             {
-                if is_full_turn(f64::from(counts[0]) * step.get(), FULL_TURN_TOLERANCE) {
+                if turns_full_circle(counts[0], step.get()) {
                     for index in &mut skipped {
                         let coordinate = u32::try_from(index.0[0])
                             .map_err(|_| "a skipped index does not fit".to_owned())?;
@@ -1472,9 +1472,13 @@ fn is_partial_clockwise(operation: &FeatureOperation, arc_direction: Option<u8>)
     else {
         return false;
     };
-    count > 1
-        && arc_direction == Some(0)
-        && !is_full_turn(f64::from(count) * step.get(), FULL_TURN_TOLERANCE)
+    count > 1 && arc_direction == Some(0) && !turns_full_circle(count, step.get())
+}
+
+/// Whether `count` copies `step` radians apart make one turn. A negative step
+/// is not read as one.
+fn turns_full_circle(count: u32, step: f64) -> bool {
+    step > 0.0 && is_full_turn(f64::from(count) * step, FULL_TURN_TOLERANCE)
 }
 
 /// The copy index of smart-pattern occurrence `result_idx + 1` in the emitted
@@ -1520,9 +1524,7 @@ fn smart_pattern_instance_index(
             }
             let coord = match arc_direction {
                 Some(1) => occ,
-                Some(0) if is_full_turn(f64::from(count) * step, FULL_TURN_TOLERANCE) => {
-                    count.checked_sub(occ)?
-                }
+                Some(0) if turns_full_circle(count, step) => count.checked_sub(occ)?,
                 _ => return None,
             };
             Some(InstanceIndex(vec![i32::try_from(coord).ok()?]))

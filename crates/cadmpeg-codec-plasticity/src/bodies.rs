@@ -361,10 +361,12 @@ fn decode_one_item(
         }
     };
     let mut reported_stop = false;
+    let mut reported_user_fields = false;
     match PrimaryRecords::read(payload) {
         Ok(Some(records)) if records.is_terminated() || !records.records().is_empty() => {
             let unread = records.unread_losses();
             if let Some(words) = unread.nonzero_user_fields {
+                reported_user_fields = true;
                 losses.push(PlasticityLossCode::BodyPartial.note(format!(
                     "item {item_idx}: {}",
                     cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(words)
@@ -477,7 +479,7 @@ fn decode_one_item(
     for fact in facts
         .primary
         .iter()
-        .filter(|fact| !fact.is_reported_by_host(false, reported_stop))
+        .filter(|fact| !fact.is_reported_by_host(reported_user_fields, reported_stop))
         .chain(&facts.native)
         .chain(&facts.transfer)
     {

@@ -432,11 +432,19 @@ fn decode_shape_representation(
         match item.type_name.as_str() {
             "IFCTRIANGULATEDFACESET" => {
                 match decode_triangulated_face_set(state.graph, item, state.length_to_mm) {
-                    Ok(mesh) => out.push(DecodedItem::Mesh {
-                        rep_id,
-                        item_id,
-                        mesh,
-                    }),
+                    Ok((mesh, unread)) => {
+                        if let Some(unread) = unread {
+                            state.losses.push(
+                                IfcLossCode::GeometryUnsupported
+                                    .note(format!("IFCTRIANGULATEDFACESET #{item_id}: {unread}")),
+                            );
+                        }
+                        out.push(DecodedItem::Mesh {
+                            rep_id,
+                            item_id,
+                            mesh,
+                        });
+                    }
                     Err(msg) => state.losses.push(
                         IfcLossCode::GeometryInvalid
                             .note(format!("IFCTRIANGULATEDFACESET #{item_id}: {msg}")),
@@ -945,7 +953,7 @@ fn eval_bool_operand(
             })
         }
         "IFCTRIANGULATEDFACESET" => match decode_triangulated_face_set(graph, item, length_to_mm) {
-            Ok(m) => BoolOutcome::Mesh(m),
+            Ok((m, _)) => BoolOutcome::Mesh(m),
             Err(e) => BoolOutcome::Invalid(e),
         },
         "IFCPOLYGONALFACESET" => match decode_polygonal_face_set(graph, item, length_to_mm) {

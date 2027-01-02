@@ -253,7 +253,7 @@ fn run_project(cfb_bytes: &[u8], design_bodies: &[BodyId], ir: &mut CadIr) -> Op
     let member = DocStreams::root(&snapshot);
     let tt_view = member.read(&ctx, "PSMtypetable").unwrap().unwrap();
     let types = TypeTable::parse(tt_view.window()).unwrap();
-    project(&ctx, &member, None, design_bodies, ir).unwrap();
+    project(&ctx, &member, None, design_bodies, ir, &mut Vec::new()).unwrap();
     // Run again with a dummy root cluster so `types` is passed.
     let _ = types;
     member.undecoded_streams_loss().map(|l| l.message)
@@ -263,6 +263,15 @@ fn run_with_empty_root(
     cfb_bytes: &[u8],
     design_bodies: &[BodyId],
     ir: &mut CadIr,
+) -> Option<String> {
+    run_with_losses(cfb_bytes, design_bodies, ir, &mut Vec::new())
+}
+
+fn run_with_losses(
+    cfb_bytes: &[u8],
+    design_bodies: &[BodyId],
+    ir: &mut CadIr,
+    losses: &mut Vec<cadmpeg_ir::report::LossNote>,
 ) -> Option<String> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
@@ -280,7 +289,15 @@ fn run_with_empty_root(
     let sm0 = SpaceMap::parse(sm0_view.window()).unwrap();
     let maps = vec![(0, sm0)];
     let c0 = Cluster::parse_many(c0_view.window(), &maps).unwrap();
-    project(&ctx, &member, Some((&c0, &types)), design_bodies, ir).unwrap();
+    project(
+        &ctx,
+        &member,
+        Some((&c0, &types)),
+        design_bodies,
+        ir,
+        losses,
+    )
+    .unwrap();
     member.undecoded_streams_loss().map(|l| l.message)
 }
 
@@ -700,7 +717,11 @@ fn an_object_that_two_streams_name_differently_stays_unnamed() {
         FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
     ));
 
-    run_with_empty_root(&bytes, &[], &mut ir);
+    let mut losses = Vec::new();
+    run_with_losses(&bytes, &[], &mut ir, &mut losses);
 
     assert_eq!(ir.design.features[0].name, None);
+    let codes: Vec<&str> = losses.iter().map(|loss| loss.code.local_code()).collect();
+    assert_eq!(codes, ["attributes.name-conflict"]);
+    assert!(losses[0].message.starts_with("1 "), "{}", losses[0].message);
 }

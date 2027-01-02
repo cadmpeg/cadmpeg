@@ -240,6 +240,7 @@ pub(crate) enum SolidEdgeLossCode {
     KernelUnverified,
     KernelSchemaFieldsAssumed,
     AttributesPending,
+    AttributesNameConflict,
     MaterialRecordUnread,
     MaterialDensityUnread,
     MaterialDensityDisagrees,
@@ -1107,6 +1108,10 @@ impl SolidEdgeLossCode {
             Self::AttributesPending => (
                 "attributes.decode-pending",
                 LossTaxonomy::AttributesNotTransferred,
+            ),
+            Self::AttributesNameConflict => (
+                "attributes.name-conflict",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::MaterialRecordUnread => (
                 "material.record-unread",

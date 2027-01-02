@@ -878,6 +878,7 @@ fn decode_one_body(
         return Ok(());
     };
     let unread = records.unread_losses();
+    let reported_user_fields = unread.nonzero_user_fields.is_some();
     if let Some(words) = unread.nonzero_user_fields {
         losses.push(Shapr3dLossCode::BodyPartial.note(format!(
             "{label}: {}",
@@ -979,7 +980,7 @@ fn decode_one_body(
     for fact in facts
         .primary
         .iter()
-        .filter(|fact| !fact.is_reported_by_host(false, reported_stop))
+        .filter(|fact| !fact.is_reported_by_host(reported_user_fields, reported_stop))
         .chain(&facts.native)
         .chain(&facts.transfer)
     {

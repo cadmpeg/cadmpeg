@@ -196,6 +196,7 @@ fn circular_partial_turn_warns_only_when_clockwise() {
         (3, 5.0 * FRAC_PI_6, 0, true),
         (6, FRAC_PI_3, 0, false),
         (1, FRAC_PI_6, 0, false),
+        (6, -FRAC_PI_3, 0, true),
     ] {
         let result = decode_directed(count, step, dir);
         let PatternLayout::Circular(CircularLayout { axis, angular, .. }) =

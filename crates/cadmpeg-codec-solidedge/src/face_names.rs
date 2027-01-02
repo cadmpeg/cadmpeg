@@ -476,28 +476,17 @@ impl ProducerLink {
 
 #[derive(Debug, Default)]
 pub(crate) struct ProducerLinks {
-    by_cid: BTreeMap<u32, ProducerLink>,
-    conflicts: BTreeSet<u32>,
+    by_cid: BTreeMap<u32, Option<ProducerLink>>,
     face_sets: BTreeSet<u32>,
 }
 
 impl ProducerLinks {
     pub(crate) fn insert(&mut self, cid: u32, link: ProducerLink) {
-        if self.conflicts.contains(&cid) {
-            return;
-        }
-        if let Some(existing) = self.by_cid.get(&cid) {
-            if existing != &link {
-                self.by_cid.remove(&cid);
-                self.conflicts.insert(cid);
-            }
-            return;
-        }
-        self.by_cid.insert(cid, link);
+        insert_consistent(&mut self.by_cid, cid, link);
     }
 
     pub(crate) fn get(&self, cid: u32) -> Option<&ProducerLink> {
-        self.by_cid.get(&cid)
+        self.by_cid.get(&cid)?.as_ref()
     }
 
     pub(crate) fn insert_face_set(&mut self, cid: u32) {
