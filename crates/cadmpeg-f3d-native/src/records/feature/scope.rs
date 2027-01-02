@@ -378,7 +378,7 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(
     deserialize_extrude_lost_members,
-    DesignExtrudeLostMembers,
+    Box<DesignExtrudeLostMembers>,
     "extrude_lost_members"
 );
 cadmpeg_core::named_optional_field!(
@@ -2496,7 +2496,7 @@ pub struct DesignExtrudeScope {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_extrude_lost_members"
     )]
-    pub extrude_lost_members: Option<DesignExtrudeLostMembers>,
+    pub extrude_lost_members: Option<Box<DesignExtrudeLostMembers>>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -4850,7 +4850,7 @@ impl DesignParameterScope {
 
     pub fn extrude_lost_members(&self) -> Option<&DesignExtrudeLostMembers> {
         self.extrude()
-            .and_then(|extrude| extrude.extrude_lost_members.as_ref())
+            .and_then(|extrude| extrude.extrude_lost_members.as_deref())
     }
 
     pub fn extrude_profile_places(&self) -> &[DesignProfilePlaces] {

@@ -26,7 +26,7 @@ fn beside_a_region() -> (Document, SketchId) {
         "record_indices": [102]
     }))
     .unwrap();
-    extrude.extrude_lost_members = Some(lost);
+    extrude.extrude_lost_members = Some(Box::new(lost));
     let region: DesignSelectedProfile = json::from_value(cadmpeg_core::json!({
         "kind": "regions",
         "value": {

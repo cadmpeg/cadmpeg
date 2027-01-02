@@ -34,7 +34,7 @@ fn holds(lost: DesignExtrudeLostMembers, members: &[u32]) -> bool {
         panic!("an Extrude scope");
     };
     *payload = Some(DesignExtrudeScope {
-        extrude_lost_members: Some(lost),
+        extrude_lost_members: Some(Box::new(lost)),
         ..DesignExtrudeScope::default()
     });
     let role = DesignConstructionOperandRole::ExtrudeProfile;

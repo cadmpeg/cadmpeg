@@ -76,7 +76,7 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], found: Vec<LostMembers>
             continue;
         };
         if let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() {
-            extrude.extrude_lost_members = Some(read.stored);
+            extrude.extrude_lost_members = Some(Box::new(read.stored));
         }
     }
 }
