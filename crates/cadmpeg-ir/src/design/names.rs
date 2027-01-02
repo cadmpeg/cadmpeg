@@ -31,6 +31,14 @@ use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 #[identities(none)]
 pub struct CodecName(String);
 
+impl crate::nodes::Nodes for CodecName {
+    fn fields<V: crate::nodes::Visit>(&mut self, _: &mut V) {}
+    fn look_fields<L: crate::nodes::Look>(&self, _: &mut L) {}
+    fn key(&self) -> Option<&str> {
+        Some(&self.0)
+    }
+}
+
 /// A static `codec:name` whose form was admitted during const evaluation:
 /// a codec id, `:`, and a name that starts with an ASCII character that is
 /// not white space.
