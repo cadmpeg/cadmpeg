@@ -135,7 +135,7 @@ walks!(shown [] WorkpieceSelection, this, visit => {
 });
 
 walks!(
-    shown [K: ConstructionKind + 'static] ProcessConstruction<K>,
+    shown [K: ConstructionKind<Value: crate::nodes::Nodes> + 'static] ProcessConstruction<K>,
     this,
     visit => {
         let Self {

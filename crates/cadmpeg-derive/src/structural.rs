@@ -533,7 +533,9 @@ fn expand_nodes(item: &Item, trait_name: &str) -> String {
                 calls.push_str(&enter(name.trim_start_matches("r#")));
             }
             let method = if read { "look" } else { "nodes" };
-            calls.push_str(&format!("{trait_name}::{method}({binding}, __visit);"));
+            for part in [trait_name, "::", method, "(", binding, ", __visit);"] {
+                calls.push_str(part);
+            }
             if name.is_some() {
                 calls.push_str(leave);
             }
