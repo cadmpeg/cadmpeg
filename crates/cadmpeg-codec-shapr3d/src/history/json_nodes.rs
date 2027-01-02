@@ -15,6 +15,10 @@ const MAX_LITERAL_DEPTH: usize = 32;
 // resource-cap: MAX_LITERAL_ITEMS = 4
 const MAX_LITERAL_ITEMS: usize = 1 << 16;
 
+pub(super) fn step_op_name(obj: &serde_json::Map<String, Value>) -> Option<&str> {
+    obj.get("functionName").and_then(Value::as_str)
+}
+
 /// Decode one JSON `HistoryTreeNodes` row into a [`HistoryNode`].
 pub(crate) fn decode_node(node_type: i64, bytes: &[u8]) -> Result<HistoryNode, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "JSON node is not valid UTF-8".to_owned())?;
@@ -40,9 +44,7 @@ pub(crate) fn decode_node(node_type: i64, bytes: &[u8]) -> Result<HistoryNode, S
                 .and_then(Value::as_str)
                 .ok_or_else(|| "JSON step node missing `stepName`".to_owned())?
                 .to_owned();
-            let op_name = obj
-                .get("functionName")
-                .and_then(Value::as_str)
+            let op_name = step_op_name(obj)
                 .ok_or_else(|| "JSON step node missing `functionName`".to_owned())?
                 .to_owned();
             let params = parse_id_array(obj.get("parameters"))?;

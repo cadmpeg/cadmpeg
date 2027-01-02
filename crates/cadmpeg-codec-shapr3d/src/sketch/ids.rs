@@ -38,7 +38,7 @@ pub(crate) fn json_id_key(value: &serde_json::Value) -> Option<String> {
 }
 
 /// The id that the field `field` of a JSON object holds.
-pub(super) fn field_id_key(
+pub(crate) fn field_id_key(
     obj: &serde_json::Map<String, serde_json::Value>,
     field: &str,
 ) -> Option<String> {

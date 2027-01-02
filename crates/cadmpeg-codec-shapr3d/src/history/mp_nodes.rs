@@ -112,7 +112,7 @@ fn decode_root_children(arr: &[MsgPackValue]) -> Result<Vec<i64>, String> {
         .unwrap_or_else(|| Err("MessagePack root node contains no child array".to_owned()))
 }
 
-fn decode_step_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
+fn step_first_str(arr: &[MsgPackValue]) -> Result<usize, String> {
     let first_str = arr
         .iter()
         .position(|item| item.as_str().is_some())
@@ -120,18 +120,24 @@ fn decode_step_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
     if first_str > 2 || !arr[..first_str].iter().all(|item| item.as_i64().is_some()) {
         return Err("MessagePack step node has invalid leading version fields".to_owned());
     }
+    Ok(first_str)
+}
+
+pub(super) fn step_op_name(arr: &[MsgPackValue]) -> Option<&str> {
+    let first_str = step_first_str(arr).ok()?;
+    arr.get(first_str.checked_add(1)?)
+        .and_then(MsgPackValue::as_str)
+}
+
+fn decode_step_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
+    let first_str = step_first_str(arr)?;
     let version = if first_str > 0 { arr[0].as_i64() } else { None };
     let secondary_version = if first_str > 1 { arr[1].as_i64() } else { None };
     let step_name = arr[first_str]
         .as_str()
         .ok_or_else(|| "MessagePack step node missing step name".to_owned())?
         .to_owned();
-    let op_name_idx = first_str
-        .checked_add(1)
-        .ok_or_else(|| "MessagePack step node index overflow".to_owned())?;
-    let op_name = arr
-        .get(op_name_idx)
-        .and_then(MsgPackValue::as_str)
+    let op_name = step_op_name(arr)
         .ok_or_else(|| "MessagePack step node missing operation name".to_owned())?
         .to_owned();
     let params_idx = first_str

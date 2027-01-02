@@ -1998,3 +1998,61 @@ fn rejects_legacy_curve_id_duplicated_across_sketches() {
         .iter()
         .any(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l)));
 }
+
+#[test]
+fn unreadable_is_broken_flags_are_reported_as_unbroken() {
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CONTROLLERS_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Int(100), "S", 0, 0.01)],
+        },
+        TableData {
+            name: "SketchElements",
+            sql: ELEMENTS_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![Field::Int(100), Field::Text(r#"{"elements":[{"id":1}]}"#)],
+            )],
+        },
+        TableData {
+            name: "ConstraintPointProperties",
+            sql: CPP_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(100),
+                    Field::Text(
+                        r#"{"locked":[],"groups":[{"id":1,"points":[1,2],"isBroken":"no"}]}"#,
+                    ),
+                ],
+            )],
+        },
+        TableData {
+            name: "Constraints",
+            sql: CONSTRAINTS_SQL,
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(5),
+                    Field::Int(100),
+                    Field::Text(r#"{"type":1,"point1":1,"point2":2}"#),
+                    Field::Null,
+                ],
+            )],
+        },
+    ]);
+    let notes: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l))
+        .map(|l| l.message.as_str())
+        .collect();
+    assert!(notes.iter().any(|m| m.contains("isBroken")), "{notes:?}");
+    assert!(notes.iter().any(|m| m.contains("IsBroken")), "{notes:?}");
+}

@@ -5,7 +5,7 @@
 mod constraints;
 mod curves;
 mod ids;
-pub(crate) use ids::json_id_key;
+pub(crate) use ids::{field_id_key, json_id_key};
 mod legacy;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1263,10 +1263,15 @@ fn read_cpp_row(
 
     if let Some(groups) = value.get("groups").and_then(Value::as_array) {
         for (group_idx, group) in groups.iter().enumerate() {
-            let broken = group
-                .get("isBroken")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let broken = match group.get("isBroken").and_then(Value::as_bool) {
+                Some(broken) => broken,
+                None => {
+                    losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
+                        "{subject} coincidence group {group_idx}: isBroken does not read; an unbroken group is assumed"
+                    )));
+                    false
+                }
+            };
             let Some(raw_points) = group.get("points").and_then(Value::as_array) else {
                 continue;
             };
@@ -1374,8 +1379,11 @@ fn read_constraint_row(
     let Some(value) = row_json(ctx, row, "Data", "Constraints.Data", &subject, losses)? else {
         return Ok(());
     };
-    let broken = row.get_bool("IsBroken").unwrap_or(false);
     let mut notes = Vec::new();
+    let broken = row.get_bool("IsBroken").unwrap_or_else(|| {
+        notes.push("IsBroken does not read; an unbroken constraint is assumed");
+        false
+    });
     let result = acc.with_refs(ir, |refs| {
         constraints::decode_constraint_row(refs, &raw_id, &value, broken, &mut notes)
     });

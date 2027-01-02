@@ -123,11 +123,10 @@ pub(crate) fn read_workspace_items_with_history(
     calls: &CallTable,
     replay: &ReplayResult,
 ) -> Result<WorkspaceItems, CodecError> {
+    let (units, units_unread) = parse_document_units(settings);
     let mut items = WorkspaceItems {
-        units: parse_document_units(settings),
-        units_unread: settings
-            .get("UISerialization")
-            .is_some_and(|raw| !raw.is_empty() && serde_json::from_str::<JsonValue>(raw).is_err()),
+        units,
+        units_unread,
         ..WorkspaceItems::default()
     };
 
@@ -544,7 +543,10 @@ fn read_json_folder_table(
                     let Some(ty) = el.get("type").and_then(JsonValue::as_i64) else {
                         continue;
                     };
-                    let Some(id) = el.get("id").and_then(crate::sketch::json_id_key) else {
+                    let Some(id) = el
+                        .as_object()
+                        .and_then(|obj| crate::sketch::field_id_key(obj, "id"))
+                    else {
                         continue;
                     };
                     children.push((id, ty));
@@ -617,19 +619,31 @@ fn read_json_folder_table(
     Ok((records, issues, outcome == ScanOutcome::Capped))
 }
 
-fn parse_document_units(settings: &BTreeMap<String, String>) -> Option<DocumentUnit> {
-    let raw = settings.get("UISerialization")?;
-    let json: JsonValue = serde_json::from_str(raw).ok()?;
-    let unit_key = json.get("WorkspaceKey")?.get("UnitKey")?.as_i64()?;
+fn parse_document_units(settings: &BTreeMap<String, String>) -> (Option<DocumentUnit>, bool) {
+    let Some(raw) = settings
+        .get("UISerialization")
+        .filter(|raw| !raw.is_empty())
+    else {
+        return (None, false);
+    };
+    let Ok(json) = serde_json::from_str::<JsonValue>(raw) else {
+        return (None, true);
+    };
+    let Some(unit_value) = json.get("WorkspaceKey").and_then(|ws| ws.get("UnitKey")) else {
+        return (None, false);
+    };
+    let Some(unit_key) = unit_value.as_i64() else {
+        return (None, true);
+    };
     let symbol = match unit_key {
         0 => UnitSymbol::Mm,
         1 => UnitSymbol::Cm,
         2 => UnitSymbol::M,
         3 => UnitSymbol::In,
         4 => UnitSymbol::Ft,
-        _ => return None,
+        _ => return (None, true),
     };
-    Some(DocumentUnit { unit_key, symbol })
+    (Some(DocumentUnit { unit_key, symbol }), false)
 }
 
 /// Apply resolved item metadata, appearances, folders, unbaked placements, and
@@ -1292,6 +1306,23 @@ mod tests {
         assert!(losses
             .iter()
             .any(|note| Shapr3dLossCode::DocumentUnitsUnreadable.matches(note)));
+        for raw in [
+            r#"{"WorkspaceKey":{"UnitKey":9}}"#,
+            r#"{"WorkspaceKey":{"UnitKey":"0"}}"#,
+        ] {
+            let settings = BTreeMap::from([("UISerialization".to_owned(), raw.to_owned())]);
+            let items = read_items(&db, &settings);
+            assert!(items.units.is_none());
+            assert!(items.units_unread, "{raw}");
+            let mut losses = Vec::new();
+            apply_to_ir(&items, &[], &mut ir, &mut losses).unwrap();
+            assert!(
+                losses
+                    .iter()
+                    .any(|note| Shapr3dLossCode::DocumentUnitsUnreadable.matches(note)),
+                "{raw}"
+            );
+        }
         ctx.finish_session().unwrap();
     }
 

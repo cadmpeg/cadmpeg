@@ -162,26 +162,18 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
             ));
         }
     } else if extent_mode == 2 {
-        if let Some(&p11_node_id) = step.params.get(11) {
-            if let Some(p11_m) = ctx
-                .tree
-                .literal(p11_node_id)
-                .and_then(TypedValue::as_length_m)
-            {
-                if p11_m.abs() > 0.0 {
-                    if let Some(len) = Length::new(p11_m * METRES_TO_MM) {
-                        insert_native_option(
-                            &mut native_options,
-                            "to_face_offset",
-                            NativeOption::Length(Dimension::Literal(len)),
-                        );
-                        extra_losses.push(step.note(
-                            Shapr3dLossCode::HistoryExtrudeOptionPartial,
-                            "extent mode 2 carries non-zero p[11] offset",
-                        ));
-                    }
-                }
-            }
+        if retain_unless(
+            ctx,
+            step,
+            11,
+            &TypedValue::Length(0.0),
+            "to_face_offset",
+            &mut native_options,
+        ) {
+            extra_losses.push(step.note(
+                Shapr3dLossCode::HistoryExtrudeOptionPartial,
+                "extent mode 2 carries non-zero p[11] offset",
+            ));
         }
         if let Some(to_face_id) = ctx.param_literal(step, 12).and_then(TypedValue::as_name_id) {
             let (target, unresolved_to_face) = ctx.select(&[to_face_id], TargetKind::Face);
@@ -344,23 +336,18 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
             ));
         }
     }
-    if let Some(p13) = ctx
-        .param_literal(step, 13)
-        .and_then(TypedValue::as_length_m)
-    {
-        if p13.abs() > 0.0 {
-            if let Some(len) = Length::new(p13 * METRES_TO_MM) {
-                insert_native_option(
-                    &mut native_options,
-                    "p13",
-                    NativeOption::Length(Dimension::Literal(len)),
-                );
-                extra_losses.push(step.note(
-                    Shapr3dLossCode::HistoryExtrudeOptionPartial,
-                    "carries non-zero length p[13]",
-                ));
-            }
-        }
+    if retain_unless(
+        ctx,
+        step,
+        13,
+        &TypedValue::Length(0.0),
+        "p13",
+        &mut native_options,
+    ) {
+        extra_losses.push(step.note(
+            Shapr3dLossCode::HistoryExtrudeOptionPartial,
+            "carries non-zero length p[13]",
+        ));
     }
     if retain_non_unset(ctx, step, 14, "p14", &mut native_options) {
         extra_losses.push(step.note(

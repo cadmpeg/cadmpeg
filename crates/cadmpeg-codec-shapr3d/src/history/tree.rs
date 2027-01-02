@@ -9,7 +9,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use serde_json::Value;
 
 use crate::loss::Shapr3dLossCode;
-use crate::msgpack::{self, MsgPackValue};
+use crate::msgpack;
 use crate::sqlite::{ScanOutcome, SqliteDb, SqliteValue};
 
 use super::json_nodes;
@@ -295,19 +295,13 @@ impl HistoryTree {
     }
 }
 
-/// The operation name of a step node that does not decode in full: the JSON
-/// `functionName`, or the second `MessagePack` string.
+/// The operation name of a step node that does not decode in full.
 fn damaged_step_op(bytes: &[u8]) -> Option<String> {
     if let Ok(value) = cadmpeg_core::serde_erase::json::from_slice::<Value>(bytes) {
-        return value.get("functionName")?.as_str().map(str::to_owned);
+        return json_nodes::step_op_name(value.as_object()?).map(str::to_owned);
     }
     let value = msgpack::decode(bytes).ok()?;
-    let name = value
-        .as_array()?
-        .iter()
-        .filter_map(MsgPackValue::as_str)
-        .nth(1)?;
-    Some(name.to_owned())
+    mp_nodes::step_op_name(value.as_array()?).map(str::to_owned)
 }
 
 /// Parse `Settings.HistorySuppressedNodes` (`{"nodes":[id, ...]}`). The flag
@@ -433,5 +427,21 @@ mod tests {
         tree.collect_ordered_entries();
         let ids: Vec<i64> = tree.steps.iter().map(|s| s.id).collect();
         assert_eq!(ids, vec![2, 4]);
+    }
+
+    #[test]
+    fn damaged_step_op_follows_mp_step_header_layout() {
+        // [1, "StepName", 42, "NotOp"]: a non-string sits between stepName and the next string.
+        let bytes = [
+            0x94, 0x01, 0xa8, b'S', b't', b'e', b'p', b'N', b'a', b'm', b'e', 42, 0xa5, b'N', b'o',
+            b't', b'O', b'p',
+        ];
+        assert_eq!(damaged_step_op(&bytes), None);
+        // [1, "StepName", "Delete", 42]: op_name sits immediately after stepName.
+        let good = [
+            0x94, 0x01, 0xa8, b'S', b't', b'e', b'p', b'N', b'a', b'm', b'e', 0xa6, b'D', b'e',
+            b'l', b'e', b't', b'e', 42,
+        ];
+        assert_eq!(damaged_step_op(&good).as_deref(), Some("Delete"));
     }
 }
