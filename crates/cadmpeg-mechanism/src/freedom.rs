@@ -10,6 +10,8 @@
 
 use std::f64::consts::FRAC_PI_3;
 
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{FrameAxis, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, JointMotion};
@@ -214,7 +216,8 @@ fn basis(from: &mut Vec<Twist>, product: impl Fn(Twist, Twist) -> f64) -> Vec<Tw
 }
 
 /// The motion that `equations` leave.
-pub(crate) fn left(equations: &[Equation]) -> Freedom {
+pub(crate) fn left(ctx: &DecodeContext<'_>, equations: &[Equation]) -> Result<Freedom, CodecError> {
+    ctx.charge_entities(u64_from_index(equations.len()), "solve mate equations")?;
     let points: Vec<Point3> = equations
         .iter()
         .flat_map(Equation::points)
@@ -262,7 +265,7 @@ pub(crate) fn left(equations: &[Equation]) -> Freedom {
         center,
         extent,
     };
-    space.joint(&turns, &slides).unwrap_or(Freedom::Unnamed)
+    Ok(space.joint(&turns, &slides).unwrap_or(Freedom::Unnamed))
 }
 
 struct Space<'a> {
