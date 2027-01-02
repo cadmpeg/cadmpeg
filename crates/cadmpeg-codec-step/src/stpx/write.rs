@@ -29,6 +29,7 @@ use std::io::{Cursor, Write};
 use cadmpeg_container::member_options;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::xml::{escaped_xml, remove_omission_marks, XmlPlace};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{FaceId, PmiId, ProductDefinitionId, SurfaceId};
@@ -334,7 +335,7 @@ pub(crate) fn write_stpx_package(
         part_files.insert(def.id.clone(), linked);
     }
 
-    let xml_doc = render_xml_document(XmlRenderInput {
+    let mut xml_doc = render_xml_document(XmlRenderInput {
         ir,
         profile,
         schema_version,
@@ -351,6 +352,14 @@ pub(crate) fn write_stpx_package(
         losses: &mut losses,
         pmi_edition_losses_recorded,
     })?;
+
+    if remove_omission_marks(&mut xml_doc) {
+        losses.push(
+            StepLossCode::TextCharactersOmitted.note(
+                "a text holds characters that XML 1.0 has no form for; the document omits them",
+            ),
+        );
+    }
 
     let bytes = if opts.xml.standalone_xml {
         xml_doc.into_bytes()
@@ -2024,29 +2033,9 @@ fn fmt_num(value: f64) -> String {
 }
 
 fn escape_xml_text(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    escaped_xml(raw, XmlPlace::Content)
 }
 
 fn escape_xml_attr(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    escaped_xml(raw, XmlPlace::Attribute)
 }

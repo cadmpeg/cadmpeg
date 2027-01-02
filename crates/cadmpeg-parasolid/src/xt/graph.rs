@@ -9,6 +9,7 @@
 //!
 //! A Deltas stream keeps its sequential record owner and an empty semantic
 //! view, so its physical events stay separable from partition semantics.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -243,10 +244,20 @@ impl<'a> ParsedStreams<'a> {
         } else {
             None
         };
-        let mut parsed = Vec::with_capacity(streams.len());
+        let mut parsed = Vec::new();
+        parsed
+            .try_reserve_exact(streams.len())
+            .map_err(|_| CodecError::Malformed("Parasolid stream list allocation failed".into()))?;
         for (ordinal, stream) in streams.iter().enumerate() {
             let (source, deltas) = match &mut topology {
-                Some(topology) => (topology[ordinal].source, topology[ordinal].deltas.take()),
+                Some(topology) => {
+                    let entry = topology.get_mut(ordinal).ok_or_else(|| {
+                        CodecError::Malformed(
+                            "Parasolid topology stream index out of bounds".into(),
+                        )
+                    })?;
+                    (entry.source, entry.deltas.take())
+                }
                 None if stream.kind == XtKind::Deltas => (&[][..], None),
                 None => (stream.bytes, None),
             };

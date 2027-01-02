@@ -705,6 +705,7 @@ fn point_line(
         b: entity("Sketch-0"),
         along: None,
         doubled,
+        sides: None,
         value,
     }
 }
@@ -876,6 +877,7 @@ fn circle_rectangle(radius: f64, left: f64, right: f64, height: f64) -> CadIr {
             b: entity("right"),
             along: Some(DistanceAxis::Horizontal),
             doubled: None,
+            sides: None,
             value: mm(right),
         },
     );
@@ -892,6 +894,7 @@ fn circle_rectangle(radius: f64, left: f64, right: f64, height: f64) -> CadIr {
             b: entity("Sketch-1"),
             along: None,
             doubled: None,
+            sides: None,
             value: mm(height),
         },
     );
@@ -911,6 +914,7 @@ fn circle_edge_distances_edit_and_keep_their_regime() {
             b: entity("Sketch-0"),
             along: None,
             doubled: None,
+            sides: None,
             value: gap,
         },
     );
@@ -942,6 +946,7 @@ fn circle_edge_distances_edit_and_keep_their_regime() {
             b: entity("Sketch-0"),
             along: None,
             doubled: None,
+            sides: None,
             value: gap,
         },
     );
@@ -984,6 +989,7 @@ fn circle_edge_distances_edit_and_keep_their_regime() {
             b: entity("Sketch-1"),
             along: None,
             doubled: None,
+            sides: None,
             value: gap,
         },
     );
@@ -1306,6 +1312,7 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
             b: entity("Sketch-0"),
             along: None,
             doubled: None,
+            sides: None,
             value: mm(5.0),
         },
     );
@@ -1335,6 +1342,7 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
             b: entity("Sketch-0"),
             along: None,
             doubled: None,
+            sides: None,
             value: mm(0.0),
         },
     );
@@ -1359,6 +1367,7 @@ fn ambiguous_circle_edge_gaps_and_self_circle_are_refused() {
             b: entity("Sketch-0"),
             along: None,
             doubled: None,
+            sides: None,
             value: mm(0.0),
         },
     );

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Kernel prologues of `Brep Data` records.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_core::decode::{ParseError, View};

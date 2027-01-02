@@ -14,7 +14,7 @@ use cadmpeg_ir::numeric::planar::ray_crosses;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::tessellation::Tessellation;
-use cadmpeg_ir::topology::{Face, Sense};
+use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::transform::Transform;
 
 use crate::frame::Frame;
@@ -541,11 +541,7 @@ fn evidence(
         let mut cap = Cap {
             origin: origin.get(),
             normal: *normal.as_raw(),
-            sense: if face.sense == Sense::Reversed {
-                -1.0
-            } else {
-                1.0
-            },
+            sense: face.sense.sign(),
             vertices: Vec::new(),
             triangles: Vec::new(),
             triangle_bounds: None,

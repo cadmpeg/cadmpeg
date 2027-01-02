@@ -361,16 +361,20 @@ pub enum CaveatCode {
     MeasureProvenanceNotRecorded,
     /// The decode report states that no geometry was transferred.
     MeasureGeometryNotTransferred,
+    /// A record that the document does not state in full leaves the values of
+    /// an instance open.
+    InstanceUnsettled,
 }
 
 impl CaveatCode {
     /// Every caveat, in declaration order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::BoundaryRingOrder,
         Self::BoundaryPcurveOrder,
         Self::OrientationUnconfirmed,
         Self::MeasureProvenanceNotRecorded,
         Self::MeasureGeometryNotTransferred,
+        Self::InstanceUnsettled,
     ];
 
     /// The pinned `family.detail` string.
@@ -382,6 +386,7 @@ impl CaveatCode {
             Self::OrientationUnconfirmed => "orientation.unconfirmed",
             Self::MeasureProvenanceNotRecorded => "measure.provenance-not-recorded",
             Self::MeasureGeometryNotTransferred => "measure.geometry-not-transferred",
+            Self::InstanceUnsettled => "instance.unsettled",
         }
     }
 
@@ -393,7 +398,7 @@ impl CaveatCode {
             | Self::BoundaryPcurveOrder
             | Self::MeasureGeometryNotTransferred => Category::Input,
             Self::OrientationUnconfirmed => Category::Unsupported,
-            Self::MeasureProvenanceNotRecorded => Category::Undefined,
+            Self::MeasureProvenanceNotRecorded | Self::InstanceUnsettled => Category::Undefined,
         }
     }
 }
@@ -431,11 +436,13 @@ pub enum CompareCause {
     IncompleteDecode,
     /// A trimmed surface could not be verified.
     SurfaceUnverified,
+    /// A document leaves an instance open, or states no placement for one.
+    InstanceUnsettled,
 }
 
 impl CompareCause {
     /// Every cause, in declaration order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::OccurrencePlacement,
         Self::Unavailable,
         Self::AmbiguousClass,
@@ -446,6 +453,7 @@ impl CompareCause {
         Self::SignaturePair,
         Self::IncompleteDecode,
         Self::SurfaceUnverified,
+        Self::InstanceUnsettled,
     ];
 
     /// The pinned `family.detail` string.
@@ -462,6 +470,7 @@ impl CompareCause {
             Self::SignaturePair => "compare.signature-pair",
             Self::IncompleteDecode => "compare.incomplete-decode",
             Self::SurfaceUnverified => "compare.surface-unverified",
+            Self::InstanceUnsettled => "compare.instance-unsettled",
         }
     }
 }
@@ -544,6 +553,7 @@ mod tests {
             ("orientation.unconfirmed", "unsupported"),
             ("measure.provenance-not-recorded", "undefined"),
             ("measure.geometry-not-transferred", "input"),
+            ("instance.unsettled", "undefined"),
         ];
         for (code, (text, category)) in CaveatCode::ALL.into_iter().zip(expected) {
             assert_eq!(code.code(), text);
@@ -564,6 +574,7 @@ mod tests {
             "compare.signature-pair",
             "compare.incomplete-decode",
             "compare.surface-unverified",
+            "compare.instance-unsettled",
         ];
         assert_eq!(CompareCause::ALL.len(), expected.len());
         for (cause, text) in CompareCause::ALL.into_iter().zip(expected) {

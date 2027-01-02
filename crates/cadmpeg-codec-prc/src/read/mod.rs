@@ -2,6 +2,8 @@
 //! ISO 14739-1 section readers decoding compressed bitstreams into typed
 //! [`crate::model`] values without CADIR lowering.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 pub(crate) mod common;
 pub(crate) mod extra_geometry;
@@ -15,8 +17,9 @@ mod tests;
 pub(crate) mod tree;
 
 use cadmpeg_container::compression::inflate_zlib_member;
-use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::bits::schema::SchemaTable;
 use crate::bits::{BitError, BitReader};
@@ -31,6 +34,7 @@ pub(crate) fn read_stream(
     stream: View<'_>,
     header: &PrcHeader,
     structure_spans: &[Vec<SectionSpan>],
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<PrcStreamModel, CodecError> {
     let mut model = PrcStreamModel {
         minimal_version_for_read: header.minimal_version_for_read,
@@ -63,7 +67,9 @@ pub(crate) fn read_stream(
         for &span in spans {
             match span.kind {
                 SectionKind::Header => {
-                    match prc::parse_structure_header(stream, span.start, span.end) {
+                    match ctx
+                        .run_part(|| prc::parse_structure_header(stream, span.start, span.end))?
+                    {
                         Ok(local) => {
                             fs.minimal_version_for_read = local.minimal_version_for_read;
                             fs.authoring_version = local.authoring_version;
@@ -73,12 +79,19 @@ pub(crate) fn read_stream(
                                 .map(|b| (b.offset, b.size))
                                 .collect();
                         }
-                        Err(err @ CodecError::ResourceLimit(_)) => return Err(err),
-                        Err(err) => model.sections.push(SectionReadReport::failed(
-                            Some(fs_idx),
-                            "header",
-                            err.to_string(),
-                        )),
+                        Err(err) => {
+                            let reason = err.to_string();
+                            let extent = span_view(stream, span).unwrap_or(stream);
+                            let part = Part::new("prc", "section", extent, [ArenaClass::Model])
+                                .named(format!("file-structure[{fs_idx}]/header"))
+                                .digest_only();
+                            given_up.push(ctx.give_up_part(part, Cause::Unreadable, err)?);
+                            model.sections.push(SectionReadReport::failed(
+                                Some(fs_idx),
+                                "header",
+                                reason,
+                            ));
+                        }
                     }
                 }
                 SectionKind::Globals if span.len() > 0 => globals_span = Some(span),
@@ -98,6 +111,10 @@ pub(crate) fn read_stream(
         };
         // The globals section defines the schema the later sections use.
         schema.clear();
+        let mut section_out = SectionOut {
+            reports: &mut model.sections,
+            given_up,
+        };
         if let Some(span) = globals_span {
             let bytes = span_view(stream, span);
             if let Some(globals) = read_section(
@@ -105,7 +122,7 @@ pub(crate) fn read_stream(
                 bytes,
                 Some(fs_idx),
                 "globals",
-                &mut model.sections,
+                &mut section_out,
                 |reader| {
                     let mut rctx = common::ReadCtx::new(version, &mut schema, ctx);
                     Ok((globals::read_globals(reader, &mut rctx)?, None))
@@ -121,7 +138,7 @@ pub(crate) fn read_stream(
                 span_view(stream, span),
                 Some(fs_idx),
                 "tree",
-                &mut model.sections,
+                &mut section_out,
                 |reader| {
                     let mut rctx = common::ReadCtx::new(version, &mut schema, ctx);
                     Ok((tree::read_tree(reader, &mut rctx)?, None))
@@ -134,7 +151,7 @@ pub(crate) fn read_stream(
                 span_view(stream, span),
                 Some(fs_idx),
                 "tessellation",
-                &mut model.sections,
+                &mut section_out,
                 |reader| {
                     let mut rctx = common::ReadCtx::new(version, &mut schema, ctx);
                     let parsed = tess::read_file_structure_tessellation(reader, &mut rctx)?;
@@ -152,7 +169,7 @@ pub(crate) fn read_stream(
                 span_view(stream, span),
                 Some(fs_idx),
                 "geometry",
-                &mut model.sections,
+                &mut section_out,
                 |reader| {
                     let mut rctx = common::ReadCtx::new(version, &mut schema, ctx);
                     let parsed = geom::read_geometry(reader, &mut rctx)?;
@@ -167,7 +184,7 @@ pub(crate) fn read_stream(
                 span_view(stream, span),
                 Some(fs_idx),
                 "extra-geometry",
-                &mut model.sections,
+                &mut section_out,
                 |reader| {
                     let mut rctx = common::ReadCtx::new(version, &mut schema, ctx);
                     Ok((
@@ -185,12 +202,16 @@ pub(crate) fn read_stream(
     let model_file = prc::model_file_span(header, stream.window().len())
         .ok()
         .and_then(|(start, end)| prc::relative_child(stream, start, end));
+    let mut section_out = SectionOut {
+        reports: &mut model.sections,
+        given_up,
+    };
     if let Some(parsed) = read_section(
         ctx,
         model_file,
         None,
         "model-file",
-        &mut model.sections,
+        &mut section_out,
         |reader| {
             let mut rctx = common::ReadCtx::new(header.authoring_version, &mut schema, ctx);
             Ok((
@@ -206,6 +227,11 @@ pub(crate) fn read_stream(
     Ok(model)
 }
 
+struct SectionOut<'a> {
+    reports: &'a mut Vec<SectionReadReport>,
+    given_up: &'a mut Vec<GivenUpPart>,
+}
+
 fn span_view(stream: View<'_>, span: SectionSpan) -> Option<View<'_>> {
     prc::relative_child(stream, span.start, span.end)
 }
@@ -214,35 +240,68 @@ fn span_view(stream: View<'_>, span: SectionSpan) -> Option<View<'_>> {
 /// far the reader got.
 ///
 /// `parse` returns the section value together with a note when it left a known
-/// part of the section unread. A section that cannot be inflated or parsed
-/// yields `None` and a report that says why; only a resource limit is an error.
+/// part of the section unread. Both inflation and parsing run inside
+/// [`DecodeContext::run_part`] so a Part-scoped refusal or damaged section
+/// never fuses or aborts the whole file; Session-scoped limits and I/O errors
+/// propagate.
 fn read_section<T>(
     ctx: &DecodeContext<'_>,
     compressed: Option<View<'_>>,
     file_structure: Option<usize>,
     section: &'static str,
-    reports: &mut Vec<SectionReadReport>,
+    out: &mut SectionOut<'_>,
     parse: impl FnOnce(&mut BitReader<'_>) -> Result<(T, Option<String>), BitError>,
 ) -> Result<Option<T>, CodecError> {
-    let failed = |reports: &mut Vec<SectionReadReport>, error: String| {
-        reports.push(SectionReadReport::failed(file_structure, section, error));
-        Ok(None)
-    };
+    let section_label = file_structure.map_or_else(
+        || section.to_owned(),
+        |idx| format!("file-structure[{idx}]/{section}"),
+    );
     let Some(compressed) = compressed else {
-        return failed(reports, "section span lies outside the stream".to_owned());
+        out.reports.push(SectionReadReport::failed(
+            file_structure,
+            section,
+            "section span lies outside the stream".to_owned(),
+        ));
+        return Ok(None);
     };
-    let expanded = match inflate_zlib_member(ctx, compressed, ExpandSpec::Unknown) {
-        Ok((expanded, _)) => expanded,
-        Err(err @ CodecError::ResourceLimit(_)) => return Err(err),
-        Err(err) => return failed(reports, format!("zlib: {err}")),
-    };
+    let expanded =
+        match ctx.run_part(|| inflate_zlib_member(ctx, compressed, ExpandSpec::Unknown))? {
+            Ok((expanded, _)) => expanded,
+            Err(err) => {
+                let reason = err.to_string();
+                let part = Part::new("prc", "section", compressed, [ArenaClass::Model])
+                    .named(section_label)
+                    .digest_only();
+                out.given_up
+                    .push(ctx.give_up_part(part, Cause::Unreadable, err)?);
+                out.reports.push(SectionReadReport::failed(
+                    file_structure,
+                    section,
+                    format!("zlib: {reason}"),
+                ));
+                return Ok(None);
+            }
+        };
     let mut reader = BitReader::new(expanded.window());
-    let (value, error) = match parse(&mut reader) {
-        Ok((value, note)) => (Some(value), note),
-        Err(BitError::Limit(limit @ CodecError::ResourceLimit(_))) => return Err(limit),
-        Err(err) => (None, Some(err.to_string())),
+    let parsed = ctx.run_part(|| match parse(&mut reader) {
+        Ok(ok) => Ok(Ok(ok)),
+        Err(BitError::Limit(limit)) => Err(limit),
+        Err(err) => Ok(Err(err)),
+    })?;
+    let (value, error) = match parsed {
+        Ok(Ok((value, note))) => (Some(value), note),
+        Ok(Err(err)) => (None, Some(err.to_string())),
+        Err(err) => {
+            let reason = err.to_string();
+            let part = Part::new("prc", "section", compressed, [ArenaClass::Model])
+                .named(section_label)
+                .digest_only();
+            out.given_up
+                .push(ctx.give_up_part(part, Cause::Unreadable, err)?);
+            (None, Some(reason))
+        }
     };
-    reports.push(SectionReadReport {
+    out.reports.push(SectionReadReport {
         file_structure,
         section,
         total_bits: reader.total_bits(),
