@@ -879,7 +879,6 @@ impl HoistedFoot {
         solved: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
         point: cadmpeg_ir::math::Point3,
     ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
-        use cadmpeg_ir::math::portable::Portable;
         use cadmpeg_ir::math::{Point3, Vector3};
         let validate_foot = |foot: Point3, normal: Vector3| -> Option<(Point3, Vector3)> {
             let foot = FinitePoint3::new(foot)?.get();
