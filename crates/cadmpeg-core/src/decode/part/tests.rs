@@ -35,7 +35,7 @@ fn a_per_expansion_refusal_gives_up_the_part_without_refunding_the_session() {
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::default();
     policy.limits.max_decompressed_bytes_per_expand = 4;
-    policy.limits.max_decompressed_bytes_total = 4;
+    policy.limits.max_decompressed_bytes_total = 5;
     let (ctx, _) =
         DecodeContext::from_root_bytes(b"compressed source", &arena, &policy).expect("root");
     let first = ctx
@@ -51,21 +51,70 @@ fn a_per_expansion_refusal_gives_up_the_part_without_refunding_the_session() {
     assert_eq!(ctx.resource_refusal(), None);
     let second = ctx
         .run_part(|| {
-            let mut writer = ctx.begin_expand(ExpandSpec::Exact(1))?;
-            writer.write(b"x")?;
+            let mut writer = ctx.begin_expand(ExpandSpec::Exact(2))?;
+            writer.write(b"xy")?;
             Ok(writer.finalize()?.window().to_vec())
         })
-        .expect("one byte of the session allowance remains");
-    assert_eq!(second.expect("decoded"), b"x");
+        .expect("two bytes of the session allowance remain");
+    assert_eq!(second.expect("decoded"), b"xy");
     let error = ctx
         .run_part(|| ctx.begin_expand(ExpandSpec::Exact(1)).map(drop))
         .expect_err("the session allowance is spent");
     assert!(
-        matches!(error, CodecError::ResourceLimit(limit) if limit.scope == LimitScope::Session && limit.dimension == ResourceDimension::DecompressedBytes && limit.used == 4)
+        matches!(error, CodecError::ResourceLimit(limit) if limit.scope == LimitScope::Session && limit.dimension == ResourceDimension::DecompressedBytes && limit.used == 5)
     );
     assert!(
         matches!(ctx.finish_session(), Err(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session)
     );
+}
+
+#[test]
+fn session_decompression_ceiling_takes_precedence_over_per_expand() {
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_decompressed_bytes_total = 0;
+    policy.limits.max_decompressed_bytes_per_expand = 0;
+
+    let exact_arena = DecodeArena::new();
+    let (exact_ctx, _) = DecodeContext::from_root_bytes(b"x", &exact_arena, &policy).expect("root");
+    let exact_err = exact_ctx
+        .run_part(|| exact_ctx.begin_expand(ExpandSpec::Exact(1)).map(drop))
+        .expect_err("total ceiling must escape run_part even when per-expand is also zero");
+    assert!(matches!(
+        exact_err,
+        CodecError::ResourceLimit(limit)
+            if limit.scope == LimitScope::Session
+                && limit.dimension == ResourceDimension::DecompressedBytes
+                && limit.limit == 0
+                && limit.used == 0
+                && limit.additional == 1
+    ));
+    assert!(matches!(
+        exact_ctx.finish_session(),
+        Err(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+
+    let stream_arena = DecodeArena::new();
+    let (stream_ctx, _) =
+        DecodeContext::from_root_bytes(b"x", &stream_arena, &policy).expect("root");
+    let stream_err = stream_ctx
+        .run_part(|| {
+            let mut writer = stream_ctx.begin_expand(ExpandSpec::Unknown)?;
+            writer.write(b"x")
+        })
+        .expect_err("total ceiling must escape run_part on incremental write too");
+    assert!(matches!(
+        stream_err,
+        CodecError::ResourceLimit(limit)
+            if limit.scope == LimitScope::Session
+                && limit.dimension == ResourceDimension::DecompressedBytes
+                && limit.limit == 0
+                && limit.used == 0
+                && limit.additional == 1
+    ));
+    assert!(matches!(
+        stream_ctx.finish_session(),
+        Err(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
 }
 
 #[test]
