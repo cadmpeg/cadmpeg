@@ -441,7 +441,10 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
             if path.ends_with("features.json") {
                 let mut later = response["features"][1].clone();
                 later["featureId"] = json!("later");
-                response["features"].as_array_mut().unwrap().push(later);
+                let features = response["features"].as_array_mut().unwrap();
+                features.push(later);
+                let bar = features.len();
+                response["rollbackIndex"] = json!(bar);
             }
         },
     );
