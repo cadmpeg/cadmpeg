@@ -4594,6 +4594,7 @@ fn scan_primitives_isolated(
     })
 }
 
+#[cfg(test)]
 fn scan_primitives(
     ctx: &DecodeContext<'_>,
     expanded_sections: &[ExpandedSection],
