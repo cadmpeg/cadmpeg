@@ -463,6 +463,65 @@ impl<'a> ModelTables<'a> {
         )
     }
 
+    /// STEP does not carry local edge tolerances. Check whether the
+    /// vertices are attainable on both splines with the representation's
+    /// allowance. The declared range may overhang the actual edge.
+    fn spline_end_miss(
+        &self,
+        ctx: &DecodeContext<'_>,
+        edge: &Edge,
+        use_: PcurveUse<'_>,
+    ) -> Result<bool, cadmpeg_core::CodecError> {
+        use crate::reader::topology::{
+            curve_parameter_near_point, pcurve_selection_seeds, pcurve_surface_closest,
+        };
+        let bound = cadmpeg_ir::units::COINCIDENCE_TOLERANCE.max(self.ir.tolerances.linear.get());
+        if edge.tolerance.is_none_or(|t| t.get() <= bound) {
+            return Ok(false);
+        }
+        let vertex = |id: &cadmpeg_ir::ids::VertexId| {
+            let v = self.vertices.get(id.as_str())?;
+            Some(self.points.get(v.point.as_str())?.position().get())
+        };
+        let (Some(a), Some(b), Some(curve), Some(range), Some(pc), Some(surface)) = (
+            edge.start().and_then(vertex),
+            edge.end().and_then(vertex),
+            edge.curve().and_then(|id| self.curves.get(id.as_str())),
+            edge.param_range(),
+            self.pcurves.get(use_.use_.pcurve.as_str()),
+            self.surfaces.get(use_.surface),
+        ) else {
+            return Ok(false);
+        };
+        if !matches!(curve.geometry.solved(), Some(SolvedCurveGeometry::Nurbs(_)))
+            || !matches!(pc.geometry, PcurveGeometry::Nurbs { .. })
+            || use_.use_.parameter_range.is_none()
+        {
+            return Ok(false);
+        }
+        let index = &self.model_index;
+        let [lo, hi] = range.get();
+        let seeds =
+            pcurve_selection_seeds(index, &surface.id, &pc.geometry, &surface.geometry, ctx)?;
+        for point in [a, b] {
+            if pcurve_surface_closest(ctx, index, &surface.id, &pc.geometry, point, &seeds)?
+                .is_some_and(|(gap, _)| gap > bound)
+                || curve_parameter_near_point(
+                    ctx,
+                    index,
+                    &curve.id,
+                    point,
+                    &[lo, hi, lo.midpoint(hi), 0., 1., -1.],
+                    bound,
+                )?
+                .is_none()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn directed_use_range(
         &self,
         context: &DecodeContext<'_>,
@@ -2141,6 +2200,20 @@ fn emit_edge_curve_with<'a, S: EmitStore<'a>>(
                 ),
             ),
             None => {}
+        }
+        match s.tables().spline_end_miss(s.context(), edge, use_) {
+            Ok(true) => {
+                s.loss(
+                    StepLossCode::PcurveCarrierUnwritable,
+                    format!("face {face_id} pcurve {pcurve_id} was omitted because the spline pair could not reproduce the edge vertices within STEP coincidence"),
+                );
+                continue;
+            }
+            Err(error) => {
+                s.record_fatal_error(error);
+                return None;
+            }
+            Ok(false) => {}
         }
         let mark = s.emitter().non_finite_mark();
         let pcurve = emit_pcurve_with(s, use_, edge);

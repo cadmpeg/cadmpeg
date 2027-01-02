@@ -1880,3 +1880,114 @@ fn a_loop_out_of_order_with_more_than_one_walk_is_reported() {
         LoopBoundary::Ring(LoopRing::new(uses, Vec::new()).expect("a ring"));
     assert!(reported(&ir));
 }
+
+#[test]
+fn local_spline_tolerance_does_not_transfer_to_step_edge_vertices() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    // A collinear overhang still contains the vertex. A lateral gap does not.
+    for (space_gap, image_gap, overhang, keep) in [
+        (0., 0., 0., true),
+        (0., 0.03, 0., false),
+        (0.03, 0., 0., false),
+        (0., 0., 0.03, true),
+    ] {
+        let (mut ir, index) = cube_face_on_a_sum_surface(None);
+        let surface = &ir.geometry.faces[index].surface;
+        ir.geometry
+            .surfaces
+            .iter_mut()
+            .find(|s| s.id == *surface)
+            .unwrap()
+            .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0., 0., 0.),
+                Vector3::new(0., 0., 1.),
+                Vector3::new(1., 0., 0.),
+            )
+            .unwrap(),
+        ));
+        let pc = ir
+            .geometry
+            .pcurves
+            .iter_mut()
+            .find(|p| p.id.as_str() == "test:model:pcurve#side1")
+            .unwrap();
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter()
+            .find(|c| c.pcurves.iter().any(|p| p.pcurve == pc.id))
+            .unwrap();
+        let range = coedge.pcurves[0].parameter_range.unwrap().endpoints();
+        let PcurveGeometry::Line(line) = &pc.geometry else {
+            panic!("expected a straight trim")
+        };
+        let a = line.origin().get();
+        let dir = line.direction();
+        let b = Point2::new(
+            a.u + dir.as_raw().u * range[1],
+            a.v + dir.as_raw().v * range[1],
+        );
+        let first = Point2::new(
+            a.u - overhang * dir.as_raw().u,
+            a.v - overhang * dir.as_raw().v,
+        );
+        let image = Point2::new(
+            first.u - image_gap * dir.as_raw().v,
+            first.v + image_gap * dir.as_raw().u,
+        );
+        let knots = vec![0., 0., range[1], range[1]];
+        pc.geometry = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(1, knots.clone(), vec![image, b], None, false).unwrap(),
+        };
+        let edge = ir
+            .geometry
+            .edges
+            .iter_mut()
+            .find(|e| e.id == coedge.edge)
+            .unwrap();
+        let curve = edge.curve().unwrap().clone();
+        edge.carrier = EdgeCarrier::new(Some(curve.clone()), Some(range)).unwrap();
+        edge.tolerance = PositiveLength::new(0.05);
+        ir.geometry
+            .curves
+            .iter_mut()
+            .find(|c| c.id == curve)
+            .unwrap()
+            .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                1,
+                knots,
+                vec![
+                    Point3::new(first.u, first.v, space_gap),
+                    Point3::new(b.u, b.v, 0.),
+                ],
+                None,
+                false,
+            )
+            .unwrap(),
+        ));
+        let (step, report) = written_step(&ir, StepSchema::Ap214);
+        assert_eq!(step.matches("EDGE_CURVE(").count(), 12);
+        assert_eq!(step.matches("PCURVE(").count(), if keep { 4 } else { 3 });
+        let decoded = decode_source(&step);
+        assert_eq!(decoded.ir().geometry.faces.len(), 6);
+        assert!(!decoded.report().losses.iter().any(|note| note.code
+            == StepLossCode::PcurveEndpointsDiscontinuous.kind()
+            || note.code == StepLossCode::PcurveLocusDiscontinuous.kind()));
+        assert_eq!(
+            report
+                .losses
+                .iter()
+                .filter(|l| l.code == StepLossCode::PcurveCarrierUnwritable.kind())
+                .count(),
+            usize::from(!keep)
+        );
+    }
+}
