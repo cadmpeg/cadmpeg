@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact generator joins and complete result-face construction checks.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::feature::history_views::{
     ResultStates, StateLimit, StateModel, LEGACY_CAP_CLASS, LEGACY_SIDE_CLASS,
@@ -88,7 +90,7 @@ fn faces_of_one_solid<'a, T>(
     mut names: HashMap<&str, T>,
 ) -> Option<(Vec<(&'a Face, T)>, &'a BodyId)> {
     let owners = geometry.body_owners();
-    let mut selected = Vec::with_capacity(names.len());
+    let mut selected = Vec::new();
     let mut body = None;
     for face in &geometry.faces {
         let Some(named) = names.remove(face.id.as_str()) else {
@@ -292,8 +294,11 @@ pub(in crate::feature::loft_sweep) fn sweep_in(
     {
         return None;
     }
-    if !((same_point(endpoints[0], caps[&4]) && same_point(endpoints[1], caps[&12]))
-        || (same_point(endpoints[1], caps[&4]) && same_point(endpoints[0], caps[&12])))
+    let (Some(&cap4), Some(&cap12)) = (caps.get(&4), caps.get(&12)) else {
+        return None;
+    };
+    if !((same_point(endpoints[0], cap4) && same_point(endpoints[1], cap12))
+        || (same_point(endpoints[1], cap4) && same_point(endpoints[0], cap12)))
     {
         return None;
     }
@@ -483,14 +488,16 @@ fn partition_from(
     {
         return None;
     }
-    if new_body
-        && (repeated
-            || caps.len() != 2
+    if new_body {
+        let [(_, cap0), (_, cap1)] = caps.as_slice() else {
+            return None;
+        };
+        if repeated
             || Some(pairs.len()) != names.checked_mul(spans)
-            || !(at_start(caps[0].1) && at_end(caps[1].1)
-                || at_end(caps[0].1) && at_start(caps[1].1)))
-    {
-        return None;
+            || !(at_start(cap0) && at_end(cap1) || at_end(cap0) && at_start(cap1))
+        {
+            return None;
+        }
     }
     Some(())
 }
@@ -1309,7 +1316,10 @@ fn legacy_name_tail(attribute: &SourceAttribute, generator: u32) -> LegacyOwner 
     }
     let owned = || {
         let LegacyRecord { names, tail } = LegacyRecord::read(attribute)?;
-        (names[0].1 == -1 && tail.len() == LEGACY_SWEEP_TAIL && tail[3..] == [0; 7]).then_some(tail)
+        (matches!(names.first(), Some(&(_, -1)))
+            && tail.len() == LEGACY_SWEEP_TAIL
+            && tail.get(3..) == Some([0_i64; 7].as_slice()))
+        .then_some(tail)
     };
     owned().map_or(LegacyOwner::Refused, LegacyOwner::Generator)
 }
@@ -1537,8 +1547,11 @@ fn unconstrained_loft(
         {
             return false;
         }
+        let Some(first_profile) = entry.profile.first() else {
+            return false;
+        };
         if !matches!(
-            &entry.profile[0].form,
+            &first_profile.form,
             LoftMemberForm::Support {
                 type_code: 1,
                 surface: None,

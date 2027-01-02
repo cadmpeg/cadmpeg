@@ -977,6 +977,33 @@ impl IndexedRecordOffsets {
         self.by_record_index.contains_key(&record_index)
     }
 
+    /// The start of the one frame of `record_index`. The paired header that
+    /// closes a frame has another class tag than its primary header, so a
+    /// second header with the same tag starts a second frame.
+    pub(crate) fn sole_start(&self, bytes: &[u8], record_index: u32) -> Option<usize> {
+        let tag = |at: usize| bytes.get(at.checked_add(4)?..at.checked_add(7)?);
+        match self.offsets(record_index) {
+            [start] => Some(*start),
+            [start, paired] if tag(*start) != tag(*paired) => Some(*start),
+            _ => None,
+        }
+    }
+
+    /// The bytes of a record that has one frame and no paired header: from its
+    /// start to the next header.
+    pub(crate) fn open_frame(&self, bytes: &[u8], record_index: u32) -> Option<(usize, usize)> {
+        let start = self.sole_start(bytes, record_index)?;
+        let end = self.next_offset(start.checked_add(1)?);
+        Some((start, end.unwrap_or(bytes.len())))
+    }
+
+    /// The bytes of a record that has one frame: from its start to its paired
+    /// header.
+    pub(crate) fn sole_frame(&self, bytes: &[u8], record_index: u32) -> Option<(usize, usize)> {
+        self.sole_start(bytes, record_index)?;
+        self.frames(record_index).next()
+    }
+
     pub(crate) fn offsets(&self, record_index: u32) -> &[usize] {
         self.by_record_index
             .get(&record_index)

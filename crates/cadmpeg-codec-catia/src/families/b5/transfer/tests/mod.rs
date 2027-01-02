@@ -2,6 +2,7 @@
 
 mod closure;
 mod decode;
+mod planning_cost;
 
 use crate::families::b5::graph::B5Graph;
 use cadmpeg_ir::ids::UnknownId;
@@ -49,8 +50,8 @@ fn b5_topology_entity_limit_refuses_before_first_model_append() {
 fn b5_unsupported_face_carrier_reports_the_withheld_face() {
     use crate::families::b5::graph::B5Surface;
     let mut graph = closed_triangle();
-    let face = graph.faces[0].object_id;
-    let surface = graph.faces[0].surface;
+    let face = graph.topology.faces[0].object_id;
+    let surface = graph.topology.faces[0].surface;
     let Some(B5Surface::Plane { direction_v, .. }) = graph.surfaces.get_mut(&surface) else {
         panic!("plane carrier");
     };

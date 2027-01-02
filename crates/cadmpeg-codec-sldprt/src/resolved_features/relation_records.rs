@@ -298,6 +298,13 @@ fn repeated_relation<'r>(
         .find(|other| other.family == relation.family && bound_point_pair(other) == Some(pair))
 }
 
+/// Whether the walk of the archive read the dimension object that holds an offset of the lane of an
+/// id. The design takes the class of such a dimension from its object.
+pub(crate) type ReadDimension<'a> = &'a dyn Fn(&str, u64) -> bool;
+
+/// No dimension object of a lane is read.
+pub(crate) const NO_DIMENSION: ReadDimension<'static> = &|_, _| false;
+
 pub(super) struct LaneRelations {
     pub(super) instances: Vec<FeatureInputRelationInstance>,
     pub(super) notes: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -309,6 +316,7 @@ fn dimension_notes(
     tried: &HashSet<String>,
     repeats: &HashMap<String, String>,
     instances: &[FeatureInputRelationInstance],
+    walked: ReadDimension<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let held = instances
         .iter()
@@ -342,7 +350,7 @@ fn dimension_notes(
                 Some((_, scalars)) => scalars.push(id),
                 None => repeated.push((relation, vec![id])),
             },
-            None if tried.contains(id) => unknown.push(id),
+            None if tried.contains(id) && !walked(&lane.id, scalar.offset) => unknown.push(id),
             None => {}
         }
     }
@@ -576,6 +584,7 @@ pub(super) fn relation_instances(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
     linear: PositiveLength,
+    walked: ReadDimension<'_>,
 ) -> Result<LaneRelations, CodecError> {
     let linear_m = linear.get() / NATIVE_TO_IR;
     let sketch_features = histories
@@ -700,7 +709,7 @@ pub(super) fn relation_instances(
     } else {
         measured_relations(&lane_formed, declarations, main, &mut tried, &mut repeats)?
     };
-    let notes = dimension_notes(lane, &sketch_features, &tried, &repeats, &instances);
+    let notes = dimension_notes(lane, &sketch_features, &tried, &repeats, &instances, walked);
     Ok(LaneRelations { instances, notes })
 }
 

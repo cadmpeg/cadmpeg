@@ -7944,18 +7944,10 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
     } else {
         r.expect_bytes(&x, "comp profile ff")?;
         let head = &COMP_PROFILE_BOX_HEAD[1..];
-        let values_at = r.p.checked_add(head.len()).and_then(|p| p.checked_add(32));
-        let lead = values_at.and_then(|values_at| {
-            (0..=COMP_PROFILE_LOFT_ZEROS).find(|&z| {
-                r.zeros(values_at, z)
-                    && (0..COMP_PROFILE_LOFT_VALUES).all(|i| {
-                        values_at
-                            .checked_add(z)
-                            .and_then(|p| 8_usize.checked_mul(i).and_then(|d| p.checked_add(d)))
-                            .is_some_and(|p| r.pf64(p).is_ok_and(|v| v.is_finite() && v != 0.0))
-                    })
-            })
-        });
+        let lead =
+            r.p.checked_add(head.len())
+                .and_then(|p| p.checked_add(32))
+                .and_then(|values_at| loft_values_lead(r, values_at));
         let head_at =
             r.pu32(r.p).is_ok_and(|w| w <= 1) && off(r.p, 4).is_some_and(|p| r.eq(p, &head[4..]));
         if let (true, Some(z)) = (body == 0 && chooser.is_obj() && head_at, lead) {
@@ -7987,6 +7979,22 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
             V::Int(i64::try_from(body).map_err(|_| bad("body length exceeds i64"))?),
         ),
     ]))
+}
+
+/// The zero bytes at `at` before the five f64 behind the box of a loft's guide. Small words in that
+/// place, which the next feature can follow, are no values: read as f64 they are next to zero.
+pub(super) fn loft_values_lead(r: &Reader<'_>, at: usize) -> Option<usize> {
+    const MAGNITUDE: std::ops::Range<f64> = 1.0e-30..1.0e30;
+    (0..=COMP_PROFILE_LOFT_ZEROS).find(|&lead| {
+        r.zeros(at, lead)
+            && (0..COMP_PROFILE_LOFT_VALUES).all(|index| {
+                8_usize
+                    .checked_mul(index)
+                    .and_then(|value| at.checked_add(lead)?.checked_add(value))
+                    .and_then(|value_at| r.pf64(value_at).ok())
+                    .is_some_and(|value| MAGNITUDE.contains(&value.abs()))
+            })
+    })
 }
 
 const COMP_PROFILE_LOFT_TAIL_REACH: usize = 512;

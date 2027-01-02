@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Autodesk Navisworks (`.nwd`, `.nwc`) container inspection and L0 CADIR decode.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{

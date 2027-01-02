@@ -2,6 +2,8 @@
 //! Bounded content detection for DIN 66301 `VDA-FS` 1.0 and 2.0 ASCII files.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_ir::codec::Confidence;
 
@@ -40,7 +42,7 @@ fn scan(bytes: &[u8], max_bytes: usize, max_lines: usize) -> Confidence {
         return Confidence::No;
     }
 
-    let window = &bytes[..bytes.len().min(max_bytes)];
+    let window = bytes.get(..bytes.len().min(max_bytes)).unwrap_or(bytes);
     if has_binary_control_bytes(window) {
         return Confidence::No;
     }
@@ -97,11 +99,15 @@ pub(crate) fn looks_like_iges_card(raw_line: &str) -> bool {
     if bytes.len() < 73 || bytes.len() > 81 {
         return false;
     }
-    let tag = bytes[72];
+    let Some(&tag) = bytes.get(72) else {
+        return false;
+    };
     if !matches!(tag, b'S' | b'G' | b'D' | b'P' | b'T') {
         return false;
     }
-    let seq = &bytes[73..bytes.len().min(80)];
+    let Some(seq) = bytes.get(73..bytes.len().min(80)) else {
+        return false;
+    };
     !seq.is_empty()
         && seq.iter().all(|&b| b.is_ascii_digit() || b == b' ')
         && seq.iter().any(u8::is_ascii_digit)
@@ -113,17 +119,21 @@ pub(crate) fn strip_sequence_field(raw_line: &str) -> &str {
     let bytes = raw_line.as_bytes();
     if bytes.len() >= 73
         && bytes.len() <= 80
-        && bytes[72..].iter().all(|&b| b.is_ascii_digit() || b == b' ')
+        && bytes
+            .get(72..)
+            .is_some_and(|tail| tail.iter().all(|&b| b.is_ascii_digit() || b == b' '))
     {
         // Column 72 is guaranteed ASCII because bytes[72..] are all ASCII.
-        &raw_line[..72]
+        raw_line.get(..72).unwrap_or(raw_line)
     } else {
         raw_line
     }
 }
 
 pub(crate) fn strip_vda_comment(line: &str) -> &str {
-    line.find("$$").map_or(line, |idx| &line[..idx])
+    line.find("$$")
+        .and_then(|idx| line.get(..idx))
+        .unwrap_or(line)
 }
 
 pub(crate) fn is_vda_ident(token: &str) -> bool {

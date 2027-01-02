@@ -542,12 +542,10 @@ fn repeating_scopes(
             continue;
         }
         let kind = type_of(item);
-        repeating.extend(
-            linked
-                .into_iter()
-                .map(u64::from)
-                .filter(|scope| kind.is_some() && type_of(*scope) == kind),
-        );
+        repeating.extend(linked.into_iter().map(u64::from).filter(|scope| {
+            kind.zip(type_of(*scope))
+                .is_some_and(|(item, scope)| item.eq_ignore_ascii_case(scope))
+        }));
     }
     Ok(repeating)
 }

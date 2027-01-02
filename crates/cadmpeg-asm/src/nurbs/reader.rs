@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Byte-level readers, markers, and integer/float payload primitives shared across the NURBS decoders.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use crate::kernel_header::RefWidth;
 use crate::sab::int_le_at;
@@ -15,11 +23,15 @@ pub(super) enum ReadPoles3 {
 }
 
 impl ReadPoles3 {
-    pub(super) fn with_capacity(rational: bool, capacity: usize) -> Self {
+    pub(super) fn try_with_capacity(rational: bool, capacity: usize) -> Option<Self> {
         if rational {
-            Self::Rational(Vec::with_capacity(capacity))
+            let mut points = Vec::new();
+            points.try_reserve_exact(capacity).ok()?;
+            Some(Self::Rational(points))
         } else {
-            Self::Polynomial(Vec::with_capacity(capacity))
+            let mut points = Vec::new();
+            points.try_reserve_exact(capacity).ok()?;
+            Some(Self::Polynomial(points))
         }
     }
 
@@ -48,9 +60,11 @@ impl ReadPoles3 {
     ) -> Option<NurbsPoleGrid> {
         fn transpose<T: Clone>(flat: &[T], u_count: usize, v_count: usize) -> Option<Vec<Vec<T>>> {
             (flat.len() == u_count.checked_mul(v_count)?).then_some(())?;
-            let mut rows = Vec::with_capacity(u_count);
+            let mut rows = Vec::new();
+            rows.try_reserve_exact(u_count).ok()?;
             for u in 0..u_count {
-                let mut row = Vec::with_capacity(v_count);
+                let mut row = Vec::new();
+                row.try_reserve_exact(v_count).ok()?;
                 for v in 0..v_count {
                     row.push(flat.get(v.checked_mul(u_count)?.checked_add(u)?)?.clone());
                 }
@@ -97,8 +111,8 @@ pub fn take_tagged_int(b: &[u8], pos: &mut usize, tag: u8, int_width: RefWidth) 
     if *b.get(*pos)? != tag {
         return None;
     }
-    let v = int_le_at(b, *pos + 1, int_width)?;
-    *pos += 1 + int_width.bytes();
+    let v = int_le_at(b, pos.checked_add(1)?, int_width)?;
+    *pos = pos.checked_add(1)?.checked_add(int_width.bytes())?;
     Some(v)
 }
 
@@ -125,14 +139,15 @@ pub(super) fn checked_knot_layout(
     for (index, &multiplicity) in multiplicities.iter().enumerate() {
         let multiplicity = usize::try_from(multiplicity).ok()?;
         sum = sum.checked_add(multiplicity)?;
-        let endpoint_extra = usize::from(index == 0 || index + 1 == multiplicities.len());
+        let endpoint_extra =
+            usize::from(index == 0 || index.checked_add(1) == Some(multiplicities.len()));
         let run_length = multiplicity.checked_add(endpoint_extra)?;
         expanded_len = expanded_len.checked_add(run_length)?;
         if expanded_len > MAX_EXPANDED_NURBS_KNOTS {
             return None;
         }
     }
-    let n_poles = sum.checked_sub(degree - 1)?;
+    let n_poles = sum.checked_sub(degree.checked_sub(1)?)?;
     if !(2..=MAX_NURBS_POLES).contains(&n_poles) {
         return None;
     }
@@ -151,13 +166,14 @@ pub(super) fn collect_poles(
     marker: BsplineMarker,
     mut next: impl FnMut() -> Option<f64>,
 ) -> Option<ReadPoles3> {
-    let mut poles = ReadPoles3::with_capacity(marker.rational(), count);
+    let mut poles = ReadPoles3::try_with_capacity(marker.rational(), count)?;
     for _ in 0..count {
         let mut comps = [0.0f64; 4];
         for comp in comps.iter_mut().take(marker.cp_dims()) {
             *comp = next()?;
         }
-        poles.push(millimetres([comps[0], comps[1], comps[2]]), comps[3])?;
+        let [x, y, z, w] = comps;
+        poles.push(millimetres([x, y, z]), w)?;
     }
     Some(poles)
 }

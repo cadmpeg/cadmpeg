@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Common `PmDc` scalar, reference, content-header, and typed-list grammar.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::lower_hex;
@@ -40,7 +42,8 @@ pub(crate) fn type_id_eq(hex: &str, value: [u8; 16]) -> bool {
     let bytes = hex.as_bytes();
     bytes.len() == 32
         && value.iter().zip(bytes.chunks_exact(2)).all(|(&b, pair)| {
-            pair[0] == DIGITS[usize::from(b >> 4)] && pair[1] == DIGITS[usize::from(b & 0xf)]
+            matches!(pair, [hi, lo] if DIGITS.get(usize::from(b >> 4)) == Some(hi)
+                && DIGITS.get(usize::from(b & 0xf)) == Some(lo))
         })
 }
 
@@ -484,7 +487,7 @@ pub(crate) fn header_with_stamps(
     let flags_extension = flags_extension(cursor, version)?;
     let context = cursor.reference("content header context reference")?;
     let source_index = cursor.u32("content header source index")?;
-    let mut stamps = Vec::with_capacity(stamp_count);
+    let mut stamps = Vec::new();
     for _ in 0..stamp_count {
         let stamp = cursor.i32("content header stamp")?;
         if stamp < -1 {
@@ -845,6 +848,21 @@ mod tests {
                 values.ok(),
                 super::PmDcU32List::new(kind, Some(metadata), vec![1])
             );
+        }
+    }
+
+    #[test]
+    fn list_readers_reject_bogus_declared_counts_and_truncated_input() {
+        let mut bogus = Vec::new();
+        bogus.extend_from_slice(&0_u16.to_le_bytes());
+        bogus.extend_from_slice(&0x3000_u16.to_le_bytes());
+        bogus.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(reference_list(&mut Cursor::new(View::over_retained(&bogus)), 0, "test").is_err());
+        assert!(super::u32_list(&mut Cursor::new(View::over_retained(&bogus)), 0, "test").is_err());
+        for end in 0..bogus.len() {
+            let view = View::over_retained(&bogus[..end]);
+            assert!(reference_list(&mut Cursor::new(view), 0, "test").is_err());
+            assert!(super::u32_list(&mut Cursor::new(view), 0, "test").is_err());
         }
     }
 }

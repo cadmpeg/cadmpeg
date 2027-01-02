@@ -92,11 +92,10 @@ pub(super) fn validate_face_operands<'a>(
                     })
                     .unwrap_or_default()
             });
-        let topology_recipe_member = stream_types
-            .get(u64::from(operand.record_index()))
-            .is_some_and(|(guid, _)| {
-                guid.eq_ignore_ascii_case(records::feature::path_features::pipe::RECIPE_GUID)
-            });
+        let topology_recipe_member = stream_types.is(
+            operand.record_index(),
+            records::feature::path_features::pipe::RECIPE_GUID,
+        );
         let scope = scopes_by_index.get(&(native_stream, operand.scope_record_index));
         let header = records_by_index.get(&(native_stream, operand.record_index()));
         let recipe = recipes_by_id.get(operand.recipe_id.as_str());
