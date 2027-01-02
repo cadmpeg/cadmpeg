@@ -13,11 +13,14 @@ use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::FormatId;
-use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
+use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 use cadmpeg_ir::topology::shell_volume::{
     bbox_encloses, largest_triangle_center, point_containment, ShellContainment,
@@ -111,7 +114,7 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
     let shells = || regions.iter().map(|(_, shells)| *shells);
     let open: BTreeSet<&ShellId> = open_shells(ir, shells().flatten()).into_iter().collect();
     let mut meshes = ShellMeshes::new(ir, &ctx);
-    let measure = |pass, shells| measure_shells(ir, &ctx, pass, shells);
+    let measure = |shells| measure_shells(ir, &ctx, shells);
     let roles = match region_roles(&mut meshes, &open, shells(), measure) {
         Ok(roles) => roles,
         Err(error) => return undecided(&error),
@@ -131,16 +134,6 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
     }
 }
 
-/// The measurement that gives shells their signs and boxes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pass {
-    /// [`Measurer::measure_shell_roles`].
-    Solid,
-    /// [`Measurer::measure`], for a shell that the solid pass leaves without a
-    /// certain sign.
-    Full,
-}
-
 type Measured<'ir> = BTreeMap<&'ir ShellId, Result<MeasuredShell, UncertainShell>>;
 
 const OPEN_SHELL: &str = "a shell of the body is open";
@@ -149,23 +142,42 @@ const OPEN_SHELL: &str = "a shell of the body is open";
 ///
 /// A region with an open shell has no roles, and its reason names the first
 /// shell in stated order without a certain sign, so no shell after its first
-/// open one is measured. Each measured shell that the solid pass leaves without
-/// a certain sign gets the full pass.
+/// open one is measured. Each shell before the first open one takes its sign
+/// and box from its coarse mesh where the mesh is closed and clears its slack,
+/// and falls back to [`Measurer::measure_shell_roles`] otherwise or where
+/// coarse box slack leaves a containment or volume comparison open.
 fn region_roles<'ir>(
     meshes: &mut ShellMeshes<'_, '_>,
     open: &BTreeSet<&ShellId>,
     regions: impl Iterator<Item = &'ir [ShellId]> + Clone,
-    mut measure: impl FnMut(Pass, Vec<&'ir ShellId>) -> Result<Measured<'ir>, MeasureError>,
+    mut measure: impl FnMut(Vec<&'ir ShellId>) -> Result<Measured<'ir>, MeasureError>,
 ) -> Result<Vec<Result<ShellRoles, String>>, MeasureError> {
     let read = |shells: &'ir [ShellId]| shells.iter().take_while(|id| !open.contains(id));
-    let mut measured = measure(Pass::Solid, regions.clone().flat_map(read).collect())?;
-    let uncertain: Vec<&ShellId> = regions
-        .clone()
-        .flat_map(read)
-        .filter(|id| matches!(measured.get(id), Some(Err(_))))
-        .collect();
-    if !uncertain.is_empty() {
-        measured.extend(measure(Pass::Full, uncertain)?);
+    let mut measured = Measured::new();
+    let mut seen = BTreeSet::new();
+    let mut exact = BTreeSet::new();
+    for id in regions.clone().flat_map(read) {
+        if !seen.insert(id) {
+            continue;
+        }
+        match meshes.coarse(id) {
+            Ok(Some(shell)) => {
+                measured.insert(id, Ok(shell));
+            }
+            Ok(None) => {
+                exact.insert(id);
+            }
+            Err(error) => {
+                measured.insert(id, Err(error.into()));
+            }
+        }
+    }
+    while !exact.is_empty() {
+        measured.extend(measure(exact.into_iter().collect())?);
+        exact = regions
+            .clone()
+            .flat_map(|shells| unsettled(read(shells), &measured))
+            .collect();
     }
     for id in regions.clone().flatten().filter(|id| open.contains(id)) {
         measured.insert(id, Err(OPEN_SHELL.to_owned().into()));
@@ -175,12 +187,106 @@ fn region_roles<'ir>(
         .collect())
 }
 
-const CHORD_RATIO: f64 = 1e-2;
+/// Coarse shells whose box slack leaves a containment or box-volume comparison
+/// in `shells` open.
+fn unsettled<'ir>(
+    shells: impl Iterator<Item = &'ir ShellId>,
+    measured: &Measured<'_>,
+) -> BTreeSet<&'ir ShellId> {
+    let rows: Vec<(&'ir ShellId, MeasuredShell)> = shells
+        .filter_map(|id| match measured.get(id)? {
+            Ok(shell) => Some((id, *shell)),
+            Err(uncertain) => {
+                let [min, max] = uncertain.bounds?;
+                Some((
+                    id,
+                    MeasuredShell {
+                        positive: true,
+                        min,
+                        max,
+                        slack: 0.0,
+                    },
+                ))
+            }
+        })
+        .collect();
+    let mut open = BTreeSet::new();
+    let mut settle = |pair: [(&'ir ShellId, MeasuredShell); 2]| {
+        open.extend(
+            pair.into_iter()
+                .filter(|(_, shell)| shell.slack > 0.0)
+                .map(|(id, _)| id),
+        );
+    };
+    for &(outer_id, outer) in &rows {
+        for &(inner_id, inner) in &rows {
+            if outer_id != inner_id
+                && (outer.positive || inner.positive)
+                && outer.encloses_box(&inner).is_none()
+            {
+                settle([(outer_id, outer), (inner_id, inner)]);
+            }
+        }
+    }
+    for &(_, void) in rows.iter().filter(|(_, shell)| !shell.positive) {
+        let mut containers: Vec<_> = rows
+            .iter()
+            .copied()
+            .filter(|(_, shell)| shell.positive && shell.encloses_box(&void) == Some(true))
+            .collect();
+        containers.sort_by(|(_, a), (_, b)| a.box_volume().total_cmp(&b.box_volume()));
+        for pair in containers.windows(2) {
+            if pair[0].1.box_volume_range().1 >= pair[1].1.box_volume_range().0 {
+                settle([pair[0], pair[1]]);
+            }
+        }
+    }
+    open
+}
 
-type ShellMesh = (Vec<[Point3; 3]>, Point3);
+const CHORD_RATIO: f64 = 1e-2;
+const FINE_CHORD_RATIO: f64 = 1e-3;
+const SIGN_MARGIN: f64 = 2.0;
+
+struct ShellMesh {
+    triangles: Vec<[Point3; 3]>,
+    center: Point3,
+    /// Signed volume and error bounds when every mesh edge is strictly manifold
+    /// and no face reversed its sense or exhausted refinement.
+    signed: Option<SignedVolume>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SignedVolume {
+    volume: f64,
+    fixed_slack: f64,
+    chord_slack: f64,
+    max_slack: f64,
+}
+
+impl SignedVolume {
+    fn total_slack(self) -> f64 {
+        self.fixed_slack + self.chord_slack
+    }
+
+    fn clears_sign(self) -> bool {
+        self.volume.is_finite()
+            && self.max_slack.is_finite()
+            && self.total_slack().is_finite()
+            && self.volume.abs() > SIGN_MARGIN * self.total_slack()
+    }
+
+    fn could_clear_finer(self) -> bool {
+        self.volume.is_finite()
+            && self.fixed_slack.is_finite()
+            && self.chord_slack > 0.0
+            && self.volume.abs() > SIGN_MARGIN * self.fixed_slack
+    }
+}
 
 struct ShellMeshes<'a, 'ir> {
     ir: &'ir CadIr,
+    index: ModelIndex<'ir>,
     admission: EvaluationAdmission<'a, 'a>,
     cache: BTreeMap<ShellId, Option<ShellMesh>>,
 }
@@ -189,6 +295,7 @@ impl<'a, 'ir> ShellMeshes<'a, 'ir> {
     fn new(ir: &'ir CadIr, ctx: &'a DecodeContext<'a>) -> Self {
         Self {
             ir,
+            index: ModelIndex::new_model_only(ir),
             admission: EvaluationAdmission::Write(ctx),
             cache: BTreeMap::new(),
         }
@@ -200,46 +307,157 @@ impl<'a, 'ir> ShellMeshes<'a, 'ir> {
         bounds: Option<(Point3, Point3)>,
     ) -> Result<Option<&ShellMesh>, String> {
         if !self.cache.contains_key(id) {
-            let built = self.build(id, bounds)?;
+            let built = self.build(id, bounds, CHORD_RATIO)?;
             self.cache.insert(id.clone(), built);
         }
         Ok(self.cache.get(id).and_then(Option::as_ref))
+    }
+
+    fn coarse(&mut self, id: &ShellId) -> Result<Option<MeasuredShell>, String> {
+        let Some(bounds) = self.vertex_extent(id) else {
+            return Ok(None);
+        };
+        let built = self.build(id, Some(bounds), CHORD_RATIO)?;
+        let mut retry_finer = false;
+        let mut result = None;
+        if let Some(mesh) = &built {
+            if let Some(signed) = mesh.signed {
+                if signed.clears_sign() {
+                    result = measured_from_mesh(mesh, signed);
+                } else {
+                    retry_finer = signed.could_clear_finer();
+                }
+            }
+        }
+        self.cache.insert(id.clone(), built);
+        if retry_finer {
+            let finer = self.build(id, Some(bounds), FINE_CHORD_RATIO)?;
+            if let Some(mesh) = &finer {
+                if let Some(signed) = mesh.signed {
+                    if signed.clears_sign() {
+                        result = measured_from_mesh(mesh, signed);
+                    }
+                }
+            }
+            if finer.is_some() {
+                self.cache.insert(id.clone(), finer);
+            }
+        }
+        Ok(result)
+    }
+
+    fn vertex_extent(&self, id: &ShellId) -> Option<(Point3, Point3)> {
+        let mut bounds = None;
+        for face_id in self.faces(id) {
+            let face = self.index.faces(face_id.as_str(), StandardIndex)?;
+            for loop_id in face.loops.stated() {
+                let lp = self.index.loops(loop_id.as_str(), StandardIndex)?;
+                for coedge in lp.coedges() {
+                    let coedge = self.index.coedges(coedge.as_str(), StandardIndex)?;
+                    let edge = self.index.edges(coedge.edge.as_str(), StandardIndex)?;
+                    let Some(ends) = &edge.ends else {
+                        continue;
+                    };
+                    for vertex in [&ends.start, &ends.end] {
+                        let vertex = self.index.vertices(vertex.as_str(), StandardIndex)?;
+                        let point = self
+                            .index
+                            .points(vertex.point.as_str(), StandardIndex)?
+                            .position()
+                            .get();
+                        bounds = Some(widened(bounds.unwrap_or((point, point)), &point));
+                    }
+                }
+            }
+        }
+        bounds
+    }
+
+    fn face_tolerance(&self, face_id: &FaceId) -> f64 {
+        let mut tolerance = self.ir.tolerances.linear.get();
+        let Some(face) = self.index.faces(face_id.as_str(), StandardIndex) else {
+            return tolerance;
+        };
+        tolerance = tolerance.max(face.tolerance.map_or(0.0, PositiveLength::get));
+        for loop_id in face.loops.stated() {
+            let Some(lp) = self.index.loops(loop_id.as_str(), StandardIndex) else {
+                continue;
+            };
+            for coedge in lp.coedges() {
+                let Some(coedge) = self.index.coedges(coedge.as_str(), StandardIndex) else {
+                    continue;
+                };
+                let Some(edge) = self.index.edges(coedge.edge.as_str(), StandardIndex) else {
+                    continue;
+                };
+                tolerance = tolerance.max(edge.tolerance.map_or(0.0, PositiveLength::get));
+                if let Some(ends) = &edge.ends {
+                    for vertex in [&ends.start, &ends.end] {
+                        if let Some(vertex) = self.index.vertices(vertex.as_str(), StandardIndex) {
+                            tolerance =
+                                tolerance.max(vertex.tolerance.map_or(0.0, PositiveLength::get));
+                        }
+                    }
+                }
+            }
+        }
+        tolerance
+    }
+
+    fn face_is_plane(&self, face_id: &FaceId) -> bool {
+        let Some(face) = self.index.faces(face_id.as_str(), StandardIndex) else {
+            return false;
+        };
+        let Some(surface) = self.index.surfaces(face.surface.as_str(), StandardIndex) else {
+            return false;
+        };
+        matches!(
+            &surface.geometry,
+            SurfaceGeometry::Solved(geometry)
+                if matches!(geometry.unplaced(), SolvedSurfaceGeometry::Plane(_))
+        )
+    }
+
+    fn faces(&self, id: &ShellId) -> Vec<&'ir FaceId> {
+        self.ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| &face.shell == id)
+            .map(|face| &face.id)
+            .collect()
     }
 
     fn build(
         &mut self,
         id: &ShellId,
         bounds: Option<(Point3, Point3)>,
+        chord_ratio: f64,
     ) -> Result<Option<ShellMesh>, String> {
-        let Some((min, max)) = bounds else {
+        let Some(bounds) = bounds else {
             return Ok(None);
         };
-        let (dx, dy, dz) = (max.x - min.x, max.y - min.y, max.z - min.z);
-        let diag = (dx * dx + dy * dy + dz * dz).sqrt();
+        let diag = diagonal(bounds);
         if !diag.is_finite() || diag <= 0.0 {
             return Ok(None);
         }
-        let faces: Vec<_> = self
-            .ir
-            .geometry
-            .faces
-            .iter()
-            .filter(|face| &face.shell == id)
-            .map(|face| &face.id)
-            .collect();
+        let faces = self.faces(id);
         if faces.is_empty() {
             return Ok(None);
         }
+        let chord = diag * chord_ratio;
         let mut tessellator = Tessellator::new(
             self.ir,
             TessellateOptions {
-                chord: diag * CHORD_RATIO,
+                chord,
                 ..TessellateOptions::default()
             },
         )
         .within(self.admission);
         let mut triangles = Vec::new();
-        for meshed in tessellator.faces(&faces) {
+        let mut face_ranges = Vec::with_capacity(faces.len());
+        let mut agrees = true;
+        for (face_id, meshed) in faces.iter().zip(tessellator.faces(&faces)) {
             let mesh = match meshed {
                 Ok(mesh) => mesh,
                 Err(refusal) if refusal.is_resource_limit() => {
@@ -247,6 +465,8 @@ impl<'a, 'ir> ShellMeshes<'a, 'ir> {
                 }
                 Err(_) => return Ok(None),
             };
+            agrees &= !mesh.sense_reversed && !mesh.refinement_exhausted;
+            let start = triangles.len();
             for [a, b, c] in mesh.triangles {
                 let (pa, pb, pc) = (mesh.positions[a], mesh.positions[b], mesh.positions[c]);
                 let tri = if mesh.sense_reversed {
@@ -256,11 +476,29 @@ impl<'a, 'ir> ShellMeshes<'a, 'ir> {
                 };
                 triangles.push(tri);
             }
+            let face_chord = if self.face_is_plane(face_id) {
+                0.0
+            } else {
+                chord
+            };
+            let face_tol = self.face_tolerance(face_id);
+            face_ranges.push((
+                start..triangles.len(),
+                face_chord,
+                mesh.deviation + face_tol,
+            ));
         }
         let Some(center) = largest_triangle_center(triangles.iter().copied()) else {
             return Ok(None);
         };
-        Ok(Some((triangles, center)))
+        let signed = agrees
+            .then(|| closed_volume(&triangles, &face_ranges, center))
+            .flatten();
+        Ok(Some(ShellMesh {
+            triangles,
+            center,
+            signed,
+        }))
     }
 
     fn encloses(
@@ -272,18 +510,94 @@ impl<'a, 'ir> ShellMeshes<'a, 'ir> {
     ) -> Result<ShellContainment, String> {
         let Some(point) = self
             .get(inner_id, Some((inner.min, inner.max)))?
-            .map(|mesh| mesh.1)
+            .map(|mesh| mesh.center)
         else {
             return Ok(ShellContainment::Undetermined);
         };
         let Some(triangles) = self
             .get(outer_id, Some((outer.min, outer.max)))?
-            .map(|mesh| &mesh.0)
+            .map(|mesh| &mesh.triangles)
         else {
             return Ok(ShellContainment::Undetermined);
         };
         Ok(point_containment(triangles.iter().copied(), point))
     }
+}
+
+fn measured_from_mesh(mesh: &ShellMesh, signed: SignedVolume) -> Option<MeasuredShell> {
+    let mut corners = mesh.triangles.iter().flatten();
+    let &first = corners.next()?;
+    let (min, max) = corners.fold((first, first), widened);
+    Some(MeasuredShell {
+        positive: signed.volume > 0.0,
+        min,
+        max,
+        slack: signed.max_slack,
+    })
+}
+
+fn diagonal((min, max): (Point3, Point3)) -> f64 {
+    let (dx, dy, dz) = (max.x - min.x, max.y - min.y, max.z - min.z);
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+fn widened((min, max): (Point3, Point3), point: &Point3) -> (Point3, Point3) {
+    (
+        Point3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z)),
+        Point3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z)),
+    )
+}
+
+/// Signed volume and per-face slack bounds when every non-degenerate mesh edge
+/// appears exactly once in each direction.
+fn closed_volume(
+    triangles: &[[Point3; 3]],
+    face_ranges: &[(std::ops::Range<usize>, f64, f64)],
+    origin: Point3,
+) -> Option<SignedVolume> {
+    let key = |point: Point3| [point.x, point.y, point.z].map(|axis| (axis + 0.0).to_bits());
+    let mut sides: FastMap<([u64; 3], [u64; 3]), (u32, u32)> = FastMap::default();
+    let mut six_volume = 0.0;
+    let mut fixed_slack = 0.0;
+    let mut chord_slack = 0.0;
+    let mut max_slack = 0.0_f64;
+    for (range, face_chord, face_fixed) in face_ranges {
+        let face_total = face_chord + face_fixed;
+        if !face_total.is_finite() {
+            return None;
+        }
+        max_slack = max_slack.max(face_total);
+        let mut twice_area = 0.0;
+        for &triangle in triangles.get(range.clone())? {
+            let keys = triangle.map(key);
+            for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+                let (a, b) = (keys[from], keys[to]);
+                if a != b {
+                    let counts = sides.entry((a.min(b), a.max(b))).or_default();
+                    if a < b {
+                        counts.0 = counts.0.checked_add(1)?;
+                    } else {
+                        counts.1 = counts.1.checked_add(1)?;
+                    }
+                }
+            }
+            let [a, b, c] = triangle.map(|corner| corner.vector_from(origin));
+            six_volume += a.dot(b.cross(c));
+            twice_area += (b - a).cross(c - a).norm();
+        }
+        let area = twice_area / 2.0;
+        fixed_slack += area * face_fixed;
+        chord_slack += area * face_chord;
+    }
+    sides
+        .values()
+        .all(|&(fwd, rev)| fwd == 1 && rev == 1)
+        .then_some(SignedVolume {
+            volume: six_volume / 6.0,
+            fixed_slack,
+            chord_slack,
+            max_slack,
+        })
 }
 
 #[derive(Debug, Clone)]
@@ -306,6 +620,8 @@ struct MeasuredShell {
     positive: bool,
     min: Point3,
     max: Point3,
+    /// Outward bound on how far each face of the shell can lie from its box.
+    slack: f64,
 }
 
 impl MeasuredShell {
@@ -358,6 +674,7 @@ impl MeasuredShell {
             positive: volume > 0.0,
             min: bbox.min.get(),
             max: bbox.max.get(),
+            slack: 0.0,
         })
     }
 
@@ -366,6 +683,33 @@ impl MeasuredShell {
             [other.min.into(), other.max.into()],
             [self.min.into(), self.max.into()],
             0.0,
+        )
+    }
+
+    fn encloses_box(&self, other: &Self) -> Option<bool> {
+        let slack = self.slack + other.slack;
+        let [min, max] = [self.min, self.max].map(<[f64; 3]>::from);
+        let [low, high] = [other.min, other.max].map(<[f64; 3]>::from);
+        if (0..3).all(|axis| low[axis] - slack >= min[axis] && high[axis] + slack <= max[axis]) {
+            Some(true)
+        } else if (0..3).any(|axis| low[axis] + slack < min[axis] || high[axis] - slack > max[axis])
+        {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    fn box_volume_range(&self) -> (f64, f64) {
+        let sides = [
+            self.max.x - self.min.x,
+            self.max.y - self.min.y,
+            self.max.z - self.min.z,
+        ];
+        let grown = 2.0 * self.slack;
+        (
+            sides.map(|side| (side - grown).max(0.0)).iter().product(),
+            sides.map(|side| side + grown).iter().product(),
         )
     }
 
@@ -795,7 +1139,6 @@ fn shell_bodies<'ir>(
 fn measure_shells<'ir>(
     ir: &CadIr,
     ctx: &DecodeContext<'_>,
-    pass: Pass,
     shells: Vec<&'ir ShellId>,
 ) -> Result<Measured<'ir>, MeasureError> {
     if shells.is_empty() {
@@ -813,10 +1156,7 @@ fn measure_shells<'ir>(
     };
     let measurer = Measurer::new(input, options);
     let selection = Selection::default();
-    let report = match pass {
-        Pass::Solid => measurer.measure_shell_roles(ctx, &selection)?,
-        Pass::Full => measurer.measure(ctx, &selection)?,
-    };
+    let report = measurer.measure_shell_roles(ctx, &selection)?;
     let rows: BTreeMap<&str, &BodyMeasures> = report
         .bodies()
         .iter()
@@ -916,6 +1256,7 @@ fn around_every_void(shells: &[ShellId], measured: &Measured<'_>) -> Option<Vec<
                     positive: true,
                     min,
                     max,
+                    slack: 0.0,
                 };
                 if around.replace((id, shell)).is_some() {
                     return None;
