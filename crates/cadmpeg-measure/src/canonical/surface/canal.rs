@@ -2204,9 +2204,9 @@ mod tests {
             .point_and_tangent(&spine_eval, 0.5)
             .expect("spine");
         let spine_cost = spine_pass.used();
-        let _ = canal
-            .frame_with_cache(&full_eval, 0.5, [None, None])
-            .expect("converged frame");
+        let Ok(_) = canal.frame_with_cache(&full_eval, 0.5, [None, None]) else {
+            panic!("expected converged frame");
+        };
         let step_cost = full_pass.used() - spine_cost;
         assert!(
             step_cost >= CANAL_CENTRE_STEP_WORK && step_cost % CANAL_CENTRE_STEP_WORK == 0,
@@ -2224,7 +2224,8 @@ mod tests {
             Err(MeasureFailure::Unavailable { reason, .. }) => {
                 assert_eq!(reason, UnavailableReason::EvaluationWorkExhausted);
             }
-            other => panic!("expected EvaluationWorkExhausted, got {other:?}"),
+            Err(other) => panic!("expected EvaluationWorkExhausted, got {other:?}"),
+            Ok(_) => panic!("expected EvaluationWorkExhausted, got Ok"),
         }
         assert!(tight_slice.exhausted());
         ctx.finish_session().expect("session");
