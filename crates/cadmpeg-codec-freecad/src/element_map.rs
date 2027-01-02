@@ -373,7 +373,7 @@ pub(crate) fn parse(
                 postfixes: parsed.postfixes,
                 maps: parsed.maps,
             }))
-        })()?;
+        })?;
         match parsed {
             Ok(map) => {
                 losses.extend(property_losses);

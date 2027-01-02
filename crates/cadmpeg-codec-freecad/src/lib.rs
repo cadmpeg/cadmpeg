@@ -1005,7 +1005,10 @@ impl CodecBackend for FcstdCodec {
                 design::is_design_object,
                 &mut transfer_losses,
             )?;
-            let document_bytes = scan.data.get("Document.xml").map_or(&[][..], View::window);
+            let document_bytes = scan
+                .data
+                .get("Document.xml")
+                .map_or(&[][..], |view| view.window());
             let mut document_given_up = Vec::new();
             let deferred = std::mem::take(&mut product_layer.deferred);
             let joint_records = run_document_part(
@@ -1904,7 +1907,9 @@ fn run_document_part<T, const N: usize>(
             .named("Document.xml")
             .in_stream(cadmpeg_ir::stream_name!("Document.xml"))
             .digest_only();
-            given_up.push(ctx.give_up_part(part, cause, error)?);
+            given_up.push(cadmpeg_ir::unknown::part::DecodeParts::give_up_part(
+                ctx, part, cause, error,
+            )?);
             Ok(None)
         }
     }
