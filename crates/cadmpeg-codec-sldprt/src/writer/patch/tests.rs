@@ -1226,7 +1226,7 @@ fn a_rename_reaches_a_stream_that_declares_the_class_before_another_object() {
             .collect();
         lane
     };
-    let behind_class = 6 + "moExtrusion_c".len() as u64;
+    let behind_class = 6 + cadmpeg_core::decode::u64_from_index("moExtrusion_c".len());
     let native = crate::native::SldprtNative {
         feature_input_lanes: vec![
             lane("first", &[("Boss", behind_class)]),
