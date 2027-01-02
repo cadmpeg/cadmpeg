@@ -288,7 +288,7 @@ fn stored_lanes(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Opt
         &histories[0].features[5],
         histories,
         lanes,
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
 }
 
@@ -316,7 +316,7 @@ pub(crate) fn operands_long_sections_short_guide(
         loft,
         histories,
         &[lane_of("lane#7", &record, 0, &[], source)],
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .expect("the lane holds the loft")
 }

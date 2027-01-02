@@ -1029,16 +1029,12 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
                     let radius = feature.parameters.get(name.as_str()).and_then(|value| {
                         crate::history::literals::parse_positive_dimension_length_mm(value)
                     })?;
-                    match vertex_radii.entry(*vertex.type_signature) {
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            entry.insert((radius, name));
-                        }
-                        std::collections::hash_map::Entry::Occupied(entry)
-                            if !same_dimension_length(entry.get().0.get(), radius.get()) =>
-                        {
-                            return None;
-                        }
-                        std::collections::hash_map::Entry::Occupied(_) => {}
+                    // Two dimensions at one vertex leave open which one drives it.
+                    if vertex_radii
+                        .insert(*vertex.type_signature, (radius, name))
+                        .is_some()
+                    {
+                        return None;
                     }
                 }
                 (None, None) => {

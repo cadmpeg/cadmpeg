@@ -53,7 +53,12 @@ fn ambiguous_combine_owner_does_not_substitute_inner_paths_or_count_repeated_lan
     repeated.names[0].parent = "lane#36".into();
     let lanes = [lanes[0].clone(), repeated];
     assert_eq!(
-        enrich_history_combine_selections(&mut histories, &lanes, &Default::default()).unwrap(),
+        enrich_history_combine_selections(
+            &mut histories,
+            &lanes,
+            &crate::resolved_features::stream_votes::StreamVotes::default()
+        )
+        .unwrap(),
         1
     );
     assert!(histories[0].features[0].properties.is_empty());
@@ -66,7 +71,12 @@ fn ambiguous_combine_owner_does_not_substitute_inner_paths_or_count_repeated_lan
     );
     let expected = histories[0].features[0].properties.clone();
     assert_eq!(
-        enrich_history_combine_selections(&mut histories, &lanes, &Default::default()).unwrap(),
+        enrich_history_combine_selections(
+            &mut histories,
+            &lanes,
+            &crate::resolved_features::stream_votes::StreamVotes::default()
+        )
+        .unwrap(),
         1
     );
     assert_eq!(histories[0].features[0].properties, expected);

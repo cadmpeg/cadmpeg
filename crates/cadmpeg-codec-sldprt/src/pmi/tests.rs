@@ -1207,7 +1207,7 @@ fn pmi_readings(ir: &cadmpeg_ir::CadIr) -> Vec<Parameter> {
         &native.feature_histories,
         &datums,
         &native.feature_input_lanes,
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .unwrap();
     let mut parameters =

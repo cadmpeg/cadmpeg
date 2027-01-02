@@ -77,7 +77,7 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
         &mut histories,
         std::slice::from_ref(&lane),
         &inputs,
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert_eq!(profile(&histories[0], 1), Some("20"));
     let mut explicit = [history.clone()];
@@ -88,7 +88,7 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
         &mut explicit,
         std::slice::from_ref(&lane),
         &inputs,
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert_eq!(profile(&explicit[0], 1), Some("99"));
     for class in ["moRevCutThin_c", "moRevolvRefSurf_c", "moRefPlane_c"] {
@@ -99,7 +99,7 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
             &mut others,
             std::slice::from_ref(&lane),
             &inputs,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         );
         let bound = (class != "moRefPlane_c").then_some("20");
         assert_eq!(profile(&others[0], 1), bound, "{class}");
@@ -111,7 +111,7 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
         &mut helices,
         std::slice::from_ref(&lane),
         &inputs,
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert_eq!(profile(&helices[0], 1), Some("20"));
     let mut duplicate_lane = lane.clone();
@@ -123,7 +123,7 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
         &mut duplicate,
         &[duplicate_lane],
         &inputs,
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert_eq!(profile(&duplicate[0], 1), None);
     let mut repeated = [history.clone(), history.clone()];
@@ -131,7 +131,7 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
         &mut repeated,
         std::slice::from_ref(&lane),
         &inputs,
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert!(repeated.iter().all(|history| profile(history, 1).is_none()));
     let mut absent = [history.clone()];
@@ -139,7 +139,7 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
         &mut absent,
         std::slice::from_ref(&lane),
         &ExactProfiles::default(),
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert_eq!(profile(&absent[0], 1), None);
     let mut other = lane.clone();
@@ -152,7 +152,7 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
         &mut rejected,
         &[lane, other],
         &conflicting,
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert_eq!(profile(&rejected[0], 1), None);
 }

@@ -183,7 +183,7 @@ fn seen(case: &Case<'_>) -> Seen {
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         ..Default::default()

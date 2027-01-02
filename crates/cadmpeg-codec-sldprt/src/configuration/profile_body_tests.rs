@@ -76,7 +76,7 @@ fn projected(
         &native.feature_histories,
         &crate::resolved_features::datums::Datums::default(),
         &native.feature_input_lanes,
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .unwrap();
     let configuration_nodes = configurations

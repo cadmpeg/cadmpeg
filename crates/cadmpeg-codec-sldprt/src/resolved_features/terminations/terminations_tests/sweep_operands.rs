@@ -126,7 +126,7 @@ fn enrich(input: &mut Input) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     enrich_history_sweep_profiles(
         std::slice::from_mut(&mut input.history),
         std::slice::from_ref(&input.lane),
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
 }
 
@@ -142,7 +142,7 @@ fn apply(input: &mut Input) -> Option<SweepReferencePath> {
     sweep_reference_paths(
         std::slice::from_ref(&input.history),
         std::slice::from_ref(&input.lane),
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .remove("sweep")
 }
@@ -207,12 +207,16 @@ fn configurations_state_a_path_where_they_name_the_same_curves() {
     let agreed = sweep_reference_paths(
         histories,
         &[input.lane.clone(), other.clone()],
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert_eq!(agreed["sweep"].records, ["prior"]);
     let last_curve = 1048 + 18 + 3 * 20;
     other.native_payload[last_curve + 16..last_curve + 20].copy_from_slice(&8u32.to_le_bytes());
-    let paths = sweep_reference_paths(histories, &[input.lane.clone(), other], &Default::default());
+    let paths = sweep_reference_paths(
+        histories,
+        &[input.lane.clone(), other],
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    );
     assert!(!paths.contains_key("sweep"));
 }
 
@@ -227,13 +231,15 @@ fn configuration_native_paths_do_not_become_a_global_choice() {
     assert!(!sweep_reference_paths(
         std::slice::from_ref(&input.history),
         &[input.lane.clone(), other],
-        &Default::default()
+        &crate::resolved_features::stream_votes::StreamVotes::default()
     )
     .contains_key("sweep"));
-    assert!(
-        sweep_reference_paths(&[input.history], &[input.lane], &Default::default())
-            .contains_key("sweep")
-    );
+    assert!(sweep_reference_paths(
+        &[input.history],
+        &[input.lane],
+        &crate::resolved_features::stream_votes::StreamVotes::default()
+    )
+    .contains_key("sweep"));
 }
 
 #[test]
@@ -292,7 +298,7 @@ fn two_lanes_with_same_unsourced_section_reference_keep_profile() {
     enrich_history_sweep_profiles(
         std::slice::from_mut(&mut input.history),
         &[input.lane.clone(), other],
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert!(
         profile(&input).is_some(),
@@ -313,14 +319,14 @@ fn two_lanes_with_a_section_reference_without_a_source_keep_the_profile() {
     enrich_history_sweep_profiles(
         std::slice::from_mut(&mut alone),
         std::slice::from_ref(&input.lane),
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert!(alone.features[2].properties["Profile"].contains("general-curve-ref"));
     let other = other_configuration(&input);
     enrich_history_sweep_profiles(
         std::slice::from_mut(&mut input.history),
         &[input.lane.clone(), other],
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert!(profile(&input).is_some());
 }

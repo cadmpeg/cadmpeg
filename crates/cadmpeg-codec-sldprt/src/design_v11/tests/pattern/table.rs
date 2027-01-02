@@ -103,7 +103,7 @@ fn run_table_pattern(csys_frame: Option<AxesFrame>, table: Option<TablePatternDa
             &native.feature_histories,
             &datums,
             lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
@@ -449,7 +449,7 @@ fn a_table_pattern_preserves_configuration_specific_losses() {
             &native.feature_histories,
             &datums_resolved,
             lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
@@ -686,7 +686,7 @@ fn a_table_pattern_emits_configuration_override_when_xy_row_differs() {
             &native.feature_histories,
             &datums,
             lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
@@ -926,7 +926,7 @@ fn a_configuration_only_unread_boolean_does_not_overwrite_a_known_base_boolean()
             &native.feature_histories,
             &datums,
             lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
@@ -1199,7 +1199,7 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
             &native.feature_histories,
             &shared_datums,
             &lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
@@ -1690,7 +1690,7 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
             &native.feature_histories,
             &datums,
             lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
@@ -1832,7 +1832,7 @@ fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
             &native.feature_histories,
             &datums_resolved,
             lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)

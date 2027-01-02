@@ -423,7 +423,7 @@ fn decode_does_not_globalize_configuration_local_combine_selection() {
         let (read, _) = crate::resolved_features::terminations::combine_selections(
             &native.feature_histories,
             std::slice::from_ref(lane),
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         );
         assert_eq!(read.contains_key(feature_ref), selected);
     }

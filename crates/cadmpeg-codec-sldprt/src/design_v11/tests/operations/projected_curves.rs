@@ -43,7 +43,13 @@ fn projected_with_notes(children: Vec<u32>, entities: Vec<WalkedEntity>) -> (Cur
     let histories = &native.feature_histories;
     let lanes = &native.feature_input_lanes;
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::node_read::read(histories, &datums, lanes, &Default::default()).unwrap(),
+        nodes: crate::node_read::read(
+            histories,
+            &datums,
+            lanes,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        )
+        .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, histories).unwrap(),
         ..Default::default()
     };

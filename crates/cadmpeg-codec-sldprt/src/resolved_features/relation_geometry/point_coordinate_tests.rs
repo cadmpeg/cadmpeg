@@ -215,7 +215,7 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
         &native.feature_histories,
         &crate::resolved_features::datums::Datums::default(),
         &native.feature_input_lanes,
-        &Default::default(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .unwrap();
     let placed = Sketch {

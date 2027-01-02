@@ -26,7 +26,7 @@ fn a_profile_that_no_record_holds_keeps_its_source() {
             &[history(vec![feature])],
             &Datums::default(),
             &[],
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap();
         assert_eq!(nodes[0].role, role, "{class}");

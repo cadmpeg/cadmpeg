@@ -38,7 +38,12 @@ fn wall_of(
     }
     let configurations = std::collections::HashMap::default();
     let mut decoded = Decoded::new(&read, lanes, &configurations);
-    decoded.hold_displayed_dimensions(histories, lanes, &exact, &Default::default());
+    decoded.hold_displayed_dimensions(
+        histories,
+        lanes,
+        &exact,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    );
     let unit = Some(UnitSymbol::Mm);
     let mut readings = Readings::new(decoded, unit, Some(2), std::collections::HashMap::default());
     let timeline = crate::design_v11::tree::timeline(histories).unwrap();
@@ -101,6 +106,11 @@ fn lanes_that_show_different_lengths_state_none() {
     walk_of(&mut exact, &lanes[1].id).displayed = vec![(span.start, Some(0.027))];
     let configurations = std::collections::HashMap::default();
     let mut decoded = Decoded::new(&read, &lanes, &configurations);
-    decoded.hold_displayed_dimensions(histories, &lanes, &exact, &Default::default());
+    decoded.hold_displayed_dimensions(
+        histories,
+        &lanes,
+        &exact,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    );
     assert!(decoded.shown.is_empty());
 }

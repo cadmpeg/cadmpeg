@@ -113,7 +113,11 @@ fn lane(count: u16) -> FeatureInputLane {
 }
 
 fn only(bend_class: Option<&str>, lanes: &[FeatureInputLane]) -> Hem {
-    let mut hems = read(&[history(bend_class)], lanes, &Default::default());
+    let mut hems = read(
+        &[history(bend_class)],
+        lanes,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    );
     assert_eq!(hems.len(), 1);
     hems.remove(0)
 }

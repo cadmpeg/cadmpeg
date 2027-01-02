@@ -60,8 +60,13 @@ fn a_table_pattern_binds_only_the_selected_sketch_point_in_its_plane() {
     }
     lane.native_payload = payload.into();
     let lanes = &native.feature_input_lanes;
-    let mut nodes =
-        crate::node_read::read(histories, &Datums::default(), lanes, &Default::default()).unwrap();
+    let mut nodes = crate::node_read::read(
+        histories,
+        &Datums::default(),
+        lanes,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    )
+    .unwrap();
     let sketch = SketchId::mint("synthetic:test:sketch#one").unwrap();
     let mut records = histories[0].features.iter();
     let record = records.find(|record| record.name == "Sketch1").unwrap();

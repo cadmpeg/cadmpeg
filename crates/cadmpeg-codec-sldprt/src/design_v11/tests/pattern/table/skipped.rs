@@ -231,7 +231,7 @@ fn configured_table(with_point: bool) {
             &native.feature_histories,
             &datums,
             &lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)

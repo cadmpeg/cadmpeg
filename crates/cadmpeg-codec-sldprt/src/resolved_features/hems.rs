@@ -120,7 +120,8 @@ pub(crate) fn read(
                 edges.push((lane, edge(lane, start..end)));
             }
             let fold = votes.stored(folds);
-            let edge = votes.stored(edges);
+            // A lane that holds the object and states no edge stands against one.
+            let edge = votes.decided(&edges).cloned();
             hems.push(Hem {
                 feature: feature.id.clone(),
                 fold,

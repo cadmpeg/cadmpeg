@@ -47,7 +47,13 @@ fn resolved(rollback: Reading, saved_solids: Option<usize>) -> [bool; 2] {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::node_read::read(&histories, &datums, lanes, &Default::default()).unwrap(),
+        nodes: crate::node_read::read(
+            &histories,
+            &datums,
+            lanes,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        )
+        .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &histories).unwrap(),
         ..Default::default()
     };

@@ -172,7 +172,7 @@ fn a_fill_pattern_does_not_keep_the_dimensions_of_its_sketch() {
                 histories,
                 &datums,
                 &native.feature_input_lanes,
-                &Default::default(),
+                &crate::resolved_features::stream_votes::StreamVotes::default(),
             )
             .unwrap(),
             parameters: crate::history::parameters::project_parameters(&context, histories)

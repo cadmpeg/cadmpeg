@@ -44,7 +44,13 @@ fn a_path_that_one_configuration_retains_is_charged() {
         let retained = SweepPath::Retained("its path record".to_owned());
         let paths = std::collections::HashMap::from([(record_id(&native, "Last"), retained)]);
         let stated = crate::design_read::DesignRead {
-            nodes: crate::node_read::read(histories, &datums, lanes, &Default::default()).unwrap(),
+            nodes: crate::node_read::read(
+                histories,
+                &datums,
+                lanes,
+                &crate::resolved_features::stream_votes::StreamVotes::default(),
+            )
+            .unwrap(),
             configuration_sweep_paths: [(id(retains), paths)].into_iter().collect(),
             ..Default::default()
         };
@@ -112,7 +118,7 @@ fn a_sweep_along_edges_takes_those_of_its_second_group() {
                 &native.feature_histories,
                 &datums,
                 lanes,
-                &Default::default(),
+                &crate::resolved_features::stream_votes::StreamVotes::default(),
             )
             .unwrap(),
             sweep_paths: std::collections::HashMap::from([(record_id(&native, "Last"), retained)]),

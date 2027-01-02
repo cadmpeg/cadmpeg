@@ -202,7 +202,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)

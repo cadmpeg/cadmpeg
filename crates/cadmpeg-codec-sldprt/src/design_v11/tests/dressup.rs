@@ -910,7 +910,7 @@ fn a_distance_angle_chamfer_keeps_the_stored_distance_its_display_text_rounds() 
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
-            &Default::default(),
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
