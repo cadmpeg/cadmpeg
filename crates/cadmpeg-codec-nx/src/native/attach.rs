@@ -34,6 +34,7 @@ mod body_results;
 pub(super) mod body_selection;
 mod datums;
 pub(super) mod expressions;
+mod extrudes;
 pub(super) mod feature_projection;
 mod lineage;
 mod model_projection;
@@ -1761,6 +1762,7 @@ fn attach_feature_operations(
             Some((label.source_offset, feature.clone()))
         })
         .collect::<BTreeMap<_, _>>();
+    let mut extrude_losses = extrudes::ExtrudeLosses::default();
     let mut datum_gaps = datums::DatumGaps::default();
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
     let mut sketch_curves = BTreeMap::<u32, Option<SketchEntityId>>::new();
@@ -2147,7 +2149,7 @@ fn attach_feature_operations(
                 .get(label.id.as_str())
                 .map(|construction| construction.id.as_str());
             let resolved_extrude = model_projection.extrudes.get(&label.source_offset);
-            Some(extrude_definition(
+            let mut extrude = extrude_definition(
                 construction_profile,
                 structured_construction,
                 new_body,
@@ -2158,7 +2160,21 @@ fn attach_feature_operations(
                     curves: &sketch_curves,
                     resolved: &model_projection.sketches,
                 },
-            ))
+            );
+            let source = model_projection.extrude_operands.get(&label.source_offset);
+            extrudes::add_operands(
+                &mut extrude,
+                source,
+                &datums::EarlierNames {
+                    features: &features_by_offset,
+                    operations: source.map_or(&[], |source| &source.operations),
+                    earlier,
+                },
+                &sketch_ids_by_offset,
+                &model_projection.sketches,
+                &mut extrude_losses,
+            );
+            Some(Definition::Extrude(Box::new(extrude)))
         } else {
             None
         };
@@ -2705,6 +2721,7 @@ fn attach_feature_operations(
             }
         }
     }
+    extrude_losses.charge(losses);
     datum_gaps.charge(losses);
     let writers_by_operation = build_writers_by_operation(
         &history.operations,
@@ -3554,7 +3571,7 @@ fn extrude_definition(
     output_kinds: &[cadmpeg_ir::topology::BodyKind],
     resolved: Option<&crate::om::feature_constructions::ResolvedExtrude>,
     sketches: &ProfileSketches<'_>,
-) -> Definition {
+) -> Extrude {
     let profile = match (construction_profile, structured_construction) {
         (Some(construction), None) | (None, Some(construction)) => Some(construction.to_owned()),
         _ => None,
@@ -3576,7 +3593,7 @@ fn extrude_definition(
         .flat_map(|r| &r.sides)
         .filter_map(|(label, object)| Some((*label, curve(object)?)))
         .collect();
-    Definition::Extrude(Extrude {
+    Extrude {
         profile,
         sketch,
         direction: resolved.and_then(|r| r.direction),
@@ -3586,7 +3603,8 @@ fn extrude_definition(
         form,
         curves,
         sides,
-    })
+        ..Extrude::default()
+    }
 }
 
 /// The first of each group of equal values, in order.

@@ -77,6 +77,7 @@ mod dialect;
 mod edge_picks;
 mod enlarge;
 mod extract_face;
+mod extrude_operands;
 mod extrude_profiles;
 mod extrude_spans;
 mod intersection;

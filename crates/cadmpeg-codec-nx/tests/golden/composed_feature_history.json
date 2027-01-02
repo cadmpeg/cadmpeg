@@ -4495,6 +4495,18 @@
           "code": {
             "kind": "namespaced",
             "value": {
+              "code": "feature.extrude-operand-unread",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder does not read all that these NX extrudes state: the limits and the options: the class declarations do not read (3).",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
               "code": "feature.datum-input-unread",
               "kind": "feature_history_retained",
               "namespace": "nx"

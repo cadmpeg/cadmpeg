@@ -1096,5 +1096,7 @@ impl Reader<'_, '_> {
     }
 }
 
+pub(crate) mod extrudes;
+
 #[cfg(test)]
 mod tests;

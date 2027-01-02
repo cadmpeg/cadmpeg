@@ -40,12 +40,12 @@ use cadmpeg_ir::design::ops::surface::{
     PatchEdge, TextCurve,
 };
 use cadmpeg_ir::design::ops::swept::{
-    Extrude, ExtrudeDirection, Primitive, PrimitiveShape, Revolve, Rib, SectionShape, SpineLimits,
-    Sweep, SweepControls, SweepSection,
+    Primitive, PrimitiveShape, Revolve, Rib, SectionShape, SpineLimits, Sweep, SweepControls,
+    SweepSection,
 };
 use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, SymmetricMeasure,
-    Targets, Thickness, WallSide,
+    Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, Targets, Thickness,
+    WallSide,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::{
@@ -58,18 +58,17 @@ use cadmpeg_ir::units::Tolerances;
 
 use crate::native::expression_parameter_id;
 use crate::native::operation::{
-    Block, ChamferRecord, Cylinder, DatumKind, Definition, DraftRecord, Extrude as ExtrudeRecord,
-    FaceOperand, Operation, PatternRecord, PickedEdge, PickedFace, PrimitiveMode,
-    Revolve as RevolveRecord, Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide,
-    WaveSource,
+    Block, ChamferRecord, Cylinder, DatumKind, Definition, DraftRecord, FaceOperand, Operation,
+    PatternRecord, PickedEdge, PickedFace, PrimitiveMode, Revolve as RevolveRecord, Sphere,
+    Sweep as SweepRecord, SymbolicThread, ThickenSide, WaveSource,
 };
 use crate::om::feature_constructions::{
-    FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimit, ResolvedExtrudeLimits,
-    ResolvedPattern, ResolvedThicken,
+    FeatureBooleanMode, ResolvedChamfer, ResolvedPattern, ResolvedThicken,
 };
 
 mod body;
 mod datum;
+mod extrude;
 mod hole;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,7 +250,9 @@ pub(super) fn state(
         }
         Definition::LinkedFace(source) => linked_face(source.as_ref(), operation),
         Definition::Sew { bodies } => Stated::partly_read(body::knit(bodies)),
-        Definition::Extrude(value) => extrude(value, operation, parameters, emitted_sketches),
+        Definition::Extrude(value) => {
+            extrude::state(value, operation, parameters, emitted_sketches)
+        }
         Definition::Thicken {
             faces,
             thickness,
@@ -1005,84 +1006,6 @@ fn cylinder(value: &Cylinder, operation: &Operation, parameters: &ParameterIndex
             },
             SolidOutput {
                 boolean: boolean(value.mode),
-                ..SolidOutput::new()
-            },
-        )
-    })));
-    stated.bound = bound;
-    stated
-}
-
-fn extrude(
-    value: &ExtrudeRecord,
-    operation: &Operation,
-    parameters: &ParameterIndex<'_>,
-    emitted_sketches: &BTreeSet<SketchId>,
-) -> Stated {
-    let mut bound = BTreeSet::new();
-    let native = value
-        .profile
-        .clone()
-        .and_then(|profile| vec![profile].try_into().ok());
-    let curves = value
-        .curves
-        .iter()
-        .map(|curve| Picked::new(PickTarget::SketchEntity(curve.clone())))
-        .collect::<Vec<_>>();
-    let picks = Some(curves)
-        .filter(|curves| !curves.is_empty())
-        .and_then(|curves| Members::new(curves).ok())
-        .or_else(|| {
-            let sketch = value.sketch.as_ref()?;
-            emitted_sketches
-                .contains(sketch)
-                .then(|| Members::one(Picked::new(PickTarget::Sketch(sketch.clone()))))
-        })
-        .map_or(Picks::Unread, Picks::Named);
-    let direction = value.direction.map(|dir| ExtrudeDirection::Along {
-        direction: Box::new(resolved_construction(Some(dir))),
-        lengths_along_normal: None,
-    });
-    let span = value.limits.as_ref().and_then(|limits| match limits {
-        ResolvedExtrudeLimits::Between { start, end } => {
-            let mut limit = |end: &ResolvedExtrudeLimit, against: bool| match end {
-                ResolvedExtrudeLimit::Distance(name) => {
-                    let dim = parameters.length_dim(name, against)?;
-                    mark_dim_bound(&mut bound, operation, &dim);
-                    Some(Limit::Amount(dim))
-                }
-                ResolvedExtrudeLimit::ThroughAll => Some(Limit::ThroughAll),
-                ResolvedExtrudeLimit::Next => Some(Limit::Next),
-                ResolvedExtrudeLimit::Selected => Some(Limit::ToGeometry {
-                    target: unread(),
-                    offset: None,
-                    extend: None,
-                    far: None,
-                }),
-            };
-            Some(Span::between(limit(start, true)?, limit(end, false)?))
-        }
-        ResolvedExtrudeLimits::SymmetricTotal(total_expression) => {
-            let amount = parameters.nonzero_length_dim(total_expression)?;
-            mark_dim_bound(&mut bound, operation, &amount);
-            Some(Span::symmetric(amount, SymmetricMeasure::Total))
-        }
-    });
-    let boolean = value
-        .boolean
-        .map(|mode| feature_boolean(mode, operation))
-        .or_else(|| value.new_body.then_some(Boolean::NewBody));
-    let mut stated = Stated::partly_read(FeatureOperation::Extrude(Box::new(Extrude {
-        direction,
-        span,
-        ..Extrude::new(
-            Selection {
-                native,
-                ..Selection::new(Anchor::Input, picks)
-            },
-            SolidOutput {
-                body: value.form.clone(),
-                boolean,
                 ..SolidOutput::new()
             },
         )

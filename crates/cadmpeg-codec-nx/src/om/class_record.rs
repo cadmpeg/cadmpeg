@@ -87,12 +87,24 @@ impl<'r, 'a> Fields<'r, 'a> {
     /// The values of the fields that `class`, the class of the object or one
     /// of its bases, declares.
     pub(super) fn own(self, class: &str) -> Option<&'r [Value]> {
+        let (values, count) = self.own_read(class)?;
+        (values.len() == count).then_some(values)
+    }
+
+    /// The values of these fields that were read, and the count of the fields.
+    /// A record of [`read_known`] can end before the last one.
+    pub(super) fn own_read(self, class: &str) -> Option<(&'r [Value], usize)> {
         let object = self.record.0.get(self.object)?;
         let owner = self.classes.place(class)?;
-        let stored = self.classes.stored(object.class).ok()?;
+        let (stored, _) = self.classes.known(object.class);
         let start = stored.iter().position(|field| field.owner == owner)?;
-        let end = stored.iter().rposition(|field| field.owner == owner)?;
-        object.values.get(start..=end)
+        let fields = stored.get(start..)?;
+        let count = fields
+            .iter()
+            .take_while(|field| field.owner == owner)
+            .count();
+        let values = object.values.get(start..)?;
+        Some((values.get(..count).unwrap_or(values), count))
     }
 
     /// The object that the field `value` of this record holds.
@@ -124,6 +136,8 @@ struct Reader<'r> {
     bytes: &'r [u8],
     at: usize,
     own: usize,
+    /// Whether the fields before a class without a list are read.
+    partly: bool,
     objects: Vec<Object>,
     steps: Vec<Step>,
 }
@@ -137,52 +151,8 @@ pub(super) fn read_prefix<'a>(
     own: usize,
     bytes: &[u8],
 ) -> Result<(Record, usize), Unread<'a>> {
-    let mut reader = Reader {
-        bytes,
-        at: 0,
-        own,
-        objects: Vec::new(),
-        steps: Vec::new(),
-    };
-    reader.open(class);
-    while let Some(step) = reader.steps.pop() {
-        match step {
-            Step::Fields { object, next } => {
-                let class = reader.objects[object].class;
-                let stored = classes.stored(class).map_err(Unread::Class)?;
-                let Some(field) = stored.get(next) else {
-                    continue;
-                };
-                reader.steps.push(Step::Fields {
-                    object,
-                    next: next.checked_add(1).ok_or(Unread::Form)?,
-                });
-                let kind = if classes.name(field.owner) == Some(OPTIONAL_POINTER) {
-                    reader.pointer_kind(classes, object).ok_or(Unread::Form)?
-                } else {
-                    field.kind
-                };
-                let value = match field.shape {
-                    Shape::One => reader.value(classes, kind),
-                    Shape::List | Shape::Array(_) => reader.values(object, kind, field.shape),
-                };
-                reader.objects[object]
-                    .values
-                    .push(value.ok_or(Unread::Form)?);
-            }
-            Step::Values { object, kind, left } => {
-                let Some(left) = left.checked_sub(1) else {
-                    continue;
-                };
-                reader.steps.push(Step::Values { object, kind, left });
-                let value = reader.value(classes, kind).ok_or(Unread::Form)?;
-                let Some(Value::List(values)) = reader.objects[object].values.last_mut() else {
-                    return Err(Unread::Form);
-                };
-                values.push(value);
-            }
-        }
-    }
+    let mut reader = Reader::new(own, bytes, false);
+    reader.read(classes, class)?;
     Ok((Record(reader.objects), reader.at))
 }
 
@@ -201,7 +171,63 @@ pub(super) fn read<'a>(
     }
 }
 
-impl Reader<'_> {
+impl<'r> Reader<'r> {
+    fn new(own: usize, bytes: &'r [u8], partly: bool) -> Self {
+        Self {
+            bytes,
+            at: 0,
+            own,
+            partly,
+            objects: Vec::new(),
+            steps: Vec::new(),
+        }
+    }
+
+    /// Reads the object of `class` and the objects that it holds.
+    fn read<'a>(&mut self, classes: &SectionClasses<'a>, class: usize) -> Result<(), Unread<'a>> {
+        self.open(class);
+        while let Some(step) = self.steps.pop() {
+            match step {
+                Step::Fields { object, next } => {
+                    let class = self.objects[object].class;
+                    let (stored, unknown) = classes.known(class);
+                    let field = match (stored.get(next), unknown) {
+                        (Some(field), None) => field,
+                        (Some(field), Some(_)) if self.partly => field,
+                        (_, Some(unknown)) => return Err(Unread::Class(unknown)),
+                        (None, None) => continue,
+                    };
+                    self.steps.push(Step::Fields {
+                        object,
+                        next: next.checked_add(1).ok_or(Unread::Form)?,
+                    });
+                    let kind = if classes.name(field.owner) == Some(OPTIONAL_POINTER) {
+                        self.pointer_kind(classes, object).ok_or(Unread::Form)?
+                    } else {
+                        field.kind
+                    };
+                    let value = match field.shape {
+                        Shape::One => self.value(classes, kind),
+                        Shape::List | Shape::Array(_) => self.values(object, kind, field.shape),
+                    };
+                    self.objects[object].values.push(value.ok_or(Unread::Form)?);
+                }
+                Step::Values { object, kind, left } => {
+                    let Some(left) = left.checked_sub(1) else {
+                        continue;
+                    };
+                    self.steps.push(Step::Values { object, kind, left });
+                    let value = self.value(classes, kind).ok_or(Unread::Form)?;
+                    let Some(Value::List(values)) = self.objects[object].values.last_mut() else {
+                        return Err(Unread::Form);
+                    };
+                    values.push(value);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Adds an object of `class` whose fields are the next ones, and gives its
     /// place.
     fn open(&mut self, class: usize) -> usize {
@@ -297,6 +323,8 @@ fn read_topology(bytes: &[u8], at: &mut usize) -> Option<()> {
         _ => None,
     }
 }
+
+pub(super) mod past;
 
 #[cfg(test)]
 mod tests;

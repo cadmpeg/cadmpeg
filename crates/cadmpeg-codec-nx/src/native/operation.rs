@@ -20,6 +20,7 @@ use cadmpeg_ir::scalar::{InteriorAngle, Length, NonNegativeLength, NonZeroLength
 use cadmpeg_ir::transform::Transform;
 
 use super::features::FeatureBooleanKind;
+use crate::om::datum_definitions::extrudes::{DirectionSource, ThinOffsets};
 use crate::om::datum_definitions::{DatumInput, DatumTarget};
 use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimits, ResolvedHole, ResolvedPattern,
@@ -96,7 +97,7 @@ pub(crate) enum Definition {
     Sew {
         bodies: BodyOperand,
     },
-    Extrude(Extrude),
+    Extrude(Box<Extrude>),
     Thicken {
         faces: FaceOperand,
         thickness: Option<PositiveLength>,
@@ -219,7 +220,16 @@ pub(crate) struct Extrude {
     pub(crate) profile: Option<String>,
     pub(crate) sketch: Option<SketchId>,
     pub(crate) direction: Option<UnitVector3>,
+    /// What gives `direction`.
+    pub(crate) source: Option<DirectionSource<PickedFace, SketchId>>,
     pub(crate) limits: Option<ResolvedExtrudeLimits>,
+    /// The face at the start limit and the one at the end limit.
+    pub(crate) until: [Option<NamedDatumTarget>; 2],
+    pub(crate) wall: Option<ThinOffsets>,
+    /// The expression of the angle of a taper.
+    pub(crate) taper: Option<String>,
+    /// Nothing of the operands has a loss.
+    pub(crate) operands_read: bool,
     pub(crate) boolean: Option<FeatureBooleanMode>,
     pub(crate) new_body: bool,
     pub(crate) form: Option<cadmpeg_ir::design::options::BodyForm>,
