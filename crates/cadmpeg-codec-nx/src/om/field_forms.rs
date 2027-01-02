@@ -60,6 +60,14 @@ pub(super) fn read_link(bytes: &[u8], at: &mut usize, own: usize) -> Option<Link
     ))
 }
 
+/// Passes the link at `at` in an object whose place the reader does not know.
+pub(super) fn pass_link(bytes: &[u8], mut at: usize) -> Option<usize> {
+    // The smallest place from which each one-byte link names an object.
+    const OWN: usize = 0x40;
+    read_link(bytes, &mut at, OWN)?;
+    Some(at)
+}
+
 /// A string field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FieldString<'a> {

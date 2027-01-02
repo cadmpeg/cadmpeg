@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{read_link, read_list, read_string, read_text, FieldString, Link};
+use super::{pass_link, read_link, read_list, read_string, read_text, FieldString, Link};
 
 #[test]
 fn a_link_names_an_object_or_a_row() {
@@ -15,6 +15,23 @@ fn a_link_names_an_object_or_a_row() {
         assert_eq!(read_link(bytes, &mut at, 10), Some(link), "{bytes:02x?}");
         assert_eq!(at, bytes.len());
         assert_eq!(read_link(&bytes[..bytes.len() - 1], &mut 0, 10), None);
+    }
+}
+
+#[test]
+fn a_link_passes_without_the_place_of_its_object() {
+    for link in [
+        &[0xff][..],
+        &[0x00],
+        &[0x7f],
+        &[0x8f, 0xff],
+        &[0x90, 0x10, 0x00],
+        &[0xf0, 0x05],
+        &[0xf1, 0x01, 0x05],
+    ] {
+        let bytes = [&[0xee], link, &[0x00]].concat();
+        assert_eq!(pass_link(&bytes, 1), Some(1 + link.len()), "{link:02x?}");
+        assert_eq!(pass_link(&bytes[..link.len()], 1), None, "{link:02x?}");
     }
 }
 
