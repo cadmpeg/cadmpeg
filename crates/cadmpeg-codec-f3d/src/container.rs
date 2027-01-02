@@ -296,7 +296,6 @@ impl F3dContainerKind {
 }
 
 /// The most bytes that the members of one inflation wave expand to.
-// resource-cap: INFLATE_WAVE_BYTES = 128 MiB
 pub(crate) const INFLATE_WAVE_BYTES: u64 = 128 * 1024 * 1024;
 
 struct ParsedMetaStream {

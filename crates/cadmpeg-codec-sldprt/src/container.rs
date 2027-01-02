@@ -581,7 +581,6 @@ impl InflatedBlock {
 }
 
 /// The most bytes that the blocks inflating at one time expand to.
-// resource-cap: INFLIGHT_BLOCK_BYTES = 128 MiB
 const INFLIGHT_BLOCK_BYTES: u64 = 128 * 1024 * 1024;
 
 /// What a local frame holds.
