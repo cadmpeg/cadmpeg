@@ -2,8 +2,8 @@
 //! Parts of a stated profile that the step leaves.
 
 use super::{
-    block, body, cells, names, picked_regions, sketch, Block, SketchEntity, SketchProfileRegion,
-    TOLERANCE,
+    block, body, cells, names, picked_regions, sketch, Block, SketchEntity, SketchEntityId,
+    SketchGeometry, SketchProfileRegion, TOLERANCE,
 };
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::geometry::ProfileGeometryWork;
@@ -12,6 +12,9 @@ use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::test_support::extrusion::travel;
 use crate::test_support::history::{delta_state, history};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::Point2;
 
 /// The region of the cells that a new body over `x` shows.
 fn region_over(entities: &[SketchEntity], x: [f64; 2]) -> SketchProfileRegion {
@@ -37,6 +40,15 @@ fn stated(cells_at: &[f64]) -> Vec<SketchProfileRegion> {
 
 fn kept(
     stated: &[SketchProfileRegion],
+    states: [&[Block]; 2],
+    operation: DesignExtrudeOperation,
+) -> Option<Vec<SketchProfileRegion>> {
+    kept_of(&cells(), stated, states, operation)
+}
+
+fn kept_of(
+    entities: &[SketchEntity],
+    stated: &[SketchProfileRegion],
     [before, after]: [&[Block]; 2],
     operation: DesignExtrudeOperation,
 ) -> Option<Vec<SketchProfileRegion>> {
@@ -50,11 +62,10 @@ fn kept(
         })
         .collect();
     let history = history(id.into(), 0, None, false, states);
-    let entities = cells();
     crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
         let resolution = ScopedExtrudeProfileResolution {
-            entities: &entities,
+            entities,
             spatial_entities: &[],
             histories: std::slice::from_ref(&history),
             linear_tolerance: TOLERANCE,
@@ -128,13 +139,64 @@ fn a_change_off_the_stated_regions_leaves_them_as_they_are() {
     );
 }
 
-#[test]
-fn a_change_over_a_part_of_a_stated_region_leaves_it_whole() {
+/// The first two cells as one region, before the line between them.
+fn first_two_cells() -> SketchProfileRegion {
     let undivided = cells()
         .into_iter()
         .filter(|entity| !entity.id().as_str().ends_with("#first"))
         .collect::<Vec<_>>();
-    let wide = region_over(&undivided, [0.0, 2.0]);
+    region_over(&undivided, [0.0, 2.0])
+}
+
+/// The cells, with a spline that cuts the middle one in two.
+fn cells_with_spline() -> Vec<SketchEntity> {
+    let spline = PcurveNurbs::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(1.0, 1.0),
+            Point2::new(1.5, 0.4),
+            Point2::new(2.0, 1.0),
+        ],
+        None::<Vec<f64>>,
+        false,
+    )
+    .unwrap();
+    let mut entities = cells();
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:curve#dip").unwrap(),
+        sketch().id,
+        SketchGeometry::Curve(PlanarCurve::Nurbs(spline)),
+    ));
+    entities
+}
+
+/// The first cell has lines around it alone. The regions beside the spline lie
+/// in the same stated region.
+#[test]
+fn a_region_beside_a_spline_counts_as_a_part_of_the_stated_region_around_it() {
+    let mut regions = vec![first_two_cells()];
+    regions.extend(stated(&[2.0]));
+    let cut = |before: &[Block], after: &[Block]| {
+        kept_of(
+            &cells_with_spline(),
+            &regions,
+            [before, after],
+            DesignExtrudeOperation::Cut,
+        )
+    };
+    let over = |slot, x| block(slot, x, -1.0, 2.0);
+    let all = [over(10, [0.0, 3.0])];
+
+    let middle_over_air = [over(10, [0.0, 1.0]), over(11, [2.0, 3.0])];
+    assert_eq!(cut(&middle_over_air, &middle_over_air[..1]), None);
+    assert_eq!(cut(&all, &[over(11, [1.0, 3.0])]), None);
+    assert_eq!(cut(&all, &[over(11, [0.0, 2.0])]), Some(stated(&[2.0])));
+}
+
+#[test]
+fn a_change_over_a_part_of_a_stated_region_leaves_it_whole() {
+    let wide = first_two_cells();
     let SketchProfileRegion::Trimmed { outer_boundary, .. } = &wide else {
         panic!("trimmed region");
     };
