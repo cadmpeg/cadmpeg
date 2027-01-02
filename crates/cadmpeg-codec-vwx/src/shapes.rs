@@ -43,9 +43,7 @@ use cadmpeg_ir::design::options::{
     Thickness,
 };
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, SetSelection,
-};
+use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, SetSelection};
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, InlineCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, IdentityKey, PointId, ProductDefinitionId, RegionId, ShellId, VertexId,
@@ -1181,13 +1179,11 @@ impl ShapesDecoder<'_, '_, '_> {
                         tools.push(picked_native(&format!("operand:{}", rec.index())));
                         inc_usize(&mut self.stats.partial_csg_operands, "partial_csg_operands")?;
                     }
-                    let tool_sel = OrderedSelection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(Members::new(tools).unwrap_or_else(|_| {
-                            Members::one(picked_native(&format!("operand:{}", rec.index())))
-                        })),
-                        native: None,
-                    };
+                    let tool_sel =
+                        OrderedSelection::named(Anchor::Input, tools).unwrap_or_else(|_| {
+                            let pick = picked_native(&format!("operand:{}", rec.index()));
+                            OrderedSelection::one(Anchor::Input, pick)
+                        });
                     FeatureOperation::Combine(Box::new(Combine {
                         target,
                         op: Some(bool_op),

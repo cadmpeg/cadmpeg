@@ -505,7 +505,7 @@ fn a_retained_plane_witness_points_out_of_its_face() {
     pick.resolved = Some(vec![EntityRef::Face(input.faces[0].id.clone())]);
     retain_resolved_witness(&mut pick, &input, std::slice::from_ref(&body));
     let direction = pick.witness.and_then(|witness| witness.direction).unwrap();
-    assert_eq!(direction.get(), Vector3::new(0.0, 0.0, -1.0));
+    assert_eq!(Vector3::from(direction), Vector3::new(0.0, 0.0, -1.0));
 }
 
 #[test]

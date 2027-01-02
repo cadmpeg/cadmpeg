@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, SetSelection};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, SetSelection};
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use cadmpeg_ir::design::units::Quantity;
@@ -562,7 +562,7 @@ pub(super) fn fix_faces(
         let picked = face.and_then(|FixedFace { list, .. }| {
             let mut picked = Picked::new(PickTarget::Entity(names.face(&list, folded)?));
             picked.native = Some(super::names::native(&list));
-            Some(Members::one(picked))
+            Some(picked)
         });
         let Some(picked) = picked else {
             losses.push(SldprtLossCode::DesignFlatPatternFixedUnread.note(format!(
@@ -581,11 +581,10 @@ pub(super) fn fix_faces(
         if let FeatureOperation::SheetMetal(sheet) = &mut feature.definition.operation {
             let after = super::container_id(cadmpeg_ir::identity_key!("timeline"));
             sheet.kind = SheetMetalKind::FlatPattern {
-                fixed: Some(SetSelection {
-                    at: Anchor::Pinned(Position::After(Member::Container(after))),
-                    picks: Picks::Named(picked),
-                    native: None,
-                }),
+                fixed: Some(SetSelection::one(
+                    Anchor::Pinned(Position::After(Member::Container(after))),
+                    picked,
+                )),
             };
         }
     }

@@ -1249,9 +1249,7 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
     use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::refs::EntityRef;
-    use cadmpeg_ir::design::selection::{
-        DefinitionRef, Members, PickContext, Picked, Picks, SetSelection,
-    };
+    use cadmpeg_ir::design::selection::{DefinitionRef, PickContext, Picked, SetSelection};
 
     if let Read::Frozen(snapshot) = &source.read {
         let bodies = crate::reader::rows(snapshot, "bodies")?
@@ -1363,14 +1361,10 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
             picks.push(picked);
         }
         if !picks.is_empty() {
-            source_selection = Some(SetSelection {
-                at: Anchor::Current,
-                picks: Picks::Named(
-                    Members::new(picks)
-                        .map_err(|_| Refusal::new(Cause::Other, "duplicate derived body pick"))?,
-                ),
-                native: None,
-            });
+            source_selection = Some(
+                SetSelection::named(Anchor::Current, picks)
+                    .map_err(|_| Refusal::new(Cause::Other, "duplicate derived body pick"))?,
+            );
         }
         if !bindings.is_empty() {
             if let Some(key) = CodecName::new(
