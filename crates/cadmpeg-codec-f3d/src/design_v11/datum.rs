@@ -27,6 +27,7 @@ use cadmpeg_ir::units::Tolerances;
 use super::body::{self, Source};
 use super::{read, selections};
 use crate::design::datum::{axis, position, Frame};
+use crate::design::decode::operands::datum_inputs::CENTER_OF_FACE;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::datum_input::DesignDatumInput;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -1488,6 +1489,12 @@ pub(super) fn point(
         {
             Some(Relation::Coincident)
         }
+        Form::Native {
+            reference_type: CENTER_OF_FACE,
+            inputs,
+        } if matches!(inputs.as_slice(), [input] if selects_entity(input, source)) => {
+            Some(Relation::Center)
+        }
         Form::Native { reference_type, .. } => {
             source.unstated(format!(
                 "the rule {reference_type} that constructs the point"
@@ -1523,6 +1530,16 @@ pub(super) fn point(
         DatumElement::Points(vec![Construction::new(inputs, Some(position))]),
         NativeOptions::new(),
     ))
+}
+
+/// Whether the recipe of `input` names one B-rep entity that agrees with the
+/// stored geometry of the datum.
+fn selects_entity(input: &DesignWorkPointInput, source: &Source<'_>) -> bool {
+    source
+        .scope
+        .datum_inputs
+        .iter()
+        .any(|held| held.record_index == input.record_index() && held.entity.is_some())
 }
 
 fn point_reference(

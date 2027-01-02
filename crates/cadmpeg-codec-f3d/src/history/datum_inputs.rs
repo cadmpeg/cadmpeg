@@ -351,11 +351,12 @@ impl<'a> Surroundings<'a> {
                 recipe_topologies,
             )?;
         }
+        let centered = matches!(recipe.locus, DatumLocus::Center(_));
         let lanes = reference_lanes(&references)
             .into_iter()
             .map(|lane| {
                 lane.iter()
-                    .filter(|reference| reference.design_reference >= 0)
+                    .filter(|reference| centered || reference.design_reference >= 0)
                     .flat_map(|reference| &reference.candidate_faces)
                     .filter_map(|face| stable_ref(face.as_str()))
                     .filter(|face| self.boundaries.contains(*face))
@@ -408,6 +409,9 @@ impl<'a> Surroundings<'a> {
                         .iter()
                         .any(|&edge| self.edge_is_unchecked(edge, recipe.locus));
             return Ok(Some((kind, *slot, unchecked)));
+        }
+        if centered {
+            return Ok(None);
         }
         let ranks = agreeing
             .iter()
@@ -557,6 +561,11 @@ impl<'a> Surroundings<'a> {
         if let DatumLocus::Facing { point, normal, .. } = locus {
             return self.faces(face, point, normal) == Some(true);
         }
+        if let DatumLocus::Center(point) = locus {
+            return self
+                .round_center(face)
+                .is_some_and(|center| center.distance(point) <= EPS_DATUM_INPUT_MM);
+        }
         let Some(surface) = surface_of_face(self.topology, face) else {
             return false;
         };
@@ -607,7 +616,19 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Axis(point, direction) => {
                 normal_to(point, direction) || on_line(point, direction)
             }
-            DatumLocus::Facing { .. } | DatumLocus::Unplaced => false,
+            DatumLocus::Center(_) | DatumLocus::Facing { .. } | DatumLocus::Unplaced => false,
+        }
+    }
+
+    /// The centre of the torus or the sphere of `face`.
+    fn round_center(&self, face: i64) -> Option<Point3> {
+        match &self.samples.get(&face)?.surface {
+            HistoricalFaceSurface::Sphere(sphere) => Some(sphere.center().get()),
+            HistoricalFaceSurface::Torus(torus) => Some(torus.center().get()),
+            HistoricalFaceSurface::Plane(_)
+            | HistoricalFaceSurface::Cylinder(_)
+            | HistoricalFaceSurface::Cone(_)
+            | HistoricalFaceSurface::Nurbs(_) => None,
         }
     }
 
@@ -623,7 +644,10 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Line(point, direction) | DatumLocus::Axis(point, direction) => {
                 straight.is_some_and(|line| same_line(line, (point, direction)))
             }
-            DatumLocus::Normal(..) | DatumLocus::Facing { .. } | DatumLocus::Unplaced => false,
+            DatumLocus::Normal(..)
+            | DatumLocus::Center(_)
+            | DatumLocus::Facing { .. }
+            | DatumLocus::Unplaced => false,
         }
     }
 

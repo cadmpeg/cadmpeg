@@ -44,6 +44,8 @@ use std::collections::HashMap;
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 const POINT_ON_VERTEX: [u32; 2] = [1, 10];
+/// The `refType` of a point at the centre of a torus or a sphere.
+pub(crate) const CENTER_OF_FACE: u32 = 16;
 
 mod axis_rule {
     pub(super) const AXIS_OF_REVOLUTION: u32 = 6;
@@ -59,6 +61,8 @@ pub(crate) enum DatumLocus {
     Line(Point3, Vector3),
     Normal(Point3, Vector3),
     Axis(Point3, Vector3),
+    /// A torus or a sphere with its centre at the point.
+    Center(Point3),
     /// A face at the point whose outward normal there is the unit vector.
     Facing {
         point: Point3,
@@ -325,7 +329,13 @@ impl Reader<'_, '_> {
                 let Some(construction) = scope.work_point_construction() else {
                     return Ok(Vec::new());
                 };
-                let locus = DatumLocus::Point(point(construction.position));
+                let position = point(construction.position);
+                let locus = match construction.rule.inputs() {
+                    [_] if construction.rule.reference_type() == CENTER_OF_FACE => {
+                        DatumLocus::Center(position)
+                    }
+                    _ => DatumLocus::Point(position),
+                };
                 construction
                     .rule
                     .inputs()

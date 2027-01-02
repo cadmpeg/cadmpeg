@@ -3,6 +3,9 @@
 
 use super::super::super::body::tests::Stated;
 use super::*;
+use cadmpeg_f3d_native::records::feature::datum_input::{
+    DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
+};
 use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignVertexRecipe, DesignVertexRecipeDraft, DesignWorkPointConstruction, DesignWorkPointInput,
     DesignWorkPointInputCarrier, DesignWorkPointRule,
@@ -124,6 +127,40 @@ fn rule_one_places_the_point_on_its_vertex() {
         pick.native.as_ref().unwrap().value,
         NativeNameValue::Integers(vec![42])
     );
+}
+
+#[test]
+fn rule_sixteen_places_the_point_at_the_centre_of_its_face() {
+    for (rule, record_index, slot, expected) in [
+        (16, 42, Some(7), Some(Relation::Center)),
+        (16, 42, None, None),
+        (16, 43, Some(7), None),
+        (99, 42, Some(7), None),
+    ] {
+        let mut document = work_point(rule, vec![None]);
+        document.records.design_parameter_scopes[0].datum_inputs = vec![DesignDatumInput {
+            record_index,
+            entity: slot.map(|slot| DesignDatumEntity {
+                state_id: 4,
+                kind: DesignDatumEntityKind::Face,
+                slot,
+                brep_source: None,
+                ranked: false,
+            }),
+            ..DesignDatumInput::default()
+        }];
+        let stated = document.stated();
+        assert_eq!(
+            relation(&stated),
+            expected,
+            "{rule} {record_index} {slot:?}"
+        );
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureDesignOperandOmitted),
+            expected.is_none(),
+            "{rule} {record_index} {slot:?}"
+        );
+    }
 }
 
 #[test]
