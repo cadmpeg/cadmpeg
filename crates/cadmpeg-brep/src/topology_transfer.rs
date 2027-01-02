@@ -183,28 +183,94 @@ fn transfer_shape(
         }
     };
     let starts = RepeatableStarts::of(ir);
-    builder.emit_pcurves(ir)?;
-    for root in builder.body_roots()? {
-        builder.append_body(ctx, ir, root)?;
+    let pcurves_start = ir.geometry.pcurves.len();
+    if let Err(error) = ctx.run_part(|| builder.emit_pcurves(ir))? {
+        ir.geometry.pcurves.truncate(pcurves_start);
+        builder.losses.push(
+            cadmpeg_ir::unknown::part::Cause::Unreadable
+                .of(&error)
+                .note(format!(
+                    "shape payload {} pcurves skipped: {error}",
+                    payload.id
+                )),
+        );
+    }
+    let body_roots = ctx.run_part(|| builder.body_roots())?;
+    let body_roots = match body_roots {
+        Ok(roots) => roots,
+        Err(error) => {
+            builder.losses.push(
+                cadmpeg_ir::unknown::part::Cause::Unreadable
+                    .of(&error)
+                    .note(format!(
+                        "shape payload {} roots skipped: {error}",
+                        payload.id
+                    )),
+            );
+            Vec::new()
+        }
+    };
+    for root in body_roots {
+        let bodies_start = ir.geometry.bodies.len();
+        let edges_start = ir.geometry.edges.len();
+        let vertices_start = ir.geometry.vertices.len();
+        let points_start = ir.geometry.points.len();
+        let tess_start = ir.model.tessellations.len();
+        let topo_start = RepeatableStarts::of(ir);
+        let occ_start = builder.occurrences.len();
+        if let Err(error) = ctx.run_part(|| builder.append_body(ctx, ir, root))? {
+            ir.geometry.bodies.truncate(bodies_start);
+            ir.geometry.regions.truncate(topo_start.regions);
+            ir.geometry.shells.truncate(topo_start.shells);
+            ir.geometry.faces.truncate(topo_start.faces);
+            ir.geometry.loops.truncate(topo_start.loops);
+            ir.geometry.coedges.truncate(topo_start.coedges);
+            ir.geometry.edges.truncate(edges_start);
+            ir.geometry.vertices.truncate(vertices_start);
+            ir.geometry.points.truncate(points_start);
+            ir.geometry.pcurves.truncate(topo_start.pcurves);
+            ir.model.tessellations.truncate(tess_start);
+            builder.occurrences.truncate(occ_start);
+            builder.losses.push(
+                cadmpeg_ir::unknown::part::Cause::Unreadable
+                    .of(&error)
+                    .note(format!(
+                        "shape payload {} root shape {} skipped: {error}",
+                        payload.id, root.shape
+                    )),
+            );
+        }
     }
     if include_unowned_triangulations {
-        builder.emit_unowned_triangulations(ir)?;
+        let tess_start = ir.model.tessellations.len();
+        if let Err(error) = ctx.run_part(|| builder.emit_unowned_triangulations(ir))? {
+            ir.model.tessellations.truncate(tess_start);
+            builder.losses.push(
+                cadmpeg_ir::unknown::part::Cause::Unreadable
+                    .of(&error)
+                    .note(format!(
+                        "shape payload {} unowned triangulations skipped: {error}",
+                        payload.id
+                    )),
+            );
+        }
     }
     occurrences.extend(builder.occurrences);
     losses.extend(builder.losses);
     starts.keep_first(ir, payload, profile, losses);
-    retain_wire_owners(
-        &mut ir.geometry.shells[starts.shells..],
-        &ir.geometry.coedges[starts.coedges..],
-        profile,
-        losses,
-    );
-    let coedges = &mut ir.geometry.coedges[starts.coedges..];
-    radial_rings::link(coedges);
-    let referenced_pcurves = referenced_pcurve_ids(coedges);
-    retain_suffix(&mut ir.geometry.pcurves, starts.pcurves, |pcurve| {
-        referenced_pcurves.contains(&pcurve.id)
-    });
+    if let (Some(shells), Some(coedges)) = (
+        ir.geometry.shells.get_mut(starts.shells..),
+        ir.geometry.coedges.get(starts.coedges..),
+    ) {
+        retain_wire_owners(shells, coedges, profile, losses);
+    }
+    if let Some(coedges) = ir.geometry.coedges.get_mut(starts.coedges..) {
+        radial_rings::link(coedges);
+        let referenced_pcurves = referenced_pcurve_ids(coedges);
+        retain_suffix(&mut ir.geometry.pcurves, starts.pcurves, |pcurve| {
+            referenced_pcurves.contains(&pcurve.id)
+        });
+    }
     Ok(occurrences)
 }
 
@@ -316,7 +382,7 @@ fn keep_first_from<T: PartialEq>(
     let mut repeated = Vec::new();
     let appended = if start == 0 {
         let records = std::mem::take(arena);
-        *arena = Vec::with_capacity(records.len());
+        *arena = Vec::new();
         records
     } else {
         arena.split_off(start)
