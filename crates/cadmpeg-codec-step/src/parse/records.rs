@@ -154,6 +154,10 @@ impl Default for DataRecords {
 }
 
 impl DataRecords {
+    pub(super) fn has_closed_record(&self) -> bool {
+        !self.entries.is_empty()
+    }
+
     pub(super) fn is_stated(&mut self, id: u64) -> bool {
         self.given_up.contains(&id) || self.position(id).is_some()
     }

@@ -247,10 +247,13 @@ mod tests {
         let mut defs = BTreeMap::new();
         defs.insert(
             def_id.clone(),
-            cadmpeg_ir::structure::ProductDefinition::new(def_id.clone()),
+            ProductDefinition::root(
+                def_id.clone(),
+                cadmpeg_ir::products::ExternalDocument::default(),
+            ),
         );
         let emitted_occurrences = BTreeSet::new();
-        let topo_map = crate::brep_lower::BrepTopoMap::default();
+        let topo_map = QifTopologyMap::default();
         let meshes = BTreeSet::new();
         let ctx = AppearanceLowerCtx {
             topo_map: &topo_map,
@@ -266,6 +269,7 @@ mod tests {
                 rgb: Some([0.5, 0.5, 0.5]),
                 transparency: Some(1.0 + 1e-7),
             }],
+            unread: 0,
         };
         let mut losses = Vec::new();
         lower_appearances(&inv, &ctx, &mut ir, &mut losses);
@@ -282,6 +286,7 @@ mod tests {
                 rgb: Some([0.5, 0.5, 0.5]),
                 transparency: Some(1.5),
             }],
+            unread: 0,
         };
         let mut losses2 = Vec::new();
         lower_appearances(&inv2, &ctx, &mut ir2, &mut losses2);
@@ -297,6 +302,7 @@ mod tests {
                 rgb: Some([f64::NAN, 0.0, 0.0]),
                 transparency: None,
             }],
+            unread: 0,
         };
         let mut losses3 = Vec::new();
         lower_appearances(&inv3, &ctx, &mut ir3, &mut losses3);
@@ -312,10 +318,13 @@ mod tests {
         let mut defs = BTreeMap::new();
         defs.insert(
             def_id.clone(),
-            cadmpeg_ir::structure::ProductDefinition::new(def_id.clone()),
+            ProductDefinition::root(
+                def_id.clone(),
+                cadmpeg_ir::products::ExternalDocument::default(),
+            ),
         );
         let emitted_occurrences = BTreeSet::new();
-        let topo_map = crate::brep_lower::BrepTopoMap::default();
+        let topo_map = QifTopologyMap::default();
         let meshes = BTreeSet::new();
         let ctx = AppearanceLowerCtx {
             topo_map: &topo_map,
@@ -331,6 +340,7 @@ mod tests {
                 rgb: None,
                 transparency: None,
             }],
+            unread: 0,
         };
         let mut losses = Vec::new();
         lower_appearances(&inv, &ctx, &mut ir, &mut losses);

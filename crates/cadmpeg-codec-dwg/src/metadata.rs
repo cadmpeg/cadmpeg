@@ -836,7 +836,15 @@ mod tests {
             (b"short dib", 2, 0, 9),
             (b"abcd", 99, 0, 4),
             (b"abcd", 6, 2, 10),
-            (b"", 6, 0, MAX_PREVIEW_ASSET_BYTES.saturating_add(1)),
+            (
+                b"",
+                6,
+                0,
+                u32::try_from(MAX_PREVIEW_ASSET_BYTES)
+                    .unwrap()
+                    .checked_add(1)
+                    .unwrap(),
+            ),
         ];
         for &(bytes, code, start, len) in bad_cases {
             let arena = DecodeArena::new();

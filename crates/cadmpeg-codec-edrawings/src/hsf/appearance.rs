@@ -321,6 +321,7 @@ impl<'a> AppearanceContext<'a> {
                     locked: false,
                     has_override_colour: false,
                     has_transmission: false,
+                    colour_clamped: false,
                 },
                 slot_groups: BTreeMap::new(),
                 group_apps: Vec::new(),

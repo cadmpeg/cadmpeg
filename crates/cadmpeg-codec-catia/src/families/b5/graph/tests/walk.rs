@@ -190,7 +190,7 @@ fn conflicting_duplicate_b5_object_ids_name_every_id() {
         append_b5_record(&mut bytes, 0x5f, id, &[5, 6, 7, 8]);
     }
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    let frames = object_stream_frames(&bytes);
+    let frames: Vec<_> = object_stream_frames(&bytes).collect();
     let _ =
         super::super::topology_records_and_candidates(&bytes, &frames, None, Some(&mut refusal));
     let notes = refusal.take_notes();

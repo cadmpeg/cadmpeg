@@ -205,7 +205,7 @@ impl<'a> MaterialEmitter<'a, '_> {
         }
 
         if let Some(pbr) = &mat.pbr {
-            if self.emit_pbr(mat, mat_key, pbr, xml_pbr.as_ref(), &mut app, &mut extras)? {
+            if self.emit_pbr(mat_key, pbr, xml_pbr.as_ref(), &mut app, &mut extras)? {
                 has_extras = true;
             }
         }
@@ -237,7 +237,6 @@ impl<'a> MaterialEmitter<'a, '_> {
 
     fn emit_pbr(
         &mut self,
-        mat: &'a Material,
         mat_key: u64,
         pbr: &'a PbrProperties,
         xml_pbr: Option<&XmlPbrExtras>,

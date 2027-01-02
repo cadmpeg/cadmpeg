@@ -586,27 +586,27 @@ fn parse_parameter_node(
             parse_color_slot_node(node, ColorSlot::Emissive, params);
         }
         "transparency" | "generic_transparency" => {
-            apply_scalar_node(node, name_raw, true, params, |p, t| {
+            apply_scalar_node(node, &name_raw, true, params, |p, t| {
                 p.opacity = Some(1.0 - t);
             });
         }
         "opacity" | "alpha" => {
-            apply_scalar_node(node, name_raw, true, params, |p, o| {
+            apply_scalar_node(node, &name_raw, true, params, |p, o| {
                 p.opacity = Some(o);
             });
         }
         "roughness" | "generic_roughness" => {
-            apply_scalar_node(node, name_raw, true, params, |p, r| {
+            apply_scalar_node(node, &name_raw, true, params, |p, r| {
                 p.roughness = Some(r);
             });
         }
         "shininess" | "glossiness" | "specular_gloss" | "exponent" => {
-            apply_scalar_node(node, name_raw, false, params, |p, s| {
+            apply_scalar_node(node, &name_raw, false, params, |p, s| {
                 p.shininess = Some(s);
             });
         }
         "metallic" | "metalness" => {
-            apply_scalar_node(node, name_raw, true, params, |p, m| {
+            apply_scalar_node(node, &name_raw, true, params, |p, m| {
                 p.metallic = Some(m);
             });
         }

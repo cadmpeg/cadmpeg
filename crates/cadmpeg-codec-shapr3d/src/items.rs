@@ -1669,19 +1669,19 @@ mod tests {
         ] {
             let mut settings = BTreeMap::new();
             settings.insert("UISerialization".to_owned(), raw.to_owned());
-            let (unit, unread) = parse_document_units(&settings);
+            let (unit, unread) = super::parse_document_units(&settings);
             assert!(unit.is_none(), "{raw}");
             assert!(unread, "{raw} must report unreadable");
         }
         let mut absent = BTreeMap::new();
         absent.insert("UISerialization".to_owned(), r#"{}"#.to_owned());
-        assert_eq!(parse_document_units(&absent), (None, false));
+        assert_eq!(super::parse_document_units(&absent), (None, false));
         absent.insert(
             "UISerialization".to_owned(),
             r#"{"WorkspaceKey":{}}"#.to_owned(),
         );
-        assert_eq!(parse_document_units(&absent), (None, false));
+        assert_eq!(super::parse_document_units(&absent), (None, false));
         absent.insert("UISerialization".to_owned(), String::new());
-        assert_eq!(parse_document_units(&absent), (None, false));
+        assert_eq!(super::parse_document_units(&absent), (None, false));
     }
 }

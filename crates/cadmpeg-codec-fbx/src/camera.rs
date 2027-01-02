@@ -66,7 +66,7 @@ pub(crate) fn extract_camera_attr(
     find_prop: impl for<'a> Fn(&'a FbxNode, &str) -> Option<&'a [FbxProperty]>,
     losses: &mut Vec<LossNote>,
 ) -> FbxCameraAttr {
-    let mut vec3 = |prop: &str| {
+    let vec3 = |prop: &str, losses: &mut Vec<LossNote>| {
         let raw =
             find_prop(node, prop).or_else(|| node.child(prop).map(|n| n.properties.as_slice()))?;
         let decoded = crate::metadata::decode_vec3(raw);
@@ -107,12 +107,15 @@ pub(crate) fn extract_camera_attr(
         _ => None,
     };
 
+    let position = vec3("Position", losses).unwrap_or([0.0, 0.0, 0.0]);
+    let up_vector = vec3("UpVector", losses).unwrap_or([0.0, 1.0, 0.0]);
+    let interest_position = vec3("InterestPosition", losses).unwrap_or([0.0, 0.0, -1.0]);
     FbxCameraAttr {
         fbx_id,
         name,
-        position: vec3("Position").unwrap_or([0.0, 0.0, 0.0]),
-        up_vector: vec3("UpVector").unwrap_or([0.0, 1.0, 0.0]),
-        interest_position: vec3("InterestPosition").unwrap_or([0.0, 0.0, -1.0]),
+        position,
+        up_vector,
+        interest_position,
         projection_type: int_prop("CameraProjectionType").unwrap_or(0),
         aperture_mode: int_prop("ApertureMode").unwrap_or(0),
         field_of_view: scalar("FieldOfView"),

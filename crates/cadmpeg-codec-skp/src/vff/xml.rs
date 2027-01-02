@@ -321,7 +321,7 @@ fn parse_material_xml_doc(
                 .map(str::trim)
         };
         let mat_label = display_name.as_deref().unwrap_or(folder);
-        let mut parse_pbr_f64 = |name: &str, raw: Option<&str>| -> Option<f64> {
+        let parse_pbr_f64 = |name: &str, raw: Option<&str>, model: &mut SkpModel| -> Option<f64> {
             let raw = raw?;
             let trimmed = raw.trim();
             if trimmed.is_empty() {
@@ -339,8 +339,8 @@ fn parse_material_xml_doc(
                 }
             }
         };
-        let pbr_x_scale = parse_pbr_f64("xScale", el.attribute("xScale"));
-        let pbr_y_scale = parse_pbr_f64("yScale", el.attribute("yScale"));
+        let pbr_x_scale = parse_pbr_f64("xScale", el.attribute("xScale"), model);
+        let pbr_y_scale = parse_pbr_f64("yScale", el.attribute("yScale"), model);
         let mut read_pbr_tex = |tag_name: &str| -> Result<Option<Texture>, CodecError> {
             let Some(tex_el) = el
                 .children()
@@ -389,17 +389,21 @@ fn parse_material_xml_doc(
             });
         Some(PbrProperties {
             metallic_enabled: child_text("enable_metalness").map(|v| v == "1"),
-            metallic_factor: parse_pbr_f64("metallicFactor", child_text("metallicFactor")),
+            metallic_factor: parse_pbr_f64("metallicFactor", child_text("metallicFactor"), model),
             metallic_texture,
             roughness_enabled: child_text("enable_roughness").map(|v| v == "1"),
-            roughness_factor: parse_pbr_f64("roughnessFactor", child_text("roughnessFactor")),
+            roughness_factor: parse_pbr_f64(
+                "roughnessFactor",
+                child_text("roughnessFactor"),
+                model,
+            ),
             roughness_texture,
             normal_enabled: child_text("enable_normal").map(|v| v == "1"),
-            normal_scale: parse_pbr_f64("normalScale", child_text("normalScale")),
+            normal_scale: parse_pbr_f64("normalScale", child_text("normalScale"), model),
             normal_style,
             normal_texture,
             ao_enabled: child_text("enable_occlusion").map(|v| v == "1"),
-            ao_strength: parse_pbr_f64("occlusionStrength", child_text("occlusionStrength")),
+            ao_strength: parse_pbr_f64("occlusionStrength", child_text("occlusionStrength"), model),
             ao_texture,
         })
     } else {

@@ -76,7 +76,7 @@ impl Parser<'_, '_, '_> {
             Err(error) if stop_on_unterminated && error.is_unterminated() => {
                 (self.lexer.input().len(), true)
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(ParseError::Lex(error)),
         };
         let part = self.give_up(kind, start..end, cause);
         self.lexer.set_literal_admission(literals);
@@ -200,6 +200,7 @@ impl Parser<'_, '_, '_> {
             let anchor = match parser.recover_statement(
                 "anchor_record",
                 super::LiteralAdmission::Required,
+                false,
                 Self::anchor_entry,
             )? {
                 Ok(anchor) => anchor,
@@ -244,6 +245,7 @@ impl Parser<'_, '_, '_> {
             let reference = match parser.recover_statement(
                 "reference_record",
                 super::LiteralAdmission::Required,
+                false,
                 Self::reference_entry,
             )? {
                 Ok(reference) => reference,
@@ -407,7 +409,7 @@ impl Parser<'_, '_, '_> {
             TokenKind::ValueInstance(id) if self.lexer.is_draft() => Some(id),
             _ => None,
         });
-        let has_closed = !records.is_empty();
+        let has_closed = records.has_closed_record();
         let (id, record) = match self.recover_statement(
             "data_record",
             super::LiteralAdmission::Required,

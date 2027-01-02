@@ -133,7 +133,7 @@ pub(crate) fn extract_material(
     find_prop: impl for<'a> Fn(&'a FbxNode, &str) -> Option<&'a [FbxProperty]>,
     losses: &mut Vec<LossNote>,
 ) -> FbxMaterial {
-    let mut vec3 = |prop: &str| {
+    let vec3 = |prop: &str, losses: &mut Vec<LossNote>| {
         let vals = find_prop(node, prop)?;
         let decoded = crate::metadata::decode_vec3(vals);
         if decoded.is_none() {
@@ -143,7 +143,7 @@ pub(crate) fn extract_material(
         }
         decoded
     };
-    let mut scalar = |prop: &str| {
+    let scalar = |prop: &str, losses: &mut Vec<LossNote>| {
         let vals = find_prop(node, prop)?;
         let first = vals.first()?;
         if first.as_str().is_some_and(|s| s.trim().is_empty()) {
@@ -166,13 +166,25 @@ pub(crate) fn extract_material(
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
 
-    let base_color = vec3("BaseColor").or_else(|| vec3("base_color"));
-    let diffuse_color = vec3("DiffuseColor").or_else(|| vec3("Diffuse"));
-    let ambient_color = vec3("AmbientColor").or_else(|| vec3("Ambient"));
-    let specular_color = vec3("SpecularColor").or_else(|| vec3("Specular"));
-    let emissive_color = vec3("EmissiveColor")
-        .or_else(|| vec3("Emissive"))
-        .or_else(|| vec3("emissive_color"));
+    let base_color = vec3("BaseColor", losses).or_else(|| vec3("base_color", losses));
+    let diffuse_color = vec3("DiffuseColor", losses).or_else(|| vec3("Diffuse", losses));
+    let ambient_color = vec3("AmbientColor", losses).or_else(|| vec3("Ambient", losses));
+    let specular_color = vec3("SpecularColor", losses).or_else(|| vec3("Specular", losses));
+    let emissive_color = vec3("EmissiveColor", losses)
+        .or_else(|| vec3("Emissive", losses))
+        .or_else(|| vec3("emissive_color", losses));
+    let diffuse_factor = scalar("DiffuseFactor", losses);
+    let specular_factor = scalar("SpecularFactor", losses);
+    let emissive_factor = scalar("EmissiveFactor", losses);
+    let shininess = scalar("ShininessExponent", losses).or_else(|| scalar("Shininess", losses));
+    let reflection_factor = scalar("ReflectionFactor", losses);
+    let bump_factor = scalar("BumpFactor", losses).or_else(|| scalar("NormalScale", losses));
+    let transparency_factor = scalar("TransparencyFactor", losses);
+    let opacity = scalar("Opacity", losses);
+    let metallic = scalar("Metallic", losses)
+        .or_else(|| scalar("Metalness", losses))
+        .or_else(|| scalar("metallic", losses));
+    let roughness = scalar("Roughness", losses).or_else(|| scalar("roughness", losses));
 
     FbxMaterial {
         fbx_id,
@@ -180,21 +192,19 @@ pub(crate) fn extract_material(
         shading_model,
         base_color,
         diffuse_color,
-        diffuse_factor: scalar("DiffuseFactor"),
+        diffuse_factor,
         ambient_color,
         specular_color,
-        specular_factor: scalar("SpecularFactor"),
+        specular_factor,
         emissive_color,
-        emissive_factor: scalar("EmissiveFactor"),
-        shininess: scalar("ShininessExponent").or_else(|| scalar("Shininess")),
-        reflection_factor: scalar("ReflectionFactor"),
-        bump_factor: scalar("BumpFactor").or_else(|| scalar("NormalScale")),
-        transparency_factor: scalar("TransparencyFactor"),
-        opacity: scalar("Opacity"),
-        metallic: scalar("Metallic")
-            .or_else(|| scalar("Metalness"))
-            .or_else(|| scalar("metallic")),
-        roughness: scalar("Roughness").or_else(|| scalar("roughness")),
+        emissive_factor,
+        shininess,
+        reflection_factor,
+        bump_factor,
+        transparency_factor,
+        opacity,
+        metallic,
+        roughness,
     }
 }
 
@@ -296,6 +306,10 @@ fn clamp_unit_checked(v: f64) -> Option<(f64, bool)> {
     }
     let clamped = v < -UNIT_NOISE_EPS || v > 1.0 + UNIT_NOISE_EPS;
     Some((v.clamp(0.0, 1.0), clamped))
+}
+
+fn clamp_unit(v: f64) -> Option<f64> {
+    v.is_finite().then(|| v.clamp(0.0, 1.0))
 }
 
 fn insert_prop(

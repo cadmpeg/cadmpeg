@@ -1395,6 +1395,7 @@ fn intern_image_asset_charges_before_copying_bytes() {
         asset_cache: std::collections::BTreeMap::new(),
         style_cache: std::collections::HashMap::new(),
         texture_notes: std::collections::BTreeMap::new(),
+        clamped_colours: 0,
         next_binding: 0,
         next_asset: 0,
     };
