@@ -447,3 +447,32 @@ fn a_colour_that_does_not_read_is_reported() {
         .iter()
         .any(|loss| QifLossCode::AppearanceUnreadable.matches(loss)));
 }
+
+#[test]
+fn truncations_and_session_limits_behave_safely() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let full = ASSEMBLY_MESH_PMI_QIF_3_0;
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        full.len() / 2,
+        full.len().saturating_sub(1),
+    ] {
+        let slice = full.get(..cut).unwrap_or(full);
+        drop(QifCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(QifCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+    }
+
+    let mut strict = DecodeOptions::default();
+    strict.policy.limits.max_input_bytes = 0;
+    let err = QifCodec
+        .decode(&mut Cursor::new(full), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+}

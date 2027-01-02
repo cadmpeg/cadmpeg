@@ -6,6 +6,8 @@
 //! outline. The faces are the stored result, so the sketch holds their curves
 //! and one loop region per face. The font file of a text is not read.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 
@@ -556,8 +558,8 @@ fn wire_rings<'a>(records: &Records<'a>, edges: &[&'a Edge]) -> Result<Vec<Ring>
         to: End,
     }
 
-    let mut list = Vec::with_capacity(edges.len());
-    let mut joints = Vec::with_capacity(edges.len());
+    let mut list = Vec::new();
+    let mut joints = Vec::new();
     for &edge in edges {
         let ends = edge.ends.as_ref().ok_or(OPEN)?;
         let from = records.vertex(&ends.start)?;
@@ -896,14 +898,14 @@ fn outline(text: &ReadFeature, shape: Shape, source: &Source<'_>) -> Result<Outl
     let key = id_key(&text.object);
     let sketch =
         SketchId::mint(format!("fcstd:design:sketch#{key}")).map_err(CodecError::malformed)?;
-    let mut entities = Vec::with_capacity(shape.curves);
+    let mut entities = Vec::new();
     let mut loops = Vec::new();
-    let mut regions = Vec::with_capacity(shape.faces.len());
+    let mut regions = Vec::new();
     for face in shape.faces {
-        let mut indices = Vec::with_capacity(face.len());
+        let mut indices = Vec::new();
         for ring in face {
             indices.push(u32::try_from(loops.len()).map_err(CodecError::malformed)?);
-            let mut boundary = Vec::with_capacity(ring.uses.len());
+            let mut boundary = Vec::new();
             for Use { curve, reversed } in ring.uses {
                 let entity = SketchEntityId::mint(format!(
                     "fcstd:design:sketch-entity#{key}:outline-{}",

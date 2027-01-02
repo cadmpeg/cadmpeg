@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Regions without work for the step that the stored rings pick or leave out.
 
-use super::{block, body, lines, names, regions_by, SketchProfileRegion, Undecided};
+use super::{
+    block, body, lines, names, regions_by, unread, AsmHistoricalTopology, SketchProfileRegion,
+    Undecided, UNREAD,
+};
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profile_select::ring_names::RingNames;
 use crate::design::sketches::SketchEntityUse;
@@ -53,6 +56,19 @@ fn cut_beside(rings: &[[Member; 4]], square: f64) -> Shown {
 /// As [`cut_beside`], with the given reading of the regions that the rings
 /// decide neither way.
 fn cut_by(rings: &[[Member; 4]], square: f64, undecided: Undecided) -> Shown {
+    let blocks = [
+        block(10, [3.0, 6.0], -1.0, 2.0),
+        block(11, [9.0, 12.0], -1.0, 2.0),
+    ];
+    cut_between(rings, square, undecided, [body(&blocks), body(&[])])
+}
+
+fn cut_between(
+    rings: &[[Member; 4]],
+    square: f64,
+    undecided: Undecided,
+    states: [AsmHistoricalTopology; 2],
+) -> Shown {
     let mut entities = lines(&[
         ("bottom", (0.0, 0.0), (12.0, 0.0)),
         ("right", (12.0, 0.0), (12.0, 1.0)),
@@ -87,11 +103,7 @@ fn cut_by(rings: &[[Member; 4]], square: f64, undecided: Undecided) -> Shown {
         entries.collect()
     });
     let rings = RingNames::new(named, FastSet::default()).with_parts(parts.collect());
-    let blocks = [
-        block(10, [3.0, 6.0], -1.0, 2.0),
-        block(11, [9.0, 12.0], -1.0, 2.0),
-    ];
-    let states = [&blocks[..], &[]].map(|blocks| (body(blocks), Vec::new()));
+    let states = states.map(|topology| (topology, Vec::new()));
     let through = travel(
         DesignExtrudeOperation::Cut,
         TravelSides::One(TravelEnd::ThroughAll),
@@ -124,6 +136,23 @@ fn a_region_over_air_is_picked_when_the_rings_run_around_it() {
     let cells = [FIRST, SECOND, FOURTH];
     let picked = cells.map(|ring| BTreeSet::from(ring.map(|(name, ..)| name.to_owned())));
     assert_eq!(cut(&cells), Some((BTreeSet::from(picked), 1)));
+}
+
+/// A block beside the Sketch has a face without a box. No face then shows that
+/// the first cell lies over air.
+#[test]
+fn rings_pick_no_region_under_an_unread_face() {
+    let beside = block(13, [-3.0, -1.0], -1.0, 2.0);
+    let blocks = [
+        block(10, [3.0, 6.0], -1.0, 2.0),
+        block(11, [9.0, 12.0], -1.0, 2.0),
+        beside,
+    ];
+    let cells = [FIRST, SECOND, FOURTH];
+    let read = [body(&blocks), body(&[beside])];
+    assert!(cut_between(&cells, 0.0, Undecided::Refused, read).is_some());
+    let hidden = [unread(&blocks, UNREAD), unread(&[beside], UNREAD)];
+    assert_eq!(cut_between(&cells, 0.0, Undecided::Refused, hidden), None);
 }
 
 #[test]

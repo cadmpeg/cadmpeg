@@ -3680,6 +3680,17 @@ only its extent bounds the linkage and its value is not interpreted here. A
 final row can then carry `e1 e0 00` or `e1 f5 05 f6 e0 00` before the next
 namespace boundary. Array-item linkage does not extend the parameter body.
 
+A link list has one terminal compact link after it. A row can leave out
+`f8 <count>` and keep the list. The list then has the last count that an earlier
+row of the same `crv_array` states, the named row included, and the row has
+exactly `count + 1` compact links. Rows without a list do not change this count.
+A row that does not frame from its own bytes makes the count unknown until a
+later row states one. A frame with at most four
+uncounted links has precedence over a frame with a repeated list, so a repeated
+list applies only to a row that has no other frame. A row with more than four
+uncounted links and any other number of them does not frame, and charges the
+curve loss of its section.
+
 A suffix candidate is a sequence of four canonical topology reference
 identifiers (with the packed tier for values at least `0x4000`) followed by two
 generic compact reference-geometry values that

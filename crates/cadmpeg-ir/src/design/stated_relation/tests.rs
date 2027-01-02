@@ -101,6 +101,7 @@ fn distance(
         b,
         along: Some(along),
         doubled: None,
+        sides: None,
         value: Dimension::Literal(Length::new(value).expect("length")),
     }
 }

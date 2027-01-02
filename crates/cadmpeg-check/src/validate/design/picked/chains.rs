@@ -92,7 +92,8 @@ fn chain<'a>(
     }
     let mut slots = BTreeMap::new();
     let mut points: Vec<Point3> = Vec::new();
-    let mut curves = Vec::with_capacity(ends.len());
+    let mut curves = Vec::new();
+    curves.try_reserve_exact(ends.len()).ok()?;
     for (start, end) in ends {
         for vertex in [start, end] {
             if let std::collections::btree_map::Entry::Vacant(slot) = slots.entry(vertex) {
@@ -122,7 +123,9 @@ struct Linked {
 fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
     let node = PointGrid::<_, 3>::of(tolerance, points.iter().copied()).joints();
     let ends: Vec<[usize; 2]> = curves.iter().map(|ends| ends.map(|at| node[at])).collect();
-    let mut degree = vec![0_usize; points.len()];
+    let mut degree = Vec::new();
+    drop(degree.try_reserve_exact(points.len()));
+    degree.extend((0..points.len()).map(|_| 0_usize));
     for &at in ends.iter().flatten() {
         if let Some(next) = degree[at].checked_add(1_usize) {
             degree[at] = next;
@@ -421,7 +424,8 @@ impl<'a> Probe<'_, 'a> {
         let mut shapes = BTreeSet::new();
         for state in self.states(&first.curve.at) {
             let mut seeds = Vec::new();
-            let mut all_groups = Vec::with_capacity(edges.len());
+            let mut all_groups = Vec::new();
+            drop(all_groups.try_reserve_exact(edges.len()));
             let mut complete = true;
             for edge in edges {
                 let groups = resolve_selection_ids(&state.matcher, &edge.curve);

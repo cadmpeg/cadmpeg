@@ -3,6 +3,8 @@
 //! layer.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::{
     push_central_header, push_end_of_central_directory, push_local_header, ArchiveSnapshot,
@@ -233,9 +235,7 @@ fn package_by(
             if let Some(filler) = member.padding_len.checked_sub(PADDING_HEADER_LEN) {
                 u16_le(&mut out, PADDING_ID);
                 u16_le(&mut out, filler);
-                if let Some(new_len) = out.len().checked_add(usize::from(filler)) {
-                    out.resize(new_len, 0);
-                }
+                out.extend((0..filler).map(|_| 0_u8));
             }
         }
         out.extend_from_slice(data);

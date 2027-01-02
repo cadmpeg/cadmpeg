@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Seekable directory evidence without acquiring archive payloads.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::locate::{
     self, candidates, frame_directory, sole, Candidate, Sole, ZipBytes, FOOTER_WINDOW,
@@ -112,16 +113,24 @@ fn member_start(
     };
     let mut head = [0_u8; local_header::LEN];
     let length = read_up_to(source, local, &mut head)?;
-    let Some(data) = LocalHeader::read(&head[..length])
+    let Some(data) = head
+        .get(..length)
+        .and_then(LocalHeader::read)
         .and_then(|header| local.checked_add(u64_from_index(header.len())))
     else {
         return Ok(None);
     };
     let mut stored = [0_u8; PROBE_BYTES];
     let cap = usize::try_from(compressed).map_or(PROBE_BYTES, |size| size.min(PROBE_BYTES));
-    let length = read_up_to(source, data, &mut stored[..cap])?;
+    let Some(stored_cap) = stored.get_mut(..cap) else {
+        return Ok(None);
+    };
+    let length = read_up_to(source, data, stored_cap)?;
+    let Some(stored_slice) = stored.get(..length) else {
+        return Ok(None);
+    };
     Ok(ZipCompression::of(central.method)
-        .start(ctx, &stored[..length], PROBE_BYTES)?
+        .start(ctx, stored_slice, PROBE_BYTES)?
         .map(Cow::into_owned))
 }
 
@@ -132,8 +141,11 @@ fn read_up_to(
 ) -> Result<usize, CodecError> {
     source.seek(SeekFrom::Start(start))?;
     let mut filled = 0_usize;
-    while filled < output.len() {
-        match source.read(&mut output[filled..]) {
+    while let Some(buf) = output.get_mut(filled..) {
+        if buf.is_empty() {
+            break;
+        }
+        match source.read(buf) {
             Ok(0) => break,
             Ok(read) => {
                 filled = filled

@@ -461,6 +461,7 @@ where
                         b,
                         along: Some(DistanceAxis::Aligned),
                         doubled: None,
+                        sides: None,
                         value,
                     },
                     None => SketchRelation::Length {
@@ -562,6 +563,7 @@ where
                     b,
                     along: Some(along.clone()),
                     doubled: doubled.then_some(true),
+                    sides: None,
                     value,
                 }
             }

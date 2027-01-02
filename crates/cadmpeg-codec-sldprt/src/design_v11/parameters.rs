@@ -68,6 +68,7 @@
 //! record keeps their values.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::history::literals::literal;
 use crate::history::literals::without_own_name;
@@ -915,7 +916,7 @@ impl<'a> Entries<'a> {
     /// the note naming them: §5.12 gives a parameter whose owner no design feature states no home.
     pub(super) fn release(&mut self, gone: impl Fn(&FeatureId) -> bool) -> Option<LossNote> {
         let mut released = NamedCount::default();
-        let mut kept = Vec::with_capacity(self.list.len());
+        let mut kept = Vec::new();
         for entry in std::mem::take(&mut self.list) {
             if entry.owner.as_ref().is_some_and(&gone) {
                 released.push(entry.id.as_str());

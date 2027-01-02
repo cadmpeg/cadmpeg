@@ -11,6 +11,7 @@ use cadmpeg_ir::assets::{image_media_type, image_media_type_from_bytes, Asset, A
 use cadmpeg_ir::design::dimension::Dimension as ParamDim;
 use cadmpeg_ir::design::names::{CodecId, CodecName};
 use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
+use cadmpeg_ir::design::units::MM_PER_POINT;
 use cadmpeg_ir::drawings::{
     CurveSource, Drawing, DrawingCurve, DrawingCurveGeometry, DrawingDefinition, Placed, Sheet,
     SheetSize, View, ViewDerivation,
@@ -44,7 +45,6 @@ use super::types::{
     ViewKind, ViewRecord, ViewerRecord,
 };
 
-const MM_PER_POINT: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0 / 72.0;
 // resource-cap: MAX_SCHEDULE_EMITTED_ROWS = 2
 const MAX_SCHEDULE_EMITTED_ROWS: usize = 256;
 const MIN_VEC_NORM_SQ: f64 = 1.0e-18;

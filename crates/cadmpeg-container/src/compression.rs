@@ -115,11 +115,15 @@ fn inflate_stream_counted(
             );
         };
         let source_end = end.min(input.len());
-        let status = match decoder.decompress(
-            &input[source_offset..source_end],
-            &mut chunk,
-            FlushDecompress::None,
-        ) {
+        let Some(input_slice) = input.get(source_offset..source_end) else {
+            return (
+                Err(CodecError::Malformed(
+                    "zlib input slice out of bounds".into(),
+                )),
+                source_offset,
+            );
+        };
+        let status = match decoder.decompress(input_slice, &mut chunk, FlushDecompress::None) {
             Ok(status) => status,
             Err(error) => {
                 let consumed = usize::try_from(decoder.total_in()).unwrap_or(input.len());
@@ -158,7 +162,15 @@ fn inflate_stream_counted(
                 source_offset,
             );
         };
-        if let Err(error) = write(&chunk[..produced]) {
+        let Some(produced_slice) = chunk.get(..produced) else {
+            return (
+                Err(CodecError::Malformed(
+                    "zlib output slice out of bounds".into(),
+                )),
+                source_offset,
+            );
+        };
+        if let Err(error) = write(produced_slice) {
             return (Err(error), source_offset);
         }
         if status == Status::StreamEnd {
@@ -572,7 +584,10 @@ pub(crate) fn write_chunks(
         if read == 0 {
             return Ok(());
         }
-        writer.write(&chunk[..read])?;
+        let slice = chunk.get(..read).ok_or_else(|| {
+            CodecError::Malformed("decompression chunk length out of bounds".into())
+        })?;
+        writer.write(slice)?;
     }
 }
 
@@ -625,13 +640,18 @@ pub fn gzip_start(source: &[u8]) -> Vec<u8> {
     let mut decoder = MultiGzDecoder::new(source);
     let mut start = [0_u8; PROBE_BYTES];
     let mut filled = 0_usize;
-    while let Ok(read @ 1..) = decoder.read(&mut start[filled..]) {
-        let Some(next) = filled.checked_add(read) else {
-            break;
-        };
-        filled = next;
+    while let Some(buf) = start.get_mut(filled..) {
+        match decoder.read(buf) {
+            Ok(read @ 1..) => {
+                let Some(next) = filled.checked_add(read) else {
+                    break;
+                };
+                filled = next;
+            }
+            _ => break,
+        }
     }
-    start[..filled].to_vec()
+    start.get(..filled).unwrap_or_default().to_vec()
 }
 
 /// Expands the single GZIP member that fills `source`. Reserved header flag

@@ -13,6 +13,7 @@
 //! the current placement.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
@@ -26,7 +27,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
@@ -289,8 +290,8 @@ fn project_joint(
     let Some(value) = node.value(unit) else {
         return Err(operands_native("the constraint stores no value parameter of its unit").into());
     };
-    let mut connectors = Vec::with_capacity(2);
-    let mut placed = Vec::with_capacity(2);
+    let mut connectors = Vec::new();
+    let mut placed = Vec::new();
     for (position, side) in node.sides.iter().enumerate() {
         let (context, transform) = placed_side(occurrences, root, side).map_err(Failure::Reject)?;
         let turned = node.turned(position);
@@ -393,13 +394,13 @@ fn occurrence_context(id: &OccurrenceId) -> PickContext {
 }
 
 fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejection> {
-    let capacity = later.len().checked_add(1).ok_or_else(|| {
-        Rejection::new(
+    if later.len().checked_add(1).is_none() {
+        return Err(Rejection::new(
             InventorLossCode::AssemblyConstraintPathNative,
             "a path has too many steps",
-        )
-    })?;
-    let mut steps = Vec::with_capacity(capacity);
+        ));
+    }
+    let mut steps = Vec::new();
     steps.push(PathStep::new(StepRef::Occurrence(id.clone())));
     for step in later {
         let text = NonBlankString::new(step.to_string()).ok_or_else(|| {
@@ -408,10 +409,10 @@ fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejec
                 "a path step has no identifier",
             )
         })?;
-        steps.push(PathStep::new(StepRef::Native(NativeName {
-            codec: cadmpeg_ir::codec_id!("inventor"),
-            value: NativeNameValue::Text(text),
-        })));
+        steps.push(PathStep::new(StepRef::Native(NativeName::text(
+            cadmpeg_ir::codec_id!("inventor"),
+            text,
+        ))));
     }
     Ok(PickContext::Occurrence(OccurrencePath(steps)))
 }
@@ -441,10 +442,8 @@ fn pick_selection(side: &ConstraintSide<'_>, context: &PickContext) -> OrderedSe
     );
     let pick = Picked {
         context: Some(context.clone()),
-        native: NonBlankString::new(native).map(|text| NativeName {
-            codec: cadmpeg_ir::codec_id!("inventor"),
-            value: NativeNameValue::Text(text),
-        }),
+        native: NonBlankString::new(native)
+            .map(|text| NativeName::text(cadmpeg_ir::codec_id!("inventor"), text)),
         ..Picked::new(PickTarget::Native { within: None })
     };
     OrderedSelection::one(Anchor::Current, pick)
@@ -662,8 +661,8 @@ fn explicit_angle(
         )
         .into());
     }
-    let mut connectors = Vec::with_capacity(2);
-    let mut placed = Vec::with_capacity(3);
+    let mut connectors = Vec::new();
+    let mut placed = Vec::new();
     for (position, side) in node.sides.iter().enumerate() {
         let (context, transform) = placed_side(occurrences, root, side).map_err(Failure::Reject)?;
         if position < 2 {
@@ -994,10 +993,7 @@ fn placed_norm(vector: [f64; 3]) -> Option<f64> {
 
 fn wrong_sense(of: &str, first: UnitVector3, second: UnitVector3, wanted: Sense) -> Failure {
     let held = first.as_raw().dot(*second.as_raw());
-    let wanted = match wanted {
-        Sense::Forward => 1.0,
-        Sense::Reversed => -1.0,
-    };
+    let wanted = wanted.sign();
     not_satisfied(format!(
         "the placed {of} have dot product {held:.6}, the constraint states {wanted:.1}"
     ))
@@ -1231,8 +1227,8 @@ fn motion_joint(
     node: &ConstraintNode<'_>,
     kind: ProjectedKind,
 ) -> Result<Feature, Failure> {
-    let mut connectors = Vec::with_capacity(2);
-    let mut placed = Vec::with_capacity(2);
+    let mut connectors = Vec::new();
+    let mut placed = Vec::new();
     for side in &node.sides {
         let (context, transform) = placed_side(occurrences, root, side)?;
         connectors.push(frame_connector(side, &context, node.suppressed())?);

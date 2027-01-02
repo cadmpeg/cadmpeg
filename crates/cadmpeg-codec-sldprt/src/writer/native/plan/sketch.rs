@@ -516,11 +516,15 @@ fn rows<'a>(
                     .collect(),
             ))
         }
+        SketchRelation::Distance { sides: Some(_), .. } => {
+            Err("the writer writes no side of an arc for a distance".into())
+        }
         SketchRelation::Distance {
             a,
             b,
             along,
             doubled,
+            sides: None,
             value,
         } if *doubled != Some(true) => {
             let operands = [geometry.operand(a)?, geometry.operand(b)?];

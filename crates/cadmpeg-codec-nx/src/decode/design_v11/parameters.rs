@@ -8,6 +8,7 @@
 //! every other formula keeps its text, with each name it resolves as a
 //! reference.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,7 +70,7 @@ pub(super) fn state(
         .iter()
         .map(|operation| &operation.id)
         .collect::<BTreeSet<_>>();
-    let mut rows = Vec::with_capacity(expressions.len());
+    let mut rows = Vec::new();
     for expression in expressions {
         let Some(id) = crate::native::expression_parameter_id(&expression.id) else {
             continue;
@@ -94,7 +95,7 @@ pub(super) fn state(
             .or_default()
             .push(index);
     }
-    let mut parameters = Vec::with_capacity(rows.len());
+    let mut parameters = Vec::new();
     let mut unread = Vec::new();
     for index in 0..rows.len() {
         let id = rows[index].id.clone();

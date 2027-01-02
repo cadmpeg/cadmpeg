@@ -2,6 +2,7 @@
 //! Extrusion profile selections resolved through stored boundary loops.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -859,7 +860,7 @@ impl<'a> ProfileIndex<'a> {
                     .collect::<Option<Vec<_>>>()?;
                 inner_rings(&ring_nesting(&geometry)?, marks)
             }
-            None => vec![false; ring_loops.len()],
+            None => ring_loops.iter().map(|_| false).collect(),
         };
         let mut loops = Vec::new();
         let mut inner = Vec::new();
@@ -934,7 +935,7 @@ impl<'a> ProfileIndex<'a> {
         link: &PmDcKernelEntityLink,
         wire: &'b ProfileWire,
     ) -> Option<Vec<(&'a ReadEntity, &'b ProfileEdge)>> {
-        let mut named = Vec::with_capacity(wire.edges.len());
+        let mut named = Vec::new();
         for edge in &wire.edges {
             let name = Self::naming_id(link, edge)?;
             named.push((

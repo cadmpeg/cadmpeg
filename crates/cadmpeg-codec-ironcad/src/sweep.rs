@@ -3,6 +3,7 @@
 //! with a kernel body (`ironcad.md` §6.3).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::numeric::planar::segment::{on_circle, PlanarSegment};
@@ -114,7 +115,7 @@ impl Loop {
     /// The segments of a closed chain, with one segment for each run of them
     /// on one line or circle, as a kernel body has one edge there.
     fn joined_segments(&self) -> Vec<Segment> {
-        let mut joined: Vec<Segment> = Vec::with_capacity(self.segments.len());
+        let mut joined: Vec<Segment> = Vec::new();
         for segment in &self.segments {
             match joined.last_mut() {
                 Some(last) => match last.joined(segment) {

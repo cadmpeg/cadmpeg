@@ -60,6 +60,7 @@ pub(crate) mod surface_extension;
 pub(crate) mod sweep_options;
 pub(crate) mod table_pattern;
 pub(crate) mod thread;
+mod variable_fillet;
 
 /// Version preference for the named-object header (DR-1245).
 const NAMED_STRING_VERSION: u32 = 10000;
@@ -6118,12 +6119,11 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         }
         lists.push(r.ptr(None)?);
     }
-    if r.eq(r.p, &VAR_FILLET_LISTS_LEAD) && at_class(r, r.p, VAR_FILLET_LISTS_LEAD.len(), SUOBLIST)?
-    {
-        // A variable fillet: after its dimension lists, these bytes, its
-        // edge lists and the head of the end block, with no `ff` block.
-        r.skip(VAR_FILLET_LISTS_LEAD.len());
-        var_fillet_end(r)?;
+    if variable_fillet::lists_at(r)? {
+        // A variable fillet: after its dimension lists, a lead, its edge lists and the head of
+        // the end block, with no `ff` block.
+        r.skip(variable_fillet::LEAD_LEN);
+        variable_fillet::read_end(r)?;
         return Ok(n);
     }
     let mut z = r.zero_run(r.p, FILLET_LIST_GAP);
@@ -6363,36 +6363,6 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
 
 const FILLET_END_HEAD: usize = 26;
 
-/// A variable fillet's end: `suObList` objects, zero bytes, the head of the
-/// end block, then zero bytes and `suObList` objects up to the next object.
-fn var_fillet_end(r: &mut Reader<'_>) -> Res<()> {
-    let mut head = false;
-    loop {
-        let gap = r.zero_run(r.p, FILLET_LIST_GAP);
-        if let Some(gap) = (0..=gap).find(|&z| at_class_ok(r, r.p, z, SUOBLIST)) {
-            // Zero bytes and a list; a list's class tag can open with a zero byte.
-            r.skip(gap);
-            r.ptr(None)?;
-            continue;
-        }
-        if !head
-            && r.p
-                .checked_add(gap)
-                .is_some_and(|p| fillet_end_at(r, p, FILLET_END_HEAD))
-        {
-            let skip = add_or(gap, FILLET_END_HEAD, "variable fillet end skip")?;
-            r.skip(skip);
-            head = true;
-            continue;
-        }
-        if head && at_obj(r, r.p, gap) {
-            r.skip(gap);
-            return Ok(());
-        }
-        return Err(bad(format!("variable fillet end at +{}", r.p)));
-    }
-}
-
 const FILLET_BARE_END: usize = 18;
 
 /// The bytes of a fillet's end block that hold a little-endian u32 of its
@@ -6413,9 +6383,6 @@ fn fillet_end_at(r: &Reader<'_>, at: usize, len: usize) -> bool {
         && (len <= FILLET_END_FLAG || at_byte_ok(r, at, FILLET_END_FLAG, |b| b <= 1))
         && at_eq(r, at, flag_end, &FILLET_END[flag_end..len])
 }
-
-/// The bytes `00 00 01 00 00 00 00` after a variable fillet's dimension lists.
-const VAR_FILLET_LISTS_LEAD: [u8; 7] = [0, 0, 1, 0, 0, 0, 0];
 
 const FILLET_DIM_ZEROS: usize = 96;
 
@@ -6595,6 +6562,7 @@ pub(crate) fn ctxunit(r: &mut Reader<'_>) -> Res<V> {
     if isver(r, r.p) {
         r.skip(4);
     }
+    r.note_unit_context(&cfg);
     Ok(V::from(cfg))
 }
 

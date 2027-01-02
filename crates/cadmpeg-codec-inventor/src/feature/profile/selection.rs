@@ -2,6 +2,8 @@
 //! Whole circular sections and complete selected path wires.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -488,15 +490,18 @@ fn tangent_continuous(edges: &[ProfileEdge], curves: &[SweepCurve]) -> bool {
         .windows(2)
         .zip(curves.windows(2))
         .all(|(pair, curves)| {
-            let joint = [pair[0].start, pair[0].end]
+            let ([first, second], [first_curve, second_curve]) = (pair, curves) else {
+                return false;
+            };
+            let joint = [first.start, first.end]
                 .into_iter()
-                .find(|point| near3(*point, pair[1].start) || near3(*point, pair[1].end));
+                .find(|point| near3(*point, second.start) || near3(*point, second.end));
             let Some(joint) = joint else {
                 return false;
             };
             match (
-                inward_tangent(&pair[0], &curves[0], joint),
-                inward_tangent(&pair[1], &curves[1], joint),
+                inward_tangent(first, first_curve, joint),
+                inward_tangent(second, second_curve, joint),
             ) {
                 (Some(before), Some(after)) => {
                     (before.x + after.x)
@@ -514,10 +519,10 @@ fn open_run(edges: &[ProfileEdge]) -> Option<Vec<[Point3; 2]>> {
         if closes(run, near3) {
             return false;
         }
-        let Some(capacity) = run.len().checked_add(1) else {
+        if run.len().checked_add(1).is_none() {
             return false;
-        };
-        let mut visited = Vec::with_capacity(capacity);
+        }
+        let mut visited = Vec::new();
         if let Some(first) = run.first() {
             visited.push(first[0]);
         }
