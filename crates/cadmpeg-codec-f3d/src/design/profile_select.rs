@@ -1474,7 +1474,10 @@ const PLANAR_READINGS: [PlanarReading; 12] = [
 /// What follows the stored readings, in order. Each entry acts only where the
 /// profile as the earlier ones left it calls for it.
 const UNRESOLVED_READINGS: [UnresolvedReading; 16] = [
-    set_aside_unstated_regions,
+    |st| {
+        set_aside_unstated_regions(st);
+        Ok(())
+    },
     read_assumed_own_rings,
     measure_unresolved,
     read_after_state_cap,
@@ -2701,17 +2704,16 @@ fn read_cap_or_groups<'a>(
     Ok(Reading::Settled)
 }
 
-/// The rings of the stored parts of the pick.
 /// Regions whose boundaries run along parts of pieces state no profile, so the
 /// later readings are tried in their place.
-fn set_aside_unstated_regions(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
+fn set_aside_unstated_regions(st: &mut Binding<'_, '_, '_>) {
     let scope = st.scope;
     let resolution = st.resolution;
     let Some(sketch) = st
         .planar_source
         .filter(|_| unstated_regions(st.profile, st.planar_source, resolution))
     else {
-        return Ok(());
+        return;
     };
     let native = PlanarProfileRef::sketch_selection(sketch.id.clone(), vec![scope.id.clone()])
         .unwrap_or_else(|_| PlanarProfileRef::Native(scope.id.clone()));
@@ -2730,7 +2732,6 @@ fn set_aside_unstated_regions(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecE
     let charged = st.losses.split_off(st.charged_from);
     st.losses
         .extend(charged.into_iter().filter(|loss| loss.code == lost_member));
-    Ok(())
 }
 
 fn read_assumed_own_rings(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
