@@ -777,7 +777,63 @@ fn compatible_patches(
         pending = remaining;
     }
     reconcile_admitted_vertices(patches, &admitted, reconciliations);
+    fit_recovered_ends(patches, &admitted, reconciliations);
     admitted
+}
+
+/// A changed corner can also select another occurrence of an adjoining edge.
+/// Use the same vertex representatives as transfer, and commit a replacement
+/// only when every incident surface can carry the corrected curve.
+fn fit_recovered_ends(
+    patches: &mut [Patch],
+    admitted: &BTreeSet<usize>,
+    records: &mut BTreeMap<usize, Reconciliation>,
+) {
+    let affected = admitted
+        .iter()
+        .copied()
+        .filter(|&i| patches[i].recovery.endpoint_vertex_shift > 0.)
+        .flat_map(|i| &patches[i].sides)
+        .flat_map(|side| side.vertices.map(|v| v.0))
+        .collect::<BTreeSet<_>>();
+    if affected.is_empty() {
+        return;
+    }
+    let mut edges = BTreeMap::<_, Vec<_>>::new();
+    let mut vertices = BTreeMap::new();
+    for &i in admitted {
+        for (j, side) in patches[i].sides.iter().enumerate() {
+            for (id, pt) in side.vertices {
+                vertices.entry(id).or_insert(pt);
+            }
+            if side.vertices.iter().any(|v| affected.contains(&v.0)) {
+                edges.entry(side.edge).or_default().push((i, j));
+            }
+        }
+    }
+    for uses in edges.values() {
+        let (i, j) = uses[0];
+        let mut edge = patches[i].sides[j].clone();
+        let ends = edge.vertices.map(|(id, _)| vertices[&id]);
+        let Some((curve, gap)) = edge_alignment::at_vertices(&edge, ends) else {
+            continue;
+        };
+        edge.curve = curve;
+        let changes = uses
+            .iter()
+            .map(|&(a, b)| {
+                let patch = &patches[a];
+                edge_alignment::on_recovered_curve(&edge, &patch.sides[b], &patch.surface)
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(changes) = changes {
+            for (&(a, b), next) in uses.iter().zip(changes) {
+                patches[a].sides[b] = next;
+                let r = records.entry(a).or_default();
+                r.replaced_edge = Some(r.replaced_edge.unwrap_or_default().max(gap));
+            }
+        }
+    }
 }
 
 fn common_vertex_center(points: &[Point3]) -> Option<Point3> {

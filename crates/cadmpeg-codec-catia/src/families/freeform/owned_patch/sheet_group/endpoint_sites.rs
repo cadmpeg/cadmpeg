@@ -104,13 +104,72 @@ impl EndpointSites {
             .collect()
     }
 
+    /// The cylinder can retain the trim station where the spherical chart
+    /// instead gives the intersection of two extended curves.
+    fn circle_corners(
+        &self,
+        patches: &[Patch],
+    ) -> BTreeMap<((usize, usize), usize), Option<Point3>> {
+        use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, SolvedSurfaceGeometry};
+        let mut circles = BTreeMap::new();
+        for patch in patches {
+            let SolvedSurfaceGeometry::Sphere(sphere) = &patch.surface else {
+                continue;
+            };
+            for side in &patch.sides {
+                if matches!(side.pcurve, PcurveGeometry::SphericalGreatCircle(_)) {
+                    circles.insert((patch.body, side.edge), sphere);
+                }
+            }
+        }
+        let mut corners = BTreeMap::new();
+        for patch in patches {
+            if !matches!(patch.surface, SolvedSurfaceGeometry::Cylinder(_)) {
+                continue;
+            }
+            for side in &patch.sides {
+                let Some(sphere) = circles.get(&(patch.body, side.edge)) else {
+                    continue;
+                };
+                for (vertex, point) in side.vertices {
+                    let key = (patch.body, vertex);
+                    let Some(sites) = self.by_vertex.get(&key) else {
+                        continue;
+                    };
+                    if (point.distance(sphere.center().get()) - sphere.radius().get()).abs()
+                        <= GAP_MM
+                        && sites.iter().any(|s| {
+                            s.face == patch.face
+                                && s.edge == side.edge
+                                && s.point.distance(point) <= SAME_STATION_MM
+                        })
+                    {
+                        cadmpeg_core::collections::insert_agreeing(
+                            &mut corners,
+                            key,
+                            point,
+                            |a, b| a.distance(*b) <= SAME_STATION_MM,
+                        );
+                    }
+                }
+            }
+        }
+        corners
+    }
+
     pub(super) fn resolve(self, patches: &mut [Patch]) {
+        let circles = self.circle_corners(patches);
+        let mut corners = BTreeMap::new();
         let mut anchors = BTreeMap::new();
         let mut affine_anchors = BTreeMap::<_, (Point3, Vec<Point3>)>::new();
         let mut boundary_anchors = BTreeMap::<_, (Point3, Vec<Point3>)>::new();
         for (key, sites) in self.by_vertex {
             if let Some(point) = corroborate(&sites) {
                 anchors.insert(key, point);
+            } else if let Some(point) =
+                paired_station(&sites).or_else(|| circles.get(&key).copied().flatten())
+            {
+                corners.insert(key, point);
             } else if let Some(point) = corroborate_affine(&sites) {
                 affine_anchors.insert(key, (point, Vec::new()));
             } else if let Some(point) = boundary_station(&sites) {
@@ -123,6 +182,17 @@ impl EndpointSites {
                 let parameters = side.curve.full_knot_endpoints();
                 for (&(vertex, point), parameter) in side.vertices.iter().zip(parameters) {
                     let key = (patch.body, vertex);
+                    if let Some(corner) = corners.get(&key) {
+                        let gap = corner.distance(point);
+                        if gap > COINCIDENCE_TOLERANCE
+                            || curve_point(&side.curve, parameter)
+                                .is_none_or(|end| corner.distance(end) > COINCIDENCE_TOLERANCE)
+                        {
+                            corners.remove(&key);
+                        } else if gap > GAP_MM {
+                            disputed.insert(key);
+                        }
+                    }
                     if let Some(anchor) = anchors.get(&key) {
                         let distance = anchor.distance(point);
                         if distance > MAX_ENDPOINT_GAP_MM {
@@ -165,6 +235,10 @@ impl EndpointSites {
                 anchors.insert(key, point);
             }
         }
+        for (key, point) in corners {
+            boundary_resolved.insert(key);
+            anchors.insert(key, point);
+        }
         for patch in patches {
             for (vertex, point) in patch.sides.iter_mut().flat_map(|side| &mut side.vertices) {
                 let key = (patch.body, *vertex);
@@ -186,6 +260,31 @@ impl EndpointSites {
             }
         }
     }
+}
+
+/// Two primary stations on distinct edges agree at the corner. A second
+/// face must independently locate the same point on one of those edges.
+fn paired_station(sites: &[Site]) -> Option<Point3> {
+    let primary = sites.iter().filter(|s| s.primary);
+    let first = primary.clone().next()?;
+    let point = one_point(primary.clone().map(|s| s.point), SAME_STATION_MM)?;
+    if !primary
+        .clone()
+        .any(|s| s.face == first.face && s.edge != first.edge)
+    {
+        return None;
+    }
+    sites
+        .iter()
+        .any(|s| {
+            s.face != first.face
+                && !s.primary
+                && s.point.distance(point) <= ANCHOR_AGREEMENT_MM
+                && primary
+                    .clone()
+                    .any(|t| t.face == first.face && t.edge == s.edge)
+        })
+        .then_some(point)
 }
 
 fn boundary_station(sites: &[Site]) -> Option<Point3> {
@@ -283,6 +382,39 @@ fn fit_affine_vertex(point: Point3, ends: &[Point3]) -> Option<Point3> {
 mod tests {
     use super::super::super::SheetBoundaryRecovery;
     use super::*;
+
+    #[test]
+    fn a_paired_station_needs_two_edges_and_an_independent_face() {
+        let origin = Point3::new(0., 0., 0.);
+        let site = Site {
+            face: 1,
+            edge: 7,
+            point: origin,
+            primary: true,
+            affine: false,
+        };
+        let other = Site { edge: 8, ..site };
+        let peer = Site {
+            face: 2,
+            primary: false,
+            ..site
+        };
+        assert!(paired_station(&[site, other, peer]).is_some());
+        assert!(paired_station(&[site, site, peer]).is_none());
+        assert!(paired_station(&[site, other, Site { face: 1, ..peer }]).is_none());
+        assert!(paired_station(&[site, other, Site { edge: 9, ..peer }]).is_none());
+        let far = Point3::new(GAP_MM, 0., 0.);
+        assert!(paired_station(&[site, other, Site { point: far, ..peer }]).is_none());
+        assert!(paired_station(&[
+            site,
+            Site {
+                point: far,
+                ..other
+            },
+            peer
+        ])
+        .is_none());
+    }
 
     #[test]
     fn plane_refit_requires_an_independent_body_local_shared_edge_witness() {

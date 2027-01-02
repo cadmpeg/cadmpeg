@@ -119,6 +119,19 @@ where
         let endpoints = std::mem::take(&mut self.endpoints);
         endpoints.resolve(&mut self.patches);
         self.refit_rolling_on_neighbors(refusal);
+        for patch in &mut self.patches {
+            if patch.recovery.endpoint_vertex_shift > GAP_MM
+                && matches!(patch.surface_fit, Some(SheetSurfaceFit::RollingBall { .. }))
+            {
+                if let Some(surface) = self
+                    .decoded
+                    .get(&(patch.body, patch.face))
+                    .and_then(|face| face.extended_corner_surface(patch))
+                {
+                    patch.surface = surface;
+                }
+            }
+        }
         for key in self.pending {
             if self
                 .decoded

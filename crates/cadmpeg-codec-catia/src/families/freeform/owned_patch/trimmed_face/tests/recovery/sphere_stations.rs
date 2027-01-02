@@ -237,3 +237,50 @@ fn sphere_circle_trim_rejects_offset_v0_and_out_of_range_u_bounds() {
         "out-of-range u bounds must be rejected by Source::trim"
     );
 }
+
+fn cap_with_line_meridians() -> DecodedFace<'static> {
+    let mut face = split_spherical_cap();
+    for trim in &mut face.outer.trims[..2] {
+        let ends = trim.range.map(|t| trim.uv(t).expect("meridian end"));
+        trim.pcurve = PcurveGeometry::Line(line_geometry(ends).expect("line")).into();
+    }
+    face
+}
+
+#[test]
+fn meridian_at_a_rounded_chart_limit_extends_the_circle() {
+    let extend = |lower| {
+        let mut face = cap_with_line_meridians();
+        face.outer.trims[2].range[0] = 0.5;
+        extend_sphere_circles(&mut face.outer.trims, [lower, 2.0]);
+        face.outer.trims[2].range[0]
+    };
+    assert!((extend(0.4 + 1.0e-13) - 0.4).abs() < 1.0e-12);
+    assert!((extend(0.4 + 2.0 * CHART_SLACK) - 0.5).abs() < 1.0e-12);
+}
+
+#[test]
+fn spherical_triangle_requires_both_meridian_witnesses() {
+    let mut face = cap_with_line_meridians();
+    face.outer.trims.pop();
+    let arc = &mut face.outer.trims[2];
+    arc.vertices = [1, 0];
+    arc.stations = [Some(0.4), Some(1.2)];
+    let fitted = face.patch(None).expect("cap");
+    face.outer.trims[2].stations[0] = Some(0.45);
+    assert!(face.patch(None).is_none());
+    let mut edges = fitted
+        .sides
+        .iter()
+        .map(|s| (s.edge, s))
+        .collect::<BTreeMap<_, _>>();
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let recovered = face
+        .recover_from_shell_edges(&edges, &mut refusal)
+        .expect("meridian witnesses");
+    assert!(recovered.recovery.spherical_station_shift_mm > GAP_MM);
+    edges.remove(&10);
+    assert!(face
+        .recover_from_shell_edges(&edges, &mut refusal)
+        .is_none());
+}
