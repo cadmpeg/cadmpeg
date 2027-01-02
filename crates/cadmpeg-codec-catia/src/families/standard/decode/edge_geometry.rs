@@ -2327,6 +2327,37 @@ mod incidence_tests {
     }
 
     #[test]
+    fn a_plane_that_touches_a_cylinder_to_rounding_gives_the_ruling() {
+        let radius = 2.0;
+        let plane = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(radius + 1.0e-6, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            )
+            .expect("plane"),
+        );
+        let cylinder = SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .expect("cylinder"),
+        );
+        let section = super::support_section(
+            [&cylinder, &plane],
+            false,
+            [0.0, 3.0].map(|z| FinitePoint3::new(Point3::new(radius, 0.0, z)).expect("end")),
+        );
+        assert!(matches!(
+            section,
+            Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Line(_))
+        ));
+    }
+
+    #[test]
     fn sphere_pole_azimuth_snaps_only_actual_pole_endpoints() {
         use cadmpeg_ir::geometry::analytic::SphereSurface;
         use cadmpeg_ir::math::Point2;
