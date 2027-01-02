@@ -3,11 +3,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, Ctx};
-use crate::design::decode::scopes::path_pattern::{settings_field, settings_reference_len};
-use crate::layout::{
-    path_pattern_controls as controls_layout, path_pattern_settings as settings_layout,
-    path_pattern_start as start_layout,
-};
+use crate::design::decode::scopes::path_pattern::SettingsForm;
+use crate::layout::{path_pattern_settings as settings_layout, path_pattern_start as start_layout};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::records::entity_header::{registered_row, type_table};
 use cadmpeg_f3d_native::records::feature::patterns::{
@@ -22,31 +19,30 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         };
         let stream = design_stream(&scope.id);
         let rows = type_table(&ctx.native.design_types, stream);
-        let typed_header = |record_index: u32, (guid, version): (&str, u32)| {
+        let typed_header = |record_index: u32, guid: &str| {
             let header = ctx.records_by_index.get(&(stream, record_index))?;
             registered_row(&rows, &header.class_tag, u64::from(record_index))
-                .filter(|row| row.is_type(guid) && row.version == version)
-                .map(|_| header.byte_offset)
+                .filter(|row| row.is_type(guid))
+                .map(|row| (header.byte_offset, row.version))
         };
         let at = |base: u64, offset: usize| base.checked_add(u64_from_index(offset));
         let settings_valid = match (
             settings.settings_record_index,
             settings.settings_byte_offset,
         ) {
-            (Some(index), Some(offset)) => typed_header(index, PATH_PATTERN_SETTINGS_TYPE)
-                .filter(|base| *base == offset)
-                .is_some_and(|base| {
-                    [false, true].into_iter().any(|typed| {
-                        let field = |offset| settings_field(typed, offset);
+            (Some(index), Some(offset)) => typed_header(index, PATH_PATTERN_SETTINGS_TYPE.0)
+                .filter(|(base, _)| *base == offset)
+                .is_some_and(|(base, version)| {
+                    let forms = [false, true].map(|typed| SettingsForm::new(version, typed));
+                    forms.into_iter().flatten().any(|form| {
+                        let field = |offset| form.field(offset);
                         let control = |offset: u64, control: usize| {
-                            field(settings_layout::LEN)
+                            form.references()
                                 .checked_add(control)
                                 .and_then(|delta| at(base, delta))
                                 .and_then(|first| offset.checked_sub(first))
                                 .is_some_and(|listed| {
-                                    listed.is_multiple_of(u64_from_index(settings_reference_len(
-                                        typed,
-                                    )))
+                                    listed.is_multiple_of(u64_from_index(form.reference_len()))
                                 })
                         };
                         settings.flipped.as_ref().is_none_or(|value| {
@@ -58,12 +54,16 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                         }) && settings.first_distance.as_ref().is_none_or(|value| {
                             Some(value.offset) == at(base, field(settings_layout::FIRST_DISTANCE))
                         }) && settings.start_fraction.as_ref().is_none_or(|value| {
-                            Some(value.offset) == at(base, field(settings_layout::START_FRACTION))
-                        }) && settings.total_extent.as_ref().is_none_or(|value| {
-                            control(value.offset, controls_layout::DISTANCE_TYPE)
-                        }) && settings.compute_option.as_ref().is_none_or(|value| {
-                            control(value.offset, controls_layout::COMPUTE_OPTION)
-                        })
+                            form.start_fraction()
+                                .is_some_and(|offset| Some(value.offset) == at(base, offset))
+                        }) && settings
+                            .total_extent
+                            .as_ref()
+                            .is_none_or(|value| control(value.offset, form.distance_type()))
+                            && settings
+                                .compute_option
+                                .as_ref()
+                                .is_none_or(|value| control(value.offset, form.compute_option()))
                     })
                 }),
             (None, None) => {
@@ -83,7 +83,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         };
         let start_base = settings
             .start_record_index
-            .and_then(|index| typed_header(index, PATH_PATTERN_START_TYPE));
+            .and_then(|index| typed_header(index, PATH_PATTERN_START_TYPE.0));
         let start_valid = match (
             settings.start_record_index,
             start_base,
@@ -91,8 +91,14 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             &settings.start_parameter,
         ) {
             (None, None, None, None) => true,
-            (Some(_), Some(base), end, value) => {
-                at(base, start_layout::LEN).is_some_and(|expected_end| {
+            (Some(_), Some((base, version)), end, value) => {
+                let settled = version == PATH_PATTERN_START_TYPE.1;
+                let expected_end = if settled {
+                    at(base, start_layout::LEN)
+                } else {
+                    end.filter(|end| *end > base)
+                };
+                expected_end.is_some_and(|expected_end| {
                     end.is_none_or(|end| end == expected_end)
                         && ctx.native.design_record_headers.iter().all(|header| {
                             design_stream(&header.id) != stream
@@ -100,7 +106,11 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                                 || header.byte_offset >= expected_end
                         })
                         && value.as_ref().is_none_or(|value| {
-                            Some(value.offset) == at(base, start_layout::START_PARAMETER)
+                            if settled {
+                                Some(value.offset) == at(base, start_layout::START_PARAMETER)
+                            } else {
+                                (base..expected_end).contains(&value.offset)
+                            }
                         })
                 })
             }

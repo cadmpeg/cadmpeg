@@ -8,14 +8,17 @@ use super::point_direction::{
     point_direction_carrier_at, point_direction_input_loss, FrameTail, PointDirectionBoundary,
 };
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
+use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::finite_reals_at;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::property_block::{Property, PropertyBlock, PropertyValue};
+use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::records::feature::hole;
 use cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction;
 use cadmpeg_f3d_native::records::feature::hole::DesignHoleEdge;
@@ -243,12 +246,48 @@ fn hole_locations(
                     DesignWorkPointRuleForm::Vertex { input } => Some(input.clone()),
                     _ => None,
                 },
+                vertex_record: match point.rule.form() {
+                    DesignWorkPointRuleForm::Vertex { input } => {
+                        tracked_record(bytes, records, stream_types, input.record_index())
+                    }
+                    _ => None,
+                },
                 plane,
                 edge,
             })
         })
         .collect::<Option<Vec<_>>>()
         .unwrap_or_default()
+}
+
+/// The Design record that the tracked identity of the entity selection
+/// `selection` names.
+fn tracked_record(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+    selection: u32,
+) -> Option<u32> {
+    if stream_types.get(u64::from(selection)) != Some((HOLE_FACE_SELECTION_TYPE_GUID, 1)) {
+        return None;
+    }
+    let mut frames = records.frames(selection);
+    let (Some((start, _)), None) = (frames.next(), frames.next()) else {
+        return None;
+    };
+    let mut at = empty_prologue_end(bytes, start)?;
+    let (identity, _) = take_reference(bytes, &mut at)?.local()?;
+    if stream_types.get(identity) != Some((TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0)) {
+        return None;
+    }
+    let &[identity_at] = records.offsets(u32::try_from(identity).ok()?) else {
+        return None;
+    };
+    u32::try_from(View::u64_le_at(
+        bytes,
+        empty_prologue_end(bytes, identity_at)?,
+    )?)
+    .ok()
 }
 
 fn reconstructed_plane(

@@ -390,6 +390,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::IntersectionIdentityDuplicated { .. }
         | XtLoss::CarrierMeshNotTransferred { .. }
         | XtLoss::CarrierSurfaceProfileUnresolved { .. }
+        | XtLoss::CarrierReferenceNull { .. }
         | XtLoss::CarrierPolylineNotTransferred { .. } => Code::GeometryCarrierNotTransferred,
         XtLoss::BodyResolutionInvalid { .. } => Code::BodyResolutionInvalid,
         XtLoss::BodyResolutionUnread { .. } => Code::BodyResolutionUnread,

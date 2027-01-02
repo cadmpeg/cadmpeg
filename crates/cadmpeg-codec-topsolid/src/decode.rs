@@ -14,6 +14,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary, SourceFidelity, SourceMeta};
 
 use crate::container::{
@@ -81,10 +82,18 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     body.losses = opened.losses;
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(
+        opened.given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut body.losses,
+    )?;
 
     Ok(Decoded {
         ir,
-        source_fidelity: SourceFidelity::for_root(root),
+        source_fidelity,
         body,
     })
 }

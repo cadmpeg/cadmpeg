@@ -63,6 +63,7 @@ fn guided_sweep_findings(operation: DesignExtrudeOperation, unclosed: &[u32]) ->
             chain_selection: None,
             solid_flag: None,
             profile_scaling: None,
+            guide_faces: None,
         }),
         ..Default::default()
     });
@@ -185,6 +186,7 @@ fn guideless_sweep_findings(
             chain_selection: None,
             solid_flag: None,
             profile_scaling: None,
+            guide_faces: None,
         }),
         ..Default::default()
     });

@@ -21,7 +21,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{
-    ShadedVertex, Strip, Strips, Tessellation, TessellationLaneError, TessellationMesh,
+    ShadedVertex, Strips, Tessellation, TessellationLaneError, TessellationMesh,
 };
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::AnnotationBuilder;
@@ -287,27 +287,6 @@ fn display_strip_error(offset: usize, detail: impl std::fmt::Display) -> CodecEr
     ))
 }
 
-fn admitted_display_strips<V>(vertices: Vec<V>, spans: &[u32]) -> Option<Strips<V>> {
-    let mut remaining = vertices.into_iter();
-    let mut strips = Vec::new();
-    for span in spans {
-        let Ok(count) = usize::try_from(*span) else {
-            return None;
-        };
-        let mut run = Vec::new();
-        for _ in 0..count {
-            let vertex = remaining.next()?;
-            run.push(vertex);
-        }
-        let strip = Strip::new(run)?;
-        strips.push(strip);
-    }
-    if remaining.next().is_some() {
-        return None;
-    }
-    Strips::new(strips)
-}
-
 fn transfer_display_tessellations(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -384,7 +363,7 @@ fn transfer_display_tessellations(
                 };
                 rows.push(ShadedVertex { position, normal });
             }
-            let Some(strips) = admitted_display_strips(rows, strip.strip_lengths()) else {
+            let Some(strips) = Strips::from_spans(rows, strip.strip_lengths()) else {
                 skip(
                     losses,
                     display_strip_error(
@@ -399,7 +378,7 @@ fn transfer_display_tessellations(
             };
             TessellationMesh::ShadedStrips { strips }
         } else {
-            let Some(strips) = admitted_display_strips(positions, strip.strip_lengths()) else {
+            let Some(strips) = Strips::from_spans(positions, strip.strip_lengths()) else {
                 skip(
                     losses,
                     display_strip_error(
@@ -846,7 +825,7 @@ pub(in super::super) fn build_ir(
         &brep_diagnostics,
         &mut source_carriers,
     )?);
-    let blend_losses = super::design_v11::blends::settle(scan, &mut source_carriers);
+    let blend_losses = super::design_v11::blends::settle(scan, &ir, &mut source_carriers)?;
     let mut design_losses = Vec::new();
     let definition = crate::decode::root_definition(ctx, &mut ir)?.id.clone();
     super::super::appearance::transfer(

@@ -3,6 +3,7 @@
 //! that no other loss gives.
 
 use super::face_sources::OperandHeaderIndex;
+use super::lost_references::LostReferences;
 use super::sketch_profiles::{
     composable_sketch_profiles, parse_sketch_profile, separate_sketch_profiles,
 };
@@ -30,8 +31,9 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
-use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::report::loss::{withdraw_all, LossNote};
 
 const REASONS: [F3dLossCode; 7] = [
     F3dLossCode::FeatureProfileRegionUnresolved,
@@ -51,11 +53,13 @@ pub(crate) struct MemberRecords<'a> {
     pub(crate) curves: &'a [DesignProfileCurveSelection],
     pub(crate) entities: &'a [DesignEntitySelectionOperand],
     pub(crate) placements: &'a [DesignSketchPlacement],
+    pub(crate) lost: &'a LostReferences,
 }
 
 #[derive(Debug, Default, PartialEq)]
 struct Members {
     faces: Vec<u32>,
+    cached: Vec<u32>,
     absent: Vec<u32>,
     open: Vec<u32>,
     curves: Vec<u32>,
@@ -258,6 +262,16 @@ impl SketchOperands<'_, '_> {
 }
 
 pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<LossNote>) {
+    let along_curves = features
+        .iter()
+        .filter(|feature| runs_along_its_curves(feature))
+        .map(|feature| feature.id.as_str().to_owned())
+        .collect();
+    withdraw_all(
+        losses,
+        &F3dLossCode::FeatureProfileRegionUnresolved.kind(),
+        &along_curves,
+    );
     let mut unheld = Vec::new();
     for feature in features {
         let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
@@ -296,6 +310,25 @@ pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<Loss
         )).with_entity(feature.id.as_str()));
     }
     losses.extend(unheld);
+}
+
+/// Whether `feature` is a surface or a wall along Sketch curves, all of which
+/// its profile names. Such a profile needs no region.
+fn runs_along_its_curves(feature: &Feature) -> bool {
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        return false;
+    };
+    let Picks::Named(picks) = &extrude.profile.picks else {
+        return false;
+    };
+    let picks = picks.as_slice();
+    matches!(
+        extrude.output.body,
+        Some(BodyForm::Thin(_) | BodyForm::Sheet)
+    ) && !picks.is_empty()
+        && picks
+            .iter()
+            .all(|pick| matches!(pick.target, PickTarget::SketchEntity(_)))
 }
 
 fn native_picks(profile: &OrderedSelection) -> Vec<&Picked> {
@@ -401,6 +434,7 @@ fn members(
             {
                 &mut members.faces
             }
+            Some(_) if records.lost.uses_cache(stream, record) => &mut members.cached,
             Some(face) if names_a_face(face) => &mut members.open,
             Some(_) => &mut members.absent,
             None if curve() => &mut members.curves,
@@ -446,6 +480,11 @@ impl Members {
                 &self.curves,
                 "its members",
                 " select Sketch curves that form no one selection",
+            ),
+            (
+                &self.cached,
+                "the design uses the geometry that it cached for its members",
+                "",
             ),
             (
                 &self.absent,

@@ -546,7 +546,7 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
         return None;
     }
     let recipe_id = recipe.id.clone();
-    DesignBodyRecipeOperand::try_new(
+    let mut operand = DesignBodyRecipeOperand::try_new(
         cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
             id: String::new(),
             scope_record_index,
@@ -575,7 +575,9 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
             next_byte_offset: u64::try_from(next_at).ok()?,
         },
     )
-    .ok()
+    .ok()?;
+    operand.earlier_links = body_recipe_table::earlier_links(bytes, start, recipe_at);
+    Some(operand)
 }
 
 pub(crate) fn bind_body_recipe_operand_candidates(

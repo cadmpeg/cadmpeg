@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The components that the start, termination and profile groups of an Extrude,
-//! and the operand groups of the other features that sweep a profile, name
+//! and the operand groups of the other features that sweep a profile and of a
+//! `Split`, name
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -198,6 +199,7 @@ pub(crate) fn places_operands(scope: &DesignParameterScope) -> bool {
             | DesignScopePayload::Loft(_)
             | DesignScopePayload::BaseFlange(_)
             | DesignScopePayload::ContourFlange(_)
+            | DesignScopePayload::Split(_)
     )
 }
 

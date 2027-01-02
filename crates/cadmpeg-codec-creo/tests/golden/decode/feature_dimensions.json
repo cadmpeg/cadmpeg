@@ -772,6 +772,7 @@
       "transferred_incomplete_hole_termination_feature_count": 0,
       "transferred_incomplete_knit_surface_feature_count": 0,
       "transferred_incomplete_other_construction_feature_count": 0,
+      "transferred_incomplete_path_sweep_feature_count": 0,
       "transferred_incomplete_pattern_feature_count": 0,
       "transferred_incomplete_recognized_feature_count": 0,
       "transferred_incomplete_revolve_extent_feature_count": 0,
@@ -968,6 +969,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#40",
         "message": "Profile sweep features retain incomplete required construction operands: creo:model:feature#40",
         "severity": "warning"
       },
@@ -980,6 +982,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:depdb:curve_expression_feature#7-269",
         "message": "Features retain only source-native semantics: creo:depdb:curve_expression_feature#7-269",
         "severity": "warning"
       },

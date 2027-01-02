@@ -1,6 +1,8 @@
 #![allow(missing_docs)]
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::records::fields::NULL_REAL_BYTES;
+
 pub fn pointer(out: &mut Vec<u8>, value: u32) {
     crate::pointer::write(out, value).unwrap();
 }
@@ -32,7 +34,7 @@ pub fn triangle(base: u32) -> Vec<u8> {
     }
     node(&mut out, 0x0e, base + 10, true, true);
     refs(&mut out, base, &[1]);
-    out.extend(super::MAGIC);
+    out.extend(NULL_REAL_BYTES);
     refs(&mut out, base, &[1, 1, 20, 901, 100]);
     out.push(b'+');
     refs(&mut out, base, &[1, 1, 1, 1, 901]);
@@ -52,7 +54,7 @@ pub fn triangle(base: u32) -> Vec<u8> {
         out.push(b'+');
         node(&mut out, 0x10, base + edge, true, edge == 40);
         refs(&mut out, base, &[1]);
-        out.extend(super::MAGIC);
+        out.extend(NULL_REAL_BYTES);
         refs(&mut out, base, &[fin, 1, 1, 0, 1, 1, 900]);
     }
     for (vertex, point, xyz) in [
@@ -62,7 +64,7 @@ pub fn triangle(base: u32) -> Vec<u8> {
     ] {
         node(&mut out, 0x12, base + vertex, true, vertex == 50);
         refs(&mut out, base, &[1, 1, 1, 1, point]);
-        out.extend(super::MAGIC);
+        out.extend(NULL_REAL_BYTES);
         refs(&mut out, base, &[900]);
         node(&mut out, 0x1d, base + point, true, point == 60);
         refs(&mut out, base, &[1; 4]);
@@ -91,7 +93,7 @@ pub fn edge(base: u32, owner: u32) -> Vec<u8> {
     let mut out = Vec::new();
     node(&mut out, 0x10, base + 40, true, false);
     pointer(&mut out, 1);
-    out.extend(super::MAGIC);
+    out.extend(NULL_REAL_BYTES);
     for reference in [base + 30, 1, 1, base + 100, 1, 1, owner] {
         pointer(&mut out, reference);
     }
@@ -168,7 +170,7 @@ pub fn sp_curve(key: u32, surface: u32, b_curve: u32, first: bool) -> Vec<u8> {
     for reference in [surface, b_curve, 1] {
         pointer(&mut out, reference);
     }
-    out.extend(super::MAGIC);
+    out.extend(NULL_REAL_BYTES);
     out
 }
 

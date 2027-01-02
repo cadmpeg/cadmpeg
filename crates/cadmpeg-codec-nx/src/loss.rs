@@ -53,6 +53,7 @@ cadmpeg_ir::loss_codes! {
     /// parameter speed.
     CarrierSweptScaleAssumed => ("carrier.swept-scale-assumed", Warning, ObjectRecordsUntransferred),
     CarrierSurfaceProfileUnresolved => ("carrier.surface-profile-unresolved", Warning, ObjectRecordsUntransferred),
+    CarrierReferenceNull => ("carrier.reference-null", Warning, ObjectRecordsUntransferred),
     CarrierSpunFrameAssumed => ("carrier.spun-frame-assumed", Warning, ObjectRecordsUntransferred),
     CarrierMeshReceiveAssumed => ("carrier.mesh-receive-assumed", Warning, ObjectRecordsUntransferred),
     CarrierPolylineParameterAssumed => ("carrier.polyline-parameter-assumed", Warning, ObjectRecordsUntransferred),
@@ -146,6 +147,18 @@ cadmpeg_ir::loss_codes! {
     BodyResolutionUnread => ("body.resolution-unread", Warning, DecodeDiagnostic),
     FeatureRecognitionToleranceFloor => ("feature.recognition-tolerance-floor", Warning, DecodeDiagnostic),
     NameMergedFromGroups => ("history.name-merged-from-groups", Warning, FeatureHistoryRetained),
+    /// A view record of a `model` section does not read, or the view belongs to
+    /// a drawing sheet.
+    ViewNotTransferred => ("view.not-transferred", Warning, ObjectRecordsUntransferred),
+    /// The camera of a section view transferred without its cutting plane.
+    ViewSectionNotTransferred => ("view.section-not-transferred", Warning, ObjectRecordsUntransferred),
+    /// A view has a parallel camera, because the field that states a perspective
+    /// projection is not known.
+    ViewProjectionAssumed => ("view.projection-assumed", Warning, DecodeDiagnostic),
+    /// A view of subtype 7 has no cutting plane, because the field that states
+    /// one is not known.
+    ViewSectionAbsentAssumed => ("view.section-absent-assumed", Warning, DecodeDiagnostic),
+    ViewLengthUnitAssumed => ("view.length-unit-assumed", Warning, DecodeDiagnostic),
     StoredStateUnread => ("history.stored-state-unread", Warning, FeatureHistoryRetained),
     }
 }
@@ -228,6 +241,7 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::CarrierSurfaceProfileUnresolved { .. } => {
             NxLossCode::CarrierSurfaceProfileUnresolved
         }
+        XtLoss::CarrierReferenceNull { .. } => NxLossCode::CarrierReferenceNull,
         XtLoss::CarrierSpunFrameAssumed { .. } => NxLossCode::CarrierSpunFrameAssumed,
         XtLoss::CarrierMeshReceiveAssumed { .. } => NxLossCode::CarrierMeshReceiveAssumed,
         XtLoss::CarrierMeshNotTransferred { .. } => NxLossCode::CarrierMeshNotTransferred,
@@ -282,10 +296,12 @@ pub(crate) fn attribute_fact_losses(
     let mut values = 0_usize;
     let mut lists = 0_usize;
     let mut records = 0_usize;
+    let mut alphas = 0_usize;
     for (_, fact) in facts {
         match fact {
             AttributeUnresolved::ValueUnresolved { .. } => values += 1,
             AttributeUnresolved::ListUnresolved { .. } => lists += 1,
+            AttributeUnresolved::ColourAlphaRefused { .. } => alphas += 1,
             AttributeUnresolved::DefinitionRefused { .. }
             | AttributeUnresolved::InstanceRefused { .. }
             | AttributeUnresolved::ClassUnresolved { .. }
@@ -302,6 +318,11 @@ pub(crate) fn attribute_fact_losses(
     if lists > 0 {
         losses.push(NxLossCode::AttributeListUnresolved.note(format!(
             "{lists} Parasolid topology attribute list(s) reach a type-81 record that did not decode or a type-81 record without a resolved type-80 definition; their attributes were not transferred."
+        )));
+    }
+    if alphas > 0 {
+        losses.push(NxLossCode::AttributeValueUnresolved.note(format!(
+            "{alphas} Parasolid system colour record(s) state an alpha outside 0 to 1; the colour is kept opaque."
         )));
     }
     if records > 0 {
@@ -347,6 +368,7 @@ mod tests {
                 "carrier.linear-pcurve-extension-assumed",
                 "carrier.swept-scale-assumed",
                 "carrier.surface-profile-unresolved",
+                "carrier.reference-null",
                 "carrier.spun-frame-assumed",
                 "carrier.mesh-receive-assumed",
                 "carrier.polyline-parameter-assumed",
@@ -434,6 +456,11 @@ mod tests {
                 "body.resolution-unread",
                 "feature.recognition-tolerance-floor",
                 "history.name-merged-from-groups",
+                "view.not-transferred",
+                "view.section-not-transferred",
+                "view.projection-assumed",
+                "view.section-absent-assumed",
+                "view.length-unit-assumed",
                 "history.stored-state-unread",
             ]
         );

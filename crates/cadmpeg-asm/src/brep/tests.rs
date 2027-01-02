@@ -676,8 +676,16 @@ fn null_curve_apex_edge_is_a_point_edge_of_a_solid() {
             point.distance(Point3::new(0.0, 0.0, 10.0)) < 1.0e-12,
             "{point:?}"
         );
-        assert!(edge_by_record(&brep, 13).curve().is_some());
+        let rim = edge_by_record(&brep, 13).curve().expect("rim curve");
         assert_eq!(brep.curves.len(), 2);
+        assert_eq!(
+            crate::test_support::annotated_origin(&brep, carrier.as_str()),
+            (false, cadmpeg_ir::Exactness::Derived, false)
+        );
+        assert_eq!(
+            crate::test_support::annotated_origin(&brep, rim.as_str()),
+            (true, cadmpeg_ir::Exactness::ByteExact, false)
+        );
     })
     .expect("fixture is within the service input limit");
 }

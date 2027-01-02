@@ -67,13 +67,15 @@ pub(in crate::design) struct FixedScalarFrame<T = FiniteReal> {
     pub(in crate::design) value_offset: u64,
 }
 
-/// `Shell`, `SurfaceStitch`, `OffsetFaces`, `Sweep` and `Pipe`.
-const TYPED_SCALAR_OWNER_TYPES: [&str; 6] = [
+/// `Extrude`, `Shell`, `SurfaceStitch`, `OffsetFaces`, `Sweep`, `Thicken` and
+/// `Pipe`.
+const TYPED_SCALAR_OWNER_TYPES: [&str; 7] = [
     "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
     "E8063467-BC05-4688-8196-AECB90F0EFEE",
     "16722593-7399-4963-9EB3-656FE1949577",
     "D087EFE5-2D28-42E6-BB45-61739E7D0204",
     "FCBB1707-4450-46B3-9E65-0F61682EA8CA",
+    "BCE0AD0E-377B-4A37-9F4F-112D0DAFEAA1",
     cadmpeg_f3d_native::records::feature::path_features::pipe::PIPE_GUID,
 ];
 
@@ -114,6 +116,7 @@ pub(in crate::design) fn exact_fixed_scalar(
                 || slice(19, 24) != Some(&[1, 1, 0, 0, 0])
                 || !TYPED_SCALAR_OWNER_TYPES
                     .iter()
+                    .chain([&super::torus::TYPE_GUID])
                     .any(|guid| guid.eq_ignore_ascii_case(owner.1))
                 || repeated_owner != owner
                 || trailing_owner != owner
@@ -377,6 +380,7 @@ mod tests {
     const SWEEP_TYPE: &[u8; 36] = b"FCBB1707-4450-46B3-9E65-0F61682EA8CA";
     const PIPE_TYPE: &[u8; 36] = b"73615646-8752-4EE6-AD02-0B90804B7CD7";
     const STITCH_TYPE: &[u8; 36] = b"16722593-7399-4963-9EB3-656FE1949577";
+    const THICKEN_TYPE: &[u8; 36] = b"BCE0AD0E-377B-4A37-9F4F-112D0DAFEAA1";
 
     fn typed_scalar(owner_type: &[u8; 36]) -> Vec<u8> {
         let mut bytes = vec![0; typed_extrude_scalar::LEN];
@@ -405,7 +409,14 @@ mod tests {
 
     #[test]
     fn a_typed_fixed_scalar_belongs_to_a_scope_of_a_listed_type() {
-        for owner in [EXTRUDE_TYPE, SHELL_TYPE, STITCH_TYPE, SWEEP_TYPE, PIPE_TYPE] {
+        for owner in [
+            EXTRUDE_TYPE,
+            SHELL_TYPE,
+            STITCH_TYPE,
+            SWEEP_TYPE,
+            THICKEN_TYPE,
+            PIPE_TYPE,
+        ] {
             let bytes = typed_scalar(owner);
             let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
             let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
@@ -415,5 +426,13 @@ mod tests {
         let bytes = typed_scalar(b"00000000-0000-0000-0000-000000000000");
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
+    }
+
+    #[test]
+    fn a_typed_fixed_scalar_can_belong_to_a_torus() {
+        let bytes = typed_scalar(b"13BE0EF0-467B-4F5A-BFFB-E0976171B678");
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
+        assert_eq!(scalar.owner_record_index, Some(10));
     }
 }

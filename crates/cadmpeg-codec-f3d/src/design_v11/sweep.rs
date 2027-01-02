@@ -62,7 +62,14 @@ fn rail_alone(
 fn extent(along: Lane, against: Lane, source: &Source<'_>) -> PathExtent {
     let fraction = |(value, record): Lane| {
         let value = value.get();
-        Some(source.owned(Fraction::new(value)?, value, Quantity::REAL, record))
+        if let Some(fraction) = Fraction::new(value) {
+            return Some(source.owned(fraction, value, Quantity::REAL, record));
+        }
+        // No literal states an end past the path. A parameter does.
+        match source.linked((), value, Quantity::REAL, record) {
+            Dimension::Parameter(id) if value > 1.0 => Some(Dimension::Parameter(id)),
+            _ => None,
+        }
     };
     PathExtent {
         along: fraction(along),
@@ -97,24 +104,31 @@ pub(super) fn sweep(
     let carrier = stored.sweep_profile.as_ref();
     let SweepGroups {
         sections,
-        paths: path_groups,
+        paths: mut path_groups,
         guide_surfaces,
         bodies,
     } = sweep_groups(
         source.read.groups(source.scope),
         carrier.map(|carrier| carrier.record_index),
     );
+    // The group that holds the guide faces is not a path.
+    path_groups.retain(|group| Some(group.record_index) != construction.guide_faces);
     let [path, rail] = match paths(&path_groups, source) {
         [Some(rail), None] if rail_alone(construction.operation, &path_groups, source) => {
             [None, Some(rail)]
         }
         read => read,
     };
-    let guide = sole(
-        guide_surfaces
-            .into_iter()
-            .filter(|group| !group.members().is_empty()),
-    );
+    let guide = construction
+        .guide_faces
+        .and_then(|record| source.read.group_at(source.scope, record))
+        .or_else(|| {
+            sole(
+                guide_surfaces
+                    .into_iter()
+                    .filter(|group| !group.members().is_empty()),
+            )
+        });
     let profile = sole(sections.into_iter())
         .and_then(|group| source.read.profile(source.scope, group, carrier));
     let orientation = match guide {

@@ -5,7 +5,7 @@
 use super::extrude_selections::utf16_decimal_u64;
 use super::face_sources::for_each_member_header;
 use super::face_sources::{indexed_operand_headers, OperandHeaderIndex};
-use super::lost_references::{lost_references, PROFILE_REFERENCE_LOST};
+use super::lost_references::{lost_references, LostReferences, PROFILE_REFERENCE_LOST};
 use super::operand_candidates::{
     sketch_profile_other_selection, sketch_profile_selection_at, sketch_profile_text_picks,
 };
@@ -42,7 +42,10 @@ use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
-use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
+use cadmpeg_f3d_native::records::topology::entity_selection::{
+    DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
+    DesignProfileRegionGroup,
+};
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeOperandRole;
 use cadmpeg_f3d_native::records::topology::sketch_profile::{
     valid_member_form, DesignSketchProfileAtomicRegion, DesignSketchProfileOperand,
@@ -1245,8 +1248,13 @@ pub(crate) struct SketchlessProfile {
     pub(crate) owner_text: String,
     /// The profile normal that the scope stores.
     pub(crate) normal: cadmpeg_ir::math::Vector3,
-    pub(crate) groups:
-        Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileRegionGroup>,
+    pub(crate) groups: Vec<DesignProfileRegionGroup>,
+    /// The number of selected faces, for a selection of faces that the design
+    /// lost and uses from its cache. Such a selection has no groups.
+    pub(crate) cached_faces: Option<usize>,
+    /// Whether an occurrence can turn the normal in the component of the
+    /// Extrude.
+    pub(crate) is_turned: bool,
 }
 
 pub(crate) fn sketchless_profiles(
@@ -1299,6 +1307,8 @@ pub(crate) fn sketchless_profiles(
             owner_text,
             normal,
             groups,
+            cached_faces: None,
+            is_turned: false,
         });
     }
     Ok(found)
@@ -1326,6 +1336,18 @@ fn sole_native_member(
     extrusion: &crate::design::extrusions::Extrusion<'_>,
     groups: &ScopeGroups<'_>,
 ) -> Option<(u32, u32)> {
+    let group = sole_native_group(extrusion, groups)?;
+    match group.members() {
+        [member] => Some((group.record_index, member.value)),
+        _ => None,
+    }
+}
+
+/// The sole profile group of `extrusion`, when the profile is not read.
+fn sole_native_group<'g>(
+    extrusion: &crate::design::extrusions::Extrusion<'_>,
+    groups: &ScopeGroups<'g>,
+) -> Option<&'g DesignConstructionOperandGroup> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
     if !matches!(
@@ -1337,14 +1359,12 @@ fn sole_native_member(
     let mut profiles = groups
         .of_scope(extrusion.scope)
         .iter()
+        .copied()
         .filter(|group| group.extrude_role() == Some(DesignExtrudeOperandRole::Profile));
     let (Some(group), None) = (profiles.next(), profiles.next()) else {
         return None;
     };
-    match group.members() {
-        [member] => Some((group.record_index, member.value)),
-        _ => None,
-    }
+    Some(group)
 }
 
 /// The selections that name curves of a Sketch by an entity suffix that the
@@ -1401,9 +1421,147 @@ pub(crate) fn unregistered_sketch_profiles(
             owner_text: selection.owner_text.clone(),
             normal,
             groups: selection.groups.clone(),
+            cached_faces: None,
+            is_turned: false,
         });
     }
     Ok(found)
+}
+
+/// The Sketch-profile operands that name a Sketch that the Design does not
+/// register, each the sole profile member of an Extrude that is not in `read`.
+pub(crate) fn absent_sketch_operands(
+    scan: &ContainerScan<'_>,
+    groups: &[DesignConstructionOperandGroup],
+    extrusions: &[crate::design::extrusions::Extrusion<'_>],
+    read: &[SketchlessProfile],
+) -> Result<Vec<SketchlessProfile>, CodecError> {
+    use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
+
+    let mut found = Vec::new();
+    let scope_groups = ScopeGroups::of(groups);
+    for extrusion in extrusions {
+        let scope = extrusion.scope;
+        let Some([operand]) = scope.extrude_native_profiles() else {
+            continue;
+        };
+        let is_sole = sole_native_member(extrusion, &scope_groups)
+            .is_some_and(|(_, member)| member == operand.record_index);
+        if !is_sole || !operand.sketch_absent || read.iter().any(|held| held.scope_id == scope.id) {
+            continue;
+        }
+        let Some(((selection, stream), prologue)) = operand
+            .region_selection
+            .as_ref()
+            .zip(native_stream(&scope.id))
+            .zip(scope.extrude_prologue())
+        else {
+            continue;
+        };
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+        else {
+            continue;
+        };
+        let Some((normal, _)) = pick_normal(scan.entry_bytes(&entry.name)?, prologue) else {
+            continue;
+        };
+        found.push(SketchlessProfile {
+            scope_id: scope.id.clone(),
+            is_foreign: is_foreign_asset(operand.asset_id.as_str(), scan.design_asset_guid()),
+            asset_guid: operand.asset_id.as_str().to_owned(),
+            owner_text: operand.entity_id.suffix().to_string(),
+            normal,
+            groups: region_groups(selection),
+            cached_faces: None,
+            is_turned: false,
+        });
+    }
+    Ok(found)
+}
+
+/// The profiles of Extrudes that are not in `read` and whose members all select
+/// faces that the design lost and uses from its cache.
+pub(crate) fn cached_face_profiles(
+    scan: &ContainerScan<'_>,
+    groups: &[DesignConstructionOperandGroup],
+    extrusions: &[crate::design::extrusions::Extrusion<'_>],
+    lost: &LostReferences,
+    read: &[SketchlessProfile],
+) -> Result<Vec<SketchlessProfile>, CodecError> {
+    use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
+
+    let mut found = Vec::new();
+    let scope_groups = ScopeGroups::of(groups);
+    for extrusion in extrusions {
+        let scope = extrusion.scope;
+        let Some((stream, prologue)) = native_stream(&scope.id).zip(scope.extrude_prologue())
+        else {
+            continue;
+        };
+        let Some(group) = sole_native_group(extrusion, &scope_groups) else {
+            continue;
+        };
+        let members = group.members();
+        let is_cached = members
+            .iter()
+            .all(|member| lost.uses_cache(stream, member.value));
+        let is_read = read.iter().any(|held| held.scope_id == scope.id);
+        if members.is_empty() || !is_cached || is_read {
+            continue;
+        }
+        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
+        else {
+            continue;
+        };
+        let Some((normal, _)) = pick_normal(scan.entry_bytes(&entry.name)?, prologue) else {
+            continue;
+        };
+        found.push(SketchlessProfile {
+            scope_id: scope.id.clone(),
+            asset_guid: String::new(),
+            is_foreign: false,
+            owner_text: String::new(),
+            normal,
+            groups: Vec::new(),
+            cached_faces: Some(members.len()),
+            is_turned: false,
+        });
+    }
+    Ok(found)
+}
+
+/// The selected regions of a Sketch-profile operand as region groups.
+fn region_groups(selection: &DesignSketchProfileRegionSelection) -> Vec<DesignProfileRegionGroup> {
+    let region = |rings: &[&DesignSketchProfileRegion]| {
+        rings
+            .iter()
+            .map(|ring| DesignProfileCurveLoop {
+                entries: ring.members.iter().map(curve_entry).collect(),
+                outer: !ring.hole,
+            })
+            .collect::<Vec<_>>()
+    };
+    selection
+        .selected_regions()
+        .iter()
+        .map(|selected| DesignProfileRegionGroup {
+            region: region(&selected.own),
+            further: selected.atomic.iter().map(|rings| region(rings)).collect(),
+        })
+        .collect()
+}
+
+fn curve_entry(member: &DesignSketchProfileRegionMember) -> DesignProfileCurveEntry {
+    let [second, third] = member.incidence_values.map(u32::from);
+    DesignProfileCurveEntry {
+        primary_id: member.curve_primary_id.get().into(),
+        primary_id_offset: member.curve_primary_id_offset,
+        secondary_id: member
+            .curve_secondary_id
+            .map_or(0, |secondary| secondary.get().into()),
+        entry_fields: [u32::from(member.incidence_flag), second, third],
+        assumed_kind: (member.kind == ASSUMED_MEMBER_KIND).then_some(member.kind),
+    }
 }
 
 /// The region groups of the identity record behind the selection record

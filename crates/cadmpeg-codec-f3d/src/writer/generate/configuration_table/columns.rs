@@ -51,6 +51,10 @@ impl<'a> Columns<'a> {
                 parameters: &native.design_parameters,
                 owners: &native.design_parameter_owners,
                 scopes: &native.design_parameter_scopes,
+                operations: crate::design::features::operations(
+                    &native.design_parameter_scopes,
+                    native.order_records(),
+                ),
                 document: None,
             },
             own(design),
@@ -242,8 +246,8 @@ impl<'a> Columns<'a> {
                 .get(scope.id.as_str())
                 .is_some_and(|linked| linked == id)
         })?;
-        (self.feature(scope.record_index) == Some(id))
-            .then_some(ColumnTarget::Feature(scope.record_index))
+        let record = self.records.column_record(scope);
+        (self.feature(record) == Some(id)).then_some(ColumnTarget::Feature(record))
     }
 
     pub(super) fn parameter_value(

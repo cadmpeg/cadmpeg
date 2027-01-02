@@ -515,14 +515,20 @@ fn an_unstated_arc_keeps_the_face_and_charges_one_edge_loss() {
         assert_eq!(
             losses
                 .iter()
-                .filter(|loss| loss.code == CreoLossCode::ConicIntervalUnresolved.kind())
+                .filter(|loss| {
+                    loss.code == CreoLossCode::ConicIntervalUnresolved.kind()
+                        && loss.is_about(&edge.id)
+                })
                 .count(),
             usize::from(!sampled)
         );
         assert_eq!(
             losses
                 .iter()
-                .filter(|loss| loss.code == CreoLossCode::ConicIntervalSingleChart.kind())
+                .filter(|loss| {
+                    loss.code == CreoLossCode::ConicIntervalSingleChart.kind()
+                        && loss.is_about(&edge.id)
+                })
                 .count(),
             usize::from(sampled)
         );

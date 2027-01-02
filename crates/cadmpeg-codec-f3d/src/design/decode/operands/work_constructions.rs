@@ -857,8 +857,12 @@ pub(crate) fn bind_placement_three_point(
         )));
     };
     if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
+        let bound = slot.as_ref();
         *slot = Some(DesignWorkPlaneTransform {
             work_plane_construction: Some(construction),
+            work_plane_entity: bound.and_then(|bound| bound.work_plane_entity),
+            work_plane_component_transform: bound
+                .and_then(|bound| bound.work_plane_component_transform),
             ..frame
         });
     }

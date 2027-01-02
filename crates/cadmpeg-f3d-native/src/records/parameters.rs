@@ -639,6 +639,12 @@ impl ParameterFrameOrder {
 }
 
 impl DesignParameterOwner {
+    /// Whether the frame stores a u32 count in place of the scalar. The count is
+    /// the whole part of the value of the parameter.
+    pub fn stores_count(&self) -> bool {
+        self.text_value.is_none() && matches!(self.frame_length, 99..=101 | 299..=301)
+    }
+
     pub fn id(&self) -> &String {
         &self.id
     }

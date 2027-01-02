@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
@@ -380,14 +381,7 @@ pub(crate) fn parse_extrude_construction(
         .unwrap_or_default()
         {
             if let Some(curve) = row.curve {
-                chain_rows
-                    .entry(curve)
-                    .and_modify(|known| {
-                        if *known != Some(row) {
-                            *known = None;
-                        }
-                    })
-                    .or_insert(Some(row));
+                insert_consistent(&mut chain_rows, curve, row);
             }
         }
         collect_linked_sketches(
@@ -1157,7 +1151,7 @@ pub(crate) fn parse_cylinder_construction(
             continue;
         };
         let axis_vec = Vector3::new(scalars[3], scalars[4], scalars[5]);
-        if (axis_vec.dot(axis_vec).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+        if !axis_vec.is_unit_within(ORTHONORMAL_TOLERANCE) {
             continue;
         }
         let origin = FinitePoint3::new(Point3::new(scalars[0], scalars[1], scalars[2]))?;
@@ -1252,10 +1246,7 @@ pub(crate) fn parse_block_construction(
         read_const(&mut at)?,
     );
     let w = u.cross(v);
-    if (u.dot(u).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE
-        || (v.dot(v).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE
-        || u.dot(v).abs() > ORTHONORMAL_TOLERANCE
-    {
+    if !u.is_orthonormal_with(v, ORTHONORMAL_TOLERANCE, ORTHONORMAL_TOLERANCE) {
         return None;
     }
     let frame = FrameValue {

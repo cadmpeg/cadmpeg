@@ -8,7 +8,7 @@ use std::fmt::Display;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{IdentityError, IdentityNamespace};
+use cadmpeg_ir::ids::{CurveId, IdentityError, IdentityNamespace};
 use cadmpeg_ir::SourceObjectAssociation;
 
 pub(crate) fn section_namespace(name: &str) -> Option<IdentityNamespace> {
@@ -52,6 +52,16 @@ pub(crate) fn section_namespace(name: &str) -> Option<IdentityNamespace> {
     }
 }
 
+/// The text of the identity of the record `key` in `namespace`.
+pub(crate) fn text(namespace: &IdentityNamespace, key: impl Display) -> String {
+    format!(
+        "{}:{}:{}#{key}",
+        namespace.format(),
+        namespace.scope(),
+        namespace.kind()
+    )
+}
+
 pub(crate) fn compose_checked<I>(
     namespace: &IdentityNamespace,
     key: impl Display,
@@ -59,13 +69,8 @@ pub(crate) fn compose_checked<I>(
 where
     I: TryFrom<String, Error = IdentityError>,
 {
-    let text = format!(
-        "{}:{}:{}#{key}",
-        namespace.format(),
-        namespace.scope(),
-        namespace.kind()
-    );
-    I::try_from(text).map_err(|_| CodecError::malformed("generated Creo identity is invalid"))
+    I::try_from(text(namespace, key))
+        .map_err(|_| CodecError::malformed("generated Creo identity is invalid"))
 }
 
 pub(crate) fn copy_checked_id<I>(source: &str) -> Result<I, CodecError>
@@ -210,10 +215,19 @@ pub(crate) const VISIBGEOM_TABULATED_DIRECTRIX: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "visibgeom", "tabulated_directrix");
 pub(crate) const VISIBGEOM_TABULATED_EXTRUSION: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "visibgeom", "tabulated_extrusion");
-pub(crate) const VISIBGEOM_RULED_RAIL: IdentityNamespace =
+const VISIBGEOM_RULED_RAIL: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "visibgeom", "ruled_rail");
 pub(crate) const VISIBGEOM_RULED_SURFACE: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "visibgeom", "ruled_surface");
+
+/// The curve of rail `rail_index`, 1 or 2, of the ruled surface in row `surface_id` of the visible
+/// table.
+pub(crate) fn ruled_rail(surface_id: u32, rail_index: usize) -> Result<CurveId, CodecError> {
+    compose_checked(
+        &VISIBGEOM_RULED_RAIL,
+        format_args!("{surface_id}:{rail_index}"),
+    )
+}
 
 #[cfg(test)]
 mod tests {
