@@ -7,6 +7,8 @@
 //! streams or zlib-compressed streams inside a transmit wrapper. Stream
 //! descriptions identify partition, deltas, and feature-profile payloads.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::compression::{
     inflate_zlib_exact_owned, inflate_zlib_member_probe, ZlibMemberProbe,
@@ -114,7 +116,10 @@ fn extract_streams_with_offsets_mode(
     let mut starts = starts.into_iter().peekable();
     while let Some((start, header)) = starts.next() {
         let end = starts.peek().map_or(payload.len(), |(offset, _)| *offset);
-        let payload = ctx.retained_copy(&payload[start..end], "retain direct Parasolid stream")?;
+        let slice = payload
+            .get(start..end)
+            .ok_or_else(|| CodecError::malformed("direct Parasolid stream bounds overflow"))?;
+        let payload = ctx.retained_copy(slice, "retain direct Parasolid stream")?;
         out.push(ExtractedStream {
             offset: start,
             carrier: StreamCarrier::Direct,
@@ -188,18 +193,17 @@ fn extract_streams_with_offsets_mode(
             unread,
         });
     };
-    for i in memchr::memchr_iter(0x78, &payload[..probe_end]) {
+    for i in memchr::memchr_iter(0x78, payload.get(..probe_end).unwrap_or(payload)) {
         let Some(&next_byte) = i.checked_add(1).and_then(|at| payload.get(at)) else {
             continue;
         };
         if !matches!(next_byte, 0x01 | 0x9c | 0xda) {
             continue;
         }
-        match inflate_zlib_member_probe(
-            ctx,
-            View::over_retained(&payload[i..]),
-            ExpandSpec::Unknown,
-        )? {
+        let Some(tail) = payload.get(i..) else {
+            continue;
+        };
+        match inflate_zlib_member_probe(ctx, View::over_retained(tail), ExpandSpec::Unknown)? {
             ZlibMemberProbe::Ok { inflated, consumed } => {
                 let end = i
                     .checked_add(consumed)
@@ -358,7 +362,7 @@ fn chained_wrapped_stream(
         }
         frames.push((start, frame));
     };
-    let mut frame_outputs = Vec::with_capacity(frames.len());
+    let mut frame_outputs = Vec::new();
     let mut first_frame = None;
     let helpers = cadmpeg_core::parallelism::available_helpers();
     let parallel_workers = helpers
@@ -382,7 +386,7 @@ fn chained_wrapped_stream(
         0
     };
     let mut cut = header_cut;
-    for &(start, ref frame) in &frames[start_serial..] {
+    for &(start, ref frame) in frames.get(start_serial..).unwrap_or_default() {
         let Some(bytes) = inflate_kernel_frame(ctx, payload, frame)? else {
             cut = Some(start);
             break;
@@ -501,7 +505,10 @@ pub(crate) fn inflate_kernel_frame(
 fn direct_stream_headers(payload: &[u8]) -> Result<Vec<(usize, StreamHeader)>, CodecError> {
     let mut headers = Vec::new();
     for start in memchr::memmem::find_iter(payload, b"PS\0\0") {
-        if let Some(header) = stream_header(&payload[start..])? {
+        let Some(tail) = payload.get(start..) else {
+            continue;
+        };
+        if let Some(header) = stream_header(tail)? {
             headers.push((start, header));
         }
     }
@@ -545,8 +552,10 @@ fn append_lossy_utf8(output: &mut String, mut bytes: &[u8]) {
                 break;
             }
             Err(error) => {
-                let valid = std::str::from_utf8(&bytes[..error.valid_up_to()]);
-                if let Ok(valid) = valid {
+                let valid = bytes
+                    .get(..error.valid_up_to())
+                    .and_then(|head| std::str::from_utf8(head).ok());
+                if let Some(valid) = valid {
                     output.push_str(valid);
                 }
                 output.push(char::REPLACEMENT_CHARACTER);

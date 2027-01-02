@@ -9,6 +9,7 @@
 //! with ([`Archive::continuing`]).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::word::{back_ref_bytes, class_tag_bytes};
 use std::collections::BTreeMap;
@@ -163,8 +164,8 @@ impl Archive {
     }
 
     pub(super) fn zeros(&mut self, count: usize) {
-        if let Some(new_len) = self.bytes.len().checked_add(count) {
-            self.bytes.resize(new_len, 0);
+        if self.bytes.len().checked_add(count).is_some() {
+            self.bytes.extend(std::iter::repeat(0).take(count));
         } else {
             self.record_overflow("stream byte length");
         }

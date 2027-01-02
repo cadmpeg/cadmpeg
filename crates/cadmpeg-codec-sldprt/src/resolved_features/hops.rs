@@ -2,6 +2,8 @@
 //! The identity hops of the reference vectors of a lane
 //! (`docs/formats/sldprt.md` §2.3).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::sole::sole;
 use crate::word::{class_tag_at, CLASS_TAG_BIT};
@@ -157,13 +159,18 @@ pub(crate) fn wrapper_list(
     let &(_, code) = WRAPPING_CLASSES.iter().find(|(name, _)| *name == class)?;
     let (_, own) = crate::word::wrapper_identity_words(class)?;
     let written = words.len().min(own);
-    if words[written..].iter().any(|word| *word != 0) {
+    if words
+        .get(written..)
+        .is_none_or(|tail| tail.iter().any(|word| *word != 0))
+    {
         return None;
     }
     let mut list = vec![code, producer, timestamp, 0];
-    list.extend_from_slice(&words[..written]);
+    list.extend_from_slice(words.get(..written)?);
     let total = list.len().checked_add(own.checked_sub(written)?)?;
-    list.resize(total, 0);
+    while list.len() < total {
+        list.push(0);
+    }
     list.extend_from_slice(inner);
     Some(list)
 }

@@ -1,6 +1,7 @@
 //! The chamfer rule: its edges, lists, display objects and end block.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::super::reader::{bad, Reader, Res, Stop, WalkedChamfer, WalkedEntity, V};
 use super::feature::dimension::{displays, DISPLAY};
@@ -174,7 +175,7 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     let mut selected = r.entities_from(lists_at);
-    selected.extend(std::iter::repeat_n(None, nulls));
+    selected.extend(std::iter::repeat(None).take(nulls));
     let mut dims = Vec::new();
     displays(r, &mut dims)?;
     if isclass(r, r.p, EF)? {
