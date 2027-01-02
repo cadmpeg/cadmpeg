@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the body records of the model section.
 
-use super::{exported_streams, stated_colors, states_no_body, RecordSelection, StatedColors};
+use super::{
+    exported_streams, material_streams, stated_colors, states_no_body, RecordSelection,
+    StatedColors,
+};
 use crate::layout::segment_table_end as table_end;
 use crate::layout::segment_table_header as table_header;
 use crate::layout::segment_table_row as table_row;
@@ -440,4 +443,58 @@ fn a_reversed_name_roster_colors_bodies_and_faces() {
             unresolved: 0,
         }
     );
+}
+
+#[test]
+fn a_stream_has_the_material_of_all_its_bodies() {
+    let name = |id: u8| record(0, EXPORTED, &[id + 1], SOLID);
+    let hidden = record(0, NOT_EXPORTED, &[31], SOLID);
+    let records = [name(11), name(13), name(20), name(21), hidden.clone()];
+    let images = [
+        (11, 16, owner()),
+        (13, 14, owner()),
+        // Two bodies share the stream of the first of them.
+        (20, 16, owner()),
+        (21, 16, guest(2, 20)),
+        (30, 16, owner()),
+    ];
+    let (payload, streams) = part(&records, &images);
+    let read = |materials: &[&[&[u8]]]| {
+        let objects = materials.concat();
+        let mut places = 0..objects.len();
+        let materials = materials
+            .iter()
+            .map(|bodies| places.by_ref().take(bodies.len()).collect())
+            .collect::<Vec<_>>();
+        let object = |place: usize| objects.get(place).copied();
+        let found = material_streams(&payload, &streams, &materials, object);
+        (
+            found
+                .by_stream
+                .into_iter()
+                .map(|(stream, found)| (stream, found.material, found.bodies))
+                .collect::<Vec<_>>(),
+            found.unresolved,
+        )
+    };
+    let [first, second, owner, guest] = [0, 1, 2, 3].map(|at| records[at].as_slice());
+    assert_eq!(
+        read(&[&[first], &[second]]),
+        (vec![(0, 0, 1), (1, 1, 1)], 0)
+    );
+    assert_eq!(read(&[&[owner, guest]]), (vec![(2, 0, 2)], 0));
+    // One body of a shared stream, bodies of two materials, and one body with
+    // two materials.
+    assert_eq!(read(&[&[owner]]), (vec![], 1));
+    assert_eq!(read(&[&[owner], &[guest]]), (vec![], 2));
+    assert_eq!(read(&[&[first], &[first]]), (vec![], 1));
+    // An object without a body record, and a record that names no image.
+    assert_eq!(read(&[&[b"object"]]), (vec![], 1));
+    assert_eq!(read(&[&[&name(40)]]), (vec![], 1));
+    // A body that the part does not export.
+    assert_eq!(read(&[&[&hidden, first]]), (vec![(0, 0, 1)], 1));
+    // A body that the part does not have now.
+    let absent = [&[0x47, 0x01, 0x07][..], &first[3..]].concat();
+    assert_eq!(read(&[&[&absent, second]]), (vec![(1, 0, 1)], 0));
+    assert_eq!(read(&[]), (vec![], 0));
 }
