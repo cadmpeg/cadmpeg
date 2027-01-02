@@ -42,6 +42,7 @@ use crate::xt::emitted::lane_refusal::LaneRefusals;
 use crate::xt::emitted::polar_fit::{fitted_polar_pcurve, polar_fit_departure};
 use crate::xt::emitted::replay_solves::{lease_workers, ReplaySolves, SurfaceDigestScope};
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
+use crate::xt::issue::UnresolvedRangeReason;
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
 use cadmpeg_ir::eval::edge_range::{conic_angle_within, forward_arc, is_full_turn};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
@@ -250,7 +251,7 @@ pub(crate) fn nurbs_vertex_range(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     endpoints: [cadmpeg_ir::math::Point3; 2],
     allowance: f64,
-) -> Result<Option<([f64; 2], bool)>, cadmpeg_core::CodecError> {
+) -> Result<Result<([f64; 2], bool), UnresolvedRangeReason>, cadmpeg_core::CodecError> {
     let poles = nurbs.pole_rows();
     let closed = poles.point_at(0) == poles.point_at(poles.count() - 1);
     let mut parameters = [0.0; 2];
@@ -258,7 +259,7 @@ pub(crate) fn nurbs_vertex_range(
         let Some((domain, mut candidates)) =
             nurbs_minima_near(ctx, nurbs, target, allowance, true)?
         else {
-            return Ok(None);
+            return Ok(Err(UnresolvedRangeReason::NoDomain));
         };
         let [low, high] = domain;
         candidates.sort_by(|left, right| left.0.total_cmp(&right.0));
@@ -270,13 +271,17 @@ pub(crate) fn nurbs_vertex_range(
         let seam = |at: f64| candidates.iter().any(|near| near.0 == at && within(near));
         let around_seam = closed && passes > 1 && seam(low) && seam(high);
         if passes - usize::from(around_seam) != 1 {
-            return Ok(None);
+            return Ok(Err(if passes == 0 {
+                UnresolvedRangeReason::VertexOffCurve
+            } else {
+                UnresolvedRangeReason::VertexPassedMultipleTimes
+            }));
         }
         let Some(&(parameter, nearest)) = candidates
             .iter()
             .min_by(|left, right| left.1.total_cmp(&right.1))
         else {
-            return Ok(None);
+            return Ok(Err(UnresolvedRangeReason::NoDomain));
         };
         let reach = nearest.sqrt() + LINEAR_RESOLUTION_MM;
         if around_seam
@@ -284,15 +289,15 @@ pub(crate) fn nurbs_vertex_range(
                 .iter()
                 .any(|&(at, squared)| (at == low || at == high) && squared.sqrt() <= reach)
         {
-            return Ok(None);
+            return Ok(Err(UnresolvedRangeReason::SeamAmbiguous));
         }
         parameters[slot] = parameter;
     }
     let [start, end] = parameters;
     Ok(match start.partial_cmp(&end) {
-        Some(std::cmp::Ordering::Less) => Some(([start, end], false)),
-        Some(std::cmp::Ordering::Greater) => Some(([end, start], true)),
-        _ => None,
+        Some(std::cmp::Ordering::Less) => Ok(([start, end], false)),
+        Some(std::cmp::Ordering::Greater) => Ok(([end, start], true)),
+        _ => Err(UnresolvedRangeReason::EqualParameters),
     })
 }
 

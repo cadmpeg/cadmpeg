@@ -68,7 +68,9 @@ use super::emitted::evaluate::analytic_surface_foot;
 use super::emitted::project::seams::{pole_allowance, sphere_poles};
 use super::give_up::{PartStream, PendingParts};
 use super::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
-use super::issue::{XtCarrierCensus, XtLoss, XtProjectIssue};
+use super::issue::{
+    EdgeRangeSource, TrimFailure, UnresolvedRangeReason, XtCarrierCensus, XtLoss, XtProjectIssue,
+};
 use super::node_kind::NodeKind;
 use super::policy::{
     label_for, write_exactness, write_fields, EmittedProjectionHost, XtProjectionSite,
@@ -171,29 +173,111 @@ pub(crate) struct TopologyProjection {
     pub(crate) endpoint_witnesses: EndpointWitnesses,
     pub(crate) deferred_fin_pcurves: Vec<DeferredFinPcurve>,
     pub(crate) rejected_fin_pcurves: usize,
-    pub(crate) reanchored_edge_intervals: usize,
-    pub(crate) off_chart_edge_intervals: Option<(usize, f64)>,
-    pub(crate) dropped_edge_intervals: usize,
+    pub(crate) edge_interval_losses: Vec<XtLoss>,
     pub(crate) ring_start_conflicts: Option<(usize, f64)>,
     pub(crate) dropped_pcurve_intervals: usize,
     pub(crate) derived_body: Option<BodyId>,
     pub(crate) chart_edges: BTreeMap<EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
 }
 
+enum NoRangeReason {
+    NoCurve {
+        trim_stated: bool,
+    },
+    Trim {
+        trim: TrimFailure,
+        fallback: Option<UnresolvedRangeReason>,
+    },
+    Unresolved(UnresolvedRangeReason),
+    UnboundedCurve,
+}
+
+enum EdgeRangeAnswer {
+    Stated([f64; 2]),
+    OffChart {
+        range: [f64; 2],
+        gap: f64,
+    },
+    Derived([f64; 2]),
+    Reanchored {
+        range: [f64; 2],
+        trim: TrimFailure,
+        source: EdgeRangeSource,
+    },
+    Absent(NoRangeReason),
+}
+
+impl EdgeRangeAnswer {
+    fn range(&self) -> Option<[f64; 2]> {
+        match self {
+            Self::Stated(range)
+            | Self::OffChart { range, .. }
+            | Self::Derived(range)
+            | Self::Reanchored { range, .. } => Some(*range),
+            Self::Absent(_) => None,
+        }
+    }
+
+    fn is_derived(&self) -> bool {
+        matches!(self, Self::Derived(_) | Self::Reanchored { .. })
+    }
+
+    fn into_loss(self, stream: usize, edge: EdgeId) -> Option<XtLoss> {
+        match self {
+            Self::Stated(_) | Self::Derived(_) => None,
+            Self::OffChart { gap, .. } => Some(XtLoss::EdgeIntervalOffChart { stream, edge, gap }),
+            Self::Reanchored { trim, source, .. } => Some(XtLoss::EdgeIntervalReanchored {
+                stream,
+                edge,
+                trim,
+                source,
+            }),
+            Self::Absent(NoRangeReason::NoCurve { trim_stated: true }) => {
+                Some(XtLoss::EdgeIntervalCurveAbsent { stream, edge })
+            }
+            Self::Absent(NoRangeReason::Trim { trim, fallback }) => {
+                Some(XtLoss::EdgeIntervalDropped {
+                    stream,
+                    edge,
+                    trim,
+                    fallback,
+                })
+            }
+            Self::Absent(NoRangeReason::Unresolved(reason)) => {
+                Some(XtLoss::EdgeIntervalUnresolved {
+                    stream,
+                    edge,
+                    reason,
+                })
+            }
+            Self::Absent(
+                NoRangeReason::NoCurve { trim_stated: false } | NoRangeReason::UnboundedCurve,
+            ) => None,
+        }
+    }
+}
+
+enum EdgeRangeState {
+    Resolved(EdgeRangeAnswer),
+    Pending {
+        trim_failed: Option<TrimFailure>,
+        /// The domain range kept as fallback when a stated trim failed and the
+        /// domain met the vertices in the forward direction.
+        domain_fallback: Option<(TrimFailure, [f64; 2])>,
+        nurbs_range_job: Option<usize>,
+    },
+}
+
 struct PreparedEdge {
     xmt: u32,
     id: EdgeId,
     curve: Option<CurveId>,
-    param_range: Option<[f64; 2]>,
+    range_state: EdgeRangeState,
     start: VertexId,
     end: VertexId,
     against_source: bool,
     edge_tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
     stated_tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
-    /// The range of the whole curve, for an edge whose stated limits miss its
-    /// vertices and whose curve ends meet them.
-    reanchored_range: Option<[f64; 2]>,
-    nurbs_range_job: Option<usize>,
 }
 
 struct EdgeRangeJob {
@@ -817,10 +901,8 @@ pub(crate) fn emit_topology(
     }
     let mut curve_point_cache = CurvePointCache::default();
     let mut vertex_needs: BTreeMap<VertexId, (NodeKind, u32)> = BTreeMap::new();
-    let mut reanchored_edge_intervals = 0_usize;
-    let mut off_chart_edge_intervals: Option<(usize, f64)> = None;
+    let mut edge_interval_losses = Vec::new();
     let mut chart_edges = BTreeMap::new();
-    let mut dropped_edge_intervals = 0_usize;
     let mut ring_start_conflicts = None;
     let mut dropped_pcurve_intervals = 0_usize;
     let mut edges: BTreeMap<u32, EdgeId> = BTreeMap::new();
@@ -1367,11 +1449,24 @@ pub(crate) fn emit_topology(
         let mut edge_tolerance = decoded_tolerance(fields.tolerance());
         let range_from_domain = param_range.is_none();
         let trim_stated = !range_from_domain || trim_unbound;
-        let mut reanchored_range = None;
-        if let (Some(carrier), Some(range)) = (&curve, param_range.or(domain_range)) {
-            let oriented = if let Some((curve_index, start, end)) = curve_indices
-                .get(carrier)
-                .copied()
+        let curve_index = curve
+            .as_ref()
+            .and_then(|carrier| curve_indices.get(carrier).copied());
+        let curve_is_unknown = curve_index.is_some_and(|index| {
+            matches!(
+                ir.geometry.curves[index].geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+            )
+        });
+        let mut resolved = None;
+        let mut trim_failed = None;
+        let mut domain_fallback = None;
+        if curve.is_none() || curve_is_unknown {
+            resolved = Some(EdgeRangeAnswer::Absent(NoRangeReason::NoCurve {
+                trim_stated: trim_unbound,
+            }));
+        } else if let (Some(carrier), Some(range)) = (&curve, param_range.or(domain_range)) {
+            let oriented = if let Some((curve_index, start, end)) = curve_index
                 .zip(vertex_positions.get(&start).copied())
                 .zip(vertex_positions.get(&end).copied())
                 .map(|((curve_index, start), end)| (curve_index, start, end))
@@ -1413,32 +1508,48 @@ pub(crate) fn emit_topology(
             };
             match oriented {
                 Some(((oriented, reverse_edge), reading)) => {
-                    param_range =
-                        (reverse_edge || reading != EdgeRangeReading::Domain).then_some(oriented);
-                    if param_range.is_some()
-                        && matches!(
-                            reading,
-                            EdgeRangeReading::Domain | EdgeRangeReading::Vertices
-                        )
-                    {
-                        annotations.derived(&id, "carrier.param_range")?;
-                    }
                     match reading {
+                        EdgeRangeReading::Stated => {
+                            resolved = Some(EdgeRangeAnswer::Stated(oriented));
+                        }
                         EdgeRangeReading::OffChart(gap) => {
-                            let (count, largest) = off_chart_edge_intervals.get_or_insert((0, 0.0));
-                            *count += 1;
-                            *largest = largest.max(gap);
                             let bound = gap * (1.0 + OFF_CHART_TOLERANCE_MARGIN);
                             if edge_tolerance.is_none_or(|stated| stated.get() < bound) {
                                 edge_tolerance = cadmpeg_ir::scalar::PositiveLength::new(bound);
                                 annotations.derived(&id, "tolerance")?;
                             }
+                            resolved = Some(EdgeRangeAnswer::OffChart {
+                                range: oriented,
+                                gap,
+                            });
                         }
-                        EdgeRangeReading::Domain | EdgeRangeReading::Vertices if trim_stated => {
-                            reanchored_edge_intervals += 1;
-                            reanchored_range = Some(oriented);
+                        EdgeRangeReading::Vertices => {
+                            resolved = Some(if trim_stated {
+                                EdgeRangeAnswer::Reanchored {
+                                    range: oriented,
+                                    trim: TrimFailure::Missed,
+                                    source: EdgeRangeSource::Vertices,
+                                }
+                            } else {
+                                EdgeRangeAnswer::Derived(oriented)
+                            });
                         }
-                        _ => {}
+                        EdgeRangeReading::Domain => {
+                            let trim = trim_stated.then_some(TrimFailure::Missed);
+                            if reverse_edge {
+                                resolved = Some(match trim {
+                                    Some(trim) => EdgeRangeAnswer::Reanchored {
+                                        range: oriented,
+                                        trim,
+                                        source: EdgeRangeSource::Domain,
+                                    },
+                                    None => EdgeRangeAnswer::Derived(oriented),
+                                });
+                            } else {
+                                trim_failed = trim;
+                                domain_fallback = trim.map(|trim| (trim, oriented));
+                            }
+                        }
                     }
                     if reverse_edge {
                         std::mem::swap(&mut start, &mut end);
@@ -1446,70 +1557,75 @@ pub(crate) fn emit_topology(
                     }
                 }
                 None => {
-                    if trim_stated {
-                        dropped_edge_intervals += 1;
-                    }
-                    param_range = None;
+                    trim_failed = trim_stated.then_some(TrimFailure::Missed);
                 }
             }
         } else if trim_unbound {
-            dropped_edge_intervals += 1;
+            trim_failed = Some(TrimFailure::Unbound);
         }
 
         // A vertexless ring EDGE traverses the closed domain of its B-curve
         // once (`parasolid.md` §5.3).
-        if param_range.is_none() && synthesized_start {
-            let domain = curve
-                .as_ref()
-                .and_then(|carrier| curve_indices.get(carrier))
-                .and_then(|&index| ring_bcurve_domain(&ir.geometry.curves[index].geometry));
+        if resolved.is_none() && synthesized_start {
+            let domain = curve_index
+                .and_then(|index| ring_bcurve_domain(&ir.geometry.curves[index].geometry));
             if let Some(domain) = domain {
-                param_range = Some(domain);
-                annotations.derived(&id, "carrier.param_range")?;
+                resolved = Some(match trim_failed {
+                    Some(trim) => EdgeRangeAnswer::Reanchored {
+                        range: domain,
+                        trim,
+                        source: EdgeRangeSource::Domain,
+                    },
+                    None => EdgeRangeAnswer::Derived(domain),
+                });
             }
         }
-        let mut nurbs_range_job = None;
-        if param_range.is_none() {
-            if let Some((curve_index, &start_vertex, &end_vertex)) = curve
-                .as_ref()
-                .and_then(|carrier| curve_indices.get(carrier).copied())
-                .zip(vertex_positions.get(&start))
-                .zip(vertex_positions.get(&end))
-                .map(|((curve_index, start), end)| (curve_index, start, end))
-            {
-                if let Some(SolvedCurveGeometry::Nurbs(nurbs)) =
-                    ir.geometry.curves[curve_index].geometry.solved()
+        let range_state = match resolved {
+            Some(answer) => EdgeRangeState::Resolved(answer),
+            None => {
+                let mut nurbs_range_job = None;
+                if let Some((curve_index, &start_vertex, &end_vertex)) = curve_index
+                    .zip(vertex_positions.get(&start))
+                    .zip(vertex_positions.get(&end))
+                    .map(|((curve_index, start), end)| (curve_index, start, end))
                 {
-                    if !nurbs.periodic() {
-                        let job_idx = range_jobs.len();
-                        range_jobs.push(EdgeRangeJob {
-                            curve_index,
-                            ends: EdgeEnds::new(
-                                [start_vertex, end_vertex],
-                                edge_tolerance,
-                                curve.as_ref().and_then(|carrier| {
-                                    curve_cache_tolerances.get(carrier).copied()
-                                }),
-                                ir.tolerances.linear,
-                            ),
-                        });
-                        nurbs_range_job = Some(job_idx);
+                    if let Some(SolvedCurveGeometry::Nurbs(nurbs)) =
+                        ir.geometry.curves[curve_index].geometry.solved()
+                    {
+                        if !nurbs.periodic() {
+                            let job_idx = range_jobs.len();
+                            range_jobs.push(EdgeRangeJob {
+                                curve_index,
+                                ends: EdgeEnds::new(
+                                    [start_vertex, end_vertex],
+                                    edge_tolerance,
+                                    curve.as_ref().and_then(|carrier| {
+                                        curve_cache_tolerances.get(carrier).copied()
+                                    }),
+                                    ir.tolerances.linear,
+                                ),
+                            });
+                            nurbs_range_job = Some(job_idx);
+                        }
                     }
                 }
+                EdgeRangeState::Pending {
+                    trim_failed,
+                    domain_fallback,
+                    nurbs_range_job,
+                }
             }
-        }
+        };
         prepared_edges.push(PreparedEdge {
             xmt: node.xmt(),
             id,
             curve,
-            param_range,
+            range_state,
             start,
             end,
             against_source,
             edge_tolerance,
             stated_tolerance: decoded_tolerance(fields.tolerance()),
-            reanchored_range,
-            nurbs_range_job,
         });
     }
     let nurbs_ranges = ctx.try_map_ordered_with(
@@ -1517,47 +1633,134 @@ pub(crate) fn emit_topology(
         &range_jobs,
         |ctx, job| match ir.geometry.curves[job.curve_index].geometry.solved() {
             Some(SolvedCurveGeometry::Nurbs(nurbs)) => vertex_range_nurbs(ctx, nurbs, &job.ends),
-            _ => Ok(None),
+            _ => Ok(Err(UnresolvedRangeReason::NoDomain)),
         },
     )?;
     for PreparedEdge {
         xmt,
         id,
         curve,
-        mut param_range,
+        range_state,
         mut start,
         mut end,
         mut against_source,
         mut edge_tolerance,
         stated_tolerance,
-        reanchored_range,
-        nurbs_range_job,
     } in prepared_edges
     {
-        if param_range.is_none() {
-            let derived = if let Some(job) = nurbs_range_job {
-                nurbs_ranges[job]
-            } else {
-                vertex_range(
-                    ir,
-                    &curve_indices,
-                    curve.as_ref(),
-                    [
-                        vertex_positions.get(&start).copied(),
-                        vertex_positions.get(&end).copied(),
-                    ],
-                )
-            };
-            if let Some((range, reverse_edge)) =
-                derived.or(reanchored_range.map(|range| (range, false)))
-            {
-                param_range = Some(range);
-                annotations.derived(&id, "carrier.param_range")?;
-                if reverse_edge {
-                    std::mem::swap(&mut start, &mut end);
-                    against_source = !against_source;
+        let answer = match range_state {
+            EdgeRangeState::Resolved(answer) => answer,
+            EdgeRangeState::Pending {
+                trim_failed,
+                domain_fallback,
+                nurbs_range_job,
+            } => {
+                if let Some(job) = nurbs_range_job {
+                    match nurbs_ranges[job] {
+                        Ok((range, reverse_edge)) => {
+                            if reverse_edge {
+                                std::mem::swap(&mut start, &mut end);
+                                against_source = !against_source;
+                            }
+                            match trim_failed {
+                                Some(trim) => EdgeRangeAnswer::Reanchored {
+                                    range,
+                                    trim,
+                                    source: EdgeRangeSource::Vertices,
+                                },
+                                None => EdgeRangeAnswer::Derived(range),
+                            }
+                        }
+                        Err(reason) => match domain_fallback {
+                            Some((trim, range)) => EdgeRangeAnswer::Reanchored {
+                                range,
+                                trim,
+                                source: EdgeRangeSource::Domain,
+                            },
+                            None => match trim_failed {
+                                Some(trim) => EdgeRangeAnswer::Absent(NoRangeReason::Trim {
+                                    trim,
+                                    fallback: Some(reason),
+                                }),
+                                None => EdgeRangeAnswer::Absent(NoRangeReason::Unresolved(reason)),
+                            },
+                        },
+                    }
+                } else {
+                    let derived = vertex_range(
+                        ir,
+                        &curve_indices,
+                        curve.as_ref(),
+                        [
+                            vertex_positions.get(&start).copied(),
+                            vertex_positions.get(&end).copied(),
+                        ],
+                    );
+                    if let Some((range, reverse_edge)) = derived {
+                        if reverse_edge {
+                            std::mem::swap(&mut start, &mut end);
+                            against_source = !against_source;
+                        }
+                        match trim_failed {
+                            Some(trim) => EdgeRangeAnswer::Reanchored {
+                                range,
+                                trim,
+                                source: EdgeRangeSource::Vertices,
+                            },
+                            None => EdgeRangeAnswer::Derived(range),
+                        }
+                    } else if let Some((trim, range)) = domain_fallback {
+                        EdgeRangeAnswer::Reanchored {
+                            range,
+                            trim,
+                            source: EdgeRangeSource::Domain,
+                        }
+                    } else {
+                        let solved = curve
+                            .as_ref()
+                            .and_then(|carrier| curve_indices.get(carrier).copied())
+                            .and_then(|index| ir.geometry.curves[index].geometry.solved());
+                        match (trim_failed, solved) {
+                            (
+                                Some(trim),
+                                Some(
+                                    SolvedCurveGeometry::Circle(_)
+                                    | SolvedCurveGeometry::Ellipse(_),
+                                ),
+                            ) => EdgeRangeAnswer::Absent(NoRangeReason::Trim {
+                                trim,
+                                fallback: Some(UnresolvedRangeReason::ConicVerticesUnresolved),
+                            }),
+                            (Some(trim), _) => EdgeRangeAnswer::Absent(NoRangeReason::Trim {
+                                trim,
+                                fallback: None,
+                            }),
+                            (
+                                None,
+                                Some(
+                                    SolvedCurveGeometry::Circle(_)
+                                    | SolvedCurveGeometry::Ellipse(_),
+                                ),
+                            ) => EdgeRangeAnswer::Absent(NoRangeReason::Unresolved(
+                                UnresolvedRangeReason::ConicVerticesUnresolved,
+                            )),
+                            (None, Some(SolvedCurveGeometry::Nurbs(nurbs))) if nurbs.periodic() => {
+                                EdgeRangeAnswer::Absent(NoRangeReason::Unresolved(
+                                    UnresolvedRangeReason::PeriodicUntrimmed,
+                                ))
+                            }
+                            (None, _) => EdgeRangeAnswer::Absent(NoRangeReason::UnboundedCurve),
+                        }
+                    }
                 }
             }
+        };
+        let param_range = answer.range();
+        if answer.is_derived() {
+            annotations.derived(&id, "carrier.param_range")?;
+        }
+        if let Some(loss) = answer.into_loss(stream_index, id.clone()) {
+            edge_interval_losses.push(loss);
         }
         if param_range.is_none() && start != end {
             let runs_against_curve = curve
@@ -2525,9 +2728,7 @@ pub(crate) fn emit_topology(
         endpoint_witnesses,
         deferred_fin_pcurves,
         rejected_fin_pcurves,
-        reanchored_edge_intervals,
-        off_chart_edge_intervals,
-        dropped_edge_intervals,
+        edge_interval_losses,
         ring_start_conflicts,
         dropped_pcurve_intervals,
         derived_body,
@@ -3204,12 +3405,12 @@ fn vertex_range_nurbs(
     ctx: &DecodeContext<'_>,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     ends: &EdgeEnds,
-) -> Result<Option<([f64; 2], bool)>, CodecError> {
+) -> Result<Result<([f64; 2], bool), UnresolvedRangeReason>, CodecError> {
     use super::emitted::project::{
         nurbs_parameter_at_point, nurbs_vertex_range, InverseResolution,
     };
     if nurbs.periodic() {
-        return Ok(None);
+        return Ok(Err(UnresolvedRangeReason::PeriodicUntrimmed));
     }
     let [start, end] = ends.positions;
     if let (InverseResolution::Unique(first), InverseResolution::Unique(last)) = (
@@ -3217,9 +3418,9 @@ fn vertex_range_nurbs(
         nurbs_parameter_at_point(ctx, nurbs, end)?,
     ) {
         return Ok(match first.partial_cmp(&last) {
-            Some(std::cmp::Ordering::Less) => Some(([first, last], false)),
-            Some(std::cmp::Ordering::Greater) => Some(([last, first], true)),
-            _ => None,
+            Some(std::cmp::Ordering::Less) => Ok(([first, last], false)),
+            Some(std::cmp::Ordering::Greater) => Ok(([last, first], true)),
+            _ => Err(UnresolvedRangeReason::EqualParameters),
         });
     }
     nurbs_vertex_range(ctx, nurbs, ends.positions, ends.allowance(ends.positions))

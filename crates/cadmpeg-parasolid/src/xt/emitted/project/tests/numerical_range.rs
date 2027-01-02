@@ -296,8 +296,8 @@ fn a_rational_arc_has_the_range_between_vertices_near_it() {
     let off = 1.0 + 1.0e-3;
     let ends = [Point3::new(0.0, off, 0.0), Point3::new(off, 0.0, 0.0)];
     let found = service_context(|ctx| nurbs_vertex_range(ctx, &curve, ends, 1.0e-2)).unwrap();
-    let Some((range, reversed)) = found else {
-        panic!("the arc passes both vertices once");
+    let Ok((range, reversed)) = found else {
+        panic!("the arc passes both vertices once: {found:?}");
     };
     assert!(reversed);
     assert!(range[0].abs() <= 1.0e-6 && (range[1] - 1.0).abs() <= 1.0e-6);
@@ -326,12 +326,12 @@ fn a_curve_that_passes_a_vertex_twice_in_one_span_states_no_range() {
         let crossing = ends(Point3::new(0.0, 0.0, near));
         assert_eq!(
             nurbs_vertex_range(ctx, &curve, crossing, 1.0e-3).unwrap(),
-            None
+            Err(crate::xt::issue::UnresolvedRangeReason::VertexPassedMultipleTimes)
         );
         let single = ends(Point3::new(-6.0, 3.0, near));
         assert!(nurbs_vertex_range(ctx, &curve, single, 1.0e-3)
             .unwrap()
-            .is_some());
+            .is_ok());
     });
 }
 
@@ -415,8 +415,8 @@ fn vertex_ranges_read_on_forks_are_those_read_in_order() {
     assert_eq!(parallel, serial);
     assert_eq!(parallel_charges, serial_charges);
     for (slot, found) in serial.into_iter().enumerate() {
-        let Some((range, reversed)) = found else {
-            panic!("curve {slot} ends at both vertices");
+        let Ok((range, reversed)) = found else {
+            panic!("curve {slot} ends at both vertices: {found:?}");
         };
         assert_eq!(reversed, slot % 2 == 1);
         assert!(range[0].abs() <= 1.0e-6 && (range[1] - 2.0).abs() <= 1.0e-6);
@@ -448,7 +448,7 @@ fn a_vertex_at_the_seam_of_a_closed_curve_states_no_range_and_one_beside_it_does
             let ends = [Point3::new(off, 0.0, 0.0), far];
             assert_eq!(
                 nurbs_vertex_range(ctx, &curve, ends, 1.0e-3).unwrap(),
-                None,
+                Err(crate::xt::issue::UnresolvedRangeReason::SeamAmbiguous),
                 "{off}"
             );
         }

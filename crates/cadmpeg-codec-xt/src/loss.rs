@@ -39,6 +39,8 @@ pub(crate) enum XtLossCode {
     TopologyEdgeIntervalReanchored,
     TopologyEdgeIntervalOffChart,
     TopologyEdgeIntervalDropped,
+    TopologyEdgeIntervalCurveAbsent,
+    TopologyEdgeIntervalUnresolved,
     TopologyRingEdgeStartConflict,
     TopologyPcurveIntervalDropped,
     KernelSchemaBaseUnestablished,
@@ -106,6 +108,8 @@ impl XtLossCode {
         Self::TopologyEdgeIntervalReanchored,
         Self::TopologyEdgeIntervalOffChart,
         Self::TopologyEdgeIntervalDropped,
+        Self::TopologyEdgeIntervalCurveAbsent,
+        Self::TopologyEdgeIntervalUnresolved,
         Self::TopologyRingEdgeStartConflict,
         Self::TopologyPcurveIntervalDropped,
         Self::KernelSchemaBaseUnestablished,
@@ -172,6 +176,8 @@ impl XtLossCode {
             Self::TopologyEdgeIntervalReanchored => "topology.edge-interval-reanchored",
             Self::TopologyEdgeIntervalOffChart => "topology.edge-interval-off-chart",
             Self::TopologyEdgeIntervalDropped => "topology.edge-interval-dropped",
+            Self::TopologyEdgeIntervalCurveAbsent => "topology.edge-interval-curve-absent",
+            Self::TopologyEdgeIntervalUnresolved => "topology.edge-interval-unresolved",
             Self::TopologyRingEdgeStartConflict => "topology.ring-edge-start-conflict",
             Self::TopologyPcurveIntervalDropped => "topology.pcurve-interval-dropped",
             Self::KernelSchemaBaseUnestablished => "kernel.schema-base-unestablished",
@@ -239,6 +245,8 @@ impl XtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
+            | Self::TopologyEdgeIntervalCurveAbsent
+            | Self::TopologyEdgeIntervalUnresolved
             | Self::TopologyRingEdgeStartConflict
             | Self::TopologyPcurveIntervalDropped
             | Self::KernelSchemaBaseUnestablished
@@ -310,6 +318,8 @@ impl XtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
+            | Self::TopologyEdgeIntervalCurveAbsent
+            | Self::TopologyEdgeIntervalUnresolved
             | Self::TopologyRingEdgeStartConflict
             | Self::TopologyPcurveIntervalDropped
             | Self::KernelSchemaBaseUnestablished
@@ -423,6 +433,8 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::EdgeIntervalReanchored { .. } => Code::TopologyEdgeIntervalReanchored,
         XtLoss::EdgeIntervalOffChart { .. } => Code::TopologyEdgeIntervalOffChart,
         XtLoss::EdgeIntervalDropped { .. } => Code::TopologyEdgeIntervalDropped,
+        XtLoss::EdgeIntervalCurveAbsent { .. } => Code::TopologyEdgeIntervalCurveAbsent,
+        XtLoss::EdgeIntervalUnresolved { .. } => Code::TopologyEdgeIntervalUnresolved,
         XtLoss::RingEdgeStartConflict { .. } => Code::TopologyRingEdgeStartConflict,
         XtLoss::PcurveIntervalDropped { .. } => Code::TopologyPcurveIntervalDropped,
     };
