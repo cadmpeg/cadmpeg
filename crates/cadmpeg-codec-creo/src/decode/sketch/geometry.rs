@@ -615,8 +615,11 @@ pub(in crate::decode) fn saved_section_entity_geometry(
                 [Some(start), Some(end)]
                     if start.is_finite()
                         && end.is_finite()
-                        && (end - start - std::f64::consts::TAU).abs()
-                            <= EPS_PARAMETER_FULL_TURN =>
+                        && end > start
+                        && cadmpeg_ir::scalar::is_full_turn(
+                            end - start,
+                            EPS_PARAMETER_FULL_TURN,
+                        ) =>
                 {
                     None
                 }
@@ -665,8 +668,11 @@ pub(in crate::decode) fn is_full_circle_geometry(geometry: &SectionGeometry) -> 
                 start_angle,
                 end_angle,
                 ..
-                } if (end_angle.get() - start_angle.get() - std::f64::consts::TAU).abs()
-                    <= EPS_ANGLE_FULL_TURN
+                } if end_angle.get() > start_angle.get()
+                    && cadmpeg_ir::scalar::is_full_turn(
+                        end_angle.get() - start_angle.get(),
+                        EPS_ANGLE_FULL_TURN,
+                    )
         )
 }
 

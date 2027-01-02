@@ -818,7 +818,10 @@ fn curve(
             let [first, last] = range;
             let turn = last - first;
             let whole = ends[0].distance(ends[1].get()) <= tolerance;
-            let curve = if whole && (turn - TAU).abs() <= crate::native::FULL_TURN_RAD {
+            let curve = if whole
+                && turn > 0.0
+                && cadmpeg_ir::scalar::is_full_turn(turn, crate::native::FULL_TURN_RAD)
+            {
                 PlanarCurve::Circle { center, radius }
             } else if whole || !(0.0..TAU).contains(&turn) {
                 return Err("an arc of its stored shape has no certain length");

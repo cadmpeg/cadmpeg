@@ -5,7 +5,6 @@
 //! `Group` of its joints.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::f64::consts::TAU;
 
 use crate::design::stored::StoredParameter;
 use cadmpeg_core::text::NonBlankString;
@@ -455,7 +454,7 @@ fn joint(
         "angle" => {
             let name = if old_angle { "Distance" } else { "Angle" };
             match parameters.scalar_value(name) {
-                Some(angle) if (angle.get().to_radians().abs() % TAU) < CONFUSION => {
+                Some(angle) if crate::joint::solved_angle(angle.get()) < CONFUSION => {
                     alignment = Some(Alignment::Nearest);
                     read.derived.insert(name);
                     JointKind::Parallel

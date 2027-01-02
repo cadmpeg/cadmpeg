@@ -1206,3 +1206,54 @@ fn a_joint_is_on_the_element_of_a_link_array_that_its_reference_names() {
     assert_eq!(on("ByElement"), "Wheels:0");
     assert_eq!(on("ByAssembly"), "Wheels:1");
 }
+
+#[test]
+fn angle_joint_just_below_full_turn_is_parallel() {
+    use cadmpeg_ir::design::ops::shared::{Alignment, JointKind};
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="6">
+ <Object type="Assembly::AssemblyObject" name="Assembly"/>
+ <Object type="Part::Feature" name="Bracket"/>
+ <Object type="Part::Feature" name="Pin"/>
+ <Object type="App::FeaturePython" name="NearPos"/>
+ <Object type="App::FeaturePython" name="NearNeg"/>
+ <Object type="App::FeaturePython" name="Tilted"/>
+</Objects>
+<ObjectData Count="6">
+ <Object name="Assembly"><Properties Count="1">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="5"><Link value="Bracket"/><Link value="Pin"/><Link value="NearPos"/><Link value="NearNeg"/><Link value="Tilted"/></LinkList></Property>
+ </Properties></Object>
+ <Object name="Bracket"><Properties Count="0"/></Object>
+ <Object name="Pin"><Properties Count="0"/></Object>
+ <Object name="NearPos"><Properties Count="4">
+  <Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="4"><Enum value="Fixed"/><Enum value="Angle"/><Enum value="Distance"/><Enum value="Slider"/></CustomEnumList></Property>
+  <Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Bracket" sub="Face1"/></Property>
+  <Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Pin" sub="Face2"/></Property>
+  <Property name="Angle" type="App::PropertyAngle"><Float value="359.999999999"/></Property>
+ </Properties></Object>
+ <Object name="NearNeg"><Properties Count="4">
+  <Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="4"><Enum value="Fixed"/><Enum value="Angle"/><Enum value="Distance"/><Enum value="Slider"/></CustomEnumList></Property>
+  <Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Bracket" sub="Face1"/></Property>
+  <Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Pin" sub="Face2"/></Property>
+  <Property name="Angle" type="App::PropertyAngle"><Float value="-359.999999999"/></Property>
+ </Properties></Object>
+ <Object name="Tilted"><Properties Count="4">
+  <Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="4"><Enum value="Fixed"/><Enum value="Angle"/><Enum value="Distance"/><Enum value="Slider"/></CustomEnumList></Property>
+  <Property name="Reference1" type="App::PropertyXLinkSub"><XLink file="" name="Bracket" sub="Face1"/></Property>
+  <Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name="Pin" sub="Face2"/></Property>
+  <Property name="Angle" type="App::PropertyAngle"><Float value="359.999"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let ir = decode(&archive(document), DecodeDepth::Design);
+    for name in ["NearPos", "NearNeg"] {
+        let (_, joint) = joint_feature(&ir, name);
+        assert_eq!(joint.kind, JointKind::Parallel, "{name}");
+        assert_eq!(joint.alignment, Some(Alignment::Nearest), "{name}");
+    }
+    let (_, tilted) = joint_feature(&ir, "Tilted");
+    assert!(
+        matches!(tilted.kind, JointKind::Angle { .. }),
+        "Tilted: {:?}",
+        tilted.kind
+    );
+}

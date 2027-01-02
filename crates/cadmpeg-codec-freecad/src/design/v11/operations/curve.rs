@@ -144,7 +144,7 @@ fn circle(
             ))
         };
         let turn = (angles[1].get() - angles[0].get()).rem_euclid(TAU);
-        if turn <= FULL_TURN_RAD || TAU - turn <= FULL_TURN_RAD {
+        if turn <= FULL_TURN_RAD || cadmpeg_ir::scalar::is_full_turn(turn, FULL_TURN_RAD) {
             return Some(CurveValue::Circle {
                 center,
                 normal,
