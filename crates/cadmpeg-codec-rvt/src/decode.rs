@@ -197,9 +197,11 @@ pub(crate) fn decode(
                     &snapshot,
                     &dispatch,
                     kind == DocumentKind::Family,
-                    &mut ir,
-                    &mut losses,
-                    &mut given_up,
+                    crate::document::ReadSink {
+                        ir: &mut ir,
+                        losses: &mut losses,
+                        given_up: &mut given_up,
+                    },
                 )?;
                 record_release_metadata(&doc, &mut attributes);
                 record_geometry_summary(&geom_stats, &mut attributes);

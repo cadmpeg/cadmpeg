@@ -94,6 +94,13 @@ pub(crate) struct RevitDocument {
     pub(crate) embedded_keys: BTreeSet<[u8; 16]>,
 }
 
+/// Output sinks mutated while walking document partitions.
+pub(crate) struct ReadSink<'a> {
+    pub(crate) ir: &'a mut CadIr,
+    pub(crate) losses: &'a mut Vec<LossNote>,
+    pub(crate) given_up: &'a mut Vec<GivenUpPart>,
+}
+
 impl RevitDocument {
     /// Opens `Formats/Latest`, `Global/*`, and derives the schema-based
     /// release profile without retaining element graphs or inflated partitions.
@@ -423,10 +430,13 @@ impl RevitDocument {
         snapshot: &CompoundSnapshot<'_>,
         dispatch: &DispatchTable,
         is_family_doc: bool,
-        ir: &mut CadIr,
-        losses: &mut Vec<LossNote>,
-        given_up: &mut Vec<GivenUpPart>,
+        sink: ReadSink<'_>,
     ) -> Result<DocumentOutputs, CodecError> {
+        let ReadSink {
+            ir,
+            losses,
+            given_up,
+        } = sink;
         let mut model = RvtModel {
             schema_class_count: self.schema.classes.len(),
             elem_table_count: self.elem_table.entries.len(),
@@ -770,11 +780,19 @@ impl RevitDocument {
                     let (is_current, outside_route) =
                         self.copies.check(ELEMENT_CHANNEL, rec.id, group.part_idx);
                     if !is_current {
-                        model.stats.skipped_historical += 1;
+                        model.stats.skipped_historical = model
+                            .stats
+                            .skipped_historical
+                            .checked_add(1)
+                            .unwrap_or(model.stats.skipped_historical);
                         continue;
                     }
                     if outside_route {
-                        model.stats.current_outside_route += 1;
+                        model.stats.current_outside_route = model
+                            .stats
+                            .current_outside_route
+                            .checked_add(1)
+                            .unwrap_or(model.stats.current_outside_route);
                     }
                 }
                 let Some(body) = group.data.get(rec.body_start..rec.body_end) else {

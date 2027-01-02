@@ -768,10 +768,25 @@ impl Cursor<'_, '_> {
                 "inheritance chain exceeds depth limit".into(),
             )));
         }
-        let mut values: Vec<FieldValue> = vec![FieldValue::Null; plan.sorted_keys.len()];
-        let mut seen: Option<Vec<bool>> = plan
-            .has_duplicate_key
-            .then(|| vec![false; plan.sorted_keys.len()]);
+        let mut values: Vec<FieldValue> = Vec::new();
+        if values.try_reserve_exact(plan.sorted_keys.len()).is_err() {
+            return Ok(Err(ReadError::BudgetExceeded(
+                "object field buffer allocation failed".into(),
+            )));
+        }
+        values.extend((0..plan.sorted_keys.len()).map(|_| FieldValue::Null));
+        let mut seen: Option<Vec<bool>> = if plan.has_duplicate_key {
+            let mut flags = Vec::new();
+            if flags.try_reserve_exact(plan.sorted_keys.len()).is_err() {
+                return Ok(Err(ReadError::BudgetExceeded(
+                    "object duplicate-key tracker allocation failed".into(),
+                )));
+            }
+            flags.extend((0..plan.sorted_keys.len()).map(|_| false));
+            Some(flags)
+        } else {
+            None
+        };
 
         for (step_idx, step) in plan.steps.iter().enumerate() {
             let Some(cls) = self.schema.class(step.class_tag) else {
@@ -973,7 +988,7 @@ impl Cursor<'_, '_> {
                         "object recursion depth overflow".into(),
                     )));
                 };
-                for _ in 0..count {
+                for _ in 0..count_usize {
                     match self.read_field(field, elem_mod, None, next_depth)? {
                         Ok(v) => items.push(v),
                         Err(e) => return Ok(Err(e)),
@@ -1000,7 +1015,7 @@ impl Cursor<'_, '_> {
                         Some(b) => Ok(Ok(FieldValue::Char(b))),
                         None => Ok(Err(ReadError::Truncated("truncated char".into()))),
                     },
-                    Err(e) => return Ok(Err(e)),
+                    Err(e) => Ok(Err(e)),
                 },
                 3 => Ok(self.i16_le().map(FieldValue::I16)),
                 4 => Ok(self.i32_le().map(FieldValue::I32)),
