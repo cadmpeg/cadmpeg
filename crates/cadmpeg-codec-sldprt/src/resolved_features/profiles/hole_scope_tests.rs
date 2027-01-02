@@ -115,3 +115,39 @@ fn a_span_gives_the_first_run_of_its_bodies() {
         Some(2)
     );
 }
+
+#[test]
+fn a_walk_that_stops_inside_a_span_states_no_list_and_no_one_value_of_it() {
+    let mut exact = ExactProfiles::default();
+    let walk = walk_of(&mut exact, "lane");
+    walk.edge_radii = vec![crate::carchive::reader::WalkedRadius {
+        at: 10,
+        form: crate::carchive::reader::RadiusForm::Edge,
+        name: "D1".to_owned(),
+        edge: None,
+    }];
+    walk.reference_lists = vec![crate::carchive::references::ReferenceList {
+        at: 10,
+        items: None,
+    }];
+    walk.point_references = vec![crate::carchive::reader::WalkedPoint {
+        end: 20,
+        place: crate::carchive::reader::PointPlace::EdgeCenter,
+        entity: None,
+    }];
+    walk.thin_walls = vec![(10, 1)];
+    walk.combine_words = vec![(10, 2)];
+    let span = 0..100;
+    stop_walk(&mut exact, "lane", 100);
+    assert_eq!(exact.edge_radii("lane", &span).len(), 1);
+    assert_eq!(exact.reference_lists("lane", &span).len(), 1);
+    assert!(exact.point_reference("lane", &span).is_some());
+    assert_eq!(exact.thin_wall("lane", &span), Some(1));
+    assert_eq!(exact.combine_word("lane", &span), Some(2));
+    stop_walk(&mut exact, "lane", 50);
+    assert!(exact.edge_radii("lane", &span).is_empty());
+    assert!(exact.reference_lists("lane", &span).is_empty());
+    assert_eq!(exact.point_reference("lane", &span), None);
+    assert_eq!(exact.thin_wall("lane", &span), None);
+    assert_eq!(exact.combine_word("lane", &span), None);
+}
