@@ -55,11 +55,11 @@ impl Nesting {
     /// # Errors
     ///
     /// The first error of `holds`.
-    pub fn nearest_owner<'a, T, R, E>(
-        outers: &'a mut [T],
+    pub fn nearest_owner<T, R, E>(
+        outers: &mut [T],
         area: impl Fn(&T) -> f64,
         mut holds: impl FnMut(&T) -> Result<Option<R>, E>,
-    ) -> Result<Option<(&'a T, R)>, E> {
+    ) -> Result<Option<(&T, R)>, E> {
         outers.sort_by(|left, right| area(left).total_cmp(&area(right)));
         for outer in outers.iter() {
             if let Some(answer) = holds(outer)? {

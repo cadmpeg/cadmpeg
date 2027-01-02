@@ -8,6 +8,7 @@ use std::convert::Infallible;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::distance;
@@ -534,48 +535,47 @@ pub(crate) fn face_regions(
             classified: closed(*outer).is_some(),
         })
         .collect();
-    let nesting =
-        cadmpeg_ir::design::regions::nesting::Nesting::try_new(inner.len(), |outer, candidate| {
-            if inner[outer] || !inner[candidate] {
-                return Ok(false);
-            }
-            let (Some(outer_poly), Some(hole_poly)) = (closed(outer), closed(candidate)) else {
-                return Ok(false);
+    let nesting = Nesting::try_new(inner.len(), |outer, candidate| {
+        if inner[outer] || !inner[candidate] {
+            return Ok(false);
+        }
+        let (Some(outer_poly), Some(hole_poly)) = (closed(outer), closed(candidate)) else {
+            return Ok(false);
+        };
+        let Some(span) = planar::points_bounds(
+            outer_poly
+                .points
+                .iter()
+                .copied()
+                .map(cadmpeg_ir::math::Point2::from),
+        ) else {
+            return Ok(false);
+        };
+        for &point in &hole_poly.points {
+            let Some(twice) = outer_poly.points.len().checked_mul(2) else {
+                return Err(());
             };
-            let Some(span) = planar::points_bounds(
-                outer_poly
-                    .points
-                    .iter()
-                    .copied()
-                    .map(cadmpeg_ir::math::Point2::from),
-            ) else {
-                return Ok(false);
-            };
-            for &point in &hole_poly.points {
-                let Some(twice) = outer_poly.points.len().checked_mul(2) else {
-                    return Err(());
-                };
-                if !budget.charge_by(work_units(twice)) {
-                    return Err(());
-                }
-                match planar::find_periodic_lift(
-                    span,
-                    cadmpeg_ir::math::Point2::from(point),
-                    periods,
-                    |lifted| {
-                        let lifted = [lifted.u, lifted.v];
-                        !on_polygon_boundary(&outer_poly.points, lifted)
-                            && planar::encloses(outer_poly.points.iter().copied(), lifted)
-                    },
-                ) {
-                    Ok(Some(_)) => return Ok(true),
-                    Ok(None) => {}
-                    Err(_) => return Err(()),
-                }
+            if !budget.charge_by(work_units(twice)) {
+                return Err(());
             }
-            Ok(false)
-        })
-        .ok()?;
+            match planar::find_periodic_lift(
+                span,
+                cadmpeg_ir::math::Point2::from(point),
+                periods,
+                |lifted| {
+                    let lifted = [lifted.u, lifted.v];
+                    !on_polygon_boundary(&outer_poly.points, lifted)
+                        && planar::encloses(outer_poly.points.iter().copied(), lifted)
+                },
+            ) {
+                Ok(Some(_)) => return Ok(true),
+                Ok(None) => {}
+                Err(_) => return Err(()),
+            }
+        }
+        Ok(false)
+    })
+    .ok()?;
     let mut ranks: Vec<usize> = (0..outers.len()).collect();
     for hole in holes {
         let around = nesting.around(hole);

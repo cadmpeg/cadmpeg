@@ -13,7 +13,8 @@ use cadmpeg_ir::math::portable::Portable;
 use roxmltree::{Document, Node, NodeId};
 
 use crate::css::{
-    DisplayMode, ResolvedAppearance, ResolvedStyle, StyleDiagnostics, Stylesheet, VisibilityMode,
+    DisplayMode, FillRule, ResolvedAppearance, ResolvedStyle, StyleDiagnostics, Stylesheet,
+    VisibilityMode,
 };
 use crate::loops::classify_and_orient_loops;
 pub(crate) use crate::loops::{make_loop, LoopEdge, LoopRole, LoweredCurve, LoweredLoop};
