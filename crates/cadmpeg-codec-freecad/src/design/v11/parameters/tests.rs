@@ -1364,3 +1364,30 @@ fn a_varset_value_of_each_quantity_type_that_states_a_number_is_read() {
         assert!(read.value.is_some(), "{name}: {read:?}");
     }
 }
+
+#[test]
+fn a_varset_value_of_an_unsupported_quantity_dimension_emits_a_loss() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object name="VarSet" type="App::VarSet"/></Objects>
+<ObjectData Count="1">
+ <Object name="VarSet"><Properties Count="1">
+  <Property name="Temp" type="App::PropertyTemperature" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="300"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let (ir, losses) = decode_with_losses(document);
+    assert!(
+        !ir.design
+            .parameters
+            .iter()
+            .any(|parameter| parameter.id.as_str() == "fcstd:design:parameter#VarSet:Temp"),
+        "{:?}",
+        ir.design.parameters
+    );
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code.local_code() == "feature.native-value-omitted"
+                && loss.message.contains("Temp")
+        }),
+        "{losses:?}"
+    );
+}

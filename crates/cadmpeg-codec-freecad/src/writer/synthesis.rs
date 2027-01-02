@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-4 export from neutral bodies and product structure.
 
-use crate::property_type::{LinkForm, PART_SHAPE_TAG, PLACEMENT_TAG};
+use crate::property_type::{LinkForm, LINK_TAG, PART_SHAPE_TAG, PLACEMENT_TAG};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,7 +83,7 @@ pub(super) fn group(
             &[("count", children.len().to_string())],
             children
                 .iter()
-                .map(|name| FcstdPropertyValue::attribute("Link", "value", name))
+                .map(|name| FcstdPropertyValue::attribute(LINK_TAG, "value", name))
                 .collect(),
         )],
     )?;
@@ -132,7 +132,7 @@ pub(super) fn origin(
         let frame = Transform::affine(rows)
             .ok_or_else(|| CodecError::Malformed("invalid origin frame".into()))?;
         placement(builder, &name, "Placement", frame)?;
-        links.push(FcstdPropertyValue::attribute("Link", "value", name));
+        links.push(FcstdPropertyValue::attribute(LINK_TAG, "value", name));
     }
     builder.add_property(
         &origin,

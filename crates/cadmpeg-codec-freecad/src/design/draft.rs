@@ -43,23 +43,24 @@ fn is_unread(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
 
 fn is_arch_class(proxy: &PropertyRecord) -> bool {
     proxy.type_name == "App::PropertyPythonObject"
-        && proxy.values().iter().any(|value| {
-            value
-                .attributes
-                .get("module")
-                .is_some_and(|module| module.starts_with("Arch"))
-        })
+        && proxy
+            .sole_value(crate::property_type::PYTHON_TAG)
+            .is_some_and(|value| {
+                value
+                    .attributes
+                    .get("module")
+                    .is_some_and(|module| module.starts_with("Arch"))
+            })
 }
 
 pub(super) fn class(proxy: &PropertyRecord) -> Option<(&str, Option<&str>)> {
     if proxy.type_name != "App::PropertyPythonObject" {
         return None;
     }
-    proxy.values().iter().find_map(|value| {
-        let attribute = |name| value.attributes.get(name).map(String::as_str);
-        let module = attribute("module")?.strip_prefix("draftobjects.")?;
-        Some((module, attribute("class")))
-    })
+    let value = proxy.sole_value(crate::property_type::PYTHON_TAG)?;
+    let attribute = |name| value.attributes.get(name).map(String::as_str);
+    let module = attribute("module")?.strip_prefix("draftobjects.")?;
+    Some((module, attribute("class")))
 }
 
 pub(crate) fn features<'a>(

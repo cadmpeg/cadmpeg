@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::cell_content::formula::{Origin, Path};
 use super::is_spreadsheet;
 use crate::native::{ObjectRecord, PropertyRecord};
-use crate::property_type::{link_form, LinkForm};
+use crate::property_type::{link_form, LinkForm, LINK_TAG, XLINK_TAG};
 
 pub(crate) fn parameter_path_key(path: &[String]) -> String {
     path.iter()
@@ -162,12 +162,12 @@ pub(crate) fn refused(property: &PropertyRecord) -> bool {
     property.values().iter().any(|value| {
         let empty = |key: &str| value.attributes.get(key).is_some_and(String::is_empty);
         match value.tag.as_str() {
-            "XLink" if property.type_name == "App::PropertyXLink" => {
+            XLINK_TAG if property.type_name == "App::PropertyXLink" => {
                 empty("name")
                     || value.attributes.contains_key("sub")
                     || value.attributes.contains_key("count")
             }
-            "Link" if link_form(&property.type_name) == Some(LinkForm::Link) => empty("value"),
+            LINK_TAG if link_form(&property.type_name) == Some(LinkForm::Link) => empty("value"),
             _ => false,
         }
     })

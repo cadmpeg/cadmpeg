@@ -40,12 +40,14 @@ pub(super) fn path_type(object: &ObjectRecord) -> bool {
 }
 
 pub(super) fn proxy_class(proxy: &PropertyRecord) -> Option<Class<'_>> {
-    proxy.values().iter().find_map(|value| {
-        let name = value.attributes.get("class").map(String::as_str)?;
-        (!name.is_empty()).then(|| Class {
-            module: value.attributes.get("module").map_or("", String::as_str),
-            name,
-        })
+    if proxy.type_name != "App::PropertyPythonObject" {
+        return None;
+    }
+    let value = proxy.sole_value(crate::property_type::PYTHON_TAG)?;
+    let name = value.attributes.get("class").map(String::as_str)?;
+    (!name.is_empty()).then(|| Class {
+        module: value.attributes.get("module").map_or("", String::as_str),
+        name,
     })
 }
 
@@ -180,10 +182,8 @@ impl<'a> Graph<'a> {
 }
 
 fn first_value(property: &PropertyRecord) -> Option<&ValueRecord> {
-    match crate::property_type::property_type(&property.type_name).and_then(|known| known.root) {
-        Some(root) => property.unrepeated(root),
-        None => property.unrepeated(&property.values().first()?.tag),
-    }
+    let root = crate::property_type::property_type(&property.type_name)?.root?;
+    property.unrepeated(root)
 }
 
 pub(super) fn value(property: &PropertyRecord) -> Option<&str> {
@@ -206,23 +206,44 @@ pub(super) fn flag(property: &PropertyRecord) -> Option<bool> {
 }
 
 pub(super) fn strings(property: &PropertyRecord) -> Vec<&str> {
-    elements(property, "String", "value")
+    elements(
+        property,
+        crate::property_type::STRING_LIST_TAG,
+        crate::property_type::STRING_TAG,
+        "value",
+    )
+    .unwrap_or_default()
 }
 
 pub(super) fn integers(property: &PropertyRecord) -> Option<Vec<i64>> {
-    elements(property, "I", "v")
-        .into_iter()
-        .map(|text| text.parse().ok())
-        .collect()
+    elements(
+        property,
+        crate::property_type::INTEGER_LIST_TAG,
+        crate::property_type::INTEGER_ITEM_TAG,
+        "v",
+    )?
+    .into_iter()
+    .map(|text| text.parse().ok())
+    .collect()
 }
 
-fn elements<'p>(property: &'p PropertyRecord, tag: &str, attribute: &str) -> Vec<&'p str> {
-    property
-        .values()
+fn elements<'p>(
+    property: &'p PropertyRecord,
+    root_tag: &str,
+    tag: &str,
+    attribute: &str,
+) -> Option<Vec<&'p str>> {
+    let (root, values) = property.values().split_first()?;
+    if root.tag != root_tag {
+        return None;
+    }
+    let count: usize = root.attributes.get("count")?.parse().ok()?;
+    let items = values
         .iter()
         .filter(|value| value.tag == tag)
-        .filter_map(|value| value.attributes.get(attribute).map(String::as_str))
-        .collect()
+        .map(|value| value.attributes.get(attribute).map(String::as_str))
+        .collect::<Option<Vec<_>>>()?;
+    (items.len() == count).then_some(items)
 }
 
 pub(super) fn component(property: &PropertyRecord, axis: &str) -> Option<f64> {
@@ -253,4 +274,69 @@ pub(super) fn placement(property: &PropertyRecord) -> Option<Transform> {
 
 pub(super) fn unreadable(property: &PropertyRecord) -> bool {
     matches!(property.body, PropertyBody::Unreadable(_))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::RetainedXml;
+    use crate::property_type::PropertyFamily;
+    use std::collections::BTreeMap;
+
+    fn prop(type_name: &str, values: Vec<(&str, &[(&str, &str)])>) -> PropertyRecord {
+        let values = values
+            .into_iter()
+            .enumerate()
+            .map(|(order, (tag, attrs))| ValueRecord {
+                tag: tag.to_owned(),
+                order,
+                attributes: attrs
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect::<BTreeMap<_, _>>(),
+                text: None,
+                raw_xml: String::new(),
+            })
+            .collect();
+        PropertyRecord {
+            id: "fcstd:property#test".to_owned(),
+            owner: "fcstd:native:object#Op".to_owned(),
+            name: "Test".to_owned(),
+            type_name: type_name.to_owned(),
+            family: PropertyFamily::Unknown,
+            status: None,
+            body: PropertyBody::Persisted {
+                values,
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: None,
+            },
+            order: 0,
+            xml: RetainedXml::from_text(String::new(), 0).expect("xml"),
+        }
+    }
+
+    #[test]
+    fn source_readers_reject_wrong_value_tags() {
+        let wrong_proxy = prop(
+            "App::PropertyPythonObject",
+            vec![("Note", &[("module", "Path"), ("class", "Op")])],
+        );
+        assert!(proxy_class(&wrong_proxy).is_none());
+
+        let unknown_scalar = prop("Custom::Unknown", vec![("Note", &[("value", "abc")])]);
+        assert!(value(&unknown_scalar).is_none());
+
+        let wrong_strings = prop(
+            "App::PropertyStringList",
+            vec![("Other", &[("count", "1")]), ("String", &[("value", "a")])],
+        );
+        assert!(strings(&wrong_strings).is_empty());
+
+        let wrong_integers = prop(
+            "App::PropertyIntegerList",
+            vec![("Other", &[("count", "1")]), ("I", &[("v", "1")])],
+        );
+        assert!(integers(&wrong_integers).is_none());
+    }
 }

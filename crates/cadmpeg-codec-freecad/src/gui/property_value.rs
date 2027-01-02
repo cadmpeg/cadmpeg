@@ -7,7 +7,11 @@ use cadmpeg_core::CodecError;
 use super::techdraw::validate_gui_techdraw_list;
 use crate::drawing_formats::record_tag;
 use crate::native::property_bool_word;
-use crate::property_type::{property_type, StoredKind, POINTS_TAG};
+use crate::property_type::{
+    property_type, StoredKind, EXPRESSION_ENGINE_TAG, EXPRESSION_TAG, FILE_INCLUDED_TAG,
+    INTEGER_ITEM_TAG, INTEGER_LIST_TAG, INTEGER_SET_TAG, MAP_ITEM_TAG, MAP_TAG,
+    PERSISTENT_OBJECT_TAG, POINTS_TAG, STRING_LIST_TAG, STRING_TAG,
+};
 
 pub(crate) fn has_registered_property_grammar(property_name: &str, type_name: &str) -> bool {
     property_type(type_name).is_some() || is_visual_layer_list(property_name, type_name)
@@ -26,7 +30,8 @@ pub(super) fn validate_gui_property(
         return crate::persistence::parse_link_targets(property, type_name).map(drop);
     }
     if let Some(record_tag) = record_tag(type_name) {
-        return validate_gui_techdraw_list(property, property_name, record_tag);
+        let list_tag = known.and_then(|known| known.root).unwrap_or_default();
+        return validate_gui_techdraw_list(property, property_name, list_tag, record_tag);
     }
     let value = known
         .as_ref()
@@ -125,7 +130,7 @@ pub(super) fn validate_gui_property(
         StoredKind::PersistentObject => {
             scalar("value")?;
             if has_more_roots
-                || !second_root.is_some_and(|node| node.has_tag_name("PersistentObject"))
+                || !second_root.is_some_and(|node| node.has_tag_name(PERSISTENT_OBJECT_TAG))
             {
                 return Err(CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid persistent-object envelope"
@@ -216,7 +221,7 @@ pub(super) fn validate_gui_property(
                 )));
             }
             if has_nested_gui_elements(root) {
-                return Err(gui_nested_value_error(property_name, "FileIncluded"));
+                return Err(gui_nested_value_error(property_name, FILE_INCLUDED_TAG));
             }
         }
         StoredKind::Other => {}
@@ -233,8 +238,8 @@ fn validate_gui_string_list(
     root: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    flat_gui_records(root, property_name, "StringList", "value", |value| {
-        !value.has_tag_name("String") || value.attribute("value").is_none()
+    flat_gui_records(root, property_name, STRING_LIST_TAG, "value", |value| {
+        !value.has_tag_name(STRING_TAG) || value.attribute("value").is_none()
     })
     .map(drop)
 }
@@ -270,38 +275,54 @@ fn validate_gui_integer_list(
     sorted_unique: bool,
 ) -> Result<(), CodecError> {
     let tag = if sorted_unique {
-        "IntegerSet"
+        INTEGER_SET_TAG
     } else {
-        "IntegerList"
+        INTEGER_LIST_TAG
     };
-    validate_gui_flat_sequence(root, property_name, tag, "I", "value", sorted_unique, |v| {
-        let raw = v.attribute("v").ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "GUI property {property_name} {tag} value has no v attribute"
-            ))
-        })?;
-        raw.parse::<i64>().map_err(|_| {
-            CodecError::malformed(format_args!(
-                "GUI property {property_name} {tag} value is not an integer"
-            ))
-        })
-    })
+    validate_gui_flat_sequence(
+        root,
+        property_name,
+        tag,
+        INTEGER_ITEM_TAG,
+        "value",
+        sorted_unique,
+        |v| {
+            let raw = v.attribute("v").ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "GUI property {property_name} {tag} value has no v attribute"
+                ))
+            })?;
+            raw.parse::<i64>().map_err(|_| {
+                CodecError::malformed(format_args!(
+                    "GUI property {property_name} {tag} value is not an integer"
+                ))
+            })
+        },
+    )
 }
 
 fn validate_gui_map(root: roxmltree::Node<'_, '_>, property_name: &str) -> Result<(), CodecError> {
-    validate_gui_flat_sequence(root, property_name, "Map", "Item", "item tag", true, |v| {
-        let key = v.attribute("key").ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "GUI property {property_name} Map item has no key"
-            ))
-        })?;
-        if v.attribute("value").is_none() {
-            return Err(CodecError::malformed(format_args!(
-                "GUI property {property_name} Map item has no value"
-            )));
-        }
-        Ok(key)
-    })
+    validate_gui_flat_sequence(
+        root,
+        property_name,
+        MAP_TAG,
+        MAP_ITEM_TAG,
+        "item tag",
+        true,
+        |v| {
+            let key = v.attribute("key").ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "GUI property {property_name} Map item has no key"
+                ))
+            })?;
+            if v.attribute("value").is_none() {
+                return Err(CodecError::malformed(format_args!(
+                    "GUI property {property_name} Map item has no value"
+                )));
+            }
+            Ok(key)
+        },
+    )
 }
 
 fn flat_gui_records<'a, 'input>(
@@ -623,18 +644,18 @@ fn validate_gui_expression_engine(
 ) -> Result<(), CodecError> {
     let root = crate::persistence::sole_tagged_element(
         property,
-        "ExpressionEngine",
+        EXPRESSION_ENGINE_TAG,
         format_args!("GUI property {property_name}"),
     )?;
-    let count = gui_list_count(root, property_name, "ExpressionEngine", "count")?;
+    let count = gui_list_count(root, property_name, EXPRESSION_ENGINE_TAG, "count")?;
     if root
         .children()
-        .filter(|child| child.is_element() && child.has_tag_name("Expression"))
+        .filter(|child| child.is_element() && child.has_tag_name(EXPRESSION_TAG))
         .count()
         != count
         || root
             .children()
-            .filter(|child| child.is_element() && child.has_tag_name("Expression"))
+            .filter(|child| child.is_element() && child.has_tag_name(EXPRESSION_TAG))
             .any(|expression| {
                 expression.attribute("path").is_none()
                     || expression.attribute("expression").is_none()

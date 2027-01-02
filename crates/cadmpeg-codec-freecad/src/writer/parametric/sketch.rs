@@ -3,7 +3,7 @@
 mod boundary;
 mod constraints;
 
-use crate::property_type::{LinkForm, CONSTRAINT_LIST_TAG, GEOMETRY_LIST_TAG};
+use crate::property_type::{LinkForm, CONSTRAINT_LIST_TAG, GEOMETRY_LIST_TAG, LINK_TAG};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -380,7 +380,7 @@ impl SketchPlan {
                     LinkForm::LinkSubList.root(),
                     &[("count", "1".into())],
                     vec![value(
-                        "Link",
+                        LINK_TAG,
                         &[("obj", xy.to_owned()), ("sub", String::new())],
                         vec![],
                     )],

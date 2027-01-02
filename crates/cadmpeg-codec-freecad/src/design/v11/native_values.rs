@@ -179,7 +179,7 @@ fn project_proxy(property: &PropertyRecord, options: &mut NativeOptions) -> bool
         && matches!(property.body, PropertyBody::Persisted { .. })
         && !property.values().is_empty();
     for value in property.values() {
-        if value.tag != "Python" {
+        if value.tag != crate::property_type::PYTHON_TAG {
             held = false;
             continue;
         }

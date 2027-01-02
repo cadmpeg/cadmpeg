@@ -241,7 +241,8 @@ fn drawing_parameters(properties: &[&PropertyRecord]) -> BTreeMap<String, String
     .into_iter()
     .filter_map(|name| {
         let property = stored_property(properties, name)?;
-        let value = property.values().first()?;
+        let root = property_type(&property.type_name)?.root?;
+        let value = property.unrepeated(root)?;
         Some((name.to_owned(), value.raw_xml.clone()))
     })
     .collect()

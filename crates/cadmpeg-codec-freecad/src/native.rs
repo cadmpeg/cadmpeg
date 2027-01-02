@@ -192,9 +192,9 @@ pub(crate) fn has_link(property: &PropertyRecord) -> bool {
         .any(|link| link.as_ref().is_some_and(|link| link.object().is_some()))
 }
 
-/// Whether the support names an object, or cannot be read and so may name one.
-pub(crate) fn names_support(chosen: &ChosenSupport<'_>) -> bool {
-    has_link(chosen.property) || matches!(chosen.property.body, PropertyBody::Unreadable(_))
+/// Whether the property names an object, or cannot be read and so may name one.
+pub(crate) fn names_support(property: &PropertyRecord) -> bool {
+    has_link(property) || matches!(property.body, PropertyBody::Unreadable(_))
 }
 
 /// The attachment support restored from `AttachmentSupport` and legacy
@@ -211,14 +211,17 @@ pub(crate) fn support_property<'a>(
     let former = legacy_support(&get);
     match (current, former) {
         (Some(current), Some(former)) => {
-            let former_non_empty = has_link(former);
+            let former_non_empty = names_support(former);
             let former_wins = former_non_empty && former.order > current.order;
             let (chosen, other) = if former_wins {
                 (former, current)
             } else {
                 (current, former)
             };
-            let differs = (former_wins || former_non_empty) && current.links() != former.links();
+            let differs = (former_wins || former_non_empty)
+                && (current.links() != former.links()
+                    || current.unreadable().is_some()
+                    || former.unreadable().is_some());
             Some(ChosenSupport {
                 property: chosen,
                 replaced: differs.then_some(other),
@@ -2323,7 +2326,7 @@ impl PropertyRecord {
     pub(crate) fn bindings(&self) -> impl Iterator<Item = Binding<'_>> {
         self.values()
             .iter()
-            .filter(|value| value.tag == "Expression")
+            .filter(|value| value.tag == crate::property_type::EXPRESSION_TAG)
             .filter_map(|value| {
                 let stated = value.attributes.get("path")?;
                 let component = stated.strip_prefix('.');
@@ -2337,10 +2340,12 @@ impl PropertyRecord {
 
     pub(crate) fn is_python_class(&self, module: &str, class: &str) -> bool {
         self.type_name == "App::PropertyPythonObject"
-            && self.values().iter().any(|value| {
-                value.attributes.get("class").map(String::as_str) == Some(class)
-                    && value.attributes.get("module").map(String::as_str) == Some(module)
-            })
+            && self
+                .sole_value(crate::property_type::PYTHON_TAG)
+                .is_some_and(|value| {
+                    value.attributes.get("class").map(String::as_str) == Some(class)
+                        && value.attributes.get("module").map(String::as_str) == Some(module)
+                })
     }
 
     pub(crate) fn sole_flag(&self) -> Option<bool> {

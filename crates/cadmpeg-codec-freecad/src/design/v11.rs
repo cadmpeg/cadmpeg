@@ -176,9 +176,11 @@ pub(crate) fn project(
             .property(&body.read.object, "Tip")
             .is_some_and(|property| {
                 property.type_name == "App::PropertyLink"
-                    && property.sole_value("Link").is_some_and(|value| {
-                        value.attributes.get("value").is_some_and(String::is_empty)
-                    })
+                    && property
+                        .sole_value(crate::property_type::LINK_TAG)
+                        .is_some_and(|value| {
+                            value.attributes.get("value").is_some_and(String::is_empty)
+                        })
             });
         let built = tip_position
             .map(|index| index + 1)

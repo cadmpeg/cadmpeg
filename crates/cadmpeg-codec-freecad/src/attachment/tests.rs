@@ -568,3 +568,100 @@ fn unreadable_attachment_support_does_not_fall_back_to_legacy_support() {
         result.report().losses
     );
 }
+
+#[test]
+fn unreadable_later_legacy_support_does_not_fall_back_to_attachment_support() {
+    let empty_attachment = r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="0"/></Property>"#;
+    let valid_attachment = r#"<Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Base" sub="Face1"/></LinkSubList></Property>"#;
+    let unreadable_support = r#"<Property name="Support" type="App::PropertyLinkSub"><LinkSub value="Base" count="2"><Sub value="Face2"/></LinkSub></Property>"#;
+    let mode_0 = r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="0"/></Property>"#;
+    for (label, count, props, expected_mode) in [
+        (
+            "valid AttachmentSupport before unreadable Support",
+            7,
+            format!("{valid_attachment}{unreadable_support}"),
+            None,
+        ),
+        (
+            "empty AttachmentSupport before unreadable Support",
+            7,
+            format!("{empty_attachment}{unreadable_support}"),
+            None,
+        ),
+        (
+            "MapMode=0 and AttachmentSupport before unreadable Support",
+            8,
+            format!("{mode_0}{valid_attachment}{unreadable_support}"),
+            Some("0"),
+        ),
+    ] {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="PartDesign::Feature" name="Base" id="1"/>
+ <Object type="Part::Box" name="Box" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Base"><Properties Count="0"/></Object>
+ <Object name="Box"><Properties Count="{count}">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="AttachmentOffset" type="App::PropertyPlacement"><PropertyPlacement Px="1" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  {props}
+ </Properties></Object>
+</ObjectData></Document>"#
+        );
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("decode");
+        let namespace = result.ir().native.namespace_any("fcstd").expect("native");
+        let attachments = namespace
+            .arena_as::<crate::native::AttachmentRecord>("attachments")
+            .expect("attachments");
+        let attachment = attachments
+            .iter()
+            .find(|record| record.object == "fcstd:native:object#Box")
+            .expect("Box attachment");
+        assert!(
+            attachment.supports.is_empty(),
+            "{label}: unreadable later Support must not fall back to AttachmentSupport: {:?}",
+            attachment.supports
+        );
+        assert_eq!(
+            attachment.map_mode.map(|mode| mode.to_string()),
+            expected_mode.map(str::to_owned),
+            "{label}"
+        );
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code.local_code() == "persistence.payload-unresolved"
+                    && loss.message.contains("Support")
+            }),
+            "{label}: expected unreadable Support loss: {:?}",
+            result.report().losses
+        );
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code.local_code() == "persistence.property-repeated"
+                    && loss.message.contains("took Support")
+                    && loss.message.contains("dropped AttachmentSupport")
+            }),
+            "{label}: expected repeated property loss preferring unreadable Support: {:?}",
+            result.report().losses
+        );
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| { loss.code.local_code() == "feature.primitive-placement-unresolved" }),
+            "{label}: expected unresolved primitive placement loss: {:?}",
+            result.report().losses
+        );
+    }
+}

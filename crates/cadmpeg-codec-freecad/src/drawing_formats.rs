@@ -157,8 +157,8 @@ const RECORDS: &[(&str, &[Field])] = &[
 
 /// The record that a property of this type lists.
 pub(crate) fn record_tag(property_type: &str) -> Option<&'static str> {
-    let listed = property_type
-        .strip_prefix("TechDraw::Property")?
+    let listed = crate::property_type::property_type(property_type)?
+        .root?
         .strip_suffix("List")?;
     RECORDS
         .iter()

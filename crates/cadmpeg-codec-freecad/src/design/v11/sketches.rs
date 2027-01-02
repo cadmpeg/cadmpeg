@@ -1893,7 +1893,7 @@ impl Attached<'_> {
 pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
     attachment_mode(scope, object).is_some()
         && crate::native::support_property(|name| scope.source.property(object, name))
-            .is_some_and(|chosen| crate::native::names_support(&chosen))
+            .is_some_and(|chosen| crate::native::names_support(chosen.property))
 }
 
 fn attachment_mode(scope: &Scope<'_>, object: &str) -> Option<&'static str> {

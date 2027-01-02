@@ -7,7 +7,7 @@ use crate::native::document_definition_id;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
 use crate::placement::{own_placement_matrix, placement_components, placement_matrix};
-use crate::property_type::{LinkForm, PLACEMENT_LIST_TAG};
+use crate::property_type::{LinkForm, LINK_TAG, PLACEMENT_LIST_TAG};
 use crate::real_list;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::serde_erase::json;
@@ -502,7 +502,7 @@ fn dropped_element_names(
         .children()
         .filter(|root| root.has_tag_name(LinkForm::LinkList.root()))
         .flat_map(|root| root.children())
-        .filter(|child| child.has_tag_name("Link"))
+        .filter(|child| child.has_tag_name(LINK_TAG))
         .filter_map(|child| child.attribute("value"))
         .filter(|name| !name.is_empty())
         .map(|name| crate::native::native_id("object", name))
@@ -2317,7 +2317,7 @@ fn link_list<'a>(
         .values()
         .iter()
         .skip(1)
-        .any(|value| value.tag != "Link")
+        .any(|value| value.tag != LINK_TAG)
     {
         return Err(CodecError::malformed(format_args!(
             "product property {} has a non-Link child in {name}",

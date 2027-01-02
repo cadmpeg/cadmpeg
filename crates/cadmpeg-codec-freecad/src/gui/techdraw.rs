@@ -11,16 +11,16 @@ use crate::drawing_formats::{fields, geometry_kind, parse_i64, techdraw_bool, Fi
 pub(super) fn validate_gui_techdraw_list(
     property: Node<'_, '_>,
     property_name: &str,
+    list_tag: &str,
     record_tag: &str,
 ) -> Result<(), CodecError> {
-    let list_tag = format!("{record_tag}List");
     let record_type = format!("TechDraw::{record_tag}");
     let root = crate::persistence::sole_tagged_element(
         property,
-        &list_tag,
+        list_tag,
         format_args!("GUI property {property_name}"),
     )?;
-    validate_gui_records(root, property_name, &list_tag, "record type", |record| {
+    validate_gui_records(root, property_name, list_tag, "record type", |record| {
         !record.has_tag_name(record_tag) || record.attribute("type") != Some(record_type.as_str())
     })?;
     for record in root.children().filter(Node::is_element) {

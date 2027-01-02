@@ -91,7 +91,7 @@ fn is_bound(owned: &[&PropertyRecord], path: &str) -> bool {
 }
 
 pub(crate) fn is_full_turn(degrees: f64) -> bool {
-    (degrees - 360.0).abs() <= FULL_TURN_RAD.to_degrees()
+    degrees > 0.0 && cadmpeg_ir::scalar::is_full_turn(degrees.to_radians(), FULL_TURN_RAD)
 }
 
 pub(crate) fn read_ortho<E>(
@@ -248,7 +248,7 @@ where
             .ok_or("PathObject Placement is not stated")?
             .transform(),
         None if crate::native::support_property(|name| property(target_props, name))
-            .is_some_and(|chosen| crate::native::names_support(&chosen)) =>
+            .is_some_and(|chosen| crate::native::names_support(chosen.property)) =>
         {
             return Err("PathObject has no stored Placement".into());
         }
@@ -411,7 +411,7 @@ impl CopyLayout {
 
     fn turns_back_a_full_turn(&self) -> bool {
         matches!(self, Self::Polar { degrees, .. }
-            if (degrees + 360.0).abs() <= FULL_TURN_RAD.to_degrees())
+            if *degrees < 0.0 && is_full_turn(-*degrees))
     }
 
     pub(crate) fn index(&self, position: usize) -> Option<Vec<i32>> {

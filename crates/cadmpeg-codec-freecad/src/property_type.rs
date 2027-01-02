@@ -60,6 +60,20 @@ pub(crate) const BOOL_LIST_TAG: &str = "BoolList";
 pub(crate) const COLOR_LIST_TAG: &str = "ColorList";
 pub(crate) const MATERIAL_TAG: &str = "PropertyMaterial";
 pub(crate) const MATERIAL_LIST_TAG: &str = "MaterialList";
+pub(crate) const FILE_INCLUDED_TAG: &str = "FileIncluded";
+pub(crate) const INTEGER_LIST_TAG: &str = "IntegerList";
+pub(crate) const INTEGER_ITEM_TAG: &str = "I";
+pub(crate) const INTEGER_SET_TAG: &str = "IntegerSet";
+pub(crate) const STRING_LIST_TAG: &str = "StringList";
+pub(crate) const MAP_TAG: &str = "Map";
+pub(crate) const MAP_ITEM_TAG: &str = "Item";
+pub(crate) const PYTHON_TAG: &str = "Python";
+pub(crate) const PERSISTENT_OBJECT_TAG: &str = "PersistentObject";
+pub(crate) const EXPRESSION_ENGINE_TAG: &str = "ExpressionEngine";
+pub(crate) const EXPRESSION_TAG: &str = "Expression";
+pub(crate) const LINK_TAG: &str = "Link";
+pub(crate) const SUB_TAG: &str = "Sub";
+pub(crate) const XLINK_TAG: &str = "XLink";
 
 /// The value that a property of a runtime type holds in its root element.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -157,11 +171,11 @@ pub(crate) enum LinkForm {
 impl LinkForm {
     pub(crate) fn root(self) -> &'static str {
         match self {
-            Self::Link => "Link",
+            Self::Link => LINK_TAG,
             Self::LinkList => "LinkList",
             Self::LinkSub => "LinkSub",
             Self::LinkSubList => "LinkSubList",
-            Self::XLink => "XLink",
+            Self::XLink => XLINK_TAG,
             Self::XLinkSubList => "XLinkSubList",
         }
     }
@@ -203,7 +217,7 @@ pub(crate) struct PropertyType {
 }
 
 pub(crate) fn is_vector_type(type_name: &str) -> bool {
-    property_type(type_name).is_some_and(|spec| spec.root == Some("PropertyVector"))
+    property_type(type_name).is_some_and(|spec| spec.root == Some(VECTOR_TAG))
 }
 
 pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
@@ -302,7 +316,7 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         "App::PropertyFont" => (Family::Unknown, STRING_TAG, Value::Text),
         "App::PropertyPersistentObject" => (Family::Unknown, STRING_TAG, Value::PersistentObject),
         "App::PropertyFile" => (Family::File, STRING_TAG, Value::Text),
-        "App::PropertyFileIncluded" => (Family::File, "FileIncluded", Value::FileIncluded),
+        "App::PropertyFileIncluded" => (Family::File, FILE_INCLUDED_TAG, Value::FileIncluded),
         "App::PropertyVector" => (Family::Vector, VECTOR_TAG, Value::Vector),
         "App::PropertyVectorDistance" | "App::PropertyPosition" | "App::PropertyDirection" => {
             (Family::Unknown, VECTOR_TAG, Value::Vector)
@@ -314,11 +328,11 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         "App::PropertyRotation" => (Family::Unknown, "PropertyRotation", Value::Rotation),
         "App::PropertyBoolList" => (Family::List, BOOL_LIST_TAG, Value::BoolList),
         "App::PropertyFloatList" => (Family::List, FLOAT_LIST_TAG, Value::SideList),
-        "App::PropertyIntegerList" => (Family::List, "IntegerList", Value::IntegerList),
-        "App::PropertyIntegerSet" => (Family::List, "IntegerSet", Value::IntegerSet),
-        "App::PropertyStringList" => (Family::List, "StringList", Value::StringList),
-        "App::PropertyMap" => (Family::Map, "Map", Value::Map),
-        "App::PropertyPythonObject" => (Family::PythonObject, "Python", Value::PythonObject),
+        "App::PropertyIntegerList" => (Family::List, INTEGER_LIST_TAG, Value::IntegerList),
+        "App::PropertyIntegerSet" => (Family::List, INTEGER_SET_TAG, Value::IntegerSet),
+        "App::PropertyStringList" => (Family::List, STRING_LIST_TAG, Value::StringList),
+        "App::PropertyMap" => (Family::Map, MAP_TAG, Value::Map),
+        "App::PropertyPythonObject" => (Family::PythonObject, PYTHON_TAG, Value::PythonObject),
         "App::PropertyColor" => (Family::Unknown, "PropertyColor", Value::Color),
         "App::PropertyColorList" => (Family::Unknown, COLOR_LIST_TAG, Value::SideList),
         "App::PropertyMaterial" | "Materials::PropertyMaterial" => {
@@ -331,14 +345,16 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         "Part::PropertyTopoShapeList" => (Family::List, "ShapeList", Value::Other),
         "Sketcher::PropertyConstraintList" => (Family::List, CONSTRAINT_LIST_TAG, Value::Other),
         "Part::PropertyFilletEdges" => (Family::Unknown, "FilletEdges", Value::Other),
+        "TechDraw::PropertyCenterLineList" => (Family::List, "CenterLineList", Value::Other),
+        "TechDraw::PropertyCosmeticEdgeList" => (Family::List, "CosmeticEdgeList", Value::Other),
+        "TechDraw::PropertyCosmeticVertexList" => {
+            (Family::List, "CosmeticVertexList", Value::Other)
+        }
+        "TechDraw::PropertyGeomFormatList" => (Family::List, "GeomFormatList", Value::Other),
         _ => {
             let family = match type_name {
                 "App::PropertyExpression" | "App::PropertyExpressionEngine" => Family::Expression,
                 "Part::PropertyPartShape" => Family::Geometry,
-                "TechDraw::PropertyCenterLineList"
-                | "TechDraw::PropertyCosmeticEdgeList"
-                | "TechDraw::PropertyCosmeticVertexList"
-                | "TechDraw::PropertyGeomFormatList" => Family::List,
                 "Path::PropertyPath" => Family::String,
                 "Part::PropertyShapeHistory" | "Part::PropertyShapeCache" => Family::Unknown,
                 _ => return None,

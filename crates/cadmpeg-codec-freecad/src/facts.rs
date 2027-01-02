@@ -451,16 +451,20 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             text.parse().ok()?,
         )))
     };
-    let items = |tag: &str, attribute: &str, of: &dyn Fn(&str) -> Option<NativeOption>| {
-        let (root, values) = property.values().split_first()?;
-        let count: usize = root.attributes.get("count")?.parse().ok()?;
-        let items = values
-            .iter()
-            .filter(|value| value.tag == tag)
-            .map(|value| of(value.attributes.get(attribute)?))
-            .collect::<Option<Vec<_>>>()?;
-        (items.len() == count).then_some(NativeOption::List(items))
-    };
+    let items =
+        |root_tag: &str, tag: &str, attribute: &str, of: &dyn Fn(&str) -> Option<NativeOption>| {
+            let (root, values) = property.values().split_first()?;
+            if root.tag != root_tag {
+                return None;
+            }
+            let count: usize = root.attributes.get("count")?.parse().ok()?;
+            let items = values
+                .iter()
+                .filter(|value| value.tag == tag)
+                .map(|value| of(value.attributes.get(attribute)?))
+                .collect::<Option<Vec<_>>>()?;
+            (items.len() == count).then_some(NativeOption::List(items))
+        };
     let spec = property_type(kind)?;
     let root = spec.root;
     match spec.value {
@@ -508,10 +512,12 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             }
             Some(NativeOption::text(value.attributes.get("uuid")?.as_str()))
         }
-        StoredKind::StringList => items(STRING_TAG, "value", &|text: &str| {
+        StoredKind::StringList => items(root?, STRING_TAG, "value", &|text: &str| {
             Some(NativeOption::text(text))
         }),
-        StoredKind::IntegerList => items("I", "v", &integer),
+        StoredKind::IntegerList => {
+            items(root?, crate::property_type::INTEGER_ITEM_TAG, "v", &integer)
+        }
         StoredKind::Map => {
             let root = property.sole_value(root?)?;
             (root.attributes.len() == 1

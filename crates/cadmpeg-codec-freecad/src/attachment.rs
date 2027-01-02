@@ -7,7 +7,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::enumeration::Enumeration;
 use crate::native::{
-    has_link, legacy_support, property, stored_property, support_property, AttachmentRecord,
+    legacy_support, names_support, property, stored_property, support_property, AttachmentRecord,
     ChosenSupport, LinkTarget, ObjectRecord, PropertyRecord, SUPPORT_NAMES,
 };
 use crate::product::{readable_property, stored_frame};
@@ -119,13 +119,19 @@ pub(crate) fn effective_map_mode_value<'a>(
     get: impl Fn(&str) -> Option<&'a PropertyRecord>,
 ) -> Option<Result<MapModeIndex, CodecError>> {
     let mode = get("MapMode");
-    let sets_flat_face = legacy_support(&get).is_some_and(|former| {
+    let flat_face_former = legacy_support(&get).filter(|former| {
         former.type_name == "App::PropertyLinkSub"
-            && has_link(former)
+            && names_support(former)
             && mode.is_none_or(|mode| former.order > mode.order)
     });
-    if sets_flat_face {
-        Some(Ok(FLAT_FACE))
+    if let Some(former) = flat_face_former {
+        if former.unreadable().is_some() {
+            Some(Err(CodecError::malformed(
+                "unreadable legacy Support may override MapMode with FlatFace",
+            )))
+        } else {
+            Some(Ok(FLAT_FACE))
+        }
     } else {
         mode.map(map_mode_value)
     }

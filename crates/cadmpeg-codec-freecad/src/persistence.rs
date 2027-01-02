@@ -11,7 +11,9 @@ use crate::native::{
     ObjectRecord, PropertyRecord, ValueRecord,
 };
 use crate::property_type::PropertyFamily;
-use crate::property_type::{is_xlink_type, link_form, property_family, LinkForm, STRING_TAG};
+use crate::property_type::{
+    is_xlink_type, link_form, property_family, LinkForm, LINK_TAG, STRING_TAG, SUB_TAG, XLINK_TAG,
+};
 
 // resource-cap: MAX_OBJECTS = 2
 const MAX_OBJECTS: usize = 1_000_000;
@@ -766,7 +768,7 @@ pub(crate) fn parse_link_targets(
             Ok(vec![local_link(root, "value", Vec::new())?])
         }
         LinkForm::LinkList => {
-            let children = counted_children(root, "Link", type_name)?;
+            let children = counted_children(root, LINK_TAG, type_name)?;
             let mut targets = Vec::new();
             for node in children {
                 reject_nested_link_value(node)?;
@@ -775,7 +777,7 @@ pub(crate) fn parse_link_targets(
             Ok(targets)
         }
         LinkForm::LinkSub => {
-            let children = counted_children(root, "Sub", type_name)?;
+            let children = counted_children(root, SUB_TAG, type_name)?;
             let mut subelements = Vec::new();
             for node in children {
                 reject_nested_link_value(node)?;
@@ -784,7 +786,7 @@ pub(crate) fn parse_link_targets(
             Ok(vec![local_link(root, "value", subelements)?])
         }
         LinkForm::LinkSubList => {
-            let children = counted_children(root, "Link", type_name)?;
+            let children = counted_children(root, LINK_TAG, type_name)?;
             let mut targets = Vec::new();
             for node in children {
                 reject_nested_link_value(node)?;
@@ -795,7 +797,7 @@ pub(crate) fn parse_link_targets(
         }
         LinkForm::XLink => Ok(vec![xlink(root)?]),
         LinkForm::XLinkSubList => {
-            let children = counted_children(root, "XLink", type_name)?;
+            let children = counted_children(root, XLINK_TAG, type_name)?;
             let mut targets = Vec::new();
             for node in children {
                 targets.push(xlink(node)?);

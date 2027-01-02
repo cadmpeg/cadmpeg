@@ -53,14 +53,15 @@ pub(crate) struct ReadFold {
 
 fn is_class(properties: &[&PropertyRecord], (module, class): (&str, &str)) -> bool {
     property(properties, "Proxy").is_some_and(|proxy| {
-        let [value] = proxy.values() else {
-            return false;
-        };
-        let names =
-            |key: &str, name: &str| value.attributes.get(key).map(String::as_str) == Some(name);
         proxy.type_name == "App::PropertyPythonObject"
-            && names("module", module)
-            && names("class", class)
+            && proxy
+                .sole_value(crate::property_type::PYTHON_TAG)
+                .is_some_and(|value| {
+                    let names = |key: &str, name: &str| {
+                        value.attributes.get(key).map(String::as_str) == Some(name)
+                    };
+                    names("module", module) && names("class", class)
+                })
     })
 }
 
@@ -151,5 +152,45 @@ fn sketch(properties: &[&PropertyRecord], name: &str, links: &Links<'_>) -> Opti
             Some(sketch.clone())
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::{PropertyBody, RetainedXml, ValueRecord};
+    use crate::property_type::PropertyFamily;
+
+    #[test]
+    fn is_class_rejects_wrong_value_tag() {
+        let property = |tag: &str| PropertyRecord {
+            id: "fcstd:property#test".to_owned(),
+            owner: "fcstd:native:object#Fold".to_owned(),
+            name: "Proxy".to_owned(),
+            type_name: "App::PropertyPythonObject".to_owned(),
+            family: PropertyFamily::PythonObject,
+            status: None,
+            body: PropertyBody::Persisted {
+                values: vec![ValueRecord {
+                    tag: tag.to_owned(),
+                    order: 0,
+                    attributes: BTreeMap::from([
+                        ("module".to_owned(), FOLD.0.to_owned()),
+                        ("class".to_owned(), FOLD.1.to_owned()),
+                    ]),
+                    text: None,
+                    raw_xml: String::new(),
+                }],
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: None,
+            },
+            order: 0,
+            xml: RetainedXml::from_text(String::new(), 0).expect("xml"),
+        };
+        let wrong = property("Note");
+        assert!(!is_class(&[&wrong], FOLD));
+        let right = property("Python");
+        assert!(is_class(&[&right], FOLD));
     }
 }
