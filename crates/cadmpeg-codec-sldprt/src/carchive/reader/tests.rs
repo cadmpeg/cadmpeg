@@ -609,11 +609,15 @@ fn the_open_object_that_a_body_names_chooses_between_two_classes_of_one_opening(
     let opening = [21, 0, 5, 0x80, 7, 0];
     let mut bytes = vec![28, 0x80];
     bytes.extend(opening);
-    for (owner_at, owner_open, chosen) in [
-        (OWNER, true, Some("moSurfaceIdRep_c")),
-        (OWNER - 2, true, Some("moFilletSurfIdRep_c")),
-        (OWNER - 1, true, None),
-        (OWNER, false, None),
+    for (owner_at, owner_open, run, chosen) in [
+        (OWNER, true, None, Some("moSurfaceIdRep_c")),
+        (OWNER - 2, true, None, Some("moFilletSurfIdRep_c")),
+        (OWNER - 1, true, None, None),
+        (OWNER, false, None, None),
+        // Objects that an earlier tag showed, before the open object and between it and the class.
+        (OWNER, true, Some(OWNER), Some("moSurfaceIdRep_c")),
+        (OWNER, true, Some(OWNER + 1), None),
+        (OWNER, true, Some(27), None),
     ] {
         let ctx = service_decode_context();
         let known = HashMap::from([
@@ -624,11 +628,12 @@ fn the_open_object_that_a_body_names_chooses_between_two_classes_of_one_opening(
         reader.declared_openings.insert(25, opening);
         reader.declared_openings.insert(27, opening);
         reader.positions.insert(owner_at, 100);
+        reader.passed_runs.extend(run.map(|start| (start, 1)));
         if owner_open {
             reader.open.push(("VarFillet_c".into(), 100));
         }
         let found = reader.passed_class(TAG_INDEX, 0);
-        assert_eq!(found.as_deref(), chosen, "{owner_at} {owner_open}");
+        assert_eq!(found.as_deref(), chosen, "{owner_at} {owner_open} {run:?}");
         if chosen.is_some() {
             assert_eq!(reader.positions.get(&21), Some(&100));
             assert_eq!(reader.known.get(&TAG_INDEX).map(|name| &**name), chosen);

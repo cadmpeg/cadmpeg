@@ -2729,7 +2729,8 @@ impl<'b> Reader<'b> {
     /// tag's index and every index from the one the declaration took moves by the difference
     /// (sldprt.md §2.3). Where two such classes state those bytes, [`Self::owned_shift`] chooses
     /// between them. `None` where the map holds no class below the tag whose body opening those
-    /// bytes are, or where the bytes do not choose one.
+    /// bytes are, where the bytes do not choose one, or where an earlier tag showed passed objects
+    /// between the open object and the class.
     fn passed_class(&mut self, index: u32, at: usize) -> Option<Arc<str>> {
         if self.passed_indices == PassedIndices::Unread {
             return None;
@@ -2757,6 +2758,11 @@ impl<'b> Reader<'b> {
         let below = index.checked_sub(shift)?;
         let class = self.known.get(&below).cloned()?;
         let from = owner.map_or(below, |owner| owner.min(below));
+        let counted_between = |&(start, _): &(u32, u32)| start > from && start <= below;
+        if self.passed_runs.iter().any(counted_between) {
+            // Those objects take a part of the shift, so the class would not reach the tag's index.
+            return None;
+        }
         if !self.shift_passed(from, shift) {
             return None;
         }
