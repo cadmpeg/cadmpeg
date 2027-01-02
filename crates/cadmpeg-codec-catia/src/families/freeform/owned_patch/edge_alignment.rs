@@ -15,6 +15,8 @@ use cadmpeg_ir::scalar::FinitePoint3;
 use super::super::{parameter_cache::memoize, rolling_ball_patch::fit_edge_with_error};
 use super::{curve_point, interval_parameter, Use, GAP_MM};
 
+const POLE_COSINE_TOLERANCE: f64 = 1.0e-7;
+const ENDPOINT_ROUNDOFF_MM: f64 = 1.0e-6;
 const LOCUS_STEPS: u32 = 64;
 const PROJECTION_STEPS: u32 = 48;
 const UV_FIT_TOLERANCE: f64 = 1.0e-6;
@@ -57,17 +59,28 @@ fn fit_on_surface(
         .find_map(|tolerance| fit_edge_with_error(range, &uv_at, *tolerance))?;
     let nurbs = PcurveNurbs::project(&fit, |pole| Point2::new(pole.x, pole.y)).ok()?;
     let pcurve = PcurveGeometry::Nurbs { nurbs };
+    let error = lift_error(curve, &pcurve, max_lift, lift)?;
+    Some((pcurve, error))
+}
+
+fn lift_error(
+    curve: &NurbsCurve,
+    pcurve: &PcurveGeometry,
+    max_lift: f64,
+    lift: impl Fn(Point2) -> Option<Point3>,
+) -> Option<f64> {
+    let range = curve.full_knot_endpoints();
     let mut error = 0.0_f64;
     for step in 0..=LOCUS_STEPS {
         let parameter = interval_parameter(range, f64::from(step) / f64::from(LOCUS_STEPS));
-        let lifted = lift(evaluate_uv(&pcurve, parameter)?)?;
+        let lifted = lift(evaluate_uv(pcurve, parameter)?)?;
         let gap = lifted.distance(curve_point(curve, parameter)?);
         if gap > max_lift {
             return None;
         }
         error = error.max(gap);
     }
-    Some((pcurve, error))
+    Some(error)
 }
 
 pub(super) fn align(first: &Use, second: &mut Use, surface: &SolvedSurfaceGeometry) -> Option<()> {
@@ -263,6 +276,12 @@ fn reproject_with_order(
                 let mut uv = eval::analytic_surface_parameters_solved(analytic, point)?.get();
                 if let Some(seed) = seed {
                     uv = lifted(uv, seed, analytic.parameter_periods());
+                    // Longitude at a pole comes from the incident meridian.
+                    if matches!(analytic, SolvedSurfaceGeometry::Sphere(_))
+                        && uv.v.cos().abs() < POLE_COSINE_TOLERANCE
+                    {
+                        uv.u = seed.u;
+                    }
                 }
                 let lifted = solved_lift(surface, uv)?;
                 (point.distance(lifted) <= max_lift).then_some([uv.u, uv.v, 0.0])
@@ -314,6 +333,62 @@ pub(super) fn project_spline(
     };
     let project = memoize(project);
     fit_on_surface(&edge.curve, project, &UV_FITS, GAP_MM, lift)
+}
+
+/// Only clamped curves interpolate their first and last poles.
+pub(super) fn at_vertices(edge: &Use, ends: [Point3; 2]) -> Option<(NurbsCurve, f64)> {
+    let curve = &edge.curve;
+    let range = curve.full_knot_endpoints();
+    if cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+        curve.degree(),
+        curve.knots(),
+        curve.pole_count(),
+    )? != range
+        || edge.vertices[0].0 == edge.vertices[1].0
+    {
+        return None;
+    }
+    let mut gap = 0.0_f64;
+    let last = curve.pole_count().checked_sub(1)?;
+    let mut indices = 0..;
+    let fitted = curve.map_control_points(|point| {
+        let target = match indices.next() {
+            Some(0) => ends[0],
+            Some(n) if n == last => ends[1],
+            _ => return point,
+        };
+        gap = gap.max(point.distance(target));
+        target
+    })?;
+    (gap > ENDPOINT_ROUNDOFF_MM && gap <= cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
+        .then_some((fitted, gap))
+}
+
+pub(super) fn fits_surface(edge: &Use, surface: &SolvedSurfaceGeometry) -> bool {
+    lift_error(&edge.curve, &edge.pcurve, GAP_MM, |uv| {
+        solved_lift(surface, uv)
+    })
+    .is_some()
+}
+
+pub(super) fn on_recovered_curve(
+    edge: &Use,
+    occurrence: &Use,
+    surface: &SolvedSurfaceGeometry,
+) -> Option<Use> {
+    let same = occurrence.vertices[0].0 == edge.vertices[0].0;
+    if same && edge.curve.full_knot_endpoints() == occurrence.curve.full_knot_endpoints() {
+        if let Some(lift_error_mm) = lift_error(&edge.curve, &occurrence.pcurve, GAP_MM, |uv| {
+            solved_lift(surface, uv)
+        }) {
+            return Some(Use {
+                curve: edge.curve.clone(),
+                lift_error_mm,
+                ..occurrence.clone()
+            });
+        }
+    }
+    reproject_with_order(edge, occurrence, surface, GAP_MM, same)
 }
 
 #[cfg(test)]

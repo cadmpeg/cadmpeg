@@ -1801,6 +1801,24 @@ parameter curve must lift to the shared curve within 0.001 mm at the
 check points. Both faces must retain their holes. The decoder reports
 `topology.shared-boundary-reconciled` when it replaces a shared edge.
 
+A meridian within the chart rounding allowance can bound a spherical
+great circle. For a triangular cap with a reflected circle, the two
+adjacent meridian edges can supply the three vertices for a second fit.
+They must agree at their common vertex within 0.001 mm.
+
+A cylinder trim can supply a shared great-circle endpoint when its
+station agrees with the fitted endpoint and the point lies within
+0.001 mm of the sphere. Two primary stations on distinct edges of one
+face can also locate a corner when a second face confirms the position
+on a shared edge. Each incident curve end and vertex must lie within
+the CADIR coincidence tolerance (0.01 mm) of the chosen point.
+
+At a recovered corner the decoder can extend the rolling surface fit
+within the native rail limits. It moves the end poles of a clamped edge
+to the selected vertices only if the resulting curve lifts from every
+incident face within 0.001 mm. Otherwise it keeps the original curve.
+It reports the change under `topology.shared-boundary-reconciled`.
+
 The counted class-`62` sheet loop tail begins with
 `<80+n> <sense> <packed:ceil(3*n/8) bytes>` for `n` edges.
 The B-family reference lane begins with `<80+2*n+1>`. The A-family
