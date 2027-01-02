@@ -7,6 +7,8 @@
 //! closed-form model-space image. Comparing that image with the edge curve proves
 //! every point of the edge, which a finite set of samples does not.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id, nurbs_surface_isocurve};
@@ -244,7 +246,8 @@ fn pcurve_bezier_spans(nurbs: &PcurveNurbs) -> Option<Vec<HomogeneousBezierSpan<
     }
     let rows = nurbs.pole_rows();
     let count = rows.count();
-    let mut controls = Vec::with_capacity(count);
+    let mut controls = Vec::new();
+    controls.try_reserve_exact(count).ok()?;
     for index in 0..count {
         let p = rows.point_at(index)?.get();
         let w = rows.weight_at(index).unwrap_or(1.0);
@@ -266,7 +269,9 @@ fn product_coefficients(
 ) -> Option<Vec<f64>> {
     let degree = first.checked_add(second)?;
     let len = degree.checked_add(1_usize)?;
-    let mut sums = std::iter::repeat_n(0.0, len).collect::<Vec<_>>();
+    let mut sums = Vec::new();
+    sums.try_reserve_exact(len).ok()?;
+    sums.extend((0..len).map(|_| 0.0_f64));
     for i in 0..=first {
         let factor = binomial(first, i)?;
         for j in 0..=second {
@@ -348,8 +353,10 @@ fn constant_nurbs_parameter(nurbs: &PcurveNurbs) -> Option<(SurfaceParameterAxis
     let spans = pcurve_bezier_spans(nurbs)?;
     let mut any_moved = false;
     for span in &spans {
-        let mut vals = Vec::with_capacity(span.controls.len());
-        let mut weights = Vec::with_capacity(span.controls.len());
+        let mut vals = Vec::new();
+        vals.try_reserve_exact(span.controls.len()).ok()?;
+        let mut weights = Vec::new();
+        weights.try_reserve_exact(span.controls.len()).ok()?;
         for c in &span.controls {
             let w = c[2];
             if !w.is_finite() || w <= 0.0 {
@@ -398,8 +405,14 @@ fn plane_nurbs_is_line(
     };
     let mut any_moved = false;
     for span in &spans {
-        let mut vals = Vec::with_capacity(span.controls.len());
-        let mut weights = Vec::with_capacity(span.controls.len());
+        let mut vals = Vec::new();
+        if vals.try_reserve_exact(span.controls.len()).is_err() {
+            return false;
+        }
+        let mut weights = Vec::new();
+        if weights.try_reserve_exact(span.controls.len()).is_err() {
+            return false;
+        }
         for c in &span.controls {
             let w = c[2];
             if !w.is_finite() || w <= 0.0 {
@@ -462,9 +475,18 @@ fn plane_nurbs_is_circle(
         let Some(cap) = d.checked_add(1_usize) else {
             return false;
         };
-        let mut xs = Vec::with_capacity(cap);
-        let mut ys = Vec::with_capacity(cap);
-        let mut ws = Vec::with_capacity(cap);
+        let mut xs = Vec::new();
+        if xs.try_reserve_exact(cap).is_err() {
+            return false;
+        }
+        let mut ys = Vec::new();
+        if ys.try_reserve_exact(cap).is_err() {
+            return false;
+        }
+        let mut ws = Vec::new();
+        if ws.try_reserve_exact(cap).is_err() {
+            return false;
+        }
         let mut w_min = f64::INFINITY;
         let mut w_max = 0.0_f64;
         for c in &span.controls {
@@ -556,7 +578,10 @@ fn nurbs_curve_is_line(curve: &NurbsCurve, line: &LineCurve, sign: f64, bound: f
         Ok(d) if d > 0 && d <= ALGEBRAIC_PROOF_DEGREE_LIMIT => d,
         _ => return false,
     };
-    let mut controls = Vec::with_capacity(count);
+    let mut controls = Vec::new();
+    if controls.try_reserve_exact(count).is_err() {
+        return false;
+    }
     for i in 0..count {
         let Some(p) = rows.point_at(i).map(cadmpeg_ir::scalar::FinitePoint3::get) else {
             return false;
@@ -583,8 +608,14 @@ fn nurbs_curve_is_line(curve: &NurbsCurve, line: &LineCurve, sign: f64, bound: f
     };
     let mut any_moved = false;
     for span in &spans {
-        let mut vals = Vec::with_capacity(span.controls.len());
-        let mut weights = Vec::with_capacity(span.controls.len());
+        let mut vals = Vec::new();
+        if vals.try_reserve_exact(span.controls.len()).is_err() {
+            return false;
+        }
+        let mut weights = Vec::new();
+        if weights.try_reserve_exact(span.controls.len()).is_err() {
+            return false;
+        }
         for c in &span.controls {
             let w = c[1];
             if !w.is_finite() || w <= 0.0 {

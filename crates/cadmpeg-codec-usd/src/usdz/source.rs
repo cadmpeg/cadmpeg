@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The layer of a decode: the root view, or the root layer of a package.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;

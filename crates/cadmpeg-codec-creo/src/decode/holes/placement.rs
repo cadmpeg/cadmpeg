@@ -3,6 +3,7 @@
 
 use crate::axis::Axis;
 use crate::vecmath::unit_length;
+use crate::vecmath::EPS_RADIUS_AGREEMENT;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -12,7 +13,6 @@ const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
 const EPS_SPAN_AGREEMENT: f64 = 1.0e-9;
 const EPS_AXIS_COMPONENT: f64 = 1.0e-9;
 const EPS_CENTER_AGREEMENT: f64 = 1.0e-9;
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::decode) struct ExtrusionSpan {

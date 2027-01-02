@@ -152,3 +152,28 @@ fn representation_detection_rejects_malformed_flag_constants() {
         Confidence::No
     );
 }
+
+#[test]
+fn truncated_binary_and_compressed_prefixes_are_rejected_without_panicking() {
+    let mut binary = [b' '; 81];
+    binary[0] = b'B';
+    binary[1..5].copy_from_slice(&75_u32.to_be_bytes());
+    binary[15] = b'B';
+    binary[16] = b'S';
+    binary[21] = b'G';
+    binary[26] = b'D';
+    binary[31] = b'P';
+    binary[36] = b'T';
+    binary[72] = b'B';
+    binary[79] = b'1';
+    binary[80] = b'\n';
+    for end in 0..binary.len() {
+        assert_eq!(super::classify_prefix(&binary[..end]), None);
+    }
+
+    let mut compressed = [b' '; 80];
+    compressed[72] = b'C';
+    for end in 0..compressed.len() {
+        assert_eq!(super::classify_prefix(&compressed[..end]), None);
+    }
+}

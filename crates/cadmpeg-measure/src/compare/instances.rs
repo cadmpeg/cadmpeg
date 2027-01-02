@@ -3,7 +3,9 @@
 //!
 //! The instances are those of the current state of the document
 //! ([`cadmpeg_ir::queries::placed`]). One without a stated placement compares
-//! at the origin of the occurrence's owner, as `measure` places it.
+//! at the origin of the occurrence's owner, and one that the document leaves
+//! open as its records hold it, as `measure` places them. The comparison is
+//! then inconclusive where it finds no difference.
 
 use std::collections::BTreeMap;
 
@@ -17,16 +19,26 @@ use crate::value::Unit;
 // resource-cap: MAX_EXACT_MATCHING_INSTANCES = N
 const MAX_EXACT_MATCHING_INSTANCES: usize = 256;
 
-pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform>>> {
+/// The placements of the bodies of a document.
+pub(super) struct World<'ir> {
+    pub(super) placed: BTreeMap<&'ir str, Vec<Transform>>,
+    /// Whether the document states them all.
+    pub(super) settled: bool,
+}
+
+pub(super) fn world_instances(ir: &CadIr) -> Option<World<'_>> {
     let instances = enumerate_instances(ir).ok()?;
+    let mut settled = instances.open_by.is_empty();
     let mut placed: BTreeMap<&str, Vec<Transform>> = BTreeMap::new();
-    for instance in instances {
+    for instance in instances.placed {
+        let instance = instance.or_as_held();
+        settled &= instance.placement.unstated().is_none();
         placed
             .entry(instance.body.as_str())
             .or_default()
             .push(instance.placement.or_from_origins());
     }
-    Some(placed)
+    Some(World { placed, settled })
 }
 
 fn deviation(a: Transform, b: Transform, scale: f64) -> f64 {

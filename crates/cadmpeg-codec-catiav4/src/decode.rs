@@ -2,6 +2,8 @@
 //! CATIA V4 `.model` document decode.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -10,6 +12,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
@@ -234,7 +237,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         dialect::layers(opened.header.kind, declared),
         attributes,
     ));
-    let source_fidelity = SourceFidelity::for_root(root);
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(
+        opened.given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut losses,
+    )?;
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     body.losses = losses;
     Ok(Decoded {

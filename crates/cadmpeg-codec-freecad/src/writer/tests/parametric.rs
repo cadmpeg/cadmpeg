@@ -1365,6 +1365,7 @@ fn distance(
         b: Operand::Entity(design::entity_id("point")),
         along,
         doubled: None,
+        sides: None,
         value,
     }
 }

@@ -216,7 +216,10 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     let path_count = View::u32_le_at(body, at)?;
     at = at.checked_add(4)?;
     bounded_len(u64::from(path_count), 11, body.len().checked_sub(at)?)?;
-    let mut path_record_indices = Vec::with_capacity(usize::try_from(path_count).ok()?);
+    let mut path_record_indices = Vec::new();
+    path_record_indices
+        .try_reserve_exact(usize::try_from(path_count).ok()?)
+        .ok()?;
     for _ in 0..path_count {
         let (placement, inline) = take_owned_reference(body, &mut at)?.into_local()?;
         if placement == 0
@@ -398,7 +401,8 @@ fn parse_entries(body: &[u8], mut at: usize) -> Option<(Option<usize>, Vec<PoseE
         _ => return None,
     };
     let count = bounded_len(u64::from(count), 14, body.len().checked_sub(at)?)?;
-    let mut entries = Vec::with_capacity(count);
+    let mut entries = Vec::new();
+    entries.try_reserve_exact(count).ok()?;
     for _ in 0..count {
         let flags = [*body.get(at)?, *body.get(at.checked_add(1)?)?];
         if !matches!(flags, [0 | 1, 0] | [1, 1]) {

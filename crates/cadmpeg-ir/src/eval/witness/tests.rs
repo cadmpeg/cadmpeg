@@ -6,7 +6,7 @@ use crate::geometry::{CurveGeometry, PlacedCurve};
 use crate::ids::{CurveId, EdgeId, VertexId};
 use crate::math::Vector3;
 use crate::scalar::FiniteReal;
-use crate::topology::{EdgeCarrier, EdgeEnds};
+use crate::topology::{EdgeCarrier, EdgeEnds, Sense};
 use crate::transform::Transform;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 

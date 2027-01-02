@@ -2,6 +2,7 @@
 //! Decoding and aggregation of Protein `DefinitionIteratorProperties.bin`
 //! catalog records (categories and descriptions).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::HashMap;
 
@@ -238,7 +239,10 @@ fn decode_definition_entry(record: &[u8]) -> Result<(DefinitionEntry, String), C
         take_lp_utf8(record, &mut position).ok_or_else(malformed_definition_record)?;
     consume_catalog_strings(record, &mut position)?;
     consume_catalog_strings(record, &mut position)?;
-    if record[position..].iter().any(|byte| *byte != 0) {
+    let tail = record
+        .get(position..)
+        .ok_or_else(malformed_definition_record)?;
+    if tail.iter().any(|byte| *byte != 0) {
         return Err(malformed_definition_record());
     }
     Ok((

@@ -15,6 +15,9 @@
 //!
 //! The root component states a root number as a number or as a registered
 //! ASN.1 identifier, so one range rule covers both spellings.
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 //!
 //! This module owns the one schema-name and object-identifier split.
 //! `split_schema_identifier` serves the admission here, the DATA section and
@@ -264,7 +267,8 @@ fn schema_oid_component_out_of_range(
 }
 
 fn valid_schema_oid_second_arc(number: &str) -> bool {
-    number.len() < 2 || (number.len() == 2 && number.as_bytes()[0] <= b'3')
+    number.len() < 2
+        || (number.len() == 2 && number.as_bytes().first().is_some_and(|&byte| byte <= b'3'))
 }
 
 fn valid_schema_oid_number(value: &str) -> bool {

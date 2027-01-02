@@ -7,6 +7,7 @@
 //! that need it are named as dropped by that part.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1147,7 +1148,9 @@ impl Parser<'_, '_, '_> {
         if !header_admission.implementation_level.is_unverified()
             && implementation_level.is_edition3()
             && data.len() == 1
-            && data[0].parameters.is_empty()
+            && data
+                .first()
+                .is_some_and(|section| section.parameters.is_empty())
             && schema_names_for_matching.len() != 1
         {
             return self.err("an unnamed DATA section requires one FILE_SCHEMA identifier");
@@ -1295,23 +1298,25 @@ impl Parser<'_, '_, '_> {
         }
         if !draft {
             for (id, record) in records.iter_mut() {
-                if record.partials.len() == 1 && omitted_entity_name(&record.partials[0]) {
-                    let parameters = &mut record.partials[0].parameters;
+                if let [partial] = &mut *record.partials {
+                    if omitted_entity_name(partial) {
+                        let parameters = &mut partial.parameters;
 
-                    parameters.prepend(Value::String(Vec::new().into()));
-                    match &mut self.omitted_entity_names {
-                        Some((_, count)) => {
-                            let Some(next) = count.checked_add(1) else {
-                                return Self::err_at(
-                                    record.span.start,
-                                    "omitted entity name count exceeds the address space",
-                                );
-                            };
-                            *count = next;
-                        }
-                        None => {
-                            self.omitted_entity_names =
-                                Some((record.span.start, NonZeroUsize::MIN));
+                        parameters.prepend(Value::String(Vec::new().into()));
+                        match &mut self.omitted_entity_names {
+                            Some((_, count)) => {
+                                let Some(next) = count.checked_add(1) else {
+                                    return Self::err_at(
+                                        record.span.start,
+                                        "omitted entity name count exceeds the address space",
+                                    );
+                                };
+                                *count = next;
+                            }
+                            None => {
+                                self.omitted_entity_names =
+                                    Some((record.span.start, NonZeroUsize::MIN));
+                            }
                         }
                     }
                 }
@@ -1466,16 +1471,16 @@ impl Parser<'_, '_, '_> {
                 canonical_names.push(part.name.as_str());
             }
             canonical_names.sort_unstable_by(Ord::cmp);
-            if canonical_names
-                .windows(2)
-                .any(|window| window[0] == window[1])
-            {
+            if canonical_names.windows(2).any(|window| match window {
+                [left, right] => left == right,
+                _ => false,
+            }) {
                 return Self::err_at(start, "duplicate complex partial name");
             }
-            if !parts
-                .windows(2)
-                .all(|window| window[0].name < window[1].name)
-            {
+            if !parts.windows(2).all(|window| match window {
+                [left, right] => left.name < right.name,
+                _ => true,
+            }) {
                 push_diagnostic(
                     &mut self.diagnostics,
                     start,
@@ -1492,9 +1497,11 @@ impl Parser<'_, '_, '_> {
             let first = self.partial(true)?;
             partials::RecordPartials::single(first)
         };
-        for diagnostic in &mut self.diagnostics[diagnostic_start..] {
-            if diagnostic.kind.retains_presentation_record() {
-                diagnostic.offset = start;
+        if let Some(diagnostics) = self.diagnostics.get_mut(diagnostic_start..) {
+            for diagnostic in diagnostics {
+                if diagnostic.kind.retains_presentation_record() {
+                    diagnostic.offset = start;
+                }
             }
         }
         partials.shrink_to_fit();
@@ -2321,28 +2328,46 @@ fn valid_optional_string(
 
 fn valid_timestamp_text(value: &str) -> bool {
     let bytes = value.as_bytes();
+    let (
+        Some(year_bytes),
+        Some(month_bytes),
+        Some(day_bytes),
+        Some(hour_bytes),
+        Some(minute_bytes),
+        Some(second_bytes),
+    ) = (
+        bytes.get(0..4),
+        bytes.get(5..7),
+        bytes.get(8..10),
+        bytes.get(11..13),
+        bytes.get(14..16),
+        bytes.get(17..19),
+    )
+    else {
+        return false;
+    };
     if bytes.len() < 19
         || bytes.get(4) != Some(&b'-')
         || bytes.get(7) != Some(&b'-')
         || bytes.get(10) != Some(&b'T')
         || bytes.get(13) != Some(&b':')
         || bytes.get(16) != Some(&b':')
-        || !all_ascii_digits(&bytes[0..4])
-        || !all_ascii_digits(&bytes[5..7])
-        || !all_ascii_digits(&bytes[8..10])
-        || !all_ascii_digits(&bytes[11..13])
-        || !all_ascii_digits(&bytes[14..16])
-        || !all_ascii_digits(&bytes[17..19])
+        || !all_ascii_digits(year_bytes)
+        || !all_ascii_digits(month_bytes)
+        || !all_ascii_digits(day_bytes)
+        || !all_ascii_digits(hour_bytes)
+        || !all_ascii_digits(minute_bytes)
+        || !all_ascii_digits(second_bytes)
     {
         return false;
     }
     let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
-        parse_ascii_digits(&bytes[0..4]),
-        parse_ascii_digits(&bytes[5..7]),
-        parse_ascii_digits(&bytes[8..10]),
-        parse_ascii_digits(&bytes[11..13]),
-        parse_ascii_digits(&bytes[14..16]),
-        parse_ascii_digits(&bytes[17..19]),
+        parse_ascii_digits(year_bytes),
+        parse_ascii_digits(month_bytes),
+        parse_ascii_digits(day_bytes),
+        parse_ascii_digits(hour_bytes),
+        parse_ascii_digits(minute_bytes),
+        parse_ascii_digits(second_bytes),
     ) else {
         return false;
     };
@@ -2367,8 +2392,11 @@ fn valid_timestamp_text(value: &str) -> bool {
         at = next;
         let fraction_start = at;
         let mut nonzero_fraction = false;
-        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-            nonzero_fraction |= bytes[at] != b'0';
+        while let Some(&byte) = bytes.get(at) {
+            if !byte.is_ascii_digit() {
+                break;
+            }
+            nonzero_fraction |= byte != b'0';
             let Some(next) = at.checked_add(1_usize) else {
                 return false;
             };

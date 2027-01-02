@@ -3,6 +3,8 @@
 //! ACIS-backed surfaces, solid history, and associative surface definitions.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 pub(crate) mod decode_acis;
 pub(crate) mod history;
@@ -19,11 +21,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::CadIr;
 
 use crate::acds::AcdsStorage;
 use crate::entities::solids::decode_acis::{
-    decode_acis_stream, omit_inconsistent_pcurves, DrawingScale,
+    decode_acis_stream, omit_inconsistent_pcurves, DrawingScale, SolidSink,
 };
 use crate::entities::solids::history::SolidHistoryData;
 use crate::entities::solids::parser::{AcisPayload, SolidEntityData};
@@ -58,6 +61,7 @@ pub(crate) fn map_solids(
     acds: Option<&AcdsStorage<'_>>,
     display_only: &BTreeSet<u64>,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<SolidsStats, CodecError> {
     let mut stats = SolidsStats::default();
     let (_, _, mm_per_unit, units_unstated) = db.resolved_units();
@@ -212,7 +216,7 @@ pub(crate) fn map_solids(
                     mm_per_unit,
                     units_unstated,
                 },
-                losses,
+                SolidSink { losses, given_up },
             )?;
 
             let Some(summary) = summary else {
