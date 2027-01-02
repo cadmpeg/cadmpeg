@@ -527,7 +527,13 @@ fn finish_decode(
     if tables.exhausted() {
         crate::display_mesh::charge_exhausted(&mut report);
     }
-    crate::mesh_owner::bind_and_orient(ctx, &mut ir, &mut annotations, &mut report.losses)?;
+    crate::mesh_owner::bind_and_orient(
+        ctx,
+        &mut ir,
+        &mut annotations,
+        &mut report.losses,
+        &face_families,
+    )?;
     crate::families::freeform::surface_caches::complete_rolling_balls(
         ctx,
         &mut ir,

@@ -78,6 +78,8 @@ impl FaceFamily {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FaceFamilies {
     families: HashMap<FaceId, FaceFamily>,
+    /// Sheet shells whose selected roster states the side of each face.
+    pub(crate) selected_sheets: HashSet<cadmpeg_ir::ids::ShellId>,
     /// Faces whose surface is a class-`3d` copy.
     copied: HashSet<FaceId>,
     /// The population that states each standard body.

@@ -873,7 +873,7 @@ impl Allocations {
     }
 
     /// Entry `index` of a class-`61` roster: its shell, its face, and the member
-    /// bit that opposes the face to its carrier. One roster names a face once;
+    /// bit in roster order. One roster names a face once;
     /// another roster can name the same face with its own member bit.
     fn sheet_member(
         &self,
@@ -1437,7 +1437,8 @@ impl Sheets {
         &mut self,
         (source, group_position): (usize, usize),
         members: &GroupMembers,
-        (shell, face, opposed): (usize, usize, bool),
+        governing: bool,
+        (shell, face, member_bit): (usize, usize, bool),
         physical: impl Fn(usize) -> Option<usize>,
     ) -> Option<(usize, Member)> {
         let alloc = &members.alloc;
@@ -1445,7 +1446,7 @@ impl Sheets {
         let face_position = position(face)?;
         let member = Member {
             body: (source, position(shell)?),
-            forward: !opposed,
+            forward: member_bit == governing,
         };
         let roots = self.roots.entry(member.body).or_default();
         roots.insert(group_position);
@@ -1631,7 +1632,13 @@ pub(super) fn patches(
         let mut passes = FacePasses::new(ir, &trim_source, carriers);
         for &listed in &members.faces.faces {
             let place = (source, group_position);
-            let Some((position, member)) = sheets.list(place, &members, listed, physical) else {
+            let Some((position, member)) = sheets.list(
+                place,
+                &members,
+                scope.governing().is_some(),
+                listed,
+                physical,
+            ) else {
                 continue;
             };
             let (_, face, _) = listed;
