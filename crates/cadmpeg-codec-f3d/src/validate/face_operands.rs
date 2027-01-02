@@ -369,8 +369,16 @@ pub(super) fn validate_face_operands<'a>(
                                         group.role(),
                                     ) && (group.role() != DesignOperandRole::PROFILE
                                         || topology_recipe_member)
-                                }) && operand.recipe_kind
-                                    == records::recipes::ConstructionRecipeKind::BoundedFace
+                                        && operand.recipe_kind
+                                            == records::recipes::ConstructionRecipeKind::BoundedFace
+                                        || super::construction_operands::face_group_role_admitted(
+                                            scope, group,
+                                        ) && matches!(
+                                            operand.recipe_kind,
+                                            records::recipes::ConstructionRecipeKind::Face
+                                                | records::recipes::ConstructionRecipeKind::BoundedFace
+                                        )
+                                })
                             }
                             Some(design::DesignFeatureFamily::SurfaceOffset) => {
                                 group.is_some_and(|group| {

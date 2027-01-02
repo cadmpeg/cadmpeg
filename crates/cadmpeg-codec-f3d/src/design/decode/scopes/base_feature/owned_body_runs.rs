@@ -2,15 +2,18 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
-    inline_body_reference_entry, read_base_feature_entry_at, typed_body_run_entry,
-    TimelineBodyOwner,
+    inline_body_reference_entry, is_body_based_on_faces, read_base_feature_entry_at,
+    typed_body_run_entry, PasteNodes, TimelineBodyOwner,
 };
 use crate::layout::base_feature_result_body_entry as fixed_row;
 use crate::layout::base_feature_result_body_prefix as prefix;
+use crate::layout::timeline_owned_base_feature_face_body_prefix as face_prefix;
+use crate::layout::timeline_owned_base_feature_face_body_tail as face_tail;
 use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
+use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::{take_reference, zeros_in, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureEntry;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
@@ -107,6 +110,78 @@ pub(super) fn decode(
         }
     }
     try_form(BodyRunForm::Fixed15)
+}
+
+fn local_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFeatureEntry<u64>> {
+    let offset = u64::try_from(cursor.checked_add(1)?).ok()?;
+    let (value, _) = take_reference(bytes, cursor)?.into_local()?;
+    Some(DesignBaseFeatureEntry {
+        value,
+        offset,
+        field: [0; 6],
+    })
+}
+
+/// Read the scope of a body-to-component object whose one body is based on
+/// faces. It stores no body runs: it names the parameter body, and the browser
+/// node of the result body.
+pub(super) fn from_faces(
+    stream: View<'_>,
+    scope: &DesignParameterScope,
+    owner: TimelineBodyOwner,
+    nodes: &PasteNodes,
+) -> Option<OwnedBodyRuns> {
+    if owner.pastes || owner.body_count != 1 || scope.kind() != DesignFeatureKind::BaseFeature {
+        return None;
+    }
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let references = usize::try_from(scope.reference_count_offset()).ok()?;
+    let bytes = stream.window().get(..references)?;
+    let block = start.checked_add(face_prefix::PROPERTY_PRESENCE)?;
+    if !zeros_in(bytes, start.checked_add(face_prefix::ZERO_RUN_9)?..block)
+        || !is_body_based_on_faces(bytes, block)
+    {
+        return None;
+    }
+    let tail = PropertyBlock::read(bytes, block)?.end();
+    let marker = tail.checked_add(face_tail::COUNT_MARKER)?;
+    if !zeros_in(bytes, tail..marker)
+        || bytes.get(marker) != Some(&face_tail::COUNT_MARKER_VALUE)
+        || View::u32_le_at(bytes, tail.checked_add(face_tail::BODY_COUNT)?)?
+            != face_tail::BODY_COUNT_VALUE
+    {
+        return None;
+    }
+    let mut cursor = tail.checked_add(face_tail::PARAMETER_BODY_REFERENCE)?;
+    let parameter_body = local_entry(bytes, &mut cursor)?;
+    if bytes.get(cursor) != Some(&0) {
+        return None;
+    }
+    cursor = cursor.checked_add(1)?;
+    let result = local_entry(bytes, &mut cursor)?;
+    let result_members = scope.reference_members().values().copied().map(u64::from);
+    let count = cursor.checked_add(size_of::<u32>())?;
+    if !result_members.eq([result.value])
+        || !zeros_in(bytes, cursor..count)
+        || View::u32_le_at(bytes, count)? != face_tail::NODE_COUNT_VALUE
+    {
+        return None;
+    }
+    cursor = count.checked_add(size_of::<u32>())?;
+    let node = local_entry(bytes, &mut cursor)?;
+    let placed = nodes.placed.get(&node.value)?;
+    if placed.scope != u64::from(scope.record_index) {
+        return None;
+    }
+    Some(OwnedBodyRuns {
+        parameter_bodies: vec![parameter_body],
+        bodies: vec![DesignBaseFeatureEntry {
+            value: placed.body,
+            ..node
+        }],
+        end: cursor,
+        typed: false,
+    })
 }
 
 fn frame<'a>(

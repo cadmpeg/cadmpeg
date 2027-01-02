@@ -76,7 +76,7 @@ fn dim_constraint_with_tag(
 
 fn build_model_table(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut section = vec![0u8; 15];
-    // 4-byte zero sentinel at offset 16 (base_offset is 15).
+    // 4-byte zero sentinel at offset 16. The places count from byte 12.
     section.push(0);
     section.extend_from_slice(&0u32.to_le_bytes());
 
@@ -87,10 +87,10 @@ fn build_model_table(objects: &[Vec<u8>]) -> Vec<u8> {
 
     let mut offsets = Vec::with_capacity(n + 1);
     for obj in objects {
-        offsets.push(u32::try_from(section.len() - 15).unwrap());
+        offsets.push(u32::try_from(section.len() - 12).unwrap());
         section.extend_from_slice(obj);
     }
-    offsets.push(u32::try_from(section.len() - 15).unwrap());
+    offsets.push(u32::try_from(section.len() - 12).unwrap());
 
     for (i, off) in offsets.iter().enumerate() {
         let pos = table_start + i * 4;

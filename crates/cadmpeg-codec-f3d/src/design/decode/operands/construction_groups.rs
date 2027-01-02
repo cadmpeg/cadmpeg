@@ -2,7 +2,9 @@
 //! Construction operand groups, paths, transforms, and identities.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_face_targets};
+use super::extrude_roles::{
+    assign_extrude_face_roles, assign_slotted_extrude_face_targets, first_target_is_absent,
+};
 use super::extrude_selections::parse_extrude_identity_member;
 use super::face_sources::OperandHeaderIndex;
 use super::tail_marker::is_following_tail_marker;
@@ -24,7 +26,6 @@ use crate::layout::{
 };
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
@@ -87,6 +88,7 @@ pub(crate) fn decode_construction_operand_groups(
     let mut record_offsets = HashMap::<&str, OnceCell<IndexedRecordOffsets>>::new();
     let mut split_metadata = HashMap::new();
     let mut stream_types = HashMap::new();
+    let mut without_first_target = std::collections::HashSet::new();
     for scope in scopes.iter_mut().filter(|scope| {
         use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
         let kind = scope.kind();
@@ -237,6 +239,15 @@ pub(crate) fn decode_construction_operand_groups(
             let groups = &mut out[scope_group_start..];
             assign_extrude_face_roles(scope, groups, slots.and_then(|slots| slots[6]));
             assign_slotted_extrude_face_targets(scope, groups, slots);
+            if first_target_is_absent(scope, groups, slots) {
+                without_first_target.insert(scope.id.clone());
+            }
+        }
+    }
+    for scope in scopes.iter_mut() {
+        let absent = without_first_target.contains(&scope.id);
+        if let Some(extrude) = scope.extrude_mut() {
+            extrude.extrude_first_target_absent = absent;
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -299,6 +310,18 @@ pub(crate) fn extrude_has_selected_termination(scope: &DesignParameterScope) -> 
     )
 }
 
+/// Whether `scope` has the current layout and ends each of two sides at a target
+/// face.
+pub(crate) fn ends_two_sides_at_faces(scope: &DesignParameterScope) -> bool {
+    matches!(
+        scope.extrude_prologue(),
+        Some(DesignExtrudePrologue::ReferenceAware {
+            extent: DesignExtrudeExtent::TwoSidedToFaces,
+            ..
+        })
+    )
+}
+
 pub(super) fn extrude_operand_role(
     scope: &DesignParameterScope,
     role: DesignOperandRole,
@@ -343,9 +366,13 @@ pub(super) fn extrude_operand_role(
                 DesignExtrudeFaceEncoding::LegacyTermination,
             ))
         }
-        DesignOperandRole::ROLE_0X12 if is_class_296_two_sided_to_faces_scope(scope) => Some(
-            PendingExtrudeRole::Faces(DesignExtrudeFaceEncoding::LegacyTermination),
-        ),
+        DesignOperandRole::ROLE_0X12
+            if is_class_296_two_sided_to_faces_scope(scope) || ends_two_sides_at_faces(scope) =>
+        {
+            Some(PendingExtrudeRole::Faces(
+                DesignExtrudeFaceEncoding::LegacyTermination,
+            ))
+        }
         _ => None,
     }
 }
@@ -542,9 +569,13 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return NotAGroup;
     };
     cursor = next;
-    if take_at(record_bytes, &mut cursor, 10) != Some(&[0; 10]) {
+    let Some(zero_end) = cursor.checked_add(10_usize) else {
+        return NotAGroup;
+    };
+    if record_bytes.get(cursor..zero_end) != Some(&[0; 10]) {
         return NotAGroup;
     }
+    cursor = zero_end;
     let opaque_index_at = cursor;
     let Some(opaque_scalar_at) = cursor.checked_add(4_usize) else {
         return NotAGroup;

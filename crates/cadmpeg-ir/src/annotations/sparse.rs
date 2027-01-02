@@ -96,6 +96,13 @@ impl<'base> SparseAnnotationTransaction<'base> {
         })
     }
 
+    /// Mark one field derived without copying other entity annotations.
+    pub fn derived_field(&mut self, key: impl Into<AnnotationKey>, field: super::FieldName) {
+        self.build(key, |builder, key| {
+            builder.derived_field(key, field);
+        });
+    }
+
     /// Replace provenance for one selected identity.
     pub fn note(
         &mut self,

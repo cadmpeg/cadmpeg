@@ -307,7 +307,7 @@ pub(super) fn collect_hole_followup_jobs(
     for (position, scope) in scopes.iter().enumerate() {
         let selected = [
             hole_start_face(scope, scope_histories).map(|(slot, _)| slot),
-            direct_hole_start_face(scope, sources.faces).map(|(_, placed)| placed.slot),
+            direct_hole_start_face(scope, sources.faces).map(|(_, slot, _)| slot),
         ];
         let Some(state_id) = scope.previous_history_state_id() else {
             continue;
@@ -405,6 +405,27 @@ pub(super) fn merge_hole_followup_states(
     Ok(())
 }
 
+/// The history and state indexes of the state before `scope` and of its result.
+fn step_states(
+    scope: &DesignParameterScope,
+    all_histories: &[AsmHistory],
+    held_histories: &[AsmHistory],
+) -> Option<[(usize, usize); 2]> {
+    let state_id = effective_scope_previous_history_state_id(scope, held_histories)?;
+    let (history, state) = unique_history_state(held_histories, state_id)?;
+    let (result_history, result) = unique_history_state(held_histories, scope.history_state_id()?)?;
+    result.transition.as_ref()?;
+    Some([
+        history_state_indexes(all_histories, history, state)?,
+        history_state_indexes(all_histories, result_history, result)?,
+    ])
+}
+
+fn drilling_direction(scope: &DesignParameterScope) -> Option<[f64; 3]> {
+    let control = scope.hole_extent()?.direction_control.as_ref()?;
+    scope.hole_construction()?.drilling_direction(control.value)
+}
+
 fn prepare_placement_job(
     target_index: usize,
     scope: &DesignParameterScope,
@@ -413,17 +434,8 @@ fn prepare_placement_job(
 ) -> Option<(usize, usize, PlacementPlaneJob)> {
     let construction = scope.hole_construction()?;
     let points = construction.entry_points()?;
-    let drilling = scope
-        .hole_extent()
-        .and_then(|extent| extent.direction_control.as_ref())
-        .and_then(|control| construction.drilling_direction(control.value));
-    let state_id = effective_scope_previous_history_state_id(scope, held_histories)?;
-    let (history, state) = unique_history_state(held_histories, state_id)?;
-    let (result_history, result) = unique_history_state(held_histories, scope.history_state_id()?)?;
-    result.transition.as_ref()?;
-    let (history_index, state_index) = history_state_indexes(all_histories, history, state)?;
-    let (result_history_index, result_state_index) =
-        history_state_indexes(all_histories, result_history, result)?;
+    let [(history_index, state_index), (result_history_index, result_state_index)] =
+        step_states(scope, all_histories, held_histories)?;
     Some((
         history_index,
         state_index,
@@ -432,7 +444,7 @@ fn prepare_placement_job(
             result_history_index,
             result_state_index,
             points,
-            drilling,
+            drilling: drilling_direction(scope),
             direction: construction.normal()?,
         },
     ))
@@ -516,25 +528,11 @@ pub(super) fn visit_placement_plane_job(
     let changed = &result.transition.as_ref()?.topology.faces;
     let mut found = Vec::new();
     for sample in &topology.face_samples {
-        let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
-            continue;
-        };
-        if !(changed.updated.contains(&sample.face) || changed.deleted.contains(&sample.face)) {
-            continue;
+        if (changed.updated.contains(&sample.face) || changed.deleted.contains(&sample.face))
+            && takes_entry(sample, &job.points, job.drilling)
+        {
+            found.push(sample.face);
         }
-        if !holds(plane, &job.points) {
-            continue;
-        }
-        if let Some([x, y, z]) = job.drilling {
-            let normal = *plane.frame().axis().as_raw();
-            let length = (x * x + y * y + z * z).sqrt();
-            let side = if sample.reversed { -1.0 } else { 1.0 };
-            let cosine = side * (normal.x * x + normal.y * y + normal.z * z) / length;
-            if !cosine.is_finite() || cosine > -1.0 + EPS_HOLE_PLACEMENT_AXIS {
-                continue;
-            }
-        }
-        found.push(sample.face);
     }
     let updated = found.iter().any(|face| changed.updated.contains(face));
     let mut owned_after = None;
@@ -588,6 +586,7 @@ pub(super) fn visit_placement_plane_job(
         slot,
         drilled: is_drilled,
         replaced: !updated,
+        named: false,
     })
 }
 
@@ -636,6 +635,26 @@ fn placement_plane(
     let state = history.states().get(state_index)?;
     let topology = history.topology(state)?;
     visit_placement_plane_job(histories, history_index, &topology, None, &job)
+}
+
+/// Whether the face of `sample` is a plane that holds `points` and faces against
+/// `drilling`.
+fn takes_entry(
+    sample: &AsmHistoricalFaceSample,
+    points: &[[FiniteReal; 3]],
+    drilling: Option<[f64; 3]>,
+) -> bool {
+    let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
+        return false;
+    };
+    let faces_entry = drilling.is_none_or(|[x, y, z]| {
+        let normal = *plane.frame().axis().as_raw();
+        let length = (x * x + y * y + z * z).sqrt();
+        let side = if sample.reversed { -1.0 } else { 1.0 };
+        let cosine = side * (normal.x * x + normal.y * y + normal.z * z) / length;
+        cosine <= -1.0 + EPS_HOLE_PLACEMENT_AXIS
+    });
+    faces_entry && holds(plane, points)
 }
 
 fn holds(plane: &PlaneSurface, points: &[[FiniteReal; 3]]) -> bool {
@@ -746,12 +765,21 @@ fn direct_hole_operand_position(
         .map(|(position, _)| position)
 }
 
+/// The record of the first direct face operand of a Hole, and the face that its
+/// placement gives or that the face selection of its point-data record selects.
 pub(crate) fn direct_hole_start_face(
     scope: &DesignParameterScope,
     operands: &[DesignFaceOperand],
-) -> Option<(u32, DesignPlacementFace)> {
+) -> Option<(u32, i64, StartFaceEvidence)> {
     let operand = operands.get(direct_hole_operand_position(scope, operands)?)?;
-    Some((operand.record_index(), operand.placement_face?))
+    let (slot, evidence) = match operand.placement_face {
+        Some(placed) => (placed.slot, placed.evidence()),
+        None => (
+            named_start::selected_face(scope, operands)?,
+            StartFaceEvidence::Stated,
+        ),
+    };
+    Some((operand.record_index(), slot, evidence))
 }
 
 #[cfg(test)]
@@ -880,7 +908,7 @@ fn requests(
     for (position, scope) in scopes.iter().enumerate() {
         let selected = [
             hole_start_face(scope, scope_histories).map(|(slot, _)| slot),
-            direct_hole_start_face(scope, sources.faces).map(|(_, placed)| placed.slot),
+            direct_hole_start_face(scope, sources.faces).map(|(_, slot, _)| slot),
         ];
         if let Some(state) = scope.previous_history_state_id() {
             for slot in selected.into_iter().flatten() {
@@ -963,6 +991,7 @@ fn edge(
     })
 }
 
+pub(super) mod named_start;
 mod plain_edges;
 #[cfg(test)]
 mod tests;

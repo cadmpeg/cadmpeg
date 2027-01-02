@@ -10,9 +10,9 @@ crates/*/tests/golden/**/*.bin binary
 # The committed JSON Schemas are compared byte for byte with the derived ones.
 crates/cadmpeg-ir/schema/*.json text eol=lf
 
-# The USD schemas and their examples are compiled in, and tests search them for
-# text over several lines.
-crates/cadmpeg-codec-usd/schemas/**/*.usda text eol=lf
+# The USD schemas, their examples and the test scenes are compiled in, and tests
+# search them for text over several lines.
+crates/cadmpeg-codec-usd/**/*.usda text eol=lf
 
 # Fixture inputs are read as bytes and decoded, so conversion changes the
 # decode, not just the file. IGES cards are 80 columns wide and its reader

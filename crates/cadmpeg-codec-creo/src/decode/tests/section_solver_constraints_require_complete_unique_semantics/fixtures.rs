@@ -70,7 +70,7 @@ pub(super) fn base_definition() -> crate::feature::definitions::FeatureDefinitio
     };
     let relations = crate::feature::definitions::FeatureRelationTable {
         rows_end: None,
-        declared_count: 3,
+        declared_count: 1,
         entity_ref: None,
         rows: vec![crate::feature::definitions::FeatureRelation {
             relation_id: 8,

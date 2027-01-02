@@ -98,7 +98,14 @@ const PARTS: Parts = [
     ],
 ];
 
-fn operand(record: u32, suffix: u32, parts: Option<&Parts>) -> DesignSketchProfileOperand {
+/// An operand that selects the open ring, which also names the curves `lost`,
+/// and the slot of `parts`.
+fn operand(
+    record: u32,
+    suffix: u32,
+    parts: Option<&Parts>,
+    lost: &[Stored],
+) -> DesignSketchProfileOperand {
     let ring = |ordinal: u32, entries: &[Stored]| {
         let members = entries
             .iter()
@@ -116,7 +123,7 @@ fn operand(record: u32, suffix: u32, parts: Option<&Parts>) -> DesignSketchProfi
             "hole": false,
         })
     };
-    let mut regions = vec![ring(0, &OPEN_RING)];
+    let mut regions = vec![ring(0, &[&OPEN_RING[..], lost].concat())];
     regions.extend(parts.map(|_| ring(1, &SLOT)));
     let atomic_regions = parts
         .into_iter()
@@ -143,6 +150,13 @@ fn operand(record: u32, suffix: u32, parts: Option<&Parts>) -> DesignSketchProfi
 /// The profiles and the loss codes of an Extrude whose first operand selects
 /// the open ring and the slot. Its second operand is on the Sketch `other`.
 fn read_operands(parts: &Parts, other: u32) -> (OperandProfiles, Vec<String>) {
+    read_all(vec![
+        operand(OPERAND, 42, Some(parts), &[]),
+        operand(OPERAND + 1, other, None, &[]),
+    ])
+}
+
+fn read_all(operands: Vec<DesignSketchProfileOperand>) -> (OperandProfiles, Vec<String>) {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
     let mut identities = Vec::new();
@@ -164,10 +178,6 @@ fn read_operands(parts: &Parts, other: u32) -> (OperandProfiles, Vec<String>) {
         origin: None,
         profiles: Vec::new(),
     }];
-    let operands = vec![
-        operand(OPERAND, 42, Some(parts)),
-        operand(OPERAND + 1, other, None),
-    ];
     let scope = DesignParameterScope::try_empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
@@ -292,4 +302,35 @@ fn an_operand_charges_what_its_reading_skips_and_assumes() {
 fn operands_on_one_sketch_are_no_separate_operands() {
     let (profiles, codes) = read_operands(&PARTS, 42);
     assert!(profiles.is_empty() && codes.is_empty(), "{codes:?}");
+}
+
+/// The ring names the curve 99, which the Sketch does not hold.
+#[test]
+fn an_operand_ring_that_closes_without_a_lost_curve_is_read_with_a_loss() {
+    let (profiles, codes) = read_all(vec![
+        operand(OPERAND, 42, None, &[(99, false, [1, 1])]),
+        operand(OPERAND + 1, 43, None, &[]),
+    ]);
+    let PlanarProfileRef::SketchRegions { regions, .. } =
+        &profiles[&("stream".to_owned(), OPERAND)]
+    else {
+        panic!("regions");
+    };
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = regions.as_slice()
+    else {
+        panic!("one trimmed region: {regions:?}");
+    };
+    assert!(hole_boundaries.is_empty());
+    assert_eq!(
+        curves_of(outer_boundary),
+        BTreeSet::from([INNER, OUTER, HIGH, LOW])
+    );
+    let stale = F3dLossCode::FeatureProfileRegionIdentitiesStale.kind();
+    assert!(
+        codes.iter().any(|code| code == stale.local_code()),
+        "{codes:?}"
+    );
 }

@@ -187,7 +187,7 @@ fn read_among(
             record_index: RECORD,
             name,
         }],
-        &[authored_timeline(STREAM, &[1, 2])],
+        crate::design::test_support::order_of(&[authored_timeline(STREAM, &[1, 2])]),
         &histories,
         scope_histories,
         &model_blobs
@@ -392,7 +392,7 @@ fn point_limit(bound: Option<&str>, tokens: &[&str], reference: i64) -> DesignDa
                 locus: DatumLocus::Unplaced,
             }),
         }],
-        &[authored_timeline(STREAM, &[1])],
+        crate::design::test_support::order_of(&[authored_timeline(STREAM, &[1])]),
         &histories,
         &scope_histories,
         &[],

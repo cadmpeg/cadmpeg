@@ -68,6 +68,7 @@ fn a_guide_rail_sweep_states_its_scaling_or_charges_it() {
                     offset: 138,
                 }),
                 profile_scaling: stored,
+                guide_faces: None,
                 chain_selection: None,
                 solid_flag: None,
             }),
@@ -124,6 +125,7 @@ fn joining_sweep(bodies: &[(u32, u32)]) -> Stated {
     *slot = Some(DesignSweepScope {
         construction: Some(DesignSweepConstruction {
             profile_scaling: None,
+            guide_faces: None,
             operation: DesignExtrudeOperation::Join,
             operation_offset: 0,
             values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.0, 0.0]).to_vec(),
@@ -195,6 +197,7 @@ fn railed(values: [f64; 6]) -> Document {
                 offset: 138,
             }),
             profile_scaling: Some(DesignSweepProfileScaling::None),
+            guide_faces: None,
             chain_selection: None,
             solid_flag: None,
         }),
@@ -225,6 +228,29 @@ fn a_fraction_out_of_range_is_charged() {
         assert_eq!(sweep.extent.unwrap().along.is_none(), on_path, "{values:?}");
         let guide = sweep.guides[0].extent.as_ref().unwrap();
         assert_eq!(guide.against.is_none(), on_rail, "{values:?}");
+    }
+}
+
+#[test]
+fn a_parameter_states_an_end_past_the_path() {
+    for (value, stated_past) in [(1.5, true), (-0.5, false)] {
+        let document = railed([value, 0.0, 1.0, 0.0, 0.0, 0.0]).parameter(
+            "AlongDistance",
+            ValueKind::Quantity(Quantity::REAL),
+            ParameterValue::Number(real(value)),
+        );
+        let stated = place_last_parameter(document, 30, value).stated();
+        assert_eq!(stated.lost("a fraction of the path"), !stated_past);
+        let FeatureOperation::Sweep(sweep) = stated.operation else {
+            panic!("expected a sweep")
+        };
+        let along = sweep.extent.unwrap().along;
+        assert_eq!(
+            matches!(along, Some(Dimension::Parameter(_))),
+            stated_past,
+            "{along:?}"
+        );
+        assert_eq!(along.is_none(), !stated_past);
     }
 }
 
@@ -280,4 +306,45 @@ fn a_computed_twist_or_taper_of_zero_charges_its_parameter() {
             assert_eq!(sweep.controls.scaling, taper);
         }
     }
+}
+
+#[test]
+fn a_path_role_group_that_the_scope_names_as_guide_faces_is_the_guide_surface() {
+    let mut scope = scope(DesignFeatureKind::Sweep);
+    let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
+        panic!("sweep scope")
+    };
+    *slot = Some(DesignSweepScope {
+        construction: Some(DesignSweepConstruction {
+            operation: DesignExtrudeOperation::Join,
+            operation_offset: 0,
+            values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.0, 0.0]).to_vec(),
+            record_indexes: (30..36).collect(),
+            value_offsets: Vec::new(),
+            orientation: None,
+            profile_scaling: None,
+            guide_faces: Some(104),
+            chain_selection: None,
+            solid_flag: None,
+        }),
+        sweep_profile: None,
+    });
+    let stated = Document::new([scope])
+        .groups([
+            group(0, 100, &[101], DesignOperandRole::PROFILE),
+            group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
+            group(2, 104, &[105, 106], DesignOperandRole::ROLE_0X5),
+        ])
+        .stated();
+    assert!(!stated.lost("the orientation"));
+    assert!(!stated.lost("the profile scaling of the guide rail"));
+    let FeatureOperation::Sweep(sweep) = stated.operation else {
+        panic!("expected a sweep")
+    };
+    assert!(sweep.guides.is_empty());
+    assert_eq!(names(&sweep.path), [103]);
+    let Some(SweepOrientation::Surface(faces)) = &sweep.controls.orientation else {
+        panic!("expected a guide surface")
+    };
+    assert_eq!(names(faces), [105, 106]);
 }

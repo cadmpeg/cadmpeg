@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::records::feature::scope_layout::sole;
+use crate::records::topology::body_recipe::DesignBodyLink;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
@@ -1578,6 +1579,9 @@ pub struct AsmHistoricalBodyDesignLink {
     /// The group of the link states a length other than that of its Design id.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub length_assumed: bool,
+    /// The links of the body before this one, in the order of their ordinals.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<DesignBodyLink>,
 }
 
 /// Stable axis-bearing curve carrier value in one historical B-rep state.
@@ -2547,6 +2551,28 @@ mod tests {
     }
 
     #[test]
+    fn a_rows_delta_of_tags_changes_no_shape() {
+        use super::{AsmHistoricalEntityTags, AsmHistoricalPickTags, AsmHistoricalRowsDelta};
+
+        let mut rows = AsmHistoricalRowsDelta::default();
+        assert!(rows.changes_tags_alone());
+        rows.pick_tags.set.push(AsmHistoricalPickTags {
+            entity_ref: 7,
+            entity_kind: crate::records::topology::body_recipe::AsmHistoricalEntityKind::Edge,
+            picks: vec![3],
+        });
+        rows.persistent_subentity_tags
+            .set
+            .push(AsmHistoricalEntityTags {
+                entity_ref: 7,
+                tags: Vec::new(),
+            });
+        assert!(rows.changes_tags_alone());
+        rows.point_positions.removed.push(9);
+        assert!(!rows.changes_tags_alone());
+    }
+
+    #[test]
     fn delta_state_wire_contains_only_transition_topology() {
         let wire = r#"{"id":"state","parent":"history","byte_offset":0,"state_id":1,"version_flag":1,"state_flag":0,"node_index":1,"owner_ref":0,"bulletin_boards":[],"records":[]}"#;
         let state: AsmDeltaState = serde_json::from_str(wire).unwrap();
@@ -2729,6 +2755,71 @@ pub struct AsmHistoricalRowsDelta {
     pub edge_samples: AsmHistoricalRowDelta<AsmHistoricalEdgeSample>,
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
     pub face_samples: AsmHistoricalRowDelta<AsmHistoricalFaceSample>,
+}
+
+impl AsmHistoricalRowsDelta {
+    /// Whether no row changes, other than the tags that the attributes of faces
+    /// and edges store.
+    pub fn changes_tags_alone(&self) -> bool {
+        let Self {
+            face_envelopes: _,
+            edge_envelopes: _,
+            persistent_subentity_tags: _,
+            pick_tags: _,
+            surface_repeats,
+            curve_repeats,
+            surface_radii,
+            surface_cylinders,
+            surface_planes,
+            surface_cones,
+            surface_axes,
+            curve_axes,
+            body_regions,
+            region_shells,
+            shell_faces,
+            shell_wire_edges,
+            shell_free_vertices,
+            body_design_links,
+            face_loops,
+            loop_coedges,
+            coedge_topology,
+            edge_vertices,
+            face_surfaces,
+            face_senses,
+            vertex_points,
+            edge_curves,
+            coedge_pcurves,
+            point_positions,
+            edge_samples,
+            face_samples,
+        } = self;
+        surface_repeats.is_empty()
+            && curve_repeats.is_empty()
+            && surface_radii.is_empty()
+            && surface_cylinders.is_empty()
+            && surface_planes.is_empty()
+            && surface_cones.is_empty()
+            && surface_axes.is_empty()
+            && curve_axes.is_empty()
+            && body_regions.is_empty()
+            && region_shells.is_empty()
+            && shell_faces.is_empty()
+            && shell_wire_edges.is_empty()
+            && shell_free_vertices.is_empty()
+            && body_design_links.is_empty()
+            && face_loops.is_empty()
+            && loop_coedges.is_empty()
+            && coedge_topology.is_empty()
+            && edge_vertices.is_empty()
+            && face_surfaces.is_empty()
+            && face_senses.is_empty()
+            && vertex_points.is_empty()
+            && edge_curves.is_empty()
+            && coedge_pcurves.is_empty()
+            && point_positions.is_empty()
+            && edge_samples.is_empty()
+            && face_samples.is_empty()
+    }
 }
 
 impl AsmHistoricalRow for AsmHistoricalEntityTags {
