@@ -26,7 +26,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::acds::AcdsStorage;
 use crate::entities::solids::decode_acis::{
-    decode_acis_stream, omit_inconsistent_pcurves, DrawingScale,
+    decode_acis_stream, omit_inconsistent_pcurves, DrawingScale, SolidSink,
 };
 use crate::entities::solids::history::SolidHistoryData;
 use crate::entities::solids::parser::{AcisPayload, SolidEntityData};
@@ -216,8 +216,7 @@ pub(crate) fn map_solids(
                     mm_per_unit,
                     units_unstated,
                 },
-                losses,
-                given_up,
+                SolidSink { losses, given_up },
             )?;
 
             let Some(summary) = summary else {

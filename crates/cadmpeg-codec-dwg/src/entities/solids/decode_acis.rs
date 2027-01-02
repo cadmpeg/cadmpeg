@@ -45,6 +45,12 @@ pub(crate) struct DrawingScale {
     pub(crate) units_unstated: bool,
 }
 
+/// Output sinks for decoding a single ACIS/ASM stream.
+pub(crate) struct SolidSink<'a> {
+    pub(crate) losses: &'a mut Vec<LossNote>,
+    pub(crate) given_up: &'a mut Vec<GivenUpPart>,
+}
+
 /// Decodes one SAT v1 or SAB v2 payload through `cadmpeg-asm` and transfers its
 /// neutral topology and geometry into `ir`.
 pub(crate) fn decode_acis_stream(
@@ -54,9 +60,9 @@ pub(crate) fn decode_acis_stream(
     kind: SolidEntityKind,
     payload: &AcisPayload,
     drawing_scale: DrawingScale,
-    losses: &mut Vec<LossNote>,
-    given_up: &mut Vec<GivenUpPart>,
+    sink: SolidSink<'_>,
 ) -> Result<Option<DecodedStreamSummary>, CodecError> {
+    let SolidSink { losses, given_up } = sink;
     let drawing_mm_per_unit = drawing_scale.mm_per_unit;
     let drawing_units_unstated = drawing_scale.units_unstated;
     let bytes = match payload {

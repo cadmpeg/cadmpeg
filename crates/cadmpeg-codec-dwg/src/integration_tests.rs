@@ -1277,13 +1277,11 @@ fn part_scoped_refusal_keeps_session_alive_and_preserves_header() {
     let mut ir = cadmpeg_ir::CadIr::empty();
     let mut losses = Vec::new();
     let mut given_up = Vec::new();
-    let sat = b"400 0 1 0\n\
-body $-1 $1 $-1 $-1 #\n\
-lump $-1 $-1 $2 $0 #\n\
-shell $-1 $-1 $-1 $3 $-1 $1 #\n\
-face $-1 $-1 $-1 $2 $-1 $4 forward single #\n\
-sphere-surface $-1 0 0 0 5 1 0 0 0 0 1 forward_v I I I I #\n\
-End-of-ACIS-data\n"
+    let sat = b"23200 0 2 2 \n\
+16 cadmpeg-test-app 15 ASM 232.0.0 ANY 24 Fri Jul 17 14:46:47 2026 \n\
+1 1e-06 1.0e-10 \n\
+spline $-1 -1 $-1 forward { cyl_spl_sur 0 intcurve forward { int_int_cur 0 full nubs 1 open 2 0 2 1 2 0 0 0 1 0 0 2 0 0 3 0 0 0 spline forward } } #\n\
+End-of-ASM-data \n"
         .to_vec();
     let outcome = crate::entities::solids::decode_acis::decode_acis_stream(
         &ctx,
@@ -1295,23 +1293,27 @@ End-of-ACIS-data\n"
             mm_per_unit: 1.0,
             units_unstated: false,
         },
-        &mut losses,
-        &mut given_up,
+        crate::entities::solids::decode_acis::SolidSink {
+            losses: &mut losses,
+            given_up: &mut given_up,
+        },
     )
     .expect("part-scoped refusal inside ACIS decode must not abort session");
+    assert!(outcome.is_none());
     assert!(
         ctx.resource_refusal().is_none(),
         "LimitScope::Part must not leak fuse onto DecodeContext"
     );
-    if outcome.is_none() {
-        assert!(
-            !given_up.is_empty()
-                || losses
-                    .iter()
-                    .any(|n| DwgLossCode::AcisDecodeFailed.matches(n)),
-            "failed ACIS stream must record a given-up part or loss"
-        );
-    }
+    assert!(
+        !given_up.is_empty(),
+        "part-scoped refusal inside ACIS stream must record a given-up part"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|n| DwgLossCode::AcisDecodeFailed.matches(n)),
+        "part-scoped refusal inside ACIS stream must record AcisDecodeFailed"
+    );
     ctx.finish_session().unwrap();
 }
 
