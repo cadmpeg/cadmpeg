@@ -145,8 +145,9 @@ mod budget {
                 Self::Entities => limits.max_entities = 0,
                 Self::RecursionDepth => limits.max_recursion_depth = 0,
                 Self::DecompressedBytes => {
+                    // Starve the session-wide ceiling rather than per-expand (LimitScope::Part),
+                    // which codecs isolate per stream via DecodeContext::run_part.
                     limits.max_decompressed_bytes_total = 0;
-                    limits.max_decompressed_bytes_per_expand = 0;
                 }
                 Self::RetainedBytes => limits.max_retained_bytes = 0,
             }
