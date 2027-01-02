@@ -854,3 +854,1060 @@ fn a_changed_face_colour_keeps_the_stored_history() {
     let written = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     crate::test_support::design::feature(written.ir(), "Boss");
 }
+
+fn shared_spun_profile_body(profile_range: [f64; 2]) -> Vec<u8> {
+    let mut nodes = triangle_sheet(&[
+        Triangle::at(10, [1.0, 0.0, 0.0]).on_surface(180),
+        Triangle::at(210, [10.0, 0.0, 0.0]).on_surface(999),
+    ]);
+    nodes.spun_surface(180, 70, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let mut body = nodes.stream_body();
+    let tail = body.len() - 4;
+    body[tail - 48..tail - 40].copy_from_slice(&profile_range[0].to_be_bytes());
+    body[tail - 40..tail - 32].copy_from_slice(&profile_range[1].to_be_bytes());
+    body
+}
+
+#[test]
+fn editing_a_spun_profile_copy_keeps_the_spun_surface_and_other_carriers() {
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
+    use cadmpeg_parasolid::xt::node_kind::NodeKind;
+    use cadmpeg_parasolid::xt::topology::Graph;
+
+    let body = shared_spun_profile_body([0.0, 1.0]);
+    let decoded = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(&body))),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    let source_records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
+    let image = source_records
+        .iter()
+        .find(|record| record.id.as_str() == crate::SOURCE_IMAGE_ID)
+        .and_then(|record| record.data)
+        .unwrap();
+    let before_scan = crate::test_support::container::scan(image);
+    let before_partition = before_scan
+        .blocks
+        .iter()
+        .find(|block| block.section.name() == Some("Contents/Config-0-Partition"))
+        .unwrap()
+        .payload
+        .clone();
+    let before_graph = Graph::parse(&before_partition, &ParasolidFixedLayout);
+    let before_spun = before_graph.spun_surfaces();
+    assert_eq!(before_spun.len(), 1);
+    assert_eq!(before_spun[0].profile_range, Some([0.0, 1.0]));
+    let spun_node = before_graph.of_kind(NodeKind::SpunSurface).next().unwrap();
+    assert_eq!(spun_node.kind(), NodeKind::SpunSurface);
+
+    let mut edited = decoded.ir().clone();
+    let annotations = &decoded.source_fidelity().annotations;
+    let copy_id = {
+        let copy = edited
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|curve| curve.parameter_range.is_some())
+            .expect("SPUN_SURF creates a bounded copy of the shared profile curve");
+        assert_eq!(
+            annotations.provenance[copy.id.as_str()].offset,
+            Some(u64::try_from(spun_node.pos()).unwrap())
+        );
+        let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &mut copy.geometry else {
+            panic!("expected a line copy");
+        };
+        let origin = cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            2000.0, 3000.0, 4000.0,
+        ))
+        .unwrap();
+        let direction = cadmpeg_ir::scalar::UnitVector3::X_AXIS;
+        *line = cadmpeg_ir::geometry::analytic::LineCurve::new(origin, direction);
+        copy.id.clone()
+    };
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let input = SourceInput::new(image);
+    let source = Some((input.image(&ctx).unwrap(), decoded.ir()));
+    let patched = super::patch_partition(&edited, annotations, source, &ctx).unwrap();
+    assert!(
+        patched.is_none(),
+        "a copy whose row names a SPUN_SURF must not be patched at that position"
+    );
+
+    let mut encoded = Vec::new();
+    let report = crate::test_support::plan_fixture_with_native_envelope(
+        cadmpeg_ir::codec::write::EncodeInput::new(&edited, Some(decoded.source_fidelity())),
+        cadmpeg_ir::codec::write::target::TargetRequest::Unnamed,
+    )
+    .unwrap()
+    .write_to(&mut encoded)
+    .unwrap();
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::SldprtLossCode::WriterBodiesOmitted.kind()),
+        "expected WriterBodiesOmitted for the body on the untyped surface; got {:?}",
+        report.losses.iter().map(|l| &l.code).collect::<Vec<_>>()
+    );
+    let after_scan = crate::test_support::container::scan(&encoded);
+    let after_partition = &after_scan
+        .blocks
+        .iter()
+        .find(|block| block.section.name() == Some("Contents/Config-0-Partition"))
+        .unwrap()
+        .payload;
+    let after_graph = Graph::parse(after_partition, &ParasolidFixedLayout);
+    let after_spun = after_graph.spun_surfaces();
+    assert_eq!(after_spun.len(), 1);
+    assert_eq!(after_spun[0].profile_range, before_spun[0].profile_range);
+    assert_eq!(after_spun[0].axis.as_raw(), before_spun[0].axis.as_raw());
+    assert_eq!(
+        after_spun[0].full_revolution,
+        before_spun[0].full_revolution
+    );
+
+    let regenerated = SldprtCodec
+        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+        .unwrap();
+    let regen_geom = &regenerated.ir().geometry;
+    assert_eq!(regen_geom.bodies.len(), 1);
+    assert_eq!(regen_geom.faces.len(), 1);
+    let expected_copy = edited
+        .geometry
+        .curves
+        .iter()
+        .find(|c| c.id == copy_id)
+        .unwrap();
+    assert!(
+        regen_geom.curves.iter().any(|curve| {
+            curve.parameter_range == expected_copy.parameter_range
+                && curve.geometry == expected_copy.geometry
+        }),
+        "regenerated SPUN_SURF profile copy must carry the edited line geometry and original range"
+    );
+    let spun_body_points = [
+        cadmpeg_ir::math::Point3::new(1000.0, 0.0, 0.0),
+        cadmpeg_ir::math::Point3::new(2000.0, 0.0, 0.0),
+        cadmpeg_ir::math::Point3::new(1000.0, 1000.0, 0.0),
+    ];
+    for pos in spun_body_points {
+        assert!(
+            regen_geom
+                .points
+                .iter()
+                .any(|point| point.position().get() == pos),
+            "missing SPUN_SURF body point {pos:?}"
+        );
+    }
+    let spun_body_lines = decoded
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .filter(|curve| curve.id != copy_id && curve.parameter_range.is_none())
+        .filter(|curve| {
+            let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &curve.geometry else {
+                return false;
+            };
+            line.origin().get().x < 5000.0
+        });
+    for original in spun_body_lines {
+        assert!(
+            regen_geom.curves.iter().any(|curve| {
+                curve.parameter_range.is_none() && curve.geometry == original.geometry
+            }),
+            "original line changed: {}",
+            original.id
+        );
+    }
+}
+
+fn renote_offset(
+    annotations: &cadmpeg_ir::Annotations,
+    id: &str,
+    offset: usize,
+) -> cadmpeg_ir::Annotations {
+    let stated = &annotations.provenance[id];
+    let stream = cadmpeg_ir::annotations::StreamHandle::new(
+        cadmpeg_ir::StreamName::try_from(stated.stream().to_owned()).unwrap(),
+    );
+    let mut builder = cadmpeg_ir::AnnotationBuilder::resume(annotations.clone());
+    builder.note(
+        crate::annotations::native_key(id).unwrap(),
+        &stream,
+        Some(u64::try_from(offset).unwrap()),
+        stated.tag.as_deref(),
+    );
+    builder.build()
+}
+
+fn partition_bytes(image: &[u8]) -> Vec<u8> {
+    crate::test_support::container::scan(image)
+        .blocks
+        .iter()
+        .find(|block| block.section.name() == Some("Contents/Config-0-Partition"))
+        .unwrap()
+        .payload
+        .clone()
+}
+
+fn changed_byte_indices(before: &[u8], after: &[u8]) -> Vec<usize> {
+    assert_eq!(before.len(), after.len());
+    before
+        .iter()
+        .zip(after.iter())
+        .enumerate()
+        .filter_map(|(index, (a, b))| (a != b).then_some(index))
+        .collect()
+}
+
+fn decode_body(body: &[u8]) -> (EditableDecodeResult, Vec<u8>) {
+    let decoded = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(body))),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    let records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
+    let image = records
+        .iter()
+        .find(|record| record.id.as_str() == crate::SOURCE_IMAGE_ID)
+        .and_then(|record| record.data)
+        .unwrap()
+        .to_vec();
+    (decoded, image)
+}
+
+fn edited_line(
+    line: &cadmpeg_ir::geometry::analytic::LineCurve,
+    origin_y: f64,
+) -> cadmpeg_ir::geometry::analytic::LineCurve {
+    let mut origin = line.origin().get();
+    origin.y = origin_y;
+    cadmpeg_ir::geometry::analytic::LineCurve::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(origin).unwrap(),
+        line.direction(),
+    )
+}
+
+fn edited_plane(
+    plane: &cadmpeg_ir::geometry::analytic::PlaneSurface,
+    origin_x: f64,
+) -> cadmpeg_ir::geometry::analytic::PlaneSurface {
+    let mut origin = plane.origin().get();
+    origin.x = origin_x;
+    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+        origin,
+        *plane.frame().axis().as_raw(),
+        *plane.frame().reference().as_raw(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn native_patch_refuses_row_pointing_to_another_node_kind() {
+    use cadmpeg_ir::geometry::{
+        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
+    use cadmpeg_parasolid::xt::node_kind::NodeKind;
+    use cadmpeg_parasolid::xt::topology::Graph;
+
+    let body = triangle_sheet(&[
+        Triangle::at(10, [0.0; 3]),
+        Triangle::at(210, [10.0, 0.0, 0.0]).on_surface(999),
+    ])
+    .stream_body();
+    let (decoded, image) = decode_body(&body);
+    let annotations = &decoded.source_fidelity().annotations;
+    let payload = partition_bytes(&image);
+    let graph = Graph::parse(&payload, &ParasolidFixedLayout);
+    let plane_pos = graph.of_kind(NodeKind::Plane).next().unwrap().pos();
+    let line_pos = graph.of_kind(NodeKind::Line).next().unwrap().pos();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let input = SourceInput::new(&image);
+    let source = Some((input.image(&ctx).unwrap(), decoded.ir()));
+
+    let mut line_edited = decoded.ir().clone();
+    let line_id = {
+        let curve = line_edited
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|c| {
+                matches!(
+                    c.geometry,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+                )
+            })
+            .unwrap();
+        let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &mut curve.geometry else {
+            panic!("expected line");
+        };
+        *line = edited_line(line, 250.0);
+        curve.id.clone()
+    };
+    let wrong_line_row = renote_offset(annotations, line_id.as_str(), plane_pos);
+    assert!(
+        super::patch_partition(&line_edited, &wrong_line_row, source, &ctx)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut plane_edited = decoded.ir().clone();
+    let plane_id = {
+        let surface = plane_edited
+            .geometry
+            .surfaces
+            .iter_mut()
+            .find(|s| {
+                matches!(
+                    s.geometry,
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+                )
+            })
+            .unwrap();
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &mut surface.geometry
+        else {
+            panic!("expected plane");
+        };
+        *plane = edited_plane(plane, 50.0);
+        surface.id.clone()
+    };
+    let wrong_plane_row = renote_offset(annotations, plane_id.as_str(), line_pos);
+    assert!(
+        super::patch_partition(&plane_edited, &wrong_plane_row, source, &ctx)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut both_edited = decoded.ir().clone();
+    {
+        let curve = both_edited
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|c| c.id == line_id)
+            .unwrap();
+        let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &mut curve.geometry else {
+            panic!("expected line");
+        };
+        *line = edited_line(line, 250.0);
+        let surface = both_edited
+            .geometry
+            .surfaces
+            .iter_mut()
+            .find(|s| s.id == plane_id)
+            .unwrap();
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &mut surface.geometry
+        else {
+            panic!("expected plane");
+        };
+        *plane = edited_plane(plane, 50.0);
+    }
+    assert!(
+        super::patch_partition(&both_edited, &wrong_plane_row, source, &ctx)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut nurbs_nodes = triangle_sheet(&[
+        Triangle::at(10, [0.0; 3])
+            .on_surface(180)
+            .with_curves([170, 71, 72]),
+        Triangle::at(210, [10.0, 0.0, 0.0]).on_surface(999),
+    ]);
+    triangle_line(&mut nurbs_nodes, 10, [0.0; 3], 1);
+    triangle_line(&mut nurbs_nodes, 10, [0.0; 3], 2);
+    nurbs_nodes
+        .nurbs_curve(
+            170,
+            171,
+            2,
+            &[[0.0, 0.0, 0.0], [0.5, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            &[0.0, 1.0],
+            &[3, 3],
+        )
+        .nurbs_surface(
+            180,
+            181,
+            ([1, 1], [2, 2]),
+            &[
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.5],
+            ],
+            [&[0.0, 1.0], &[0.0, 1.0]],
+            [&[2, 2], &[2, 2]],
+        );
+    let (ndecoded, nimage) = decode_body(&nurbs_nodes.stream_body());
+    let nann = &ndecoded.source_fidelity().annotations;
+    let npayload = partition_bytes(&nimage);
+    let ngraph = Graph::parse(&npayload, &ParasolidFixedLayout);
+    let nline_pos = ngraph.of_kind(NodeKind::Line).next().unwrap().pos();
+    let ninput = SourceInput::new(&nimage);
+    let nsource = Some((ninput.image(&ctx).unwrap(), ndecoded.ir()));
+
+    let mut nc_edited = ndecoded.ir().clone();
+    let nc_id = {
+        let curve = nc_edited
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|c| {
+                matches!(
+                    c.geometry,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
+                )
+            })
+            .unwrap();
+        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = &mut curve.geometry else {
+            panic!("expected nurbs curve");
+        };
+        nurbs
+            .try_map_control_points(|index, pole| {
+                let mut p = pole.get();
+                if index == 1 {
+                    p.y = 2000.0;
+                }
+                cadmpeg_ir::scalar::FinitePoint3::new(p).ok_or_else(|| {
+                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure("non-finite".into())
+                })
+            })
+            .unwrap();
+        curve.id.clone()
+    };
+    let wrong_nc_row = renote_offset(nann, nc_id.as_str(), nline_pos);
+    assert!(
+        super::patch_partition(&nc_edited, &wrong_nc_row, nsource, &ctx)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut ns_edited = ndecoded.ir().clone();
+    let ns_id = {
+        let surface = ns_edited
+            .geometry
+            .surfaces
+            .iter_mut()
+            .find(|s| {
+                matches!(
+                    s.geometry,
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+                )
+            })
+            .unwrap();
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = &mut surface.geometry
+        else {
+            panic!("expected nurbs surface");
+        };
+        nurbs
+            .try_map_control_points(|index, pole| {
+                let mut p = pole.get();
+                if index == 3 {
+                    p.z = 900.0;
+                }
+                cadmpeg_ir::scalar::FinitePoint3::new(p).ok_or_else(|| {
+                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure("non-finite".into())
+                })
+            })
+            .unwrap();
+        surface.id.clone()
+    };
+    let wrong_ns_row = renote_offset(nann, ns_id.as_str(), nline_pos);
+    assert!(
+        super::patch_partition(&ns_edited, &wrong_ns_row, nsource, &ctx)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn native_patch_handles_shared_point_row_edits() {
+    use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
+    use cadmpeg_parasolid::xt::node_kind::NodeKind;
+    use cadmpeg_parasolid::xt::topology::Graph;
+
+    let (decoded, image) = decode_body(&untyped_triangle_body());
+    let mut stored = decoded.ir().clone();
+    let shared_pos = stored.geometry.points[1].position();
+    stored.geometry.points[2].set_position(shared_pos);
+    let shared_id = stored.geometry.points[1].id.as_str().to_owned();
+    let copy_id = stored.geometry.points[2].id.as_str().to_owned();
+    let shared_offset = usize::try_from(
+        decoded.source_fidelity().annotations.provenance[shared_id.as_str()]
+            .offset
+            .unwrap(),
+    )
+    .unwrap();
+    let shared_annotations = renote_offset(
+        &decoded.source_fidelity().annotations,
+        copy_id.as_str(),
+        shared_offset,
+    );
+    let before_payload = partition_bytes(&image);
+    let graph = Graph::parse(&before_payload, &ParasolidFixedLayout);
+    let xyz_at = graph
+        .at_pos(shared_offset)
+        .filter(|node| node.kind() == NodeKind::Point)
+        .unwrap()
+        .point_coordinate_offset()
+        .unwrap();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let input = SourceInput::new(&image);
+    let source = Some((input.image(&ctx).unwrap(), &stored));
+    let moved_to = |x: f64| {
+        let mut p = shared_pos.get();
+        p.x = x;
+        cadmpeg_ir::scalar::FinitePoint3::new(p).unwrap()
+    };
+
+    let mut one_edited = stored.clone();
+    one_edited.geometry.points[2].set_position(moved_to(1250.0));
+    assert!(
+        super::patch_partition(&one_edited, &shared_annotations, source, &ctx)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut diff_edited = stored.clone();
+    diff_edited.geometry.points[1].set_position(moved_to(1250.0));
+    diff_edited.geometry.points[2].set_position(moved_to(1500.0));
+    assert!(
+        super::patch_partition(&diff_edited, &shared_annotations, source, &ctx)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut valid_plus_conflict = diff_edited;
+    let first = valid_plus_conflict.geometry.points[0].position().get();
+    valid_plus_conflict.geometry.points[0].set_position(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            first.x + 100.0,
+            first.y,
+            first.z,
+        ))
+        .unwrap(),
+    );
+    assert!(
+        super::patch_partition(&valid_plus_conflict, &shared_annotations, source, &ctx)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut both_alike = stored.clone();
+    both_alike.geometry.points[1].set_position(moved_to(1250.0));
+    both_alike.geometry.points[2].set_position(moved_to(1250.0));
+    let (_, patched) = super::patch_partition(&both_alike, &shared_annotations, source, &ctx)
+        .unwrap()
+        .expect("two records edited to the same value patch in place");
+    let changed = changed_byte_indices(&before_payload, &patched);
+    assert!(!changed.is_empty());
+    assert!(changed.iter().all(|&i| (xyz_at..xyz_at + 24).contains(&i)));
+    let regenerated = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(
+                    &patched[before_payload.len() - untyped_triangle_body().len()..],
+                ))),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(
+        regenerated.ir().geometry.points[0],
+        decoded.ir().geometry.points[0]
+    );
+    assert_eq!(
+        regenerated.ir().geometry.points[1].position().get().x,
+        1250.0
+    );
+    assert_eq!(
+        regenerated.ir().geometry.points[2],
+        decoded.ir().geometry.points[2]
+    );
+    assert_eq!(
+        regenerated.ir().geometry.curves,
+        decoded.ir().geometry.curves
+    );
+    assert_eq!(
+        regenerated.ir().geometry.surfaces,
+        decoded.ir().geometry.surfaces
+    );
+}
+
+#[test]
+fn native_patch_handles_shared_curve_row_edits() {
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
+    use cadmpeg_parasolid::xt::node_kind::NodeKind;
+    use cadmpeg_parasolid::xt::topology::Graph;
+
+    let body = untyped_triangle_body();
+    let (decoded, image) = decode_body(&body);
+    let mut stored = decoded.ir().clone();
+    let base_idx = stored
+        .geometry
+        .curves
+        .iter()
+        .position(|c| {
+            matches!(
+                c.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+            )
+        })
+        .unwrap();
+    let copy_idx = stored
+        .geometry
+        .curves
+        .iter()
+        .enumerate()
+        .position(|(i, c)| {
+            i != base_idx
+                && matches!(
+                    c.geometry,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+                )
+        })
+        .unwrap();
+    let base_geom = stored.geometry.curves[base_idx].geometry.clone();
+    let CurveGeometry::Solved(SolvedCurveGeometry::Line(base_line)) = base_geom.clone() else {
+        panic!("expected line");
+    };
+    stored.geometry.curves[copy_idx].geometry = base_geom;
+    stored.geometry.curves[copy_idx].parameter_range =
+        Some(cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 500.0]).unwrap());
+    let base_id = stored.geometry.curves[base_idx].id.as_str().to_owned();
+    let copy_id = stored.geometry.curves[copy_idx].id.as_str().to_owned();
+    let shared_offset = usize::try_from(
+        decoded.source_fidelity().annotations.provenance[base_id.as_str()]
+            .offset
+            .unwrap(),
+    )
+    .unwrap();
+    let shared_annotations = renote_offset(
+        &decoded.source_fidelity().annotations,
+        copy_id.as_str(),
+        shared_offset,
+    );
+    let before_payload = partition_bytes(&image);
+    let graph = Graph::parse(&before_payload, &ParasolidFixedLayout);
+    let line_node = graph
+        .at_pos(shared_offset)
+        .filter(|node| node.kind() == NodeKind::Line)
+        .unwrap();
+    let line_values_range = line_node.end() - 48..line_node.end();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let input = SourceInput::new(&image);
+    let source = Some((input.image(&ctx).unwrap(), &stored));
+
+    let mut one_edited = stored.clone();
+    one_edited.geometry.curves[copy_idx].geometry =
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(edited_line(&base_line, 250.0)));
+    assert!(
+        super::patch_partition(&one_edited, &shared_annotations, source, &ctx)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut diff_edited = stored.clone();
+    diff_edited.geometry.curves[base_idx].geometry =
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(edited_line(&base_line, 250.0)));
+    diff_edited.geometry.curves[copy_idx].geometry =
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(edited_line(&base_line, 500.0)));
+    assert!(
+        super::patch_partition(&diff_edited, &shared_annotations, source, &ctx)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut both_alike = stored.clone();
+    let target = CurveGeometry::Solved(SolvedCurveGeometry::Line(edited_line(&base_line, 250.0)));
+    both_alike.geometry.curves[base_idx].geometry = target.clone();
+    both_alike.geometry.curves[copy_idx].geometry = target.clone();
+    let (_, patched) = super::patch_partition(&both_alike, &shared_annotations, source, &ctx)
+        .unwrap()
+        .expect("two curve records edited to the same value patch in place");
+    let changed = changed_byte_indices(&before_payload, &patched);
+    assert!(!changed.is_empty());
+    assert!(changed.iter().all(|&i| line_values_range.contains(&i)));
+    let regenerated = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(
+                    &patched[before_payload.len() - body.len()..],
+                ))),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(regenerated.ir().geometry.curves[base_idx].geometry, target);
+    assert_eq!(
+        regenerated.ir().geometry.curves[copy_idx],
+        decoded.ir().geometry.curves[copy_idx]
+    );
+    assert_eq!(
+        regenerated.ir().geometry.points,
+        decoded.ir().geometry.points
+    );
+    assert_eq!(
+        regenerated.ir().geometry.surfaces,
+        decoded.ir().geometry.surfaces
+    );
+}
+
+#[test]
+fn native_patch_still_edits_unshared_line_circle_plane_and_nurbs_in_place() {
+    use cadmpeg_ir::geometry::{
+        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
+    use cadmpeg_parasolid::xt::node_kind::NodeKind;
+    use cadmpeg_parasolid::xt::topology::Graph;
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+
+    // Unshared line and plane.
+    let analytic_body = triangle_sheet(&[
+        Triangle::at(10, [0.0; 3]),
+        Triangle::at(210, [10.0, 0.0, 0.0]).on_surface(999),
+    ])
+    .stream_body();
+    let (decoded, image) = decode_body(&analytic_body);
+    let annotations = &decoded.source_fidelity().annotations;
+    let before = partition_bytes(&image);
+    let graph = Graph::parse(&before, &ParasolidFixedLayout);
+    let input = SourceInput::new(&image);
+    let source = Some((input.image(&ctx).unwrap(), decoded.ir()));
+
+    let mut line_ir = decoded.ir().clone();
+    let (line_id, new_line) = {
+        let curve = line_ir
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|c| {
+                matches!(
+                    c.geometry,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+                )
+            })
+            .unwrap();
+        let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &mut curve.geometry else {
+            panic!("expected line");
+        };
+        *line = edited_line(line, 12.0);
+        (curve.id.clone(), *line)
+    };
+    let line_off =
+        usize::try_from(annotations.provenance[line_id.as_str()].offset.unwrap()).unwrap();
+    let line_node = graph
+        .at_pos(line_off)
+        .filter(|n| n.kind() == NodeKind::Line)
+        .unwrap();
+    let (_, patched) = super::patch_partition(&line_ir, annotations, source, &ctx)
+        .unwrap()
+        .expect("unshared line patches in place");
+    let changed = changed_byte_indices(&before, &patched);
+    assert!(!changed.is_empty());
+    assert!(changed
+        .iter()
+        .all(|&i| (line_node.end() - 48..line_node.end()).contains(&i)));
+    let regen = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(
+                    &patched[before.len() - analytic_body.len()..],
+                ))),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    assert!(regen.ir().geometry.curves.iter().any(|c| {
+        c.id == line_id && c.geometry == CurveGeometry::Solved(SolvedCurveGeometry::Line(new_line))
+    }));
+    assert_eq!(regen.ir().geometry.points, decoded.ir().geometry.points);
+    assert_eq!(regen.ir().geometry.surfaces, decoded.ir().geometry.surfaces);
+
+    let mut plane_ir = decoded.ir().clone();
+    let (plane_id, new_plane) = {
+        let surface = plane_ir
+            .geometry
+            .surfaces
+            .iter_mut()
+            .find(|s| {
+                matches!(
+                    s.geometry,
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+                )
+            })
+            .unwrap();
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &mut surface.geometry
+        else {
+            panic!("expected plane");
+        };
+        *plane = edited_plane(plane, 25.0);
+        (surface.id.clone(), *plane)
+    };
+    let plane_off =
+        usize::try_from(annotations.provenance[plane_id.as_str()].offset.unwrap()).unwrap();
+    let plane_node = graph
+        .at_pos(plane_off)
+        .filter(|n| n.kind() == NodeKind::Plane)
+        .unwrap();
+    let (_, patched) = super::patch_partition(&plane_ir, annotations, source, &ctx)
+        .unwrap()
+        .expect("unshared plane patches in place");
+    let changed = changed_byte_indices(&before, &patched);
+    assert!(!changed.is_empty());
+    assert!(changed
+        .iter()
+        .all(|&i| (plane_node.end() - 72..plane_node.end()).contains(&i)));
+    let regen = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(
+                    &patched[before.len() - analytic_body.len()..],
+                ))),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    assert!(regen.ir().geometry.surfaces.iter().any(|s| {
+        s.id == plane_id
+            && s.geometry == SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(new_plane))
+    }));
+    assert_eq!(regen.ir().geometry.points, decoded.ir().geometry.points);
+    assert_eq!(regen.ir().geometry.curves, decoded.ir().geometry.curves);
+
+    // Unshared circle beside untyped surface.
+    let mut circle_nodes = crate::test_support::parasolid::closed_edge_sheet(70, [1.0, 0.0, 0.0]);
+    circle_nodes
+        .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .circle(70, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
+        .body(1110, 1, 1111, 1112)
+        .region(1112, 1110, 1111, (1, 1), b'S')
+        .shell(1111, 1110, 1112, 210);
+    crate::test_support::parasolid::triangle_face(
+        &mut circle_nodes,
+        &Triangle::at(210, [10.0, 0.0, 0.0]).on_surface(999),
+        1111,
+    );
+    let circle_body = circle_nodes.stream_body();
+    let (cdecoded, cimage) = decode_body(&circle_body);
+    let cann = &cdecoded.source_fidelity().annotations;
+    let cbefore = partition_bytes(&cimage);
+    let cgraph = Graph::parse(&cbefore, &ParasolidFixedLayout);
+    let cinput = SourceInput::new(&cimage);
+    let csource = Some((cinput.image(&ctx).unwrap(), cdecoded.ir()));
+    let mut circle_ir = cdecoded.ir().clone();
+    let (circle_id, new_circle) = {
+        let curve = circle_ir
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|c| {
+                matches!(
+                    c.geometry,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+                )
+            })
+            .unwrap();
+        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = &mut curve.geometry else {
+            panic!("expected circle");
+        };
+        *circle = cadmpeg_ir::geometry::analytic::CircleCurve::new(
+            circle.center(),
+            *circle.frame(),
+            cadmpeg_ir::scalar::PositiveLength::new(2500.0).unwrap(),
+        );
+        (curve.id.clone(), *circle)
+    };
+    let circle_off = usize::try_from(cann.provenance[circle_id.as_str()].offset.unwrap()).unwrap();
+    let circle_node = cgraph
+        .at_pos(circle_off)
+        .filter(|n| n.kind() == NodeKind::Circle)
+        .unwrap();
+    let (_, cpatched) = super::patch_partition(&circle_ir, cann, csource, &ctx)
+        .unwrap()
+        .expect("unshared circle patches in place");
+    let changed = changed_byte_indices(&cbefore, &cpatched);
+    assert!(!changed.is_empty());
+    assert!(changed
+        .iter()
+        .all(|&i| (circle_node.end() - 80..circle_node.end()).contains(&i)));
+    let cregen = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(
+                    &cpatched[cbefore.len() - circle_body.len()..],
+                ))),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    assert!(cregen.ir().geometry.curves.iter().any(|c| {
+        c.id == circle_id
+            && c.geometry == CurveGeometry::Solved(SolvedCurveGeometry::Circle(new_circle))
+    }));
+    assert_eq!(cregen.ir().geometry.points, cdecoded.ir().geometry.points);
+    assert_eq!(
+        cregen.ir().geometry.surfaces,
+        cdecoded.ir().geometry.surfaces
+    );
+
+    // Unshared NURBS curve and surface beside untyped surface.
+    let mut nurbs_nodes = triangle_sheet(&[
+        Triangle::at(10, [0.0; 3])
+            .on_surface(180)
+            .with_curves([170, 71, 72]),
+        Triangle::at(210, [10.0, 0.0, 0.0]).on_surface(999),
+    ]);
+    triangle_line(&mut nurbs_nodes, 10, [0.0; 3], 1);
+    triangle_line(&mut nurbs_nodes, 10, [0.0; 3], 2);
+    nurbs_nodes
+        .nurbs_curve(
+            170,
+            171,
+            2,
+            &[[0.0, 0.0, 0.0], [0.5, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            &[0.0, 1.0],
+            &[3, 3],
+        )
+        .nurbs_surface(
+            180,
+            181,
+            ([1, 1], [2, 2]),
+            &[
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.5],
+            ],
+            [&[0.0, 1.0], &[0.0, 1.0]],
+            [&[2, 2], &[2, 2]],
+        );
+    let nurbs_body = nurbs_nodes.stream_body();
+    let (ndecoded, nimage) = decode_body(&nurbs_body);
+    let nann = &ndecoded.source_fidelity().annotations;
+    let nbefore = partition_bytes(&nimage);
+    let ninput = SourceInput::new(&nimage);
+    let nsource = Some((ninput.image(&ctx).unwrap(), ndecoded.ir()));
+
+    let mut nc_ir = ndecoded.ir().clone();
+    let (nc_id, new_nc) = {
+        let curve = nc_ir
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|c| {
+                matches!(
+                    c.geometry,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
+                )
+            })
+            .unwrap();
+        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = &mut curve.geometry else {
+            panic!("expected nurbs curve");
+        };
+        nurbs
+            .try_map_control_points(|index, pole| {
+                let mut p = pole.get();
+                if index == 1 {
+                    p.y = 2000.0;
+                }
+                cadmpeg_ir::scalar::FinitePoint3::new(p).ok_or_else(|| {
+                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure("non-finite".into())
+                })
+            })
+            .unwrap();
+        (curve.id.clone(), nurbs.clone())
+    };
+    let (_, nc_patched) = super::patch_partition(&nc_ir, nann, nsource, &ctx)
+        .unwrap()
+        .expect("unshared NURBS curve patches in place");
+    let nc_changed = changed_byte_indices(&nbefore, &nc_patched);
+    assert!(!nc_changed.is_empty());
+    assert!(nc_changed.last().unwrap() - nc_changed.first().unwrap() < 8);
+    let nc_regen = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(
+                    &nc_patched[nbefore.len() - nurbs_body.len()..],
+                ))),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    assert!(nc_regen.ir().geometry.curves.iter().any(|c| {
+        c.id == nc_id
+            && c.geometry == CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(new_nc.clone()))
+    }));
+    assert_eq!(nc_regen.ir().geometry.points, ndecoded.ir().geometry.points);
+    assert_eq!(
+        nc_regen.ir().geometry.surfaces,
+        ndecoded.ir().geometry.surfaces
+    );
+
+    let mut ns_ir = ndecoded.ir().clone();
+    let (ns_id, new_ns) = {
+        let surface = ns_ir
+            .geometry
+            .surfaces
+            .iter_mut()
+            .find(|s| {
+                matches!(
+                    s.geometry,
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+                )
+            })
+            .unwrap();
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = &mut surface.geometry
+        else {
+            panic!("expected nurbs surface");
+        };
+        nurbs
+            .try_map_control_points(|index, pole| {
+                let mut p = pole.get();
+                if index == 3 {
+                    p.z = 900.0;
+                }
+                cadmpeg_ir::scalar::FinitePoint3::new(p).ok_or_else(|| {
+                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure("non-finite".into())
+                })
+            })
+            .unwrap();
+        (surface.id.clone(), nurbs.clone())
+    };
+    let (_, ns_patched) = super::patch_partition(&ns_ir, nann, nsource, &ctx)
+        .unwrap()
+        .expect("unshared NURBS surface patches in place");
+    let ns_changed = changed_byte_indices(&nbefore, &ns_patched);
+    assert!(!ns_changed.is_empty());
+    assert!(ns_changed.last().unwrap() - ns_changed.first().unwrap() < 8);
+    let ns_regen = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&sldprt_with_body(
+                    &ns_patched[nbefore.len() - nurbs_body.len()..],
+                ))),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    assert!(ns_regen.ir().geometry.surfaces.iter().any(|s| {
+        s.id == ns_id
+            && s.geometry == SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(new_ns.clone()))
+    }));
+    assert_eq!(ns_regen.ir().geometry.points, ndecoded.ir().geometry.points);
+    assert_eq!(ns_regen.ir().geometry.curves, ndecoded.ir().geometry.curves);
+}
