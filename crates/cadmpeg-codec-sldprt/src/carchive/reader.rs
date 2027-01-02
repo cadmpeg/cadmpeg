@@ -897,7 +897,16 @@ pub(crate) struct WalkedDimension {
     pub(crate) applied: bool,
     /// The class of each operand handle and the slot that it names.
     pub(crate) operands: Vec<(String, Option<u16>)>,
+    /// For a distance between two operands, the number of the side of each at which an arc is
+    /// measured.
+    pub(crate) sides: Option<[u16; 2]>,
 }
+
+/// The numbers of the sides of an arc that a distance can be measured at.
+const SIDES: std::ops::RangeInclusive<u16> = 1..=3;
+
+/// How the class of each handle of a sketch entity ends.
+const HANDLE_SUFFIX: &str = "Handle";
 
 /// An offset dimension of a sketch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1702,6 +1711,8 @@ pub(crate) struct Reader<'b> {
     fr_ids: LayeredMap<usize, (u32, u32)>,
     active_face_refs: Vec<(usize, usize, Vec<Arc<WalkedFaceHop>>)>,
     strings: LayeredMap<usize, String>,
+    /// The strings that the objects of the earlier stream hold, by map index.
+    earlier_strings: Arc<std::collections::BTreeMap<u32, String>>,
     component_paths: LayeredMap<usize, Arc<ComponentPath>>,
     external_features: LayeredMap<usize, [Option<String>; 2]>,
     pub(crate) contexts: Vec<WalkedContext>,
@@ -1741,6 +1752,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     pub(crate) positions: LayeredMap<u32, usize>,
     declared_openings: LayeredMap<u32, [u8; OPENING_BYTES]>,
+    /// The passed objects that [`Self::shift_passed`] counted: the first index behind them and
+    /// their number, in the order of the indices.
+    passed_runs: Vec<(u32, u32)>,
     passed_indices: PassedIndices,
     pub(crate) profile_inputs: Vec<(String, String)>,
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
@@ -1893,7 +1907,7 @@ macro_rules! snapshot_fields {
 }
 
 snapshot_fields! {
-    fixed: [b, ctx, depth_stopped, passed_indices, stop_site, stop_open, stop_chamfer],
+    fixed: [b, ctx, earlier_strings, depth_stopped, passed_indices, stop_site, stop_open, stop_chamfer],
     copy: [
         p: usize,
         counter: u32,
@@ -1913,6 +1927,7 @@ snapshot_fields! {
         objs: ClassTable,
         known: ClassTable,
         declared_openings: LayeredMap<u32, [u8; OPENING_BYTES]>,
+        passed_runs: Vec<(u32, u32)>,
         st: super::rules::State,
         open: Vec<(Arc<str>, usize)>,
         ends: LayeredMap<usize, usize>,
@@ -2129,6 +2144,7 @@ impl<'b> Reader<'b> {
             scoped_face_refs: LayeredMap::default(),
             id_reps: LayeredMap::default(),
             strings: LayeredMap::default(),
+            earlier_strings: Arc::default(),
             component_paths: LayeredMap::default(),
             external_features: LayeredMap::default(),
             start_types: Vec::new(),
@@ -2161,6 +2177,7 @@ impl<'b> Reader<'b> {
             sheet_allowances: Vec::new(),
             positions: LayeredMap::default(),
             declared_openings: LayeredMap::default(),
+            passed_runs: Vec::new(),
             passed_indices: PassedIndices::Names,
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
@@ -2257,6 +2274,7 @@ impl<'b> Reader<'b> {
         let mut reader = Self::new(self.ctx, self.b, self.p, HashMap::new(), 0, self.ver);
         reader.restore(self.snapshot());
         reader.positions.clone_from(&self.positions);
+        reader.earlier_strings = Arc::clone(&self.earlier_strings);
         reader
     }
 
@@ -2725,8 +2743,10 @@ impl<'b> Reader<'b> {
     /// at that index: a class this stream declared below it whose body opening the six bytes after
     /// the tag are. The walk passed objects that its rules do not count, so the class takes the
     /// tag's index and every index from the one the declaration took moves by the difference
-    /// (sldprt.md §2.3). `None` where the map holds no class below the tag whose body opening those
-    /// bytes are, or where two of them state them.
+    /// (sldprt.md §2.3). Where two such classes state those bytes, [`Self::owned_shift`] chooses
+    /// between them. `None` where the map holds no class below the tag whose body opening those
+    /// bytes are, where the bytes do not choose one, or where an earlier tag showed passed objects
+    /// between the open object and the class.
     fn passed_class(&mut self, index: u32, at: usize) -> Option<Arc<str>> {
         if self.passed_indices == PassedIndices::Unread {
             return None;
@@ -2736,23 +2756,30 @@ impl<'b> Reader<'b> {
         let bytes = self.b.get(opening_start..opening_end)?;
         let mut opening = [0_u8; OPENING_BYTES];
         opening.copy_from_slice(bytes);
-        let mut found = None;
-        for passed in 1..=PASSED_INDICES {
-            let Some(below) = index.checked_sub(passed) else {
-                break;
-            };
-            if self.declared_openings.get(&below) != Some(&opening) {
-                continue;
+        let shifts: Vec<u32> = (1..=PASSED_INDICES)
+            .filter(|&passed| {
+                index
+                    .checked_sub(passed)
+                    .is_some_and(|below| self.declared_openings.get(&below) == Some(&opening))
+            })
+            .collect();
+        let (shift, owner) = match shifts.as_slice() {
+            [] => return None,
+            &[shift] => (shift, None),
+            several => {
+                let (shift, owner) = self.owned_shift(several, opening)?;
+                (shift, Some(owner))
             }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(below);
-        }
-        let below = found?;
-        let shift = index.checked_sub(below)?;
+        };
+        let below = index.checked_sub(shift)?;
         let class = self.known.get(&below).cloned()?;
-        if !self.shift_passed(below, index) {
+        let from = owner.map_or(below, |owner| owner.min(below));
+        let counted_between = |&(start, _): &(u32, u32)| start > from && start <= below;
+        if self.passed_runs.iter().any(counted_between) {
+            // Those objects take a part of the shift, so the class would not reach the tag's index.
+            return None;
+        }
+        if !self.shift_passed(from, shift) {
             return None;
         }
         self.layout_assumptions.push(format!(
@@ -2763,28 +2790,70 @@ impl<'b> Reader<'b> {
         Some(class)
     }
 
-    fn shift_passed(&mut self, below: u32, index: u32) -> bool {
-        let Some(shift) = index.checked_sub(below).filter(|shift| *shift > 0) else {
-            return false;
-        };
-        let Some(counter) = self.counter.checked_add(shift) else {
+    /// The one shift of `shifts` that puts an open object at the index that the back-reference at
+    /// the start of the body opening `opening` states, and the index that the map gives that object.
+    fn owned_shift(&self, shifts: &[u32], opening: [u8; OPENING_BYTES]) -> Option<(u32, u32)> {
+        let word = View::u16_le_at(&opening, 0)?;
+        if word == 0 || word >= LONG_TAG_WORD {
+            return None;
+        }
+        let mut owned = shifts.iter().filter_map(|&shift| {
+            let owner = u32::from(word).checked_sub(shift)?;
+            let at = self.positions.get(&owner)?;
+            let open = self.open.iter().any(|(_, open)| open == at);
+            open.then_some((shift, owner))
+        });
+        let found = owned.next()?;
+        owned.next().is_none().then_some(found)
+    }
+
+    /// Moves every map index from `below` up by `shift`, and the counter with them. A class tag
+    /// shows only that the walk passed the objects before the class's declaration, so the objects
+    /// that an earlier call counted before a later declaration can be the same ones: an index
+    /// behind those moves only by what they leave of `shift`.
+    fn shift_passed(&mut self, below: u32, shift: u32) -> bool {
+        let mut left = shift;
+        let mut moves = vec![(below, shift)];
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for &(start, passed) in &self.passed_runs {
+            if start <= below {
+                runs.push((start, passed));
+                continue;
+            }
+            let shared = passed.min(left);
+            let (Some(more), Some(rest)) = (passed.checked_sub(shared), left.checked_sub(shared))
+            else {
+                return false;
+            };
+            left = rest;
+            moves.push((start, left));
+            if more > 0 {
+                let Some(start) = start.checked_add(left) else {
+                    return false;
+                };
+                runs.push((start, more));
+            }
+        }
+        let (Some(behind), Some(counter)) =
+            (below.checked_add(shift), self.counter.checked_add(left))
+        else {
             return false;
         };
         let raise = |kept: u32| {
-            if kept >= below {
-                if let Some(next) = kept.checked_add(shift) {
-                    next
-                } else {
-                    kept
-                }
-            } else {
-                kept
-            }
+            moves
+                .iter()
+                .rev()
+                .find(|&&(from, _)| kept >= from)
+                .and_then(|&(_, by)| kept.checked_add(by))
+                .unwrap_or(kept)
         };
         self.known.rekey(raise);
         self.objs.rekey(raise);
         self.positions.rekey(raise);
         self.declared_openings.rekey(raise);
+        runs.push((behind, shift));
+        runs.sort_unstable();
+        self.passed_runs = runs;
         self.counter = counter;
         true
     }
@@ -3078,6 +3147,7 @@ impl<'b> Reader<'b> {
             || &*class == GROUP_CLASS
             || &*class == crate::sheet_classes::HEM_EDGE_CLASS
             || class.ends_with(WRAPPER_SUFFIX)
+            || class.ends_with(HANDLE_SUFFIX)
         {
             self.ends.insert(at, self.p);
         }
@@ -3433,8 +3503,22 @@ impl<'b> Reader<'b> {
             name: name.clone(),
             measure: word("measure"),
             applied: applied(parameter),
+            sides: self.dimension_sides(start).filter(|_| operands.len() == 2),
             operands,
         })
+    }
+
+    /// The two words after the last handle of the dimension that starts at `start`.
+    fn dimension_sides(&self, start: usize) -> Option<[u16; 2]> {
+        let read = self.trace.iter().rev();
+        let mut read = read.take_while(|object| object.at >= start);
+        let last = read.find(|object| object.class.ends_with(HANDLE_SUFFIX))?;
+        let first = *self.ends.get(&last.at)?;
+        let second = first.checked_add(size_of::<u16>())?;
+        let third = second.checked_add(size_of::<u16>())?;
+        let word = |at| self.pu16(at).ok().filter(|word| SIDES.contains(word));
+        let sides = [word(first)?, word(second)?];
+        word(third).map(|_| sides)
     }
 
     /// Keep where the open object, the profile feature `name`, starts.
@@ -4236,9 +4320,25 @@ impl<'b> Reader<'b> {
                 value: V::Str(text),
                 ..
             } => Some(text.clone()),
-            Ptr::Ref { index, .. } => self.strings.get(self.positions.get(index)?).cloned(),
+            Ptr::Ref { index, .. } => match self.positions.get(index) {
+                Some(at) => self.strings.get(at).cloned(),
+                None => self.earlier_strings.get(index).cloned(),
+            },
             _ => None,
         }
+    }
+
+    /// Take `strings` as what the objects of the earlier stream hold.
+    pub(crate) fn carry_strings(&mut self, strings: &std::collections::BTreeMap<u32, String>) {
+        self.earlier_strings = Arc::new(strings.clone());
+    }
+
+    /// The strings that the objects of the stream hold, by map index.
+    pub(crate) fn strings_by_index(&self) -> std::collections::BTreeMap<u32, String> {
+        let positions = self.positions.iter();
+        positions
+            .filter_map(|(index, at)| Some((*index, self.strings.get(at)?.clone())))
+            .collect()
     }
 
     pub(crate) fn note_component_path(&mut self, path: Arc<ComponentPath>) {

@@ -184,6 +184,10 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) definitions: Vec<ProductDefinition>,
     pub(in crate::design_v11) outside_design: Vec<u32>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
+    /// The names of the faces of inserted designs. Where it holds any, the
+    /// document is merged from an archive.
+    pub(in crate::design_v11) face_tags:
+        Vec<cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag>,
     pub(in crate::design_v11) component: Option<ProductDefinitionId>,
     /// Whether the document is a member of an archive that has a definition.
     member: bool,
@@ -225,6 +229,7 @@ impl Document {
             definitions: Vec::new(),
             outside_design: Vec::new(),
             occurrences: Vec::new(),
+            face_tags: Vec::new(),
             component: None,
             member: false,
             member_owner: None,
@@ -416,12 +421,28 @@ impl Document {
             &self.occurrences,
             &OperandKeys::new(&[], &[], &[]),
         );
+        let inserted =
+            (!self.face_tags.is_empty()).then(|| super::super::combine_tools::Inserted {
+                references: &self.records.xref_references,
+                visibilities: &self.records.body_visibilities,
+                definitions: &self.definitions,
+                occurrences: &self.occurrences,
+                places: &places,
+                assets: None,
+                current: self
+                    .definitions
+                    .iter()
+                    .map(|held| (held.id.clone(), held.bodies.iter().cloned().collect()))
+                    .collect(),
+                face_tags: &self.face_tags,
+                geometry: &self.ir.geometry,
+            });
         let scope = Scope {
             definition: &root,
             spanned: &spanned,
             definitions: &definitions,
             places: &places,
-            inserted: None,
+            inserted: inserted.as_ref(),
         };
         let mut index = Index::new(
             &self.records,

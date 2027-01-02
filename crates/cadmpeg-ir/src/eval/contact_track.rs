@@ -90,7 +90,7 @@ pub(super) fn variable_blend_contact_track(
     let (support, base) = match order {
         TrackOrder::Point | TrackOrder::Tangent => {
             let order = SurfaceOrder::First;
-            model_surface_jet(admission, index, surface, uv.u, uv.v, order, None)
+            model_surface_jet::<false>(admission, index, surface, uv.u, uv.v, order, None)
                 .map(|support| (support.first_order(), None))
         }
         TrackOrder::NormalDerivative => {

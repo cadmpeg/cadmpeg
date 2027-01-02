@@ -493,6 +493,8 @@ pub(crate) struct RowDimension {
     pub(crate) measure: Option<u32>,
     /// The operands, or none where a handle names no record that has a place.
     pub(crate) operands: Option<Vec<(ArrayKind, RowPlace)>>,
+    /// The number of the side of each operand at which an arc is measured.
+    pub(crate) sides: Option<[u16; 2]>,
 }
 
 /// The polygons and the patterns of one relation group of `sketch`.

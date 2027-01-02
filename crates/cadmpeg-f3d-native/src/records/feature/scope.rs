@@ -27,7 +27,8 @@ use super::direct_face::{
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::cap_profile::DesignExtrudeCapProfile;
 use super::extrude::limit_face::{
-    DesignExtrudeLimitFace, DesignExtrudeLimitVertex, DesignExtrudeShownEnd,
+    DesignExtrudeLimitFace, DesignExtrudeLimitVertex, DesignExtrudeOutsideTarget,
+    DesignExtrudeShownEnd,
 };
 use super::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 use super::extrude::profile_places::{DesignInputPlaces, DesignProfilePlaces};
@@ -2361,6 +2362,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.join_consumed_bodies.is_none()
                 && extrude.extrude_limit_faces.is_empty()
                 && extrude.extrude_limit_vertices.is_empty()
+                && extrude.extrude_outside_targets.is_empty()
                 && extrude.extrude_shown_end.is_none()
                 && extrude.extrude_opposed_normal.is_none()
                 && extrude.extrude_profile_places.is_empty()
@@ -2468,6 +2470,9 @@ pub struct DesignExtrudeScope {
     /// The vertices of other occurrences that end sides of the Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extrude_limit_vertices: Vec<DesignExtrudeLimitVertex>,
+    /// The targets in other occurrences that no face of this design resolves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extrude_outside_targets: Vec<DesignExtrudeOutsideTarget>,
     /// The end that the end face of the Extrude shows, where its target is lost.
     #[serde(
         default,
@@ -4838,6 +4843,11 @@ impl DesignParameterScope {
     pub fn extrude_limit_vertices(&self) -> &[DesignExtrudeLimitVertex] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_limit_vertices.as_slice())
+    }
+
+    pub fn extrude_outside_targets(&self) -> &[DesignExtrudeOutsideTarget] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_outside_targets.as_slice())
     }
 
     pub fn extrude_shown_end(&self) -> Option<DesignExtrudeShownEnd> {

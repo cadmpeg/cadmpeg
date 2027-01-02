@@ -2,7 +2,14 @@
 //! Dense record-table index, per-record flags, reachability bitsets,
 //! generation-stamped cycle marks, and entity identity cache for `decode_graph`.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -156,7 +163,7 @@ impl RecordLookup {
             Self::SmallSorted(entries) => entries
                 .binary_search_by_key(&index, |&(k, _)| k)
                 .ok()
-                .map(|pos| u32_to_usize(entries[pos].1)),
+                .and_then(|pos| entries.get(pos).map(|entry| u32_to_usize(entry.1))),
             Self::Dense(table) => {
                 let p = *table.get(idx)?;
                 (p != NONE_POS).then(|| u32_to_usize(p))
@@ -189,9 +196,17 @@ impl RecordTableView {
         records: &[impl AsRef<Record>],
     ) -> Result<Self, CodecError> {
         let len = records.len();
-        let mut indices = Vec::with_capacity(len);
-        let mut kinds = Vec::with_capacity(len);
-        let mut flags = Vec::with_capacity(len);
+        let mut indices = Vec::new();
+        let mut kinds = Vec::new();
+        let mut flags = Vec::new();
+        if indices.try_reserve_exact(len).is_err()
+            || kinds.try_reserve_exact(len).is_err()
+            || flags.try_reserve_exact(len).is_err()
+        {
+            return Err(CodecError::malformed(
+                "ASM record table metadata allocation failed",
+            ));
+        }
         let mut analytic_carriers = Vec::new();
         let mut faces = Vec::new();
         let mut shells = Vec::new();
@@ -252,7 +267,10 @@ impl RecordTableView {
         let mut has_duplicates = false;
         let mut duplicate_count = 0_usize;
         let lookup = if len <= SMALL_SORTED_LEN {
-            let mut entries: Vec<(i64, u32)> = Vec::with_capacity(len);
+            let mut entries: Vec<(i64, u32)> = Vec::new();
+            entries
+                .try_reserve_exact(len)
+                .map_err(|_| CodecError::malformed("ASM record lookup allocation failed"))?;
             for (pos, &idx) in indices.iter().enumerate() {
                 let pos_u32 = u32::try_from(pos)
                     .map_err(|_| CodecError::malformed("ASM record count exceeds the u32 range"))?;
@@ -261,16 +279,23 @@ impl RecordTableView {
             entries.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
             let mut write = 0_usize;
             for read in 0..entries.len() {
-                let entry = entries[read];
+                let Some(&entry) = entries.get(read) else {
+                    break;
+                };
                 let prev = write.checked_sub(1);
-                if let Some(prev) = prev.filter(|&p| entries[p].0 == entry.0) {
+                if let Some(prev) = prev.filter(|&p| entries.get(p).is_some_and(|e| e.0 == entry.0))
+                {
                     has_duplicates = true;
                     duplicate_count = duplicate_count.checked_add(1).ok_or_else(|| {
                         CodecError::malformed("ASM duplicate record count overflows usize")
                     })?;
-                    entries[prev] = entry;
+                    if let Some(slot) = entries.get_mut(prev) {
+                        *slot = entry;
+                    }
                 } else {
-                    entries[write] = entry;
+                    if let Some(slot) = entries.get_mut(write) {
+                        *slot = entry;
+                    }
                     write = write.checked_add(1).ok_or_else(|| {
                         CodecError::malformed("ASM record table length overflows usize")
                     })?;
@@ -294,7 +319,7 @@ impl RecordTableView {
                             v.try_reserve_exact(dense_len).map_err(|_| {
                                 CodecError::malformed("ASM record table allocation failed")
                             })?;
-                            v.resize(dense_len, NONE_POS);
+                            v.extend(std::iter::repeat_with(|| NONE_POS).take(dense_len));
                             v
                         }
                     };
@@ -303,7 +328,11 @@ impl RecordTableView {
                             let pos_u32 = u32::try_from(pos).map_err(|_| {
                                 CodecError::malformed("ASM record count exceeds the u32 range")
                             })?;
-                            let slot = &mut table[slot_idx];
+                            let Some(slot) = table.get_mut(slot_idx) else {
+                                return Err(CodecError::malformed(
+                                    "ASM record table slot out of bounds",
+                                ));
+                            };
                             if *slot != NONE_POS {
                                 has_duplicates = true;
                                 duplicate_count =
@@ -360,7 +389,11 @@ impl RecordTableView {
     #[inline]
     pub(super) fn canon_pos(&self, pos: usize) -> usize {
         if self.has_duplicates {
-            match self.lookup.pos_of(self.indices[pos]) {
+            match self
+                .indices
+                .get(pos)
+                .and_then(|&index| self.lookup.pos_of(index))
+            {
                 Some(canon) => canon,
                 None => pos,
             }
@@ -431,7 +464,9 @@ impl ReachableBits {
         Self {
             neutral,
             unit: false,
-            bits: vec![0_u32; view.indices.len()],
+            bits: std::iter::repeat_with(|| 0_u32)
+                .take(view.indices.len())
+                .collect(),
             counts: ReachCounts::default(),
             cached_unknown_procedural_surfaces: FastMap::default(),
             approximated_procedural_curves: FastMap::default(),
@@ -558,17 +593,21 @@ impl ReachableBits {
 
     #[inline]
     pub(super) fn has(&self, canon_pos: usize, flag: u32) -> bool {
-        (self.bits[canon_pos] & flag) != 0
+        self.bits
+            .get(canon_pos)
+            .is_some_and(|&bits| (bits & flag) != 0)
     }
 
     #[inline]
     pub(super) fn bits(&self, canon_pos: usize) -> u32 {
-        self.bits[canon_pos]
+        self.bits.get(canon_pos).copied().unwrap_or(0)
     }
 
     #[inline]
     pub(super) fn insert(&mut self, canon_pos: usize, flag: u32) -> bool {
-        let slot = &mut self.bits[canon_pos];
+        let Some(slot) = self.bits.get_mut(canon_pos) else {
+            return false;
+        };
         let fresh = (*slot & flag) == 0;
         *slot |= flag;
         fresh
@@ -662,7 +701,9 @@ pub(super) struct VisitedMarks {
 impl VisitedMarks {
     pub(super) fn new(view: &RecordTableView) -> Self {
         Self {
-            marks: vec![0_u32; view.indices.len()],
+            marks: std::iter::repeat_with(|| 0_u32)
+                .take(view.indices.len())
+                .collect(),
             gen: 0,
         }
     }
@@ -674,7 +715,9 @@ impl VisitedMarks {
 
     #[inline]
     pub(super) fn insert(&mut self, pos: usize) -> bool {
-        let slot = &mut self.marks[pos];
+        let Some(slot) = self.marks.get_mut(pos) else {
+            return false;
+        };
         if *slot == self.gen {
             false
         } else {
@@ -705,7 +748,9 @@ impl IdCache {
         let prefix = AdmittedPrefix::from_namespace(&ns);
         Self {
             prefix,
-            by_pos: vec![None; view.indices.len()],
+            by_pos: std::iter::repeat_with(|| None)
+                .take(view.indices.len())
+                .collect(),
             overflow: FastMap::default(),
         }
     }
@@ -717,11 +762,16 @@ impl IdCache {
 
     #[inline]
     pub(super) fn for_pos(&mut self, canon_pos: usize, index: i64) -> Identity {
-        if let Some(existing) = &self.by_pos[canon_pos] {
+        if canon_pos >= self.by_pos.len() {
+            return self.for_raw_index(index);
+        }
+        if let Some(Some(existing)) = self.by_pos.get(canon_pos) {
             return existing.clone();
         }
         let minted = self.mint(index);
-        self.by_pos[canon_pos] = Some(minted.clone());
+        if let Some(slot) = self.by_pos.get_mut(canon_pos) {
+            *slot = Some(minted.clone());
+        }
         minted
     }
 

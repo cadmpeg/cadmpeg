@@ -950,12 +950,20 @@ fn typed_standard_owners_trailer(
     };
     let length_owner = owner_reference(typed_owners_trailer::LENGTH_REFERENCE)?;
     let offset_owner = owner_reference(typed_owners_trailer::OFFSET_REFERENCE)?;
-    let group_count =
-        usize::try_from(View::u32_le_at(tail, typed_owners_trailer::GROUP_COUNT)?).ok()?;
+    let mut count_at = typed_owners_trailer::GROUP_COUNT;
+    if View::u32_le_at(tail, count_at) == Some(0)
+        && take_at(tail, &mut count_at, GROUP_LIST_ZERO_BLOCK) != Some(&[0; GROUP_LIST_ZERO_BLOCK])
+    {
+        return None;
+    }
+    let group_count = usize::try_from(View::u32_le_at(tail, count_at)?).ok()?;
+    let groups_at = count_at
+        .checked_sub(typed_owners_trailer::GROUP_COUNT)?
+        .checked_add(typed_owners_trailer::LEN)?;
     if group_count == 0
         || group_count
             .checked_mul(TYPED_LOCAL_REFERENCE_LEN)?
-            .checked_add(typed_owners_trailer::LEN)?
+            .checked_add(groups_at)?
             > tail.len()
     {
         return None;
@@ -964,7 +972,7 @@ fn typed_standard_owners_trailer(
         .map(|index| {
             let at = index
                 .checked_mul(TYPED_LOCAL_REFERENCE_LEN)
-                .and_then(|offset| typed_owners_trailer::LEN.checked_add(offset))?;
+                .and_then(|offset| groups_at.checked_add(offset))?;
             operand_group_reference(tail, at)
         })
         .collect::<Option<Vec<_>>>()?;

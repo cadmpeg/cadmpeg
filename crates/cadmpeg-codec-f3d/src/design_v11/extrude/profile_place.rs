@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The profile of an Extrude, the profile and the axis of a Revolve, and the
-//! Sketch curves that split a body or faces, in another component (f3d.md §3.1).
+//! The profile of an Extrude, the profile and the axis of a Revolve, the Sketch
+//! geometry of a Sweep, a Loft and a flange, and the Sketch curves that split a
+//! body or faces, in another component (f3d.md §3.1).
 
 use std::collections::BTreeSet;
 
@@ -9,7 +10,8 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::body::{Split, SplitMode, SplitTool};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, OrderedSelection, PickContext, PickTarget, Picked, Picks, Selection,
+    MemberOrder, Members, NativeOwner, OrderedSelection, PickContext, PickTarget, Picked, Picks,
+    Selection,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -17,10 +19,11 @@ use cadmpeg_ir::transform::Transform;
 use super::super::body::Source;
 use super::super::read::{LimitReach, ProfileReach};
 use super::other_component::frame;
-use crate::design::decode::operands::limit_places::selects_profile;
+use crate::design::decode::operands::limit_places::{common_places, selects_profile};
 use crate::loss::F3dLossCode;
 use crate::xref::operation_pose::agree;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const HOLDER: &str = "the component that holds the profile selection";
@@ -48,22 +51,16 @@ pub(super) fn state(
         return;
     }
     let groups = source.read.groups(source.scope).iter();
-    let sole = groups.filter(|group| selects_profile(group)).count() == 1;
-    let sole = match stored {
-        [places] if sole => Some(places),
-        _ => None,
-    };
+    let count = groups.filter(|group| selects_profile(group)).count();
+    let common = common_places(stored.iter()).filter(|_| stored.len() == count);
     if lacks_component(picks, source) {
-        state_without_component(
-            stored,
-            sole.as_slice(),
-            picks,
-            (HOLDER, native_options),
-            source,
-        );
+        let covered = stored.iter().filter(|_| common.is_some());
+        let covered = covered.collect::<Vec<_>>();
+        state_without_component(stored, &covered, picks, (HOLDER, native_options), source);
         return;
     }
-    let reach = sole.and_then(|places| source.read.profile_reach(places, source.component, picks));
+    let reach =
+        common.and_then(|places| source.read.profile_reach(places, source.component, picks));
     let Some(reach) = reach else {
         if !needs_no_context(stored, picks, source) {
             source.unread.push(HOLDER);
@@ -386,12 +383,74 @@ pub(in crate::design_v11) fn state_split(
     Some(record)
 }
 
+/// The selection of the members of `group` in a Sweep, a Loft or a flange, with
+/// the component that holds their Sketch geometry.
+pub(in crate::design_v11) fn members<O: MemberOrder>(
+    group: &DesignConstructionOperandGroup,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> Selection<O> {
+    let mut selection = source.members(Some(group), operand);
+    state_group(&mut selection, group, source);
+    selection
+}
+
+/// State the component of the Sketch geometry that `group` of a Sweep, a Loft or
+/// a flange selects, where both components stand as at the pick. [`charge`]
+/// reports the group that needs a context and gets none here.
+pub(in crate::design_v11) fn state_group<O: MemberOrder>(
+    selection: &mut Selection<O>,
+    group: &DesignConstructionOperandGroup,
+    source: &mut Source<'_>,
+) {
+    let record = group.record_index;
+    let mut stored = source.scope.operand_places.iter();
+    let Some(places) = stored.find(|places| places.group_record_index == record) else {
+        return;
+    };
+    let picks = named(selection);
+    if source.is_of_member() || !picks.iter().any(is_sketch_geometry) {
+        return;
+    }
+    let settled = match source.read.profile_reach(places, source.component, picks) {
+        Some(reach) => {
+            let stands = reach
+                .present
+                .is_some_and(|present| agree(present, reach.picked));
+            if stands && !agree(Transform::identity(), reach.picked) {
+                reached(selection, &reach.context);
+            }
+            stands
+        }
+        None => needs_no_context(std::slice::from_ref(places), picks, source),
+    };
+    source.sketch_groups.insert(record, settled);
+}
+
+fn is_sketch_geometry(pick: &Picked) -> bool {
+    pick.context.is_none()
+        && matches!(
+            pick.target,
+            PickTarget::Sketch(_)
+                | PickTarget::SketchRegion { .. }
+                | PickTarget::SketchEntity(_)
+                | PickTarget::SpatialSketchEntity(_)
+                | PickTarget::Native {
+                    within: Some(NativeOwner::Sketch(_) | NativeOwner::SpatialSketch(_)),
+                }
+        )
+}
+
 /// Charge the operand groups that need a context and have none. The groups
 /// `standing` state one that gives the placement at the pick.
 pub(in crate::design_v11) fn charge(standing: &BTreeSet<u32>, source: &mut Source<'_>) {
     let stored = source.scope.operand_places.iter();
     let mut stored = stored.filter(|places| !standing.contains(&places.group_record_index));
-    if !stored.all(|places| stands(places, source)) {
+    let settled = |places: &DesignProfilePlaces| {
+        let stated = source.sketch_groups.get(&places.group_record_index);
+        stated.copied().unwrap_or_else(|| stands(places, source))
+    };
+    if !stored.all(settled) {
         source.unread.push(OPERAND_HOLDER);
     }
 }
