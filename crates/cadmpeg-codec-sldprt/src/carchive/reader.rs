@@ -1691,6 +1691,8 @@ pub(crate) struct Reader<'b> {
     fr_ids: LayeredMap<usize, (u32, u32)>,
     active_face_refs: Vec<(usize, usize, Vec<Arc<WalkedFaceHop>>)>,
     strings: LayeredMap<usize, String>,
+    /// The strings that the objects of the earlier stream hold, by map index.
+    earlier_strings: Arc<std::collections::BTreeMap<u32, String>>,
     component_paths: LayeredMap<usize, Arc<ComponentPath>>,
     external_features: LayeredMap<usize, [Option<String>; 2]>,
     pub(crate) contexts: Vec<WalkedContext>,
@@ -1880,7 +1882,7 @@ macro_rules! snapshot_fields {
 }
 
 snapshot_fields! {
-    fixed: [b, ctx, depth_stopped, passed_indices, stop_site, stop_open, stop_chamfer],
+    fixed: [b, ctx, earlier_strings, depth_stopped, passed_indices, stop_site, stop_open, stop_chamfer],
     copy: [
         p: usize,
         counter: u32,
@@ -2111,6 +2113,7 @@ impl<'b> Reader<'b> {
             scoped_face_refs: LayeredMap::default(),
             id_reps: LayeredMap::default(),
             strings: LayeredMap::default(),
+            earlier_strings: Arc::default(),
             component_paths: LayeredMap::default(),
             external_features: LayeredMap::default(),
             start_types: Vec::new(),
@@ -2238,6 +2241,7 @@ impl<'b> Reader<'b> {
         let mut reader = Self::new(self.ctx, self.b, self.p, HashMap::new(), 0, self.ver);
         reader.restore(self.snapshot());
         reader.positions.clone_from(&self.positions);
+        reader.earlier_strings = Arc::clone(&self.earlier_strings);
         reader
     }
 
@@ -4199,9 +4203,25 @@ impl<'b> Reader<'b> {
                 value: V::Str(text),
                 ..
             } => Some(text.clone()),
-            Ptr::Ref { index, .. } => self.strings.get(self.positions.get(index)?).cloned(),
+            Ptr::Ref { index, .. } => match self.positions.get(index) {
+                Some(at) => self.strings.get(at).cloned(),
+                None => self.earlier_strings.get(index).cloned(),
+            },
             _ => None,
         }
+    }
+
+    /// Take `strings` as what the objects of the earlier stream hold.
+    pub(crate) fn carry_strings(&mut self, strings: &std::collections::BTreeMap<u32, String>) {
+        self.earlier_strings = Arc::new(strings.clone());
+    }
+
+    /// The strings that the objects of the stream hold, by map index.
+    pub(crate) fn strings_by_index(&self) -> std::collections::BTreeMap<u32, String> {
+        let positions = self.positions.iter();
+        positions
+            .filter_map(|(index, at)| Some((*index, self.strings.get(at)?.clone())))
+            .collect()
     }
 
     pub(crate) fn note_component_path(&mut self, path: Arc<ComponentPath>) {

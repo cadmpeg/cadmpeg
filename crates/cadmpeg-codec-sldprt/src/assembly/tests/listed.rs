@@ -770,6 +770,32 @@ fn a_document_list_of_another_layout_leaves_the_components_placed() {
     );
 }
 
+/// The strings of a document stay known where its tail has another length.
+#[test]
+fn the_strings_of_a_document_list_stand_under_their_map_indices() {
+    let first = u32::from(FIRST);
+    let strings = |payload: &[u8]| {
+        crate::assembly::listed_strings(&super::ctx(), payload).expect("the strings")
+    };
+    let string = |index, text: &str| (first + index, text.to_owned());
+    let listed = [
+        string(3, PIN),
+        string(4, "Title"),
+        string(6, CAP),
+        string(7, "Title"),
+    ];
+    let mut list = Vec::new();
+    assembly(&[PIN, CAP], &[]).list(&mut list);
+    assert_eq!(strings(&list), listed.clone().into());
+    let one = assembly(&[PIN], &[]);
+    list.clear();
+    one.list(&mut list);
+    let [path, name, ..] = listed;
+    let in_the_tail = list.len() - 20;
+    assert_eq!(strings(&list[..in_the_tail]), [path, name].into());
+    assert!(strings(&[]).is_empty());
+}
+
 #[test]
 fn every_map_index_of_a_document_is_followed() {
     for (first, redeclared) in [
