@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, shows_part_of, Checked, Stored, StoredRegion};
+use super::{compare, lies_on, shows_part_of, Checked, Stored, StoredRegion};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ExtrudeProfileResolution, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
@@ -9,6 +9,8 @@ use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeome
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::Length;
@@ -492,6 +494,42 @@ fn a_region_that_fills_a_stored_hole_needs_a_ring_that_picks_it() {
 }
 
 #[test]
+fn a_region_that_fills_a_stored_hole_is_left_out_beside_the_area_around_it() {
+    let entry = |index: usize, reversed| (index, vec![circle(index)], Some(reversed));
+    let around = || region(3, &[0]);
+    for (beside, closed, left) in [
+        (Some(around()), None, Some(1)),
+        (None, Some(around()), Some(1)),
+        (Some(disc(1)), None, None),
+        (None, None, None),
+    ] {
+        let case = format!("{beside:?} {closed:?}");
+        let shown = beside.into_iter().chain([disc(0)]).collect();
+        let shown = PlanarProfileRef::sketch_regions(sketch_id(), shown).unwrap();
+        let mut rings = Stored {
+            absent: true,
+            closed: closed.into_iter().collect(),
+            ..Stored::default()
+        };
+        let mut own = StoredRegion {
+            exteriors: Vec::new(),
+            holes: Vec::new(),
+        };
+        rings.take_loop(Some(&mut own), true, [entry(3, false)]);
+        rings.take_loop(Some(&mut own), false, [entry(0, true)]);
+        // The ring of a further region names the hole with the area outside it.
+        rings.take_loop(None, true, [entry(6, false), entry(0, true)]);
+        rings.take_holes(&[own]);
+        let found = match check(&shown, rings) {
+            Checked::Assumed(profile) => Some(region_count(&profile)),
+            Checked::Refused => None,
+            _ => panic!("the regions without the hole: {case}"),
+        };
+        assert_eq!(found, left, "{case}");
+    }
+}
+
+#[test]
 fn a_shown_part_lies_in_the_area_and_beside_its_outline() {
     let ring = || region(3, &[0]);
     for (shown, area, is_part) in [
@@ -638,4 +676,44 @@ fn containment_is_exact_for_a_thin_ring_beside_a_full_arc() {
         Some(true),
         "point between outer circle and its 32-chord approximation must still be inside the ring"
     );
+}
+
+/// The second spline runs against the first one and the third one beside it.
+#[test]
+fn a_spline_lies_on_another_one_that_runs_along_it() {
+    let spline = |index: usize, poles: [(f64, f64); 3]| {
+        let curve = PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            poles.map(|(u, v)| Point2::new(u, v)).to_vec(),
+            None::<Vec<f64>>,
+            false,
+        )
+        .unwrap();
+        let geometry = SketchGeometry::Curve(PlanarCurve::Nurbs(curve));
+        SketchEntity::new(circle(index), sketch_id(), geometry)
+    };
+    let entities = [
+        spline(0, [(0.0, 0.0), (1.0, 2.0), (2.0, 0.0)]),
+        spline(1, [(2.0, 0.0), (1.0, 2.0), (0.0, 0.0)]),
+        spline(2, [(0.0, 0.0), (1.0, 2.1), (2.0, 0.0)]),
+    ];
+    let work = ProfileGeometryWork::new();
+    crate::test_support::with_decode_context(|ctx| {
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: LINEAR_TOLERANCE,
+            angular_tolerance: ANGULAR_TOLERANCE,
+            profile_work: &work,
+            ctx,
+        };
+        let lies = |curve: usize, other: usize| {
+            lies_on(&circle(curve), [circle(other)].iter(), resolution)
+        };
+        assert!(lies(0, 1));
+        assert!(lies(1, 0));
+        assert!(!lies(0, 2));
+    });
 }

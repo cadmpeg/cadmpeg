@@ -101,6 +101,7 @@ fn distance(a: &str, b: &str, value: f64) -> SketchRelation<Planar> {
         b: of(b),
         along: None,
         doubled: None,
+        sides: None,
         value: Dimension::Literal(Length::new(value).unwrap()),
     }
 }

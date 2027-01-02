@@ -8,6 +8,7 @@
 //! family, and its kernel record stays retained.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -159,7 +160,7 @@ pub(crate) fn project(
                 faces: &faces,
                 bodies: &bodies,
             };
-            let mut verified: Vec<Option<Verified>> = Vec::with_capacity(part.shapes.len());
+            let mut verified: Vec<Option<Verified>> = Vec::new();
             for (at, shape) in part.shapes.iter().enumerate() {
                 let matched = shape.record.and_then(|key| by_key.remove(&key));
                 let entry = match (matched.as_deref(), &shape.shape) {

@@ -14,8 +14,8 @@
 use std::f64::consts::{PI, TAU};
 
 use super::ops::sketch::{
-    AngleOperands, DistanceAxis, Operand, PlanarCurve, RadialMeasure, SketchRelation, SketchSpace,
-    SpatialCurve,
+    AngleOperands, CircleSide, DistanceAxis, Operand, PlanarCurve, RadialMeasure, SketchRelation,
+    SketchSpace, SpatialCurve,
 };
 use super::selection::PrincipalEntity;
 use super::stated_relation::{EntityClass, Place, StatedRelation};
@@ -796,11 +796,45 @@ impl Shape {
         ))
     }
 
+    /// The distance of two shapes from the sides of their circles. Where two
+    /// centers coincide, both places lie on one ray from the center.
+    fn between_sides(
+        self,
+        other: Self,
+        [first, second]: [CircleSide; 2],
+        across: Option<fn(Vector3) -> f64>,
+        tolerance: &impl Tolerance,
+    ) -> Option<f64> {
+        let round = |shape| match shape {
+            Self::Point(point) => Some((point, 0.0)),
+            Self::Circle { center, radius, .. } => Some((center, radius)),
+            _ => None,
+        };
+        let (apart, reaches) = match (self, other) {
+            (Self::Line(line), round_one) | (round_one, Self::Line(line)) if across.is_none() => {
+                let (center, radius) = round(round_one)?;
+                let line_first = matches!(self, Self::Line(_));
+                let side = if line_first { second } else { first };
+                (line.distance(center), [side.reach(radius), 0.0])
+            }
+            _ => {
+                let ((a, first_radius), (b, second_radius)) = (round(self)?, round(other)?);
+                let apart = across.map_or((a - b).norm(), |across| (across(a) - across(b)).abs());
+                let reaches = [first.reach(first_radius), second.reach(second_radius)];
+                if Residual::lengths(apart, 0.0, tolerance).holds() {
+                    return Some((reaches[0].abs() - reaches[1].abs()).abs());
+                }
+                (apart, reaches)
+            }
+        };
+        Some((apart + reaches[0] + reaches[1]).abs())
+    }
+
     fn at_distance<S: SketchSpace>(
         self,
         other: Self,
         along: Option<&DistanceAxis<S>>,
-        doubled: bool,
+        (doubled, sides): (bool, Option<[CircleSide; 2]>),
         stated: f64,
         tolerance: &impl Tolerance,
     ) -> Option<Residual> {
@@ -810,7 +844,9 @@ impl Shape {
             Some(DistanceAxis::Vertical) => Some(height),
             Some(DistanceAxis::Along(_)) => return None,
         };
+        let sided = sides.map(|sides| self.between_sides(other, sides, across, tolerance));
         let [low, high] = match (self, other, across) {
+            _ if sided.is_some() => [sided??; 2],
             (Self::Line(first), Self::Line(second), None) => first.apart(second, tolerance)?,
             (first, second, None) => [first.distance(second)?; 2],
             (Self::Point(first), Self::Point(second), Some(across)) => {
@@ -901,11 +937,12 @@ impl<S: SketchSpace> SketchRelation<S> {
                 b,
                 along,
                 doubled,
+                sides,
                 ..
             } => shape(a)?.at_distance(
                 shape(b)?,
                 along.as_ref(),
-                *doubled == Some(true),
+                (*doubled == Some(true), *sides),
                 value?,
                 tolerance,
             ),
@@ -1002,7 +1039,7 @@ impl<'a, S: SketchSpace> StatedRelation<'a, S> {
                 ..
             } => {
                 let (a, b) = pair(*between)?;
-                a.at_distance(b, Some(along), *doubled, value?, tolerance)
+                a.at_distance(b, Some(along), (*doubled, None), value?, tolerance)
             }
             Self::Length(of) => {
                 let length = entity(of)?.line()?.length?;

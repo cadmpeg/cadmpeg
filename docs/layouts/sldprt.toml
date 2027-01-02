@@ -211,6 +211,31 @@ anchor = "u32 `0xffffffff`"
 value = 4294967295
 
 [[record]]
+name = "hole_wizard_record_end_sentinel"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "sixteen zero bytes and u32 `0xffffffff` after its f64"
+size = 20
+endianness = "little"
+note = "The end of a Hole Wizard record after its f64, in place of u32 `1` and eight zero bytes. Zero bytes up to the next object or the end of the stream follow it."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[16]"
+source = "spec"
+anchor = "sixteen zero bytes"
+
+[[record.field]]
+name = "sentinel"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "u32 `0xffffffff` after its f64"
+value = 4294967295
+
+[[record]]
 name = "feature_input_shifted_scalar_trailer"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/relation_records.rs"
 kind = "byte"
@@ -17703,7 +17728,7 @@ name = "component_profile_source_placements"
 kind = "byte"
 section = "2"
 anchor = "Exactly one of these placements holds a complete source record"
-size = 85
+size = 89
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs"
 
@@ -17764,6 +17789,13 @@ offset = 81
 type = "u32"
 source = "spec"
 anchor = "the source record starts at prefix +69 or at prefix +81"
+
+[[record.field]]
+name = "versioned_source"
+offset = 85
+type = "u32"
+source = "spec"
+anchor = "a u32 version word at prefix +81 and a complete source record at prefix +85"
 
 [[record]]
 name = "sweep_reference_blob_prefix"
@@ -22487,7 +22519,7 @@ name = "flag"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "a little-endian u32 (`0` or `1`), a `moSingleFaceRef_w` object and its in-context support"
+anchor = "a little-endian u32 (from `0` to `9`), a `moSingleFaceRef_w` object and its in-context support"
 
 [[record]]
 name = "fillet_entry_tail_before_10000"
@@ -22505,6 +22537,44 @@ offset = 0
 type = "bytes[58]"
 source = "spec"
 anchor = "is followed by 58 zero bytes in place of its 62-byte tail"
+
+[[record]]
+name = "variable_fillet_lists_lead"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "Then come seven bytes"
+size = 7
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/variable_fillet.rs"
+note = "The bytes between the dimension lists of a variable fillet and its edge lists."
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "seven bytes (a zero byte, a flag byte that is `0` or `1`"
+
+[[record.field]]
+name = "flag"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "a flag byte that is `0` or `1`"
+
+[[record.field]]
+name = "word"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 that is `0` or `1`, and a zero byte"
+
+[[record.field]]
+name = "close"
+offset = 6
+type = "u8"
+source = "spec"
+anchor = "a little-endian u32 that is `0` or `1`, and a zero byte"
 
 [[record]]
 name = "fillet_end_block_before_10000"

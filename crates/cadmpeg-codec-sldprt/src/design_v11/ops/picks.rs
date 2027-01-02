@@ -162,7 +162,9 @@ impl<'a> Reader<'a> {
                     }))
                 });
             }
-            WalkedEntity::Contour(_) | WalkedEntity::Group(_) => return None,
+            WalkedEntity::Contour(_) | WalkedEntity::Group(_) | WalkedEntity::Loop(_) => {
+                return None;
+            }
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
             WalkedEntity::SketchCurve { .. } => return None,
@@ -306,6 +308,34 @@ impl<'a> Reader<'a> {
             ends: ends.filter_map(|hop| self.identity_name(hop)).collect(),
             index: None,
         })
+    }
+
+    /// The seeds of the loop whose face and neighbours are `hops`: its face, and one of its edges.
+    /// The neighbours before and after the one across that edge meet it at its ends.
+    pub(super) fn loop_seeds(&self, hops: &[WalkedFaceHop]) -> Option<[Picked; 2]> {
+        let (own, around) = hops.split_first()?;
+        let face = self.identity_name(own)?;
+        let names = around.iter().map(|hop| self.identity_name(hop));
+        let names = names.collect::<Vec<_>>();
+        let before = names.iter().cycle().skip(names.len().checked_sub(1)?);
+        let after = names.iter().cycle().skip(1);
+        let edges = before.zip(&names).zip(after);
+        let mut edges = edges.filter_map(|((before, across), after)| {
+            let across = across.as_ref().filter(|across| **across != face)?;
+            let ends = [before, after].map(|end| end.as_ref().filter(|end| *end != across));
+            Some((across, ends))
+        });
+        let mut partial = edges.clone();
+        let whole = edges.find(|(_, ends)| ends.iter().all(Option::is_some));
+        let (across, ends) = whole.or_else(|| partial.next())?;
+        let edge = TopoName::Bounded {
+            faces: BTreeSet::from([face.clone(), across.clone()]),
+            ends: ends.into_iter().flatten().cloned().collect(),
+            index: None,
+        };
+        let mut edge = Picked::new(PickTarget::Entity(edge));
+        edge.native = Some(identity_texts(hops)?);
+        Some([Picked::new(PickTarget::Entity(face)), edge])
     }
 
     fn made_by(&self, kind: NameKind, list: &[u32]) -> Option<Picked> {

@@ -742,6 +742,7 @@ impl Projection<'_> {
                         b: Operand::Entity(mint("sketch-entity", b)?),
                         along: Some(DistanceAxis::Aligned),
                         doubled: None,
+                        sides: None,
                         value: Dimension::Literal(
                             Length::new(value)
                                 .ok_or_else(|| invalid("a sketch distance is not finite"))?,

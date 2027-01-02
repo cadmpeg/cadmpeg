@@ -20,6 +20,14 @@ fn parse_svg(body: &str) -> (TemplateGeometry, Vec<LossNote>) {
 }
 
 #[test]
+fn a_sheet_length_takes_every_absolute_css_unit_in_either_case() {
+    for (text, expected) in [("4Q", 1.0), ("1IN", 25.4), ("2Cm", 20.0)] {
+        let read = super::length_mm(Some(text)).expect(text);
+        assert!((read - expected).abs() < 1.0e-9, "{text}: {read}");
+    }
+}
+
+#[test]
 fn normalizes_lines_rectangles_paths_and_resolved_text() {
     let (geometry, _) = parse_svg(
         r#"<rect x="10" y="10" width="190" height="277"/><path d="M110 267 H200 M110 267 V287"/><text x="115" y="278" font-size="4" freecad:editable="Title"><tspan id="field">Old title</tspan></text>"#,

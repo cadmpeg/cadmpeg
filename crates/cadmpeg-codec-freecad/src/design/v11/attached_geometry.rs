@@ -28,7 +28,7 @@ use super::sketches::{support_links, Attached, Scope, Targets};
 use super::Source;
 use crate::attachment::effective_map_mode_name;
 use crate::design::resolve::index_occurrences;
-use crate::design::stored::StoredValue;
+use crate::facts::StoredValue;
 use crate::native::PropertyRecord;
 use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
@@ -191,12 +191,7 @@ impl<'a> AttachedGeometry<'a> {
     }
 
     fn id(&self, shape: &str, kind: &str, name: &str) -> Option<&'a str> {
-        let number = name
-            .rsplit('.')
-            .next()?
-            .strip_prefix(kind)?
-            .parse::<usize>()
-            .ok()?;
+        let number = crate::native::element_index(name, kind)?;
         *self.names.get(&(shape, kind, number))?
     }
 
@@ -569,15 +564,11 @@ fn stored_transform(scope: &Scope<'_>, object: &str, name: &str) -> Option<Trans
 }
 
 fn stored_float(property: &PropertyRecord) -> Option<FiniteReal> {
-    match property.values() {
-        [value] if value.tag == "Float" => value
-            .attributes
-            .get("value")?
-            .parse()
-            .ok()
-            .and_then(FiniteReal::new),
-        _ => None,
-    }
+    let value = property
+        .sole_value(crate::property_type::FLOAT_TAG)?
+        .attributes
+        .get("value")?;
+    value.parse().ok().and_then(FiniteReal::new)
 }
 
 pub(super) fn roles(

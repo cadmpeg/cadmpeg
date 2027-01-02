@@ -1101,6 +1101,15 @@ fn restate(
     for kept in &mut sketch_entities {
         kept.roles.retain(|role| !gone.contains(&role.of));
     }
+    let slots = &context.records.read.row_relations.slots;
+    let paths = texts.iter().map(|stored| {
+        let path = stored.path.as_ref()?;
+        let drawn = slots.get(&(record.id.clone(), path.kind, path.slot))?;
+        let curve = pairs.get(drawn).copied().unwrap_or(drawn);
+        let curve = sketch_entities.iter().find(|entity| &entity.id == curve)?;
+        text::laid_along(curve, &path.characters)
+    });
+    let paths = paths.collect::<Vec<_>>();
     outside_profile.retain(|id| !gone.contains(id));
     out.native_entities.retain(|id| !gone.contains(id));
     out.unbound.retain(|id| !tied.contains(id));
@@ -1178,8 +1187,8 @@ fn restate(
         },
     );
     out.entities.extend(sketch_entities);
-    for stored in texts {
-        text::restate(stored, out);
+    for (stored, path) in texts.iter().zip(paths) {
+        text::restate(stored, path, out);
     }
     out.outside_profile.extend(outside_profile);
     out.dimension_circles.extend(

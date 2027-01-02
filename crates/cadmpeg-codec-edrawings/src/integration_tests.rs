@@ -224,10 +224,15 @@ fn a_truncated_zlib_stream_gives_up_the_model_member() {
 
 #[test]
 fn an_expansion_past_the_session_cap_is_a_resource_refusal() {
+    use cadmpeg_core::decode::LimitScope;
+
     let mut options = DecodeOptions::default();
-    options.policy.limits.max_decompressed_bytes_per_expand = 128;
+    options.policy.limits.max_decompressed_bytes_total = 128;
     let error = decode_with(&part_package(&[3_u8; 4096]), &options).unwrap_err();
-    assert!(matches!(error, CodecError::ResourceLimit(_)), "{error}");
+    assert!(
+        matches!(error, CodecError::ResourceLimit(limit) if limit.scope == LimitScope::Session),
+        "{error}"
+    );
 }
 
 #[test]

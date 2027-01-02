@@ -989,10 +989,7 @@ fn placed_norm(vector: [f64; 3]) -> Option<f64> {
 
 fn wrong_sense(of: &str, first: UnitVector3, second: UnitVector3, wanted: Sense) -> Failure {
     let held = first.as_raw().dot(*second.as_raw());
-    let wanted = match wanted {
-        Sense::Forward => 1.0,
-        Sense::Reversed => -1.0,
-    };
+    let wanted = wanted.sign();
     not_satisfied(format!(
         "the placed {of} have dot product {held:.6}, the constraint states {wanted:.1}"
     ))

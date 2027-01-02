@@ -49,7 +49,7 @@ use crate::brep::ShapePayloadMeta;
 use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::{EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
-use crate::property_type::{link_form, property_type, LinkForm};
+use crate::property_type::{link_form, property_type, LinkForm, StoredKind};
 
 macro_rules! required {
     ($value:expr) => {
@@ -115,8 +115,9 @@ mod surface;
 mod unfold;
 pub(crate) mod v11;
 
+use crate::facts::StoredValue;
 pub(crate) use stored::FileParameters;
-use stored::{StoredParameter, StoredSheet, StoredValue};
+use stored::{StoredParameter, StoredSheet};
 
 // resource-cap: MAX_SKETCH_RECORDS = 2
 const MAX_SKETCH_RECORDS: usize = 1_000_000;
@@ -284,7 +285,7 @@ pub(crate) fn transfer(
         &in_cycle,
         &attachment_owners,
     );
-    let starts_body = first_feature::starting_members(ctx, objects, &properties_by_owner)?;
+    let starts_body = first_feature::starting_members(objects, &properties_by_owner);
     let kinds = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -374,12 +375,12 @@ pub(crate) fn transfer(
             }
         }
         let cyclic = in_cycle.contains(object.id().as_str());
-        let cleanup = feature::read_cleanup(ctx, &owned)?;
+        let cleanup = feature::read_cleanup(&owned)?;
         let stored = keeps_stored_shape(object, &owned);
         let operation = match read.filter(|_| cleanup.is_some()) {
             Some(read) => read,
             None if cleanup.is_some() && stored => ReadOperation::Stored,
-            None => ReadOperation::Native(native_parameters(ctx, &owned)?),
+            None => ReadOperation::Native(native_parameters(&owned)),
         };
         if matches!(operation, ReadOperation::Stored)
             && edge_sizes::stores_rows(&object.type_name, &owned)
@@ -394,7 +395,7 @@ pub(crate) fn transfer(
             ));
         }
         let cleanup = cleanup.unwrap_or_default();
-        append_operation_parameters(ctx, &mut reads, reads_start, object, &owned)?;
+        append_operation_parameters(&mut reads, &mut losses, reads_start, object, &owned)?;
         let mut shape_payloads = owned
             .iter()
             .filter(|property| property.name == "Shape")
@@ -451,12 +452,12 @@ pub(crate) fn transfer(
                 .and_then(PropertyRecord::label)
                 .map(str::to_owned),
             ordinal: feature_ordinals[object.id().as_str()],
-            suppressed: bool_property(ctx, &owned, "Suppressed")?,
+            suppressed: bool_property(&owned, "Suppressed"),
             refine: cleanup.refine,
             fuzzy: cleanup.fuzzy,
             geometry: native_geometry(object, &owned, dropped, &payloads_by_property, payloads),
             operation,
-            state: feature_state(ctx, object.id(), &owned)?,
+            state: feature_state(object.id(), &owned)?,
             outputs,
             dependencies,
         });
@@ -479,7 +480,7 @@ pub(crate) fn transfer(
         &mut features,
     );
     clone::settle(&ir.geometry, &mut features);
-    append_varset_parameters(&mut reads, objects, &properties_by_owner)?;
+    append_varset_parameters(&mut reads, &mut losses, objects, &properties_by_owner)?;
     component_parameters::append(
         &mut reads,
         objects,
@@ -584,22 +585,19 @@ fn read_operation(
                 Some(Read::Stored)
             } else {
                 Some(Read::Clone(clone::read(
-                    ctx,
                     owned,
                     links,
                     references.properties_by_owner,
-                )?))
+                )))
             }
         }
         _ if bend_wall::is_bend_wall(object, owned) => {
-            Some(Read::BendWall(bend_wall::read(ctx, owned, links)?))
+            Some(Read::BendWall(bend_wall::read(owned, links)?))
         }
         _ if corner_relief::is_corner_relief(object, owned) => {
-            Some(Read::CornerRelief(corner_relief::read(ctx, owned, links)?))
+            Some(Read::CornerRelief(corner_relief::read(owned, links)))
         }
-        _ if unfold::is_unfold(object, owned) => {
-            Some(Read::Unfold(unfold::read(ctx, owned, links)?))
-        }
+        _ if unfold::is_unfold(object, owned) => Some(Read::Unfold(unfold::read(owned, links)?)),
         kind if is_body(kind) => {
             body::read(id, owned, links.feature_ids, parent_map).map(Read::Body)
         }
@@ -608,31 +606,29 @@ fn read_operation(
         "PartDesign::FeatureBase" => {
             body::read_base(owned, links.feature_ids).map(Read::FeatureBase)
         }
-        kind if is_imported_geometry(kind) => {
-            body::read_import(ctx, kind, owned)?.map(Read::Import)
-        }
-        "Part::Face" => surface::read_face(ctx, owned, links)?.map(Read::Face),
+        kind if is_imported_geometry(kind) => body::read_import(kind, owned)?.map(Read::Import),
+        "Part::Face" => surface::read_face(owned, links)?.map(Read::Face),
         "Part::Plane" => primitive::read_plane(owned).map(Read::Plane),
         kind if is_part_construction_geometry(kind) => {
-            curve::read(ctx, kind, owned, entries)?.map(Read::Curve)
+            curve::read(kind, owned, entries)?.map(Read::Curve)
         }
-        kind if is_parametric_helix(kind) => curve::read_helix(ctx, kind, owned)?.map(Read::Helix),
+        kind if is_parametric_helix(kind) => curve::read_helix(kind, owned)?.map(Read::Helix),
         kind if is_primitive(kind) => primitive::read(kind, owned, links).map(Read::Primitive),
         kind if is_boolean(kind) => combine::read(kind, owned, links)?.map(Read::Combine),
-        kind if is_loft(kind) => loft::read(ctx, kind, id, owned, links)?.map(Read::Loft),
-        kind if is_sweep(kind) => pipe::read(ctx, kind, id, owned, links)?.map(Read::Pipe),
+        kind if is_loft(kind) => loft::read(kind, id, owned, links)?.map(Read::Loft),
+        kind if is_sweep(kind) => pipe::read(kind, id, owned, links)?.map(Read::Pipe),
         kind if is_helical_sweep(kind) => {
             helical_sweep::read(ctx, kind, id, owned, links, references)?.map(Read::HelicalSweep)
         }
         kind if is_binder(kind) => {
             let grouped = parent_map.coordinate(id).is_some();
-            binder::read(ctx, kind, owned, links, grouped)?.map(Read::Binder)
+            binder::read(kind, owned, links, grouped)?.map(Read::Binder)
         }
         kind if is_pattern(kind) => {
             pattern::read(ctx, kind, id, owned, links, pattern)?.map(Read::Pattern)
         }
         kind if is_hole(kind) => {
-            hole::read(ctx, id, owned, links, references, program_version)?.map(Read::Hole)
+            hole::read(id, owned, links, references, program_version)?.map(Read::Hole)
         }
         kind if is_extrusion(kind) => {
             let normal = profile_target(owned)
@@ -646,30 +642,30 @@ fn read_operation(
                     )
                 })
                 .map(|frame| frame.normal);
-            extrude::read(ctx, kind, id, owned, links, normal)?.map(Read::Extrude)
+            extrude::read(kind, id, owned, links, normal)?.map(Read::Extrude)
         }
         kind if is_revolution(kind) => {
             revolve::read(ctx, kind, id, owned, links, references)?.map(Read::Revolve)
         }
         "PartDesign::Thickness" | "Part::Thickness" => {
-            dressup::read_thickness(ctx, kind, owned, links)?.map(Read::Thickness)
+            dressup::read_thickness(kind, owned, links)?.map(Read::Thickness)
         }
         "PartDesign::Draft" => dressup::read_draft(ctx, owned, links, references)?.map(Read::Draft),
-        kind if is_fillet(kind) => match dressup::read_fillet(ctx, kind, owned, entries, links)? {
+        kind if is_fillet(kind) => match dressup::read_fillet(kind, owned, entries, links)? {
             Some(read) => Some(Read::Fillet(read)),
             None => edge_sizes::read(kind, owned, entries, links)?.map(Read::SizedFillet),
         },
         kind if is_chamfer(kind) => {
-            match dressup::read_chamfer(ctx, kind, owned, entries, program_version, links)? {
+            match dressup::read_chamfer(kind, owned, entries, program_version, links)? {
                 Some(read) => Some(Read::Chamfer(read)),
                 None => edge_sizes::read(kind, owned, entries, links)?.map(Read::SizedChamfer),
             }
         }
-        "Part::Scale" => shape_copy::read_scale(ctx, owned, links)?.map(Read::Scale),
+        "Part::Scale" => shape_copy::read_scale(owned, links)?.map(Read::Scale),
         "Part::Offset" | "Part::Offset2D" => {
-            shape_copy::read_offset(ctx, kind, owned, links)?.map(Read::Offset)
+            shape_copy::read_offset(kind, owned, links)?.map(Read::Offset)
         }
-        "Part::Mirroring" => shape_copy::read_mirror(ctx, owned, links)?.map(Read::Mirror),
+        "Part::Mirroring" => shape_copy::read_mirror(owned, links)?.map(Read::Mirror),
         "Part::Compound" | "Part::Compound2"
             if property(owned, "Links").is_none_or(|links| links.links().is_empty()) =>
         {
@@ -683,19 +679,15 @@ fn read_operation(
             combine::read_selection(owned, links, "Source", 1..=1).map(Read::Reverse)
         }
         "Part::RuledSurface" => surface::read_ruled(owned, links)?.map(Read::Ruled),
-        "Part::Section" => curve::read_section(ctx, owned, links)?.map(Read::Section),
-        "Part::ProjectOnSurface" => {
-            curve::read_projection(ctx, owned, links)?.map(Read::Projection)
-        }
+        "Part::Section" => curve::read_section(owned, links)?.map(Read::Section),
+        "Part::ProjectOnSurface" => curve::read_projection(owned, links)?.map(Read::Projection),
         _ if draft::is_legacy_array(object, owned) => {
-            pattern::read_legacy_draft_array(ctx, owned, pattern)?.map(Read::Pattern)
+            pattern::read_legacy_draft_array(owned, pattern)?.map(Read::Pattern)
         }
         _ if consumed_path_arrays.contains(object.id().as_str()) => {
             pattern::read_consumed_path_array(ctx, owned, pattern)?.map(Read::Pattern)
         }
-        "PartDesign::FeaturePython" | "Part::FeaturePython" => {
-            sheet_metal::read(ctx, owned, links)?
-        }
+        "PartDesign::FeaturePython" | "Part::FeaturePython" => sheet_metal::read(owned, links)?,
         _ => None,
     })
 }
@@ -862,7 +854,7 @@ fn dependency_link(
     if property.name == "BaseAttachment" && attachment_owners.contains(object.id().as_str()) {
         return false;
     }
-    property.family == crate::native::PropertyFamily::Link
+    property.family == crate::property_type::PropertyFamily::Link
         && !property.type_name.ends_with("Hidden")
 }
 
@@ -1222,8 +1214,8 @@ fn cell_address(address: &str) -> Option<(u32, u32)> {
 }
 
 fn append_operation_parameters(
-    ctx: &DecodeContext<'_>,
     reads: &mut Vec<StoredParameter>,
+    losses: &mut Vec<LossNote>,
     reads_start: usize,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
@@ -1287,11 +1279,7 @@ fn append_operation_parameters(
     let owner = feature_id(object)?;
     let helix = helix_values(object, properties);
     let class_names = sheet_metal::parameter_names(properties);
-    let mut known = reads[reads_start..]
-        .iter()
-        .filter(|parameter| parameter.owner.as_ref() == Some(&owner))
-        .map(|parameter| parameter.name.clone())
-        .collect::<std::collections::HashSet<_>>();
+    let mut known = component_parameters::Stated::of(&reads[reads_start..]);
     for property in properties.iter().copied().filter(|property| {
         NAMES.contains(&property.name.as_str())
             || class_names.contains(&property.name.as_str())
@@ -1369,13 +1357,13 @@ fn append_operation_parameters(
         {
             continue;
         }
-        if known.contains(&property.name) {
+        if known.holds(&owner, &property.name) {
             continue;
         }
-        let Some(value) = scalar_value(property) else {
+        let Some((value, literal)) = scalar_literal(property) else {
             continue;
         };
-        let (engine, expression) = stored_expression(ctx, properties, property, value)?;
+        let (engine, expression) = bound_expression(properties, &property.name, literal.to_owned());
         let mut parameter = property_parameter(
             object,
             owner.clone(),
@@ -1388,9 +1376,7 @@ fn append_operation_parameters(
             property.type_name.as_str(),
             "App::PropertyInteger" | "App::PropertyIntegerConstraint"
         ) {
-            parameter.value = scalar_text(ctx, property, str::parse::<i64>)?
-                .and_then(Result::ok)
-                .map(StoredValue::Integer);
+            parameter.value = crate::facts::dynamic_scalar(property).map(|(value, _)| value);
         } else if (property.name == "Factor" && is_pattern(&object.type_name))
             || (sheet_metal::is_neutral_factor(&property.name)
                 && class_names.contains(&property.name.as_str()))
@@ -1402,7 +1388,7 @@ fn append_operation_parameters(
         if HELIX_SETTINGS.contains(&property.name.as_str()) {
             parameter.value = Some(StoredValue::Real(value));
         }
-        known.insert(property.name.clone());
+        known.claim(parameter.id.clone(), Some(&owner), &property.name);
         reads.push(parameter);
     }
     let is_bag = is_property_bag(object, properties);
@@ -1422,19 +1408,14 @@ fn append_operation_parameters(
                         }
                     )))
         }) {
-            if known.contains(&property.name) {
+            if known.holds(&owner, &property.name) {
                 continue;
             }
-            let Some((value, fallback_text)) = component_parameters::dynamic_component(property)
-            else {
+            let Some((value, fallback_text)) = dynamic_value(property, losses) else {
                 continue;
             };
-            let (engine, expression) = match expression_binding(properties, &property.name) {
-                Some((engine, expression)) => (Some(engine), expression),
-                None => (None, fallback_text),
-            };
-            known.insert(property.name.clone());
-            reads.push(component_parameters::build_stored_parameter(
+            let (engine, expression) = bound_expression(properties, &property.name, fallback_text);
+            let parameter = component_parameters::build_stored_parameter(
                 object,
                 Some(owner.clone()),
                 property,
@@ -1442,10 +1423,32 @@ fn append_operation_parameters(
                 Some(value),
                 expression,
                 engine.as_deref(),
-            )?);
+            )?;
+            known.claim(parameter.id.clone(), Some(&owner), &property.name);
+            reads.push(parameter);
         }
     }
     Ok(())
+}
+
+/// The value of a dynamic property. A stored value that is not read is reported.
+fn dynamic_value(
+    property: &PropertyRecord,
+    losses: &mut Vec<LossNote>,
+) -> Option<(StoredValue, String)> {
+    let read = crate::facts::dynamic_scalar(property);
+    let stored = || {
+        crate::property_type::property_type(&property.type_name)
+            .and_then(|spec| spec.root)
+            .is_some_and(|tag| property.values().iter().any(|value| value.tag == tag))
+    };
+    if read.is_none() && stored() {
+        losses.push(FreecadLossCode::FeatureNativeValueOmitted.note(format!(
+            "{}: the value of {} is not read",
+            property.owner, property.name
+        )));
+    }
+    read
 }
 
 const HELIX_SETTINGS: [&str; 2] = ["SegmentLength", "Tolerance"];
@@ -1470,19 +1473,16 @@ fn helix_values(object: &ObjectRecord, properties: &[&PropertyRecord]) -> Vec<&'
         .collect()
 }
 
-fn stored_expression(
-    ctx: &DecodeContext<'_>,
+/// The bound expression of the property `name`, with its engine; else `literal`.
+fn bound_expression(
     properties: &[&PropertyRecord],
-    property: &PropertyRecord,
-    value: FiniteReal,
-) -> Result<(Option<String>, String), CodecError> {
-    Ok(match expression_binding(properties, &property.name) {
+    name: &str,
+    literal: String,
+) -> (Option<String>, String) {
+    match expression_binding(properties, name) {
         Some((engine, expression)) => (Some(engine), expression),
-        None => match scalar_text(ctx, property, str::to_owned)? {
-            Some(text) => (None, text),
-            None => (None, format!("{}", value.get())),
-        },
-    })
+        None => (None, literal),
+    }
 }
 
 fn is_property_bag(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
@@ -1504,7 +1504,7 @@ fn native_geometry(
 ) -> Option<cadmpeg_ir::design::feature::NativeGeometry> {
     use cadmpeg_ir::design::feature::NativeGeometry;
 
-    use crate::native::PropertyFamily;
+    use crate::property_type::PropertyFamily;
 
     if dropped.shape_owners.contains(object.id().as_str()) {
         return Some(NativeGeometry::Unread);
@@ -1543,6 +1543,7 @@ fn native_geometry(
 /// property of every `App::VarSet` object.
 fn append_varset_parameters(
     reads: &mut Vec<StoredParameter>,
+    losses: &mut Vec<LossNote>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
 ) -> Result<(), CodecError> {
@@ -1562,14 +1563,10 @@ fn append_varset_parameters(
                 }
             )
         }) {
-            let Some((value, fallback_text)) = component_parameters::dynamic_component(property)
-            else {
+            let Some((value, fallback_text)) = dynamic_value(property, losses) else {
                 continue;
             };
-            let (engine, expression) = match expression_binding(owned, &property.name) {
-                Some((engine, expression)) => (Some(engine), expression),
-                None => (None, fallback_text),
-            };
+            let (engine, expression) = bound_expression(owned, &property.name, fallback_text);
             reads.push(component_parameters::build_stored_parameter(
                 object,
                 None,
@@ -2509,7 +2506,9 @@ fn sketch_frame(properties: &[&PropertyRecord]) -> Option<ReadFrame> {
         });
     };
     if property.type_name != "App::PropertyPlacement"
-        || property.sole_value("PropertyPlacement").is_none()
+        || property
+            .sole_value(crate::property_type::PLACEMENT_TAG)
+            .is_none()
     {
         return None;
     }
@@ -2534,7 +2533,6 @@ fn placement_frame(properties: &[&PropertyRecord]) -> Option<(Point3, Vector3, V
 }
 
 fn feature_state(
-    ctx: &DecodeContext<'_>,
     object: &str,
     properties: &[&PropertyRecord],
 ) -> Result<BTreeMap<NonBlankString, String>, CodecError> {
@@ -2560,7 +2558,7 @@ fn feature_state(
             .and_then(|link| link.as_ref()?.object())
         {
             link.to_owned()
-        } else if let Some(value) = scalar_text(ctx, property, str::to_owned)? {
+        } else if let Some(value) = scalar_text(property, str::to_owned) {
             value
         } else {
             property.xml.text().to_owned()
@@ -2581,16 +2579,11 @@ fn feature_state(
     Ok(state)
 }
 
-fn bool_property(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<bool>, CodecError> {
-    Ok(required!(scalar_text(
-        ctx,
-        required!(property(properties, name)),
-        crate::native::property_bool_word
-    )?))
+fn bool_property(properties: &[&PropertyRecord], name: &str) -> Option<bool> {
+    scalar_text(
+        property(properties, name)?,
+        crate::native::property_bool_word,
+    )?
 }
 
 fn enumeration_selector(
@@ -2605,79 +2598,59 @@ fn enumeration_selector(
 }
 
 fn property_selector<T>(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
     runtime_types: &[&str],
-    tag: &str,
     absent_default: T,
     parse: impl FnOnce(&str) -> Option<T>,
-) -> Result<Option<T>, CodecError> {
+) -> Option<T> {
     let Some(property) = property(properties, name) else {
-        return Ok(Some(absent_default));
+        return Some(absent_default);
     };
     if !runtime_types.contains(&property.type_name.as_str()) {
-        return Ok(None);
+        return None;
     }
-    direct_parsed_value(ctx, property, tag, parse)
+    direct_parsed_value(property, property_type(&property.type_name)?.root?, parse)
 }
 
 fn unsigned_selector(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
     runtime_types: &[&str],
     absent_default: u64,
-) -> Result<Option<u64>, CodecError> {
-    property_selector(
-        ctx,
-        properties,
-        name,
-        runtime_types,
-        "Integer",
-        absent_default,
-        |text| text.parse::<i64>().ok().and_then(|v| u64::try_from(v).ok()),
-    )
+) -> Option<u64> {
+    property_selector(properties, name, runtime_types, absent_default, |text| {
+        text.parse::<i64>().ok().and_then(|v| u64::try_from(v).ok())
+    })
 }
 
-fn bool_selector(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-    absent_default: bool,
-) -> Result<Option<bool>, CodecError> {
+fn bool_selector(properties: &[&PropertyRecord], name: &str, absent_default: bool) -> Option<bool> {
     let Some(property) = property(properties, name) else {
-        return Ok(Some(absent_default));
+        return Some(absent_default);
     };
-    direct_bool_value(ctx, property)
+    direct_bool_value(property)
 }
 
 fn finite_float_selector(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
     runtime_type: &str,
     absent_default: FiniteReal,
-) -> Result<Option<FiniteReal>, CodecError> {
-    property_selector(
-        ctx,
-        properties,
-        name,
-        &[runtime_type],
-        "Float",
-        absent_default,
-        |text| crate::native::parse_finite(text).and_then(FiniteReal::new),
-    )
+) -> Option<FiniteReal> {
+    property_selector(properties, name, &[runtime_type], absent_default, |text| {
+        crate::native::parse_finite(text).and_then(FiniteReal::new)
+    })
 }
 
-fn direct_bool_value(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-) -> Result<Option<bool>, CodecError> {
+fn direct_bool_value(property: &PropertyRecord) -> Option<bool> {
     if property.type_name != "App::PropertyBool" {
-        return Ok(None);
+        return None;
     }
-    direct_parsed_value(ctx, property, "Bool", crate::native::property_bool_word)
+    direct_parsed_value(
+        property,
+        crate::property_type::BOOL_TAG,
+        crate::native::property_bool_word,
+    )
 }
 
 struct ParsedConstraints {
@@ -2715,7 +2688,12 @@ fn parse_constraints(
                 property.id
             ))
         })?;
-    let records = direct_counted_records(xml.tree(), "ConstraintList", "Constrain", &property.id)?;
+    let records = direct_counted_records(
+        xml.tree(),
+        crate::property_type::CONSTRAINT_LIST_TAG,
+        "Constrain",
+        &property.id,
+    )?;
     let mut bindings = HashMap::new();
     if let Some(engine) = crate::native::property(properties, "ExpressionEngine") {
         for entry in engine.bindings() {
@@ -2833,9 +2811,9 @@ fn parse_constraints(
                         );
                     }
                     if let Some((native_ref, _)) = &expression {
-                        parameter_properties.insert(
-                            cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                            native_ref.to_owned(),
+                        component_parameters::refer_to_expression(
+                            &mut parameter_properties,
+                            native_ref,
                         );
                     }
                     let expression = match expression {
@@ -3622,42 +3600,28 @@ fn profile_target<'a>(properties: &'a [&PropertyRecord]) -> Option<(&'a Property
 }
 
 fn vector_property(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-) -> Result<Option<cadmpeg_ir::scalar::FiniteVector3>, CodecError> {
-    let property = required!(property(properties, name));
+) -> Option<cadmpeg_ir::scalar::FiniteVector3> {
+    let property = property(properties, name)?;
     if !crate::property_type::is_vector_type(&property.type_name) {
-        return Ok(None);
+        return None;
     }
-    Ok(required!(direct_root(
-        ctx,
-        property,
-        "PropertyVector",
-        |root| {
-            let [x, y, z] = crate::facts::vector_components(|name| root.attribute(name))?.get();
-            cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
-        }
-    )?))
+    let [x, y, z] = crate::facts::sole_vector(property)?.get();
+    cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
 }
 
 fn vector_list_property(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
     entries: &HashMap<&str, &[u8]>,
-) -> Result<Option<Vec<cadmpeg_ir::scalar::FinitePoint3>>, CodecError> {
-    let Some(property) = property(properties, name) else {
-        return Ok(None);
-    };
-    Ok(side_entry_list::<3>(
-        ctx,
-        property,
+) -> Option<Vec<cadmpeg_ir::scalar::FinitePoint3>> {
+    let points = side_entry_list::<3>(
+        property(properties, name)?,
         "App::PropertyVectorList",
         entries,
-        "VectorList",
-    )?
-    .map(|points| points.into_iter().map(Into::into).collect()))
+    )?;
+    Some(points.into_iter().map(Into::into).collect())
 }
 
 fn nonempty_link(link: Option<&crate::native::LinkTarget>) -> bool {
@@ -3677,110 +3641,61 @@ fn singular_operand<'a>(
     link.object().map(|_| property)
 }
 
-fn value_tag(type_name: &str, tags: &[&str]) -> Option<&'static str> {
-    property_type(type_name)?
-        .root
-        .filter(|root| tags.contains(root))
+/// The number of an `Integer` or `Float` value and the text that states it.
+fn scalar_literal(property: &PropertyRecord) -> Option<(FiniteReal, &str)> {
+    let spec = property_type(&property.type_name)?;
+    if !matches!(
+        spec.value,
+        StoredKind::Integer
+            | StoredKind::Enumeration
+            | StoredKind::Number
+            | StoredKind::Quantity(_)
+    ) {
+        return None;
+    }
+    let text = crate::facts::attribute(property, spec.root?)?;
+    Some((FiniteReal::new(crate::native::parse_finite(text)?)?, text))
 }
 
 fn scalar_value(property: &PropertyRecord) -> Option<FiniteReal> {
-    let tag = value_tag(&property.type_name, &["Integer", "Float"])?;
-    crate::facts::attribute(property, tag)
-        .and_then(crate::native::parse_finite)
-        .and_then(FiniteReal::new)
+    scalar_literal(property).map(|(value, _)| value)
 }
 
 fn direct_parsed_value<T>(
-    ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     expected_tag: &str,
     parse: impl FnOnce(&str) -> Option<T>,
-) -> Result<Option<T>, CodecError> {
-    Ok(direct_root_value(ctx, property, expected_tag, "value", parse)?.flatten())
+) -> Option<T> {
+    crate::facts::attribute(property, expected_tag).and_then(parse)
 }
 
-fn scalar_text<T>(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-    use_value: impl FnOnce(&str) -> T,
-) -> Result<Option<T>, CodecError> {
-    let tag = required!(value_tag(
-        &property.type_name,
-        &[
-            "Bool",
-            "Integer",
-            "Float",
-            "BoolList",
-            "String",
-            "FileIncluded",
-            "Path",
-            "Uuid"
-        ],
-    ));
-    direct_root_value(ctx, property, tag, "value", use_value)
-}
-
-fn direct_root_value<T>(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-    expected_tag: &str,
-    attribute: &str,
-    use_value: impl FnOnce(&str) -> T,
-) -> Result<Option<T>, CodecError> {
-    Ok(required!(direct_root(
-        ctx,
-        property,
-        expected_tag,
-        |root| { root.attribute(attribute).map(use_value) }
-    )?))
-}
-
-fn direct_root<T>(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-    expected_tag: &str,
-    use_root: impl FnOnce(roxmltree::Node<'_, '_>) -> T,
-) -> Result<Option<T>, CodecError> {
-    if matches!(property.body, crate::native::PropertyBody::Unreadable(_)) {
-        return Ok(None);
+fn scalar_text<T>(property: &PropertyRecord, use_value: impl FnOnce(&str) -> T) -> Option<T> {
+    let spec = property_type(&property.type_name)?;
+    if !matches!(
+        spec.value,
+        StoredKind::Boolean
+            | StoredKind::Integer
+            | StoredKind::Enumeration
+            | StoredKind::Number
+            | StoredKind::Quantity(_)
+            | StoredKind::BoolList
+            | StoredKind::Text
+            | StoredKind::PersistentObject
+            | StoredKind::FileIncluded
+    ) {
+        return None;
     }
-    let Some(document) =
-        readable(ctx.parse_xml(property.xml.text(), "FreeCAD direct property XML tree"))?
-    else {
-        return Ok(None);
-    };
-    let mut roots = document
-        .root_element()
-        .children()
-        .filter(|node| node.is_element() && node.has_tag_name(expected_tag));
-    let root = required!(roots.next());
-    if roots.next().is_some()
-        || document
-            .descendants()
-            .filter(|node| node.has_tag_name(expected_tag))
-            .count()
-            != 1
-    {
-        return Ok(None);
-    }
-    Ok(Some(use_root(root)))
+    crate::facts::attribute(property, spec.root?).map(use_value)
 }
 
-fn native_parameters(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<BTreeMap<NonBlankString, String>, CodecError> {
-    let mut parameters = BTreeMap::new();
-    for property in properties {
-        let Some(value) = scalar_text(ctx, property, str::to_owned)? else {
-            continue;
-        };
-        let Some(name) = NonBlankString::new(property.name.clone()) else {
-            continue;
-        };
-        parameters.insert(name, value);
-    }
-    Ok(parameters)
+fn native_parameters(properties: &[&PropertyRecord]) -> BTreeMap<NonBlankString, String> {
+    properties
+        .iter()
+        .filter_map(|property| {
+            let value = scalar_text(property, str::to_owned)?;
+            Some((NonBlankString::new(property.name.clone())?, value))
+        })
+        .collect()
 }
 
 fn enumeration_label<'a>(properties: &[&'a PropertyRecord], name: &str) -> Option<&'a str> {
@@ -3794,7 +3709,7 @@ fn axis_reference(
     references: DesignReferenceGraph<'_>,
     edges: axis_line::Edges,
 ) -> Result<Option<axis_line::ReadAxis>, CodecError> {
-    if let Some((origin, direction)) = frame_axis_reference(ctx, properties, name, references)? {
+    if let Some((origin, direction)) = frame_axis_reference(properties, name, references)? {
         return Ok(Some(axis_line::ReadAxis {
             origin,
             direction,
@@ -3806,12 +3721,11 @@ fn axis_reference(
 }
 
 fn frame_axis_reference(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
     references: DesignReferenceGraph<'_>,
 ) -> Result<Option<(Point3, cadmpeg_ir::scalar::UnitVector3)>, CodecError> {
-    if let Some(direction) = vector_property(ctx, properties, name)? {
+    if let Some(direction) = vector_property(properties, name) {
         return Ok(Some((
             Point3::new(0.0, 0.0, 0.0),
             required!(cadmpeg_ir::scalar::UnitVector3::normalized(direction.get())),
@@ -3945,14 +3859,13 @@ fn scalar_named(properties: &[&PropertyRecord], name: &str) -> Option<FiniteReal
     scalar_value(property(properties, name)?)
 }
 
-fn string_property_value(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-) -> Result<Option<String>, CodecError> {
+fn string_property_value(property: &PropertyRecord) -> Option<String> {
     if property.type_name != "App::PropertyString" {
-        return Ok(None);
+        return None;
     }
-    direct_root_value(ctx, property, "String", "value", str::to_owned)
+    direct_parsed_value(property, crate::property_type::STRING_TAG, |text| {
+        Some(text.to_owned())
+    })
 }
 
 fn integer_property(properties: &[&PropertyRecord], name: &str) -> Option<u64> {
@@ -3969,51 +3882,42 @@ fn integer_property(properties: &[&PropertyRecord], name: &str) -> Option<u64> {
 }
 
 fn numeric_list(
-    ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     entries: &HashMap<&str, &[u8]>,
-) -> Result<Option<Vec<FiniteReal>>, CodecError> {
-    Ok(side_entry_list::<1>(
-        ctx,
-        property,
-        "App::PropertyFloatList",
-        entries,
-        "FloatList",
-    )?
-    .map(|values| {
+) -> Option<Vec<FiniteReal>> {
+    let values = side_entry_list::<1>(property, "App::PropertyFloatList", entries)?;
+    Some(
         values
             .into_iter()
             .flatten()
             .filter_map(FiniteReal::new)
-            .collect()
-    }))
+            .collect(),
+    )
 }
 
 fn side_entry_list<const N: usize>(
-    ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     expected_type: &str,
     entries: &HashMap<&str, &[u8]>,
-    root_tag: &str,
-) -> Result<Option<Vec<FiniteVector<N>>>, CodecError> {
+) -> Option<Vec<FiniteVector<N>>> {
     if property.type_name != expected_type {
-        return Ok(None);
+        return None;
     }
-    let read = |root: roxmltree::Node<'_, '_>| {
-        let file = root.attribute("file")?;
-        if file.is_empty() {
-            return property.side_entries().is_empty().then(Vec::new);
-        }
-        if property.side_entries() != [file] {
-            return None;
-        }
-        crate::real_list::read_property_list(property, |entry| {
-            entries.get(entry).copied().map(View::over_retained)
-        })
-        .ok()
-        .filter(|groups| groups.len() <= MAX_SKETCH_RECORDS)
-    };
-    Ok(direct_root(ctx, property, root_tag, read)?.flatten())
+    let root_tag = property_type(expected_type)?.root?;
+    let file = crate::native::PropertyRecord::unrepeated(property, root_tag)?
+        .attributes
+        .get("file")?;
+    if file.is_empty() {
+        return property.side_entries().is_empty().then(Vec::new);
+    }
+    if property.side_entries() != [file.as_str()] {
+        return None;
+    }
+    crate::real_list::read_property_list(property, |entry| {
+        entries.get(entry).copied().map(View::over_retained)
+    })
+    .ok()
+    .filter(|groups| groups.len() <= MAX_SKETCH_RECORDS)
 }
 
 pub(super) fn indexed_subelement(name: &str) -> Option<(&str, usize)> {
@@ -4144,7 +4048,12 @@ fn with_geometry_records<R>(
             };
             CodecError::malformed(format_args!("invalid {label} {}: {error}", property.id))
         })?;
-    let records = direct_counted_records(xml.tree(), "GeometryList", "Geometry", &property.id)?;
+    let records = direct_counted_records(
+        xml.tree(),
+        crate::property_type::GEOMETRY_LIST_TAG,
+        "Geometry",
+        &property.id,
+    )?;
     read(records)
 }
 
@@ -4448,8 +4357,8 @@ pub(crate) fn is_design_object(kind: &str) -> bool {
 #[cfg(test)]
 mod direct_value_tests {
     use super::string_property_value;
-    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use crate::native::{PropertyBody, PropertyRecord, RetainedXml};
+    use crate::property_type::PropertyFamily;
 
     #[test]
     fn an_unreadable_property_has_no_value() {
@@ -4463,7 +4372,16 @@ mod direct_value_tests {
             family: PropertyFamily::Unknown,
             status: None,
             body: PropertyBody::Persisted {
-                values: Vec::new(),
+                values: vec![crate::native::ValueRecord {
+                    tag: "String".to_owned(),
+                    order: 0,
+                    attributes: std::collections::BTreeMap::from([(
+                        "value".to_owned(),
+                        "x".to_owned(),
+                    )]),
+                    text: None,
+                    raw_xml: r#"<String value="x"/>"#.to_owned(),
+                }],
                 links: Vec::new(),
                 side_entries: Vec::new(),
                 dynamic: None,
@@ -4471,11 +4389,7 @@ mod direct_value_tests {
             order: 0,
             xml: RetainedXml::from_text(xml.to_owned(), 0).expect("a span"),
         };
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("a context");
-        let read =
-            |property: &PropertyRecord| string_property_value(&ctx, property).expect("a reading");
+        let read = |property: &PropertyRecord| string_property_value(property);
         assert_eq!(read(&property).as_deref(), Some("x"));
         property.body = PropertyBody::Unreadable("a second value".to_owned());
         assert_eq!(read(&property), None);
@@ -4550,13 +4464,10 @@ mod direct_value_tests {
             order: 1,
             xml: RetainedXml::from_text("<Property><broken".to_owned(), 0).expect("raw xml"),
         };
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
         let mut reads = Vec::new();
         super::append_operation_parameters(
-            &ctx,
             &mut reads,
+            &mut Vec::new(),
             0,
             &object,
             &[&proxy, &dynamic_length],

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, utf16le, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::units::MM_PER_POINT;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::{
@@ -35,7 +36,6 @@ const FONT_TABLE_KIND: u8 = 74;
 const FONT_ENTRY_STRIDE: usize = 518;
 const FONT_NAME_OFF: usize = 4;
 const FONT_NAME_LEN: usize = 512;
-const MM_PER_POINT: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0 / 72.0;
 
 const MIN_ROTATION_RAD: f64 = 1.0e-12;
 const MIN_AXIS_NORM: f64 = 1.0e-6;

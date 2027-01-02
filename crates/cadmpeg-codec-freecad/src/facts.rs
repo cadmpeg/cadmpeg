@@ -16,6 +16,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked};
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::scalar::FiniteVector;
@@ -27,7 +28,54 @@ use crate::native::{
     id_key, model_id, native_id, property_bool_word, stored_property, LinkTarget, PropertyBody,
     PropertyRecord, ValueRecord,
 };
-use crate::property_type::link_form;
+use crate::property_type::{link_form, property_type, StoredKind, BOOL_TAG, FLOAT_TAG, STRING_TAG};
+
+#[derive(Clone)]
+pub(crate) enum StoredValue {
+    Length(Length),
+    Angle(Angle),
+    Real(FiniteReal),
+    Quantity {
+        quantity: Quantity,
+        value: FiniteReal,
+    },
+    Integer(i64),
+    Boolean(bool),
+    String(String),
+}
+
+/// The value of a scalar property by its runtime type, with the text that states it.
+pub(crate) fn dynamic_scalar(source: &PropertyRecord) -> Option<(StoredValue, String)> {
+    let spec = property_type(&source.type_name)?;
+    if spec.value == StoredKind::Boolean {
+        let flag = source.sole_flag()?;
+        let text = if flag { "True" } else { "False" };
+        return Some((StoredValue::Boolean(flag), text.to_owned()));
+    }
+    let text = attribute(source, spec.root?)?;
+    let number = || crate::native::parse_finite(text);
+    let value = match spec.value {
+        StoredKind::Quantity(Some(Quantity::LENGTH)) => {
+            StoredValue::Length(Length::new(number()?)?)
+        }
+        StoredKind::Quantity(Some(Quantity::ANGLE)) => {
+            StoredValue::Angle(Angle::new(number()?.to_radians())?)
+        }
+        StoredKind::Number | StoredKind::Quantity(Some(Quantity::REAL)) => {
+            StoredValue::Real(FiniteReal::new(number()?)?)
+        }
+        StoredKind::Quantity(Some(quantity)) => StoredValue::Quantity {
+            quantity,
+            value: FiniteReal::new(number()?)?,
+        },
+        StoredKind::Integer => StoredValue::Integer(text.parse::<i64>().ok()?),
+        StoredKind::Text if source.type_name == "App::PropertyString" => {
+            StoredValue::String(text.to_owned())
+        }
+        _ => return None,
+    };
+    Some((value, text.to_owned()))
+}
 
 #[derive(Default)]
 pub(crate) struct Consumed<'a> {
@@ -104,7 +152,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
     }
 
     pub(crate) fn peek_length(&self, name: &str) -> Option<PositiveLength> {
-        PositiveLength::new(crate::native::parse_finite(self.peek(name, "Float")?)?)
+        PositiveLength::new(crate::native::parse_finite(self.peek(name, FLOAT_TAG)?)?)
     }
 
     pub(crate) fn consume<T>(&mut self, name: &'static str, value: Option<T>) -> Option<T> {
@@ -119,7 +167,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
     }
 
     pub(crate) fn real(&mut self, name: &'static str) -> Option<FiniteReal> {
-        let text = self.peek(name, "Float")?;
+        let text = self.peek(name, FLOAT_TAG)?;
         self.consume(
             name,
             crate::native::parse_finite(text).and_then(FiniteReal::new),
@@ -140,7 +188,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
     }
 
     pub(crate) fn text(&mut self, name: &'static str) -> Option<NonBlankString> {
-        let text = self.peek(name, "String")?;
+        let text = self.peek(name, STRING_TAG)?;
         let stated = NonBlankString::new(text.to_owned());
         if stated.is_some() || text.is_empty() {
             self.consumed.mark(name);
@@ -203,7 +251,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         let markup = self
             .stored("Symbol")
             .filter(|property| property.type_name == "App::PropertyString")
-            .and_then(|property| Some((property, attribute(property, "String")?)))
+            .and_then(|property| Some((property, attribute(property, STRING_TAG)?)))
             .filter(|(_, text)| text.contains('<'));
         let Some((property, text)) = markup else {
             return Ok(None);
@@ -252,7 +300,11 @@ pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
 }
 
 pub(crate) fn native_name(value: impl Into<String>) -> Option<NativeName> {
-    NativeName::from_text(cadmpeg_ir::codec_id!("fcstd"), value)
+    Some(native_text_name(NonBlankString::new(value.into())?))
+}
+
+pub(crate) fn native_text_name(text: NonBlankString) -> NativeName {
+    NativeName::text(cadmpeg_ir::codec_id!("fcstd"), text)
 }
 
 /// A `FreeCAD` name whose value is already parsed (text, or an integer index).
@@ -271,7 +323,7 @@ pub(crate) fn native_pick(within: Option<NativeOwner>, name: &str) -> Option<Pic
 fn is_picture(property: &PropertyRecord) -> bool {
     property.name == "Symbol"
         && property.type_name == "App::PropertyString"
-        && attribute(property, "String").is_some_and(|text| text.contains('<'))
+        && attribute(property, STRING_TAG).is_some_and(|text| text.contains('<'))
 }
 
 pub(crate) fn states_nothing(property: &PropertyRecord) -> bool {
@@ -303,7 +355,15 @@ pub(crate) fn vector_value(value: &ValueRecord) -> Option<FiniteVector<3>> {
 
 /// The vector of a property whose value is one `PropertyVector` element.
 pub(crate) fn sole_vector(property: &PropertyRecord) -> Option<FiniteVector<3>> {
-    vector_value(property.sole_value("PropertyVector")?)
+    Some(sole_vector_element(property)?.1)
+}
+
+/// [`sole_vector`] with the element that states it.
+pub(crate) fn sole_vector_element(
+    property: &PropertyRecord,
+) -> Option<(&ValueRecord, FiniteVector<3>)> {
+    let element = property.sole_value(crate::property_type::VECTOR_TAG)?;
+    Some((element, vector_value(element)?))
 }
 
 pub(crate) fn axis_text<'a>(
@@ -320,15 +380,9 @@ pub(crate) fn axis_text<'a>(
     value.attributes.get(attrs[index]).map(String::as_str)
 }
 
-/// The value element `tag`, where no second element has that tag.
-pub(crate) fn unrepeated<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a ValueRecord> {
-    let mut matches = property.values().iter().filter(|value| value.tag == tag);
-    let value = matches.next()?;
-    matches.next().is_none().then_some(value)
-}
-
 pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
-    unrepeated(property, tag)?
+    property
+        .unrepeated(tag)?
         .attributes
         .get("value")
         .map(String::as_str)
@@ -395,11 +449,6 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             text.parse().ok()?,
         )))
     };
-    let real = |text: &str| {
-        Some(NativeOption::Real(Dimension::Literal(FiniteReal::new(
-            crate::native::parse_finite(text)?,
-        )?)))
-    };
     let items = |tag: &str, attribute: &str, of: &dyn Fn(&str) -> Option<NativeOption>| {
         let (root, values) = property.values().split_first()?;
         let count: usize = root.attributes.get("count")?.parse().ok()?;
@@ -410,45 +459,41 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             .collect::<Option<Vec<_>>>()?;
         (items.len() == count).then_some(NativeOption::List(items))
     };
-    let root = crate::property_type::property_type(kind).and_then(|spec| spec.root);
-    match kind {
-        "App::PropertyBool" => Some(NativeOption::Bool(Dimension::Literal(
-            crate::native::property_bool_word(attribute(property, root?)?)?,
-        ))),
-        "App::PropertyEnumeration" => {
+    let spec = property_type(kind)?;
+    let root = spec.root;
+    match spec.value {
+        StoredKind::Boolean
+        | StoredKind::Integer
+        | StoredKind::Number
+        | StoredKind::Quantity(Some(Quantity::LENGTH | Quantity::ANGLE)) => {
+            Some(match dynamic_scalar(property)?.0 {
+                StoredValue::Length(value) => NativeOption::Length(Dimension::Literal(value)),
+                StoredValue::Angle(value) => NativeOption::Angle(Dimension::Literal(value)),
+                StoredValue::Real(value) => NativeOption::Real(Dimension::Literal(value)),
+                StoredValue::Integer(value) => NativeOption::Integer(Dimension::Literal(value)),
+                StoredValue::Boolean(value) => NativeOption::Bool(Dimension::Literal(value)),
+                StoredValue::String(value) => NativeOption::text(value),
+                StoredValue::Quantity { .. } => return None,
+            })
+        }
+        StoredKind::Enumeration => {
             let selected = crate::enumeration::Enumeration::of(property)?;
             Some(NativeOption::Integer(Dimension::Literal(
                 selected.signed_index()?,
             )))
         }
-        "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
-            integer(attribute(property, root?)?)
+        StoredKind::Text | StoredKind::FileIncluded | StoredKind::PersistentObject => {
+            Some(NativeOption::text(attribute(property, root?)?))
         }
-        "App::PropertyLength" | "App::PropertyDistance" => {
-            Some(NativeOption::Length(Dimension::Literal(Length::new(
-                crate::native::parse_finite(attribute(property, root?)?)?,
-            )?)))
+        StoredKind::Vector if kind == "App::PropertyPosition" => {
+            point(sole_vector(property)?).map(NativeOption::Point)
         }
-        "App::PropertyAngle" => Some(NativeOption::Angle(Dimension::Literal(Angle::new(
-            crate::native::parse_finite(attribute(property, root?)?)?.to_radians(),
-        )?))),
-        "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
-            real(attribute(property, root?)?)
-        }
-        "App::PropertyString"
-        | "App::PropertyFont"
-        | "App::PropertyUUID"
-        | "App::PropertyFile"
-        | "App::PropertyFileIncluded"
-        | "App::PropertyPath"
-        | "App::PropertyPersistentObject" => Some(NativeOption::text(attribute(property, root?)?)),
-        "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyDirection" => {
+        StoredKind::Vector => {
             let [x, y, z] = sole_vector(property)?.get();
             FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
         }
-        "App::PropertyPosition" => point(sole_vector(property)?).map(NativeOption::Point),
-        "App::PropertyColor" => integer(property.sole_value(root?)?.attributes.get("value")?),
-        "Materials::PropertyMaterial" => {
+        StoredKind::Color => integer(property.sole_value(root?)?.attributes.get("value")?),
+        StoredKind::Material if kind == "Materials::PropertyMaterial" => {
             let value = property.sole_value(root?)?;
             let has_image = ["image", "imagePath"].iter().any(|name| {
                 value
@@ -461,16 +506,13 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
             }
             Some(NativeOption::text(value.attributes.get("uuid")?.as_str()))
         }
-        "App::PropertyStringList" => items("String", "value", &|text: &str| {
+        StoredKind::StringList => items(STRING_TAG, "value", &|text: &str| {
             Some(NativeOption::text(text))
         }),
-        "App::PropertyIntegerList" => items("I", "v", &integer),
-        "App::PropertyMap" => {
-            let [root] = property.values() else {
-                return None;
-            };
-            (root.tag == "Map"
-                && root.attributes.len() == 1
+        StoredKind::IntegerList => items("I", "v", &integer),
+        StoredKind::Map => {
+            let root = property.sole_value(root?)?;
+            (root.attributes.len() == 1
                 && root.attributes.get("count").map(String::as_str) == Some("0"))
             .then_some(NativeOption::List(Vec::new()))
         }
@@ -487,7 +529,7 @@ pub(crate) fn optional_vector_property(
 
 pub(crate) fn bool_property(properties: &[&PropertyRecord], name: &str) -> Option<bool> {
     let property = typed_property(properties, name, &["App::PropertyBool"])?;
-    property_bool_word(attribute(property, "Bool")?)
+    property_bool_word(attribute(property, BOOL_TAG)?)
 }
 
 pub(crate) fn typed_property<'a>(

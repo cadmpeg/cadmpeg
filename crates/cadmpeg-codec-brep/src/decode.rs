@@ -2,6 +2,8 @@
 //! Full exact B-rep decode for standalone Open CASCADE `BRep` files.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -9,13 +11,14 @@ use cadmpeg_brep::{
     detect_header, parse_bytes, topology_transfer, transfer_curves, transfer_surfaces, BrepForm,
     BrepPayloadRef, TransferProfile,
 };
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity, SourceObjectAssociation};
@@ -37,10 +40,14 @@ fn model_id(kind: &str, parent: &str, child: &str) -> String {
     hasher.update(b"\0");
     hasher.update(child.as_bytes());
     let digest = hasher.finalize();
-    let mut hex = String::with_capacity(24);
-    for &byte in &digest[..12] {
-        hex.push(char::from(HEX[usize::from(byte >> 4)]));
-        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    let mut hex = String::new();
+    for &byte in digest.get(..12).into_iter().flatten() {
+        if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+            hex.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX.get(usize::from(byte & 0x0f)) {
+            hex.push(char::from(lo));
+        }
     }
     format!("brep:model:{kind}#{hex}")
 }
@@ -66,7 +73,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         BrepForm::Binary => "binary",
     };
 
-    let payload = parse_bytes(bytes)?;
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
     attributes.insert(
         cadmpeg_core::nonblank_const!("brep.form"),
@@ -79,8 +85,21 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
 
-    if let Some(set) = payload.shape_set() {
+    let payload = match ctx.run_part(|| parse_bytes(bytes))? {
+        Ok(payload) => Some(payload),
+        Err(error) => {
+            given_up.push(ctx.give_up_part(
+                Part::new("brep", "shape-payload", root, [ArenaClass::Model]).digest_only(),
+                Cause::Unreadable,
+                error,
+            )?);
+            None
+        }
+    };
+
+    if let Some(set) = payload.as_ref().and_then(|payload| payload.shape_set()) {
         let counts = set.section_counts();
         attributes.insert(
             cadmpeg_core::nonblank_const!("brep.locations"),
@@ -140,11 +159,36 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 let payload_ref = BrepPayloadRef {
                     id: PAYLOAD_ID,
                     property: PAYLOAD_ID,
-                    payload: &payload,
+                    payload: payload
+                        .as_ref()
+                        .ok_or_else(|| CodecError::malformed("BRep payload missing after parse"))?,
                 };
-                let mut curves = transfer_curves(ctx, payload_ref, SOURCE_OBJECT_ID, &profile)?;
-                let surfaces =
-                    transfer_surfaces(ctx, payload_ref, SOURCE_OBJECT_ID, &profile, &mut curves)?;
+                let mut curves = match ctx
+                    .run_part(|| transfer_curves(ctx, payload_ref, SOURCE_OBJECT_ID, &profile))?
+                {
+                    Ok(curves) => curves,
+                    Err(error) => {
+                        given_up.push(ctx.give_up_part(
+                            Part::new("brep", "curves", root, [ArenaClass::Model]).digest_only(),
+                            Cause::Unreadable,
+                            error,
+                        )?);
+                        cadmpeg_brep::CurveTransfer::default()
+                    }
+                };
+                let surfaces = match ctx.run_part(|| {
+                    transfer_surfaces(ctx, payload_ref, SOURCE_OBJECT_ID, &profile, &mut curves)
+                })? {
+                    Ok(surfaces) => surfaces,
+                    Err(error) => {
+                        given_up.push(ctx.give_up_part(
+                            Part::new("brep", "surfaces", root, [ArenaClass::Model]).digest_only(),
+                            Cause::Unreadable,
+                            error,
+                        )?);
+                        cadmpeg_brep::SurfaceTransfer::default()
+                    }
+                };
                 ir.geometry.curves = curves.curves;
                 ir.geometry
                     .add_procedural_batch(curves.procedural)?
@@ -153,18 +197,27 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 ir.geometry
                     .add_procedural_batch(surfaces.procedural)?
                     .map_err(CodecError::malformed)?;
-                // discarded-value: standalone BRep has no property occurrence bindings to retain
-                let _ = topology_transfer::transfer(
-                    ctx,
-                    &mut ir,
-                    payload_ref,
-                    SOURCE_OBJECT_ID,
-                    &profile,
-                    &mut losses,
-                )?;
+                if let Err(error) = ctx.run_part(|| {
+                    // discarded-value: standalone BRep has no property occurrence bindings to retain
+                    let _ = topology_transfer::transfer(
+                        ctx,
+                        &mut ir,
+                        payload_ref,
+                        SOURCE_OBJECT_ID,
+                        &profile,
+                        &mut losses,
+                    )?;
+                    Ok::<(), CodecError>(())
+                })? {
+                    given_up.push(ctx.give_up_part(
+                        Part::new("brep", "topology", root, [ArenaClass::Model]).digest_only(),
+                        Cause::Unreadable,
+                        error,
+                    )?);
+                }
             }
         }
-    } else if !ctx.container_only() {
+    } else if payload.is_some() && !ctx.container_only() {
         losses.push(BrepLossCode::DocumentEmpty.note("Open CASCADE BRep stream is empty"));
     }
 
@@ -180,7 +233,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         DialectLayers::of(dialect),
         attributes,
     ));
-    let source_fidelity = SourceFidelity::for_root(root);
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let geometry_transferred = ir.has_transferred_geometry();
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
     body.losses = losses;

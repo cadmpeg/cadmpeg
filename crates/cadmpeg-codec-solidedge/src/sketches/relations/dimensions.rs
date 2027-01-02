@@ -798,6 +798,7 @@ fn from_reference_line(
             b: Operand::Entity(point_id),
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(length),
         },
     )?;
@@ -844,6 +845,7 @@ fn project_parallel_lines(
         b: Operand::Entity(id1.clone()),
         along: Some(DistanceAxis::Aligned),
         doubled: None,
+        sides: None,
         value: Dimension::Literal(length),
     };
     rctx.emit(
@@ -939,6 +941,7 @@ fn project_linear(
                 b: Operand::Entity(b_id),
                 along: Some(axis),
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(length),
             },
         )?;
@@ -1005,6 +1008,7 @@ fn project_linear(
             b: Operand::Entity(b_id),
             along: Some(axis),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(length),
         },
     )?;

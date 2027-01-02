@@ -2,6 +2,7 @@
 //! Parser and verifier for entity-list-free `(0x27, 0x2a)` mirror sketch
 //! constraints and shared symmetry verification for `(0x0c, 0x1d)`.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -78,7 +79,7 @@ fn read_mirror_ref_list(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option
     }
     *at = at.checked_add(1)?;
     let count = read_list_len(bytes, at)?;
-    let mut out = Vec::with_capacity(count);
+    let mut out = Vec::new();
     for _ in 0..count {
         match read_model_ref(bytes, at, self_idx)? {
             ModelRef::Index(idx) => out.push(idx),

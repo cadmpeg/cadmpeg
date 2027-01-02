@@ -6,6 +6,7 @@
 //! against typed analytic and NURBS charts.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::math::distance_at_most;
 use cadmpeg_core::decode::DecodeContext;
@@ -1166,7 +1167,7 @@ fn counted_owner_endpoint_cycles(
     records: &[ConsolidatedRecord],
     nodes: &HashMap<usize, B2EdgeNode>,
 ) -> CountedOwnerEndpointResolution {
-    let mut scopes = Vec::with_capacity(records.len());
+    let mut scopes = Vec::new();
     let mut scope = 0usize;
     let places = RecordPlaces::new(records);
     for (index, record) in records.iter().enumerate() {
@@ -1781,10 +1782,7 @@ fn unique_agreeing_nurbs_pair(
             offset: FiniteReal::ZERO,
         })
         .collect::<Vec<_>>();
-    let mut starts = [
-        Vec::with_capacity(bindings.len()),
-        Vec::with_capacity(bindings.len()),
-    ];
+    let mut starts = [Vec::new(), Vec::new()];
     for (side, pcurve) in block.pcurves.iter().enumerate() {
         let [u, v] = pcurve.sites[0].point.get();
         for surface in surfaces {
@@ -1803,7 +1801,10 @@ fn unique_agreeing_nurbs_pair(
         .filter_map(|(second, start)| start.map(|start| (second, start)))
         .unzip();
     let second_grid = PointGrid::<_, 3>::of(LIFT_TOLERANCE, second_starts);
-    let mut lifts = [vec![None; bindings.len()], vec![None; bindings.len()]];
+    let mut lifts = [
+        (0..bindings.len()).map(|_| None).collect::<Vec<_>>(),
+        (0..bindings.len()).map(|_| None).collect::<Vec<_>>(),
+    ];
     let mut winner = None;
     for (first, first_start) in starts[0].iter().enumerate() {
         let Some(first_start) = first_start else {

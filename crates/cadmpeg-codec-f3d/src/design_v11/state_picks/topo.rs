@@ -231,13 +231,10 @@ impl<'a> TopoIndex<'a> {
         else {
             return None;
         };
-        let normal = *plane.frame().axis();
-        let outward = if face.sense == Sense::Forward {
-            normal
-        } else {
-            normal.reversed()
-        };
-        Some((plane.origin().get(), outward))
+        Some((
+            plane.origin().get(),
+            face.sense.orient(*plane.frame().axis()),
+        ))
     }
 
     /// The normal of `face` in each stored state. An operation can turn a face

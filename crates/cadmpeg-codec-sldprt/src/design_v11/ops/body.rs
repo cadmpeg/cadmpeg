@@ -2,6 +2,8 @@
 //! The operations of bodies and faces: combines, splits, deletions, moves,
 //! scales, replacements and deformations.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::kinds;
 use cadmpeg_ir::design::construction::Construction;
@@ -178,7 +180,7 @@ fn piece_owners(
         return None;
     }
     if targets.len() == 1 {
-        return Some(vec![0; boxes.len()]);
+        return Some(boxes.iter().map(|_| 0).collect());
     }
     let lists = targets
         .iter()

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+//! EBCDIC CP037 decoding helpers for CATIA V4 header records.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 //! IBM EBCDIC code page 037 (US/Canada) decoding helpers for CATIA V4 header
 //! records.
 
@@ -270,12 +273,15 @@ const CP037_PRINTABLE: [Option<u8>; 256] = [
 /// (`0x40`). Returns `None` if the slice contains an unmapped byte before the
 /// terminator or if the trimmed result is empty.
 pub(crate) fn decode_cp037_trimmed(raw: &[u8]) -> Option<String> {
-    let mut out = Vec::with_capacity(raw.len());
+    let mut out = Vec::new();
+    if out.try_reserve_exact(raw.len()).is_err() {
+        return None;
+    }
     for &byte in raw {
         if byte == 0 {
             break;
         }
-        let ch = CP037_PRINTABLE[usize::from(byte)]?;
+        let ch = CP037_PRINTABLE.get(usize::from(byte)).copied().flatten()?;
         out.push(ch);
     }
     while out.last() == Some(&b' ') {

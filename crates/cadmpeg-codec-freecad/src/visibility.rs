@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::property_type::BOOL_TAG;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
@@ -38,7 +39,7 @@ pub(crate) fn project(
             let value = property
                 .values
                 .first()
-                .filter(|value| value.tag == "Bool")?;
+                .filter(|value| value.tag == BOOL_TAG)?;
             Some((*object, property_bool_word(value.attributes.get("value")?)?))
         })
         .collect::<HashMap<_, _>>();
