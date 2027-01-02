@@ -504,7 +504,8 @@ pub(super) fn apply(
                 };
                 crate::design_v11::rewrite_omitted_operands(losses, &feature_id, |operand| {
                     match operand {
-                        crate::design_v11::UNREAD_SOURCE => None,
+                        crate::design_v11::UNREAD_SNAPSHOT_SOURCE
+                        | crate::design_v11::UNREAD_SOURCE => None,
                         crate::design_v11::UNREAD_DERIVE => {
                             Some(crate::design_v11::derived_context::UNREAD_FRAME)
                         }

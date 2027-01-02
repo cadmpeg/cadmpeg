@@ -8,21 +8,25 @@ use cadmpeg_ir::design::ops::surface::Form;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::body::Source;
 use super::read;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::feature::base_feature::{
     DesignBaseFeatureConstruction, DesignMovedBody,
 };
+use cadmpeg_f3d_native::records::feature::derived_base::LeftOutReason;
 use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
 
 pub(super) mod consumed;
 
 const UNREAD_BODIES: &str = "the bodies of the base feature";
 pub(crate) const UNREAD_DERIVE: &str = "the source and the frame of the derived bodies";
-pub(crate) const UNREAD_SOURCE: &str = "the source of the derived bodies";
+pub(crate) const UNREAD_SOURCE: &str = "the source of the derive";
+pub(crate) const UNREAD_SNAPSHOT_SOURCE: &str = "the source of the derived bodies";
 const UNREAD_PLACEMENT: &str = "the placement of the moved bodies";
 
 fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
@@ -216,8 +220,10 @@ fn outputs(source: &Source<'_>) -> Option<FeatureOperation> {
 }
 
 pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let empty = source.scope.derived_base_without_bodies;
     let results = source.read.derived_bases(source.scope).and_then(|group| {
         group
+            .scopes
             .iter()
             .map(|scope| Some(u64::from(scope.derived_base_owner?.result_body?.value)))
             .collect::<Option<Vec<_>>>()
@@ -225,7 +231,8 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
     let mut operation = results
         .and_then(|results| source.read.bound_bodies(source.scope, results))
         .map(bodies)
-        .or_else(|| outputs(source))?;
+        .or_else(|| outputs(source))
+        .or_else(|| empty.then(|| bodies(Vec::new())))?;
     let snapshot = source
         .scope
         .derived_base_source
@@ -252,20 +259,57 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
                     .unread
                     .push("the sources of the other scopes of the derive record");
             }
-            if !snapshot {
+            if !snapshot && !empty {
                 source.unread.push(super::derived_context::UNREAD_FRAME);
             }
             source
                 .unread
                 .push(super::derived_context::UNREAD_ASSOCIATIVITY);
         }
-        _ if snapshot => source.unread.push(UNREAD_SOURCE),
+        _ if snapshot => source.unread.push(UNREAD_SNAPSHOT_SOURCE),
+        _ if empty => source.unread.push(UNREAD_SOURCE),
         _ => source.unread.push(UNREAD_DERIVE),
     }
-    if source.read.partly_captured(source.scope) {
-        source.unread.push("the bodies of the other components");
-    }
     Some(operation)
+}
+
+/// Names the scopes that the group of a derived base feature leaves out. The
+/// group places the feature, so this holds without an operation too.
+pub(super) fn left_out(source: &mut Source<'_>, losses: &mut Vec<LossNote>) {
+    let Some(group) = source.read.derived_bases(source.scope) else {
+        return;
+    };
+    for other in &group.left_out {
+        source.unstated(format!(
+            "the body {} of the scope at record {}, which names the same owner",
+            other.result_body, other.record_index
+        ));
+    }
+    for (reason, why) in [
+        (
+            LeftOutReason::BodyHoldNotKnown,
+            "the Design body map does not state that only a history holds the body of each",
+        ),
+        (
+            LeftOutReason::BesideRepeatedOwner,
+            "another scope repeats the reference of the owner",
+        ),
+    ] {
+        let records = group
+            .left_out
+            .iter()
+            .filter(|other| other.reason == reason)
+            .map(|other| other.record_index.to_string())
+            .collect::<NamedCount>();
+        if !records.is_empty() {
+            losses.push(source.assumption(
+                F3dLossCode::FeatureDerivedBaseGroupAssumed,
+                format_args!(
+                    "the derived base scope(s) at record(s) {records} name its owner and are read as no part of it, because {why} (DR-122)"
+                ),
+            ));
+        }
+    }
 }
 
 pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {

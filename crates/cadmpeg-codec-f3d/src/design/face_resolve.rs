@@ -174,8 +174,12 @@ pub(super) fn resolved_face_group(
     Ok(Some(FaceSelection::Resolved { faces, native }))
 }
 
+/// The history state of the bodies that `group` selects and their faces in it.
+/// Several faces of a body in another history than the known one of `scope` are
+/// left out, because the state of the group is one of the history of `scope`.
 pub(crate) fn body_recipe_faces(
     scope: &DesignParameterScope,
+    history_known: bool,
     group: &DesignConstructionOperandGroup,
     operands: &Operands<'_, DesignBodyRecipeOperand>,
 ) -> Option<(i64, Vec<i64>)> {
@@ -191,6 +195,7 @@ pub(crate) fn body_recipe_faces(
     }
     let mut faces = Vec::new();
     let mut state_id = None;
+    let mut elsewhere = false;
     let mut member_records = HashSet::new();
     for (ordinal, record_index) in group
         .members()
@@ -209,6 +214,7 @@ pub(crate) fn body_recipe_faces(
         {
             return None;
         }
+        elsewhere |= history_known && operand.resolved_brep_source.is_some();
         let operand_state_id = operand.resolved_body_state_id?;
         match state_id {
             None => state_id = Some(operand_state_id),
@@ -221,7 +227,11 @@ pub(crate) fn body_recipe_faces(
             }
         }
     }
-    Some((state_id?, faces))
+    let state_id = state_id?;
+    if elsewhere {
+        return (faces.len() > 1).then(|| (state_id, Vec::new()));
+    }
+    Some((state_id, faces))
 }
 
 pub(crate) fn group_faces(

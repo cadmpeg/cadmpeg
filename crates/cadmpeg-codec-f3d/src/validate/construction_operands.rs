@@ -241,6 +241,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                                 ) == Some(
                                     records::feature::extrude::DesignExtrudeExtent::OneSidedToFace,
                                 ) || is_class_296_two_sided_to_faces_scope(scope)
+                                    || design::decode::operands::construction_groups::ends_two_sides_at_faces(scope)
                             }
                             records::topology::extrude_selection::DesignExtrudeFaceEncoding::SelectedStart => {
                                 scope

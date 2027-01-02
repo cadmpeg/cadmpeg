@@ -16,7 +16,7 @@ use crate::design::scope_members::ScopeGroups;
 use crate::history::brep_source::historical_brep_source;
 use crate::history::extrude_target::share_plane;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
-use crate::history::face_recipe::own_name::named_faces;
+use crate::history::face_recipe::own_name::{face_before_change, named_faces};
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::recipe_index::RecipeTopologyCache;
 use cadmpeg_core::decode::exactly_one;
@@ -41,7 +41,7 @@ pub(crate) fn bind(
     if places.is_empty() {
         return Ok(found);
     }
-    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
+    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.order);
     let scope_groups = ScopeGroups::of(inputs.groups);
     for extrusion in extrusions {
         let scope = extrusion.scope;
@@ -172,13 +172,17 @@ fn named_slots(
             bind_historical_recipe_reference_candidates(reference, topology, &mut recipes)?;
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let slot = exactly_one(named_faces(&operand, topology).into_iter()).or_else(|| match index
-            .resolve_own_name(&operand, topology, &work)
-        {
-            Ok(slot) => slot,
-            Err(cadmpeg_core::decode::BudgetExhausted) => {
-                losses.push(crate::history::deleted_named_face::work_exceeded(&operand));
-                None
+        let slot = exactly_one(named_faces(&operand, topology).into_iter()).or_else(|| {
+            let named = match index.resolve_own_name(&operand, topology, &work) {
+                Ok(None) => face_before_change(&operand, topology, &work),
+                named => named,
+            };
+            match named {
+                Ok(slot) => slot,
+                Err(cadmpeg_core::decode::BudgetExhausted) => {
+                    losses.push(crate::history::deleted_named_face::work_exceeded(&operand));
+                    None
+                }
             }
         });
         let Some(slot) = slot.filter(|slot| !slots.contains(slot)) else {

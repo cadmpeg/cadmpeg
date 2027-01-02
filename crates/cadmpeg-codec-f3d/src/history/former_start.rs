@@ -215,7 +215,7 @@ fn bind_start(
             let loss = F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
                 "Extrude start {} selects face {face} of state {state_id} by the names of the first prefix operand of its recipe: a later step deletes this face, no preceding face carries the names, and a plane of the Extrude lies at the stored distance from there (DR-335).",
                 operand.id
-            ));
+            )).about(&operand.id);
             let target = Target {
                 group: id.clone(),
                 face: Some((state_id, face)),
@@ -239,7 +239,7 @@ fn bind_start(
     let loss = F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
         "Extrude start {} withdraws preceding face {held}: {reason}a new plane of the Extrude lies outside the travel from face {held}.",
         operand.id
-    ));
+    )).about(&operand.id);
     let target = Target {
         group: id.clone(),
         face: None,

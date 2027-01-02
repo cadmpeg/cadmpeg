@@ -2,14 +2,23 @@
 
 use super::{
     emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
+    AnnotationRecord, AnnotationSource,
 };
 use crate::brep::dense::{
-    IdCache, ReachableBits, RecordTableView, NONE_POS, R_EMITTED_ENTITY, R_EMITTED_UNKNOWN,
-    R_RANGED_EDGE,
+    IdCache, ReachableBits, RecordTableView, NONE_POS, R_COMPUTED_EDGE_RANGE, R_CURVE_FORWARD_USE,
+    R_CURVE_REVERSED_USE, R_EMITTED_ENTITY, R_EMITTED_UNKNOWN,
 };
 use crate::brep::{AsmBrep, Carriers};
-use crate::sab::{Record, Token};
+use crate::fast_hash::FastSet;
+use crate::sab::Record;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
+
+fn source(record: &AnnotationRecord) -> &AnnotationSource {
+    record
+        .source
+        .as_ref()
+        .expect("the source stores the record")
+}
 
 fn emit(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -34,6 +43,8 @@ fn emit(
             reach: &reach,
             carriers,
             carrier_out_idx,
+            extended_pcurves: &FastSet::default(),
+            point_edges: &FastSet::default(),
             stream,
             format,
         },
@@ -87,7 +98,7 @@ fn every_annotation_copy_of_the_stream_name_is_charged() {
     assert!(out
         .annotation_records
         .iter()
-        .all(|annotation| annotation.stream == stream));
+        .all(|annotation| source(annotation).stream == stream));
 
     let mut policy = DecodePolicy::service();
     policy.limits.max_retained_bytes = cadmpeg_core::decode::u64_from_index(SOURCES * STREAM / 2);
@@ -129,11 +140,12 @@ fn synthetic_annotations_use_record_keys_independent_of_id_text() {
         .annotation_records
         .iter()
         .map(|record| {
+            let source = source(record);
             (
                 record.id.as_str(),
-                record.offset,
-                record.tag.as_str(),
-                record.stream.as_str(),
+                source.offset,
+                source.tag.as_str(),
+                source.stream.as_str(),
             )
         })
         .collect();
@@ -165,37 +177,42 @@ fn synthetic_annotations_use_record_keys_independent_of_id_text() {
     )));
 }
 
-/// The range of an edge on a line is multiplied by the length of the stored
-/// direction. The range of an edge on a circle moves by whole turns only.
 #[test]
-fn only_an_edge_on_a_line_states_a_derived_range() {
-    let record = |index, name: &str, tokens: Vec<Token>| Record {
+fn a_computed_range_and_a_computed_shape_state_derived_fields() {
+    let records = [
+        (0, "edge"),
+        (1, "edge"),
+        (2, "intcurve"),
+        (3, "intcurve"),
+        (4, "intcurve"),
+    ]
+    .map(|(index, name)| Record {
         index,
         name: name.into(),
-        tokens: tokens.into(),
+        tokens: Vec::new().into(),
         offset: 0,
         len: 0,
-    };
-    let edge_on = |curve| {
-        let mut tokens = vec![Token::Ref(-1); 8];
-        tokens.push(Token::Ref(curve));
-        tokens
-    };
-    let records = [
-        record(0, "edge", edge_on(2)),
-        record(1, "edge", edge_on(3)),
-        record(2, "straight", Vec::new()),
-        record(3, "ellipse", Vec::new()),
+    });
+    let both_uses = R_EMITTED_ENTITY | R_CURVE_FORWARD_USE | R_CURVE_REVERSED_USE;
+    let bits = [
+        R_EMITTED_ENTITY | R_COMPUTED_EDGE_RANGE,
+        R_EMITTED_ENTITY,
+        R_EMITTED_ENTITY | R_CURVE_FORWARD_USE,
+        both_uses,
+        both_uses,
     ];
+    let carriers = Carriers {
+        computed_shapes: [2, 3].into_iter().collect(),
+        ..Carriers::default()
+    };
     let mut out = AsmBrep::default();
-    let ranged = R_EMITTED_ENTITY | R_RANGED_EDGE;
     crate::test_support::with_service_context(&[], |ctx| {
         emit(
             ctx,
             &mut out,
             &records,
-            (&[ranged, ranged, 0, 0], &[NONE_POS; 4]),
-            &Carriers::default(),
+            (&bits, &[NONE_POS; 5]),
+            &carriers,
             "BREP.test.smbh",
             crate::asm_format!("f3d"),
         )
@@ -205,9 +222,87 @@ fn only_an_edge_on_a_line_states_a_derived_range() {
     let fields: Vec<_> = out
         .annotation_records
         .iter()
-        .map(|record| record.derived_fields.as_slice())
+        .map(|record| {
+            let fields = record
+                .source
+                .as_ref()
+                .map(|source| &source.derived_fields[..]);
+            (record.id.as_str(), fields)
+        })
         .collect();
-    assert_eq!(fields, [&["carrier.param_range"][..], &[]]);
+    assert_eq!(
+        fields,
+        [
+            ("f3d:brep:entity#0", Some(&["carrier.param_range"][..])),
+            ("f3d:brep:entity#1", Some(&[])),
+            ("f3d:brep:entity#2", Some(&["geometry"])),
+            ("f3d:brep:entity#3:reversed", None),
+            ("f3d:brep:entity#3", Some(&["geometry"])),
+            ("f3d:brep:entity#4", Some(&[])),
+        ]
+    );
+}
+
+/// `cadir-v11.md` §3.2: a record that the source does not store has no
+/// provenance and is derived as a whole. A stored record keeps its provenance,
+/// also when the decoder computes its geometry.
+#[test]
+fn the_reversed_copy_of_a_computed_curve_has_no_source_record() {
+    use crate::brep::DecodePurpose;
+    use crate::test_support::{
+        annotated_origin, cacheless_par_int_cur_record, with_service_context,
+    };
+    use cadmpeg_ir::Exactness;
+
+    const CURVE: &str = "f3d:brep:entity#17";
+    const REVERSED: &str = "f3d:brep:entity#17:reversed";
+
+    let source = String::from_utf8(crate::brep::tests::CONE_WITH_POINT_APEX_SAT.to_vec())
+        .expect("ASCII fixture")
+        .replace("$15 0 $15 6.283185307179586", "$15 0 $15 1")
+        .replace(
+            "$16 1 $16 0 $12 $-1 forward",
+            "$16 -1 $16 0 $12 $17 reversed",
+        );
+    let source = source.as_bytes();
+    with_service_context(source, |ctx| {
+        let parsed = crate::sat::parse(ctx, source).expect("synthetic SAT stream");
+        let header = parsed.header.as_kernel_header();
+        let decoded = |records: &[Record]| {
+            let brep = crate::brep::decode_with_header(
+                ctx,
+                records,
+                source,
+                Some(&header),
+                "stream",
+                crate::asm_format!("f3d"),
+                DecodePurpose::Model,
+            )
+            .expect("synthetic cone decodes");
+            let curves: Vec<_> = brep.curves.iter().map(|curve| curve.id.as_str()).collect();
+            assert_eq!(curves, [REVERSED, CURVE]);
+            brep
+        };
+
+        let stored = decoded(&parsed.records);
+        assert_eq!(
+            annotated_origin(&stored, CURVE),
+            (true, Exactness::ByteExact, false)
+        );
+
+        let mut records = parsed.records.clone();
+        records[17] = cacheless_par_int_cur_record(17);
+        let computed = decoded(&records);
+        assert_eq!(
+            annotated_origin(&computed, CURVE),
+            (true, Exactness::ByteExact, true)
+        );
+        assert_eq!(
+            annotated_origin(&computed, REVERSED),
+            (false, Exactness::Derived, false)
+        );
+    })
+    .expect("fixture is within the service input limit");
 }
 
 #[test]
@@ -254,6 +349,8 @@ fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
             reach: &reach,
             carriers: &carriers,
             carrier_out_idx: &[NONE_POS; 3],
+            extended_pcurves: &FastSet::default(),
+            point_edges: &FastSet::default(),
             stream: STREAM,
             format,
         };
@@ -273,11 +370,12 @@ fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
             .annotation_records
             .iter()
             .map(|annotation| {
+                let source = source(annotation);
                 (
                     annotation.id.as_str().to_owned(),
-                    annotation.offset,
-                    annotation.tag.as_str().to_owned(),
-                    annotation.stream.clone(),
+                    source.offset,
+                    source.tag.as_str().to_owned(),
+                    source.stream.clone(),
                 )
             })
             .collect::<Vec<_>>();
@@ -296,7 +394,7 @@ fn an_inspection_builds_and_charges_only_the_annotations_of_unknown_records() {
 
 #[test]
 fn parallel_lcp_sorted_annotate_matches_direct_and_preserves_last_wins_and_derived_fields() {
-    use super::{annotate, annotate_direct, AnnotationRecord, AnnotationTag};
+    use super::{annotate, annotate_direct, AnnotationTag};
     use cadmpeg_ir::annotations::AnnotationBuilder;
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::StreamName;
@@ -322,13 +420,15 @@ fn parallel_lcp_sorted_annotate_matches_direct_and_preserves_last_wins_and_deriv
         };
         records.push(AnnotationRecord {
             id,
-            stream: stream.to_owned(),
-            offset: u64::try_from(i * 10).unwrap(),
-            tag: AnnotationTag::Record(format!("straight_{i}")),
-            derived_fields,
+            source: (i % 19 != 0).then(|| AnnotationSource {
+                stream: stream.to_owned(),
+                offset: u64::try_from(i * 10).unwrap(),
+                tag: AnnotationTag::Record(format!("straight_{i}")),
+                derived_fields,
+            }),
         });
     }
-    // Append duplicate IDs later in input order with new offsets/tags and additional derived fields.
+    // Append duplicate IDs later in input order with new offsets/tags and additional marks.
     for i in (0..100).step_by(2) {
         let id = CurveId::mint(format!(
             "f3d:brep/BREP.00000000-0000-0000-0000-000000000000.smbh/brep:curve#{i:06}"
@@ -337,10 +437,12 @@ fn parallel_lcp_sorted_annotate_matches_direct_and_preserves_last_wins_and_deriv
         .into();
         records.push(AnnotationRecord {
             id,
-            stream: "BREP.override.smbh".to_owned(),
-            offset: u64::try_from(900_000 + i).unwrap(),
-            tag: AnnotationTag::ProceduralCurve,
-            derived_fields: vec!["carrier.param_range"],
+            source: (i % 10 != 0).then(|| AnnotationSource {
+                stream: "BREP.override.smbh".to_owned(),
+                offset: u64::try_from(900_000 + i).unwrap(),
+                tag: AnnotationTag::ProceduralCurve,
+                derived_fields: vec!["carrier.param_range"],
+            }),
         });
     }
 

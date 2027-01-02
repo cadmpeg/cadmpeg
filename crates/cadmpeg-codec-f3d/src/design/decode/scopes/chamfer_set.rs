@@ -23,7 +23,7 @@ use cadmpeg_f3d_native::records::feature::chamfer_set::{
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 const ENTRY_LEN: usize = 10;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
@@ -245,7 +245,7 @@ fn set_list(
         }
         previous_key = key;
         entry_keys.push(key);
-        entry_sets.push(u32::from(set_number));
+        entry_sets.push(set_number);
         cursor = cursor.checked_add(ENTRY_LEN)?;
     }
     let mut view = View::over_retained(frame);
@@ -255,18 +255,17 @@ fn set_list(
     if view.u32_le()? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
-    let set_entry_counts = if entry_sets.is_empty() {
+    let numbered_sets = if entry_sets.is_empty() {
         None
     } else {
-        Some(set_entry_counts(&entry_sets, set_references.len())?)
+        Some(numbered_sets(&entry_sets, set_references.len())?)
     };
     let mut sets = Vec::new();
     let mut groups = group_references.into_iter();
     for (ordinal, set_record_index) in set_references.into_iter().enumerate() {
-        let set_number = u32::try_from(ordinal).ok()?.checked_add(1)?;
-        let entries = match &set_entry_counts {
-            Some(counts) => *counts.get(ordinal)?,
-            None => 0,
+        let (set_number, entries) = match &numbered_sets {
+            Some(sets) => *sets.get(ordinal)?,
+            None => (u32::try_from(ordinal).ok()?.checked_add(1)?, 0),
         };
         let set = exactly_one(layouts.iter().filter_map(|layout| {
             chamfer_set(
@@ -299,18 +298,16 @@ fn set_list(
     })
 }
 
-pub(super) fn set_entry_counts(entry_sets: &[u32], count: usize) -> Option<Vec<u32>> {
-    if count > entry_sets.len() {
-        return None;
-    }
-    let mut counts = Vec::new();
-    counts.try_reserve_exact(count).ok()?;
-    counts.resize(count, 0u32);
+/// The number of each of `count` sets and its number of entries, in list order.
+///
+/// The set numbers increase along the list. They can have gaps.
+fn numbered_sets(entry_sets: &[u8], count: usize) -> Option<Vec<(u32, u32)>> {
+    let mut entries = BTreeMap::new();
     for &number in entry_sets {
-        let slot = counts.get_mut(usize::try_from(number.checked_sub(1)?).ok()?)?;
-        *slot = slot.checked_add(1)?;
+        let held = entries.entry(u32::from(number)).or_insert(0_u32);
+        *held = held.checked_add(1)?;
     }
-    counts.iter().all(|count| *count > 0).then_some(counts)
+    (entries.len() == count).then(|| entries.into_iter().collect())
 }
 
 fn chamfer_set(

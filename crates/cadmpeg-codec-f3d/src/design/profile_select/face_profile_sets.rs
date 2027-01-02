@@ -13,10 +13,11 @@
 //! normal is the profile normal of the stored travel take their place. A
 //! face could be the profile when it is resolved, when the transition
 //! deletes or updates it, or when the Extrude makes a new body. When no cap
-//! selects such a face, the faces that the transition deletes are the profile
-//! when they are as many as the group's members, lie on the plane of the
-//! resolved members and include the resolved faces. When both rules give a
-//! set, the two sets agree or the profile stays native. A face with several
+//! selects such a face, the faces on the plane of the resolved members that the
+//! transition deletes are the profile when they are as many as the group's
+//! members and include the resolved faces. When both rules give a set and the
+//! transition deletes no other face, the two sets agree or the profile stays
+//! native. A face with several
 //! surface bindings, no surface binding or several plane rows, and an
 //! inserted face on a surface without geometry rows, keep the profile native.
 //! A preceding face on a surface without geometry rows counts on every plane
@@ -128,6 +129,7 @@ struct PassedOver {
 #[derive(Debug, PartialEq)]
 struct DeletedFaces {
     faces: Vec<i64>,
+    beside: Vec<i64>,
     updated: Vec<i64>,
     kept: Vec<i64>,
 }
@@ -353,7 +355,9 @@ fn bind_one(
         limits,
     }) {
         CapReading::Selected(faces, passed) => {
-            if let Some(other) = deleted.filter(|other| other.faces != faces) {
+            if let Some(other) =
+                deleted.filter(|other| other.beside.is_empty() && other.faces != faces)
+            {
                 contradicted.insert(group.clone());
                 return Ok(vec![disputed(
                     &group,
@@ -375,8 +379,8 @@ fn bind_one(
                 return Ok(Vec::new());
             };
             let note = F3dLossCode::FeatureExtrudeProfileDeletedFacesInferred.note(format!(
-                "Extrude profile group {group} takes faces {:?}: no end cap selects a face set that a member resolves or the transition deletes or updates, and the transition deletes these faces, one per member, on the plane of the resolved faces {resolved:?}. It passes over the coplanar faces {:?} that the transition updates and {:?} that it keeps. {}",
-                deleted.faces, deleted.updated, deleted.kept, passed.describe(),
+                "Extrude profile group {group} takes faces {:?}: no end cap selects a face set that a member resolves or the transition deletes or updates, and the transition deletes these faces, one per member, on the plane of the resolved faces {resolved:?}. It passes over the deleted faces {:?} on other surfaces, and over the coplanar faces {:?} that the transition updates and {:?} that it keeps. {}",
+                deleted.faces, deleted.beside, deleted.updated, deleted.kept, passed.describe(),
             )).about(&group);
             (SetRule::DeletedFaces, deleted.faces, note)
         }
@@ -767,11 +771,7 @@ fn deleted_profile_faces(
     let mut faces = deleted.to_vec();
     faces.sort_unstable();
     faces.dedup();
-    if faces.len() != deleted.len()
-        || faces.len() != members
-        || !resolved.iter().all(|face| faces.contains(face))
-        || !faces.iter().all(|face| preceding.faces.contains(face))
-    {
+    if faces.len() != deleted.len() || !faces.iter().all(|face| preceding.faces.contains(face)) {
         return None;
     }
     let planes = FacePlanes::of(preceding);
@@ -779,8 +779,14 @@ fn deleted_profile_faces(
     let frame = PlaneFrame::of_plane(plane.origin, plane.normal)?;
     if !faces
         .iter()
-        .all(|face| planes.get(*face).is_some() && planes.at_height(*face, &frame, 0.0, tolerance))
+        .all(|face| planes.get(*face).is_some() || planes.is_curved(*face))
     {
+        return None;
+    }
+    let (faces, beside): (Vec<i64>, Vec<i64>) = faces
+        .into_iter()
+        .partition(|face| planes.at_height(*face, &frame, 0.0, tolerance));
+    if faces.len() != members || !resolved.iter().all(|face| faces.contains(face)) {
         return None;
     }
     let (mut changed, mut kept): (Vec<i64>, Vec<i64>) = preceding
@@ -793,6 +799,7 @@ fn deleted_profile_faces(
     kept.sort_unstable();
     Some(DeletedFaces {
         faces,
+        beside,
         updated: changed,
         kept,
     })

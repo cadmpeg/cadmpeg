@@ -1195,8 +1195,11 @@ fn bind_one_extrude_profile_selection_indexed(
         identities: curve_resolution.paths.curve_identities,
     };
     let assumptions = resolution.profile_work.assumptions();
-    let assumed_before_feature = resolution.profile_work.assumed();
-    let inferred_before_feature = resolution.profile_work.inferred_counts();
+    let before = BeforeReadings {
+        inferred: **inferred,
+        inferred_counts: resolution.profile_work.inferred_counts(),
+        assumed: resolution.profile_work.assumed(),
+    };
     let counts = resolution.profile_work.counts();
     let coincident = resolution.profile_work.coincident_selections();
     let scope = *scope;
@@ -1251,8 +1254,7 @@ fn bind_one_extrude_profile_selection_indexed(
         scoped_resolution,
         effective_previous_history_state_id,
         matching_groups,
-        inferred_before_feature,
-        assumed_before_feature,
+        before,
         charged_from,
         spatial_group: None,
         planar_source: None,
@@ -1267,6 +1269,7 @@ fn bind_one_extrude_profile_selection_indexed(
         refused_regions: None,
         transition_loss: None,
         has_unstated: false,
+        unread_regions: None,
         cut_away: None,
     };
     for read in EXTRUDE_READINGS {
@@ -1356,6 +1359,14 @@ impl<'a> BindingCurves<'a> {
     }
 }
 
+/// What the profile work and the feature held before the readings.
+#[derive(Clone, Copy)]
+struct BeforeReadings {
+    inferred: bool,
+    inferred_counts: (usize, usize),
+    assumed: ProfileNotes,
+}
+
 /// What the spatial Sketch reading found of its profiles.
 #[derive(Default)]
 struct SpatialFacts {
@@ -1385,8 +1396,7 @@ struct Binding<'a, 'r, 'e> {
     scoped_resolution: ScopedExtrudeProfileResolution<'r>,
     effective_previous_history_state_id: Option<i64>,
     matching_groups: Vec<&'a DesignExtrudeSelectionGroup>,
-    inferred_before_feature: (usize, usize),
-    assumed_before_feature: ProfileNotes,
+    before: BeforeReadings,
     charged_from: usize,
     spatial_group: Option<SpatialCurveGroup<'a>>,
     planar_source: Option<&'a crate::design::sketches::Sketch>,
@@ -1401,6 +1411,9 @@ struct Binding<'a, 'r, 'e> {
     refused_regions: Option<PlanarProfileRef>,
     transition_loss: Option<cadmpeg_ir::report::loss::LossNote>,
     has_unstated: bool,
+    /// Regions that state no profile, set aside while the later readings are
+    /// tried, and whether they were inferred.
+    unread_regions: Option<(ProfileRef, bool)>,
     cut_away: Option<(ChangedMaterial, crate::design::geometry::ReadingAssumptions)>,
 }
 
@@ -1460,7 +1473,8 @@ const PLANAR_READINGS: [PlanarReading; 12] = [
 
 /// What follows the stored readings, in order. Each entry acts only where the
 /// profile as the earlier ones left it calls for it.
-const UNRESOLVED_READINGS: [UnresolvedReading; 15] = [
+const UNRESOLVED_READINGS: [UnresolvedReading; 16] = [
+    set_aside_unstated_regions,
     read_assumed_own_rings,
     measure_unresolved,
     read_after_state_cap,
@@ -2688,6 +2702,37 @@ fn read_cap_or_groups<'a>(
 }
 
 /// The rings of the stored parts of the pick.
+/// Regions whose boundaries run along parts of pieces state no profile, so the
+/// later readings are tried in their place.
+fn set_aside_unstated_regions(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
+    let scope = st.scope;
+    let resolution = st.resolution;
+    let Some(sketch) = st
+        .planar_source
+        .filter(|_| unstated_regions(st.profile, st.planar_source, resolution))
+    else {
+        return Ok(());
+    };
+    let native = PlanarProfileRef::sketch_selection(sketch.id.clone(), vec![scope.id.clone()])
+        .unwrap_or_else(|_| PlanarProfileRef::Native(scope.id.clone()));
+    st.unread_regions = Some((
+        std::mem::replace(st.profile, ProfileRef::Planar(native)),
+        *st.inferred,
+    ));
+    *st.inferred = st.before.inferred;
+    st.transition_loss = None;
+    st.absent_curves_read = false;
+    resolution
+        .profile_work
+        .set_inferred_counts(st.before.inferred_counts);
+    resolution.profile_work.set_assumed(st.before.assumed);
+    let lost_member = crate::loss::F3dLossCode::FeatureProfileMemberReferenceLost.kind();
+    let charged = st.losses.split_off(st.charged_from);
+    st.losses
+        .extend(charged.into_iter().filter(|loss| loss.code == lost_member));
+    Ok(())
+}
+
 fn read_assumed_own_rings(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let scope = st.scope;
     let profile = &mut *st.profile;
@@ -2713,8 +2758,7 @@ fn read_assumed_own_rings(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError
     Ok(())
 }
 
-/// Whether the regions so far can be stated, and the material that a Cut
-/// removes.
+/// The material that a Cut removes.
 fn measure_unresolved(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let scope = st.scope;
     let profile = &mut *st.profile;
@@ -2727,7 +2771,6 @@ fn measure_unresolved(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let held = st.curves;
     let curves = || held.get();
     let stays_native = |profile: &ProfileRef| keeps_native_pick(profile, picks_text);
-    let unstated = |profile: &ProfileRef| unstated_regions(profile, planar_source, resolution);
     let material = || {
         material_reading(
             scope,
@@ -2738,7 +2781,6 @@ fn measure_unresolved(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
             curves(),
         )
     };
-    st.has_unstated = unstated(profile);
     // The faces that a Cut leaves beside the picked area can name the same
     // curves, so a cap of the state after it does not outrank the material.
     // Material that decides with the names of the rings bars no cap.
@@ -2764,14 +2806,13 @@ fn read_after_state_cap(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> 
     let picks_text = picks_text_of(st.scope);
     let planar_source = st.planar_source;
     let unstated = |profile: &ProfileRef| unstated_regions(profile, planar_source, resolution);
-    let needs_cap = st.has_unstated
-        || (!st.transition_refused
-            && matches!(
-                &*profile,
-                ProfileRef::Planar(
-                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
-                )
-            ));
+    let needs_cap = (st.unread_regions.is_some() || !st.transition_refused)
+        && matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        );
     if needs_cap && !picks_text {
         if let (Some(sketch), Some(state), Some(offsets)) = (
             planar_source,
@@ -2814,18 +2855,18 @@ fn read_after_state_cap(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> 
                         })
                     })
                 {
-                    resolution
-                        .profile_work
-                        .set_inferred_counts(st.inferred_before_feature);
-                    resolution
-                        .profile_work
-                        .set_assumed(st.assumed_before_feature);
-                    resolution.profile_work.assume(assumptions);
-                    *profile = ProfileRef::Planar(selected);
-                    *inferred = true;
-                    st.transition_loss = None;
-                    st.has_unstated = unstated(profile);
-                    if !st.has_unstated {
+                    let selected = ProfileRef::Planar(selected);
+                    if unstated(&selected) {
+                        st.unread_regions = Some((selected, true));
+                    } else {
+                        resolution
+                            .profile_work
+                            .set_inferred_counts(st.before.inferred_counts);
+                        resolution.profile_work.set_assumed(st.before.assumed);
+                        resolution.profile_work.assume(assumptions);
+                        *profile = selected;
+                        *inferred = true;
+                        st.transition_loss = None;
                         losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
                                 format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
                             ).with_entity(feature_id.as_str()));
@@ -2849,10 +2890,8 @@ fn read_parts_outline(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let losses = &mut *st.losses;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let planar_source = st.planar_source;
     let held = st.curves;
     let curves = || held.get();
-    let unstated = |profile: &ProfileRef| unstated_regions(profile, planar_source, resolution);
     if matches!(
         &*profile,
         ProfileRef::Planar(PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. })
@@ -2867,7 +2906,6 @@ fn read_parts_outline(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
         )? {
             *profile = ProfileRef::Planar(selected);
             *inferred = true;
-            st.has_unstated = unstated(profile);
             losses.push(crate::loss::F3dLossCode::FeatureProfilePartsOutlineAssumed.note(
                     format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts or along a cut into one (DR-4294).")
                 ).with_entity(feature_id.as_str()));
@@ -2985,7 +3023,7 @@ fn read_changed_material(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError>
 /// Charges the transition reading that still stands.
 fn note_transition_loss(st: &mut Binding<'_, '_, '_>) {
     let losses = &mut *st.losses;
-    losses.extend(st.transition_loss.take().filter(|_| !st.has_unstated));
+    losses.extend(st.transition_loss.take());
 }
 
 /// The start section of the new body.
@@ -3296,7 +3334,6 @@ fn report_binding(st: &mut Binding<'_, '_, '_>) {
     let is_to_termination = st.travel.sides.limited();
     if let Some(absent) = absent_curves.filter(|_| {
         !st.absent_curves_read
-            && !st.has_unstated
             && matches!(
                 &*profile,
                 ProfileRef::Planar(
@@ -3331,6 +3368,19 @@ fn report_binding(st: &mut Binding<'_, '_, '_>) {
         }
         _ => None,
     };
+    let unread_regions = st.unread_regions.take().filter(|_| {
+        matches!(
+            &*profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
+            )
+        )
+    });
+    st.has_unstated = unread_regions.is_some();
+    if let Some((regions, regions_inferred)) = unread_regions {
+        *profile = regions;
+        *inferred = regions_inferred;
+    }
     let reason = native_profile_reason(
             profile,
             scope,
@@ -4474,11 +4524,11 @@ enum ChainLimit {
     EmptyOnly,
 }
 
+/// Whether a transition changes no body. It can set tags on faces and edges.
 fn is_empty_transition(
     transition: &cadmpeg_f3d_native::history_records::AsmHistoricalTransition,
 ) -> bool {
-    transition.rows == cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default()
-        && topology_delta_keeps_entities(&transition.topology)
+    transition.rows.changes_tags_alone() && topology_delta_keeps_entities(&transition.topology)
 }
 
 /// Walk parent states from `end_state` back to `previous_state_id` under
@@ -8072,6 +8122,21 @@ fn own_ring_group_profile(
     path: &EntitySelectionPathResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<(PlanarProfileRef, Vec<cadmpeg_ir::report::loss::LossNote>)>, CodecError> {
+    own_ring_reading(feature_id, scoped, |isolated, coincident| {
+        own_rings::of_revolve(group, operand, path, isolated, coincident)
+    })
+}
+
+/// The first reading of stored rings by themselves that `read` gives, and the
+/// losses of this reading.
+fn own_ring_reading(
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+    read: impl Fn(
+        ScopedExtrudeProfileResolution<'_>,
+        own_rings::Coincident,
+    ) -> Result<Option<PlanarProfileRef>, CodecError>,
+) -> Result<Option<(PlanarProfileRef, Vec<cadmpeg_ir::report::loss::LossNote>)>, CodecError> {
     for coincident in std::iter::once(own_rings::Coincident::Assumed)
         .chain(own_rings::Coincident::OF_EDITED_SKETCH)
     {
@@ -8080,7 +8145,7 @@ fn own_ring_group_profile(
             profile_work: &work,
             ..scoped
         };
-        let own = own_rings::of_revolve(group, operand, path, isolated, coincident)?;
+        let own = read(isolated, coincident)?;
         if work.skipped() {
             scoped.profile_work.note_skips_of(&work);
             scoped.profile_work.finish_selection();
@@ -8106,12 +8171,26 @@ fn stale_ring_group_profile(
     scoped: ScopedExtrudeProfileResolution<'_>,
     curves: &SketchCurveIndex<'_>,
 ) -> Result<Option<(PlanarProfileRef, Vec<cadmpeg_ir::report::loss::LossNote>)>, CodecError> {
+    stale_ring_reading(feature_id, scoped, |isolated| {
+        absent_curves::from_revolve_rings(group, operand, path, isolated, curves)
+    })
+}
+
+/// The profile that `read` gives for stored rings whose Sketch lost curves, and
+/// the losses of this reading.
+fn stale_ring_reading(
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    scoped: ScopedExtrudeProfileResolution<'_>,
+    read: impl FnOnce(
+        ScopedExtrudeProfileResolution<'_>,
+    ) -> Result<Option<absent_curves::StaleProfile>, CodecError>,
+) -> Result<Option<(PlanarProfileRef, Vec<cadmpeg_ir::report::loss::LossNote>)>, CodecError> {
     let work = scoped.profile_work.with_isolated_flags();
     let isolated = ScopedExtrudeProfileResolution {
         profile_work: &work,
         ..scoped
     };
-    let stale = absent_curves::from_revolve_rings(group, operand, path, isolated, curves)?;
+    let stale = read(isolated)?;
     if work.skipped() {
         scoped.profile_work.note_skips_of(&work);
         scoped.profile_work.finish_selection();
@@ -8123,9 +8202,11 @@ fn stale_ring_group_profile(
     work.finish_selection();
     let mut losses = work.coincident_losses(before, &format!("Feature {feature_id}"));
     losses.push(
-        crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
-            "Feature {feature_id} takes its profile from its stored rings {reading}."
-        )),
+        crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale
+            .note(format!(
+                "Feature {feature_id} takes its profile from its stored rings {reading}."
+            ))
+            .with_entity(feature_id.as_str()),
     );
     Ok(Some((selected, losses)))
 }
@@ -9235,6 +9316,7 @@ struct PlanarSelectionOperand<'a> {
     /// The owner of the selection that a loss names: a feature where the scope
     /// is known.
     owner: String,
+    scope: Option<&'a DesignParameterScope>,
     operand: &'a DesignSketchProfileOperand,
 }
 
@@ -9242,7 +9324,7 @@ impl<'a> PlanarSelectionOperand<'a> {
     fn new(
         stream: &'a str,
         description: String,
-        scope: Option<&DesignParameterScope>,
+        scope: Option<&'a DesignParameterScope>,
         operand: &'a DesignSketchProfileOperand,
     ) -> Self {
         let owner = scope.map_or_else(
@@ -9253,6 +9335,7 @@ impl<'a> PlanarSelectionOperand<'a> {
             stream,
             description,
             owner,
+            scope,
             operand,
         }
     }
@@ -9271,6 +9354,7 @@ fn bind_planar_selection_operand(
         stream,
         description,
         owner,
+        scope,
         operand,
     } = item;
     if operand.planar_region_selection().is_none() {
@@ -9291,17 +9375,35 @@ fn bind_planar_selection_operand(
     let selection = scoped
         .profile_work
         .open_selection(owner.clone(), &coincident);
-    let selected = planar_selection_regions(stream, operand, sketch, resolution, scoped)?;
+    let mut selected = planar_selection_regions(stream, operand, sketch, resolution, scoped)?;
     drop(selection);
     bound.losses.extend(coincident.into_inner());
+    let feature = scope.map(crate::record_ids::neutral_feature_id);
+    let is_sweep = scope.is_some_and(|scope| {
+        scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Sweep
+    });
+    if let Some(feature) = feature.as_ref().filter(|_| is_sweep && selected.is_none()) {
+        let own = own_ring_reading(feature, scoped, |isolated, coincident| {
+            own_rings::resolve_operand(stream, operand, &resolution.paths, isolated, coincident)
+        })?;
+        if let Some((own, assumed)) = own {
+            bound.losses.extend(assumed);
+            selected = Some(own);
+        } else if let Some((shown, assumed)) = stale_ring_reading(feature, scoped, |isolated| {
+            absent_curves::from_operand_rings(stream, operand, &resolution.paths, isolated)
+        })? {
+            bound.losses.extend(assumed);
+            selected = Some(shown);
+        }
+    }
     match selected {
         Some(selected) => {
             bound
                 .profiles
                 .insert(((*stream).to_owned(), operand.record_index), selected);
         }
-        None => bound.losses.push(
-            crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
+        None => {
+            let loss = crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
                 "{description} keeps its profile as a native pick within its Sketch: {}.",
                 unresolved_region_reason(
                     stream,
@@ -9310,8 +9412,12 @@ fn bind_planar_selection_operand(
                     resolution.paths.curve_identities,
                     resolution.paths.sketch_entities,
                 )
-            )),
-        ),
+            ));
+            bound.losses.push(match &feature {
+                Some(feature) => loss.with_entity(feature.as_str()),
+                None => loss,
+            });
+        }
     }
     Ok(())
 }

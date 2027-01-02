@@ -29,10 +29,10 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
 };
 use cadmpeg_f3d_native::records::dimensions::reference_lanes;
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -74,11 +74,11 @@ pub(super) struct DatumInputJob<'a> {
 pub(super) fn prepare_datum_inputs<'a>(
     scopes: &[DesignParameterScope],
     picks: &'a [DatumInputPick],
-    timelines: &[DesignFeatureTimeline],
+    order_records: OrderRecords<'_>,
     histories: &[AsmHistory],
     scope_histories: &HistoryDraft,
 ) -> Vec<(usize, usize, DatumInputJob<'a>)> {
-    let order = crate::design::features::ordinals(scopes, timelines);
+    let order = crate::design::features::ordinals(scopes, order_records);
     let features = FeatureStates::new(scopes, &order.positions, histories, scope_histories);
     let mut states = HashMap::new();
     let mut jobs = Vec::new();
@@ -255,12 +255,12 @@ fn in_model(history: &AsmHistory, model_blobs: &[String]) -> bool {
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     picks: Vec<DatumInputPick>,
-    timelines: &[DesignFeatureTimeline],
+    order_records: OrderRecords<'_>,
     histories: &[AsmHistory],
     scope_histories: &HistoryDraft,
     model_blobs: &[String],
 ) -> Result<(), CodecError> {
-    let jobs = prepare_datum_inputs(scopes, &picks, timelines, histories, scope_histories);
+    let jobs = prepare_datum_inputs(scopes, &picks, order_records, histories, scope_histories);
     let batches = visit_histories_with_topology(
         histories,
         jobs,

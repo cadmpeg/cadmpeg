@@ -3,10 +3,15 @@
 
 use super::deleted_group::{bind_operation, named_by_references, named_in_part};
 use super::prior_feature::deletion_topologies;
+use crate::history::cache::SnapshotCache;
+use crate::history::face_operand_history::{select_tagged_face, FaceOperandBatch, FaceOperandPlan};
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{
-    changed_boundary_operand, face_operand_21, four_face_bounded_operand, tetrahedron_topology,
+    changed_boundary_operand, drafted_histories, face_operand_21, four_face_bounded_operand,
+    tetrahedron_topology,
 };
+use crate::test_support::with_decode_context;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -111,4 +116,41 @@ fn a_tagged_delete_face_member_needs_no_deletion_count() {
         delete(named, 101, &[(Face, 101, &[21])]),
         (vec![101], vec![])
     );
+}
+
+#[test]
+fn the_face_of_a_tag_is_reported_as_one_that_the_names_do_not_give() {
+    let mut topology = tetrahedron_topology();
+    topology.pick_tags.push(AsmHistoricalPickTags {
+        entity_ref: 101,
+        entity_kind: AsmHistoricalEntityKind::Face,
+        picks: vec![21],
+    });
+    let mut operand = four_face_bounded_operand();
+    let mut batch = FaceOperandBatch::default();
+    select_tagged_face(
+        &mut operand,
+        &topology,
+        &mut SnapshotCache::default(),
+        0,
+        &mut batch.withdrawals,
+    );
+    let plan = FaceOperandPlan {
+        operand_groups: &[],
+        recipe_record_indices: FastMap::default(),
+        independent: true,
+    };
+    let expected = [(operand.id.clone(), 101)].into_iter().collect();
+    let read = with_decode_context(|decode| {
+        plan.finish(
+            decode,
+            vec![batch],
+            std::slice::from_mut(&mut operand),
+            &[],
+            &[],
+            &drafted_histories([]),
+        )
+    })
+    .unwrap();
+    assert_eq!(read.unnamed_faces, expected);
 }

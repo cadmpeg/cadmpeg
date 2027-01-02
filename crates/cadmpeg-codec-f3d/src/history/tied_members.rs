@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Complete fillet and chamfer sets whose members keep several candidate edges.
+//! Complete fillet and chamfer sets whose members keep several candidate edges
+//! or have lost their reference.
 
 use super::blend_spine::{
     blend_spines, cylinder_axes, edge_points, plane_rows, BlendSpine, EdgeRows,
@@ -551,6 +552,157 @@ pub(crate) fn complete(
     }
 }
 
+/// State the edges of each open set whose open members state no edge that the
+/// other members leave open.
+///
+/// A member that is `lost` has no reference and selects no edge. The candidate
+/// edges of another open member are all stated by the other members, or the
+/// member selects the one that they do not state.
+pub(crate) fn complete_by_members(
+    treatments: &mut [Treatment<'_>],
+    operands: &[DesignEdgeOperand],
+    identities: &[DesignEdgeIdentityOperand],
+    lost: impl Fn(&DesignConstructionOperandGroup, u32) -> bool,
+    losses: &mut Vec<LossNote>,
+) {
+    let operands = &Operands::of(operands);
+    for treatment in treatments {
+        let Some(state_id) = treatment.scope.previous_history_state_id() else {
+            continue;
+        };
+        let read = treatment
+            .sets
+            .iter()
+            .map(|set| member_edges(set, state_id, operands, identities, &lost))
+            .collect::<Vec<_>>();
+        for (index, read) in read.into_iter().enumerate() {
+            let Some(read) = read else {
+                continue;
+            };
+            let shared = treatment.sets.iter().enumerate().any(|(other, set)| {
+                other != index
+                    && matches!(&set.edges, GroupEdges::State { slots, .. }
+                        if slots.iter().any(|slot| read.edges.contains(slot)))
+            });
+            let Some(set) = treatment.sets.get_mut(index).filter(|_| !shared) else {
+                continue;
+            };
+            let Some(group) = set.group else {
+                continue;
+            };
+            set.edges = GroupEdges::state(state_id, read.edges).assumed();
+            if read.candidates {
+                losses.push(remaining_candidate_note(group));
+            }
+            if !read.lost.is_empty() {
+                let records = read
+                    .lost
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<cadmpeg_core::text::NamedCount>();
+                losses.push(
+                    crate::loss::F3dLossCode::FeatureSelectionReferenceLost
+                        .note(format!(
+                            "feature {}: the design lost the reference of its picks {records}: they select no edge, and the set is the edges of its other picks.",
+                            treatment.feature
+                        ))
+                        .with_entity(treatment.feature.as_str()),
+                );
+            }
+        }
+    }
+}
+
+/// The loss of a set whose open members take what its other members leave.
+fn remaining_candidate_note(group: &DesignConstructionOperandGroup) -> LossNote {
+    crate::loss::F3dLossCode::HistoricalEdgeSelectionFirstSidePairAssumed.note(format!(
+        "Group {} is read with the assumption that a member with several candidate edges selects the one that the other members leave, and adds no edge when they state each of them.",
+        group.id
+    ))
+}
+
+/// The edges of a set as its members state them.
+struct MemberEdges {
+    edges: Vec<i64>,
+    /// The members without a reference.
+    lost: Vec<u32>,
+    /// A member has several candidate edges.
+    candidates: bool,
+}
+
+/// The edges of an open set with an open member, as [`complete_by_members`]
+/// reads them.
+fn member_edges(
+    set: &TreatmentSet<'_>,
+    state_id: i64,
+    operands: &Operands<'_, DesignEdgeOperand>,
+    identities: &[DesignEdgeIdentityOperand],
+    lost: impl Fn(&DesignConstructionOperandGroup, u32) -> bool,
+) -> Option<MemberEdges> {
+    let group = set.group?;
+    let open = OpenSet::read(set, state_id, operands, identities, |record| {
+        lost(group, record)
+    })?;
+    let mut read = MemberEdges {
+        edges: Vec::new(),
+        lost: open.lost.clone(),
+        candidates: false,
+    };
+    let mut waiting = Vec::new();
+    for operand in &open.members {
+        let identity = || {
+            let mut identities = open.identities.iter();
+            identities
+                .find(|identity| identity.record_index() == operand.record_index())?
+                .resolved_edge_slot
+        };
+        if let Some(edge) = resolved_edge_operand(operand).or_else(identity) {
+            if !read.edges.contains(&edge) {
+                read.edges.push(edge);
+            }
+        } else if lost(group, operand.record_index()) {
+            read.lost.push(operand.record_index());
+        } else {
+            waiting.push(*operand);
+        }
+    }
+    if read.edges.is_empty() || (read.lost.is_empty() && waiting.is_empty()) {
+        return None;
+    }
+    read.candidates = !waiting.is_empty();
+    while !waiting.is_empty() {
+        let before = waiting.len();
+        let mut left = Vec::new();
+        for operand in waiting {
+            let mut readings = member_edge_readings(operand)
+                .into_iter()
+                .map(|candidates| {
+                    let unstated = candidates.into_iter();
+                    unstated
+                        .filter(|edge| !read.edges.contains(edge))
+                        .collect::<BTreeSet<_>>()
+                })
+                .collect::<Vec<_>>();
+            readings.dedup();
+            let [unstated] = readings.as_slice() else {
+                return None;
+            };
+            match unstated.iter().copied().collect::<Vec<_>>().as_slice() {
+                [] => {}
+                [edge] if operand.transition_deleted_edge_slots.contains(edge) => {
+                    read.edges.push(*edge);
+                }
+                _ => left.push(operand),
+            }
+        }
+        if left.len() == before {
+            return None;
+        }
+        waiting = left;
+    }
+    open.agrees_with(&read.edges).then_some(read)
+}
+
 /// The loss of a completed set.
 type SetNote = fn(&DesignConstructionOperandGroup) -> LossNote;
 
@@ -558,6 +710,8 @@ type SetNote = fn(&DesignConstructionOperandGroup) -> LossNote;
 struct OpenSet<'a> {
     stated: &'a [i64],
     members: Vec<&'a DesignEdgeOperand>,
+    /// The members without an edge operand that lost their reference.
+    lost: Vec<u32>,
     identities: Vec<&'a DesignEdgeIdentityOperand>,
 }
 
@@ -567,6 +721,7 @@ impl<'a> OpenSet<'a> {
         state_id: i64,
         operands: &Operands<'a, DesignEdgeOperand>,
         identities: &'a [DesignEdgeIdentityOperand],
+        is_lost: impl Fn(u32) -> bool,
     ) -> Option<Self> {
         let group = replaceable(set)?;
         let stated = match &set.edges {
@@ -580,13 +735,16 @@ impl<'a> OpenSet<'a> {
         };
         let stream = native_stream(&group.id);
         let mut records = BTreeSet::new();
-        let mut members = Vec::new();
+        let (mut members, mut lost) = (Vec::new(), Vec::new());
         for member in group.members() {
-            let operand = operands.sole(group, member.value)?;
             if !records.insert(member.value) {
                 return None;
             }
-            members.push(operand);
+            match operands.sole(group, member.value) {
+                Some(operand) => members.push(operand),
+                None if is_lost(member.value) => lost.push(member.value),
+                None => return None,
+            }
         }
         let identities = identities
             .iter()
@@ -599,6 +757,7 @@ impl<'a> OpenSet<'a> {
         Some(Self {
             stated,
             members,
+            lost,
             identities,
         })
     }
@@ -637,7 +796,7 @@ fn covered_edges(
     operands: &Operands<'_, DesignEdgeOperand>,
     identities: &[DesignEdgeIdentityOperand],
 ) -> Option<Vec<i64>> {
-    let open = OpenSet::read(set, state_id, operands, identities)?;
+    let open = OpenSet::read(set, state_id, operands, identities, |_| false)?;
     let edges = first_side_shared_edges(&open.members)?;
     open.agrees_with(&edges).then_some(edges)
 }
@@ -658,7 +817,7 @@ fn treated_edges(
     identities: &[DesignEdgeIdentityOperand],
     replaced: &ReplacedEdges,
 ) -> Option<Vec<i64>> {
-    let open = OpenSet::read(set, state_id, operands, identities)?;
+    let open = OpenSet::read(set, state_id, operands, identities, |_| false)?;
     let mut edges = Vec::new();
     let mut repeatable = BTreeSet::new();
     let mut several = false;

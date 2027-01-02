@@ -38,12 +38,14 @@ pub(crate) fn entity_slot(id: &str) -> Option<i64> {
 }
 
 pub(crate) fn is_history_of_blob(id: &str, blob: &str) -> bool {
-    historical_brep_source(id)
-        .zip(brep_identity_namespace(blob))
-        .is_some_and(|(source, name)| percent_decodes_to(source, name))
+    historical_brep_source(id).is_some_and(|source| is_blob_of_source(blob, source))
 }
 
-pub(super) fn entity_in_brep_source(id: &str, source: &str) -> bool {
+pub(crate) fn is_blob_of_source(blob: &str, source: &str) -> bool {
+    brep_identity_namespace(blob).is_some_and(|name| percent_decodes_to(source, name))
+}
+
+pub(crate) fn entity_in_brep_source(id: &str, source: &str) -> bool {
     entity_brep_source(id).is_some_and(|name| name == source || percent_decodes_to(source, name))
 }
 
@@ -123,6 +125,17 @@ pub(super) fn sole_history<'a>(
             .into_iter()
             .filter(|history| historical_brep_source(&history.id).is_some_and(&holds)),
     )
+}
+
+pub(super) fn history_of_source<'h>(
+    histories: &'h [AsmHistory],
+    document: &str,
+    source: &str,
+) -> Option<&'h AsmHistory> {
+    exactly_one(histories.iter().filter(|history| {
+        document_prefix(&history.id) == document
+            && historical_brep_source(&history.id) == Some(source)
+    }))
 }
 
 pub(super) fn output_history<'b>(

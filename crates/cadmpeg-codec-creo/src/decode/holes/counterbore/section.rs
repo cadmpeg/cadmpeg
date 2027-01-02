@@ -245,7 +245,7 @@ pub(in crate::decode) fn length(
             relations
                 .rows
                 .iter()
-                .filter(|row| row.dimension_id == dimension),
+                .filter(|row| row.dimension_ordinal() == Some(dimension)),
         )?;
         (relation.relation_type == 0 && relation.sign == 1).then_some(())?;
         let [[Some(first), Some(second), ..], ..] = relation.operand_vectors? else {
@@ -253,8 +253,8 @@ pub(in crate::decode) fn length(
         };
         (first != second).then_some([first, second])
     };
-    let depth_points = points(Some(0))?;
-    let length_points = points(Some(3))?;
+    let depth_points = points(0)?;
+    let length_points = points(3)?;
     (length_points
         .iter()
         .filter(|point| depth_points.contains(point))

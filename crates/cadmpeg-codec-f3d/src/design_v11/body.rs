@@ -186,10 +186,12 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
-        self.assumed.push(
-            code.note(format!("feature {}: {text}.", self.feature))
-                .with_entity(self.feature.as_str()),
-        );
+        self.assumed.push(self.assumption(code, text));
+    }
+
+    pub(super) fn assumption(&self, code: F3dLossCode, text: impl std::fmt::Display) -> LossNote {
+        code.note(format!("feature {}: {text}.", self.feature))
+            .with_entity(self.feature.as_str())
     }
 
     pub(super) fn owner_vector(
@@ -418,7 +420,7 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn form(&mut self, operation: DesignExtrudeOperation) -> Option<BodyForm> {
-        self.inferred_form(operation, None)
+        self.inferred_form(operation, None, None)
     }
 
     pub(super) fn stored_form(
@@ -430,45 +432,39 @@ impl<'a> Source<'a> {
             return self.form(operation);
         };
         let offset = flag.offset;
-        let disagreement = match flag.set() {
-            None => format!("its solid flag at offset {offset} stores {}", flag.value),
-            Some(true) => {
-                if self
-                    .read
-                    .outputs_are(self.scope, cadmpeg_ir::topology::BodyKind::Solid)
-                {
-                    return Some(BodyForm::Solid);
-                }
-                format!("its solid flag at offset {offset} names a solid body, and a body that the feature makes is not a resolved solid")
+        let named = flag.set().map(|solid| {
+            if solid {
+                BodyForm::Solid
+            } else {
+                BodyForm::Sheet
             }
-            Some(false) if operation != DesignExtrudeOperation::NewBody => format!(
+        });
+        let disagreement = match &named {
+            None => format!("its solid flag at offset {offset} stores {}", flag.value),
+            Some(BodyForm::Sheet) if operation != DesignExtrudeOperation::NewBody => format!(
                 "its solid flag at offset {offset} names a surface body, which the result operation contradicts"
             ),
-            Some(false) => {
-                if self
-                    .read
-                    .outputs_are(self.scope, cadmpeg_ir::topology::BodyKind::Sheet)
-                {
-                    return Some(BodyForm::Sheet);
-                }
-                format!("its solid flag at offset {offset} names a surface body, and a body that the feature makes is not a resolved sheet")
-            }
+            Some(form) if self.read.form(self.scope).as_ref() == Some(form) => return named,
+            Some(BodyForm::Sheet) => format!("its solid flag at offset {offset} names a surface body, and a body that the feature makes is not a resolved sheet"),
+            Some(_) => format!("its solid flag at offset {offset} names a solid body, and a body that the feature makes is not a resolved solid"),
         };
-        self.inferred_form(operation, Some(disagreement))
+        self.inferred_form(operation, named, Some(disagreement))
     }
 
     fn inferred_form(
         &mut self,
         operation: DesignExtrudeOperation,
+        named: Option<BodyForm>,
         disagreement: Option<String>,
     ) -> Option<BodyForm> {
-        let (form, source) = match self.read.form(self.scope) {
-            Some(form) if disagreement.is_none() => return Some(form),
-            Some(form) => (form, "the bodies that the feature makes"),
-            None if operation != DesignExtrudeOperation::NewBody => {
+        let (form, source) = match (self.read.form(self.scope), named) {
+            (Some(form), _) if disagreement.is_none() => return Some(form),
+            (Some(form), _) => (form, "the bodies that the feature makes"),
+            (None, _) if operation != DesignExtrudeOperation::NewBody => {
                 (BodyForm::Solid, "the result operation")
             }
-            None => {
+            (None, Some(form)) => (form, "its solid flag"),
+            (None, None) => {
                 self.unstated(match disagreement {
                     Some(disagreement) => format!("the body form ({disagreement})").into(),
                     None => std::borrow::Cow::Borrowed("the body form"),
@@ -899,6 +895,7 @@ fn project_feature<'s>(
 
     let operation = operation(ctx, &mut source, &mut losses)?;
     let silent = losses.is_empty() && source.unread.is_empty() && source.unstated.is_empty();
+    stored::left_out(&mut source, &mut losses);
     if !scope.unclosed_construction_operand_groups.is_empty() {
         let records = scope
             .unclosed_construction_operand_groups
@@ -908,6 +905,11 @@ fn project_feature<'s>(
             "the operands of each construction group that does not close, at the records {records:?}"
         ));
     }
+    let mut operation = operation;
+    let standing = match &mut operation {
+        Some(operation) => super::datum_contexts::state(ctx, operation, &mut source)?,
+        None => BTreeSet::new(),
+    };
     if let Some(FeatureOperation::Extrude(extrude)) = &operation {
         if let Some(reading) = AbsentLimit::read(extrude, &losses, &source) {
             absent_limit = Some((feature.id.clone(), reading));
@@ -916,7 +918,7 @@ fn project_feature<'s>(
     }
     if let Some(operation) = &operation {
         if !matches!(operation, FeatureOperation::Revolve(_)) {
-            super::extrude::profile_place::charge(&mut source);
+            super::extrude::profile_place::charge(&standing, &mut source);
         }
         let mut selected = exactness::selected(operation, read.groups(scope))?;
         if let FeatureOperation::Extrude(extrude) = operation {
@@ -1268,6 +1270,7 @@ fn operation(
         DesignScopePayload::SplitFace(_) => split_face(source),
         DesignScopePayload::DeleteFace => Some(delete_faces(Heal::Extend, source)),
         DesignScopePayload::SurfaceDeleteFace => Some(delete_faces(Heal::Open, source)),
+        DesignScopePayload::Fillet(_) if scope.reference_members().is_empty() => None,
         DesignScopePayload::Fillet(stored) => Some(super::treatment::fillet(stored, source)),
         DesignScopePayload::Chamfer(stored) => Some(super::treatment::chamfer(stored, source)),
         DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),

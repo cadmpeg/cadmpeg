@@ -13,11 +13,15 @@ use cadmpeg_ir::design::ops::surface::PatchBounds;
 use cadmpeg_ir::design::options::NativeOption;
 
 /// The operation of a feature of `class`, whose object names what `mold` holds, and what its notes
-/// state. The datum 5 stands for each operand.
+/// state. The datums 5 and 6 stand for the operands.
 fn operation(class: &str, mold: Option<WalkedMold>) -> (Operation, String) {
     let ir = part_with_history(
-        br#"<Keywords Name="Part"><Feature Name="Plane1" id="5"/><Feature Name="Last" id="9"/></Keywords>"#,
-        &[("moRefPlane_c", "Plane1", 5), (class, "Last", 9)],
+        br#"<Keywords Name="Part"><Feature Name="Plane1" id="5"/><Feature Name="Plane2" id="6"/><Feature Name="Last" id="9"/></Keywords>"#,
+        &[
+            ("moRefPlane_c", "Plane1", 5),
+            ("moRefPlane_c", "Plane2", 6),
+            (class, "Last", 9),
+        ],
     );
     let native = crate::test_support::native::sldprt_native(&ir);
     let lane = &native.feature_input_lanes[0];
@@ -89,23 +93,28 @@ fn a_parting_surface_follows_its_edges() {
 }
 
 #[test]
-fn a_shut_off_surface_gives_each_loop_a_segment() {
-    let one = vec![(vec![Some(datum(5)), Some(datum(5))], 2)];
-    let two = vec![
-        (vec![Some(datum(5)), Some(datum(5))], 2),
-        (vec![Some(datum(5))], 2),
-    ];
-    for loops in [one, two] {
+fn a_shut_off_surface_states_one_loop_by_its_segments_and_several_as_a_profile() {
+    let first = (vec![Some(datum(5)), Some(datum(5))], 2);
+    let second = (vec![Some(datum(6))], 2);
+    let one = vec![first.clone()];
+    for (loops, segments) in [(one, Some(2)), (vec![first, second], None)] {
         let shut_off = WalkedMold::ShutOff(loops);
         let (operation, notes) = operation("moMoldShutOffSrf_c", Some(shut_off));
         let Operation::Patch(patch) = operation else {
             panic!("a patch")
         };
         assert!(!notes.contains("the boundary of a patch"));
-        let PatchBounds::Loops { outer, inner } = &patch.bounds else {
-            panic!("loops")
-        };
-        assert_eq!((outer.len(), inner.len()), (2, 0));
+        match (&patch.bounds, segments) {
+            (PatchBounds::Loops { outer, inner }, Some(segments)) => {
+                assert_eq!((outer.len(), inner.len()), (segments, 0));
+            }
+            (PatchBounds::Profile(profile), None) => {
+                assert!(
+                    matches!(&profile.picks, Picks::Named(edges) if edges.as_slice().len() == 2)
+                );
+            }
+            (bounds, _) => panic!("{bounds:?}"),
+        }
     }
 }
 

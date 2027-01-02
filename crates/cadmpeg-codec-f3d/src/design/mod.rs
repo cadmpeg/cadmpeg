@@ -22,6 +22,7 @@ pub(crate) mod feature_project;
 pub(crate) mod features;
 pub(crate) mod geometry;
 pub(crate) mod made;
+pub(crate) mod operand_losses;
 pub(crate) mod parameter_roles;
 pub(crate) mod parameters;
 pub(crate) mod patch;

@@ -74,9 +74,9 @@ impl CommonFramePrefix {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CommonFrameSuffix<T = ()> {
+pub(crate) struct CommonFrameSuffix {
     local_ordinal: CanonicalFeatureReferenceToken,
-    object: Option<(CanonicalFeatureReferenceToken, T)>,
+    object: Option<CanonicalFeatureReferenceToken>,
 }
 
 impl CommonFrameSuffix {
@@ -99,7 +99,7 @@ impl CommonFrameSuffix {
         };
         Ok(Self {
             local_ordinal,
-            object: object.map(|token| (token, ())),
+            object,
         })
     }
 
@@ -116,34 +116,11 @@ impl CommonFrameSuffix {
         };
         let suffix = Self {
             local_ordinal,
-            object: object.map(|token| (token, ())),
+            object,
         };
         (bytes.get(suffix.byte_len().checked_sub(1)?) == Some(&0)).then_some(suffix)
     }
 
-    pub(crate) fn with_target<T>(
-        self,
-        target: Option<T>,
-    ) -> Result<CommonFrameSuffix<Option<T>>, &'static str> {
-        if self.object.is_none() && target.is_some() {
-            return Err("data_block requires a non-null object_index");
-        }
-        Ok(self.map_target(|_, ()| target))
-    }
-}
-
-impl<T> CommonFrameSuffix<T> {
-    pub(crate) fn map_target<U>(self, map: impl FnOnce(u32, T) -> U) -> CommonFrameSuffix<U> {
-        CommonFrameSuffix {
-            local_ordinal: self.local_ordinal,
-            object: self
-                .object
-                .map(|(token, target)| (token, map(token.value(), target))),
-        }
-    }
-    pub(crate) fn target(&self) -> Option<&T> {
-        self.object.as_ref().map(|(_, target)| target)
-    }
     pub(crate) fn local_ordinal(&self) -> u32 {
         self.local_ordinal.value()
     }
@@ -151,12 +128,12 @@ impl<T> CommonFrameSuffix<T> {
         self.local_ordinal.raw()
     }
     pub(crate) fn object_index(&self) -> Option<u32> {
-        self.object.as_ref().map(|(token, _)| token.value())
+        self.object.map(CanonicalFeatureReferenceToken::value)
     }
     pub(crate) fn raw_object_index(&self) -> &[u8] {
         self.object
             .as_ref()
-            .map_or(&[0xff], |(token, _)| token.raw())
+            .map_or(&[0xff], CanonicalFeatureReferenceToken::raw)
     }
     fn object_offset(&self) -> usize {
         match self.local_ordinal.raw().len() {
@@ -186,10 +163,10 @@ impl<T> CommonFrameSuffix<T> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CommonFrame<O, T = ()> {
+pub(crate) struct CommonFrame<O> {
     prefix: CommonFramePrefix,
     state: [u8; 8],
-    suffix: CommonFrameSuffix<T>,
+    suffix: CommonFrameSuffix,
     offset: O,
     index_offsets: [O; 3],
     state_offset: O,
@@ -198,14 +175,14 @@ pub(crate) struct CommonFrame<O, T = ()> {
     end_offset: O,
 }
 
-impl<O, T> CommonFrame<O, T> {
+impl<O> CommonFrame<O> {
     pub(crate) fn prefix(&self) -> CommonFramePrefix {
         self.prefix
     }
     pub(crate) fn state(&self) -> [u8; 8] {
         self.state
     }
-    pub(crate) fn suffix(&self) -> &CommonFrameSuffix<T> {
+    pub(crate) fn suffix(&self) -> &CommonFrameSuffix {
         &self.suffix
     }
     pub(crate) fn byte_len(&self) -> usize {
@@ -255,26 +232,26 @@ fn boolean(value: u8) -> Option<bool> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TerminalFrame<O, T = ()> {
-    suffix: CommonFrameSuffix<T>,
+pub(crate) struct TerminalFrame<O> {
+    suffix: CommonFrameSuffix,
     offset: O,
     object_index_offset: O,
     end_offset: O,
 }
 
-impl<O, T> TerminalFrame<O, T> {
-    pub(crate) fn suffix(&self) -> &CommonFrameSuffix<T> {
+impl<O> TerminalFrame<O> {
+    pub(crate) fn suffix(&self) -> &CommonFrameSuffix {
         &self.suffix
     }
 }
 
 macro_rules! frame_positions {
     ($offset:ty, $widen:path) => {
-        impl<T> CommonFrame<$offset, T> {
+        impl CommonFrame<$offset> {
             pub(crate) fn new(
                 prefix: CommonFramePrefix,
                 state: [u8; 8],
-                suffix: CommonFrameSuffix<T>,
+                suffix: CommonFrameSuffix,
                 offset: $offset,
             ) -> Option<Self> {
                 let rel_index = prefix.index_offsets();
@@ -307,8 +284,8 @@ macro_rules! frame_positions {
                 self.local_ordinal_offset
             }
         }
-        impl<T> TerminalFrame<$offset, T> {
-            pub(crate) fn new(suffix: CommonFrameSuffix<T>, offset: $offset) -> Option<Self> {
+        impl TerminalFrame<$offset> {
+            pub(crate) fn new(suffix: CommonFrameSuffix, offset: $offset) -> Option<Self> {
                 let object_index_offset = offset.checked_add($widen(suffix.object_offset()))?;
                 let end_offset = offset.checked_add($widen(suffix.byte_len()))?;
                 Some(Self {
@@ -327,13 +304,13 @@ macro_rules! frame_positions {
 frame_positions!(usize, std::convert::identity);
 frame_positions!(u64, cadmpeg_core::decode::u64_from_index);
 
-impl<T> CommonFrame<usize, T> {
+impl CommonFrame<usize> {
     pub(super) fn end_offset(&self) -> usize {
         self.end_offset
     }
 }
 
-impl<T> CommonFrame<u64, T> {
+impl CommonFrame<u64> {
     pub(crate) fn index_offsets(&self) -> [u64; 3] {
         self.index_offsets
     }
@@ -345,13 +322,13 @@ impl<T> CommonFrame<u64, T> {
     }
 }
 
-impl<T> TerminalFrame<usize, T> {
+impl TerminalFrame<usize> {
     pub(super) fn end_offset(&self) -> usize {
         self.end_offset
     }
 }
 
-impl<T> TerminalFrame<u64, T> {
+impl TerminalFrame<u64> {
     pub(crate) fn object_index_offset(&self) -> u64 {
         self.object_index_offset
     }

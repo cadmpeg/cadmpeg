@@ -198,7 +198,7 @@ pub(super) fn refuse(
         OwnNameFace::settle(input.own_names, &operand.id);
         refused.losses.push(F3dLossCode::FeatureExtrudeTargetDisputed.note(format!(
             "Extrude termination {} retains its native recipe because the plane of its derived face {slot} is parallel to the travel and cannot end it.", operand.id
-        )));
+        )).about(&operand.id));
         if matches!(extrusion.travel.sides, TravelSides::One(_)) {
             refused.target = Some(Target {
                 group: id.to_owned(),
