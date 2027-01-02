@@ -44413,6 +44413,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A standard-prefix Thread scope with typed references and the construction marker `00 02 00 00 00`"
 size = 108
+note = "Offsets hold without the block of forty zero bytes that can stand between `flag` and `group_count`. With the block, `group_count` is at offset 144."
 
 [[record.field]]
 name = "zero_flag"

@@ -785,3 +785,113 @@ fn sweep_text_projections_ignore_whitespace() {
     );
     ctx.finish_session().unwrap();
 }
+
+#[test]
+fn unit_vector_derivative_plain_matches_exact_across_range_edges_and_parallel() {
+    use crate::eval::{unit_vector_derivative_with, EvaluationFailure};
+    use crate::scalar::FiniteVector3;
+
+    let call = |plain: bool, v: Vector3, d: Vector3| {
+        let fv = FiniteVector3::new(v).unwrap();
+        let (_, cubed) = fv.unit_with_cubed_length().unwrap();
+        let fd = FiniteVector3::new(d).unwrap();
+        if plain {
+            unit_vector_derivative_with::<true>(fv, cubed, Ok(fd))
+        } else {
+            unit_vector_derivative_with::<false>(fv, cubed, Ok(fd))
+        }
+    };
+    let assert_close = |label: &str, v: Vector3, d: Vector3| {
+        let exact = call(false, v, d).unwrap();
+        let plain = call(true, v, d).unwrap();
+        let scale = exact.norm();
+        let diff = (plain - exact).norm();
+        assert!(
+            diff <= 1.0e-12 * scale,
+            "{label}: v={v:?} d={d:?} exact={exact:?} plain={plain:?} diff={diff:e} scale={scale:e}"
+        );
+    };
+
+    let edges = [
+        1.0e-60_f64.next_down(),
+        1.0e-60,
+        1.0e-60_f64.next_up(),
+        1.0e60_f64.next_down(),
+        1.0e60,
+        1.0e60_f64.next_up(),
+    ];
+    for mv in edges {
+        for md in edges {
+            assert_close(
+                "edge",
+                Vector3::new(mv, -0.5 * mv, 0.25 * mv),
+                Vector3::new(0.3 * md, md, -0.7 * md),
+            );
+        }
+        assert_close(
+            "zero_d",
+            Vector3::new(mv, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 0.0),
+        );
+    }
+
+    // Subnormal pair and term fallbacks inside the safe range.
+    assert_close(
+        "subnormal_pair",
+        Vector3::new(1.0, 1.0e-160, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+    );
+    assert_close(
+        "subnormal_term",
+        Vector3::new(1.0e-60, 0.0, 0.0),
+        Vector3::new(0.0, 1.0e-60, 1.0e-250),
+    );
+    assert_close(
+        "zero_d_normal",
+        Vector3::new(3.0, 4.0, 12.0),
+        Vector3::new(0.0, 0.0, 0.0),
+    );
+
+    // Parallel derivatives stay exactly zero.
+    for (v, d) in [
+        (Vector3::new(1.0, 1.0, 1.0), Vector3::new(2.5, 2.5, 2.5)),
+        (
+            Vector3::new(3.0, 4.0, 12.0),
+            Vector3::new(-4.5, -6.0, -18.0),
+        ),
+        (Vector3::new(0.3, 0.6, 0.9), Vector3::new(0.7, 1.4, 2.1)),
+    ] {
+        let exact = call(false, v, d).unwrap();
+        let plain = call(true, v, d).unwrap();
+        assert_eq!(plain, exact, "parallel v={v:?} d={d:?}");
+    }
+
+    // Nearly parallel derivatives across cancellation threshold.
+    for eps in [1.0e-4, 1.0e-8, 1.0e-15] {
+        assert_close(
+            "nearly_parallel",
+            Vector3::new(3.0, 4.0, 12.0),
+            Vector3::new(3.0, 4.0 + eps, 12.0 - eps),
+        );
+    }
+
+    // Extreme quotient overflow and error propagation match exact path.
+    let v_tiny = FiniteVector3::new(Vector3::new(1.0e-200, 0.0, 0.0)).unwrap();
+    let (_, cubed_tiny) = v_tiny.unit_with_cubed_length().unwrap();
+    let d_huge = FiniteVector3::new(Vector3::new(0.0, 1.0e200, 0.0)).unwrap();
+    assert_eq!(
+        unit_vector_derivative_with::<true>(v_tiny, cubed_tiny, Ok(d_huge)),
+        unit_vector_derivative_with::<false>(v_tiny, cubed_tiny, Ok(d_huge))
+    );
+    assert_eq!(
+        unit_vector_derivative_with::<true>(v_tiny, cubed_tiny, Ok(d_huge)),
+        Err(EvaluationFailure::NonFinite(()))
+    );
+
+    let v_unit = FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
+    let (_, cubed_unit) = v_unit.unit_with_cubed_length().unwrap();
+    assert_eq!(
+        unit_vector_derivative_with::<true>(v_unit, cubed_unit, Err(EvaluationFailure::NoValue)),
+        Err(EvaluationFailure::NoValue)
+    );
+}

@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tag-preserving structural summaries of archived records.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use super::ids::SlotId;
 use crate::sab::Token;

@@ -2,7 +2,14 @@
 //! ASM `delta_state` history: `BulletinBoard` chain framing and historical
 //! `RecordTable` materialization (`docs/formats/asm.md` section 3.2).
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use crate::kernel_header::{KernelFamily, RefWidth};
 use crate::nurbs::reader::take_tagged_int;
@@ -433,11 +440,23 @@ impl StateChain {
         let Some(mut ordinal) = head else {
             return chain;
         };
-        chain.ordinals.reserve_exact(states.len());
-        let mut visited = vec![false; states.len()];
-        while !std::mem::replace(&mut visited[ordinal], true) {
+        if chain.ordinals.try_reserve_exact(states.len()).is_err() {
+            return chain;
+        }
+        let mut visited = Vec::new();
+        if visited.try_reserve_exact(states.len()).is_err() {
+            return chain;
+        }
+        visited.extend(std::iter::repeat_with(|| false).take(states.len()));
+        while let Some(flag) = visited.get_mut(ordinal) {
+            if std::mem::replace(flag, true) {
+                break;
+            }
             chain.ordinals.push(ordinal);
-            let Some(next) = links(&states[ordinal]).next_ref else {
+            let Some(state) = states.get(ordinal) else {
+                break;
+            };
+            let Some(next) = links(state).next_ref else {
                 chain.complete = chain.ordinals.len() == states.len();
                 break;
             };
@@ -503,8 +522,7 @@ impl SlotVersions {
     /// Build the identity version map `{id: id}` for `0..active_count`.
     #[must_use]
     pub fn new(active_count: i64) -> Self {
-        let cap = usize::try_from(active_count).unwrap_or(0);
-        let mut dense = Vec::with_capacity(cap);
+        let mut dense = Vec::new();
         for id in 0..active_count {
             dense.push(id);
         }
@@ -701,9 +719,14 @@ impl<'a, V: VersionMap> EntityVersionWalker<'a, V> {
     /// [`Self::versions`] holds that state's version map before its own changes apply.
     pub fn next_step(&mut self) -> Option<usize> {
         if let Some(last) = self.current.take() {
+            let Some(last_state) = self.states.get(last) else {
+                self.sound = false;
+                self.rest = Vec::new().into_iter();
+                return None;
+            };
             if !self
                 .archived
-                .rewind(&mut self.versions, &self.states[last].changes)
+                .rewind(&mut self.versions, &last_state.changes)
             {
                 self.sound = false;
                 self.rest = Vec::new().into_iter();
@@ -744,7 +767,7 @@ impl<'a> ArchivedIds<'a> {
     fn new(ids: &'a [i64]) -> Self {
         let run = ids
             .windows(2)
-            .all(|pair| pair[1].checked_sub(pair[0]) == Some(1))
+            .all(|pair| matches!(pair, [a, b] if b.checked_sub(*a) == Some(1)))
             .then(|| Some((*ids.first()?, *ids.last()?)))
             .flatten();
         Self { ids, run }
@@ -1072,7 +1095,9 @@ pub fn dense_record_archive_with_prefix(
         return Ok(None);
     }
     records.truncate(active);
-    records.reserve(archived_count);
+    records
+        .try_reserve(archived_count)
+        .map_err(|_| CodecError::malformed("history archive record buffer allocation failed"))?;
     if archived_count != 0 {
         for span in spans {
             let rows = match span {
@@ -1128,7 +1153,9 @@ fn dense_revision_slots<'c, T>(
     revisions: &[T],
     changes: impl IntoIterator<Item = &'c EntityChange>,
 ) -> Option<Vec<Option<SlotId>>> {
-    let mut slots = vec![None; revisions.len()];
+    let mut slots = Vec::new();
+    slots.try_reserve_exact(revisions.len()).ok()?;
+    slots.extend(std::iter::repeat_with(|| None).take(revisions.len()));
     place_revisions(active, changes, |revision, slot| {
         let cell = slots.get_mut(usize::try_from(revision).ok()?)?;
         cell.replace(slot).is_none().then_some(())
@@ -1191,7 +1218,10 @@ fn resolve_revisions(
             .and_then(|last| last.checked_div(workers))
             .and_then(|idx| idx.checked_add(1))?;
         std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(workers);
+            let mut handles = Vec::new();
+            if handles.try_reserve_exact(workers).is_err() {
+                return false;
+            }
             for (index, chunk) in records.chunks_mut(chunk_len).enumerate() {
                 handles.push(scope.spawn(move || {
                     index
@@ -1269,15 +1299,17 @@ pub fn delta_state_offsets(bytes: &[u8], width: RefWidth) -> Vec<usize> {
             .position(|&byte| byte != 0)
             .unwrap_or(bytes.len());
     }
-    if let Some(header) = crate::kernel_header::BinaryHeader::parse(&bytes[pos..]) {
-        if header.width == width {
-            let Some(start) = header.record_stream_start(&bytes[pos..]) else {
-                return Vec::new();
-            };
-            let Some(next_pos) = pos.checked_add(start) else {
-                return Vec::new();
-            };
-            pos = next_pos;
+    if let Some(tail) = bytes.get(pos..) {
+        if let Some(header) = crate::kernel_header::BinaryHeader::parse(tail) {
+            if header.width == width {
+                let Some(start) = header.record_stream_start(tail) else {
+                    return Vec::new();
+                };
+                let Some(next_pos) = pos.checked_add(start) else {
+                    return Vec::new();
+                };
+                pos = next_pos;
+            }
         }
     }
     let mut offsets = Vec::new();
@@ -1598,7 +1630,10 @@ fn frame_history_chain_inner(
     let Some(&start) = offsets.first() else {
         return Ok(ChainFraming::Absent);
     };
-    let mut states = Vec::with_capacity(offsets.len());
+    let mut states = Vec::new();
+    states
+        .try_reserve_exact(offsets.len())
+        .map_err(|_| CodecError::malformed("history state buffer allocation failed"))?;
     for (ordinal, &offset) in offsets.iter().enumerate() {
         let mut changes = Vec::new();
         let (header, body_end) = match read_delta_state(bytes, offset, width, |item| {
@@ -1624,7 +1659,10 @@ fn frame_history_chain_inner(
             StateRecords::Framed(records) => records,
             StateRecords::Unframed { .. } => return Ok(ChainFraming::Unframed { start }),
         };
-        let mut chain_records = Vec::with_capacity(framed.len());
+        let mut chain_records = Vec::new();
+        chain_records
+            .try_reserve_exact(framed.len())
+            .map_err(|_| CodecError::malformed("history chain record buffer allocation failed"))?;
         for record in framed {
             if let Some(map) = preframed.as_deref_mut() {
                 chain_records.push(ChainRecord {

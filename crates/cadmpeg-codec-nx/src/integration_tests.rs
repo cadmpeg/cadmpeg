@@ -70,6 +70,7 @@ mod annotation_paths;
 mod assembly_occurrences;
 mod attachment_containment;
 mod current_bodies;
+mod datum_inputs;
 mod declared_bodies;
 mod deltas_source;
 mod dialect;

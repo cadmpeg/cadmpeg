@@ -371,7 +371,7 @@ fn type_scalars_from_archive(
         if let Some(count) = crate::archive::resolved_count(resolved) {
             let read = crate::carchive::configuration_map(ctx, config, resolved, version)?;
             let read = read.map(|read| {
-                exact.config_walks.insert(config_lane, read.part);
+                exact.config_walks.insert(config_lane.clone(), read.part);
                 read.map
             });
             match read {
@@ -464,11 +464,20 @@ fn type_scalars_from_archive(
         Some(_) => Some(crate::carchive::Opening::compound(count)),
         None => crate::carchive::Opening::stated(resolved),
     };
+    let part = exact.config_walks.get(&config_lane);
+    let strings = part.and_then(|part| Some(&part.as_ref()?.strings));
+    let strings = match strings.filter(|strings| !strings.is_empty()) {
+        Some(strings) => std::borrow::Cow::Borrowed(strings),
+        None => std::borrow::Cow::Owned(crate::assembly::listed_strings(ctx, config)?),
+    };
     let walked = opening
         .map(|opening| {
             crate::carchive::walk_configuration(
                 ctx,
-                &map,
+                crate::carchive::Carried {
+                    classes: &map,
+                    strings: Some(&strings),
+                },
                 resolved,
                 opening,
                 Some(version),

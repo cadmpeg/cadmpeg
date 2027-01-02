@@ -10005,6 +10005,10 @@ pub(crate) mod thread_extended_standard_trailer {
 /// Byte offsets for the `thread_standard_typed_owners_trailer` record.
 ///
 /// Spec §3.1. Record length 108 B.
+///
+/// ```text
+/// Offsets hold without the block of forty zero bytes that can stand between `flag` and `group_count`. With the block, `group_count` is at offset 144.
+/// ```
 pub(crate) mod thread_standard_typed_owners_trailer {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 108;
