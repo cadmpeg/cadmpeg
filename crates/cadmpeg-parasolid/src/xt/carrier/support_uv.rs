@@ -3945,16 +3945,15 @@ fn complete_blend_boundary_support_uv_with_index_and_budget(
     for point in points {
         let blend_seed = lanes[blend_side].last().copied().or(seeds[blend_side]);
         let support_seed = lanes[support_side].last().copied().or(seeds[support_side]);
-        let Some(blend_parameters) =
-            blend_boundary_parameter_from_support_spine_with_index_and_budget(
-                index,
-                surfaces[blend_side],
-                surfaces[support_side],
-                *point,
-                blend_seed,
-                fit_tolerance,
-                geometry_budget,
-            )?
+        let Some(blend_parameters) = from_support_spine(
+            index,
+            surfaces[blend_side],
+            surfaces[support_side],
+            *point,
+            blend_seed,
+            fit_tolerance,
+            geometry_budget,
+        )?
         else {
             return Ok(None);
         };
