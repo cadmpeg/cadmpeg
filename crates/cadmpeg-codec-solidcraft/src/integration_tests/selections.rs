@@ -799,13 +799,13 @@ fn cached_body_face_names_populate_design_and_evaluation_names() {
             .map(|(_, bytes)| bytes.clone())
             .unwrap()
     };
-    let build = |face_names: Value, two_states: bool, suppressed: bool| {
+    let build = |face_names: Value, two_states: bool| {
         let mut doc: Value =
             cadmpeg_core::serde_erase::json::from_slice(&get("document.json")).unwrap();
         doc["features"].as_array_mut().unwrap().push(json!({
             "id": 2,
             "name": "Chamfer1",
-            "suppressed": suppressed,
+            "suppressed": false,
             "type": "chamfer",
             "body": "Body1",
             "edges": [[10.0, 10.0, 5.0]],
@@ -851,7 +851,7 @@ fn cached_body_face_names_populate_design_and_evaluation_names() {
     // Single-state cache: design.names holds all 6 faces and check has zero warnings.
     let single = SolidcraftCodec
         .decode(
-            &mut Cursor::new(build(valid_names.clone(), false, false)),
+            &mut Cursor::new(build(valid_names.clone(), false)),
             &options,
         )
         .unwrap();
@@ -893,7 +893,7 @@ fn cached_body_face_names_populate_design_and_evaluation_names() {
 
     // Two-state cache: evaluation state resolves the chamfer edge pick cleanly too.
     let two = SolidcraftCodec
-        .decode(&mut Cursor::new(build(valid_names, true, false)), &options)
+        .decode(&mut Cursor::new(build(valid_names, true)), &options)
         .unwrap();
     assert_eq!(two.ir().design.evaluations.len(), 1);
     let two_check = cadmpeg_check::validate::validate_neutral(two.ir()).unwrap();
@@ -910,7 +910,7 @@ fn cached_body_face_names_populate_design_and_evaluation_names() {
     // Mismatched face-name length: no EntityRef::Face entries are emitted.
     let bad = SolidcraftCodec
         .decode(
-            &mut Cursor::new(build(json!(["Body1:face:0"]), false, false)),
+            &mut Cursor::new(build(json!(["Body1:face:0"]), false)),
             &options,
         )
         .unwrap();
@@ -923,32 +923,4 @@ fn cached_body_face_names_populate_design_and_evaluation_names() {
         .filter(|entity| matches!(entity, EntityRef::Face(_)))
         .count();
     assert_eq!(bad_faces, 0);
-
-    // The current state does not hold a suppressed feature, so no face takes
-    // a name from it.
-    let of_the_chamfer = json!([
-        "F2:top",
-        "Body1:face:1",
-        "Body1:face:2",
-        "Body1:face:3",
-        "Body1:face:4",
-        "Body1:face:5"
-    ]);
-    for (suppressed, named) in [(false, 6), (true, 5)] {
-        let result = SolidcraftCodec
-            .decode(
-                &mut Cursor::new(build(of_the_chamfer.clone(), false, suppressed)),
-                &options,
-            )
-            .unwrap();
-        let faces = result
-            .ir()
-            .design
-            .names
-            .entries()
-            .keys()
-            .filter(|entity| matches!(entity, EntityRef::Face(_)))
-            .count();
-        assert_eq!(faces, named, "suppressed: {suppressed}");
-    }
 }

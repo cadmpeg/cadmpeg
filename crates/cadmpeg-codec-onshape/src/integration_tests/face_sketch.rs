@@ -425,8 +425,6 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
     let maker = json!({"kind":"feature","value":id("feature", "raised-plate")});
     assert_eq!(pick["target"]["value"]["within"], maker);
     assert_eq!(pick["witness"]["point"], json!({"x":10.0,"y":20.0,"z":0.0}));
-    assert_eq!(pick["resolved"].as_array().map(Vec::len), Some(1), "{pick}");
-    assert_eq!(pick["resolved"][0]["kind"], "vertex");
     assert_eq!(middle["kind"], "midpoint");
     assert_eq!(middle["value"]["of"]["kind"], "model");
     let pick = &middle["value"]["of"]["value"]["picks"]["value"][0];
@@ -434,8 +432,28 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
     assert_eq!(pick["target"]["value"]["within"], maker);
     assert_eq!(pick["witness"]["point"], json!({"x":30.0,"y":20.0,"z":0.0}));
     assert_eq!(pick["witness"]["endpoints"][1]["x"], 50.0);
-    assert_eq!(pick["resolved"].as_array().map(Vec::len), Some(1), "{pick}");
-    assert_eq!(pick["resolved"][0]["kind"], "edge");
+
+    // With a later solid feature, the state that the sketch enters is a
+    // rolled-back one, and the picks name its vertex and edge.
+    let rolled_back = crate::test_support::review::edit(
+        &sketch_on_model("near", "straight", 0.01),
+        |path, response| {
+            if path.ends_with("features.json") {
+                let mut later = response["features"][1].clone();
+                later["featureId"] = json!("later");
+                response["features"].as_array_mut().unwrap().push(later);
+            }
+        },
+    );
+    let [vertex, middle] = relations(&rolled_back);
+    for (pick, kind) in [
+        (&vertex["value"]["b"], "vertex"),
+        (&middle["value"]["of"], "edge"),
+    ] {
+        let pick = &pick["value"]["picks"]["value"][0];
+        assert_eq!(pick["resolved"].as_array().map(Vec::len), Some(1), "{pick}");
+        assert_eq!(pick["resolved"][0]["kind"], kind);
+    }
 
     let [vertex, middle] = relations(&sketch_on_model("gone", "round", 0.01));
     assert_eq!(

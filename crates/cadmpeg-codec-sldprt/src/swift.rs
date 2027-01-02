@@ -3,7 +3,6 @@
 #![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
 use cadmpeg_core::collections::insert_consistent_option;
-use cadmpeg_core::text::half_unit_of_place;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use std::cell::Cell;
 use std::collections::btree_map::Entry;
@@ -2653,18 +2652,16 @@ fn rendered_nominal(
     kind: RenderedDimensionKind,
     rendered_dimensions: &[RenderedDimension],
 ) -> Option<FiniteReal> {
-    let places = i32::try_from(decimal_places).ok()?;
-    let half = half_unit_of_place(places.checked_neg()?);
+    let exponent = i32::try_from(decimal_places).ok()?;
+    let precision = 10.0_f64.powi(exponent);
     let mut candidates = Vec::new();
     for scale in SWIFT_RENDERED_LENGTH_SCALES_MM {
-        let measured = raw_mm.get() / scale;
+        let rendered = (raw_mm.get() / scale * precision).round() / precision;
         for value in rendered_dimensions
             .iter()
             .filter(|value| value.kind == kind && value.decimal_places == decimal_places)
         {
-            let written = value.value.get();
-            let binary_error = written.abs().max(1.0) * EPS_SWIFT_APPROXIMATELY_EQUAL_E9;
-            if (measured - written).abs() <= half + binary_error {
+            if approximately_equal(value.value.get(), rendered) {
                 candidates.push(FiniteReal::new(value.value.get() * scale)?);
             }
         }

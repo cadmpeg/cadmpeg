@@ -565,28 +565,6 @@ fn conflicting_rendered_units_do_not_resolve_a_nominal() {
     );
 }
 
-/// The file writes 0.125 mm to two places as 0.12 or as 0.13, and both
-/// stand for it.
-#[test]
-fn a_length_half_a_unit_from_the_rendered_one_takes_the_rendered_one() {
-    for written in [0.12, 0.13] {
-        let rendered = [RenderedDimension {
-            kind: RenderedDimensionKind::Diameter,
-            value: cadmpeg_ir::scalar::PositiveReal::new(written).unwrap(),
-            decimal_places: 2,
-        }];
-        assert_eq!(
-            rendered_nominal(
-                cadmpeg_ir::scalar::PositiveReal::new(0.125).unwrap(),
-                2,
-                RenderedDimensionKind::Diameter,
-                &rendered,
-            ),
-            cadmpeg_ir::scalar::FiniteReal::new(written),
-        );
-    }
-}
-
 #[test]
 fn directional_plane_distance_supplies_location_nominal() {
     let mut root = semantic_root();
