@@ -306,12 +306,19 @@ impl<'a> Reader<'a> {
             .max_by_key(|feature| order.get(*feature))
     }
 
+    /// Whether the feature that makes the face `list` stands before this feature.
+    fn follows_producer(&self, list: &[u32]) -> bool {
+        let producer = list.get(1);
+        producer.is_none_or(|&source| self.preceding(source).is_some())
+    }
+
     /// The name of the edge between the faces of the first two of `lists`, with those at its ends.
-    /// A face there can be that of a feature that the part does not hold any more. It has no name.
+    /// A face there can be that of a feature that the part does not hold any more, or of one that
+    /// stands after this feature. It has no name.
     fn edge_name(&self, lists: &[Vec<u32>]) -> Option<TopoName> {
         bounded_edge(lists, |list| self.name(list)).or_else(|| {
             let (sides, ends) = lists.split_at_checked(2)?;
-            let held = |list: &&Vec<u32>| self.holds_producer(list);
+            let held = |list: &&Vec<u32>| self.follows_producer(list);
             let named = |lists: &mut dyn Iterator<Item = &Vec<u32>>| {
                 lists.map(|list| self.name(list)).collect::<Option<_>>()
             };
