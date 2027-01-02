@@ -1221,9 +1221,10 @@ pub(super) fn offset_surface_parameters_with_tolerance_with_index_and_budget(
         .flatten())
 }
 
-/// The parameters of the offset surface `surface` at `point` within
-/// `tolerance`: refined from `seed`, or searched without one.
-pub(super) fn offset_surface_parameters_for_fit(
+/// The parameters of a swept, revolved or offset surface `surface` at `point`
+/// within `tolerance`; `None` for another surface. An offset is refined from
+/// `seed`, or searched without one.
+pub(super) fn swept_or_offset_surface_parameters(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     point: Point3,
@@ -1231,8 +1232,17 @@ pub(super) fn offset_surface_parameters_for_fit(
     tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    match seed {
-        Some(seed) => refine_offset_surface_parameters_with_index_and_budget(
+    let swept = super::swept::swept_surface_parameters_with_index_and_budget(
+        index,
+        surface,
+        point,
+        seed,
+        tolerance,
+        geometry_budget,
+    )?;
+    match (swept, seed) {
+        (Some(parameters), _) => Ok(Some(parameters)),
+        (None, Some(seed)) => refine_offset_surface_parameters_with_index_and_budget(
             index,
             surface,
             point,
@@ -1240,7 +1250,7 @@ pub(super) fn offset_surface_parameters_for_fit(
             tolerance,
             geometry_budget,
         ),
-        None => offset_surface_parameters_with_tolerance_with_index_and_budget(
+        (None, None) => offset_surface_parameters_with_tolerance_with_index_and_budget(
             index,
             surface,
             point,

@@ -20,15 +20,14 @@ use super::offset::{
     coarse_model_surface_parameters,
     continue_surface_intersection_parameters_with_index_and_seeds_and_budget_and_grid_cache,
     support_parameter_map_with_index, support_surface_parameters,
-    surface_parameter_domain_with_index,
+    surface_parameter_domain_with_index, swept_or_offset_surface_parameters,
 };
 use super::pcurves::{
-    blend_boundary_parameter_from_support_spine_with_index_and_budget as from_support_spine,
+    blend_boundary_parameter_from_support_spine_with_index_and_budget,
     blend_boundary_parameter_on_section_circle_with_index_and_budget,
     linear_nurbs_curve_endpoint_witness_with_index, pcurve_edge_endpoint_contract_with_index,
     pcurve_matches_edge_endpoint_contract, pcurve_surface_endpoints_with_index_and_budget,
-    procedural_surface_parameters, surface_parameters_for_fit_with_index_and_budget, CacheCheck,
-    EndpointWitnesses,
+    surface_parameters_for_fit_with_index_and_budget, CacheCheck, EndpointWitnesses,
 };
 use crate::xmt::NonNullXmt;
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -3172,11 +3171,19 @@ fn attempt_support_uv_lane(
                             } else {
                                 BlendSectionDomain::Canonical
                             };
-                            let as_support = |seeds: &mut BlendContactSeedCache| match source_pcurve
-                                .zip(other_surface_id)
-                            {
-                                Some((source_pcurve, source_surface)) if source_chart_available => {
-                                    blend_support_parameter_from_source_pcurve(
+                            let mut parameters = swept_or_offset_surface_parameters(
+                                model_index,
+                                surface_id,
+                                *point,
+                                seed,
+                                solve_tolerance,
+                                geometry_budget,
+                            )?;
+                            if parameters.is_none() && source_chart_available {
+                                if let Some((source_pcurve, source_surface)) =
+                                    source_pcurve.zip(other_surface_id)
+                                {
+                                    parameters = blend_support_parameter_from_source_pcurve(
                                         model_index,
                                         &SourcePcurveSample {
                                             blend: source_surface,
@@ -3189,14 +3196,12 @@ fn attempt_support_uv_lane(
                                             seed,
                                             tolerance: solve_tolerance,
                                         },
-                                        seeds,
+                                        contact_seeds,
                                         geometry_budget,
-                                    )
+                                    )?;
                                 }
-                                _ => Ok(None),
-                            };
-                            let as_blend = |contact_seeds: &mut BlendContactSeedCache| {
-                                let mut parameters = None;
+                            }
+                            if parameters.is_none() {
                                 if let Some((
                                     other_surface,
                                     other_pcurve,
@@ -3224,91 +3229,71 @@ fn attempt_support_uv_lane(
                                         geometry_budget,
                                     )?;
                                 }
-                                if parameters.is_none() {
-                                    parameters =
-                                        blend_surface_parameters_from_point_with_index_and_budget(
-                                            model_index,
-                                            surface_id,
-                                            *point,
-                                            seed,
-                                            solve_tolerance,
-                                            contact_seeds,
-                                            geometry_budget,
-                                        )?;
+                            }
+                            if parameters.is_none() {
+                                parameters =
+                                    blend_surface_parameters_from_point_with_index_and_budget(
+                                        model_index,
+                                        surface_id,
+                                        *point,
+                                        seed,
+                                        solve_tolerance,
+                                        contact_seeds,
+                                        geometry_budget,
+                                    )?;
+                            }
+                            if parameters.is_none() {
+                                if let Some(other_surface) = other_surface_id {
+                                    parameters = blend_boundary_parameter_from_support_spine_with_index_and_budget(
+                                    model_index, surface_id, other_surface, *point,
+                                    seed, solve_tolerance, geometry_budget,
+                                )?;
                                 }
-                                if parameters.is_none() {
-                                    if let Some(other_surface) = other_surface_id {
-                                        parameters = from_support_spine(
-                                            model_index,
-                                            surface_id,
-                                            other_surface,
-                                            *point,
-                                            seed,
-                                            solve_tolerance,
-                                            geometry_budget,
-                                        )?;
-                                    }
-                                }
-                                if parameters.is_none() {
-                                    parameters =
-                                        blend_surface_parameters_for_fit_with_grid_and_budget(
-                                            model_index,
-                                            surface_id,
-                                            *point,
-                                            seed,
-                                            solve_tolerance,
-                                            (BlendParameterGrid::Disabled, grid_section_domain),
-                                            geometry_budget,
-                                        )?;
-                                }
-                                if parameters.is_none() && seed.is_none() {
-                                    let mut uncached_grid = None;
-                                    if !grids.contains(surface_id) {
-                                        let grid =
-                                            blend_surface_parameter_grid_with_index_and_budget(
-                                                model_index,
-                                                surface_id,
-                                                0,
-                                                geometry_budget,
-                                            )?;
-                                        if !geometry_budget.exhausted()
-                                            || lane_geometry_budget.exhausted()
-                                        {
-                                            grids.insert(surface_id.clone(), grid);
-                                        } else {
-                                            uncached_grid = grid;
-                                        }
-                                    }
-                                    if let Some(grid) =
-                                        grids.get(surface_id).or(uncached_grid.as_deref())
-                                    {
-                                        parameters =
-                                            blend_surface_parameters_from_grid_for_fit_and_budget(
-                                                model_index,
-                                                surface_id,
-                                                *point,
-                                                solve_tolerance,
-                                                grid,
-                                                grid_section_domain,
-                                                geometry_budget,
-                                            )?;
-                                    }
-                                }
-                                Ok(parameters)
-                            };
-                            procedural_surface_parameters(
-                                (model_index, surface_id),
-                                BoundaryInverseTarget {
-                                    point: *point,
+                            }
+                            if parameters.is_none() {
+                                parameters = blend_surface_parameters_for_fit_with_grid_and_budget(
+                                    model_index,
+                                    surface_id,
+                                    *point,
                                     seed,
-                                    tolerance: solve_tolerance,
-                                },
-                                geometry_budget,
-                                contact_seeds,
-                                as_support,
-                                as_blend,
-                            )?
-                            .map(|parameters| (parameters, true))
+                                    solve_tolerance,
+                                    (BlendParameterGrid::Disabled, grid_section_domain),
+                                    geometry_budget,
+                                )?;
+                            }
+                            if parameters.is_none() && seed.is_none() {
+                                let mut uncached_grid = None;
+                                if !grids.contains(surface_id) {
+                                    let grid = blend_surface_parameter_grid_with_index_and_budget(
+                                        model_index,
+                                        surface_id,
+                                        0,
+                                        geometry_budget,
+                                    )?;
+                                    if !geometry_budget.exhausted()
+                                        || lane_geometry_budget.exhausted()
+                                    {
+                                        grids.insert(surface_id.clone(), grid);
+                                    } else {
+                                        uncached_grid = grid;
+                                    }
+                                }
+                                if let Some(grid) =
+                                    grids.get(surface_id).or(uncached_grid.as_deref())
+                                {
+                                    parameters =
+                                        blend_surface_parameters_from_grid_for_fit_and_budget(
+                                            model_index,
+                                            surface_id,
+                                            *point,
+                                            solve_tolerance,
+                                            grid,
+                                            grid_section_domain,
+                                            geometry_budget,
+                                        )?;
+                                }
+                            }
+                            parameters.map(|parameters| (parameters, true))
                         }
                         geometry @ SurfaceGeometry::Solved(_) => {
                             analytic_surface_parameters(geometry, *point)
@@ -3945,15 +3930,16 @@ fn complete_blend_boundary_support_uv_with_index_and_budget(
     for point in points {
         let blend_seed = lanes[blend_side].last().copied().or(seeds[blend_side]);
         let support_seed = lanes[support_side].last().copied().or(seeds[support_side]);
-        let Some(blend_parameters) = from_support_spine(
-            index,
-            surfaces[blend_side],
-            surfaces[support_side],
-            *point,
-            blend_seed,
-            fit_tolerance,
-            geometry_budget,
-        )?
+        let Some(blend_parameters) =
+            blend_boundary_parameter_from_support_spine_with_index_and_budget(
+                index,
+                surfaces[blend_side],
+                surfaces[support_side],
+                *point,
+                blend_seed,
+                fit_tolerance,
+                geometry_budget,
+            )?
         else {
             return Ok(None);
         };

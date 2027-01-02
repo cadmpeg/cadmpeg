@@ -18,9 +18,8 @@ use super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK;
 use super::geometry_work::{GeometryWorkBudget, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK};
 use super::nurbs_fit::fit_nurbs_surface_parameter;
 use super::offset::{
-    offset_surface_parameters_for_fit,
     offset_surface_parameters_with_tolerance_with_index_and_budget,
-    surface_parameter_domain_with_index,
+    surface_parameter_domain_with_index, swept_or_offset_surface_parameters,
 };
 use super::support_uv::{
     attempt_in_order_conflict_aware, attempt_in_order_conflict_aware_with_speculation,
@@ -4563,102 +4562,59 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
             fit_nurbs_surface_parameter(surface, nurbs, point, seed, tolerance, geometry_budget)
                 .map(|parameter| parameter.map(FinitePoint2::get))
         }
-        None => procedural_surface_parameters(
-            (index, surface),
-            BoundaryInverseTarget {
+        None => {
+            let mut offset = swept_or_offset_surface_parameters(
+                index,
+                surface,
                 point,
                 seed,
                 tolerance,
-            },
-            geometry_budget,
-            blend_parameter_grids,
-            |_| Ok(None),
-            |grids| {
-                if seed.is_some() {
-                    let offset = offset_surface_parameters_with_tolerance_with_index_and_budget(
-                        index,
-                        surface,
-                        point,
-                        seed,
-                        Some(tolerance),
-                        geometry_budget,
-                    )?;
-                    if offset.is_some() {
-                        return Ok(offset);
-                    }
-                }
-                if !grids.contains(surface) {
-                    let grid = blend_surface_parameter_grid_with_index_and_budget(
-                        index,
-                        surface,
-                        0,
-                        geometry_budget,
-                    )?;
-                    grids.insert(surface.clone(), grid);
-                }
-                let grid = grids
-                    .get(surface)
-                    .map_or(BlendParameterGrid::Disabled, BlendParameterGrid::Provided);
-                blend_surface_parameters_for_fit_with_grid_and_budget(
+                geometry_budget,
+            )?;
+            // The support lane stops at a seed that cannot be refined, because
+            // its chart holds the seed to one branch. No chart does here, so an
+            // offset whose seed lies too far from the point is searched whole.
+            if offset.is_none() && seed.is_some() {
+                offset = offset_surface_parameters_with_tolerance_with_index_and_budget(
                     index,
                     surface,
                     point,
                     seed,
-                    tolerance,
-                    (grid, BlendSectionDomain::Canonical),
+                    Some(tolerance),
                     geometry_budget,
-                )
-            },
-        ),
+                )?;
+            }
+            if offset.is_some() {
+                return Ok(offset);
+            }
+            if !blend_parameter_grids.contains(surface) {
+                let grid = blend_surface_parameter_grid_with_index_and_budget(
+                    index,
+                    surface,
+                    0,
+                    geometry_budget,
+                )?;
+
+                blend_parameter_grids.insert(surface.clone(), grid);
+            }
+            let grid = blend_parameter_grids
+                .get(surface)
+                .map_or(BlendParameterGrid::Disabled, BlendParameterGrid::Provided);
+            blend_surface_parameters_for_fit_with_grid_and_budget(
+                index,
+                surface,
+                point,
+                seed,
+                tolerance,
+                (grid, BlendSectionDomain::Canonical),
+                geometry_budget,
+            )
+        }
         geometry => Ok(geometry
             .and_then(|geometry| {
                 cadmpeg_ir::eval::analytic_surface_parameters_solved(geometry, point)
             })
             .map(Point2::from)),
-    }
-}
-
-/// The inverse of a procedural surface, by the routes of its kinds in their one
-/// order: linear sweep or axis revolution, what the caller knows of the surface
-/// as a support of another, offset, then what the caller does for a blend.
-/// `state` is what both caller routes change.
-pub(super) fn procedural_surface_parameters<S>(
-    (index, surface): (&cadmpeg_ir::index::ModelIndex<'_>, &SurfaceId),
-    target: BoundaryInverseTarget,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    state: &mut S,
-    as_support: impl FnOnce(&mut S) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit>,
-    as_blend: impl FnOnce(&mut S) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let BoundaryInverseTarget {
-        point,
-        seed,
-        tolerance,
-    } = target;
-    let mut parameters = super::swept::swept_surface_parameters_with_index_and_budget(
-        index,
-        surface,
-        point,
-        seed,
-        tolerance,
-        geometry_budget,
-    )?;
-    if parameters.is_none() {
-        parameters = as_support(state)?;
-    }
-    if parameters.is_none() {
-        parameters = offset_surface_parameters_for_fit(
-            index,
-            surface,
-            point,
-            seed,
-            tolerance,
-            geometry_budget,
-        )?;
-    }
-    match parameters {
-        Some(parameters) => Ok(Some(parameters)),
-        None => as_blend(state),
     }
 }
 
