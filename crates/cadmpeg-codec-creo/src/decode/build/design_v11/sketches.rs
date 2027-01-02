@@ -47,7 +47,9 @@ use super::names::Names;
 use super::options;
 use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
-use crate::decode::operation::{Extrude, FillBoundary, Operation, Profile, Revolve};
+use crate::decode::operation::{
+    Extrude, FillBoundary, MirrorCopy, Operation, Profile, Revolve, Sweep,
+};
 use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::{Section, SectionCurve, SectionGeometry};
 use crate::decode::sketch_ids::{
@@ -175,6 +177,17 @@ impl<'a> Owners<'a> {
             owners.unlisted.insert(unlisted, owner.clone());
             owners.sketches.insert(&section.id, owner);
         }
+        // A mirror repeats its source, so its own section is no operand of it.
+        for record in timeline {
+            if !matches!(record.operation, Operation::MirrorCopy(_)) {
+                continue;
+            }
+            if let Some(section) = owners.profiles.remove(&record.id) {
+                if owners.sketches.get(section) == Some(&record.id) {
+                    owners.held.insert(record.id.clone(), section);
+                }
+            }
+        }
         Ok(owners)
     }
 
@@ -216,6 +229,8 @@ fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Sec
     let (sketch, native) = match operation {
         Operation::Extrude(Extrude { profile, .. })
         | Operation::Revolve(Revolve { profile, .. })
+        | Operation::MirrorCopy(MirrorCopy { profile, .. })
+        | Operation::Sweep(Sweep { profile, .. })
         | Operation::Wall { profile, .. } => match profile {
             Profile::Sketch(sketch) => (Some(sketch), None),
             Profile::Native(native) => (None, Some(native)),

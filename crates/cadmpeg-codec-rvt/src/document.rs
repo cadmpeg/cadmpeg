@@ -217,7 +217,14 @@ impl RevitDocument {
             RvtLossCode::PartitionTableUnreadable,
         )?
         .and_then(|bytes| match parse_partition_table(&bytes) {
-            Ok(pt) => Some(pt),
+            Ok(pt) => {
+                if pt.replaced_name {
+                    losses.push(RvtLossCode::TextReplaced.note(
+                        "a partition name holds a UTF-16 code unit that does not decode; U+FFFD stands for it",
+                    ));
+                }
+                Some(pt)
+            }
             Err(err) => {
                 losses.push(RvtLossCode::PartitionTableUnreadable.note(err));
                 None

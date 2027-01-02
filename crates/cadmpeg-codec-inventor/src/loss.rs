@@ -283,6 +283,8 @@ pub(crate) enum InventorLossCode {
     PropertySetStreamMalformed,
     PropertySetCodePageAssumed,
     MetadataPropertyUnmapped,
+    /// Records of one document property disagree; the first stated value stays.
+    MetadataPropertyConflict,
     HeaderControlsOmitted,
     ProteinAppearanceAbsent,
     AppearanceDefaultUnresolved,
@@ -296,6 +298,7 @@ pub(crate) enum InventorLossCode {
     MaterialCatalogConflict,
     AppearanceFaceOverrideUnresolved,
     AppearanceAdditionalStyleNative,
+    AppearanceAlphaRefused,
     UfrxTableMalformed,
     AssemblyComponentExternal,
     AssemblyPlacementNotTransferred,
@@ -408,6 +411,12 @@ pub(crate) enum InventorLossCode {
     /// External assembly or part models referenced by an Inventor `.ipn`
     /// presentation are not loaded from disk.
     PresentationModelsExternal,
+    /// The bytes of a model file name in a reference stream allow another start
+    /// or end. The text that the search gives is an external model.
+    ReferenceNameAssumed,
+    /// A reference stream holds a model file extension whose name is cut off, or
+    /// has more text directly after it. It gives no external model.
+    ReferenceNameUnread,
     PmiTargetUnresolved,
     PmiToleranceUnresolved,
     PmiRecordMalformed,
@@ -745,6 +754,7 @@ impl InventorLossCode {
             Self::PropertySetCodePageAssumed => "property-set.code-page-assumed",
             Self::PropertySetStreamMalformed => "property-set.stream-malformed",
             Self::MetadataPropertyUnmapped => "metadata.property-unmapped",
+            Self::MetadataPropertyConflict => "metadata.property-conflict",
             Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::ProteinAppearanceAbsent => "protein.appearance-absent",
             Self::AppearanceDefaultUnresolved => "appearance.default-unresolved",
@@ -756,6 +766,7 @@ impl InventorLossCode {
             Self::MaterialCatalogConflict => "material.catalog-conflict",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
             Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
+            Self::AppearanceAlphaRefused => "appearance.alpha-refused",
             Self::UfrxTableMalformed => "ufrx.table-malformed",
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
@@ -827,6 +838,8 @@ impl InventorLossCode {
             Self::DrawingModelsExternal => "drawing.models-external",
             Self::PresentationTweaksNotTransferred => "presentation.tweaks-not-transferred",
             Self::PresentationModelsExternal => "presentation.models-external",
+            Self::ReferenceNameAssumed => "reference.name-assumed",
+            Self::ReferenceNameUnread => "reference.name-unread",
             Self::PmiTargetUnresolved => "pmi.target-unresolved",
             Self::PmiToleranceUnresolved => "pmi.tolerance-unresolved",
             Self::PmiRecordMalformed => "pmi.record-malformed",
@@ -907,6 +920,7 @@ impl InventorLossCode {
             | Self::KernelRecordNameUnresolved
             | Self::ContainerNoncanonical
             | Self::PropertySetCodePageAssumed
+            | Self::ReferenceNameAssumed
             | Self::RseRecordSelectorAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::FeatureOperationGraphOpen
@@ -1129,6 +1143,7 @@ impl InventorLossCode {
             | Self::ParameterDisplayUnitConflict
             | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
+            | Self::MetadataPropertyConflict
             | Self::HeaderControlsOmitted
             | Self::FeatureLabelUnusable
             | Self::FeatureLabelNameReplaced => LossTaxonomy::MetadataNotTransferred,
@@ -1141,10 +1156,12 @@ impl InventorLossCode {
             | Self::MaterialDensityUnitUnrecognized
             | Self::MaterialCatalogConflict
             | Self::AppearanceAdditionalStyleNative
+            | Self::AppearanceAlphaRefused
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
             Self::AssemblyComponentExternal
             | Self::DrawingModelsExternal
             | Self::PresentationModelsExternal
+            | Self::ReferenceNameUnread
             | Self::AssemblyVisibilityNestedNative
             | Self::AssemblyVisibilityUnread
             | Self::AssemblyDesignViewUnmatched
@@ -1463,6 +1480,7 @@ mod tests {
                 "property-set.stream-malformed",
                 "property-set.code-page-assumed",
                 "metadata.property-unmapped",
+                "metadata.property-conflict",
                 "metadata.header-controls-omitted",
                 "protein.appearance-absent",
                 "appearance.default-unresolved",
@@ -1474,6 +1492,7 @@ mod tests {
                 "material.catalog-conflict",
                 "appearance.face-override-unresolved",
                 "appearance.additional-style-native",
+                "appearance.alpha-refused",
                 "ufrx.table-malformed",
                 "assembly.component-external",
                 "assembly.placement-not-transferred",
@@ -1535,6 +1554,8 @@ mod tests {
                 "drawing.models-external",
                 "presentation.tweaks-not-transferred",
                 "presentation.models-external",
+                "reference.name-assumed",
+                "reference.name-unread",
                 "pmi.target-unresolved",
                 "pmi.tolerance-unresolved",
                 "pmi.record-malformed",

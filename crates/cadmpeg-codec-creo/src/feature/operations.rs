@@ -372,7 +372,21 @@ fn recipe_bindings(payload: &[u8]) -> Vec<(u32, FeatureRecipeBinding)> {
         .collect()
 }
 
-fn recipe_binding(payload: &[u8], marker: usize) -> Option<(u32, FeatureRecipeBinding)> {
+/// The name record of a protrusion or cut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FeatureNameRecord<'a> {
+    pub(crate) feature_id: u32,
+    pub(crate) root_schema_class: SchemaClass,
+    parent_feature_id: u32,
+    /// The recipe name without its NUL terminator.
+    pub(crate) recipe: &'a [u8],
+}
+
+pub(crate) fn name_records(payload: &[u8]) -> impl Iterator<Item = FeatureNameRecord<'_>> + '_ {
+    (0..payload.len()).filter_map(move |marker| name_record(payload, marker))
+}
+
+fn name_record(payload: &[u8], marker: usize) -> Option<FeatureNameRecord<'_>> {
     let (_, after_marker) = psb::entity_ref(payload, marker)?;
     let (feature_id, next) = psb::compact_int(payload, after_marker)?;
     let (schema_class, next) = psb::compact_int(payload, next)?;
@@ -381,17 +395,29 @@ fn recipe_binding(payload: &[u8], marker: usize) -> Option<(u32, FeatureRecipeBi
     let display = payload.get(display_start..)?;
     let length = display.iter().take(96).position(|byte| *byte == 0)?;
     (length > 0).then_some(())?;
-    let recipe_name = display[length..].strip_prefix(&[0x00, 0xf6, 0x00])?;
-    let (_, recipe) = FEATURE_RECIPES
-        .iter()
-        .find(|(name, _)| recipe_name.starts_with(name))?;
-    let binding = FeatureRecipeBinding {
-        recipe: *recipe,
+    let recipe = display.get(length..)?.strip_prefix(&[0x00, 0xf6, 0x00])?;
+    let recipe = recipe.get(..recipe.iter().take(65).position(|byte| *byte == 0)?)?;
+    (!recipe.is_empty() && recipe.iter().all(u8::is_ascii_graphic)).then_some(())?;
+    Some(FeatureNameRecord {
+        feature_id,
         root_schema_class: SchemaClass::from(schema_class),
         parent_feature_id,
+        recipe,
+    })
+}
+
+fn recipe_binding(payload: &[u8], marker: usize) -> Option<(u32, FeatureRecipeBinding)> {
+    let record = name_record(payload, marker)?;
+    let (_, recipe) = FEATURE_RECIPES
+        .iter()
+        .find(|(_, recipe)| recipe.name().as_bytes() == record.recipe)?;
+    let binding = FeatureRecipeBinding {
+        recipe: *recipe,
+        root_schema_class: record.root_schema_class,
+        parent_feature_id: record.parent_feature_id,
         offset: marker,
     };
-    Some((feature_id, binding))
+    Some((record.feature_id, binding))
 }
 
 fn agreeing_recipe_binding(bindings: &[FeatureRecipeBinding]) -> Option<FeatureRecipeBinding> {
@@ -671,5 +697,6 @@ pub(crate) fn project_states(states: &[FeatureOperationState]) -> Vec<FeatureOpe
 #[cfg(test)]
 mod tests {
     mod item_names;
+    mod name_records;
     mod reference_lists;
 }

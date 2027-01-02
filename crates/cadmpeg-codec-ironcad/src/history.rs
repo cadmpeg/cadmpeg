@@ -531,7 +531,8 @@ fn state(
                 );
                 let operation = match swept(&part.shapes[verified.source]) {
                     Some(swept) => {
-                        let sketch = sketch(ctx, ir, part, shape, swept, verified.placement)?;
+                        let sketch =
+                            sketch(ctx, ir, part, shape, swept, verified.placement, losses)?;
                         members.push(Member::Feature(sketch_owner(part, shape)));
                         let boolean = match (swept.removes, at) {
                             (true, _) => Boolean::Apply {
@@ -789,6 +790,7 @@ fn sketch(
     shape: &FeatureObject,
     swept: &Swept,
     placement: Transform,
+    losses: &mut Vec<LossNote>,
 ) -> Result<SketchId, CodecError> {
     let owner = sketch_owner(part, shape);
     let id = SketchId::compose(
@@ -822,6 +824,12 @@ fn sketch(
     let mut entities = Vec::new();
     for curve in &swept.profile.curves {
         match curve {
+            Curve::Circle { radius, .. } if PositiveLength::new(*radius).is_none() => {
+                losses.push(IronCadLossCode::SketchCurveDegenerate.note(format!(
+                    "a circle of the profile of shape {} has no positive radius and is not stated",
+                    shape.id
+                )));
+            }
             Curve::Circle {
                 center,
                 radius,

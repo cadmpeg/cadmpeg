@@ -9,6 +9,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use serde_json::Value;
 
 use crate::loss::Shapr3dLossCode;
+use crate::msgpack::{self, MsgPackValue};
 use crate::sqlite::{ScanOutcome, SqliteDb, SqliteValue};
 
 use super::json_nodes;
@@ -110,8 +111,14 @@ pub(crate) struct HistoryTree {
     pub(crate) root_id: Option<i64>,
     pub(crate) nodes: BTreeMap<i64, HistoryNode>,
     pub(crate) steps: Vec<StepNode>,
+    /// Every step node in display order with its operation name, also a
+    /// damaged one: the call records of a step follow this order.
+    pub(crate) ranked: Vec<(i64, Option<String>)>,
+    /// Step nodes that do not decode, with the operation name that still reads.
+    pub(crate) damaged_steps: BTreeMap<i64, Option<String>>,
     pub(crate) var_defs: Vec<VarDefNode>,
     pub(crate) suppressed_ids: BTreeSet<i64>,
+    pub(crate) suppression_unread: bool,
     pub(crate) damaged_nodes: Vec<(i64, String)>,
     pub(crate) scan_capped: bool,
 }
@@ -126,9 +133,11 @@ impl HistoryTree {
         if !db.has_table("HistoryTreeNodes") {
             return Ok(None);
         }
-        let suppressed_ids = parse_suppressed_nodes(settings.get("HistorySuppressedNodes"));
+        let (suppressed_ids, suppression_unread) =
+            parse_suppressed_nodes(settings.get("HistorySuppressedNodes"));
         let mut nodes: BTreeMap<i64, HistoryNode> = BTreeMap::new();
         let mut damaged_nodes: Vec<(i64, String)> = Vec::new();
+        let mut damaged_steps = BTreeMap::new();
         let mut root_id: Option<i64> = None;
         let mut encoding: Option<HistoryEncoding> = None;
 
@@ -174,6 +183,9 @@ impl HistoryTree {
                     nodes.insert(node_id, node);
                 }
                 Err(reason) => {
+                    if node_type == 2 {
+                        damaged_steps.insert(node_id, damaged_step_op(bytes));
+                    }
                     damaged_nodes.push((node_id, reason.clone()));
                     nodes.insert(node_id, HistoryNode::Damaged { reason });
                 }
@@ -186,8 +198,11 @@ impl HistoryTree {
             root_id,
             nodes,
             steps: Vec::new(),
+            ranked: Vec::new(),
+            damaged_steps,
             var_defs: Vec::new(),
             suppressed_ids,
+            suppression_unread,
             damaged_nodes,
             scan_capped: outcome == ScanOutcome::Capped,
         };
@@ -241,6 +256,7 @@ impl HistoryTree {
                     op_name,
                     params,
                 } => {
+                    self.ranked.push((node_id, Some(op_name.clone())));
                     self.steps.push(StepNode {
                         id: node_id,
                         version: *version,
@@ -265,8 +281,12 @@ impl HistoryTree {
                         value_node: *value_node,
                     });
                 }
-                HistoryNode::Damaged { .. }
-                | HistoryNode::List { .. }
+                HistoryNode::Damaged { .. } => {
+                    if let Some(op_name) = self.damaged_steps.get(&node_id) {
+                        self.ranked.push((node_id, op_name.clone()));
+                    }
+                }
+                HistoryNode::List { .. }
                 | HistoryNode::Literal(_)
                 | HistoryNode::VarRef { .. }
                 | HistoryNode::ExprWrap { .. } => {}
@@ -275,24 +295,45 @@ impl HistoryTree {
     }
 }
 
-/// Parse `Settings.HistorySuppressedNodes` (`{"nodes":[id, ...]}`).
-pub(crate) fn parse_suppressed_nodes(raw: Option<&String>) -> BTreeSet<i64> {
+/// The operation name of a step node that does not decode in full: the JSON
+/// `functionName`, or the second `MessagePack` string.
+fn damaged_step_op(bytes: &[u8]) -> Option<String> {
+    if let Ok(value) = cadmpeg_core::serde_erase::json::from_slice::<Value>(bytes) {
+        return value.get("functionName")?.as_str().map(str::to_owned);
+    }
+    let value = msgpack::decode(bytes).ok()?;
+    let name = value
+        .as_array()?
+        .iter()
+        .filter_map(MsgPackValue::as_str)
+        .nth(1)?;
+    Some(name.to_owned())
+}
+
+/// Parse `Settings.HistorySuppressedNodes` (`{"nodes":[id, ...]}`). The flag
+/// is true when some part of a non-empty stored value does not read.
+pub(crate) fn parse_suppressed_nodes(raw: Option<&String>) -> (BTreeSet<i64>, bool) {
     let mut out = BTreeSet::new();
-    let Some(text) = raw else {
-        return out;
+    // An empty value stores no list.
+    let Some(text) = raw.filter(|text| !text.is_empty()) else {
+        return (out, false);
     };
     let Ok(value) = serde_json::from_str::<Value>(text) else {
-        return out;
+        return (out, true);
     };
     let Some(nodes) = value.get("nodes").and_then(Value::as_array) else {
-        return out;
+        return (out, true);
     };
+    let mut unread = false;
     for item in nodes {
-        if let Some(id) = item.as_i64() {
-            out.insert(id);
+        match item.as_i64() {
+            Some(id) => {
+                out.insert(id);
+            }
+            None => unread = true,
         }
     }
-    out
+    (out, unread)
 }
 
 #[cfg(test)]
@@ -303,14 +344,14 @@ mod tests {
     fn parses_suppressed_nodes_json_and_ignores_malformed_values() {
         let valid = r#"{"nodes":[10,42,7]}"#.to_owned();
         assert_eq!(
-            parse_suppressed_nodes(Some(&valid)),
+            parse_suppressed_nodes(Some(&valid)).0,
             BTreeSet::from([7, 10, 42])
         );
         let empty = r#"{"nodes":[]}"#.to_owned();
-        assert!(parse_suppressed_nodes(Some(&empty)).is_empty());
+        assert!(parse_suppressed_nodes(Some(&empty)).0.is_empty());
         let bad = "{not json".to_owned();
-        assert!(parse_suppressed_nodes(Some(&bad)).is_empty());
-        assert!(parse_suppressed_nodes(None).is_empty());
+        assert!(parse_suppressed_nodes(Some(&bad)).0.is_empty());
+        assert!(parse_suppressed_nodes(None).0.is_empty());
     }
 
     #[test]
@@ -381,8 +422,11 @@ mod tests {
             root_id: Some(1),
             nodes,
             steps: Vec::new(),
+            ranked: Vec::new(),
+            damaged_steps: BTreeMap::new(),
             var_defs: Vec::new(),
             suppressed_ids: BTreeSet::new(),
+            suppression_unread: false,
             damaged_nodes: Vec::new(),
             scan_capped: false,
         };

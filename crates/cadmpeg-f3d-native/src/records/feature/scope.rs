@@ -577,6 +577,11 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_work_plane_entity, u32, "work_plane_entity");
 cadmpeg_core::named_optional_field!(
+    deserialize_work_plane_component_transform,
+    SketchPlacementMatrix,
+    "work_plane_component_transform"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_work_plane_input_selections,
     Vec<DesignWorkPlaneInput>,
     "work_plane_input_selections"
@@ -1299,7 +1304,8 @@ pub struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history_inferred: bool,
     /// The one kind of the bodies with faces that the history transition of a
-    /// new-body `Loft` or `Sweep` without a stored form inserts.
+    /// new-body `Loft` or `Sweep` without a stored form or without an output
+    /// body inserts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inserted_body_kind: Option<cadmpeg_ir::topology::BodyKind>,
     /// The product definition that owns the feature.
@@ -1328,7 +1334,7 @@ pub struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     /// The components of each operand group that selects in another component,
-    /// on a scope that sweeps a profile and is no Extrude.
+    /// on a `Split` scope or a scope that sweeps a profile and is no Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub operand_places: Vec<DesignProfilePlaces>,
     /// The tools of a `Combine` whose selections store the entities of their
@@ -1356,6 +1362,10 @@ pub struct DesignParameterScope {
     /// field names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_base_run: Option<super::derived_base::DesignDerivedBaseRun>,
+    /// A derived base frame that states no result body, in a scope that
+    /// changes no history state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived_base_without_bodies: bool,
     /// The timeline item that creates the component of the scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_item: Option<super::component_item::DesignComponentItem>,
@@ -2053,6 +2063,9 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_derived_base_run"
     )]
     derived_base_run: Option<super::derived_base::DesignDerivedBaseRun>,
+    /// Whether a derived base frame states no result body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    derived_base_without_bodies: bool,
     /// The timeline item that creates the component of the scope.
     #[serde(
         default,
@@ -2119,6 +2132,12 @@ struct WorkPlaneFrameWire {
     #[serde(default, deserialize_with = "deserialize_work_plane_entity")]
     #[serde(rename = "work_plane_entity")]
     entity: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_work_plane_component_transform"
+    )]
+    #[serde(rename = "work_plane_component_transform")]
+    component_transform: Option<SketchPlacementMatrix>,
 }
 
 fn frame_from_wire<R, T>(
@@ -2150,8 +2169,10 @@ where
     D: serde::Deserializer<'de>,
 {
     cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: WorkPlaneFrameWire| {
-        let extras_absent =
-            wire.construction.is_none() && wire.input_selections.is_none() && wire.entity.is_none();
+        let extras_absent = wire.construction.is_none()
+            && wire.input_selections.is_none()
+            && wire.entity.is_none()
+            && wire.component_transform.is_none();
         frame_from_wire(
             "work_plane",
             (wire.transform, wire.transform_offset),
@@ -2169,6 +2190,7 @@ where
                     work_plane_construction: wire.construction,
                     input_selections: wire.input_selections,
                     work_plane_entity: wire.entity,
+                    work_plane_component_transform: wire.component_transform,
                 }
             },
         )
@@ -2311,6 +2333,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
             extrude.extrude_prologue.is_none()
                 && extrude.extrude_side_controls.is_none()
                 && extrude.extrude_target_words.is_none()
+                && !extrude.extrude_first_target_absent
                 && extrude.extrude_walls.is_none()
                 && extrude.fixed_extrude_parameters.is_none()
                 && extrude.extrude_profile.is_none()
@@ -2378,6 +2401,10 @@ pub struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_target_words"
     )]
     pub extrude_target_words: Option<DesignExtrudeTargetWords>,
+    /// Whether the first side ends at a target and names no target group, and
+    /// the one termination group belongs to the second side.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extrude_first_target_absent: bool,
     /// Thin-wall block of a current reference-aware Extrude.
     #[serde(
         default,
@@ -2564,6 +2591,10 @@ pub struct DesignWorkPlaneTransform {
     /// Record of the constructed plane entity that references the scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_plane_entity: Option<u32>,
+    /// The frame of the constructed plane entity, in the component that owns
+    /// the `WorkPlane`, where it is another frame than `work_plane_transform`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_plane_component_transform: Option<SketchPlacementMatrix>,
 }
 
 /// One input that a `WorkPlane` scope's reference table names.
@@ -3548,6 +3579,13 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         admitted.derived_base_run = wire.derived_base_run;
+        if wire.derived_base_without_bodies && !super::derived_base::can_state_no_bodies(&admitted)
+        {
+            return Err(DesignParameterScopePayloadError(
+                "derived_base_without_bodies disagrees with scope".into(),
+            ));
+        }
+        admitted.derived_base_without_bodies = wire.derived_base_without_bodies;
         if wire
             .component_item
             .is_some_and(|item| !item.frame_holds(admitted.paired_byte_offset()))
@@ -3876,6 +3914,7 @@ impl DesignParameterScope {
             || (draft.reference_members.is_empty()
                 && empty_table_at != Some(draft.reference_count_offset)
                 && kind != "Position"
+                && !(kind == "Fillet" && draft.history_state_id.is_none())
                 && !(kind == "MoveFace"
                     && [
                         crate::layout::move_face_marker_zero_prologue::REFERENCE_COUNT,
@@ -3983,6 +4022,7 @@ impl DesignParameterScope {
             derived_base_owner: None,
             derived_base_source: None,
             derived_base_run: None,
+            derived_base_without_bodies: false,
             component_item: None,
             component_unread: false,
             paired_class_tag: draft.paired_class_tag,
@@ -4751,6 +4791,11 @@ impl DesignParameterScope {
             .and_then(|extrude| extrude.extrude_target_words)
     }
 
+    pub fn extrude_first_target_absent(&self) -> bool {
+        self.extrude()
+            .is_some_and(|extrude| extrude.extrude_first_target_absent)
+    }
+
     pub fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
@@ -4980,6 +5025,15 @@ impl DesignParameterScope {
         }
     }
 
+    /// The record of the group of guide faces that a short six-lane `Sweep`
+    /// scope names.
+    pub fn sweep_guide_faces(&self) -> Option<u32> {
+        match &self.payload {
+            DesignScopePayload::Sweep(Some(sweep)) => sweep.construction.as_ref()?.guide_faces,
+            _ => None,
+        }
+    }
+
     pub fn sweep_profile(&self) -> Option<&DesignSketchProfileOperand> {
         match &self.payload {
             DesignScopePayload::Sweep(value) => value
@@ -4992,6 +5046,16 @@ impl DesignParameterScope {
     pub fn work_plane_transform(&self) -> Option<SketchPlacementMatrix> {
         self.work_plane_frame()
             .map(|frame| frame.work_plane_transform)
+    }
+
+    /// The frame of the plane in the component that owns the `WorkPlane`.
+    /// [`Self::work_plane_transform`] is in the component of its inputs.
+    pub fn work_plane_component_transform(&self) -> Option<SketchPlacementMatrix> {
+        self.work_plane_frame().map(|frame| {
+            frame
+                .work_plane_component_transform
+                .unwrap_or(frame.work_plane_transform)
+        })
     }
 
     pub fn work_plane_reference(&self) -> Option<u32> {
@@ -5036,6 +5100,7 @@ impl DesignParameterScope {
             work_plane_construction: None,
             input_selections: None,
             work_plane_entity,
+            work_plane_component_transform: None,
         }));
     }
 

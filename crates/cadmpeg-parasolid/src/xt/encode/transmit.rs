@@ -15,6 +15,7 @@
 //! [`CodecError::NotImplemented`].
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_lower::joined_knots::knot_runs;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,6 +55,7 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::owners::{curves_of_edges, surfaces_of_loops};
 use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_lower::use_intervals::UseIntervals;
 
@@ -1155,12 +1157,7 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
             extent[1] = extent[1].max(first.max(second));
         }
     }
-    let mut loop_surface: BTreeMap<LoopId, SurfaceId> = BTreeMap::new();
-    for face in &sources.ir.geometry.faces {
-        for loop_id in face.loops.stated() {
-            loop_surface.insert(loop_id.clone(), face.surface.clone());
-        }
-    }
+    let loop_surface = surfaces_of_loops(&sources.ir.geometry.faces, &sources.ir.geometry.loops);
     for coedge in &sources.ir.geometry.coedges {
         if let Some(use_curve) = &coedge.use_curve {
             let basis = need(&sources.indices.curves, &use_curve.curve, "curve")?;
@@ -1200,6 +1197,7 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
             .ok_or_else(|| CodecError::malformed("XT transmit coedge names a missing pcurve"))?;
         let surface_id = loop_surface
             .get(&coedge.owner_loop)
+            .copied()
             .ok_or_else(|| CodecError::malformed("XT transmit loop names no face surface"))?
             .clone();
         let surface = sources
@@ -1571,11 +1569,7 @@ fn pcurve_unit_class(surface: &SurfaceGeometry) -> PcurveUnits {
 fn unattached_coedge_supports(ir: &CadIr) -> BTreeSet<(&CurveId, &SurfaceId)> {
     let model = &ir.geometry;
     let records = TopologyRecords::new(model);
-    let edge_curves: BTreeMap<_, _> = model
-        .edges
-        .iter()
-        .filter_map(|edge| Some((&edge.id, edge.curve()?)))
-        .collect();
+    let edge_curves = curves_of_edges(&model.edges);
     model
         .coedges
         .iter()
@@ -1987,14 +1981,9 @@ fn write_edges(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
     for edge in &sources.ir.geometry.edges {
         let xmt = need(&sources.indices.edges, &edge.id, "edge")?;
         let fins = need_fins(&sources.fins.edges, &edge.id)?;
-        let curve = match (&edge.carrier, sources.edge_trims.get(&edge.id)) {
-            (_, Some(trimmed)) => trimmed.xmt,
-            (
-                cadmpeg_ir::topology::EdgeCarrier::Curve(curve)
-                | cadmpeg_ir::topology::EdgeCarrier::Bounded(curve, _),
-                None,
-            ) => need(&sources.indices.curves, curve, "curve")?,
-            _ => 1,
+        let curve = match sources.edge_trims.get(&edge.id) {
+            Some(trimmed) => trimmed.xmt,
+            None => optional_xmt(&sources.indices.curves, edge.carrier.curve(), "curve")?,
         };
         let tolerance = tolerance(edge.tolerance, sources.profile);
         let on_curve = sources.links.on_carrier(xmt);
@@ -2040,21 +2029,14 @@ fn write_loops(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
         let xmt = need(&sources.indices.loops, &loop_.id, "loop")?;
         let face = need(&sources.indices.faces, &loop_.face, "face")?;
         let first = match &loop_.boundary {
-            LoopBoundary::Ring(ring) => ring
-                .coedges()
-                .first()
-                .map(|coedge| need(&sources.fins.coedges, coedge, "coedge fin"))
-                .transpose()?
-                .unwrap_or(1),
+            LoopBoundary::Ring(ring) => {
+                optional_xmt(&sources.fins.coedges, ring.coedges().first(), "coedge fin")?
+            }
             LoopBoundary::Vertex { .. } => {
                 need(&sources.fins.vertex_loops, &loop_.id, "vertex-loop fin")?
             }
         };
-        let next = next_loop
-            .get(&loop_.id)
-            .map(|next| need(&sources.indices.loops, next, "loop"))
-            .transpose()?
-            .unwrap_or(1);
+        let next = optional_xmt(&sources.indices.loops, next_loop.get(&loop_.id), "loop")?;
         node(out, kind::LOOP, xmt, |f| {
             f.u32(xmt);
             f.ptr(1)?;
@@ -2085,13 +2067,7 @@ fn write_faces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
         let xmt = need(&sources.indices.faces, &face.id, "face")?;
         let shell = need(&sources.indices.shells, &face.shell, "shell")?;
         let surface = need(&sources.indices.surfaces, &face.surface, "surface")?;
-        let first_loop = face
-            .loops
-            .stated()
-            .next()
-            .map(|loop_id| need(&sources.indices.loops, loop_id, "loop"))
-            .transpose()?
-            .unwrap_or(1);
+        let first_loop = optional_xmt(&sources.indices.loops, face.loops.stated().next(), "loop")?;
         let Neighbours { previous, next } = sources.links.neighbours(xmt);
         let on_surface = sources.links.on_carrier(xmt);
         let front = sources.links.front(&face.shell);
@@ -2129,30 +2105,22 @@ fn write_shells(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
     let child_lists = sources.ir.geometry.child_lists();
     for shell in &sources.ir.geometry.shells {
         let xmt = need(&sources.indices.shells, &shell.id, "shell")?;
-        let body = owners
-            .of_shell(&shell.id)
-            .map(|body| need(&sources.indices.bodies, body, "body"))
-            .transpose()?
-            .unwrap_or(1);
+        let body = optional_xmt(&sources.indices.bodies, owners.of_shell(&shell.id), "body")?;
         let region = need(&sources.indices.regions, &shell.region, "region")?;
-        let face = child_lists
-            .stated_shell_faces(&shell.id)
-            .first()
-            .map(|face| need(&sources.indices.faces, &face.id, "face"))
-            .transpose()?
-            .unwrap_or(1);
-        let edge = shell
-            .wire_edges()
-            .next()
-            .map(|edge| need(&sources.indices.edges, edge, "edge"))
-            .transpose()?
-            .unwrap_or(1);
-        let vertex = shell
-            .free_vertices()
-            .next()
-            .map(|vertex| need(&sources.indices.vertices, vertex, "vertex"))
-            .transpose()?
-            .unwrap_or(1);
+        let face = optional_xmt(
+            &sources.indices.faces,
+            child_lists
+                .stated_shell_faces(&shell.id)
+                .first()
+                .map(|face| &face.id),
+            "face",
+        )?;
+        let edge = optional_xmt(&sources.indices.edges, shell.wire_edges().next(), "edge")?;
+        let vertex = optional_xmt(
+            &sources.indices.vertices,
+            shell.free_vertices().next(),
+            "vertex",
+        )?;
         // The one shell of a sheet lies on both sides of its faces.
         let front_face = if sources.links.front(&shell.id) == Some(xmt) {
             face
@@ -2265,13 +2233,14 @@ fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
     let child_lists = sources.ir.geometry.child_lists();
     for body in &sources.ir.geometry.bodies {
         let xmt = need(&sources.indices.bodies, &body.id, "body")?;
-        let first_shell = child_lists
-            .stated_body_regions(&body.id)
-            .iter()
-            .find_map(|region| region.stated_shells().next())
-            .map(|shell| need(&sources.indices.shells, shell, "shell"))
-            .transpose()?
-            .unwrap_or(1);
+        let first_shell = optional_xmt(
+            &sources.indices.shells,
+            child_lists
+                .stated_body_regions(&body.id)
+                .iter()
+                .find_map(|region| region.stated_shells().next()),
+            "shell",
+        )?;
         let body_type = crate::records::body_type_code(body.kind);
         let ref_instance = sources.parts_indices.body_instance(&body.id);
         let heads = sources.links.heads(xmt);
@@ -2909,8 +2878,10 @@ fn metres_vec(value: cadmpeg_ir::math::Point3, profile: &EmitterProfile<'_>) -> 
 }
 
 fn unique_knots(knots: &[f64]) -> Result<Vec<(f64, u16)>, CodecError> {
-    super::length::unique_knots(knots)
+    let (distinct, runs) = knot_runs(knots);
+    distinct
         .into_iter()
+        .zip(runs)
         .map(|(knot, multiplicity)| {
             Ok((
                 knot,

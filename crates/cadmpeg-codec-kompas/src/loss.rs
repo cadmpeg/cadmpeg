@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable ASCON KOMPAS-3D transfer-loss vocabulary.
 
-use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::loss::{
+    LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind,
+};
+use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("kompas");
 
@@ -11,7 +14,6 @@ pub(crate) enum KompasLossCode {
     ContainerNoncanonical,
     ManifestUnreadable,
     MetadataUnreadable,
-    StreamUnreadable,
     C3dGeometryDecodePending,
     FeatureTreeDecodePending,
     SketchesDecodePending,
@@ -36,7 +38,6 @@ impl KompasLossCode {
             Self::MetadataUnreadable => {
                 ("metadata.unreadable", LossTaxonomy::MetadataNotTransferred)
             }
-            Self::StreamUnreadable => ("stream.unreadable", LossTaxonomy::MetadataNotTransferred),
             Self::C3dGeometryDecodePending => (
                 "c3d-geometry.decode-pending",
                 LossTaxonomy::GeometryNotTransferred,
@@ -70,7 +71,10 @@ impl KompasLossCode {
 
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
-        LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+        // A recovered container deviation is malformed input (CADIR §3.2).
+        let floor = matches!(self, Self::ContainerNoncanonical).then_some(Severity::Warning);
+        let kind = NamespacedLossKind::new(NAMESPACE, code, taxonomy).with_strict_floor(floor);
+        LossNote::new(LossKind::from(kind), message)
     }
 
     #[cfg(test)]
@@ -95,7 +99,6 @@ mod tests {
             ),
             (KompasLossCode::ManifestUnreadable, "manifest.unreadable"),
             (KompasLossCode::MetadataUnreadable, "metadata.unreadable"),
-            (KompasLossCode::StreamUnreadable, "stream.unreadable"),
             (
                 KompasLossCode::C3dGeometryDecodePending,
                 "c3d-geometry.decode-pending",

@@ -6,6 +6,7 @@
 mod owner_index;
 
 use crate::word::short_class_index;
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::numeric::planar::{
     point_segment_distance, polygon_boundaries_intersect, ray_crosses, segments_intersect,
@@ -20,7 +21,6 @@ use crate::container::{ContainerScan, Section};
 use crate::declaration::schema_one_declarations;
 use crate::sole::unanimous;
 use crate::stored::millimetres;
-use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::mfc_string::text_range;
 use cadmpeg_core::parallelism::Schedule;
@@ -555,14 +555,7 @@ pub(crate) fn scene_feature_classes(scan: &ContainerScan) -> HashMap<u32, String
     let mut candidates = HashMap::<u32, Option<String>>::new();
     for section in scan.sections() {
         for (source, class) in scene_classes(section.payload()) {
-            candidates
-                .entry(source)
-                .and_modify(|existing| {
-                    if existing.as_deref() != Some(class.as_str()) {
-                        *existing = None;
-                    }
-                })
-                .or_insert_with(|| Some(class));
+            insert_consistent(&mut candidates, source, class);
         }
     }
     let mut resolved = HashMap::new();

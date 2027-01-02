@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::brep::attrib::NativeIdentity;
+use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -59,6 +60,8 @@ pub(super) struct Context<'a> {
     /// The entity of the record that each handle of a sketch selects.
     pub(super) slots: &'a HashMap<(SketchId, ArrayKind, u16), SketchEntityId>,
     pub(super) stored: &'a HashMap<SketchId, Stored>,
+    /// The frame of each planar sketch in the model.
+    pub(super) frames: HashMap<SketchId, FrameValue>,
     pub(super) surfaces: &'a [Surface],
     pub(super) faces: &'a [Face],
     pub(super) last_body: Option<FeatureId>,
@@ -126,6 +129,17 @@ impl<'a> Context<'a> {
     pub(super) fn name(&self, feature: &FeatureId, other: &FeatureId) {
         let named = (feature.clone(), other.clone());
         self.named.borrow_mut().push(named);
+    }
+
+    /// Whether `read` holds. The features that it names order the timeline only where it does: a
+    /// reading that the decoder drops states no operand.
+    pub(super) fn holds_named(&self, read: impl FnOnce() -> bool) -> bool {
+        let before = self.named.borrow().len();
+        let held = read();
+        if !held {
+            self.named.borrow_mut().truncate(before);
+        }
+        held
     }
 
     pub(super) fn precedes(&self, feature: &FeatureId, other: &FeatureId) -> bool {

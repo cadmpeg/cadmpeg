@@ -525,18 +525,16 @@ fn broken_streams_give_up_the_model_member_with_offsets() {
 }
 
 #[test]
-fn a_non_finite_plain_part_matrix_builds_no_body() {
+fn a_non_finite_plain_part_matrix_becomes_the_identity_and_is_charged() {
     let spec = model_of(
         box_shells([CUBE_EDGE; 3]),
         Some(translation([f32::NAN, 0.0, 0.0])),
     );
     let result = decode(&part_package(&spec.stream()));
-    assert!(!result.report().geometry_transferred());
-    let [given_up] = charges(&result)
-        .try_into()
-        .unwrap_or_else(|charges: Vec<String>| panic!("one record.unreadable: {charges:?}"));
-    assert!(given_up.contains("edrawings:model:body#"), "{given_up}");
-    assert!(result.ir().geometry.bodies.is_empty());
+    assert!(codes(&result).contains(&EdrawingsLossCode::StructurePlacementInvalid.kind()));
+    assert!(charges(&result).is_empty(), "{:?}", charges(&result));
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(result.ir().geometry.edges.len(), 12);
 }
 
 fn decode_solidworks(model: &crate::test_support::solidworks::SolidWorksModel) -> DecodeResult {

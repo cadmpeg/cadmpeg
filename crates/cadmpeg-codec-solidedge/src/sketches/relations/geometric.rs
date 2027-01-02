@@ -24,12 +24,13 @@ use super::operands::{self, Form};
 use super::origin_proxy;
 use super::{
     constraint_id, constraint_id_indexed, point_number_selector, point_position, MemberOutcome,
-    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_START, UNDECIDED,
+    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_POINT, SEL_START, UNDECIDED,
 };
 use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, symmetric_2d};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
 
+mod external;
 mod projection;
 
 pub(super) const HORIZ_CLASS: &str = "CLSID_JHoriz2d";
@@ -426,7 +427,9 @@ fn project_fix(
                     rctx.missing_operand_reason(&[entity]),
                 ));
             };
-            if fixed_point_selector(curve, number) != Some(selector) {
+            let point_itself =
+                rctx.sketch.points.contains(&entity) && (number, selector) == (0, SEL_POINT);
+            if !point_itself && fixed_point_selector(curve, number) != Some(selector) {
                 return Ok(MemberOutcome::Unread("unsupported fix selector"));
             }
             let assumed = !matches!(
@@ -1016,6 +1019,9 @@ fn project_offset(
     }
     if proxy_sources == count {
         return projection::project_proxy_offset(rctx, object, &raw_pairs);
+    }
+    if let Some(outcome) = external::project_offset(rctx, object, &raw_pairs)? {
+        return Ok(outcome);
     }
     if sketch_sources != count {
         return Ok(MemberOutcome::Unread(

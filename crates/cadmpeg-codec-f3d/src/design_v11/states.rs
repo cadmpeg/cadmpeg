@@ -120,6 +120,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::shared::JointKind;
 use cadmpeg_ir::design::ops::surface::MeshKind;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
@@ -1563,6 +1564,9 @@ pub(super) enum Role {
     Delete,
     /// A geometry item that was never computed ([`Tail::uncomputed`]).
     Uncomputed,
+    /// A geometry item that adds no body and stores one identity as its state
+    /// and as the state before it, which no one history is found for.
+    Unchanged,
 }
 
 impl Role {
@@ -1579,7 +1583,7 @@ impl Role {
         self == Role::Assembly
             || matches!(
                 self,
-                Role::Move | Role::Removal | Role::Outside | Role::Uncomputed
+                Role::Move | Role::Removal | Role::Outside | Role::Uncomputed | Role::Unchanged
             ) && *kind == Kind::NoState
             || matches!(kind, Kind::Owned { .. })
     }
@@ -1651,6 +1655,20 @@ fn role(operation: &FeatureOperation) -> Role {
         },
         _ => Role::Geometry,
     }
+}
+
+/// Whether `operation` places the copies of a `DerivedInstance` scope.
+fn copies_components(operation: &FeatureOperation) -> bool {
+    let settings = match operation {
+        FeatureOperation::MirrorComponents(mirror) => &mirror.source_settings,
+        FeatureOperation::Place(place) => &place.source_settings,
+        FeatureOperation::PlaceSet(set) => &set.source_settings,
+        _ => return false,
+    };
+    settings
+        .get("f3d:item_kind")
+        .and_then(NativeOption::literal_text)
+        == Some("DerivedInstance")
 }
 
 pub(super) fn configuration<'a>(
@@ -2665,7 +2683,11 @@ fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usiz
 enum Rule {
     Container,
     Cluster,
+    /// The one owner of the current bodies of the history.
     Assumed,
+    /// The one owner of the consumed bodies of a history that has no current
+    /// body of a component.
+    AssumedConsumed,
 }
 
 #[derive(Default)]
@@ -2782,20 +2804,62 @@ fn history_links<S: std::hash::BuildHasher>(
     links
 }
 
+/// The one owner that `owners` names.
+fn one_owner<'a>(
+    owners: impl Iterator<Item = &'a ProductDefinitionId>,
+) -> Option<ProductDefinitionId> {
+    let mut found = owners.collect::<BTreeSet<_>>().into_iter();
+    found.next().filter(|_| found.next().is_none()).cloned()
+}
+
+/// The bodies of `held` that a component can own. The body of a saved free
+/// edge stands in the root definition, whichever component holds the history.
+fn component_bodies(held: &BTreeSet<BodyId>) -> impl Iterator<Item = &BodyId> {
+    held.iter()
+        .filter(|body| !cadmpeg_asm::brep::emit::is_saved_free_edge_body(body))
+}
+
 fn history_owners(
     held: &[BTreeSet<BodyId>],
     current_owners: &BTreeMap<BodyId, ProductDefinitionId>,
 ) -> Vec<Option<ProductDefinitionId>> {
     held.iter()
         .map(|bodies| {
-            let mut found = bodies
-                .iter()
-                .filter_map(|body| current_owners.get(body))
-                .collect::<BTreeSet<_>>()
-                .into_iter();
-            let owner = found.next();
-            owner.filter(|_| found.next().is_none()).cloned()
+            let owner = |body: &BodyId| current_owners.get(body);
+            if component_bodies(bodies).next().is_some() {
+                one_owner(component_bodies(bodies).filter_map(owner))
+            } else {
+                one_owner(bodies.iter().filter_map(owner))
+            }
         })
+        .collect()
+}
+
+/// The owner of the consumed bodies of a history that holds no current body of
+/// a component.
+fn emptied_owner(held: &BTreeSet<BodyId>, consumed: &Consumed) -> Option<ProductDefinitionId> {
+    if component_bodies(held).next().is_some() {
+        return None;
+    }
+    let owners = consumed.owners.values();
+    one_owner(
+        owners
+            .filter(|(_, rule)| *rule != Rule::Assumed)
+            .map(|(owner, _)| owner),
+    )
+}
+
+/// The owner that a body without an owner of its own takes in each history,
+/// where `history_owners` holds the owner of the current bodies.
+fn hidden_body_owners(
+    held: &[BTreeSet<BodyId>],
+    history_owners: Vec<Option<ProductDefinitionId>>,
+    consumed: &[Consumed],
+) -> Vec<Option<ProductDefinitionId>> {
+    history_owners
+        .into_iter()
+        .zip(held.iter().zip(consumed))
+        .map(|(owner, (held, consumed))| emptied_owner(held, consumed).or(owner))
         .collect()
 }
 
@@ -2966,10 +3030,31 @@ fn holding(
         emitted
             .iter()
             .filter(|planned| entries[planned.entry].moves == Moves::Holds)
+            .filter(|planned| entries[planned.entry].role != Role::Unchanged)
             .filter(|planned| !proof.is_unchanged_at(planned.entry))
             .map(|planned| entries[planned.entry].feature.as_str()),
         "features ",
         " store no history state: the state after each is taken to be the state that each history holds at it, as such an item changes no history.",
+    )
+}
+
+fn holding_one_identity(
+    definition: &ProductDefinitionId,
+    entries: &[Entry<'_>],
+    emitted: &[Planned],
+    proof: &unchanged::Proof<'_, '_>,
+) -> Option<LossNote> {
+    scope_features_loss(
+        definition,
+        F3dLossCode::HistoryStateHeld,
+        emitted
+            .iter()
+            .filter(|planned| entries[planned.entry].moves == Moves::Holds)
+            .filter(|planned| entries[planned.entry].role == Role::Unchanged)
+            .filter(|planned| !proof.is_unchanged_at(planned.entry))
+            .map(|planned| entries[planned.entry].feature.as_str()),
+        "features ",
+        " add no body and store one identity as the state after them and the state before them, and no one history is found for it: the state after each is taken to be the state that each history holds at it, as such an item changes no history.",
     )
 }
 
@@ -3114,7 +3199,7 @@ impl PoseGap {
                     matches!(entry.moves, Moves::Yes | Moves::Holds)
                         && !entry.stateless
                         && !entry.creates
-                        && entry.role != Role::Uncomputed
+                        && !matches!(entry.role, Role::Uncomputed | Role::Unchanged)
                 })
                 .map(item)
                 .collect(),
@@ -3252,7 +3337,7 @@ fn tails_assumed(
         }
         losses.push(F3dLossCode::HistoryStateTailAssumed.note(format!(
             "scope {definition}: no timeline position joins the states {} of {}, which it stores after state {state} of feature {feature}. They are the states of scopes that the timeline does not list, or of items whose scope tail is not read; the current state is taken to hold their change.",
-            later.iter().collect::<crate::loss::named_records::NamedRecords>(),
+            join(later.iter().map(String::as_str)),
             history.blob.stream
         )));
     }
@@ -3491,9 +3576,7 @@ fn stop_note(
     (!features.is_empty()).then(|| {
         code.note(format!(
             "scope {definition}: the states after features {} are {outcome}: {}.",
-            features
-                .iter()
-                .collect::<crate::loss::named_records::NamedRecords>(),
+            join(features),
             stop.reason
         ))
     })
@@ -3726,6 +3809,9 @@ fn marked(
                 Rule::Assumed => Some(F3dLossCode::HistoryStateOwnerAssumed.note(format!(
                     "scope {definition}: the states after its timeline items give the bodies {bodies} of {stream} the owner {owner} of the current bodies of that history; the file states no owner for them."
                 ))),
+                Rule::AssumedConsumed => Some(F3dLossCode::HistoryStateOwnerAssumed.note(format!(
+                    "scope {definition}: the states after its timeline items give the bodies {bodies} of {stream} the owner {owner} of the consumed bodies of that history, which has no current body of a component; the file states no owner for them."
+                ))),
             }
         })
         .collect()
@@ -3773,8 +3859,10 @@ fn inherited_bodies(definition: &ProductDefinitionId, inherited: &BTreeSet<&str>
     out
 }
 
-fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> crate::loss::named_records::NamedRecords {
-    items.into_iter().collect()
+/// Every id of `items`. A feature with a held, inferred or omitted state is
+/// named by the loss of its scope alone, so the loss names each of them.
+pub(super) fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
+    items.into_iter().collect::<Vec<_>>().join(", ")
 }
 
 enum BlobSource<'s> {
@@ -4459,6 +4547,7 @@ impl<'r> Reader<'r, '_> {
         let owners = history_owners(&held, current.owners());
         let part_items = part_items(self.tails, &items, &linking, &histories);
         let mut consumed = self.consumed(&histories, &owners, &part_items, current.owners());
+        let owners = hidden_body_owners(&held, owners, &consumed);
         mark_removals(
             &mut entries,
             &heads,
@@ -4663,17 +4752,18 @@ impl<'r> Reader<'r, '_> {
         let pose_gap = PoseGap::new(&scope.definition, &entries, &planned[..emitted]);
         self.losses.extend(pose_gap.loss(|_| false));
         *self.pose_gap = Some(pose_gap);
-        self.losses.extend(holding(
-            &scope.definition,
+        let proof = unchanged::Proof::new(
             &entries,
-            &planned[..emitted],
-            &unchanged::Proof::new(
-                &entries,
-                &histories,
-                &inferred,
-                (self.tails, &self.evidence),
-            ),
-        ));
+            &histories,
+            &inferred,
+            (self.tails, &self.evidence),
+        );
+        let emitted_items = &planned[..emitted];
+        let losses = [
+            holding(&scope.definition, &entries, emitted_items, &proof),
+            holding_one_identity(&scope.definition, &entries, emitted_items, &proof),
+        ];
+        self.losses.extend(losses.into_iter().flatten());
         self.losses.extend(removals_unread(
             &scope.definition,
             &entries,
@@ -4745,6 +4835,22 @@ impl<'r> Reader<'r, '_> {
             })
     }
 
+    /// Whether `feature` is stored geometry that holds no body and no mesh.
+    fn adds_nothing(&self, feature: &FeatureId, configuration: Option<&ConfigurationId>) -> bool {
+        self.ir
+            .feature_definition_in(feature, configuration)
+            .is_ok_and(|definition| {
+                matches!(
+                    &definition.operation,
+                    FeatureOperation::Stored {
+                        bodies: Some(bodies),
+                        tessellations,
+                        ..
+                    } if bodies.is_empty() && tessellations.is_empty()
+                )
+            })
+    }
+
     fn entry(
         &self,
         member: &'r Member,
@@ -4761,6 +4867,18 @@ impl<'r> Reader<'r, '_> {
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
         let context = role == Role::Context;
+        // A component-mirror item stores its states in the scopes of the
+        // components that it creates.
+        let copies = || {
+            self.ir
+                .feature_definition_in(feature, configuration)
+                .is_ok_and(|definition| copies_components(&definition.operation))
+        };
+        let role = if tail.is_none() && copies() {
+            Role::Geometry
+        } else {
+            role
+        };
         let role = match role.settled(tail.map(|tail| tail.state.is_some())) {
             Role::Geometry
                 if !histories.is_empty()
@@ -4768,6 +4886,15 @@ impl<'r> Reader<'r, '_> {
                     && !self.is_form(feature, configuration) =>
             {
                 Role::Uncomputed
+            }
+            Role::Geometry
+                if !histories.is_empty()
+                    && tail.is_some_and(|tail| {
+                        tail.state.is_some() && tail.state == tail.previous
+                    })
+                    && self.adds_nothing(feature, configuration) =>
+            {
+                Role::Unchanged
             }
             role => role,
         };
@@ -4788,7 +4915,14 @@ impl<'r> Reader<'r, '_> {
                     "its scope tail flags state {state} as holding no current result"
                 ))
             }
-            Some((tail, Some(state))) => bind(histories, &tail, state),
+            Some((tail, Some(state))) => {
+                let kind = bind(histories, &tail, state);
+                if role == Role::Unchanged && kind.unplaced() {
+                    Kind::NoState
+                } else {
+                    kind
+                }
+            }
         };
         let owned = self.owned.get(stream, *record).filter(|_| !stateless);
         let kind = match owned {
@@ -5056,7 +5190,7 @@ impl<'r> Reader<'r, '_> {
             stored_states::MAX_STATE_WORK.max(scaled),
         );
         let revision_work = Rc::new(WorkBudget::new(stored_states::MAX_STATE_WORK.max(scaled)));
-        let owners = history_owners(held, current.owners());
+        let owners = hidden_body_owners(held, history_owners(held, current.owners()), consumed);
         let names = current
             .names()
             .keys()
@@ -6692,9 +6826,13 @@ impl Reader<'_, '_> {
                             } else if let Some((owner, rule)) = consumed.get(body) {
                                 Some((owner, (*rule != Rule::Container).then_some(*rule)))
                             } else {
-                                chain.owners[at]
-                                    .as_ref()
-                                    .map(|owner| (owner, Some(Rule::Assumed)))
+                                let emptied = emptied_owner(&chain.held[at], &chain.consumed[at]);
+                                let rule = if emptied.is_some() {
+                                    Rule::AssumedConsumed
+                                } else {
+                                    Rule::Assumed
+                                };
+                                chain.owners[at].as_ref().map(|owner| (owner, Some(rule)))
                             };
                             let Some((owner, rule)) = owner else {
                                 return Err(format!(
