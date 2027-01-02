@@ -203,8 +203,15 @@ enum IndexedRead {
     Valid {
         streams: Vec<Stream>,
         unresolved_strict: Vec<usize>,
+        skipped: Vec<(usize, u64)>,
+        losses: Vec<LossNote>,
     },
     Rejected(String),
+}
+
+enum IndexedMemberOutcome {
+    Decoded(Vec<u8>, StreamBody),
+    SkippedPart(LossNote),
 }
 
 enum IndexedMemberError {
@@ -300,27 +307,48 @@ fn read_indexed_streams<'a>(
                     "indexed NX member file offset overflow",
                 ))
             })?;
-            let inflated = match inflate_zlib_exact_owned(fork_ctx, source, ExpandSpec::Unknown) {
-                Ok(inflated) => inflated,
-                Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => {
-                    return Err(IndexedMemberError::Fatal(error));
+            let mut exact_err = None;
+            let part_result = fork_ctx
+                .run_part(
+                    || match inflate_zlib_exact_owned(fork_ctx, source, ExpandSpec::Unknown) {
+                        Ok(inflated) => Ok(Some(inflated)),
+                        Err(ExactZlibError::Member(
+                            error @ (CodecError::ResourceLimit(_) | CodecError::Io(_)),
+                        )) => Err(error),
+                        Err(other) => {
+                            exact_err = Some(other);
+                            Ok(None)
+                        }
+                    },
+                )
+                .map_err(IndexedMemberError::Fatal)?;
+            let inflated = match part_result {
+                Ok(Some(inflated)) => inflated,
+                Ok(None) => {
+                    return match exact_err {
+                        Some(ExactZlibError::Trailing { .. }) => Err(IndexedMemberError::Rejected(
+                            format!(
+                                "Rejected indexed NX stream directory: indexed zlib member length at file offset {file_offset} differs from its wrapper"
+                            ),
+                        )),
+                        _ => Err(IndexedMemberError::Rejected(format!(
+                            "Rejected indexed NX stream directory: invalid indexed zlib member at file offset {file_offset}"
+                        ))),
+                    };
                 }
-                Err(ExactZlibError::Member(_)) => {
-                    return Err(IndexedMemberError::Rejected(format!(
-                        "Rejected indexed NX stream directory: invalid indexed zlib member at file offset {file_offset}"
-                    )));
-                }
-                Err(ExactZlibError::Trailing { .. }) => {
-                    return Err(IndexedMemberError::Rejected(format!(
-                        "Rejected indexed NX stream directory: indexed zlib member length at file offset {file_offset} differs from its wrapper"
-                    )));
+                Err(error) => {
+                    return Ok(IndexedMemberOutcome::SkippedPart(
+                        NxLossCode::SourceScanBounded.note(format!(
+                            "Skipped indexed NX zlib member at file offset {file_offset}: {error}"
+                        )),
+                    ));
                 }
             };
             let body = classify(&inflated);
             fork_ctx
                 .charge_entities(1, "admit NX streams")
                 .map_err(IndexedMemberError::Fatal)?;
-            Ok((inflated, body))
+            Ok(IndexedMemberOutcome::Decoded(inflated, body))
         },
     );
     let inflated = match inflated {
@@ -331,27 +359,36 @@ fn read_indexed_streams<'a>(
     if let Some(reason) = pending_rejection {
         return Ok(IndexedRead::Rejected(reason));
     }
-    let streams = candidates
-        .into_iter()
-        .zip(inflated)
-        .map(|((offset, compressed_byte_len, _), (inflated, body))| {
-            let consumed = cadmpeg_core::decode::u64_from_index(compressed_byte_len);
-            let file_offset = start
-                .checked_add(offset)
-                .ok_or_else(|| CodecError::malformed("indexed NX member file offset overflow"))?;
-            Ok(Stream {
-                file_offset,
-                consumed,
-                compressed: true,
-                inflated,
-                body,
-                mesh_file: None,
-            })
-        })
-        .collect::<Result<Vec<_>, CodecError>>()?;
+    let mut streams = Vec::new();
+    let mut skipped = Vec::new();
+    let mut losses = Vec::new();
+    for ((offset, compressed_byte_len, _), outcome) in candidates.into_iter().zip(inflated) {
+        let consumed = cadmpeg_core::decode::u64_from_index(compressed_byte_len);
+        let file_offset = start
+            .checked_add(offset)
+            .ok_or_else(|| CodecError::malformed("indexed NX member file offset overflow"))?;
+        match outcome {
+            IndexedMemberOutcome::Decoded(inflated, body) => {
+                streams.push(Stream {
+                    file_offset,
+                    consumed,
+                    compressed: true,
+                    inflated,
+                    body,
+                    mesh_file: None,
+                });
+            }
+            IndexedMemberOutcome::SkippedPart(loss) => {
+                skipped.push((file_offset, consumed));
+                losses.push(loss);
+            }
+        }
+    }
     Ok(IndexedRead::Valid {
         streams,
         unresolved_strict,
+        skipped,
+        losses,
     })
 }
 
@@ -389,10 +426,20 @@ pub(crate) fn extract_streams<'a>(
             IndexedRead::Valid {
                 streams: indexed,
                 unresolved_strict,
+                skipped,
+                losses: indexed_losses,
             } => {
                 streams = indexed;
+                losses.extend(indexed_losses);
                 let indexed_count = streams.len();
-                append_unindexed_structural_streams(ctx, part_view, start, &mut streams, losses)?;
+                append_unindexed_structural_streams(
+                    ctx,
+                    part_view,
+                    start,
+                    &mut streams,
+                    &skipped,
+                    losses,
+                )?;
                 for at in indexed_count..streams.len() {
                     let offset = streams[at].file_offset;
                     if let Some(insertion) = streams[..at]
@@ -403,7 +450,9 @@ pub(crate) fn extract_streams<'a>(
                     }
                 }
                 for offset in unresolved_strict {
-                    if !streams.iter().any(|stream| stream.file_offset == offset) {
+                    if !streams.iter().any(|stream| stream.file_offset == offset)
+                        && !skipped.iter().any(|(skipped_at, _)| *skipped_at == offset)
+                    {
                         losses.push(NxLossCode::ContainerNoncanonical.note(format!(
                             "Strict indexed NX stream wrapper target at file offset {offset} has no zlib header and remains unresolved."
                         )));
@@ -418,7 +467,7 @@ pub(crate) fn extract_streams<'a>(
         }
     }
 
-    append_all_zlib_streams(ctx, part_view, start, &mut streams, false, losses)?;
+    append_all_zlib_streams(ctx, part_view, start, &mut streams, &[], false, losses)?;
     attach_mesh_files(&mut streams);
     Ok(streams)
 }
@@ -428,6 +477,7 @@ fn append_all_zlib_streams<'a>(
     part_view: View<'a>,
     file_start: usize,
     streams: &mut Vec<Stream>,
+    skipped: &[(usize, u64)],
     structural_only: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -442,13 +492,10 @@ fn append_all_zlib_streams<'a>(
     let mut seen = BTreeMap::new();
 
     for stream in streams.iter() {
-        match seen.entry(stream.file_offset) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(stream.consumed);
-                true
-            }
-            std::collections::btree_map::Entry::Occupied(_) => false,
-        };
+        seen.entry(stream.file_offset).or_insert(stream.consumed);
+    }
+    for &(offset, consumed) in skipped {
+        seen.entry(offset).or_insert(consumed);
     }
     let mut i = 0_usize;
     while let Some(pair) = i.checked_add(2_usize).and_then(|end| part.get(i..end)) {
@@ -480,8 +527,8 @@ fn append_all_zlib_streams<'a>(
             let source = part_view.child(source_start, source_end).ok_or_else(|| {
                 CodecError::Malformed("NX member offset exceeds its part payload".into())
             })?;
-            match inflate_zlib_member_probe(ctx, source, ExpandSpec::Unknown)? {
-                ZlibMemberProbe::Ok { inflated, consumed } => {
+            match ctx.run_part(|| inflate_zlib_member_probe(ctx, source, ExpandSpec::Unknown))? {
+                Ok(ZlibMemberProbe::Ok { inflated, consumed }) => {
                     let consumed = u64_from_index(consumed);
                     let body = classify(&inflated);
                     if match seen.entry(file_offset) {
@@ -509,8 +556,19 @@ fn append_all_zlib_streams<'a>(
                         .ok_or_else(|| CodecError::malformed("NX zlib scan cursor overflow"))?;
                     continue;
                 }
-                ZlibMemberProbe::Invalid { consumed } => {
+                Ok(ZlibMemberProbe::Invalid { consumed }) => {
                     if !work.charge_by(consumed.max(2)) {
+                        losses.push(NxLossCode::SourceScanBounded.note(format!(
+                            "The NX zlib stream probe at file offset {file_start} reached its work limit of {probe_limit} consumed input bytes before testing every candidate."
+                        )));
+                        break;
+                    }
+                }
+                Err(error) => {
+                    losses.push(NxLossCode::SourceScanBounded.note(format!(
+                        "Skipped NX zlib stream candidate at file offset {file_offset}: {error}"
+                    )));
+                    if !work.charge_by(2) {
                         losses.push(NxLossCode::SourceScanBounded.note(format!(
                             "The NX zlib stream probe at file offset {file_start} reached its work limit of {probe_limit} consumed input bytes before testing every candidate."
                         )));
@@ -531,9 +589,10 @@ fn append_unindexed_structural_streams<'a>(
     part_view: View<'a>,
     file_start: usize,
     streams: &mut Vec<Stream>,
+    skipped: &[(usize, u64)],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    append_all_zlib_streams(ctx, part_view, file_start, streams, true, losses)
+    append_all_zlib_streams(ctx, part_view, file_start, streams, skipped, true, losses)
 }
 
 fn structural_stream_candidate(kind: StreamKind, inflated: &[u8]) -> Result<bool, CodecError> {
@@ -601,7 +660,7 @@ pub(crate) fn extract_legacy_streams<'a>(
     }
     // NX 9 stores its sections as zlib members inside the same legacy container.
     if streams.is_empty() {
-        append_all_zlib_streams(ctx, part, part.start(), &mut streams, false, losses)?;
+        append_all_zlib_streams(ctx, part, part.start(), &mut streams, &[], false, losses)?;
     }
     attach_mesh_files(&mut streams);
     Ok(streams)
@@ -657,11 +716,20 @@ fn append_text_wrapped_streams<'a>(
         let source = part.child(absolute, part.end()).ok_or_else(|| {
             CodecError::Malformed("text-wrapped Parasolid member escapes payload".into())
         })?;
-        let Some((inflated, consumed)) = inflate_stream(ctx, source)? else {
-            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
-                "Skipped legacy text-wrapped Parasolid section at offset {absolute}: zlib member failed to inflate."
-            )));
-            continue;
+        let (inflated, consumed) = match ctx.run_part(|| inflate_stream(ctx, source))? {
+            Ok(Some(pair)) => pair,
+            Ok(None) => {
+                losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                    "Skipped legacy text-wrapped Parasolid section at offset {absolute}: zlib member failed to inflate."
+                )));
+                continue;
+            }
+            Err(error) => {
+                losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                    "Skipped legacy text-wrapped Parasolid section at offset {absolute}: {error}"
+                )));
+                continue;
+            }
         };
         search = usize::try_from(consumed)
             .ok()

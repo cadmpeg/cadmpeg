@@ -41,7 +41,7 @@ fn mesh_buffer_above_the_expansion_ceiling_fuses_the_session() {
 }
 
 #[test]
-fn mesh_expansion_refusal_reaches_full_decode_with_other_geometry() {
+fn mesh_expansion_refusal_isolates_mesh_and_keeps_other_geometry() {
     let mesh = mesh_with_vertex_buffer_method(1);
     let bytes = crate::test_support::test_archive::archive(&[
         crate::test_support::test_archive::object_record(
@@ -57,11 +57,46 @@ fn mesh_expansion_refusal_reaches_full_decode_with_other_geometry() {
     ]);
     let mut policy = DecodePolicy::service();
     policy.limits.max_decompressed_bytes_per_expand = 32;
-    let result = cadmpeg_test_support::decode::full(&crate::RhinoCodec, &bytes, &policy);
+    let decoded = cadmpeg_test_support::decode::full(&crate::RhinoCodec, &bytes, &policy)
+        .expect("per-expand refusal on one mesh isolates that object");
+    assert_eq!(decoded.ir().geometry.points.len(), 1);
+    assert!(decoded.ir().model.tessellations.is_empty());
     assert!(
-        matches!(result, Err(cadmpeg_ir::codec::DecodeFailure::Codec(CodecError::ResourceLimit(limit)))
-        if limit.dimension == ResourceDimension::DecompressedBytes)
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == cadmpeg_ir::unknown::part::Cause::Undecoded.kind()),
+        "expected decode/record.undecoded loss: {:?}",
+        decoded.report().losses
     );
+}
+
+#[test]
+fn mesh_total_decompression_refusal_still_fuses_the_session() {
+    let mesh = mesh_with_vertex_buffer_method(1);
+    let bytes = crate::test_support::test_archive::archive(&[
+        crate::test_support::test_archive::object_record(
+            0x20,
+            crate::mesh::ON_MESH.to_wire(),
+            &mesh,
+        ),
+        crate::test_support::test_archive::object_record(
+            1,
+            crate::test_support::test_dump::POINT_CLASS,
+            &crate::test_support::test_dump::point_payload([2.0, 3.0, 4.0]),
+        ),
+    ]);
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_total = 32;
+    let result = cadmpeg_test_support::decode::full(&crate::RhinoCodec, &bytes, &policy);
+    assert!(matches!(
+        result,
+        Err(cadmpeg_ir::codec::DecodeFailure::Codec(
+            CodecError::ResourceLimit(limit)
+        )) if limit.dimension == ResourceDimension::DecompressedBytes
+            && limit.scope == cadmpeg_core::decode::LimitScope::Session
+    ));
 }
 
 #[test]
