@@ -80,16 +80,14 @@ pub(crate) const MAX_SURFACE_RESOLUTION_PASSES: usize = 256;
 /// Resolved `b5 03` object-stream topology graph: faces, loops, pcurves, and
 /// surfaces bound through the in-stream `object_id` map ([spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)),
 /// together with the `05 08 01` vertex points used to bind edge endpoints.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// The record tables cover the whole stream and have no `Clone`: planning a
+/// body borrows them and owns only its [`B5Topology`].
+#[derive(Debug, PartialEq)]
 pub(crate) struct B5Graph {
-    pub(in crate::families) complete: bool,
-    /// `b5 03 5f` face nodes, in stream declaration order (equal to STEP
-    /// `ADVANCED_FACE` order, [spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)).
-    pub(in crate::families) faces: Vec<B5Face>,
+    pub(in crate::families) topology: B5Topology,
     /// Structurally complete `b5 03 5f` records, keyed by object id.
     pub(in crate::families) face_records: BTreeMap<u32, B5FaceRecord>,
-    /// `b5 03 62` loop nodes, keyed by `object_id`.
-    pub(in crate::families) loops: BTreeMap<u32, B5Loop>,
     /// `b5 03 21` pcurve nodes, keyed by `object_id`.
     pub(in crate::families) pcurves: BTreeMap<u32, B5Pcurve>,
     pub(in crate::families) opaque_pcurves: BTreeMap<u32, B5OpaquePcurve>,
@@ -112,7 +110,6 @@ pub(crate) struct B5Graph {
     pub(in crate::families) parameter_incidences: BTreeMap<u32, B5ParameterIncidence>,
     /// Native class-`5e` physical-edge records, keyed by object id.
     pub(in crate::families) edges: BTreeMap<u32, B5Edge>,
-    pub(in crate::families) chart_senses: BTreeMap<u32, Sense>,
     /// Native class-`5d` vertex-to-incidence links, keyed by object id.
     pub(in crate::families) vertex_incidence_links: BTreeMap<u32, B5VertexIncidenceLink>,
     pub(in crate::families) vertices: B5Vertices,
@@ -126,6 +123,19 @@ pub(crate) struct B5Graph {
     /// `b5 03 0e`/`0f` line and arc profile curves, keyed by `object_id`;
     /// referenced by `B5Surface::Revolution::profile_curve`.
     pub(in crate::families) profiles: BTreeMap<u32, B5Profile>,
+}
+
+/// Faces of a [`B5Graph`] with their loops and stated senses: one body, a
+/// selection of bodies, or the whole stream.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(in crate::families) struct B5Topology {
+    pub(in crate::families) complete: bool,
+    /// `b5 03 5f` face nodes, in stream declaration order (equal to STEP
+    /// `ADVANCED_FACE` order, [spec §6.6](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#66-object-stream-topology-b5-03)).
+    pub(in crate::families) faces: Vec<B5Face>,
+    /// `b5 03 62` loop nodes, keyed by `object_id`.
+    pub(in crate::families) loops: BTreeMap<u32, B5Loop>,
+    pub(in crate::families) chart_senses: BTreeMap<u32, Sense>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,7 +183,8 @@ impl B5Graph {
     }
 
     pub(in crate::families) fn gapped_vertices(&self) -> BTreeSet<u32> {
-        self.loops
+        self.topology
+            .loops
             .values()
             .flat_map(|ring| &ring.members)
             .filter_map(|member| self.edges.get(&member.edge))
@@ -183,7 +194,8 @@ impl B5Graph {
     }
 
     pub(in crate::families) fn placed_faces(&self) -> HashSet<u32> {
-        self.faces
+        self.topology
+            .faces
             .iter()
             .filter(|face| {
                 self.is_copied_surface(face.surface)
@@ -197,16 +209,18 @@ impl B5Graph {
     }
 
     pub(in crate::families) fn gauged_faces(&self) -> HashSet<u32> {
-        self.faces
+        self.topology
+            .faces
             .iter()
             .map(|face| face.object_id)
-            .filter(|face| !self.chart_senses.contains_key(face))
+            .filter(|face| !self.topology.chart_senses.contains_key(face))
             .collect()
     }
 
-    pub(in crate::families) fn closes(&self) -> bool {
+    pub(in crate::families) fn closes(&self, topology: &B5Topology) -> bool {
         let owned = cadmpeg_core::decode::unique_index(
-            self.faces
+            topology
+                .faces
                 .iter()
                 .flat_map(|face| &face.loops)
                 .map(|loop_id| (*loop_id, ())),
@@ -214,7 +228,7 @@ impl B5Graph {
         let edges = self.vertices.edges();
         owned.iter().all(|(loop_id, once)| {
             once.is_some()
-                && self.loops.get(loop_id).is_some_and(|loop_| {
+                && topology.loops.get(loop_id).is_some_and(|loop_| {
                     loop_.members.iter().all(|member| {
                         (self
                             .pcurves
@@ -1673,10 +1687,13 @@ fn parse_from_records_with_class21(
         return Ok(None);
     };
     let mut graph = B5Graph {
-        complete: false,
-        faces,
+        topology: B5Topology {
+            complete: false,
+            faces,
+            loops,
+            chart_senses: shell_orientation::chart_senses(bytes, frames),
+        },
         face_records,
-        loops,
         pcurves,
         opaque_pcurves,
         implicit_pcurves,
@@ -1689,7 +1706,6 @@ fn parse_from_records_with_class21(
         supported_surfaces,
         parameter_incidences,
         edges,
-        chart_senses: shell_orientation::chart_senses(bytes, frames),
         vertex_incidence_links,
         vertices,
         edge_parameter_incidences,
@@ -1697,7 +1713,8 @@ fn parse_from_records_with_class21(
         vertex_gaps,
         profiles,
     };
-    graph.complete = graph.faces.len() == source_face_count && graph.closes();
+    graph.topology.complete =
+        graph.topology.faces.len() == source_face_count && graph.closes(&graph.topology);
     Ok(Some(graph))
 }
 

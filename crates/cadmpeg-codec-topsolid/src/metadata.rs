@@ -4,6 +4,8 @@
 //! `\x05SummaryInformation` / `\x05DocumentSummaryInformation` streams.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::property_set::{
     for_each_text_property, DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_COMMENTS,
@@ -208,7 +210,7 @@ pub(crate) fn looks_like_topsolid_member_prefix(bytes: &[u8]) -> bool {
         return true;
     }
     let cap = bytes.len().min(4096);
-    let head = &bytes[..cap];
+    let head = bytes.get(..cap).unwrap_or(bytes);
     let lower_ascii: String = head
         .iter()
         .filter(|&&b| (0x20..=0x7e).contains(&b) || b == b'\n' || b == b'\r' || b == b'\t')
@@ -244,7 +246,7 @@ fn contains_foreign_xml_marker(lower: &str) -> bool {
 
 fn decode_prefix_text(bytes: &[u8]) -> String {
     let cap = bytes.len().min(4096);
-    let slice = &bytes[..cap];
+    let slice = bytes.get(..cap).unwrap_or(bytes);
     let stripped = slice.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(slice);
     String::from_utf8_lossy(stripped).into_owned()
 }
@@ -338,7 +340,7 @@ fn decode_xml_text(bytes: &[u8]) -> Result<String, CodecError> {
             .map_err(|_| CodecError::Malformed("TopSolid XML is not valid UTF-8".to_owned()));
     }
     if let Some(rest) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        let mut units = Vec::with_capacity(rest.len() / 2);
+        let mut units = Vec::new();
         let mut offset = 0usize;
         while let Some(unit) = View::u16_le_at(rest, offset) {
             units.push(unit);
@@ -351,7 +353,7 @@ fn decode_xml_text(bytes: &[u8]) -> Result<String, CodecError> {
             .map_err(|_| CodecError::Malformed("TopSolid XML is not valid UTF-16LE".to_owned()));
     }
     if let Some(rest) = bytes.strip_prefix(&[0xfe, 0xff]) {
-        let mut units = Vec::with_capacity(rest.len() / 2);
+        let mut units = Vec::new();
         let mut offset = 0usize;
         while let Some(unit) = View::u16_be_at(rest, offset) {
             units.push(unit);
@@ -406,7 +408,8 @@ pub(crate) fn scan_payload_metadata(
     meta: &mut TopSolidMetadata,
     flags: &mut SubsystemFlags,
 ) {
-    let capped = &slice[..slice.len().min(MAX_TEXT_SCAN_BYTES)];
+    let cap = slice.len().min(MAX_TEXT_SCAN_BYTES);
+    let capped = slice.get(..cap).unwrap_or(slice);
     scan_subsystem_markers(capped, flags);
     extract_ascii_metadata(capped, meta, flags);
     extract_utf16le_metadata(capped, meta, flags);
@@ -455,7 +458,8 @@ fn extract_ascii_metadata(slice: &[u8], meta: &mut TopSolidMetadata, flags: &mut
 fn extract_utf16le_metadata(slice: &[u8], meta: &mut TopSolidMetadata, flags: &mut SubsystemFlags) {
     // resource-cap: MAX_DECODED_LEN = 1
     const MAX_DECODED_LEN: usize = MAX_METADATA_VALUE_CHARS + 64;
-    let capped = &slice[..slice.len().min(MAX_UTF16_SCAN_BYTES)];
+    let cap = slice.len().min(MAX_UTF16_SCAN_BYTES);
+    let capped = slice.get(..cap).unwrap_or(slice);
     let mut i = 0usize;
     while i.checked_add(8).is_some_and(|end| end <= capped.len()) {
         let preceded_by_ascii = i

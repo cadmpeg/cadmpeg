@@ -4,11 +4,9 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::math::Vector3;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::typed_local_reference;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
@@ -18,8 +16,6 @@ use crate::writer::primitives::sketch_curve_scalars;
 use cadmpeg_asm::edit::AsmEditSet;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_asm::units::LEN_TO_MM;
-
-const EPS_RECORDS_LINE_SCALAR_COUNT_E9: f64 = 1.0e-9;
 
 pub(crate) fn native_stream(id: &str, delimiter: &str) -> Result<String, CodecError> {
     id.rsplit_once(delimiter)
@@ -324,7 +320,12 @@ pub(crate) fn patch_sketch_curves(
         let mut scalar_count = values.len();
         if let SketchCurveGeometry::Line { normal, .. } = &edit.geometry {
             let normal = normal.as_raw();
-            scalar_count = line_scalar_count(bytes, start)?;
+            scalar_count = crate::design::decode::sketch::stored_line_values(bytes, start)?
+                .ok_or_else(|| {
+                    CodecError::Malformed(
+                        "sketch-line payload matches neither full nor compact planar layout".into(),
+                    )
+                })?;
             if scalar_count == 9 && [normal.x, normal.y, normal.z] != [0.0, 0.0, 1.0] {
                 return Err(CodecError::NotImplemented(
                     "F3D compact planar-line edits require the implicit +Z normal".into(),
@@ -342,31 +343,6 @@ pub(crate) fn patch_sketch_curves(
         }
     }
     Ok(())
-}
-
-fn line_scalar_count(bytes: &[u8], values_at: usize) -> Result<usize, CodecError> {
-    let Some(marker_at) = values_at.checked_add(72_usize) else {
-        return Err(CodecError::Malformed(
-            "sketch-line scalar offset exceeds address space".into(),
-        ));
-    };
-    let mut view = View::over_retained(bytes);
-    let full_normal = view
-        .seek(marker_at)
-        .and_then(|()| Some([view.f64_le()?, view.f64_le()?, view.f64_le()?]));
-    if let Some(normal) = full_normal {
-        if Vector3::from(normal).is_unit_within(EPS_RECORDS_LINE_SCALAR_COUNT_E9) {
-            return Ok(12);
-        }
-    }
-    if [false, true].iter().any(|&typed| {
-        cadmpeg_f3d_native::bytes::local_reference_target(bytes, marker_at, typed).is_some()
-    }) {
-        return Ok(9);
-    }
-    Err(CodecError::Malformed(
-        "sketch-line payload matches neither full nor compact planar layout".into(),
-    ))
 }
 
 fn patch_sketch_nurbs(

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 23952 QIF document decode and CADIR v11 lowering.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -86,9 +88,8 @@ pub(crate) fn decode(
         );
         None
     } else {
-        match xml::parse_qif_document(ctx, bytes) {
+        match ctx.run_part(|| xml::parse_qif_document(ctx, bytes))? {
             Ok(doc) => Some(doc),
-            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
             Err(error) => {
                 losses.push(
                     QifLossCode::DocumentUnreadable
@@ -738,16 +739,17 @@ fn select_direct_root(
         .filter(|a| a.external_ref.is_none() && !placed_assemblies.contains(&a.id))
         .map(|a| a.id)
         .collect();
-    if unplaced_assemblies.len() == 1 && product.parts.iter().all(|p| placed_parts.contains(&p.id))
-    {
-        return Some(DirectRoot::Assembly(unplaced_assemblies[0]));
+    if let [only_asm] = unplaced_assemblies.as_slice() {
+        if product.parts.iter().all(|p| placed_parts.contains(&p.id)) {
+            return Some(DirectRoot::Assembly(*only_asm));
+        }
     }
-    if product.assemblies.is_empty()
-        && product.parts.len() == 1
-        && product.parts[0].external_ref.is_none()
-        && !placed_parts.contains(&product.parts[0].id)
-    {
-        return Some(DirectRoot::Part(product.parts[0].id));
+    if product.assemblies.is_empty() {
+        if let [only_part] = product.parts.as_slice() {
+            if only_part.external_ref.is_none() && !placed_parts.contains(&only_part.id) {
+                return Some(DirectRoot::Part(only_part.id));
+            }
+        }
     }
     None
 }
@@ -1199,7 +1201,7 @@ fn build_tessellation(
         return None;
     }
 
-    let mut scaled_vertices = Vec::with_capacity(input.vertices.len());
+    let mut scaled_vertices = Vec::new();
     for &[x, y, z] in input.vertices {
         let sx = x * input.mm_per_unit;
         let sy = y * input.mm_per_unit;
@@ -1295,7 +1297,7 @@ fn build_point_cloud(
         return None;
     }
 
-    let mut positions = Vec::with_capacity(cloud.positions.len());
+    let mut positions = Vec::new();
     for &[x, y, z] in &cloud.positions {
         let Some(point) = FinitePoint3::new(Point3::new(
             x * mm_per_unit,
@@ -1314,7 +1316,7 @@ fn build_point_cloud(
     let normals = if cloud.normals.is_empty() {
         Vec::new()
     } else if cloud.normals.len() == positions.len() {
-        let mut admitted = Vec::with_capacity(cloud.normals.len());
+        let mut admitted = Vec::new();
         for &[nx, ny, nz] in &cloud.normals {
             let Some(vec) = FiniteVector3::new(Vector3::new(nx, ny, nz)) else {
                 losses.push(QifLossCode::PointCloudInvalid.note(format!(

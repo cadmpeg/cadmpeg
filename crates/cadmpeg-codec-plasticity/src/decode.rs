@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plasticity `.plasticity` document decode.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, LimitScope, ResourceLimit, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -203,7 +210,14 @@ fn parse_manifest(
             );
             Ok(None)
         }
-        Err(ManifestError::Codec(err @ (CodecError::ResourceLimit(_) | CodecError::Io(_)))) => {
+        Err(ManifestError::Codec(err @ CodecError::Io(_))) => Err(err),
+        Err(ManifestError::Codec(
+            err @ CodecError::ResourceLimit(ResourceLimit {
+                scope: LimitScope::Session,
+                ..
+            }),
+        )) => Err(err),
+        Err(ManifestError::Codec(err @ CodecError::ResourceLimit(_))) => {
             losses.push(
                 PlasticityLossCode::BodyScanCapped
                     .note(format!("JSON manifest stopped at decode limit: {err}")),
@@ -438,7 +452,8 @@ fn apply_manifest_scene(
         appearance.name.clone_from(&mat.name);
         if let Some(ref pbr) = mat.pbr_metallic_roughness {
             if let Some(rgba) = pbr.base_color {
-                let judged = Color::with_alpha_or_opaque(rgba[0], rgba[1], rgba[2], rgba[3]);
+                let [r, g, b, a] = rgba;
+                let judged = Color::with_alpha_or_opaque(r, g, b, a);
                 if judged.is_none_or(|(_, alpha_refused)| alpha_refused) {
                     refused_colors.insert(mat_idx);
                 }
@@ -475,14 +490,15 @@ fn apply_manifest_scene(
         let parent_group = parent_by_node.get(&node_idx).copied();
         for body_id in body_ids {
             if let Some(&pos) = body_pos.get(body_id.as_str()) {
-                let body = &mut ir.geometry.bodies[pos];
-                if let Some(ref name) = node.name {
-                    if !name.is_empty() {
-                        body.name = Some(name.clone());
+                if let Some(body) = ir.geometry.bodies.get_mut(pos) {
+                    if let Some(ref name) = node.name {
+                        if !name.is_empty() {
+                            body.name = Some(name.clone());
+                        }
                     }
-                }
-                if let Some(hidden) = node.hidden {
-                    body.visible = Some(!hidden);
+                    if let Some(hidden) = node.hidden {
+                        body.visible = Some(!hidden);
+                    }
                 }
             }
             if let Some(group_idx) = parent_group {

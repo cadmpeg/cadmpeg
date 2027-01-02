@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 23952 QIF XML detection, opening, and container summary.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -67,7 +69,7 @@ pub(crate) fn summary(
     let mut notes = Vec::new();
 
     let (layers, doc_attributes) = if size <= MAX_QIF_XML_BYTES {
-        match xml::parse_qif_document(ctx, bytes) {
+        match ctx.run_part(|| xml::parse_qif_document(ctx, bytes))? {
             Ok(doc) => {
                 let (version, layers) = dialect::classify(
                     doc.version_qif.as_deref(),
@@ -101,7 +103,6 @@ pub(crate) fn summary(
                 }
                 (layers, attrs)
             }
-            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
             Err(error) => {
                 let probe = xml::probe_root_header(bytes);
                 let (version, layers) = dialect::classify(

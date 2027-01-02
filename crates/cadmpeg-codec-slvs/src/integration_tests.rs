@@ -6,7 +6,7 @@ use std::io::Cursor;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, InspectOptions};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetContent;
-use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, Confidence, DecodeFailure, DecodeOptions};
 
 use crate::loss::SlvsLossCode;
 use crate::test_support;
@@ -200,4 +200,67 @@ fn reports_noncanonical_and_unknown_records_without_failing() {
         .losses
         .iter()
         .any(|l| SlvsLossCode::RecordUnknown.matches(l)));
+}
+
+#[test]
+fn damaged_surface_truncations_and_session_limits_behave_safely() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let codec = SlvsCodec;
+    let full = test_support::synthetic_full_document();
+    for cut in [
+        0_usize,
+        1,
+        8,
+        18,
+        full.len() / 2,
+        full.len().saturating_sub(1),
+    ] {
+        let slice = full.get(..cut).unwrap_or(&full);
+        drop(codec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(codec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+    }
+
+    // Bogus huge surface/curve degree alongside valid Style & Group survives cleanly.
+    let mut bad = test_support::minimal_header_only();
+    bad.extend_from_slice(
+        b"Surface 00000010 00646464 80030001 9999999 9999999\n\
+AddSurface\n\
+Curve 00000020 1 9999999 00000010 00000010\n\
+AddCurve\n\
+Style.h.v=00000100\n\
+Style.name=kept\n\
+Style.color=0000ff\n\
+AddStyle\n",
+    );
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        policy: DecodePolicy::service(),
+        ..DecodeOptions::default()
+    };
+    let report = codec
+        .decode(&mut Cursor::new(&bad), &options)
+        .expect("bad surface/curve degree must not abort file");
+    assert_eq!(report.ir().model.presentation_layers.len(), 1);
+    assert!(report
+        .report()
+        .losses
+        .iter()
+        .any(|l| SlvsLossCode::SurfacePending.matches(l)));
+    assert!(report
+        .report()
+        .losses
+        .iter()
+        .any(|l| SlvsLossCode::CurvePending.matches(l)));
+
+    // Session-scoped resource refusal still escapes run_part.
+    let mut strict = DecodeOptions::default();
+    strict.policy.limits.max_input_bytes = 0;
+    let err = codec
+        .decode(&mut Cursor::new(&full), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
 }

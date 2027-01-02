@@ -245,11 +245,7 @@ fn legacy_assembly_alignment(
     if let Some(count) = crate::design::assembly::ownerless_as_built_owner_count(scope) {
         use crate::layout::assembly_ownerless_as_built_scope as layout;
         let start = usize::try_from(scope.byte_offset()).ok()?;
-        if !stream_types
-            .get(u64::from(scope.record_index))
-            .is_some_and(|(guid, version)| {
-                version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
-            })
+        if stream_types.version_of(scope.record_index, AS_BUILT_SCOPE_TYPE_GUID) != Some(1)
             || bytes
                 .get(start.checked_add(11)?..start.checked_add(layout::FIRST_LEADING_REFERENCE)?)
                 != Some(&[0; 10])
@@ -337,19 +333,12 @@ fn legacy_assembly_alignment(
                     return None;
                 }
             }
-            if !stream_types
-                .get(u64::from(scope.record_index))
-                .is_some_and(|(guid, version)| {
-                    version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
-                })
-                || !stream_types
-                    .get(u64::from(joint))
-                    .is_some_and(|(guid, version)| {
-                        matches!(version, 4 | 5)
-                            && guid.eq_ignore_ascii_case(
-                                crate::design::decode::joint_motion::JOINT_TYPE_GUID,
-                            )
-                    })
+            if stream_types.version_of(scope.record_index, AS_BUILT_SCOPE_TYPE_GUID) != Some(1)
+                || !matches!(
+                    stream_types
+                        .version_of(joint, crate::design::decode::joint_motion::JOINT_TYPE_GUID),
+                    Some(4 | 5)
+                )
                 || super::shared_frames::marked_record_reference(bytes, joint_reference)
                     != Some(joint)
             {

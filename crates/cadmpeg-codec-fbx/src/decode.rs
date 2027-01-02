@@ -19,6 +19,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::{
     CadIr, ContainerKind, ContainerSummary, ExternalDocument, SourceFidelity, SourceMeta,
 };
@@ -159,9 +160,10 @@ pub(crate) fn inspect(
             let mut by_kind: BTreeMap<&str, usize> = BTreeMap::new();
             for child in &node.children {
                 let count = by_kind.entry(child.name.as_str()).or_insert(0_usize);
-                *count = count
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::malformed("FBX Objects child count overflowed"))?;
+                let Some(next) = count.checked_add(1) else {
+                    break;
+                };
+                *count = next;
             }
             for (kind, count) in by_kind {
                 attrs.insert(kind.to_ascii_lowercase(), count.to_string());
@@ -198,11 +200,13 @@ pub(crate) fn inspect(
         doc.total_node_count
     )];
 
+    let mut losses = doc.losses;
+    losses.extend(doc.given_up.iter().map(GivenUpPart::loss));
     Ok(ContainerSummary::new(
         doc.dialect.layers(declared),
         kind,
         entries,
-        doc.losses,
+        losses,
         notes,
     ))
 }
@@ -262,13 +266,21 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         doc.dialect.layers(declared),
         attributes,
     ));
+    let mut source_fidelity = SourceFidelity::for_root(root);
     body.losses.extend(losses);
+    GivenUpPart::commit_all(
+        doc.given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut body.losses,
+    )?;
     body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_transferred_geometry());
 
     Ok(Decoded {
         ir,
         body,
-        source_fidelity: SourceFidelity::for_root(root),
+        source_fidelity,
     })
 }
 
@@ -733,11 +745,13 @@ fn extract_geometry_mesh(
         )));
     }
 
-    let chunks = raw_coords.chunks_exact(3);
-    let mut vertices = Vec::with_capacity(chunks.len());
-    for chunk in chunks {
-        vertices.push([chunk[0], chunk[1], chunk[2]]);
-    }
+    let vertices: Vec<[f64; 3]> = raw_coords
+        .chunks_exact(3)
+        .filter_map(|chunk| match chunk {
+            &[x, y, z] => Some([x, y, z]),
+            _ => None,
+        })
+        .collect();
 
     let layers = layers::extract_mesh_layers(node);
 
@@ -1193,14 +1207,16 @@ fn lower_scene(
                 [].as_slice(),
             )
         } else if let Some(base_geom_id) = subdiv_base_geom.get(&sd.fbx_id) {
-            let Some(&g_idx) = geom_by_id.get(base_geom_id) else {
+            let Some(base_geom) = geom_by_id
+                .get(base_geom_id)
+                .and_then(|&g_idx| scene.geometries.get(g_idx))
+            else {
                 losses.push(FbxLossCode::NurbsSubdNotTransferred.note(format!(
                     "FBX SubDiv `{}` (id {}) references missing base mesh",
                     sd.name, sd.fbx_id
                 )));
                 continue;
             };
-            let base_geom = &scene.geometries[g_idx];
             let owners = geom_to_models
                 .get(&base_geom.fbx_id)
                 .map_or([].as_slice(), Vec::as_slice);
@@ -1391,10 +1407,17 @@ fn lower_scene(
             scale_to_mm,
             geom_offset_rows: baked_geom_offset.as_ref(),
         };
+        let Some(surface_item) = scene.nurbs.get(resolved.surface_idx) else {
+            losses.push(FbxLossCode::NurbsSubdNotTransferred.note(format!(
+                "FBX TrimNurbsSurface `{}` (id {}) references missing surface",
+                resolved.trim.name, resolved.trim.fbx_id
+            )));
+            continue;
+        };
         trim_nurbs::emit_trim_surface_body(
             ctx,
             resolved,
-            &scene.nurbs[resolved.surface_idx],
+            surface_item,
             &env,
             owner_def,
             ir,
@@ -1458,7 +1481,7 @@ fn emit_geometry_tessellation(
     let scale_to_mm = env.scale_to_mm;
     let geom_offset_rows = env.geom_offset_rows;
     let owner_def_id = env.owner_def_id;
-    let mut vertices = Vec::with_capacity(geom.vertices.len());
+    let mut vertices = Vec::new();
     for &[x, y, z] in &geom.vertices {
         let sx = x * scale_to_mm;
         let sy = y * scale_to_mm;
@@ -1660,9 +1683,15 @@ fn triangulate_polygon_vertex_indices(
                             capped = true;
                             break;
                         }
+                        let (Some(&ra), Some(&rb), Some(&rc)) =
+                            (ring.get(a), ring.get(b), ring.get(c))
+                        else {
+                            bump_inventory(&mut invalid_polys, 1, &mut capped);
+                            continue;
+                        };
                         faces.push(TriangulatedFace {
-                            vertices: [ring[a].0, ring[b].0, ring[c].0],
-                            corners: [ring[a].1, ring[b].1, ring[c].1],
+                            vertices: [ra.0, rb.0, rc.0],
+                            corners: [ra.1, rb.1, rc.1],
                             polygon: poly_idx,
                         });
                     }

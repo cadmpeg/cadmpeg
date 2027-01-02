@@ -3,7 +3,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::super::shared_frames::{marked_record_reference, zeros};
+use super::super::prologue_fields::nullable_reference;
+use super::super::shared_frames::{zeros, MARKED_REFERENCE_LEN};
 use super::{Unclaimed, SHEET_METAL_HEADER_SHIFTS};
 use crate::layout::edge_flange_reference_groups_wide as groups;
 use crate::layout::edge_flange_reference_side_v7 as v7_side;
@@ -30,8 +31,6 @@ const OPERATION: usize = 85;
 /// The LP-UTF16 UUID and the three zero bytes between the operation and the
 /// reference count.
 const CLOSING_UUID_LEN: usize = 4 + 2 * 36 + 3;
-
-const MARKED_REFERENCE_LEN: usize = 11;
 
 const FIXED_FRAMES: [([bool; 5], usize); 3] = [
     ([false, true, true, false, false], 494),
@@ -142,13 +141,9 @@ fn parameter_kinds_match(
 struct Slot(Option<u32>);
 
 fn nullable(view: &mut View<'_>) -> Option<Slot> {
-    if view.unread().first() == Some(&0) {
-        view.skip(1)?;
-        return Some(Slot(None));
-    }
-    let record = marked_record_reference(view.unread(), 0)?;
-    view.skip(MARKED_REFERENCE_LEN)?;
-    Some(Slot(Some(record)))
+    let (record, len) = nullable_reference(view.unread(), 0, false)?;
+    view.skip(len)?;
+    Some(Slot(record))
 }
 
 impl Unclaimed {

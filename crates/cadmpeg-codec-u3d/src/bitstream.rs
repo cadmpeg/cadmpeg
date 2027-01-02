@@ -8,6 +8,8 @@
 //! `FREQ_HALVING_THRESHOLD` (`0x1FFF`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;

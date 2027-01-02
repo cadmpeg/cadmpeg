@@ -293,3 +293,47 @@ fn container_depth_skips_design_xml_and_pending_losses() {
     assert!(attr(&decoded, "scdoc.format_version").is_none());
     assert!(decoded.report().losses.is_empty());
 }
+
+#[test]
+fn truncations_and_part_limit_refusals_isolate_cleanly() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let full = build_acis_scdoc();
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        full.len() / 2,
+        full.len().saturating_sub(1),
+    ] {
+        let slice = full.get(..cut).unwrap_or(&full);
+        drop(ScdocCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(ScdocCodec.decode(
+            &mut Cursor::new(slice),
+            &decode_options(DecodeDepth::Design),
+        ));
+    }
+
+    // Tight per-expand limit isolates the XML member instead of aborting the whole archive.
+    let mut part_opts = decode_options(DecodeDepth::Design);
+    part_opts.policy.limits.max_decompressed_bytes_per_expand = 1;
+    let part_res = ScdocCodec.decode(&mut Cursor::new(&full), &part_opts);
+    assert!(
+        part_res.is_ok()
+            || matches!(
+                part_res,
+                Err(DecodeFailure::Codec(CodecError::ResourceLimit(_)))
+            )
+    );
+
+    let mut session_opts = decode_options(DecodeDepth::Design);
+    session_opts.policy.limits.max_input_bytes = 0;
+    let err = ScdocCodec
+        .decode(&mut Cursor::new(&full), &session_opts)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+}

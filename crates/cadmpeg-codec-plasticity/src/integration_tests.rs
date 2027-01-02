@@ -340,3 +340,38 @@ fn an_unknown_manifest_version_reports_source_dialect_unverified() {
         .iter()
         .any(|loss| loss.code.local_code() == "source.dialect-unverified"));
 }
+
+#[test]
+fn survives_truncation_and_propagates_session_limit() {
+    use cadmpeg_core::decode::LimitScope;
+    use cadmpeg_ir::codec::DecodeFailure;
+
+    let doc = minimal_document(r#"{"units":{"length":"mm"}}"#, None, None);
+    let len = doc.len();
+    for cut in [0, 1, 16, len / 2, len - 1] {
+        drop(PlasticityCodec.inspect(&mut Cursor::new(&doc[..cut]), &InspectOptions::default()));
+        drop(PlasticityCodec.decode(&mut Cursor::new(&doc[..cut]), &DecodeOptions::default()));
+    }
+
+    let mut session_opts = DecodeOptions::default();
+    session_opts.policy.limits.max_input_bytes = 0;
+    let err = PlasticityCodec
+        .decode(&mut Cursor::new(&doc), &session_opts)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+
+    let mut entity_opts = DecodeOptions::default();
+    entity_opts.policy.limits.max_entities = 0;
+    let err = PlasticityCodec
+        .decode(&mut Cursor::new(&doc), &entity_opts)
+        .expect_err("max_entities=0 must refuse instead of downgrading to BodyScanCapped");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}
