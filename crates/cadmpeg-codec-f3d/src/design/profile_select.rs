@@ -1196,7 +1196,7 @@ fn bind_one_extrude_profile_selection_indexed(
     };
     let assumptions = resolution.profile_work.assumptions();
     let before = BeforeReadings {
-        inferred: **inferred,
+        inferred: *inferred,
         inferred_counts: resolution.profile_work.inferred_counts(),
         assumed: resolution.profile_work.assumed(),
     };

@@ -203,7 +203,7 @@ pub(crate) struct Projected {
 pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
 pub(crate) use output_states::StatedOutputs;
 pub(crate) use stored::consumed::{omitted_operands_loss, rewrite_omitted_operands, Restated};
-pub(crate) use stored::{UNREAD_DERIVE, UNREAD_SOURCE};
+pub(crate) use stored::{UNREAD_DERIVE, UNREAD_SNAPSHOT_SOURCE, UNREAD_SOURCE};
 
 pub(crate) struct RestateState<'a> {
     pub(crate) absent_limits: &'a mut BTreeMap<FeatureId, AbsentLimit>,
