@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::CssLengthUnit;
 use cadmpeg_ir::drawings::{DrawingCurveGeometry, SheetSize, TemplateGeometry, TemplateText};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteVector;
@@ -199,24 +200,12 @@ pub(super) fn sheet_size(root: Node<'_, '_>) -> Option<SheetSize> {
     })
 }
 
-/// A positive length in millimetres. The suffixes are `mm`, `cm`, `in`, `pt`, `pc`, and `px`.
+/// A positive length in millimetres, with the suffix of an absolute CSS unit.
 pub(super) fn length_mm(text: Option<&str>) -> Option<f64> {
-    use cadmpeg_ir::design::units::UnitSymbol::{Cm, In, Mm};
     let text = text?.trim();
-    let inch_mm = In.canonical().0;
-    for (unit, factor) in [
-        ("mm", Mm.canonical().0),
-        ("cm", Cm.canonical().0),
-        ("in", inch_mm),
-        ("pt", inch_mm / 72.0),
-        ("pc", inch_mm / 6.0),
-        ("px", inch_mm / 96.0),
-    ] {
-        if let Some(number) = text.strip_suffix(unit) {
-            return parse_finite(number.trim()).map(|number| number * factor);
-        }
-    }
-    None
+    let number = text.trim_end_matches(|character: char| character.is_ascii_alphabetic());
+    let unit = CssLengthUnit::from_suffix(text.strip_prefix(number)?)?;
+    parse_finite(number.trim()).map(|number| number * unit.mm())
 }
 
 /// A view box within `1e-9` mm of the converted width and height is that viewport (`docs/formats/freecad_fcstd.md`).

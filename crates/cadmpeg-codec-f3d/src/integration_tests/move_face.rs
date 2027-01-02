@@ -257,6 +257,27 @@ fn framed_move_face_refuses_conflicting_registration_and_actual_transform_ambigu
 }
 
 #[test]
+fn framed_move_face_reports_a_passed_over_readable_frame() {
+    let mut fixture = MoveFaceFixture {
+        frames: vec![
+            MoveFaceFrame::default(),
+            MoveFaceFrame {
+                class: *b"258",
+                version_3_length: true,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    fixture.types[2] = (TRANSFORM_GUID, 3);
+    let result = project(&fixture);
+    assert_projected(&result, TRANSLATION, true);
+    assert!(result
+        .losses
+        .contains(&F3dLossCode::FeatureMoveTransformAssumed.kind()));
+}
+
+#[test]
 fn framed_move_face_admits_a_version_3_registration_in_its_longer_frame() {
     for form in [0, 1, 2, 5] {
         let mut fixture = MoveFaceFixture {

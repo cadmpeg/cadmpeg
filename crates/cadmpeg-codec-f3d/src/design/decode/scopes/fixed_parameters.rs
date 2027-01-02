@@ -223,7 +223,7 @@ pub(super) fn reference_aware_lane_owners(
     ) {
         return None;
     }
-    let (slots, at) = nullable_slots(
+    let (slots, at) = nullable_slots::<7>(
         bytes,
         usize::try_from(operation_offset)
             .ok()?

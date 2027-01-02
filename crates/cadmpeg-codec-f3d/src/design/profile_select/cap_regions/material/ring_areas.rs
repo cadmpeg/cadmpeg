@@ -242,7 +242,12 @@ pub(in crate::design::profile_select) fn regions_within(
     });
     if !has_corners
         || travel.operation == DesignExtrudeOperation::Join
-            && copies_another_body(&State::new(&frame, &before, tolerance), &shown, tolerance)
+            && copies_another_body(
+                (&State::new(&frame, &before, tolerance), &change),
+                &sampled,
+                &shown,
+                tolerance,
+            )
     {
         return Ok(None);
     }

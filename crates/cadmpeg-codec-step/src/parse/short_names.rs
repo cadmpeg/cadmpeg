@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Short entity names.
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 //!
 //! ISO 10303-21 lets an exchange structure name an entity by the short
 //! name its schema assigns. `short-names.txt` is the ISO 10303 short-name
@@ -33,5 +36,6 @@ pub(super) fn entity_name(name: &str) -> Option<&'static str> {
     table
         .binary_search_by(|(short, _)| (*short).cmp(name))
         .ok()
-        .map(|index| table[index].1)
+        .and_then(|index| table.get(index))
+        .map(|entry| entry.1)
 }

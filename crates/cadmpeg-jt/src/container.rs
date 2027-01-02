@@ -259,7 +259,10 @@ pub fn parse_toc(
         return Ok(None);
     };
     let toc_end = entries_view.end();
-    let mut entries = Vec::with_capacity(toc_count);
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(toc_count)
+        .map_err(|_| CodecError::malformed("JT TOC entry allocation failed"))?;
     for ordinal in 0..toc_count {
         let entry_offset = entries_view.position();
         let Some(segment_id) = entries_view.array::<16>() else {
@@ -555,7 +558,9 @@ impl JtCompressionEnvelope {
         let &algorithm_byte = payload
             .get(8)
             .ok_or("JT compression envelope truncated before algorithm")?;
-        let compressed = &payload[COMPRESSION_ENVELOPE_LEN..];
+        let compressed = payload
+            .get(COMPRESSION_ENVELOPE_LEN..)
+            .ok_or("JT compression envelope truncated before payload")?;
         let compressed_byte_len =
             u32::try_from(compressed.len()).map_err(|_| "JT compressed payload exceeds u32")?;
         if compressed_byte_len.checked_add(1) != Some(compressed_data_byte_len) {

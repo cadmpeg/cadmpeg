@@ -9,12 +9,12 @@ use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::design::extrude::{
     ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtrude, ReadInnerTaper, ReadSide,
-    ReadTermination, SideNames,
+    SideNames,
 };
 use crate::design::operand::{ReadExtent, ReadProfile};
 
 use super::{
-    extent_span, face_maker_loops, geometry_limit, kinds, stated_boolean, Angle, BodyForm,
+    extent_span, face_maker_loops, kinds, stated_boolean, termination_limit, Angle, BodyForm,
     Construction, ConstructionInput, Dimension, Extrude, ExtrudeDirection, ExtrudeDraft,
     ExtrudeOrigin, FeatureOperation, HoleDraft, InputReference, Length, Limit, LoopNesting,
     LossNote, NativeOption, SketchPlane, SolidOutput, Span, Stating, UnitVector3,
@@ -257,24 +257,13 @@ fn side_limit(
         offset: offset_name,
         ..
     } = side.names;
-    match &side.termination {
-        ReadTermination::Blind(amount) => {
-            Limit::Amount(stating.dimension(length, Length::from(*amount), amount.get()))
-        }
-        ReadTermination::ThroughAll => Limit::ThroughAll,
-        ReadTermination::ToFirst => Limit::Next,
-        ReadTermination::ToLast => Limit::Last,
-        ReadTermination::ToFace { selection, offset } => geometry_limit(
-            selection,
-            *offset,
-            offset_name,
-            stating,
-            |plane, value, name| offset_plane(plane, value, name, travel, stating, dropped),
-        ),
-        ReadTermination::ToShape { selection } => {
-            geometry_limit(selection, None, offset_name, stating, |plane, _, _| plane)
-        }
-    }
+    termination_limit(
+        &side.termination,
+        offset_name,
+        stating,
+        |amount| Limit::Amount(stating.dimension(length, Length::from(*amount), amount.get())),
+        |plane, value, name| offset_plane(plane, value, name, travel, stating, dropped),
+    )
 }
 
 fn stated_draft(

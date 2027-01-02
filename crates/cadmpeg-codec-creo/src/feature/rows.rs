@@ -668,8 +668,9 @@ pub(crate) fn choices(rows: &[FeatureRow]) -> Result<Vec<FeatureChoice>, CodecEr
                     },
                     |hit| hit.0,
                 );
-            let label = std::str::from_utf8(label)
-                .map_err(|_| CodecError::malformed("creo static choice label"))?;
+            let Ok(label) = std::str::from_utf8(label) else {
+                continue;
+            };
             let label = label.to_owned();
             let payload = row
                 .body
@@ -799,8 +800,9 @@ pub(crate) fn choice_fields(
                 .payload
                 .get(name_start..name_end)
                 .ok_or_else(|| CodecError::malformed("creo choice field name out of bounds"))?;
-            let name = std::str::from_utf8(name_bytes)
-                .map_err(|_| CodecError::malformed("creo ASCII choice field name"))?;
+            let Ok(name) = std::str::from_utf8(name_bytes) else {
+                continue;
+            };
             let label = choice.label.clone();
             let name = name.to_owned();
             let value = field_value(&choice.payload[value_start..end]);

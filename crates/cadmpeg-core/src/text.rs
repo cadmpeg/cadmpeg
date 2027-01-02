@@ -234,7 +234,8 @@ pub fn decimal_number<T: std::str::FromStr>(text: &str) -> Option<T> {
 /// `text` with each `%XX` escape replaced by its byte, or `None` when an
 /// escape is malformed or the result is not UTF-8.
 pub fn percent_decoded(text: &str) -> Option<String> {
-    let mut bytes = Vec::with_capacity(text.len());
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(text.len()).ok()?;
     for byte in percent_decoded_bytes(text) {
         bytes.push(byte?);
     }

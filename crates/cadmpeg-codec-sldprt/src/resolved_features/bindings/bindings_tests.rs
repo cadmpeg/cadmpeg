@@ -12,6 +12,7 @@ use crate::records::{
     FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind,
 };
+use crate::resolved_features::relation_records::NO_DIMENSION;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
@@ -478,6 +479,7 @@ fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() 
         &mut lanes,
         std::slice::from_ref(&main),
         linear,
+        NO_DIMENSION,
     )
     .unwrap();
 
@@ -488,6 +490,7 @@ fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() 
         &mut lanes,
         std::slice::from_ref(&main),
         linear,
+        NO_DIMENSION,
     )
     .unwrap();
 
@@ -576,7 +579,13 @@ fn a_scalar_of_a_feature_without_markers_names_none() {
         archive_object_id: None,
     }];
     let linear = cadmpeg_ir::units::Tolerances::default().linear;
-    finalize_lane_bindings(std::slice::from_ref(&history), &mut lane, linear).unwrap();
+    finalize_lane_bindings(
+        std::slice::from_ref(&history),
+        &mut lane,
+        linear,
+        NO_DIMENSION,
+    )
+    .unwrap();
     assert_eq!(lane.scalars[0].operands[0].entity_ref, None);
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 use super::dense::{DenseId, SlotId, SlotInterner};
 use super::Slots;
 use crate::history::rows::Rows;
@@ -24,13 +25,21 @@ struct SlotTable {
     gen: u32,
 }
 
+fn zeroed_vec<T: Copy>(count: usize, value: T) -> Vec<T> {
+    let mut out = Vec::new();
+    if out.try_reserve_exact(count).is_ok() {
+        out.extend((0..count).map(|_| value));
+    }
+    out
+}
+
 impl SlotTable {
     fn with_direct_cap(direct_cap: usize) -> Self {
         Self {
             interner: SlotInterner::new(direct_cap),
-            families: std::iter::repeat_n(0, direct_cap).collect(),
-            marks: std::iter::repeat_n(0, direct_cap).collect(),
-            written: std::iter::repeat_n(0, direct_cap).collect(),
+            families: zeroed_vec(direct_cap, 0),
+            marks: zeroed_vec(direct_cap, 0),
+            written: zeroed_vec(direct_cap, 0),
             gen: 0,
         }
     }
@@ -108,7 +117,13 @@ impl<T> FamilyMap<T> {
             let Some(needed) = idx.checked_add(1) else {
                 return;
             };
-            self.index.resize(needed, u32::MAX);
+            let Some(additional) = needed.checked_sub(self.index.len()) else {
+                return;
+            };
+            if self.index.try_reserve_exact(additional).is_err() {
+                return;
+            }
+            self.index.extend((0..additional).map(|_| u32::MAX));
         }
         let p = self.index[idx];
         if p == u32::MAX {
@@ -207,11 +222,11 @@ fn group<T>(
     let iter = rows.into_iter();
     let (hint, _) = iter.size_hint();
     let mut map = FamilyMap::default();
-    if hint > 0 {
-        if !slots.interner.has_overflow() {
-            map.index.resize(slots.families.len(), u32::MAX);
+    if hint > 0 && !slots.interner.has_overflow() {
+        let len = slots.families.len();
+        if map.index.try_reserve_exact(len).is_ok() {
+            map.index.extend((0..len).map(|_| u32::MAX));
         }
-        map.pool.reserve(hint);
     }
     for row in iter {
         let slot = key(&row);
@@ -555,14 +570,14 @@ macro_rules! indexed_topology {
                 containers: bool,
             ) {
                 let half = if containers { Self::CONTAINERS } else { Self::ENTITIES };
-                let mut marked = Vec::with_capacity(keys.len());
+                let mut marked = Vec::new();
                 for &key in keys {
                     if let Some(idx) = self.slots.intern(key) {
                         marked.push(idx);
                     }
                 }
                 let gen = self.slots.next_gen();
-                let mut unique = Vec::with_capacity(marked.len());
+                let mut unique = Vec::new();
                 for idx in marked {
                     if self.slots.marks[idx] != gen {
                         self.slots.marks[idx] = gen;
@@ -619,9 +634,6 @@ macro_rules! indexed_topology {
                     || !strictly_sorted_slice(changed)
                 {
                     let mut merged: Vec<i64> = Vec::new();
-                    if let Some(cap) = keys.len().checked_add(restamped.len()) {
-                        merged.reserve(cap);
-                    }
                     merged.extend_from_slice(keys);
                     merged.extend_from_slice(restamped);
                     merged.sort_unstable();

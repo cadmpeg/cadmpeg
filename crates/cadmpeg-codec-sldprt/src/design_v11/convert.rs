@@ -15,7 +15,7 @@ use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{NameKind, NativeName};
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendSpec, Convert, ConvertBend, ConvertFrom, RadiusSide, SheetMetalKind,
 };
@@ -173,10 +173,10 @@ fn fixed(feature: &FeatureId, stated: &Stated, context: &Context<'_>) -> Option<
         .cloned()
         .map(NativeOwner::Feature);
     let mut picked = Picked::new(PickTarget::Native { within });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(face.path.clone())?),
-    });
+    picked.native = Some(NativeName::text(
+        cadmpeg_ir::codec_id!("sldprt"),
+        NonBlankString::new(face.path.clone())?,
+    ));
     Some(picked)
 }
 

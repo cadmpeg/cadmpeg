@@ -1,6 +1,8 @@
 //! Native Split surface-reference prefixes.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
@@ -69,7 +71,7 @@ fn identity_words(
     };
     let body = class_body(bytes, reference, token, class)?;
     let word = View::u16_le_at(bytes, body.checked_add(identity::WORD)?)?;
-    let mut words = Vec::with_capacity(8);
+    let mut words = Vec::new();
     words.push(u32::from(word));
     let fr_at = body.checked_add(identity::FR_CLASS_TOKEN)?;
     let Some(fr) = View::u16_le_at(bytes, fr_at) else {

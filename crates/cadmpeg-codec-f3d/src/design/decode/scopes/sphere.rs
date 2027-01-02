@@ -10,6 +10,7 @@ use crate::layout::{
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::typed_reference_to;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::primitives::{
     DesignSphereLocalFrameAssumption, DesignSpherePrimitive,
@@ -55,13 +56,12 @@ pub(super) fn decode(
                 let at = ordinal
                     .checked_mul(51_usize)
                     .and_then(|offset| reference_at.checked_add(offset))?;
-                let (target, guid) = cadmpeg_f3d_native::bytes::typed_local_reference(data, at)?;
                 let expected = [
                     "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
                     "D91D429C-1BB5-4640-B49F-69AF14F463E9",
                     "B556C40D-B680-4BD8-9623-028CD43307EC",
                 ][ordinal];
-                (guid == expected).then_some(target)
+                typed_reference_to(data, at, expected)
             } else {
                 let at = ordinal
                     .checked_mul(11_usize)

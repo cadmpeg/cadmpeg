@@ -12,7 +12,7 @@ use super::markers::{
     current_reverse_incidence_endpoint_offsets, linked_profile_point, relation_bindings,
 };
 use super::operands::resolve_scalar_operand_markers;
-use super::relation_records::{feature_intervals, relation_instances};
+use super::relation_records::{feature_intervals, relation_instances, ReadDimension};
 use super::relation_table::LaneHandles;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::selections::{
@@ -56,8 +56,9 @@ pub(crate) fn bind_scalar_operands(
     histories: &[crate::records::FeatureHistory],
     lanes: &mut [FeatureInputLane],
     linear: PositiveLength,
+    walked: ReadDimension<'_>,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
-    bind_scalar_operands_beside(ctx, histories, lanes, &[], linear)
+    bind_scalar_operands_beside(ctx, histories, lanes, &[], linear, walked)
 }
 
 pub(crate) fn bind_scalar_operands_beside(
@@ -66,6 +67,7 @@ pub(crate) fn bind_scalar_operands_beside(
     lanes: &mut [FeatureInputLane],
     beside: &[FeatureInputLane],
     linear: PositiveLength,
+    walked: ReadDimension<'_>,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
     let mut notes = Vec::new();
     let mut represented_sketches = represented_sketch_features(histories, lanes);
@@ -148,7 +150,7 @@ pub(crate) fn bind_scalar_operands_beside(
                 scalar.feature_ref = Some((*parent_id).to_owned());
             }
         }
-        notes.extend(finalize_lane_bindings(histories, lane, linear)?);
+        notes.extend(finalize_lane_bindings(histories, lane, linear, walked)?);
     }
     Ok(notes)
 }
@@ -157,6 +159,7 @@ pub(crate) fn finalize_lane_bindings(
     histories: &[crate::records::FeatureHistory],
     lane: &mut FeatureInputLane,
     linear: PositiveLength,
+    walked: ReadDimension<'_>,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
     normalize_indexed_curve_entities(lane);
     let mut marker_ids = HashMap::<String, HashMap<u32, Vec<(String, bool)>>>::new();
@@ -238,7 +241,7 @@ pub(crate) fn finalize_lane_bindings(
     }
     let intervals = feature_intervals(histories, lane);
     lane.relation_bindings = relation_bindings(&lane.id, &lane.classes, &lane.scalars, &intervals)?;
-    let relations = relation_instances(histories, lane, linear)?;
+    let relations = relation_instances(histories, lane, linear, walked)?;
     let mut notes = relations.notes;
     lane.relation_instances = relations.instances;
     lane.body_selections = compact_body_selections(histories, lane)?;
@@ -289,6 +292,7 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
     lanes: &mut [FeatureInputLane],
     beside: &[FeatureInputLane],
     linear: PositiveLength,
+    walked: ReadDimension<'_>,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
     let unresolved = nodes
         .iter()
@@ -309,7 +313,7 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
         .filter(|lane| is_supplemental_config_lane(lane))
     {
         bind_detached_legacy_sketch_objects(ctx, histories, &represented, lane)?;
-        notes.extend(rebind_lane(histories, lane, linear)?);
+        notes.extend(rebind_lane(histories, lane, linear, walked)?);
     }
     Ok(notes)
 }
@@ -344,7 +348,9 @@ pub(crate) fn bind_shared_sketch_objects(
         });
         let exchanged = exchange_owners(histories, config, &records.collect::<Vec<_>>());
         if give_named_objects(histories, config, &owners) || exchanged {
-            rebind_lane(histories, config, linear)?;
+            rebind_lane(histories, config, linear, &|lane, at| {
+                exact.reads_dimension(lane, at)
+            })?;
         }
     }
     Ok(())
@@ -356,6 +362,7 @@ pub(crate) fn rebind_lane(
     histories: &[crate::records::FeatureHistory],
     lane: &mut FeatureInputLane,
     linear: PositiveLength,
+    walked: ReadDimension<'_>,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
     let mut entities = super::markers::admit_sketch_input_entities(&lane.native_payload, &lane.id)?;
     if entities.len() == lane.sketch_entities.len() {
@@ -364,7 +371,7 @@ pub(crate) fn rebind_lane(
         }
         lane.sketch_entities = entities;
     }
-    finalize_lane_bindings(histories, lane, linear)
+    finalize_lane_bindings(histories, lane, linear, walked)
 }
 
 /// Give the records of each sketch object of `owners` to the one feature that names it, and tell

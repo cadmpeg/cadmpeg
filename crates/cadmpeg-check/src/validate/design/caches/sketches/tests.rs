@@ -112,6 +112,7 @@ fn distance(value: Dimension<Length>, cached: Option<f64>) -> CadIr {
             b: on("b"),
             along: None,
             doubled: None,
+            sides: None,
             value,
         }),
     );
@@ -437,6 +438,7 @@ fn spatial_constraints_check_current_active_geometry() {
         b: Operand::Entity(id("spatial-sketch-entity", "b")),
         along: None,
         doubled: None,
+        sides: None,
         value: Dimension::Parameter(id("parameter", "span")),
     };
     assert_eq!(warnings(&ir), 0);
@@ -480,6 +482,7 @@ fn the_distance_between_parallel_lines_is_read_within_the_angular_tolerance() {
                 b: on("b"),
                 along: None,
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(Length::new(value).unwrap()),
             }),
         );
@@ -517,6 +520,7 @@ fn a_segment_far_along_a_parallel_line_is_read_at_its_ends() {
                 b: on("b"),
                 along: None,
                 doubled: None,
+                sides: None,
                 value: Dimension::Literal(Length::new(value).unwrap()),
             }),
         )

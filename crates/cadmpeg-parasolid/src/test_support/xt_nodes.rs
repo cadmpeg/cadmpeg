@@ -239,27 +239,26 @@ impl XtNodes {
 
     /// An EDGE whose canonical FIN is `fin`, on `curve`.
     pub fn edge(&mut self, xmt: u16, fin: u16, curve: u16) -> &mut Self {
-        let mut record = Record::new(16, 32, xmt)
-            .reference(8, NULL)
-            .real(10, MISSING_TOLERANCE)
-            .reference(18, fin);
-        for at in [20, 22, 26, 28, 30] {
-            record = record.reference(at, NULL);
-        }
-        self.push(&record.reference(24, curve))
+        self.edge_within(xmt, fin, curve, MISSING_TOLERANCE)
     }
 
     /// A tolerant EDGE whose canonical FIN is `fin`: its curve is null and its
     /// tolerance is `tolerance` metres.
     pub fn tolerant_edge(&mut self, xmt: u16, fin: u16, tolerance: f64) -> &mut Self {
+        self.edge_within(xmt, fin, NULL, tolerance)
+    }
+
+    /// An EDGE on `curve` whose canonical FIN is `fin` and whose tolerance is
+    /// `tolerance` metres.
+    pub fn edge_within(&mut self, xmt: u16, fin: u16, curve: u16, tolerance: f64) -> &mut Self {
         let mut record = Record::new(16, 32, xmt)
             .reference(8, NULL)
             .real(10, tolerance)
             .reference(18, fin);
-        for at in [20, 22, 24, 26, 28, 30] {
+        for at in [20, 22, 26, 28, 30] {
             record = record.reference(at, NULL);
         }
-        self.push(&record)
+        self.push(&record.reference(24, curve))
     }
 
     /// A VERTEX at `point`.

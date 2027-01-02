@@ -66,7 +66,11 @@ impl ConstructionCurve {
                 })?;
             for step in 0..steps {
                 let fraction = f64::from(step) / f64::from(per_span);
-                let t = knots[span] + (knots[next_span] - knots[span]) * fraction;
+                let (Some(&knot), Some(&next_knot)) = (knots.get(span), knots.get(next_span))
+                else {
+                    return Ok(curve.pole_rows().raw_points());
+                };
+                let t = knot + (next_knot - knot) * fraction;
                 match nurbs_curve_point_at_with_basis(ctx, &curve, t, &mut basis) {
                     Ok(point) => points.push(point.get()),
                     Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
@@ -122,7 +126,12 @@ fn control_vertices(nodes: &BTreeMap<u32, Node<'_>>, curve: Node<'_>) -> Option<
     let scale = Magnification::MILLIMETERS_PER_METER.get();
     values
         .chunks_exact(3)
-        .map(|xyz| Point3::new(xyz[0] * scale, xyz[1] * scale, xyz[2] * scale))
+        .filter_map(|xyz| {
+            let [x, y, z] = xyz else {
+                return None;
+            };
+            Some(Point3::new(*x * scale, *y * scale, *z * scale))
+        })
         .map(|point| point.is_finite().then_some(point))
         .collect()
 }

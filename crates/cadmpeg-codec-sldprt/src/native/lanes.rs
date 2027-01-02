@@ -3,6 +3,7 @@ use super::SldprtNative;
 use crate::records::{FeatureInputLane, SketchInputEntity};
 use crate::resolved_features::assembly::is_supplemental_config_lane;
 use crate::resolved_features::bindings::finalize_lane_bindings;
+use crate::resolved_features::relation_records::NO_DIMENSION;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::scalar::PositiveLength;
 
@@ -210,12 +211,14 @@ fn expected_lane_pairs_impl<'a>(
         &native.feature_histories,
         &mut expected_primary_lanes,
         linear,
+        NO_DIMENSION,
     )?;
     crate::resolved_features::bindings::bind_scalar_operands(
         ctx,
         &native.feature_histories,
         &mut expected_supplemental_lanes,
         linear,
+        NO_DIMENSION,
     )?;
     for (expected_lane, actual_lane) in expected_supplemental_lanes.iter_mut().zip(
         native
@@ -224,7 +227,12 @@ fn expected_lane_pairs_impl<'a>(
             .filter(|lane| is_supplemental_config_lane(lane)),
     ) {
         restore_owners(expected_lane, actual_lane);
-        finalize_lane_bindings(&native.feature_histories, expected_lane, linear)?;
+        finalize_lane_bindings(
+            &native.feature_histories,
+            expected_lane,
+            linear,
+            NO_DIMENSION,
+        )?;
     }
     Ok(native
         .feature_input_lanes

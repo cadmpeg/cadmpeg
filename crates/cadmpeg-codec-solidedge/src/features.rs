@@ -2,6 +2,7 @@
 //! The ordered feature tree of a document (`docs/formats/solidedge.md` §4),
 //! projected as one timeline of features that state their operation family
 //! and no operands.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub(crate) mod part_copy;
 mod unlisted;
@@ -1376,7 +1377,7 @@ fn expand_hole_groups(
     loop {
         let mut changed = false;
         let built_at_pass = built;
-        let mut next = Vec::with_capacity(listed.len());
+        let mut next = Vec::new();
         for (orig_idx, entry) in listed.into_iter().enumerate() {
             if entry.kind != Kind::Group {
                 next.push(entry);
@@ -1456,7 +1457,7 @@ fn expand_hole_groups(
                             break;
                         }
                         let mut seen = BTreeSet::new();
-                        let mut rewritten = Vec::with_capacity(members.len());
+                        let mut rewritten = Vec::new();
                         for id in members.drain(..) {
                             if let Some(children) = expanded_members.get(&id) {
                                 if seen.insert(id) {

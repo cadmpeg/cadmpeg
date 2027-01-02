@@ -10,9 +10,7 @@ use super::{
 use crate::layout::shifted_cylinder_primitive_352_frame as compact;
 use crate::layout::shifted_cylinder_primitive_502_frame as expanded;
 use crate::layout::typed_cylinder_prefix as typed;
-use cadmpeg_f3d_native::bytes::{
-    take_matrix_rows, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
-};
+use cadmpeg_f3d_native::bytes::{take_matrix_rows, typed_reference_to, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::primitives::{
     DesignCylinderBodies, DesignCylinderConstruction,
@@ -226,7 +224,7 @@ fn read_typed_prologue(
         let at = ordinal
             .checked_mul(TYPED_LOCAL_REFERENCE_LEN)
             .and_then(|offset| typed::LEN.checked_add(offset))?;
-        if pair.0 == 0 || typed_local_reference(window, at) != Some(pair) {
+        if pair.0 == 0 || typed_reference_to(window, at, pair.1) != Some(pair.0) {
             return None;
         }
     }
@@ -234,12 +232,12 @@ fn read_typed_prologue(
         let at = ordinal
             .checked_mul(TYPED_LOCAL_REFERENCE_LEN)
             .and_then(|offset| typed::TYPED_REFERENCES.checked_add(offset))?;
-        if typed_local_reference(window, at) != Some(pair) {
+        if typed_reference_to(window, at, pair.1) != Some(pair.0) {
             return None;
         }
     }
-    let (reference, guid) = typed_local_reference(window, typed::TAIL_REFERENCE)?;
-    if reference == 0 || guid != TYPE_GUID_CYLINDER_TAIL {
+    let reference = typed_reference_to(window, typed::TAIL_REFERENCE, TYPE_GUID_CYLINDER_TAIL)?;
+    if reference == 0 {
         return None;
     }
     Some(ExtendedCylinderPrologue {
@@ -256,3 +254,6 @@ fn read_typed_prologue(
         },
     })
 }
+
+#[cfg(test)]
+mod tests;

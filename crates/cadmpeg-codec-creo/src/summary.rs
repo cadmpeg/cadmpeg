@@ -81,6 +81,9 @@ pub(crate) fn summarize(
         let message = message.message.clone();
         losses.push(CreoLossCode::CompressedSectionUnexpanded.note(message));
     }
+    for failure in &scan.framing.part_failures {
+        losses.push(CreoLossCode::ContainerCensus.note(failure.message.clone()));
+    }
     if let Some(loss) = classification.loss() {
         losses.push(loss);
     }

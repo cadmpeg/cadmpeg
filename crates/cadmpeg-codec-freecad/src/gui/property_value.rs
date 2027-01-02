@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 use super::techdraw::validate_gui_techdraw_list;
 use crate::drawing_formats::record_tag;
 use crate::native::property_bool_word;
-use crate::property_type::property_type;
+use crate::property_type::{property_type, StoredKind, POINTS_TAG};
 
 pub(crate) fn has_registered_property_grammar(property_name: &str, type_name: &str) -> bool {
     property_type(type_name).is_some() || is_visual_layer_list(property_name, type_name)
@@ -28,48 +28,40 @@ pub(super) fn validate_gui_property(
     if let Some(record_tag) = record_tag(type_name) {
         return validate_gui_techdraw_list(property, property_name, record_tag);
     }
+    let value = known
+        .as_ref()
+        .map_or(StoredKind::Other, |known| known.value);
+    let root_tag = known.and_then(|known| known.root);
+    let tag = root_tag.unwrap_or_default();
     match type_name {
-        "Mesh::PropertyMeshKernel" => {
-            return validate_gui_geometry_value(property, property_name, "Mesh");
-        }
-        "Points::PropertyPointKernel" => {
-            return validate_gui_geometry_value(property, property_name, "Points");
+        "Mesh::PropertyMeshKernel" | "Points::PropertyPointKernel" => {
+            return validate_gui_geometry_value(property, property_name, type_name, tag);
         }
         "App::PropertyExpressionEngine" => {
             return validate_gui_expression_engine(property, property_name);
         }
         "Materials::PropertyMaterial" => {
-            return validate_gui_attribute_value(
-                property,
-                property_name,
-                "PropertyMaterial",
-                "uuid",
-            );
+            return validate_gui_attribute_value(property, property_name, tag, "uuid");
         }
         "Part::PropertyPartShape" => {
             return validate_gui_part_shape(property, property_name);
         }
         "Part::PropertyGeometryList" => {
-            return validate_gui_tagged_list(property, property_name, "GeometryList", "Geometry");
+            return validate_gui_tagged_list(property, property_name, tag, "Geometry");
         }
         "Part::PropertyFilletEdges" => {
-            return validate_gui_attribute_value(property, property_name, "FilletEdges", "file");
+            return validate_gui_attribute_value(property, property_name, tag, "file");
         }
         "Part::PropertyTopoShapeList" => {
-            return validate_gui_shape_list(property, property_name);
+            return validate_gui_shape_list(property, property_name, tag);
         }
         "Sketcher::PropertyConstraintList" => {
-            return validate_gui_tagged_list(
-                property,
-                property_name,
-                "ConstraintList",
-                "Constrain",
-            );
+            return validate_gui_tagged_list(property, property_name, tag, "Constrain");
         }
         "Part::PropertyShapeHistory" | "Part::PropertyShapeCache" => return Ok(()),
         _ => {}
     }
-    let Some(expected_tag) = known.and_then(|known| known.root) else {
+    let Some(expected_tag) = root_tag else {
         return Ok(());
     };
     let mut roots = property.children().filter(roxmltree::Node::is_element);
@@ -92,15 +84,15 @@ pub(super) fn validate_gui_property(
             ))
         })
     };
-    match expected_tag {
-        "Bool" => {
+    match value {
+        StoredKind::Boolean => {
             if property_bool_word(scalar("value")?).is_none() {
                 return Err(CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid Boolean"
                 )));
             }
         }
-        "Integer" => {
+        StoredKind::Integer | StoredKind::Enumeration => {
             scalar("value")?.parse::<i64>().map_err(|_| {
                 CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid integer"
@@ -109,14 +101,16 @@ pub(super) fn validate_gui_property(
             if is_gui_integer_constraint_type(type_name) {
                 validate_gui_constraint_attributes(root, property_name, true)?;
             }
-            if type_name == "App::PropertyEnumeration" {
+            if value == StoredKind::Enumeration {
                 return crate::enumeration::check(property).map_err(|fault| {
                     CodecError::malformed(format_args!("GUI property {property_name} {fault}"))
                 });
             }
         }
-        "Float" => {
-            if crate::native::parse_finite(scalar("value")?).is_none() {
+        StoredKind::Number | StoredKind::Quantity(_) => {
+            // A size that is no number is reported by the appearance, not refused here.
+            let size = matches!(property_name, "LineWidth" | "PointSize");
+            if crate::native::parse_finite(scalar("value")?).is_none() && !size {
                 return Err(CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid or non-finite float"
                 )));
@@ -125,53 +119,49 @@ pub(super) fn validate_gui_property(
                 validate_gui_constraint_attributes(root, property_name, false)?;
             }
         }
-        "String" | "Python" | "ColorList" | "MaterialList" => {
-            let attribute = if matches!(expected_tag, "ColorList" | "MaterialList") {
-                "file"
-            } else {
-                "value"
-            };
-            scalar(attribute)?;
-            if matches!(expected_tag, "ColorList" | "MaterialList") && has_nested_gui_elements(root)
+        StoredKind::Text | StoredKind::PythonObject => {
+            scalar("value")?;
+        }
+        StoredKind::PersistentObject => {
+            scalar("value")?;
+            if has_more_roots
+                || !second_root.is_some_and(|node| node.has_tag_name("PersistentObject"))
             {
+                return Err(CodecError::malformed(format_args!(
+                    "GUI property {property_name} has an invalid persistent-object envelope"
+                )));
+            }
+            return Ok(());
+        }
+        StoredKind::MaterialList => {
+            scalar("file")?;
+            if has_nested_gui_elements(root) {
                 return Err(gui_nested_value_error(property_name, expected_tag));
             }
-            if type_name == "App::PropertyPersistentObject" {
-                if has_more_roots
-                    || !second_root.is_some_and(|node| node.has_tag_name("PersistentObject"))
-                {
-                    return Err(CodecError::malformed(format_args!(
-                        "GUI property {property_name} has an invalid persistent-object envelope"
-                    )));
-                }
-                return Ok(());
-            }
-            if expected_tag == "MaterialList" {
-                let version = root
-                    .attribute("version")
-                    .map(str::parse::<u32>)
-                    .transpose()
-                    .map_err(|_| {
-                        CodecError::malformed(format_args!(
-                            "GUI property {property_name} has an invalid material-list version"
-                        ))
-                    })?
-                    .unwrap_or(0);
-                if version > 3 {
-                    return Err(CodecError::NotImplemented(format!(
-                        "FCStd GUI material-list version {version}"
-                    )));
-                }
+            let version = root
+                .attribute("version")
+                .map(str::parse::<u32>)
+                .transpose()
+                .map_err(|_| {
+                    CodecError::malformed(format_args!(
+                        "GUI property {property_name} has an invalid material-list version"
+                    ))
+                })?
+                .unwrap_or(0);
+            if version > 3 {
+                return Err(CodecError::NotImplemented(format!(
+                    "FCStd GUI material-list version {version}"
+                )));
             }
         }
-        "PropertyColor" => {
+        StoredKind::Color => {
             scalar("value")?.parse::<u32>().map_err(|_| {
                 CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid color"
                 ))
             })?;
         }
-        "PropertyVector" => {
+        StoredKind::Vector => {
             let mut values = [scalar("valueX")?, scalar("valueY")?, scalar("valueZ")?].into_iter();
             if crate::facts::vector_components(|_| values.next()).is_none() {
                 return Err(CodecError::malformed(format_args!(
@@ -179,8 +169,8 @@ pub(super) fn validate_gui_property(
                 )));
             }
         }
-        "PropertyMaterial" => validate_gui_material(root, property_name)?,
-        "BoolList" => {
+        StoredKind::Material => validate_gui_material(root, property_name)?,
+        StoredKind::BoolList => {
             if !scalar("value")?
                 .bytes()
                 .all(|byte| matches!(byte, b'0' | b'1'))
@@ -193,11 +183,11 @@ pub(super) fn validate_gui_property(
                 return Err(gui_nested_value_error(property_name, "BoolList"));
             }
         }
-        "StringList" => validate_gui_string_list(root, property_name)?,
-        "IntegerList" => validate_gui_integer_list(root, property_name, false)?,
-        "IntegerSet" => validate_gui_integer_list(root, property_name, true)?,
-        "Map" => validate_gui_map(root, property_name)?,
-        "PropertyMatrix" => {
+        StoredKind::StringList => validate_gui_string_list(root, property_name)?,
+        StoredKind::IntegerList => validate_gui_integer_list(root, property_name, false)?,
+        StoredKind::IntegerSet => validate_gui_integer_list(root, property_name, true)?,
+        StoredKind::Map => validate_gui_map(root, property_name)?,
+        StoredKind::Matrix => {
             for row in 1..=4 {
                 for column in 1..=4 {
                     let attribute = format!("a{row}{column}");
@@ -205,22 +195,19 @@ pub(super) fn validate_gui_property(
                 }
             }
         }
-        "PropertyPlacement" => validate_gui_placement(root, property_name)?,
-        "PropertyRotation" => {
+        StoredKind::Placement => validate_gui_placement(root, property_name)?,
+        StoredKind::Rotation => {
             for attribute in ["A", "Ox", "Oy", "Oz"] {
                 require_finite_attribute(root, property_name, "rotation", attribute)?;
             }
         }
-        "Uuid" | "Path" => {
-            scalar("value")?;
-        }
-        "FloatList" | "VectorList" | "PlacementList" => {
+        StoredKind::SideList => {
             scalar("file")?;
             if has_nested_gui_elements(root) {
                 return Err(gui_nested_value_error(property_name, expected_tag));
             }
         }
-        "FileIncluded" => {
+        StoredKind::FileIncluded => {
             let has_file = root.attribute("file").is_some();
             let has_data = root.attribute("data").is_some();
             if has_file == has_data {
@@ -232,7 +219,7 @@ pub(super) fn validate_gui_property(
                 return Err(gui_nested_value_error(property_name, "FileIncluded"));
             }
         }
-        _ => {}
+        StoredKind::Other => {}
     }
     if second_root.is_some() {
         return Err(CodecError::malformed(format_args!(
@@ -484,6 +471,7 @@ fn is_visual_layer_list(property_name: &str, type_name: &str) -> bool {
 fn validate_gui_geometry_value(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
+    type_name: &str,
     expected_tag: &str,
 ) -> Result<(), CodecError> {
     let root = crate::persistence::sole_tagged_element(
@@ -497,7 +485,9 @@ fn validate_gui_geometry_value(
         .filter(roxmltree::Node::is_element)
         .flat_map(|node| {
             node.attributes()
-                .filter(|attribute| matches!(attribute.name(), "file" | "File"))
+                .filter(|attribute| {
+                    crate::persistence::matches_side_entry(Some(type_name), attribute.name())
+                })
                 .map(move |attribute| (node, attribute.value()))
         })
         .filter(|(_, value)| !value.is_empty())
@@ -515,7 +505,7 @@ fn validate_gui_geometry_value(
             "GUI property {property_name} {expected_tag} has an unowned side-entry reference"
         )));
     }
-    if expected_tag == "Points" {
+    if expected_tag == POINTS_TAG {
         validate_gui_points_transform(root, property_name)?;
     }
     Ok(())
@@ -663,7 +653,7 @@ fn validate_gui_part_shape(
 ) -> Result<(), CodecError> {
     let mut roots = property.children().filter(roxmltree::Node::is_element);
     let first = roots.next();
-    if first.is_none_or(|root| root.has_tag_name("Part"))
+    if first.is_none_or(|root| root.has_tag_name(crate::property_type::PART_SHAPE_TAG))
         && roots.all(|root| root.has_tag_name("ElementMap"))
     {
         return Ok(());
@@ -676,13 +666,14 @@ fn validate_gui_part_shape(
 fn validate_gui_shape_list(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
+    tag: &str,
 ) -> Result<(), CodecError> {
     let root = crate::persistence::sole_tagged_element(
         property,
-        "ShapeList",
+        tag,
         format_args!("GUI property {property_name}"),
     )?;
-    validate_gui_records(root, property_name, "ShapeList", "record", |shape| {
+    validate_gui_records(root, property_name, tag, "record", |shape| {
         !shape.has_tag_name("TopoShape")
             || (shape.attribute("file").is_none()
                 && shape.attribute("binary").is_none()

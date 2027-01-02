@@ -7,7 +7,7 @@
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
@@ -876,10 +876,10 @@ pub(crate) fn emit_tolerance(
             .unwrap_or_else(|| {
                 let fallback_name = cadmpeg_core::text::NonBlankString::new(first_raw.trim())
                     .unwrap_or_else(|| cadmpeg_core::nonblank_const!("fcf"));
-                GeometricToleranceKind::Native(NativeName {
-                    codec: cadmpeg_core::codec_id!("dwg"),
-                    value: NativeNameValue::Text(fallback_name),
-                })
+                GeometricToleranceKind::Native(NativeName::text(
+                    cadmpeg_core::codec_id!("dwg"),
+                    fallback_name,
+                ))
             });
 
         // Parse tolerance zone value + zone form + material modifier from compartment 1.

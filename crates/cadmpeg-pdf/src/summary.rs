@@ -2,6 +2,7 @@
 //! Container-summary entries and notes for the parts of a PDF document that do
 //! not depend on the 3D model format.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 

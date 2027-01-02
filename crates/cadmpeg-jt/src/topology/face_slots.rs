@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered vertex slot table for one dual face during topology reconstruction.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;

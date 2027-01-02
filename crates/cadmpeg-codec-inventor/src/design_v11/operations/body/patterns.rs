@@ -126,24 +126,23 @@ pub(in crate::design_v11::operations) fn from_record(
                     change: new::InstanceChange::Skipped,
                 });
             }
-            PatternLayout::Linear(LinearLayout {
-                second: second
-                    .as_ref()
-                    .map(|value| -> Projected<_> {
-                        Ok(LinearRun {
-                            direction: swept::direction(value.direction)?,
-                            run: run(
-                                value.spacing,
-                                value.count,
-                                value.count_parameter.as_ref(),
-                                value.symmetric,
-                                value.whole_length,
-                            )?,
-                        })
+            let second = second
+                .as_ref()
+                .map(|value| -> Projected<_> {
+                    Ok(LinearRun {
+                        direction: swept::direction(value.direction)?,
+                        run: run(
+                            value.spacing,
+                            value.count,
+                            value.count_parameter.as_ref(),
+                            value.symmetric,
+                            value.whole_length,
+                        )?,
                     })
-                    .transpose()?,
-                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
-                ..LinearLayout::new(LinearRun {
+                })
+                .transpose()?;
+            PatternLayout::Linear(LinearLayout::repeating(
+                LinearRun {
                     direction: swept::direction(
                         direction.ok_or("the pattern direction is absent")?,
                     )?,
@@ -154,8 +153,9 @@ pub(in crate::design_v11::operations) fn from_record(
                         *symmetric,
                         *whole_length,
                     )?,
-                })
-            })
+                },
+                second,
+            ))
         }
         PatternLaw::Circular {
             origin,
