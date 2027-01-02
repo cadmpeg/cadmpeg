@@ -304,7 +304,7 @@ fn clamp_unit_checked(v: f64) -> Option<(f64, bool)> {
     if !v.is_finite() {
         return None;
     }
-    let clamped = v < -UNIT_NOISE_EPS || v > 1.0 + UNIT_NOISE_EPS;
+    let clamped = !(-UNIT_NOISE_EPS..=1.0 + UNIT_NOISE_EPS).contains(&v);
     Some((v.clamp(0.0, 1.0), clamped))
 }
 

@@ -487,6 +487,7 @@ fn missing_child_and_duplicate_lsg_object_ids_are_reported() {
     push_element(&mut lsg, GROUP_NODE_TYPE, 1, 7, &first);
     push_element(&mut lsg, GROUP_NODE_TYPE, 1, 7, &second);
     push_end_marker(&mut lsg);
+    push_end_marker(&mut lsg);
     lsg.extend_from_slice(&encode_property_table(&[]));
 
     let doc = build_jt_document(
@@ -522,6 +523,7 @@ fn duplicate_segment_guid_and_property_table_entry_are_reported() {
     let mut lsg = Vec::new();
     let root = jt9_group_node(0, &[], &[]);
     push_element(&mut lsg, GROUP_NODE_TYPE, 1, 1, &root);
+    push_end_marker(&mut lsg);
     push_end_marker(&mut lsg);
     lsg.extend_from_slice(&encode_property_table(&[(1, &[(2, 3)]), (1, &[(4, 5)])]));
 
@@ -578,6 +580,7 @@ fn unique_lsg_records_and_segments_emit_no_duplicate_loss() {
     let child = jt9_group_node(0, &[], &[]);
     push_element(&mut lsg, GROUP_NODE_TYPE, 1, 1, &root);
     push_element(&mut lsg, GROUP_NODE_TYPE, 1, 2, &child);
+    push_end_marker(&mut lsg);
     push_end_marker(&mut lsg);
     lsg.extend_from_slice(&encode_property_table(&[(1, &[(2, 3)]), (2, &[(4, 5)])]));
 

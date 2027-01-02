@@ -236,9 +236,7 @@ fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
     let start = vector(bytes, at.checked_add(LINE_START)?)?;
     let direction = vector(bytes, at.checked_add(LINE_DIRECTION)?)?;
     let length = View::f64_le_at(bytes, at.checked_add(LINE_LENGTH)?)?;
-    if unit_axis(direction, EPS_DIRECTION_UNIT).is_none() {
-        return None;
-    }
+    unit_axis(direction, EPS_DIRECTION_UNIT)?;
     let length_mm = crate::units::positive_mm(length, "edge line length").ok()?;
     Some(EdgeLine {
         start: start.scale(MM_PER_M),

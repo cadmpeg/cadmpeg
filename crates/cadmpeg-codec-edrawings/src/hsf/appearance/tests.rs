@@ -1923,7 +1923,7 @@ fn out_of_range_colour_sets_clamped_flag_while_rounding_noise_does_not() {
         },
         Vec::new(),
     );
-    assert!(clamped.colour_clamped);
+    assert!(clamped.colour_clamped.is_some());
     let noise = resolve_appearance(
         LayerInputs {
             display_state: Some((Some([1.0 + 1e-7, -1e-7, 0.5]), Some(0.0))),
@@ -1931,5 +1931,5 @@ fn out_of_range_colour_sets_clamped_flag_while_rounding_noise_does_not() {
         },
         Vec::new(),
     );
-    assert!(!noise.colour_clamped);
+    assert!(noise.colour_clamped.is_none());
 }

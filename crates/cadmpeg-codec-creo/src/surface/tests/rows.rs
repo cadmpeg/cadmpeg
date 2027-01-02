@@ -50,7 +50,12 @@ fn decode_reports_rows_that_share_one_surface_id() {
     payload.extend_from_slice(&[7, 0x24, 5, 0x01, 0, 0, 0x0f, 0xe3]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = crate::test_support::decode_section("ND:0:VisibGeom:0", payload);
+    let prt = crate::test_support::build_prt("c", &[("ND:0:VisibGeom:0", payload.clone())]);
+    let base = prt
+        .windows(payload.len())
+        .position(|w| w == payload.as_slice())
+        .expect("section payload offset in fixture");
+    let result = crate::test_support::decode_prt(&prt);
     let repeated: Vec<_> = result
         .report()
         .losses
@@ -59,8 +64,20 @@ fn decode_reports_rows_that_share_one_surface_id() {
         .collect();
     assert_eq!(repeated.len(), 1);
     assert!(repeated[0].message.contains("has 2 rows"));
-    assert!(repeated[0].message.contains("id 7 at byte 12"));
-    assert!(repeated[0].message.contains("id 7 at byte 20"));
+    assert!(
+        repeated[0]
+            .message
+            .contains(&format!("id 7 at byte {}", base + 12)),
+        "{}",
+        repeated[0].message
+    );
+    assert!(
+        repeated[0]
+            .message
+            .contains(&format!("id 7 at byte {}", base + 20)),
+        "{}",
+        repeated[0].message
+    );
 }
 
 #[test]

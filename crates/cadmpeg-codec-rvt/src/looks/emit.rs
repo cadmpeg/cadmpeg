@@ -22,6 +22,8 @@ use crate::ids::{self, DocKey};
 use crate::loss::RvtLossCode;
 use crate::model::{MaterialEntry, PropertySetEntry, RvtModel};
 
+const UNIT_NOISE_EPS: f64 = 1e-6;
+
 fn push_prop(app: &mut Appearance, key: &str, value: f64) {
     if let (Some(k), Some(v)) = (NonBlankString::new(key), FiniteReal::new(value)) {
         app.properties.insert(k, v);
@@ -77,7 +79,6 @@ pub(crate) fn emit_looks_ir(
         app.schema = Some("RevitMaterial".to_owned());
 
         let mut out_of_range = false;
-        const UNIT_NOISE_EPS: f64 = 1e-6;
         let mut unit = |value: f64| {
             let finite_near_unit =
                 value.is_finite() && (-UNIT_NOISE_EPS..=1.0 + UNIT_NOISE_EPS).contains(&value);

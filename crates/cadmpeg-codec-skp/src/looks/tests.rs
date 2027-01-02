@@ -285,7 +285,7 @@ fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
     workflow_one.entity_id = 15;
     workflow_one.name = "RoughOnly".to_owned();
     workflow_one.xml = Some(
-        r#"<materialDocument><mat:material name="RoughOnly" workflow="1"><mat:pbrMR xScale="1" yScale="1"><mat:enable_metalness>0</mat:enable_metalness><mat:enable_roughness>1</mat:enable_roughness><mat:metallicFactor>1</mat:metallicFactor><mat:roughnessFactor>0.4</mat:roughnessFactor></mat:pbrMR></mat:material></materialDocument>"#
+        r#"<materialDocument xmlns:mat="http://example.invalid/mat"><mat:material name="RoughOnly" workflow="1"><mat:pbrMR xScale="1" yScale="1"><mat:enable_metalness>0</mat:enable_metalness><mat:enable_roughness>1</mat:enable_roughness><mat:metallicFactor>1</mat:metallicFactor><mat:roughnessFactor>0.4</mat:roughnessFactor></mat:pbrMR></mat:material></materialDocument>"#
             .to_owned(),
     );
     workflow_one.pbr = Some(PbrProperties {
@@ -1168,7 +1168,7 @@ fn unreadable_pbr_base_color_factor_is_reported() {
     let mat = &mut model.materials[mat_idx.index()];
     mat.pbr = Some(PbrProperties::default());
     mat.xml = Some(
-        r#"<materialDocument><mat:material name="BadColor" workflow="1"><mat:pbrMR><mat:baseColorFactor>999999999999</mat:baseColorFactor></mat:pbrMR></mat:material></materialDocument>"#
+        r#"<materialDocument xmlns:mat="http://example.invalid/mat"><mat:material name="BadColor" workflow="1"><mat:pbrMR><mat:baseColorFactor>999999999999</mat:baseColorFactor></mat:pbrMR></mat:material></materialDocument>"#
             .to_owned(),
     );
 
@@ -1203,7 +1203,7 @@ fn unreadable_pbr_xml_fields_without_pbr_struct_are_reported() {
     let mat = &mut model.materials[mat_idx.index()];
     mat.pbr = None;
     mat.xml = Some(
-        r#"<materialDocument><mat:material name="NoPbrStruct" workflow="1"><mat:pbrMR xScale="bad" yScale="nan"><mat:baseColorFactor>nope</mat:baseColorFactor></mat:pbrMR></mat:material></materialDocument>"#
+        r#"<materialDocument xmlns:mat="http://example.invalid/mat"><mat:material name="NoPbrStruct" workflow="1"><mat:pbrMR xScale="bad" yScale="nan"><mat:baseColorFactor>nope</mat:baseColorFactor></mat:pbrMR></mat:material></materialDocument>"#
             .to_owned(),
     );
 
@@ -1243,7 +1243,7 @@ fn empty_pbr_xml_attributes_and_base_color_factor_stay_silent() {
     let mat = &mut model.materials[mat_idx.index()];
     mat.pbr = None;
     mat.xml = Some(
-        r#"<materialDocument><mat:material name="EmptyPbrXml" workflow="1"><mat:pbrMR xScale="" yScale="  "><mat:baseColorFactor/></mat:pbrMR></mat:material></materialDocument>"#
+        r#"<materialDocument xmlns:mat="http://example.invalid/mat"><mat:material name="EmptyPbrXml" workflow="1"><mat:pbrMR xScale="" yScale="  "><mat:baseColorFactor/></mat:pbrMR></mat:material></materialDocument>"#
             .to_owned(),
     );
 

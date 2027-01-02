@@ -548,7 +548,11 @@ fn resolves_token_backrefs_and_graph_traversal_helpers() {
 #[test]
 fn decode_graph_without_context_refuses_malformed_utf16le() {
     let mut sb = crate::test_support::SchemaBuilder::new(true);
-    let str_tag = sb.add_class("StrNode", 0, &[("m_text", 0x0b_u32, None)]);
+    let str_tag = sb.add_class(
+        "StrNode",
+        0,
+        &[("m_text", 0x08_u32 | (0x60_u32 << 8), None)],
+    );
     let schema = crate::schema::parse(None, &sb.finish())
         .expect("no fatal")
         .expect("schema");
@@ -566,7 +570,11 @@ fn decode_graph_without_context_refuses_malformed_utf16le() {
 #[test]
 fn decode_graph_without_context_accepts_empty_and_valid_utf16le() {
     let mut sb = crate::test_support::SchemaBuilder::new(true);
-    let str_tag = sb.add_class("StrNode", 0, &[("m_text", 0x0b_u32, None)]);
+    let str_tag = sb.add_class(
+        "StrNode",
+        0,
+        &[("m_text", 0x08_u32 | (0x60_u32 << 8), None)],
+    );
     let schema = crate::schema::parse(None, &sb.finish())
         .expect("no fatal")
         .expect("schema");

@@ -154,7 +154,7 @@ pub(super) struct ResolvedAppearance {
     locked: bool,
     has_override_colour: bool,
     has_transmission: bool,
-    colour_clamped: bool,
+    colour_clamped: Option<[f64; 4]>,
 }
 
 fn appearances_differ(a: &ResolvedAppearance, b: &ResolvedAppearance) -> bool {
@@ -321,7 +321,7 @@ impl<'a> AppearanceContext<'a> {
                     locked: false,
                     has_override_colour: false,
                     has_transmission: false,
-                    colour_clamped: false,
+                    colour_clamped: None,
                 },
                 slot_groups: BTreeMap::new(),
                 group_apps: Vec::new(),
@@ -742,15 +742,14 @@ fn resolve_appearance(layers: LayerInputs<'_>, textures: Vec<TextureRef>) -> Res
         || layer_transmission(layers.sub, layers.sub_xml, false).is_some()
         || layer_transmission(layers.body, layers.body_xml, false).is_some();
 
-    let mut colour_clamped = false;
+    let mut colour_clamped = None;
     let base_color = rgb.and_then(|[r, g, b]| {
         const UNIT_NOISE_EPS: f64 = 1e-6;
         let raw = [r, g, b, scope_transmission.unwrap_or(0.0)];
-        if raw
-            .iter()
-            .any(|&part| !part.is_finite() || part < -UNIT_NOISE_EPS || part > 1.0 + UNIT_NOISE_EPS)
-        {
-            colour_clamped = true;
+        if raw.iter().any(|&part| {
+            !part.is_finite() || !(-UNIT_NOISE_EPS..=1.0 + UNIT_NOISE_EPS).contains(&part)
+        }) {
+            colour_clamped = Some(raw);
         }
         let [r, g, b, transmission] = raw.map(|part| part.clamp(0.0, 1.0));
         Color::new(r, g, b, transmission).map(Color::invert_alpha)
@@ -2165,7 +2164,7 @@ impl Emitter {
             textures: resolved.textures.clone(),
             ..Appearance::new(id.clone())
         });
-        if resolved.colour_clamped {
+        if resolved.colour_clamped.is_some() {
             bump(
                 &mut self.clamped_colours,
                 "clamped appearance colour count overflow",

@@ -1674,7 +1674,7 @@ mod tests {
             assert!(unread, "{raw} must report unreadable");
         }
         let mut absent = BTreeMap::new();
-        absent.insert("UISerialization".to_owned(), r#"{}"#.to_owned());
+        absent.insert("UISerialization".to_owned(), "{}".to_owned());
         assert_eq!(super::parse_document_units(&absent), (None, false));
         absent.insert(
             "UISerialization".to_owned(),

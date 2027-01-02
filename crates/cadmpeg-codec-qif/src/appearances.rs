@@ -181,8 +181,7 @@ pub(crate) fn lower_appearances(
             Some(t) => {
                 let raw_alpha = 1.0 - t;
                 if !raw_alpha.is_finite()
-                    || raw_alpha < -UNIT_NOISE_EPS
-                    || raw_alpha > 1.0 + UNIT_NOISE_EPS
+                    || !(-UNIT_NOISE_EPS..=1.0 + UNIT_NOISE_EPS).contains(&raw_alpha)
                 {
                     losses.push(crate::loss::QifLossCode::AppearanceUnreadable.note(format!(
                         "appearance id={} states out-of-range transparency {t}; clamped to 0..=1",
@@ -233,6 +232,55 @@ pub(crate) fn lower_appearances(
         binding.precedence = precedence;
         binding.source_entity_id = Some(spec.qif_id.to_string());
         ir.model.appearance_bindings.push(binding);
+    }
+}
+
+fn resolve_target_and_precedence(
+    spec: &QifAppearanceSpec,
+    ctx: &AppearanceLowerCtx<'_>,
+) -> Option<(AppearanceTarget, Option<AppearancePrecedence>)> {
+    match spec.kind {
+        QifAppearanceKind::Face => {
+            let face_id = ctx.topo_map.faces.get(&spec.qif_id)?;
+            Some((AppearanceTarget::Face(face_id.clone()), None))
+        }
+        QifAppearanceKind::Body => {
+            let body_id = ctx.topo_map.bodies.get(&spec.qif_id)?;
+            Some((AppearanceTarget::Body(body_id.clone()), None))
+        }
+        QifAppearanceKind::SurfaceMesh => {
+            ctx.emitted_surface_meshes.contains(&spec.qif_id).then(|| {
+                (
+                    AppearanceTarget::Tessellation(ids::surface_mesh(spec.qif_id)),
+                    None,
+                )
+            })
+        }
+        QifAppearanceKind::FaceMesh => ctx.emitted_face_meshes.contains(&spec.qif_id).then(|| {
+            (
+                AppearanceTarget::Tessellation(ids::face_mesh(spec.qif_id)),
+                None,
+            )
+        }),
+        QifAppearanceKind::Part => {
+            let def_id = ids::part(spec.qif_id);
+            let def = ctx.defs_by_id.get(&def_id)?;
+            let precedence = (!def.occurrences.is_empty()).then_some(AppearancePrecedence::Outer);
+            Some((AppearanceTarget::Definition(def_id), precedence))
+        }
+        QifAppearanceKind::Assembly => {
+            let def_id = ids::assembly(spec.qif_id);
+            let def = ctx.defs_by_id.get(&def_id)?;
+            let precedence = (!def.occurrences.is_empty()).then_some(AppearancePrecedence::Outer);
+            Some((AppearanceTarget::Definition(def_id), precedence))
+        }
+        QifAppearanceKind::Component => {
+            let occ_id = ids::component_occurrence(spec.qif_id);
+            ctx.emitted_occurrences.contains(&occ_id).then_some((
+                AppearanceTarget::Occurrence(occ_id),
+                Some(AppearancePrecedence::Outer),
+            ))
+        }
     }
 }
 
@@ -339,54 +387,5 @@ mod tests {
         let mut losses = Vec::new();
         lower_appearances(&inv, &ctx, &mut ir, &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
-    }
-}
-
-fn resolve_target_and_precedence(
-    spec: &QifAppearanceSpec,
-    ctx: &AppearanceLowerCtx<'_>,
-) -> Option<(AppearanceTarget, Option<AppearancePrecedence>)> {
-    match spec.kind {
-        QifAppearanceKind::Face => {
-            let face_id = ctx.topo_map.faces.get(&spec.qif_id)?;
-            Some((AppearanceTarget::Face(face_id.clone()), None))
-        }
-        QifAppearanceKind::Body => {
-            let body_id = ctx.topo_map.bodies.get(&spec.qif_id)?;
-            Some((AppearanceTarget::Body(body_id.clone()), None))
-        }
-        QifAppearanceKind::SurfaceMesh => {
-            ctx.emitted_surface_meshes.contains(&spec.qif_id).then(|| {
-                (
-                    AppearanceTarget::Tessellation(ids::surface_mesh(spec.qif_id)),
-                    None,
-                )
-            })
-        }
-        QifAppearanceKind::FaceMesh => ctx.emitted_face_meshes.contains(&spec.qif_id).then(|| {
-            (
-                AppearanceTarget::Tessellation(ids::face_mesh(spec.qif_id)),
-                None,
-            )
-        }),
-        QifAppearanceKind::Part => {
-            let def_id = ids::part(spec.qif_id);
-            let def = ctx.defs_by_id.get(&def_id)?;
-            let precedence = (!def.occurrences.is_empty()).then_some(AppearancePrecedence::Outer);
-            Some((AppearanceTarget::Definition(def_id), precedence))
-        }
-        QifAppearanceKind::Assembly => {
-            let def_id = ids::assembly(spec.qif_id);
-            let def = ctx.defs_by_id.get(&def_id)?;
-            let precedence = (!def.occurrences.is_empty()).then_some(AppearancePrecedence::Outer);
-            Some((AppearanceTarget::Definition(def_id), precedence))
-        }
-        QifAppearanceKind::Component => {
-            let occ_id = ids::component_occurrence(spec.qif_id);
-            ctx.emitted_occurrences.contains(&occ_id).then_some((
-                AppearanceTarget::Occurrence(occ_id),
-                Some(AppearancePrecedence::Outer),
-            ))
-        }
     }
 }
