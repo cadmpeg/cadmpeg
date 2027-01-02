@@ -695,6 +695,7 @@ fn refuses_oversized_logical_section_before_allocating() {
         gap_count: 0,
         directory_loaded: true,
         losses: Vec::new(),
+        given_up: Vec::new(),
     };
     let work = WorkBudget::new(2 * 1024 * 1024);
     let mut losses = Vec::new();

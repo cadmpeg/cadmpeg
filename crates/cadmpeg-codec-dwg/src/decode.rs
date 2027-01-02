@@ -211,9 +211,9 @@ pub(crate) fn decode(
         return decode_legacy(ctx, token, root, version, &work);
     }
 
-    let opened = container::open(ctx, root, !ctx.container_only(), &work)?;
+    let mut opened = container::open(ctx, root, !ctx.container_only(), &work)?;
     let mut losses = opened.losses.clone();
-    let mut given_up = opened.given_up;
+    let mut given_up = std::mem::take(&mut opened.given_up);
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
     let declared = container::declared_entries(&opened.header);
     let mut ir = CadIr::empty();
