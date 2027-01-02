@@ -429,7 +429,7 @@ arenas! {
     transform_hints: table, source_only, RootOnly;
     vertex_ownerships: table, source_only, RootOnly;
     wire_topologies: table, source_only, RootOnly;
-    xref_designs: table, source_only, UntilStandalone;
+    xref_designs: table, source_only, RootOnly, UntilStandalone;
     xref_references: table, linked(|r| &r.id);
 }
 
