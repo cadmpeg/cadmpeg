@@ -794,6 +794,7 @@ fn fit_recovered_ends(
         .copied()
         .filter(|&i| {
             patches[i].recovery.endpoint_vertex_shift > 0.
+                || patches[i].recovery.wide_edge
                 || matches!(patches[i].surface_fit, Some(SheetSurfaceFit::Extrusion))
         })
         .flat_map(|i| &patches[i].sides)

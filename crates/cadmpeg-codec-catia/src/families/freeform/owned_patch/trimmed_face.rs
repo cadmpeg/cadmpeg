@@ -98,6 +98,7 @@ struct Trim {
     alternate_line: Option<LinePcurve>,
     bound_origin_alternative: bool,
     symmetric_line: bool,
+    map_encoding: Option<crate::wire::bytes::AllocationReferenceEncoding>,
     inferred_accuracy: Option<InferredEdgeAccuracy>,
 }
 
@@ -1330,6 +1331,7 @@ where
             alternate_line,
             bound_origin_alternative,
             symmetric_line,
+            map_encoding: curve_map_ref.map(|reference| reference.encoding),
             inferred_accuracy,
         })
     }
@@ -1980,6 +1982,15 @@ fn clamp_chart(carrier: &Carrier<'_>, [u, v]: [f64; 2]) -> Option<[f64; 2]> {
     } else {
         CHART_SLACK
     };
+    if let Carrier::Cylinder(cylinder) = carrier {
+        let [theta, z] = carrier.point([u, v]);
+        let [bounded, _] = carrier.point([u.clamp(lo, hi), v]);
+        if (u < lo - CHART_SLACK || u > hi + CHART_SLACK)
+            && (theta - bounded).abs() * cylinder.surface.radius().get() <= GAP_MM
+        {
+            return Some([theta, z]);
+        }
+    }
     if u < lo - CHART_SLACK || u > hi + CHART_SLACK || v < v_lo - v_slack || v > v_hi + v_slack {
         return None;
     }
@@ -2855,6 +2866,24 @@ fn fit_ring(
                     trims[i].stations[usize::from(topological[i])],
                     trims[j].stations[usize::from(!topological[j])],
                 ];
+                if matches!(carrier, Carrier::Cylinder(_))
+                    && !trims[i].pcurve.is_line()
+                    && !trims[j].pcurve.is_line()
+                    && trims[i].primary_stations[usize::from(topological[i])].is_some()
+                    && trims[j].primary_stations[usize::from(!topological[j])].is_some()
+                {
+                    if let Some(pair) =
+                        joint_recovery::cylinder_join([&trims[i], &trims[j]], stations, site)
+                    {
+                        let gap =
+                            site(trims[i].uv(pair[0])?)?.distance(site(trims[j].uv(pair[1])?)?);
+                        if gap > GAP_MM {
+                            paired_vertices.insert(trims[i].vertices[usize::from(topological[i])]);
+                            endpoint_vertex_shift = endpoint_vertex_shift.max(gap * 0.5);
+                            return Some(pair);
+                        }
+                    }
+                }
                 let candidate = witnessed(i, j)
                     .or_else(|| {
                         let pair = joint_recovery::primary_spline_join(
@@ -2961,11 +2990,17 @@ fn fit_ring(
                         )
                     });
                 candidate.or_else(|| {
-                    if !recover || !matches!(carrier, Carrier::Plane(_)) {
+                    if !recover {
                         return None;
                     }
-                    let pair =
-                        joint_recovery::planar_split([&trims[i], &trims[j]], stations, site)?;
+                    let sides = [&trims[i], &trims[j]];
+                    let pair = match carrier {
+                        Carrier::Cylinder(_) => {
+                            joint_recovery::cylinder_join(sides, stations, site)?
+                        }
+                        Carrier::Plane(_) => joint_recovery::planar_split(sides, stations, site)?,
+                        _ => return None,
+                    };
                     let a = site(trims[i].uv(pair[0])?)?;
                     let b = site(trims[j].uv(pair[1])?)?;
                     endpoint_vertex_shift = endpoint_vertex_shift.max(a.distance(b) * 0.5);
@@ -3290,6 +3325,10 @@ fn fit_ring(
         inner_starts: Vec::new(),
         recovery: super::SheetBoundaryRecovery {
             untransferred_plane_bounds,
+            wide_edge: trims.iter().any(|trim| {
+                trim.map_encoding
+                    == Some(crate::wire::bytes::AllocationReferenceEncoding::TaggedU24)
+            }),
             rolling_extension_mm,
             endpoint_vertex_shift,
             spherical_station_shift_mm,

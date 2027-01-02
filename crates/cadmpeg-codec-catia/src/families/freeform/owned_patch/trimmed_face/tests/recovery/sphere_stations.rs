@@ -58,6 +58,7 @@ fn split_spherical_cap() -> DecodedFace<'static> {
         alternate_line: None,
         bound_origin_alternative: false,
         symmetric_line: false,
+        map_encoding: None,
         inferred_accuracy: None,
     };
     let right_meridian = make(

@@ -162,3 +162,53 @@ fn consolidated_edge_nodes_require_canonical_headers_and_terminal_controls() {
     *invalid_terminal.last_mut().expect("edge terminal") = 0x03;
     assert!(crate::families::b2::records::b2_edge_nodes(&invalid_terminal).is_empty());
 }
+
+#[test]
+fn owned_edge_keeps_consecutive_wide_map_and_parameter_references() {
+    use crate::families::b2::records::{b2_edge_nodes, owned_edge_nodes};
+    use crate::test_support::test_b2::append_b2_frame;
+    use crate::wire::bytes::AllocationReferenceEncoding::{
+        BackwardDistance, OwnedChild, TaggedU24,
+    };
+    use crate::wire::records::consolidated_records;
+
+    let frame = |last| {
+        let mut bytes = Vec::new();
+        append_b2_frame(
+            &mut bytes,
+            0x5e,
+            &[0x0e, 1, 0, 1, 5, 3, 0x0e, 2, 0, 1, 0x0e, last, 0, 1, 0x21],
+        );
+        bytes
+    };
+    let bytes = frame(3);
+    let records = consolidated_records(&bytes);
+    let edge = owned_edge_nodes(&bytes, &records)
+        .next()
+        .expect("wide edge");
+    assert_eq!(
+        [
+            edge.curve_ref,
+            edge.start_vertex_ref,
+            edge.end_vertex_ref,
+            edge.start_parameter_ref,
+            edge.end_parameter_ref
+        ],
+        [0x10001, 1, 0, 0x10002, 0x10003]
+    );
+    assert_eq!(
+        edge.reference_encodings,
+        [
+            TaggedU24,
+            BackwardDistance,
+            OwnedChild,
+            TaggedU24,
+            TaggedU24
+        ]
+    );
+    assert!(b2_edge_nodes(&bytes).is_empty());
+    let broken = frame(4);
+    assert!(owned_edge_nodes(&broken, &consolidated_records(&broken))
+        .next()
+        .is_none());
+}

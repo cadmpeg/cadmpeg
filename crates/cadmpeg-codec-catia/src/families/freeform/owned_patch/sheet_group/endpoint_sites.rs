@@ -46,19 +46,23 @@ impl EndpointSites {
             });
     }
 
-    pub(super) fn plane_refit_sites(
+    pub(super) fn boundary_refit_sites(
         &self,
         patches: &[Patch],
     ) -> BTreeMap<usize, BTreeMap<usize, Point3>> {
         use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
         // Two consecutive trims can split one generator at different
-        // parameters in the plane and cylinder charts. Only propose the
-        // planar split when the same two edges meet on both faces.
+        // parameters on adjacent charts. Accept a split on the cylinder
+        // only when the same two edges meet on both faces.
         let mut splits = BTreeMap::new();
+        let mut spline_splits = BTreeMap::new();
         let mut disputed = BTreeMap::<_, Vec<_>>::new();
         for patch in patches {
-            if !matches!(patch.surface, SolvedSurfaceGeometry::Plane(_)) {
+            if !matches!(
+                patch.surface,
+                SolvedSurfaceGeometry::Plane(_) | SolvedSurfaceGeometry::Nurbs(_)
+            ) {
                 continue;
             }
             for ring in patch.rings() {
@@ -70,7 +74,11 @@ impl EndpointSites {
                         {
                             let key = (patch.body, id, [a.edge.min(b.edge), a.edge.max(b.edge)]);
                             cadmpeg_core::collections::insert_agreeing(
-                                &mut splits,
+                                if matches!(patch.surface, SolvedSurfaceGeometry::Plane(_)) {
+                                    &mut splits
+                                } else {
+                                    &mut spline_splits
+                                },
                                 key,
                                 point,
                                 |a, b| a.distance(*b) <= ANCHOR_AGREEMENT_MM,
@@ -78,6 +86,9 @@ impl EndpointSites {
                         }
                     }
                 }
+            }
+            if !matches!(patch.surface, SolvedSurfaceGeometry::Plane(_)) {
+                continue;
             }
             for side in &patch.sides {
                 for (vertex, point) in side.vertices {
@@ -96,6 +107,10 @@ impl EndpointSites {
             }
         }
 
+        let axial = |side: &super::super::Use| {
+            crate::nurbs::straight_pcurve_ends(&side.pcurve, side.curve.full_knot_endpoints())
+                .is_some_and(|[[u, a], [v, b]]| u == v && a != b)
+        };
         let mut witnesses = BTreeMap::<usize, BTreeMap<usize, Option<Point3>>>::new();
         for patch in patches {
             if matches!(patch.surface, SolvedSurfaceGeometry::Cylinder(_)) {
@@ -103,7 +118,22 @@ impl EndpointSites {
                     for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
                         for (id, pt) in a.vertices {
                             let key = (patch.body, id, [a.edge.min(b.edge), a.edge.max(b.edge)]);
-                            let Some(&Some(point)) = splits.get(&key) else {
+                            let source = splits.get(&key).or_else(|| {
+                                let source = spline_splits.get(&key)?;
+                                let point = (*source)?;
+                                // A split inside the tolerance of another corner
+                                // cannot distinguish the two ends of a short edge.
+                                [a, b]
+                                    .iter()
+                                    .all(|side| {
+                                        axial(side)
+                                            && side.vertices.iter().all(|&(v, p)| {
+                                                v == id || point.distance(p) > COINCIDENCE_TOLERANCE
+                                            })
+                                    })
+                                    .then_some(source)
+                            });
+                            let Some(&Some(point)) = source else {
                                 continue;
                             };
                             if pt.distance(point) > GAP_MM
@@ -610,10 +640,10 @@ mod tests {
         let mut sites = EndpointSites::default();
         sites.record((0, 10), 1, (7, 5, station, true, false));
         assert!(sites
-            .plane_refit_sites(std::slice::from_ref(&source()))
+            .boundary_refit_sites(std::slice::from_ref(&source()))
             .is_empty());
         assert_eq!(
-            sites.plane_refit_sites(&[source(), peer()]),
+            sites.boundary_refit_sites(&[source(), peer()]),
             BTreeMap::from([(1, BTreeMap::from([(7, station)]))])
         );
         for unrelated in [
@@ -622,11 +652,15 @@ mod tests {
             patch(1, (0, 10), 5, station),
             patch(2, (0, 10), 5, Point3::new(0.02, 0.0, 0.0)),
         ] {
-            assert!(sites.plane_refit_sites(&[source(), unrelated]).is_empty());
+            assert!(sites
+                .boundary_refit_sites(&[source(), unrelated])
+                .is_empty());
         }
         let mut nonprimary = EndpointSites::default();
         nonprimary.record((0, 10), 1, (7, 5, station, false, false));
-        assert!(nonprimary.plane_refit_sites(&[source(), peer()]).is_empty());
+        assert!(nonprimary
+            .boundary_refit_sites(&[source(), peer()])
+            .is_empty());
         let mut conflicting = EndpointSites::default();
         for dx in [-0.75 * ANCHOR_AGREEMENT_MM, 0.75 * ANCHOR_AGREEMENT_MM] {
             conflicting.record(
@@ -636,12 +670,13 @@ mod tests {
             );
         }
         assert!(conflicting
-            .plane_refit_sites(&[source(), peer()])
+            .boundary_refit_sites(&[source(), peer()])
             .values()
             .all(BTreeMap::is_empty));
     }
     #[test]
     fn split_generator_requires_the_same_two_body_local_edges() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
         use cadmpeg_ir::geometry::{analytic::CylinderSurface, SolvedSurfaceGeometry};
         use cadmpeg_ir::math::Vector3;
         let mut plane = patch(1, (0, 10), 1, Point3::new(0., 0., 0.));
@@ -672,11 +707,37 @@ mod tests {
         patches[1] = cylinder;
         let sites = EndpointSites::default();
         assert_eq!(
-            sites.plane_refit_sites(&patches)[&patches[1].face][&vertex],
+            sites.boundary_refit_sites(&patches)[&patches[1].face][&vertex],
             target
         );
+        let axis = || NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false);
+        let poles = [0., 1.].map(|x| vec![Point3::new(x, 0., 0.), Point3::new(x, 1., 0.)]);
+        let spline = NurbsSurface::from_lanes(
+            axis(),
+            axis(),
+            NurbsSurfaceLanes::new(poles.into(), None),
+            false,
+        )
+        .expect("spline");
+        patches[0].surface = SolvedSurfaceGeometry::Nurbs(spline);
+        assert!(sites.boundary_refit_sites(&patches).is_empty());
+        for side in &mut patches[1].sides {
+            side.pcurve = super::super::super::line_pcurve([0., 1.], [[0., 0.], [0., 1.]])
+                .expect("generator");
+        }
+        assert_eq!(
+            sites.boundary_refit_sites(&patches)[&patches[1].face][&vertex],
+            target
+        );
+        let outer = patches[1].sides[0].vertices[0].1;
+        patches[1].sides[0].vertices[0].1 = target;
+        assert!(sites.boundary_refit_sites(&patches).is_empty());
+        patches[1].sides[0].vertices[0].1 = outer;
+        patches[0].body.1 += 1;
+        assert!(sites.boundary_refit_sites(&patches).is_empty());
+        patches[0].body.1 -= 1;
         patches[1].sides[0].edge = usize::MAX;
-        assert!(sites.plane_refit_sites(&patches).is_empty());
+        assert!(sites.boundary_refit_sites(&patches).is_empty());
     }
     #[test]
     fn fillet_corner_uses_a_common_center_and_respects_primary_stations() {

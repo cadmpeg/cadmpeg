@@ -60,6 +60,7 @@ fn sheet(definition: &ProceduralSurfaceDefinition, v_min: f64) -> DecodedFace<'_
                 alternate_line: None,
                 bound_origin_alternative: false,
                 symmetric_line: false,
+                map_encoding: None,
                 inferred_accuracy: None,
             }
         })

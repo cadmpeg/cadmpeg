@@ -598,3 +598,19 @@ pub(super) fn planar_split(
     }
     pair
 }
+
+pub(super) fn cylinder_join(
+    sides: [&Trim; 2],
+    stations: [Option<f64>; 2],
+    world: impl Fn([f64; 2]) -> Option<Point3>,
+) -> Option<[f64; 2]> {
+    if stations == [None; 2]
+        || sides
+            .iter()
+            .zip(stations)
+            .any(|(side, t)| t.is_some_and(|u| !(side.range[0]..=side.range[1]).contains(&u)))
+    {
+        return None;
+    }
+    world_join_with_tolerance(sides, stations, &world, 2.0 * super::GAP_MM, false)
+}

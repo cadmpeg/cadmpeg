@@ -1268,6 +1268,13 @@ A complete consolidated edge run is the contiguous framed sequence `F:20, F:20, 
 
 The compact successor edge run is `B:5e, B:24, B:06, B:06`. Let `d` be the class-`24` compact operand. The node endpoint selectors are `(1,2)` and the two use vectors are `(1,d+1)` and `(2,d+2)`, with senses `88` and `84`. Checked addition is required. A compact counted class-`62` owner uses only `4n+3` references to name zero-based allocation ordinals of owned class-`5e` frames. The allocation sequence begins with the first contiguous frame after the owner packet and ends at a source boundary, framing gap, class-`5f` or class-`62` frame, or the single-child class-`65` separator. Edge-node ordinals therefore identify occurrences within that owner allocation, not objects in the file-global journal.
 
+A sheet-owned class-`5e` edge can store its curve map and two parameter
+references as `0e <u24le>`. Read this form only when the map value exceeds
+65535, the two vertex operands follow the map, and the parameter values
+are the map value plus one and plus two in order. A single terminal must
+close the frame. Else use the compact reference grammar, in which `0e`
+can be a one-byte selector.
+
 A separate width-coded class-`5e` production has a five-byte payload: four
 one-byte allocation references followed by one terminal. Each reference uses
 `4n+1` or `4n+3`. The terminal uses the same single-byte decomposition as the
@@ -1820,12 +1827,27 @@ face can also locate a corner when a second face confirms the position
 on a shared edge. Each incident curve end and vertex must lie within
 the CADIR coincidence tolerance (0.01 mm) of the chosen point.
 
-A plane and cylinder may split their common generator at different
-stations. When both edges at the split agree in identity, retry the
-cylinder at the plane's split point. A planar trim can also project its
+A cylinder and an adjacent plane or spline surface can split their
+common generator at different stations. Retry the cylinder at the
+adjacent face's split point only when both faces in the same body share
+the vertex and the two edges. For a spline neighbor, both cylinder
+trims must be straight lines at constant angular coordinate. The
+split must lie outside the CADIR coincidence tolerance of the two
+other endpoints. A planar trim can also project its
 stored station onto the adjacent trim within 0.001 mm. For two lines
 without such a projection, only a unique pair of ends within 0.002 mm
 can share their midpoint.
+
+For a cylinder trim outside the chart rounding allowance, measure
+angular overrun by the arc length at the cylinder radius. Retain the
+native trim coordinate if the overrun is at most 0.001 mm.
+When two spline trims have primary stations more than 0.001 mm apart,
+prefer their common midpoint to an intersection of the extended trims.
+For an unresolved join, use the stored stations or project a single
+station onto the other trim. Require at least one stored station and
+keep each parameter inside the active trim range. Each end must stay within 0.001 mm of the
+midpoint. Check the lift at the quarter points of the chart segment
+between the stations as well as at its ends.
 
 At a plane, cylinder and rolling surface junction, nearby indirect
 stations may locate a common point within 0.001 mm of each station.

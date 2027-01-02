@@ -82,6 +82,7 @@ struct RuledWindowExtension {
 
 #[derive(Clone, Copy, Default)]
 struct SheetBoundaryRecovery {
+    wide_edge: bool,
     untransferred_plane_bounds: Option<[[f64; 2]; 2]>,
     rolling_extension_mm: f64,
     ruled_extension: Option<RuledWindowExtension>,

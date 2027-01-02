@@ -256,8 +256,8 @@ where
     /// patch behind the others where that fails.
     fn refit_on_disputed_vertices(&mut self, refusal: &mut LaneRefusals) -> Result<(), CodecError> {
         let disputed = self.disputed_vertices();
-        let plane_sites = self.endpoints.plane_refit_sites(&self.patches);
-        if disputed.is_empty() && plane_sites.is_empty() {
+        let boundary_sites = self.endpoints.boundary_refit_sites(&self.patches);
+        if disputed.is_empty() && boundary_sites.is_empty() {
             return Ok(());
         }
         let patches = std::mem::take(&mut self.patches);
@@ -265,11 +265,11 @@ where
         let mut replacements = Vec::new();
         for (index, patch) in patches.iter().enumerate() {
             let combined;
-            let sites = match (disputed.get(&patch.body), plane_sites.get(&patch.face)) {
-                (Some(common), Some(plane)) => {
+            let sites = match (disputed.get(&patch.body), boundary_sites.get(&patch.face)) {
+                (Some(common), Some(boundary)) => {
                     combined = common
                         .iter()
-                        .chain(plane)
+                        .chain(boundary)
                         .map(|(&vertex, &point)| (vertex, point))
                         .collect();
                     &combined
