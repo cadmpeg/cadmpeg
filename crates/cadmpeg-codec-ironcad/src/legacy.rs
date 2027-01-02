@@ -5,6 +5,8 @@
 //! `u32`-length-prefixed ACIS SAT records.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::take_at;
 use std::collections::HashMap;
@@ -194,7 +196,6 @@ fn parse_access_node(
         let count = cursor
             .counted(u64::from(count), 18)
             .ok_or_else(|| malformed("legacy `Public Access` child count exceeds stream"))?;
-        children.reserve(count.get());
         let next_depth = depth
             .checked_add(1)
             .ok_or_else(|| malformed("legacy `Public Access` nesting depth overflows"))?;
@@ -459,7 +460,7 @@ fn parse_sat_record_body(record: View<'_>) -> Result<Vec<View<'_>>, LegacyError>
     let count = cursor
         .counted(u64::from(count), 4)
         .ok_or_else(|| malformed("legacy B-rep SAT count exceeds record"))?;
-    let mut sats = Vec::with_capacity(count.get());
+    let mut sats = Vec::new();
     for _ in 0..count.get() {
         let sat_len = cursor.req_u32_le()?;
         let sat_len = cursor
@@ -511,7 +512,9 @@ pub(crate) fn embedded_shape_data_sats<'a>(
                     .and_then(|len| sat_start.checked_add(len))
                     .filter(|end| *end <= bytes.len())
                 {
-                    let candidate = &bytes[sat_start..sat_end];
+                    let Some(candidate) = bytes.get(sat_start..sat_end) else {
+                        break;
+                    };
                     if cadmpeg_asm::sat::has_text_magic(candidate)
                         && candidate.trim_ascii_end().ends_with(b"End-of-ACIS-data")
                     {

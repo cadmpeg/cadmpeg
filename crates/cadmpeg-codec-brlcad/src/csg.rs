@@ -6,6 +6,7 @@
 //! big-endian `f64` values stored in millimeters.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 use cadmpeg_ir::report::loss::LossNote;
@@ -273,7 +274,10 @@ fn parse_arbn(
         )));
         return None;
     }
-    let mut planes = Vec::with_capacity(neqn);
+    let mut planes = Vec::new();
+    if planes.try_reserve_exact(neqn).is_err() {
+        return None;
+    }
     for _ in 0..neqn {
         let nx = read_f64_finite_be(&mut view)?;
         let ny = read_f64_finite_be(&mut view)?;

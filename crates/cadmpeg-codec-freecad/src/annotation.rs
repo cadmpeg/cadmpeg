@@ -5,6 +5,7 @@ pub(crate) mod hosts;
 pub(crate) mod pmi;
 mod text;
 
+use crate::property_type::{FLOAT_TAG, STRING_TAG};
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
@@ -103,7 +104,9 @@ pub(crate) fn optional_scalar_property(
     type_names: &[&str],
 ) -> Option<FiniteReal> {
     let property = typed_property(properties, name, type_names)?;
-    FiniteReal::new(crate::native::parse_finite(attribute(property, "Float")?)?)
+    FiniteReal::new(crate::native::parse_finite(attribute(
+        property, FLOAT_TAG,
+    )?)?)
 }
 
 fn texts(
@@ -114,7 +117,7 @@ fn texts(
     let texts = typed_property(properties, name, &[type_name])?
         .values()
         .iter()
-        .filter(|value| value.tag == "String")
+        .filter(|value| value.tag == STRING_TAG)
         .filter_map(|value| value.attributes.get("value").cloned())
         .collect();
     Some(texts)

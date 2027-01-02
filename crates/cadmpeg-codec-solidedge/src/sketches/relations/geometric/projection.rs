@@ -3,6 +3,8 @@
 //! (`docs/formats/solidedge.md` §5.5).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -399,7 +401,7 @@ pub(super) fn project_proxy_offset(
     object: &Object<'_>,
     raw_pairs: &[(u32, u32)],
 ) -> Result<MemberOutcome, CodecError> {
-    let mut links = Vec::with_capacity(raw_pairs.len());
+    let mut links = Vec::new();
     for &(source, result) in raw_pairs {
         match resolve(rctx, source, result) {
             Ok(link) => links.push(link),
@@ -437,7 +439,7 @@ fn state_offsets(
             "the offset of a projected spline is not decided",
         ));
     }
-    let mut distances = Vec::with_capacity(links.len());
+    let mut distances = Vec::new();
     for link in &links {
         let Some(distance) = signed_offset(&link.projected.curve, link.curve) else {
             return Ok(MemberOutcome::Disagrees(

@@ -99,3 +99,17 @@ pub struct DesignExtrudeLimitVertex {
     /// in millimetres.
     pub height: FiniteReal,
 }
+
+/// The end of a one-sided Extrude whose termination group selects no face that
+/// the design holds, where the end face that the Extrude makes shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignExtrudeShownEnd {
+    /// The termination group.
+    pub group_record_index: u32,
+    /// The member of the group.
+    pub record_index: u32,
+    /// The distance of the end face from the profile plane along the profile
+    /// normal, in millimetres.
+    pub height: FiniteReal,
+}

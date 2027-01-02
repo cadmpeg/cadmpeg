@@ -207,7 +207,10 @@ fn loop_edges(
     lp: &Loop,
     accuracy: f64,
 ) -> Result<Option<Vec<ChartPath>>, CodecError> {
-    let mut edges = Vec::with_capacity(lp.half_edges().len());
+    let mut edges = Vec::new();
+    if edges.try_reserve_exact(lp.half_edges().len()).is_err() {
+        return Ok(None);
+    }
     for half_edge in lp.half_edges() {
         let ends = face.incidence.get(half_edge).and_then(|binding| {
             let start = face.solved_vertices.get(&binding.start_vertex_id.get())?;
@@ -282,7 +285,10 @@ fn separate_nonperiodic_nurbs_regions<'a>(
     {
         return Ok(None);
     }
-    let mut polygons = Vec::with_capacity(loops.len());
+    let mut polygons = Vec::new();
+    if polygons.try_reserve_exact(loops.len()).is_err() {
+        return Ok(None);
+    }
     for lp in loops {
         let Some(edges) = loop_edges(ctx, scan, face, lp, accuracy)? else {
             return Ok(None);

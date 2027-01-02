@@ -305,6 +305,7 @@ mod design_records;
 mod intrinsics;
 mod layers;
 mod losses;
+mod marked_arrangements;
 mod patches;
 mod physics;
 mod placed_trims;

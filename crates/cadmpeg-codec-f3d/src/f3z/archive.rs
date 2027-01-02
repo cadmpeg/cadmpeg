@@ -367,6 +367,17 @@ type ClassifiedOutput = (
     Option<String>,
 );
 
+pub(super) fn is_session_fatal(error: &CodecError) -> bool {
+    matches!(
+        error,
+        CodecError::Io(_)
+            | CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit {
+                scope: cadmpeg_core::decode::LimitScope::Session,
+                ..
+            })
+    )
+}
+
 pub(super) fn classify_members<'a>(
     ctx: &DecodeContext<'a>,
     scan: &ContainerScan<'a>,
@@ -399,7 +410,7 @@ pub(super) fn classify_members<'a>(
         let result = crate::f3z_observer::classifying(member_path, |timing| {
             let local_checkpoint = run_ctx.checkpoint();
             let arena = DecodeArena::new();
-            let classified = {
+            let classified = run_ctx.run_part(|| {
                 let root = crate::f3z_observer::timed(&mut timing.nested_scan, || {
                     if scan.has_entry(member_path) {
                         scan.member_view(&arena, member_path)
@@ -445,8 +456,8 @@ pub(super) fn classify_members<'a>(
                         ))
                     })
                 })
-            };
-            classified
+            });
+            classified.and_then(|inner| inner)
         });
         (opened, result)
     };
@@ -457,7 +468,7 @@ pub(super) fn classify_members<'a>(
      -> Result<(), CodecError> {
         let classified = match classified {
             Ok(classified) => classified,
-            Err(error) if error.is_fatal() => return Err(error),
+            Err(error) if is_session_fatal(&error) => return Err(error),
             Err(error) => {
                 let message = format!("{error}");
                 let why = format!(
@@ -466,16 +477,9 @@ pub(super) fn classify_members<'a>(
                 let mut given = !scan.has_entry(member_path);
                 if opened {
                     let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-                    if let Some(part) = scan.give_up_entry(
-                        ctx,
-                        member_path,
-                        cause,
-                        if error.is_fatal() {
-                            error
-                        } else {
-                            cause.error(&why)
-                        },
-                    )? {
+                    if let Some(part) =
+                        scan.give_up_entry(ctx, member_path, cause, cause.error(&why))?
+                    {
                         given = true;
                         let held = |kept: &GivenUpPart| kept.id() == part.id();
                         if !given_up.iter().any(held) && !scan.given_up.iter().any(held) {
@@ -544,7 +548,7 @@ pub(super) fn classify_members<'a>(
             |local, &member_path| {
                 let (opened, result) = classify_one(local, member_path);
                 if local.resource_refusal().is_some()
-                    || matches!(&result, Err(error) if error.is_fatal())
+                    || matches!(&result, Err(error) if is_session_fatal(error))
                 {
                     return None;
                 }

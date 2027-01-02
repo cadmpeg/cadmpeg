@@ -2,6 +2,8 @@
 //! 3D sketches (`JMSketch3DFeatureRecompute`) and curves by table
 //! (`JMCurveByTableFeatureAssocFunc`) (`docs/formats/solidedge.md` §12.1).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -204,7 +206,7 @@ fn read_curve_by_table(
         u64_from_index(count),
         "project Solid Edge curve-by-table points",
     )?;
-    let mut raw_points = Vec::with_capacity(count);
+    let mut raw_points = Vec::new();
     for row in rows.chunks_exact(POINT_LEN) {
         let Some(pt) = vec3_at(row, 0) else {
             return Ok(Err("a point in the table is not finite".to_owned()));
@@ -339,7 +341,9 @@ pub(crate) fn project(
                 ),
             )
         });
-        apply(&mut ir.design.features[index], projected, losses);
+        if let Some(feature) = ir.design.features.get_mut(index) {
+            apply(feature, projected, losses);
+        }
     }
     Ok(())
 }

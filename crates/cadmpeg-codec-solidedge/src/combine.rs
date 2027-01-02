@@ -2,6 +2,8 @@
 //! Multibody Boolean features (`JMMultibodyBooleanFunction`,
 //! `docs/formats/solidedge.md` §6.8).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -152,8 +154,8 @@ fn decode_combine(
         return Err("truncated multibody boolean tool list".to_owned());
     }
 
-    let mut tool_picks = Vec::with_capacity(tool_count);
-    let mut tool_flags = Vec::with_capacity(tool_count);
+    let mut tool_picks = Vec::new();
+    let mut tool_flags = Vec::new();
     for index in 0..tool_count {
         let pair_at = tools_start
             .checked_add(
