@@ -2,6 +2,8 @@
 //! Bounded exchange statement recovery and DATA dependency closure.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::VecDeque;
 
@@ -193,7 +195,7 @@ impl Parser<'_, '_, '_> {
                     return Ok(());
                 }
             };
-            let first = stated.get(&anchor.name).map(|&at| &anchors[at]);
+            let first = stated.get(&anchor.name).and_then(|&at| anchors.get(at));
             if first.is_some() || parser.given_up_anchors.contains_key(&anchor.name) {
                 parser.leave_out_copy(
                     "anchor_record",
@@ -238,7 +240,7 @@ impl Parser<'_, '_, '_> {
                 }
             };
             let id = reference.name.id();
-            let first = stated.get(&id).map(|&at| &references[at]);
+            let first = stated.get(&id).and_then(|&at| references.get(at));
             if first.is_some() || parser.given_up_names.contains_key(&id) {
                 parser.leave_out_copy(
                     "reference_record",

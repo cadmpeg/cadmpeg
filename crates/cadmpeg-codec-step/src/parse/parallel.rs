@@ -11,6 +11,8 @@
 //! records, diagnostics, charges and any refusal are those of a serial parse.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::ops::Range;
 
@@ -190,11 +192,12 @@ fn instance_after_semicolon(input: &[u8], at: usize) -> Option<usize> {
         let hash = search.checked_add(rel)?;
         let next = hash.checked_add(1)?;
         let digit = input.get(next).is_some_and(u8::is_ascii_digit);
-        let after_semicolon = input[..hash]
-            .iter()
-            .rev()
-            .find(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-            == Some(&b';');
+        let after_semicolon = input.get(..hash).and_then(|prefix| {
+            prefix
+                .iter()
+                .rev()
+                .find(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+        }) == Some(&b';');
         if digit && after_semicolon {
             return Some(hash);
         }

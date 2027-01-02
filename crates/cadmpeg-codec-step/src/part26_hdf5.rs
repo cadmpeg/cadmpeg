@@ -11,12 +11,14 @@
 //! `step:part26-hdf5` inputs.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::take_at_checked;
 use cadmpeg_core::bytes::RangeError;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::document::CadIr;
 
 use crate::dialect::registry_ids::STEP_PART26_HDF5;
@@ -444,10 +446,10 @@ fn jenkins_lookup3(data: &[u8]) -> u32 {
         pos = p3;
     }
 
-    let rem = &data[pos..];
-    if rem.len() > 8 {
+    let rem = data.get(pos..).unwrap_or_default();
+    if let Some(tail) = rem.get(8..) {
         let mut buf = [0u8; 4];
-        for (slot, byte) in buf.iter_mut().zip(&rem[8..]) {
+        for (slot, byte) in buf.iter_mut().zip(tail) {
             *slot = *byte;
         }
         // wrapping-exception: HDF5 lookup3 checksum uses modular 2^32 arithmetic
@@ -456,7 +458,7 @@ fn jenkins_lookup3(data: &[u8]) -> u32 {
     if rem.len() > 4 {
         let end = rem.len().min(8);
         let mut buf = [0u8; 4];
-        for (slot, byte) in buf.iter_mut().zip(&rem[4..end]) {
+        for (slot, byte) in buf.iter_mut().zip(rem.get(4..end).unwrap_or_default()) {
             *slot = *byte;
         }
         // wrapping-exception: HDF5 lookup3 checksum uses modular 2^32 arithmetic
@@ -465,7 +467,7 @@ fn jenkins_lookup3(data: &[u8]) -> u32 {
     {
         let end = rem.len().min(4);
         let mut buf = [0u8; 4];
-        for (slot, byte) in buf.iter_mut().zip(&rem[..end]) {
+        for (slot, byte) in buf.iter_mut().zip(rem.get(..end).unwrap_or_default()) {
             *slot = *byte;
         }
         // wrapping-exception: HDF5 lookup3 checksum uses modular 2^32 arithmetic
@@ -484,6 +486,34 @@ struct Hdf5Msg {
     data: Vec<u8>,
 }
 
+fn try_vec_with_capacity<T>(cap: usize, context: &str) -> Result<Vec<T>, Part26Hdf5Error> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(cap)
+        .map_err(|_| Part26Hdf5Error::MalformedContainer {
+            detail: format!("{context}: allocation failed for {cap} elements"),
+        })?;
+    Ok(out)
+}
+
+fn write_slice_at(
+    dst: &mut [u8],
+    range: std::ops::Range<usize>,
+    src: &[u8],
+) -> Result<(), Part26Hdf5Error> {
+    let slot = dst
+        .get_mut(range)
+        .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+            detail: "superblock write out of bounds".to_owned(),
+        })?;
+    if slot.len() != src.len() {
+        return Err(Part26Hdf5Error::MalformedContainer {
+            detail: "superblock write length mismatch".to_owned(),
+        });
+    }
+    slot.copy_from_slice(src);
+    Ok(())
+}
+
 fn encode_ohdr_v2(msgs: &[Hdf5Msg]) -> Result<Vec<u8>, Part26Hdf5Error> {
     let mut body = Vec::new();
     for msg in msgs {
@@ -500,11 +530,13 @@ fn encode_ohdr_v2(msgs: &[Hdf5Msg]) -> Result<Vec<u8>, Part26Hdf5Error> {
         u32::try_from(body.len()).map_err(|_| Part26Hdf5Error::MalformedContainer {
             detail: "OHDR chunk exceeds u32".to_owned(),
         })?;
-    let mut out = Vec::with_capacity(body.len().checked_add(14).ok_or_else(|| {
-        Part26Hdf5Error::MalformedContainer {
-            detail: "OHDR size overflow".to_owned(),
-        }
-    })?);
+    let out_cap =
+        body.len()
+            .checked_add(14)
+            .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+                detail: "OHDR size overflow".to_owned(),
+            })?;
+    let mut out = try_vec_with_capacity(out_cap, "OHDR buffer")?;
     out.extend_from_slice(b"OHDR");
     out.push(2); // OHDR version 2
                  // Flags: bits 0..=1 = 2 (4-byte chunk#0 size field)
@@ -611,20 +643,15 @@ fn msg_dataset_opaque_u8_1d(len: u64, raw_data_addr: u64) -> Vec<Hdf5Msg> {
     // Datatype: fixed-point unsigned 1-byte LE integer (u8)
     let dt = vec![0x10_u8, 0x00, 0x00, 0x00, 1, 0, 0, 0, 0, 0, 8, 0];
     // Dataspace v2: rank=1, flags=0, type=1 (simple), dim[0]=len
-    let mut ds = Vec::with_capacity(12);
-    ds.push(2); // version
-    ds.push(1); // rank
-    ds.push(0); // flags
-    ds.push(1); // type = simple
-    ds.extend_from_slice(&len.to_le_bytes());
+    let [l0, l1, l2, l3, l4, l5, l6, l7] = len.to_le_bytes();
+    let ds = vec![2, 1, 0, 1, l0, l1, l2, l3, l4, l5, l6, l7];
     // Fill value v3: flags = 0 (default)
     let fv = vec![3_u8, 0];
     // Data layout v3: class = 1 (contiguous), address, size
-    let mut dl = Vec::with_capacity(18);
-    dl.push(3); // version
-    dl.push(1); // contiguous
-    dl.extend_from_slice(&raw_data_addr.to_le_bytes());
-    dl.extend_from_slice(&len.to_le_bytes());
+    let [a0, a1, a2, a3, a4, a5, a6, a7] = raw_data_addr.to_le_bytes();
+    let dl = vec![
+        3, 1, a0, a1, a2, a3, a4, a5, a6, a7, l0, l1, l2, l3, l4, l5, l6, l7,
+    ];
     vec![
         Hdf5Msg {
             kind: MSG_DATATYPE,
@@ -663,7 +690,12 @@ fn write_population_hdf5(
         let ds_u32 = u32::try_from(ds_idx).map_err(|_| Part26Hdf5Error::MalformedContainer {
             detail: "dataset index exceeds u32".to_owned(),
         })?;
-        for (row_idx, rec) in table_map[name].iter().enumerate() {
+        let rows = table_map
+            .get(name)
+            .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+                detail: format!("missing grouped table {name:?}"),
+            })?;
+        for (row_idx, rec) in rows.iter().enumerate() {
             let row_u32 =
                 u32::try_from(row_idx).map_err(|_| Part26Hdf5Error::MalformedContainer {
                     detail: "instance index exceeds u32".to_owned(),
@@ -673,9 +705,14 @@ fn write_population_hdf5(
     }
 
     // Encode each entity table's contiguous instance dataset payload.
-    let mut dataset_payloads: Vec<(String, u64, Vec<u8>)> = Vec::with_capacity(table_names.len());
+    let mut dataset_payloads: Vec<(String, u64, Vec<u8>)> =
+        try_vec_with_capacity(table_names.len(), "dataset payloads")?;
     for name in &table_names {
-        let recs = &table_map[name];
+        let recs = table_map
+            .get(name)
+            .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+                detail: format!("missing grouped table {name:?}"),
+            })?;
         let mut buf = Vec::new();
         for rec in recs {
             encode_entity_row(&mut buf, rec, &handle_map)?;
@@ -695,11 +732,11 @@ fn write_population_hdf5(
     //   [population group OHDR]
     //   [<schema>_encoding group OHDR]
     //   [root group OHDR]
-    let mut file = vec![0u8; 48];
-    debug_assert_eq!(file.len(), SUPERBLOCK_V2_SIZE);
+    let mut file = [0_u8; SUPERBLOCK_V2_SIZE].to_vec();
 
     // Write raw dataset payloads first so their addresses are known.
-    let mut ds_addrs: Vec<u64> = Vec::with_capacity(dataset_payloads.len());
+    let mut ds_addrs: Vec<u64> =
+        try_vec_with_capacity(dataset_payloads.len(), "dataset addresses")?;
     for (_, _, payload) in &dataset_payloads {
         let addr = u64::try_from(file.len()).map_err(|_| Part26Hdf5Error::MalformedContainer {
             detail: "file offset overflow".to_owned(),
@@ -804,17 +841,19 @@ fn write_population_hdf5(
     let eof_addr = u64::try_from(file.len()).map_err(|_| Part26Hdf5Error::MalformedContainer {
         detail: "file length overflow".to_owned(),
     })?;
-    file[0..8].copy_from_slice(HDF5_SIGNATURE);
-    file[8] = 2; // superblock version 2
-    file[9] = 8; // size of offsets
-    file[10] = 8; // size of lengths
-    file[11] = 0; // consistency flags
-    file[12..20].copy_from_slice(&0_u64.to_le_bytes()); // base address
-    file[20..28].copy_from_slice(&UNDEF_ADDR.to_le_bytes()); // superblock extension addr
-    file[28..36].copy_from_slice(&eof_addr.to_le_bytes());
-    file[36..44].copy_from_slice(&root_addr.to_le_bytes());
-    let sb_csum = jenkins_lookup3(&file[0..44]);
-    file[44..48].copy_from_slice(&sb_csum.to_le_bytes());
+    write_slice_at(&mut file, 0..8, HDF5_SIGNATURE)?;
+    write_slice_at(&mut file, 8..12, &[2, 8, 8, 0])?;
+    write_slice_at(&mut file, 12..20, &0_u64.to_le_bytes())?; // base address
+    write_slice_at(&mut file, 20..28, &UNDEF_ADDR.to_le_bytes())?; // superblock extension addr
+    write_slice_at(&mut file, 28..36, &eof_addr.to_le_bytes())?;
+    write_slice_at(&mut file, 36..44, &root_addr.to_le_bytes())?;
+    let sb_prefix = file
+        .get(0..44)
+        .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+            detail: "superblock prefix truncated".to_owned(),
+        })?;
+    let sb_csum = jenkins_lookup3(sb_prefix);
+    write_slice_at(&mut file, 44..48, &sb_csum.to_le_bytes())?;
 
     Ok(file)
 }
@@ -843,7 +882,8 @@ fn encode_entity_row(
 
         // set_unset_bitmap: bit i is 1 iff arg i is present (not Omitted).
         let bitmap_len = partial.args.len().checked_add(7).map_or(0, |n| n / 8);
-        let mut bitmap: Vec<u8> = std::iter::repeat_n(0_u8, bitmap_len).collect();
+        let mut bitmap: Vec<u8> = try_vec_with_capacity(bitmap_len, "set_unset_bitmap")?;
+        bitmap.extend((0..bitmap_len).map(|_| 0_u8));
         for (idx, arg) in partial.args.iter().enumerate() {
             if !matches!(arg, PopulationValue::Omitted) {
                 let byte_idx = idx / 8;
@@ -1001,7 +1041,7 @@ fn read_ohdr_v2(bytes: &[u8], addr: u64, context: &str) -> Result<ParsedOhdr, Pa
         .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: OHDR version offset overflow"),
         })?;
-    if &bytes[start..version_off] != b"OHDR" {
+    if bytes.get(start..version_off) != Some(b"OHDR") {
         return Err(Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: missing OHDR signature"),
         });
@@ -1016,13 +1056,21 @@ fn read_ohdr_v2(bytes: &[u8], addr: u64, context: &str) -> Result<ParsedOhdr, Pa
         .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: OHDR chunk offset overflow"),
         })?;
-    let version = bytes[version_off];
+    let version = *bytes
+        .get(version_off)
+        .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+            detail: format!("{context}: truncated OHDR version"),
+        })?;
     if version != 2 {
         return Err(Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: unsupported OHDR version {version}"),
         });
     }
-    let flags = bytes[flags_off];
+    let flags = *bytes
+        .get(flags_off)
+        .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+            detail: format!("{context}: truncated OHDR flags"),
+        })?;
     let chunk_size_width = flags & 0x03;
     let chunk_size = match chunk_size_width {
         0 => {
@@ -1093,7 +1141,13 @@ fn read_ohdr_v2(bytes: &[u8], addr: u64, context: &str) -> Result<ParsedOhdr, Pa
         View::u32_le_at(bytes, body_end).ok_or_else(|| Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: truncated OHDR checksum"),
         })?;
-    let actual_csum = jenkins_lookup3(&bytes[start..body_end]);
+    let csum_slice =
+        bytes
+            .get(start..body_end)
+            .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+                detail: format!("{context}: truncated OHDR body"),
+            })?;
+    let actual_csum = jenkins_lookup3(csum_slice);
     if actual_csum != expected_csum {
         return Err(Part26Hdf5Error::InvalidChecksum {
             context: context.to_owned(),
@@ -1116,7 +1170,11 @@ fn read_ohdr_v2(bytes: &[u8], addr: u64, context: &str) -> Result<ParsedOhdr, Pa
                 detail: format!("{context}: truncated message header"),
             });
         }
-        let kind = bytes[cursor];
+        let kind = *bytes
+            .get(cursor)
+            .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+                detail: format!("{context}: truncated message kind"),
+            })?;
         let size_off =
             cursor
                 .checked_add(1)
@@ -1139,7 +1197,11 @@ fn read_ohdr_v2(bytes: &[u8], addr: u64, context: &str) -> Result<ParsedOhdr, Pa
                 detail: format!("{context}: truncated message body"),
             });
         }
-        let msg_data = &bytes[msg_hdr_end..data_end];
+        let msg_data = bytes.get(msg_hdr_end..data_end).ok_or_else(|| {
+            Part26Hdf5Error::MalformedContainer {
+                detail: format!("{context}: truncated message body"),
+            }
+        })?;
         match kind {
             MSG_LINK => {
                 let (name, target) = parse_link_msg(msg_data, context)?;
@@ -1150,7 +1212,11 @@ fn read_ohdr_v2(bytes: &[u8], addr: u64, context: &str) -> Result<ParsedOhdr, Pa
                     attrs.insert(name, val);
                 }
             }
-            MSG_DATA_LAYOUT if msg_data.len() >= 18 && msg_data[0] == 3 && msg_data[1] == 1 => {
+            MSG_DATA_LAYOUT
+                if msg_data.len() >= 18
+                    && msg_data.first() == Some(&3)
+                    && msg_data.get(1) == Some(&1) =>
+            {
                 let data_addr = read_u64_le(msg_data, 2, context)?;
                 let data_len = read_u64_le(msg_data, 10, context)?;
                 contiguous_layout = Some((data_addr, data_len));
@@ -1168,12 +1234,16 @@ fn read_ohdr_v2(bytes: &[u8], addr: u64, context: &str) -> Result<ParsedOhdr, Pa
 }
 
 fn parse_link_msg(data: &[u8], context: &str) -> Result<(String, u64), Part26Hdf5Error> {
-    if data.len() < 3 || data[0] != 1 {
+    let (Some(&1), Some(&flags)) = (data.first(), data.get(1)) else {
+        return Err(Part26Hdf5Error::MalformedContainer {
+            detail: format!("{context}: invalid link message"),
+        });
+    };
+    if data.len() < 3 {
         return Err(Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: invalid link message"),
         });
     }
-    let flags = data[1];
     if (flags & 0x08) != 0 {
         return Err(Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: only hard links are supported"),
@@ -1245,7 +1315,7 @@ fn parse_attr_msg(
     data: &[u8],
     context: &str,
 ) -> Result<Option<(String, AttrValue)>, Part26Hdf5Error> {
-    if data.len() < 9 || data[0] != 3 {
+    if data.len() < 9 || data.first() != Some(&3) {
         return Err(Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: invalid attribute message"),
         });
@@ -1289,19 +1359,31 @@ fn parse_attr_msg(
             detail: format!("{context}: truncated attribute message"),
         });
     }
-    let raw_name = &data[name_start..name_end];
+    let raw_name =
+        data.get(name_start..name_end)
+            .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+                detail: format!("{context}: truncated attribute name"),
+            })?;
     let name_trimmed = raw_name.strip_suffix(&[0]).unwrap_or(raw_name);
     let name = std::str::from_utf8(name_trimmed)
         .map_err(|e| Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: invalid UTF-8 attr name: {e}"),
         })?
         .to_owned();
-    let dt = &data[name_end..dt_end];
-    let raw_val = &data[ds_end..];
+    let dt = data
+        .get(name_end..dt_end)
+        .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+            detail: format!("{context}: truncated attribute datatype"),
+        })?;
+    let raw_val = data
+        .get(ds_end..)
+        .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+            detail: format!("{context}: truncated attribute value"),
+        })?;
     if dt.len() < 8 {
         return Ok(None);
     }
-    let class = dt[0] & 0x0F;
+    let class = dt.first().copied().unwrap_or(0) & 0x0F;
     let size = usize::try_from(View::u32_le_at(dt, 4).ok_or_else(|| {
         Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: truncated attr datatype size"),
@@ -1310,14 +1392,15 @@ fn parse_attr_msg(
     .map_err(|_| Part26Hdf5Error::MalformedContainer {
         detail: format!("{context}: attr datatype size overflow"),
     })?;
-    if raw_val.len() < size {
+    let sbytes_opt = raw_val.get(..size);
+    if sbytes_opt.is_none() {
         return Err(Part26Hdf5Error::MalformedContainer {
             detail: format!("{context}: truncated attribute value"),
         });
     }
     let val = match class {
         3 => {
-            let sbytes = &raw_val[..size];
+            let sbytes = sbytes_opt.unwrap_or_default();
             let trimmed = sbytes.strip_suffix(&[0]).unwrap_or(sbytes);
             let s = std::str::from_utf8(trimmed)
                 .map_err(|e| Part26Hdf5Error::MalformedContainer {
@@ -1345,12 +1428,13 @@ fn read_population_hdf5(
     if bytes.len() < SUPERBLOCK_V2_SIZE || !bytes.starts_with(HDF5_SIGNATURE) {
         return Err(Part26Hdf5Error::InvalidSignature);
     }
-    if bytes[8] != 2 {
+    let version = bytes.get(8).copied().unwrap_or(0);
+    if version != 2 {
         return Err(Part26Hdf5Error::MalformedContainer {
-            detail: format!("unsupported HDF5 superblock version {}", bytes[8]),
+            detail: format!("unsupported HDF5 superblock version {version}"),
         });
     }
-    if bytes[9] != 8 || bytes[10] != 8 {
+    if bytes.get(9) != Some(&8) || bytes.get(10) != Some(&8) {
         return Err(Part26Hdf5Error::MalformedContainer {
             detail: "only 8-byte HDF5 offsets and lengths are supported".to_owned(),
         });
@@ -1359,7 +1443,12 @@ fn read_population_hdf5(
         View::u32_le_at(bytes, 44).ok_or_else(|| Part26Hdf5Error::MalformedContainer {
             detail: "truncated superblock checksum".to_owned(),
         })?;
-    let actual_sb_csum = jenkins_lookup3(&bytes[0..44]);
+    let sb_prefix = bytes
+        .get(0..44)
+        .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+            detail: "truncated superblock".to_owned(),
+        })?;
+    let actual_sb_csum = jenkins_lookup3(sb_prefix);
     if actual_sb_csum != expected_sb_csum {
         return Err(Part26Hdf5Error::InvalidChecksum {
             context: "superblock".to_owned(),
@@ -1518,7 +1607,8 @@ fn read_population_hdf5(
     }
 
     // Pass 1: decode every dataset row preserving raw (dataset_index, instance_index) handles.
-    let mut table_rows: Vec<Vec<(u64, Vec<RawPartial>)>> = Vec::with_capacity(dataset_names.len());
+    let mut table_rows: Vec<Vec<(u64, Vec<RawPartial>)>> =
+        try_vec_with_capacity(dataset_names.len(), "dataset table rows")?;
     let mut seen_ids: BTreeSet<u64> = BTreeSet::new();
     let mut total_instances = 0_usize;
 
@@ -1561,7 +1651,12 @@ fn read_population_hdf5(
                 detail: format!("dataset {inst_ds_name:?} truncated"),
             });
         }
-        let payload = &bytes[data_start..data_end];
+        let payload =
+            bytes
+                .get(data_start..data_end)
+                .ok_or_else(|| Part26Hdf5Error::MalformedContainer {
+                    detail: format!("dataset {inst_ds_name:?} truncated"),
+                })?;
         let mut cur = ByteCursor {
             bytes: payload,
             pos: 0,
@@ -1593,12 +1688,12 @@ fn read_population_hdf5(
     }
 
     // Pass 2: resolve every _HDF_INSTANCE_REFERENCE_HANDLE_ strictly against table_rows!
-    let mut records = Vec::with_capacity(total_instances);
+    let mut records = try_vec_with_capacity(total_instances, "decoded records")?;
     for rows in &table_rows {
         for (entity_id, raw_partials) in rows {
-            let mut partials = Vec::with_capacity(raw_partials.len());
+            let mut partials = try_vec_with_capacity(raw_partials.len(), "entity partials")?;
             for rp in raw_partials {
-                let mut args = Vec::with_capacity(rp.args.len());
+                let mut args = try_vec_with_capacity(rp.args.len(), "partial args")?;
                 for arg in &rp.args {
                     args.push(resolve_raw_value(arg, *entity_id, &table_rows)?);
                 }
@@ -1749,8 +1844,9 @@ fn decode_raw_row(
     limits: &Part26Hdf5Limits,
 ) -> Result<(u64, Vec<RawPartial>), Part26Hdf5Error> {
     let entity_id = cur.read_u64(0)?;
+    let partial_count_u32 = cur.read_u32(entity_id)?;
     let partial_count =
-        usize::try_from(cur.read_u32(entity_id)?).map_err(|_| Part26Hdf5Error::InvalidValue {
+        usize::try_from(partial_count_u32).map_err(|_| Part26Hdf5Error::InvalidValue {
             entity_id,
             detail: "partial count exceeds usize".to_owned(),
         })?;
@@ -1761,15 +1857,21 @@ fn decode_raw_row(
             limit: limits.max_aggregate_len,
         });
     }
-    let mut partials = Vec::with_capacity(partial_count);
+    let remaining_for_partials = cur.bytes.len().saturating_sub(cur.pos);
+    let bounded_partials = bounded_len(u64::from(partial_count_u32), 8, remaining_for_partials)
+        .ok_or_else(|| Part26Hdf5Error::InvalidValue {
+            entity_id,
+            detail: "partial count exceeds remaining dataset bytes".to_owned(),
+        })?;
+    let mut partials = try_vec_with_capacity(bounded_partials, "raw partials")?;
     for _ in 0..partial_count {
         let name = cur.read_len_string(entity_id)?;
-        let arg_count = usize::try_from(cur.read_u32(entity_id)?).map_err(|_| {
-            Part26Hdf5Error::InvalidValue {
+        let arg_count_u32 = cur.read_u32(entity_id)?;
+        let arg_count =
+            usize::try_from(arg_count_u32).map_err(|_| Part26Hdf5Error::InvalidValue {
                 entity_id,
                 detail: "arg count exceeds usize".to_owned(),
-            }
-        })?;
+            })?;
         if arg_count > limits.max_aggregate_len {
             return Err(Part26Hdf5Error::AggregateLimitExceeded {
                 entity_id,
@@ -1779,7 +1881,13 @@ fn decode_raw_row(
         }
         let bitmap_len = arg_count.checked_add(7).map_or(0, |n| n / 8);
         let bitmap = cur.read_slice(bitmap_len, entity_id)?;
-        let mut args = Vec::with_capacity(arg_count);
+        let remaining_for_args = cur.bytes.len().saturating_sub(cur.pos);
+        let bounded_args = bounded_len(u64::from(arg_count_u32), 1, remaining_for_args)
+            .ok_or_else(|| Part26Hdf5Error::InvalidValue {
+                entity_id,
+                detail: "arg count exceeds remaining dataset bytes".to_owned(),
+            })?;
+        let mut args = try_vec_with_capacity(bounded_args, "raw args")?;
         for arg_idx in 0..arg_count {
             let val = decode_raw_value(cur, entity_id, limits)?;
             let bit_shift = u32::try_from(arg_idx % 8).unwrap_or(0);
@@ -1820,11 +1928,10 @@ fn decode_raw_value(
             RawValue::Handle(ds_idx, row_idx)
         }
         TAG_LIST => {
-            let count = usize::try_from(cur.read_u32(entity_id)?).map_err(|_| {
-                Part26Hdf5Error::InvalidValue {
-                    entity_id,
-                    detail: "list length exceeds usize".to_owned(),
-                }
+            let count_u32 = cur.read_u32(entity_id)?;
+            let count = usize::try_from(count_u32).map_err(|_| Part26Hdf5Error::InvalidValue {
+                entity_id,
+                detail: "list length exceeds usize".to_owned(),
             })?;
             if count > limits.max_aggregate_len {
                 return Err(Part26Hdf5Error::AggregateLimitExceeded {
@@ -1833,7 +1940,14 @@ fn decode_raw_value(
                     limit: limits.max_aggregate_len,
                 });
             }
-            let mut items = Vec::with_capacity(count);
+            let remaining = cur.bytes.len().saturating_sub(cur.pos);
+            let bounded = bounded_len(u64::from(count_u32), 1, remaining).ok_or_else(|| {
+                Part26Hdf5Error::InvalidValue {
+                    entity_id,
+                    detail: "list length exceeds remaining dataset bytes".to_owned(),
+                }
+            })?;
+            let mut items = try_vec_with_capacity(bounded, "raw list items")?;
             for _ in 0..count {
                 items.push(decode_raw_value(cur, entity_id, limits)?);
             }
@@ -1894,7 +2008,7 @@ fn resolve_raw_value(
             PopulationValue::Reference(target.0)
         }
         RawValue::List(items) => {
-            let mut out = Vec::with_capacity(items.len());
+            let mut out = try_vec_with_capacity(items.len(), "resolved list items")?;
             for item in items {
                 out.push(resolve_raw_value(item, from_id, table_rows)?);
             }

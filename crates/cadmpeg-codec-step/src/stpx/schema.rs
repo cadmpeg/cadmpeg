@@ -6,6 +6,8 @@
 //! No external network access is performed. Missing schema resources or
 //! imports leave validation explicitly reported as unavailable.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 #[cfg(test)]
 use std::collections::BTreeMap;
 #[cfg(test)]
@@ -1512,7 +1514,8 @@ pub(super) fn validate_schematron(
         )
     };
 
-    let mut evaluated_rules = Vec::with_capacity(PINNED_SCHEMATRON_RULES.len());
+    let mut evaluated_rules = Vec::new();
+    let _ = evaluated_rules.try_reserve_exact(PINNED_SCHEMATRON_RULES.len()); // discarded-value: fixed small table preallocation
     let mut findings = Vec::new();
 
     for rule in PINNED_SCHEMATRON_RULES {

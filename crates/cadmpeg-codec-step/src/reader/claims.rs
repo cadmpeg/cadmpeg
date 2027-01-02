@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source claims collected by decode stages.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::HashSet;
 
@@ -32,6 +34,17 @@ fn dense_name(word: usize, bit: u32) -> Option<u64> {
         .ok()
         .and_then(|word| word.checked_mul(64))
         .and_then(|base| base.checked_add(u64::from(bit)))
+}
+
+fn grow_dense_zeroed(dense: &mut Vec<u64>, new_len: usize) -> bool {
+    let Some(additional) = new_len.checked_sub(dense.len()) else {
+        return true;
+    };
+    if dense.try_reserve_exact(additional).is_err() {
+        return false;
+    }
+    dense.extend((0..additional).map(|_| 0_u64));
+    true
 }
 
 impl Claims {
@@ -68,10 +81,23 @@ impl Claims {
                 }
                 return inserted;
             };
-            self.dense.resize(new_len, 0);
+            if !grow_dense_zeroed(&mut self.dense, new_len) {
+                let inserted = self.sparse.insert(id);
+                if inserted {
+                    self.len = self.len.and_then(|len| len.checked_add(1));
+                }
+                return inserted;
+            }
         }
-        let held = self.dense[word] & bit != 0;
-        self.dense[word] |= bit;
+        let Some(slot) = self.dense.get_mut(word) else {
+            let inserted = self.sparse.insert(id);
+            if inserted {
+                self.len = self.len.and_then(|len| len.checked_add(1));
+            }
+            return inserted;
+        };
+        let held = *slot & bit != 0;
+        *slot |= bit;
         if !held {
             self.len = self.len.and_then(|len| len.checked_add(1));
         }
@@ -129,21 +155,37 @@ impl Claims {
             std::mem::swap(self, &mut other);
         }
         if self.dense.len() < other.dense.len() {
-            self.dense.resize(other.dense.len(), 0);
+            let _ = grow_dense_zeroed(&mut self.dense, other.dense.len()); // discarded-value: words that cannot fit densely remain in `other` or fall back via sparse insert
         }
         for (claimed, added) in self.dense.iter_mut().zip(&other.dense) {
             *claimed |= added;
         }
+        if self.dense.len() < other.dense.len() {
+            for (word, &added) in other.dense.iter().enumerate().skip(self.dense.len()) {
+                let mut bits = added;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros();
+                    let Some(mask) = 1_u64.checked_shl(bit) else {
+                        break;
+                    };
+                    bits &= !mask;
+                    if let Some(id) = dense_name(word, bit) {
+                        self.sparse.insert(id);
+                    }
+                }
+            }
+        }
         let dense = &mut self.dense;
-        self.sparse.retain(
-            |id| match dense_bit(*id).filter(|(word, _)| *word < dense.len()) {
-                Some((word, bit)) => {
-                    dense[word] |= bit;
+        self.sparse.retain(|id| match dense_bit(*id) {
+            Some((word, bit)) => match dense.get_mut(word) {
+                Some(slot) => {
+                    *slot |= bit;
                     false
                 }
                 None => true,
             },
-        );
+            None => true,
+        });
         let dense_len = self.dense.iter().try_fold(0_usize, |total, word| {
             total.checked_add(cadmpeg_core::decode::index_from_u32(word.count_ones()))
         });

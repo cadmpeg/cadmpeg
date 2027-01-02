@@ -2,6 +2,8 @@
 //! The interpreted DATA instances of one exchange, ordered by instance name.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -39,7 +41,9 @@ fn pair((id, record): &(u64, RawRecord)) -> Pair<'_> {
 
 impl Records {
     pub(crate) fn get(&self, id: u64) -> Option<&RawRecord> {
-        self.position(id).map(|position| &self.entries[position].1)
+        self.position(id)
+            .and_then(|position| self.entries.get(position))
+            .map(|(_, record)| record)
     }
 
     pub(crate) fn contains_key(&self, id: u64) -> bool {
@@ -47,7 +51,10 @@ impl Records {
     }
 
     pub(crate) fn at(&self, position: usize) -> &RawRecord {
-        &self.entries[position].1
+        self.entries
+            .get(position)
+            .map(|(_, record)| record)
+            .unwrap_or_else(|| unreachable!("record position came from Records::position"))
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -92,7 +99,10 @@ impl Records {
 
 impl Records {
     fn new(entries: Vec<(u64, RawRecord)>, ctx: &DecodeContext<'_>) -> Result<Self, CodecError> {
-        debug_assert!(entries.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        debug_assert!(entries.windows(2).all(|pair| match pair {
+            [(left, _), (right, _)] => left < right,
+            _ => true,
+        }));
         let lookup = slot_table(&entries, ctx)?.unwrap_or_default();
         Ok(Self { entries, lookup })
     }
@@ -154,7 +164,7 @@ impl DataRecords {
 
     pub(super) fn get(&mut self, id: u64) -> Option<&RawRecord> {
         let position = self.position(id)?;
-        Some(&self.entries[position].1)
+        self.entries.get(position).map(|(_, record)| record)
     }
 
     pub(super) fn state_given_up(&mut self, id: u64) -> bool {
@@ -173,11 +183,14 @@ impl DataRecords {
 
     pub(super) fn extend(&mut self, records: Vec<(u64, RawRecord)>) {
         if self.entries.is_empty() && self.positions.is_none() {
-            self.ascending = records.windows(2).all(|pair| pair[0].0 < pair[1].0);
+            self.ascending = records.windows(2).all(|pair| match pair {
+                [(left, _), (right, _)] => left < right,
+                _ => true,
+            });
             self.entries = records;
             return;
         }
-        self.entries.reserve(records.len());
+        let _ = self.entries.try_reserve(records.len()); // discarded-value: best-effort preallocation before push loop
         for (id, record) in records {
             self.push(id, record);
         }
@@ -250,16 +263,25 @@ impl RecordTable {
 
     pub(super) fn get_mut(&mut self, id: u64) -> Option<&mut RawRecord> {
         let position = self.position(id)?;
-        Some(&mut self.records.entries[position].1)
+        self.records
+            .entries
+            .get_mut(position)
+            .map(|(_, record)| record)
     }
 
     pub(super) fn remove(&mut self, id: u64) -> Option<Range<usize>> {
         let position = self.position(id)?;
         if self.removed.is_empty() {
-            self.removed = vec![false; self.records.entries.len()];
+            let count = self.records.entries.len();
+            self.removed.extend((0..count).map(|_| false));
         }
-        self.removed[position] = true;
-        Some(self.records.entries[position].1.span.clone())
+        if let Some(flag) = self.removed.get_mut(position) {
+            *flag = true;
+        }
+        self.records
+            .entries
+            .get(position)
+            .map(|(_, record)| record.span.clone())
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (u64, &RawRecord)> {
@@ -318,7 +340,11 @@ fn slot_table(
         ) else {
             return Ok(None);
         };
-        slots[offset] = slot;
+        if let Some(slot_ref) = slots.get_mut(offset) {
+            *slot_ref = slot;
+        } else {
+            return Ok(None);
+        }
     }
     Ok(Some(Lookup::Slots {
         first: *first,
