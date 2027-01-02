@@ -59,6 +59,24 @@ last entry:
 word_count:u16 LE  word_count x word:u16 LE  checksum:u32 LE
 ```
 
+The record has 270 words. These fields are known, with offsets from the word count:
+
+```text
++22   marks:u16                 0x0080 the part holds a part family
+                                0x0100 the part was made from a part family
+                                0x4000 the part belongs to a part family, in each of these cases
++32   status:u16                0 where the part has none
++34   description_length:u16    0 through 132
++36   description:bytes[132]    one byte for each letter, then zeros
+```
+
+The description transfers to the root product definition. A status other than zero and the
+mark `0x0080` transfer as its attributes `status` and `holds_part_family`. The record states
+no encoding: a description with a byte from `80` on is read as Windows-1252 and charges
+`metadata.description-encoding-assumed`. A record with another number of words, a
+length above 132, a control character, or a byte that Windows-1252 does not assign charges
+`metadata.description-unread`.
+
 Zero bytes fill the space from the HEADER checksum to the first file content. In
 a file whose first content leaves no room for the record and the checksum, the
 HEADER directory has none. The checksums do not cover the file contents, nor the
@@ -433,6 +451,7 @@ an unresolved input slot remains absent without reordering the other slots.
 | `/Root/UG_PART/LastSavedToggleInfoStream` | saved toggle-information stream                                                |
 | `/Root/images/preview`                    | JPEG preview image                                                             |
 | `/Root/images/model_views/<view>`         | JPEG image of the saved model view `<view>`                                    |
+| `/Root/display/images/<name>`             | picture that was put into the part                                             |
 | `/Root/materialsTif/<name>`               | named TIFF material texture                                                    |
 | `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; own name, child-part names, filesystem paths, occurrence handles |
 | `/Root/part/attrs`                        | `<UgAttributes>` UTF-8 XML key/value part metadata                             |
@@ -575,6 +594,14 @@ produce preview metadata.
 A `/Root/images/model_views/<view>` stream, where `<view>` is one non-empty
 path component without `/`, is a JPEG marker stream of the same form; it holds
 the image of the saved model view named `<view>`.
+
+A `/Root/display/images/<name>` file entry, where `<name>` is one non-empty path
+component without `/`, holds a picture that was put into the part, such as a complete PNG
+image with the name and the pixels of the source file. The entry can stand in the FOOTER
+directory. A PNG image whose chunks fill the entry, or a JPEG marker stream, transfers as a
+document asset with the exact bytes of the entry. Another form is retained as an unknown
+record and charges `image.not-transferred`. A `UGS::Display::RasterImage` of the `model`
+section places the picture; its place charges `image.placement-not-transferred` (OM-6585B).
 
 Each `/Root/materialsTif/<name>` file entry contains one TIFF stream. The first
 eight bytes are byte-order magic `II`, version `42:u16 LE`, and a little-endian
@@ -859,7 +886,8 @@ The run ends with `01`. Reference value `n` selects declaration `n - 1` in
 that run; it does not select the declaration's raw code byte. A zero, null,
 or out-of-range reference does not establish a join. Each reference declaration
 retains its name, one raw code byte, and source offset. The eight-byte class
-signature is one opaque value.
+signature is retained. Its last four bytes are the hash of the own fields of the
+class (§3.4).
 
 Registry owner tokens are one-based class ordinals. Owner value `n` selects
 class ordinal `n - 1` in the same section. Reference-list declarations do not
@@ -934,7 +962,9 @@ first ID slot is not 0. Words 2 and 7 have no assigned meaning.
 The object ids belong, in order, to the records whose class has
 `UGS::OM::TaggedObject` among its bases.
 
-The place of a class is zero, or the place of the data that its objects share.
+The place of a class is zero, or the place of the data that its objects share. This data
+can stand between two records, so a record ends at the next place of a record or of a class,
+or at the row table. The data of the first class follows the object ids.
 The data of a class with text
 fields are two lists of texts: the length of each list as a number, then
 `length, text[length - 2], 00` for each text of the first list and of the second.
@@ -991,11 +1021,16 @@ number   00..7f              the number plus one
          d0..df b1 b2 b3     the 29 low bits of a number from -2^28
          e0, ff b1 b2 b3 b4  i32, from 2^28 and below -2^28
 link     ff for null, a record, or f0 row:u8 or f1 row:u16 BE for a row
+id       as a link, to an object with an object ID
 held     00 for none, or the class ordinal as a number and all fields of that object
 real     an OM scalar (§7.1)
 byte     one byte
+truth    00 or 01
+entity   a topological entity: a number for the body, a number for the node, and its class
+         in two bytes, such as 93 8c for a face and 93 8a for an edge, or 01 01 01 for none
 string   00 for none, 03, length, string[length - 2], 00, or 05 and a number: the place in
          the first text list of the class
+text     00 for none, or 04, length, string[length - 2], 00
 ```
 
 The length of a string is one byte to 127, and a longer one is `80..8f lo`, a u12 that
@@ -1003,6 +1038,67 @@ holds the length minus one. A list is `00` when it is empty, or `01`, its length
 number, and its items. A class ordinal, a place, and a row count from zero. A link to a
 record is `00..7f`, the distance from the own record plus `40`, or the ordinal of the record:
 `80..8f lo` for 12 bits, and `90..9f hi lo` or `a0..af hi lo` for 20 bits.
+
+An optional field has no place in the record. A record that has it holds an object
+of a child of `UGS::OM::OptAttValue`. That class has two own fields: the held object with
+the next optional value, and a link whose row number is the ordinal of a member declaration
+of the section. The child has the value as its own field. The field of
+`UGS::OM::OptPointerValue` is a held object or a link, as the optional field that the member
+names.
+
+**Field lists.** The second half of the signature of a class declaration is the XXH32 with
+seed 0 of the own fields of the class. Each field is a run of `u32 LE` words: the number of
+values, the type, the sum of `10000` for a held object and `8000` for an optional field, and,
+for a list or an array, its length. A single value and a list have one value, an optional
+field has none, and the length of a list is `ffffffff`. The types are 0 truth, 2 short,
+3 number, 4 link and held object, 6 real, 7 byte, 9 id, 13 string, and 17 entity. The
+declaration stores the hash as `u32 LE`. A class without own fields has the hash `055dcc02`.
+
+The own field of `UGS::OM::TaggedObject` is the object ID, which stands in the list of
+the object ids and not in the record. The classes that construct a datum (§7.1) have these own
+fields. `[]` is a list, `[3]` is an array, `x n` is a run of n fields, and a question mark marks
+an optional field:
+
+```text
+class                              signature  own fields
+UGS::SO_parms                      1a468405   id[] link held held number x 2 short x 2 held?
+UGS::CSYSTEM                       7cafc836   real held truth number?
+UGS::CSYSTEM_xform_parms           280be790   id
+UGS::XFORM                         55b16ec7   real[3] x 3 real held truth
+UGS::XFORM_parms                   4f799a6d   truth x 3
+UGS::XformPlaneAxisPointParms      013aaf44   id x 4
+UGS::XFORM_point_two_dirs_parms    013aaf44   id x 4
+UGS::DIRR                          77e42a58   real[3] x 2 held
+UGS::DIRR_line_parms               bbdb51d1   id truth
+UGS::POINT                         4ab9d4b5   real[3] held truth x 2 short?
+UGS::POINT_parms                   01ae02d8   number
+UGS::POINT_on_curve_parms          7ad1b44b   real real[3] real id x 2 number x 2 id truth x 2
+                                              id?
+UGS::POINT_three_scalars_parms     b7871a51   id x 3
+UGS::SCALAR_generic                80a79fe6   held string
+UGS::SCALAR                        18c368cb   real link number
+UGS::SCALAR_generic_parms          427b1dcb   id[] x 2 held[] number x 5 truth
+UGS::SCALAR_exp_parms              b2d5efe9   id number held?
+UGS::FEATURE_PARMS                 56823c5d   held[] held number truth held? x 3
+UGS::DATUM_PARMS                   a785acea   held[] number short byte truth x 4
+UGS::DATUM_CSYS_PARMS              c83f565c   held id x 2 id[3] x 2 number x 2 truth x 6
+UGS::DATUM_PLANE_PARMS             fe1af457   held link
+UGS::DPLANE_CONSTR_PARMS           bbdb51d1   id truth
+UGS::CONSTR_PARMS                  c447590f   id[] short
+UGS::CONSTR_DIM_PARMS              280be790   id
+UGS::CONSTR_DIST_PARMS             50d64388   truth
+UGS::CM_object                     a10c8df7   link x 2
+UGS::CM_reference                  75b5643d   held number link? held[]?
+UGS::FACE_REFERENCE                c30ed42b   link number id entity link? held?
+UGS::EDGE_REFERENCE                9e644d0e   link[2] number[2] id entity link? held?
+UGS::RM_entity                     039ba682   link held short x 4 held? x 2 number? truth?
+                                              string?
+UGS::RM_displayable_entity         5f32d8a6   number short x 2
+UGS::SO                            cbe2e68c   held number link[]? number?
+UGS::OM::VersionedObject           56517a38   short x 2
+UGS::OM::OptAttValue               fe1af457   held link
+UGS::OM::OptPointerValue           03856518   link
+```
 
 ## 4. Record framing
 
@@ -1283,6 +1379,78 @@ feature that is not earlier in the history, the edges of the operation are unrea
 name records state no geometry; the decoder does not join them to the edges of a stored
 body.
 
+**Inputs of a coordinate system.** The payload of a `DATUM_CSYS` is a held object
+of the class `UGS::DATUM_CSYS_PARMS` (§3.4), from its class ordinal on. Its two own ids are
+the `UGS::CSYSTEM` and the origin, a `UGS::POINT`. The first array has the X, Y, and Z axis, and
+the second one the planes XY, YZ, and XZ. Each id is a row of the external-object link
+table. An object of the `model` section that one of these rows names is this part of
+the coordinate system.
+
+The object that the `UGS::CSYSTEM` holds is a `UGS::CSYSTEM_xform_parms`, whose id leads to a
+`UGS::XFORM`. The three arrays of the `UGS::XFORM` are the origin, the direction of the X axis,
+and a second direction in the XY plane, which is not always at a right angle to the first one.
+The next field is a scale. The class of the object that the `UGS::XFORM` holds is the rule
+that constructs the coordinate system. Its ids are links in the `model` section, and the scale
+is a `UGS::SCALAR`:
+
+```text
+held object                         ids
+none                                the coordinate system is fixed
+UGS::XformPlaneXaxisPointParms      plane  direction  point  scale
+UGS::XFORM_point_zx_dirs_parms      point  direction of Z  direction of X  scale
+```
+
+The plane is a plane of a coordinate system, the result of a `DATUM_PLANE`, or a
+`UGS::Solid::Face`. The XY plane of the result lies on it. The X axis is the direction laid
+into the plane, and the origin is the point projected on it. The third truth of
+`UGS::XFORM_parms` is 1 where the Z axis is against the normal of the plane.
+
+A direction is a `UGS::DIRR`. Its first array is the vector, and the second one is a place.
+For an edge, this can be an end of the edge, a point inside it, or a point on its line, and
+which one it is, is not fully known. The rule uses the vector only. Without a held object it
+is fixed. A held `UGS::DIRR_line_parms` names an axis of a coordinate system or a
+`UGS::Solid::Edge`, and its truth is 1 where the vector is against the axis. A point is a
+`UGS::POINT`. Its array is the position. Without a held object it is fixed, or it is the
+origin of a coordinate system. A `UGS::POINT_three_scalars_parms` names a `UGS::SCALAR` for
+each coordinate. Where the three values are not the position, the position is the place of the
+point, and the loss states it. A `UGS::POINT_on_curve_parms` names an edge first and then a
+`UGS::SCALAR`, its parameter on the edge. A `UGS::SCALAR` has its value in its real field.
+Where it holds a `UGS::SCALAR_exp_parms`, an expression drives it, and the id is a link row of
+the `model` section to this expression.
+
+The fields without a known meaning have one value each: 0, 0, and the truths 0 1 0 0 0 0
+behind the arrays of `UGS::DATUM_CSYS_PARMS`, 1 in the truth of the `UGS::CSYSTEM`, 0 in the
+last truth of the `UGS::XFORM`, 1 and 0 in the two truths of a `UGS::POINT`, and 0 in the
+numbers of a `UGS::SCALAR` and a `UGS::SCALAR_exp_parms`. Another value leaves the input
+unread. The number of `UGS::SO`, 0 or 2, has no known meaning. The real of the `UGS::CSYSTEM`
+is nearly always 1.25. No rule uses it, and another value is a loss.
+
+**Names of faces and edges.** A `UGS::FACE_REFERENCE` is the name record of a face, and a
+`UGS::EDGE_REFERENCE` that of an edge (**Edge names**). Their id is a row of the
+external-object link table to the `UGS::Solid::Face` or the `UGS::Solid::Edge`, or to a plane of
+a coordinate system. So an entity of the `model` section has the name that the record
+with this row states. Several faces can have one operation and one label. The number of
+`UGS::CM_reference` counts them from 0. Such a face transfers by its operation and its label,
+and the loss states that its name is that of several faces.
+
+**Inputs of a datum plane.** The payload of a `DATUM_PLANE` that has constraints is a held
+`UGS::DPLANE_CONSTR_PARMS`. The list of its `UGS::DATUM_PARMS` holds the constraints, and the
+short is 1 where the plane keeps the normal of its construction. A plane at a distance has one
+constraint, a `UGS::CONSTR_DIST_PARMS`. The number of its `UGS::DATUM_PARMS` is 19. The list
+of the constraint names one `UGS::FACE_REFERENCE`, and the id of `UGS::CONSTR_DIM_PARMS` is a
+row to the expression of the distance. The distance goes along the normal of the reference.
+Where the short of `UGS::CONSTR_PARMS` and the truth of `UGS::CONSTR_DIST_PARMS` are both 1,
+it goes against the normal, and the plane keeps the direction of the reference.
+
+The decoder states each input by the feature that it names. A `DATUM_CSYS` on a plane states
+the plane, then the same plane as the reversed direction of the Z axis where the Z axis is
+against the normal, then the direction and the point. The rule of two directions states the
+point first. A direction along an edge has no stated sense, and the parameter of a point on an
+edge transfers only as the position of the point (OM-04). A coordinate whose expression has no
+unit of length is a number. A scale that is not 1, or that an expression drives, does not
+transfer. An input that does not read is unread, and the loss `feature.datum-input-unread`
+states the reason. The value of the datum is the stored one in each case.
+
 **Extrude labels.** The payload of an `EXTRUDE` holds one table of the labels of its faces:
 
 ```text
@@ -1497,7 +1665,7 @@ Inside `model`-section objects, whose fields have the types of §3.4:
 - **Model sketch objects.** A `SKETCH` operation's terminal reference resolves through the external-object link table to a `UGS::SKETCH_tol_csys` object carrying an optional ASCII name (an own string of §3.4) and a reference `cc 01 0a 01, model_ref` to `UGS::SKETCH_new_sketch`. The `UGS::SKETCH_new_sketch` object stores its plane basis at `e0 40 01 00 61, model_ref` (`UGS::MATRIX`), its 3D origin at `2d fb 7c df d9 d7 bd bb` followed by three OM scalars, its excluded reference-entity list at `cc 01 15 e1 01, n:number, model_ref[n]`, and its geometry-entity list at `e0 1c 01 16 a1 01, n:number, model_ref[n]`. Non-reference geometry entities carry an embedded `<tag> (01|03|04) <attr:short> 01 c0 ... <color:short> <layer:short>` body (`attr` is 2, 3, or 6, or from 128 on for included curves): `tag = 03` (`POINT`, flags `00 (01|03)`, three 3D scalars), `tag = 04` (`Line`, flags `00 (01|03) 00`, six 3D endpoint scalars), and `tag = 06` (`ARC`, flags `00 (01|03) 00`, six scalars `(cx, cy, cz, radius, start_angle, end_angle)` plus a trailing `UGS::MATRIX` reference whose local frame transforms `(cx, cy, cz)` and `(start_angle, end_angle)` into 3D). Elliptic sketch curves carry `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) and `cc 04 00 20 01 0e` followed by 13 OM scalars `(start_angle, end_angle, cz, sx, sy, ex, ey, cx, cy, semi_major, semi_minor, sin_rot, cos_rot)` verified against the start and end points `(sx, sy)` and `(ex, ey)`. Polynomial B-spline sketch curves carry `a3 35 60 01 04, num_poles:number, order:number, (03|05|07|08)` (clamped piecewise-polynomial form `03`, open form `05`, piecewise-linear form `07`, or closed/periodic form `08`), knots at `cc 04 35 80 01, n:number`, and homogeneous unit-weight poles at `cc 10 35 c0 01, n:number`. Entities are projected onto the sketch plane as `Free` planar curves (`SketchOrigin::Stored`) only when they lie on the sketch plane within tolerance, have positive length or radius, and (for arcs and ellipses) have a normal parallel to the sketch normal; arcs and ellipses whose local normal opposes the sketch normal reverse their projected angles so the neutral curve remains counterclockwise, full `2π` circular sweeps emit `Circle`, and full `2π` elliptic sweeps omit `range`. Point, line, and arc entities whose header carries `attr = 03` and flag byte `10` at `01 c0 <class:u8> <flag:u8>` represent external reference geometry (extracted edges, datum curves, or external curves); when such an entity lies off the sketch plane (with a parallel normal for arcs), it is excluded rather than charged as an unprojected planar curve, while in-plane ones still project. When `SKETCH_GEOM_ENTITIES_MARKER` is decoded cleanly and every non-reference entity projects (including a genuinely empty sketch whose geometry list contains only reference entities), no `nx/sketch.design-unprojected` loss is charged.
 - **Model sketch constraints and dimensions.** Immediately after its geometry-entity list, `UGS::SKETCH_new_sketch` stores a counted constraint list anchored at `e0 18 01 10 81 01, n:number, model_ref[n]`. A `model_ref` is an **Intra-section object reference** as above. Each referenced `UGS::CS2_constraint` or `UGS::CS2_dim_constraint` carries entity references at `c4 01 0a 81 01, n:number, model_ref[n]` (or a single reference at `c4 01 0a 81, model_ref`), either before or immediately after the owning-sketch reference at `e0 38 01 10 81, model_ref`, an optional dimension reference at `c4 01 0a 61, model_ref` (present on `UGS::CS2_dim_constraint`), and a class version header `04 01 c0 (40|43|45)` within nine bytes of the preceding field. Geometric constraints follow the version header with `00 00 01 (01|02) 00 00 01 01`, `00 00 03 01 00 00 01 01`, `00 00 03 (01|02|06) 00 00 01`, `04 00 65, short, 00 00 01`, or `04 00 80 d8, short, 00 00 01 [01]` and a two-byte `(type, subtype)` code: `(0x0a, 0x01)` and `(0x07, 0x01)` are internal endpoint and arc-center vertex bindings; `(0x15, 0x01)` is an internal three-vertex curve binding when all three vertices share one owning curve binding; `(0x0a, 0x0c)` relates two distinct resolved vertices (`Coincident`); `(0x0a, 0x0f)` places a resolved vertex on a non-reference line or circular curve (`Coincident`); `(0x07, 0x0d)` relates two distinct circular curves whose centers coincide within tolerance (`Concentric`); `(0x13, 0x01)` locks a single entity (internal when it has an empty entity list `c4 01 0a 81 01` immediately before `e0 38 01 10 81`, or targets a reference entity or a single-owner `CS2_vertex` linked via `e0 2c 01 17 21 <ref_entity>` without list-form `01` headers or conflicting non-reference curve bindings, otherwise `Fixed` on a geometry entity or resolved vertex); `(0x13, 0x02)` locks a reference entity; `(0x05, 0x03)` and `(0x05, 0x04)` constrain a sketch line against a reference axis aligned with the sketch `x` or `y` axis (`Horizontal` / `Vertical`); `(0x05, 0x05)`, `(0x06, 0x06)`, and `(0x0a, 0x07)` relate two distinct sketch lines (`Parallel`, `Perpendicular`, `Collinear`); `(0x0b, 0x11)` relates two distinct sketch curves (`Tangent`); `(0x11, 0x09)` relates two distinct lines or two distinct circular curves (`Equal`); `(0x15, 0x10)` relates three distinct resolved vertices `[a, b, c]` with equal distances `|a - c| == |b - c|` (`EqualDistance`, covering both midpoint and perpendicular-bisector cases); `(0x16, 0x08)` relates two pairs of resolved vertices `[a, b]` and `[c, d]` with equal distances `|a - b| == |c - d|` (`EqualDistance`); and `(0x0c, 0x1d)` relates two distinct resolved vertices `[a, b]` symmetric about a line entity or aligned reference axis (`Symmetric`). Entity-list-free mirror records under `04 00 80 d8 02 00 00 01 01 27 2a 00 00 00 01 00` or `04 00 65 02 00 00 01 27 2a 00 00 00 01 00` with two zero `om_scalar` values, equal-length paired reference lists `01, n:number, model_ref[n]` separated by `01 02, model_ref`, a matching flag list `01, n:number, u8[n]` with each byte in `{0x00, 0x01}`, and a mirror axis line or aligned reference axis framed by `01 01 ff ff 00 00 ff 00 ff 00 ff, axis_ref, 03 02` or `01 01 ff ff 00 ff 00 ff ff, axis_ref, 03 02` emit one `Symmetric` constraint per distinct resolved pair after every pair (including self-symmetric pairs verified and skipped) satisfies symmetry within part tolerances. Entity-list-free non-zero-pitch 1D pattern records under the same `(0x27, 0x2a)` prefixes carry `pitch1:om_scalar`, `pitch2:om_scalar` (zero for 1D), a seed reference list `01, n:number, model_ref[n]`, and an instance list `01, inst_count:number` whose entries contain a metadata reference, equal-length entity reference list, equal-length flag list with bytes in `{0x00, 0x01}`, two step bytes `(idx_a, idx_b)`, and separator `ff ff 00 00` (`04 00 80 d8 02`) or `ff ff 00` (`04 00 65 02`); records verified by rigid 2D circular rotation about an existing frame origin, point, or resolved vertex center, or by 1D linear translation matching `|pitch1|`, emit `SketchRelation::Pattern`. Auxiliary `(0x28, 0x01)` records carrying `00 00 01 01`, `00 00 03 01`, or `04 00 80 d8 01 00 00 01 01`, one finite `om_scalar`, `00 01 [01] 28 01 00 00 01 00 00`, and a non-null `model_ref` are internal when the same sketch holds a parsed non-zero-pitch `(0x27, 0x2a)` pattern record. Entity-list-free `(0x23, 0x26)` offset records under `04 00 80 d8 02, s1:om_scalar, 00 01 01 23 26 00 00 00 01 00, s2:om_scalar, tol:om_scalar` or `04 00 65 02, s1:om_scalar, 00 01 23 26 00 00 00 01 00, s2:om_scalar, tol:om_scalar` with equal non-zero `s1` and `s2` encode a source chain, separator `01 01 <byte>`, and a result chain explicitly naming each source entity reference; pairs verified against solved parallel-line or concentric-circle/arc geometry at distance `|s1|` within linear tolerance emit `SketchRelation::Offset`, split by left-normal sign when opposite signs occur in one record. Bound CS2 vertex objects carry optional 3D world coordinates at `(03|04) 01 c0 (40|43|45) (00|04) 00, schema:short, 01, x:om_scalar, y:om_scalar, z:om_scalar` (scaled to millimetres and projected onto the sketch plane within planarity tolerance). A single-owner `CS2_vertex` linked exclusively to a reference entity whose projected 3D coordinates lie at `(0, 0)` within linear tolerance resolves to `Frame::Origin` in `Distance` dimensions (`(0x01, 0x01)` tags `0x16`/`0x17`, and `(0x01, 0x03)` tags `0x14`/`0x15`). When a `(0x07, 0x01)` binding targets a circle or arc, the vertex resolves to its `Center` role; when a `(0x0a, 0x01)` binding targets a line or open arc, the vertex resolves to `Start` or `End` when its projected position uniquely matches one endpoint within linear tolerance (applying a rigid 2D transform inferred from a bound line only when it matches every bound vertex on the sketch). Helper point entities are emitted only for vertices referenced by at least one decoded constraint. Single-vertex `UGS::CS2_vertex` objects bidirectionally linked to a projected non-reference `Point` entity (`cc 01 17 21 <vertex_ref>` on the point and `e0 2c 01 17 21 <point_ref>` on the vertex, skipping list-form `01` headers) resolve directly to that owning `Point` entity without emitting a duplicate helper point. Dimensional constraints follow the version header with `00 00 80 d8 01, raw_value:om_scalar, flag0:u8, flag1:u8, type:u8, subtype:u8` (inline active scalar; signed distance scalars are checked by magnitude against solved sketch geometry and emitted as non-negative lengths) or with alternate prefixes `00 00 03 01`, `00 00 65 01`, or `04 00 65, short` followed by `initial_value:om_scalar, flag0:u8, flag1:u8, type:u8, subtype:u8` (whose active scalar is read from the linked dimension object referenced at `c4 01 0a 61`, immediately after a unique occurrence of `01 01 00 00 01 01 01 00 00 00`): `(0x01, 0x08)` / `(0x08, 0x12)` and `(0x01, 0x09)` / `(0x09, 0x13)` state a circular curve's `Radial` radius or diameter in part length units (scaled to millimetres); `(0x01, 0x04)` / `(0x04, 0x18)` state an `Angle` in degrees (converted to radians) between two distinct sketch lines or between a sketch line and a reference line aligned with the sketch `x` or `y` axis (`Frame::XAxis` / `Frame::YAxis`); `(0x01, 0x16)` (or `(0x01, 0x01)` followed by tag `0x16`) states aligned point-to-point `Distance`; `(0x01, 0x17)` (or `(0x01, 0x01)` followed by tag `0x17`) states aligned line-to-entity `Distance`; and `(0x03, 0x14)` / `(0x03, 0x15)` (or `(0x01, 0x03)` followed by tag `0x14` / `0x15`) state `Horizontal` / `Vertical` point-to-point `Distance` against a verified `x` / `y` reference line in `refs[2]`. Every decoded `Coincident`, `Concentric`, `EqualDistance`, and `Distance` constraint — and every alternate-prefix `Radial`, `Angle`, and `Distance` dimension — is checked against the solved sketch geometry within part tolerances before emission. Unresolved constraint codes and records whose linked dimension-object value marker is missing or repeated remain unread and are charged via `nx/sketch.constraints-unread`.
 - **Model section and sketch-profile links.** A `UGS::SECTION_section` object (`00 72 01 c0 20 02 01 c0 <attr:u8> 04 00 80 86 02` behind its two save numbers and the link of its head, four tolerance OM scalars, `01 01`, `n:number`, `chain_ref[n]`) references chain objects with the same 14-byte header, `01, row_count:number`, and five `model_ref` entries per row followed by `03 00`. Slot 4 names the curve that the row puts into the profile. Rows with null slots 2 and 3 carry an optional `<start:om_scalar> <end:om_scalar> 00` parameter interval and name the source sketch curve in slot 1. The interval is absent where the five entries and the `03 00` of the next row follow. Other rows carry `<start:om_scalar> <end:om_scalar> 00` and name in slots 2 and 3 the source sketch curves of the next and the previous curve of the loop, which trim this one; so the source of the curve itself is slot 2 of the previous row and slot 3 of the next. A smart collector object may also carry a direct owner link `01 00 01 af ff df 01 01, model_ref` to `UGS::SKETCH_tol_csys`. When every resolved sketch curve and owner link belongs to a single earlier `SKETCH` feature in the timeline, `EXTRUDE` and revolved `SWP104` operations bind `profile` to `PickTarget::Sketch`. An `EXTRUDE` whose label table (**Extrude labels**) names fewer curves than the sketch has binds `profile` to these curves.
-- **Model datum geometry.** Resolved datum geometry is projected onto neutral `Datum` constructions while keeping construction inputs `Unread`:
+- **Model datum geometry.** Resolved datum geometry is projected onto neutral `Datum` constructions. The construction inputs are those of **Inputs of a coordinate system** and **Inputs of a datum plane**, and `Unread` for the other datums:
   - `DATUM_CSYS` checks slots 0 and 1 for a `UGS::CSYS` object first, and otherwise resolves slots 2, 3, and 4 to three `DatumAxis` objects (`cc 04 00 20 01 07`, six OM scalars `(start, end)`, `80 c4`, with `origin = start` and `direction = normalize(end - start)`) verified to share an origin and form a right-handed orthonormal `FrameValue`.
   - `DATUM_PLANE` (reference immediately preceding `<byte> c0 1f ff (ff|fd) 01 00 00` or between `a1 ff fd 00 00` and `<byte> a1 ff fd 01 00 00`) and `EXTRACT_DATUM_PLANE` (reference at payload offset 27 after the 26-byte prefix with `01` at offset 12, or at payload offset 25 with `00` at offset 12 and `00 00` at offset 23..25, before `01 00 00 ff ff ff ff ff`) resolve to a `DatumPlane` object (`cc 04 00 20 01 (13|07)`, six OM scalars `(origin, normal)`, not followed by `80 c4`) plus its stored `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) providing an orthonormal in-plane `x_axis` (`PlaneValue`).
   - `DATUM_AXIS` and `EXTRACT_DATUM_AXIS` resolve via the same payload reference positions to `DatumAxis` (`AxisValue`).
@@ -1509,6 +1677,15 @@ Inside `model`-section objects, whose fields have the types of §3.4:
   - Subtype 7 is a model view, and subtype 17 is a section view, which has a cutting plane. Whether a view of subtype 7 has one is open (OM-6547). The views of drawing sheets have other subtypes, such as 2 and 10.
   - A layout holds, after its head, a list of held `UGS::LAYOUT_member_view` (four reals and a link to a view), a list of links to `UGS::LAYOUT_layout_cache`, a link to its work view, a short, and one byte, which is 1 for the layout of the drawing sheets and else 0. The layout on the display has a cache. The cache holds a link to the set of its view caches and a link to the view that the display showed at the save. This view can differ from the views that the layout lists. `/Root/images/preview` is an image of it.
   - Each model view and each section view transfers as a saved view with a camera. The view of the cache is the home view. A view object whose `state` is not 3 is no view of the part and has no loss. Charges: `view.not-transferred` for a view object of another form and for a view of another subtype, such as that of a drawing sheet, `view.section-not-transferred` for the plane of a section view, `view.section-absent-assumed` for the views of subtype 7, which transfer as not cut, `view.projection-assumed` for the projection of each camera (OM-6547), and `view.length-unit-assumed` where the length expressions of the part do not state one unit.
+- **Materials.** A `UGS::PHYS_material` of the `model` section has the type 136 in the list of first objects of the part record. Its head is that of a view (**Named views**). The area `70166` (hexadecimal) holds its name, and the area `280178a1` (hexadecimal) the link to the `UGS::Solid::Body` that has the material, or the list of these links. Each of these bodies has an area `80178a1` (hexadecimal) with the link back. After the head stand a string with the file name of the library, which is empty for a material that was made in the part, and a link to the `UGS::Part::PropTableEntity::PropTable` with its values. The body record (§7.2) in the object of the body names its image. A material transfers as a physical material with its name, the library as its attribute `library`, and one mass record for each emitted body with the material. The bodies of a shared stream have a material only when all of them have the same one. A material or a body object whose state is not 3 is none of the part and has no loss. Charges: `material.not-transferred` for a record or a list that does not read and for a part with two sections that declare materials, `material.body-unresolved` for a link that gives no body its material, and `material.values-not-transferred` for the values (OM-6585A).
+- **Occurrences.** The segment of type 6 holds the occurrences of the part and of its components.
+  - Its main object is the `UGS::OCC_part`: the two save numbers, the link to the first `UGS::OCC::BasicInstance`, the link to the first `UGS::OCC_part_occurrence`, an empty list, two links, three empty lists, a link, and the link to a `UGS::PART_family_instance`.
+  - After its save numbers, an occurrence holds the link to the next one and optional values. Then follow `40 02 04 01` (type 63, subtype 1, state 3, and a zero), a number, two shorts, and a matrix of 16 reals in row order. The other fields are the links to the first occurrence below and to the next one beside, an empty list, a link, the link to the occurrence above, `00` or a held object of one number, two links, a text, the link to its instance, two links, a number, the link to an override, a short, and two bytes. One form of the class has one link more, between the text and the instance.
+  - The first occurrence of the tree is the part itself. It has no occurrence above and no instance. The instance of an occurrence directly below it is an object of the same section, which holds the placement frame (§2.3). The instance of a deeper occurrence is a link row, because the file of the component above holds it.
+  - The last two bytes state whether the component is suppressed: `01 01` for suppressed, and `00 00` for not suppressed. They give the state at the last save, also where an arrangement states it.
+  - A `UGS::Assy::Core::BasicInstanceOverride` records that this part changes an instance below one of its components. It holds, after its save numbers, two matrices of 16 reals and a list of links that leads to the instance, the innermost first. The last link names the instance in this section, and the links before it are rows. A suppressed occurrence with an override is suppressed by this part.
+  - The state of a component transfers to its neutral occurrence. An instance that the override suppresses transfers as a nested override of that occurrence. Its steps are the object ids of the instances in their own files, because the document does not hold these occurrences. Charges: `assembly.suppression-unread` for occurrences that do not read, for a placed component without one state, and for a part with two sections of occurrences, and `assembly.override-not-transferred` for an override of another kind or with another path, and for a deeper occurrence that is suppressed without an override (OM-6585D).
+  - A `UGS::PART_family_instance` states that the part was made from a part family. It holds two numbers and two rows. The first row leads to the `UGS::PART_family` of the family part. The section of a row counts the entries of the `EXTREFSTREAM` record whose ID is that of the segment, from 1, and slot zero of the entry names the file (§9.1). The family part transfers as an external product definition from which the root definition is generated. Charges: `part.family-row-not-transferred` for the row of the family (OM-6585C), and `part.family-link-unread` where the link or the file name does not read, or where the header record (§2) has the mark and the section has no link.
 - **Feature construction operands.** Cross-section `ExtLinkTable` joins into `model` and `expressions` project typed operands onto core feature definitions while retaining unprojected selections as `Unread` (scaling raw OM coordinate triples from part length units to millimetres when all declared length expressions use inches; this holds for every position, radius and spline pole of a `model` object, with sketches and datums included):
   - **`UGS::ModlUtils::BooleanComponent`** (`e0 7f ff ff ff 01 ... <mode:u8> 01 00 00 01 00 (00|01) 01 00`) maps mode `01` (without target marker) to `NewBody` and modes `02`, `03`, `04` (with target marker `01 01 02` or `00 01 02`) to `Join`, `Cut`, and `Intersect`.
   - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, `UGS::SNAP_TO_thru_next`, or `UGS::SNAP_TO_selected` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile. `UGS::SNAP_TO_selected` uses either `<cls> 03 03 00 <side> 00 (ff | <offset_exp_ref>) <compact_u15>` or `<cls> 01 06 (00|01) 00 00 ff <compact_u15>`, mapping to `Limit::ToGeometry` with an unread target and no offset (because the stored offset reference does not distinguish a normal offset from a translation along the extrusion direction).
@@ -2318,7 +2495,7 @@ A `HOLE PACKAGE` payload contains at most one construction-group lane framed as 
 
 One package lane relates to one simple-hole construction group when their four resolved block identities are equal in serialized order and that identity selects exactly one package lane and exactly one simple-hole group. The relation is the hierarchy witness: it retains the package operation, package lane, and simple-hole group, and the package owns the group's simple-hole operations as internal per-location body operations. Ambiguous or partial equality produces no relation. The equality does not assign hole parameters, placement, output, suppression, or dependency direction; those values transfer only after the internal operations satisfy the independent complete-template, common-output, common-diameter, common-treatment, and topology rules above.
 
-A `DATUM_CSYS` payload begins `control:u8, 00 00 01 00 00 01 01 00 01 00 00 00 00`, followed by exactly eight canonical `f0`/`f1` object indices and `01 01 00 01 00 00 00 00`. The control byte is retained independently. The eight indices retain their exact tokens and offsets and resolve atomically to blocks in the single offset store selected by the operation-header inputs. Their serialized order is retained. A missing, noncanonical, unresolved, differently stored, or incorrectly terminated reference rejects the complete coordinate-system construction lane.
+A `DATUM_CSYS` payload begins `control:u8, 00 00 01 00 00 01 01 00 01 00 00 00 00`, followed by exactly eight canonical `f0`/`f1` object indices and `01 01 00 01 00 00 00 00`. These bytes are the object of **Inputs of a coordinate system**: the control byte is the class ordinal of `UGS::DATUM_CSYS_PARMS` as a number (§3.4), the fixed bytes are the fields of its bases, and the eight indices are its ids. This lane retains their tokens, and its rules below give them no role. The control byte is retained independently. The eight indices retain their exact tokens and offsets and resolve atomically to blocks in the single offset store selected by the operation-header inputs. Their serialized order is retained. A missing, noncanonical, unresolved, differently stored, or incorrectly terminated reference rejects the complete coordinate-system construction lane.
 
 When a datum-coordinate-system construction block and a slot in any column-row grammar resolve to the same bounded data block, an exact reuse relation retains the construction and operation, construction slot, row grammar and identity, row slot, shared block, and both object-index token offsets. A row belonging to exactly one complete composite table also retains that table identity; an ordinary index row or ambiguously repeated row has no table identity. Every construction slot is matched independently, and repeated row slots remain distinct uses. The relation does not assign an origin, axis, orientation, or other geometric role to either slot.
 
@@ -2341,7 +2518,7 @@ Equal typed descriptor identities join datum-plane and datum-coordinate-system c
 Each resolved coordinate-system block is joined to every operation-header input addressing the identical store block. The relation retains the coordinate-system construction, reference ordinal, shared block, input binding, consuming operation, and input slot. Equal numeric indices in different stores do not join. No origin, axis, input, or output role follows from block equality alone.
 When the coordinate-system construction precedes the consuming operation in the same ordered feature area, the consuming feature depends on the coordinate-system feature.
 
-A `DATUM_PLANE` payload begins `control:u8, 00 00 01 00 01, declared_count:u8, branch_tag:u8, 01 02`, with `declared_count >= 2`. The control, count, and branch tag are retained independently. A nonzero in-range control or branch selector binds the class at ordinal `selector - 1` in the owning operation's OM section. Class ordinals are local to that section. The following exact token grammar determines the retained reference lanes; a class selector supplies no plane-kind, origin, or normal.
+A `DATUM_PLANE` payload begins `control:u8, 00 00 01 00 01, declared_count:u8, branch_tag:u8, 01 02`, with `declared_count >= 2`. These bytes are the start of the object of **Inputs of a datum plane**: the control byte is the class ordinal of `UGS::DPLANE_CONSTR_PARMS` or of another class as a number (§3.4), the count is the length of the list of constraints in the same form, and the branch tag is the class ordinal of the first constraint. The lanes below retain their tokens and give them no role. The control, count, and branch tag are retained independently. A nonzero in-range control or branch selector binds the class at ordinal `selector - 1` in the owning operation's OM section. Class ordinals are local to that section. The following exact token grammar determines the retained reference lanes; a class selector supplies no plane-kind, origin, or normal.
 
 A count-two descriptor/object construction retains a nonzero branch selector. Its header is followed by one non-null compact descriptor index, `01`, one canonical `f0`/`f1` object index, and `00 14 02 00 01 00 00 00 00 ff ff 00`. The descriptor and object indices remain separate ordered fields, and both exact index tokens and offsets are retained. Both indices resolve atomically in the single offset store selected by the operation-header inputs; a missing, ambiguous, or differently stored target leaves both unresolved. The branch does not assign a plane-kind, origin, normal, or dependency role to either index.
 

@@ -10,6 +10,7 @@ use cadmpeg_core::decode::{u64_from_index, unique_index};
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 use cadmpeg_f3d_native::records::identity::located_references;
+use cadmpeg_f3d_native::records::sketch_geometry::sketch_scalar_vectors;
 
 use cadmpeg_f3d_native::records::sketch_placement::{
     placements_agree, DesignSketchFrame, DesignSketchFrameForm,
@@ -895,7 +896,7 @@ fn parse_member_run_head_placement(
         {
             return None;
         }
-        let head_at = records.offsets(head_index).first().copied()?;
+        let head_at = records.sole_start(bytes, head_index)?;
         let (class_tag, after_tag) =
             lp_ascii_filtered_view(bytes, head_at, 0..=2000, u8::is_ascii_graphic)?;
         let class_tag = crate::design::decode::text::class_tag_from_view(class_tag).ok()?;
@@ -973,7 +974,7 @@ fn parse_member_run_head_placement(
                     ),
                 };
                 let closing_at = at_head(closing_reference)?;
-                if span(zero_run, transform_at).is_none_or(|run| run.iter().any(|byte| *byte != 0))
+                if !zeros_in(bytes, at_head(zero_run)?..at_head(transform_at)?)
                     || (frame_length == typed_head::LEN
                         && cadmpeg_f3d_native::bytes::typed_local_reference_target(
                             bytes, closing_at,
@@ -1962,19 +1963,32 @@ fn decode_headers_for_indices(
     }) {
         let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let records = scan.design_record_offsets(&entry.name)?;
-        let first = out.len();
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let frames = super::meta::scan_cached_primary_frames(scan, &entry.name)?;
+        let named: HashMap<u32, &super::meta::CachedDesignPrimaryFrame> = frames
+            .iter()
+            .flat_map(|frames| frames.iter())
+            .filter_map(|frame| Some((u32::try_from(frame.entity_id).ok()?, frame)))
+            .collect();
         for &(wanted_scope, record_index) in wanted {
             if wanted_scope != scope {
                 continue;
             }
-            let Some(&position) = records.offsets(record_index).first() else {
-                continue;
-            };
-            let Some(raw) = records.header_at(position) else {
-                continue;
-            };
-            let Some(class_tag) = raw.design_class_tag() else {
-                continue;
+            // The primary index names the live record. A record that it does
+            // not name is read only where the stream stores it once.
+            let (position, class_tag) = if let Some(frame) = named.get(&record_index) {
+                (frame.start, frame.class_tag.clone())
+            } else {
+                let Some(position) = records.sole_start(bytes, record_index) else {
+                    continue;
+                };
+                let Some(class_tag) = records
+                    .header_at(position)
+                    .and_then(|raw| raw.design_class_tag())
+                else {
+                    continue;
+                };
+                (position, class_tag)
             };
             out.push(DesignRecordHeader {
                 id: design_record_id(
@@ -1986,25 +2000,6 @@ fn decode_headers_for_indices(
                 class_tag,
                 byte_offset: u64_from_index(position),
             });
-        }
-        if out.len() == first {
-            continue;
-        }
-        if let Some(frames) = super::meta::scan_cached_primary_frames(scan, &entry.name)? {
-            let mut by_index: HashMap<u32, &super::meta::CachedDesignPrimaryFrame> = HashMap::new();
-            for frame in frames.iter() {
-                if let Ok(index) = u32::try_from(frame.entity_id) {
-                    by_index.insert(index, frame);
-                }
-            }
-            for header in &mut out[first..] {
-                if let Some(frame) = by_index.get(&header.record_index) {
-                    header.byte_offset = u64_from_index(frame.start);
-                    header.class_tag = frame.class_tag.clone();
-                    header.id =
-                        design_record_id(&entry.name, ":design-record-header#", header.byte_offset);
-                }
-            }
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -4097,6 +4092,7 @@ const DERIVED_SKETCH_POINT_TYPE: (&str, u32, &str) =
     ("00D157C2-2332-4BD5-BB53-048C4081D1C3", 0, "MSketch");
 pub(crate) const SKETCH_POINT_COMPANION_TYPE: (&str, u32, &str) =
     ("362B7EC3-0F09-47C8-A3BE-DC066715CDAE", 0, "Geometry");
+const SKETCH_SURFACE_TYPE_GUID: &str = "9D2F94E6-034B-447D-8337-F1087C092825";
 pub(crate) const SKETCH_CONTAINER_TYPE_GUID: &str = "44A64366-4BD3-4B24-881A-F94C206E8F2D";
 pub(crate) const CURRENT_SKETCH_LINE_TYPE: (&str, u32, &str) =
     ("DCA267ED-D615-4934-B64F-AD805E8003E2", 2, "Geometry");
@@ -4447,9 +4443,11 @@ struct SketchSurfaceFrame {
     v_count: usize,
 }
 
-fn parse_sketch_surface_frame(payload: &[u8]) -> Option<SketchSurfaceFrame> {
-    let properties = PropertyBlock::read(payload, 20)?;
-    let persistent_id = std::num::NonZeroU64::new(properties.unsigned("surface_tag")?)?;
+fn parse_sketch_surface_frame(
+    payload: &[u8],
+    properties: &PropertyBlock<'_>,
+    persistent_id: std::num::NonZeroU64,
+) -> Option<SketchSurfaceFrame> {
     let coordinates_at = properties.end().checked_add(4)?;
     let point_count = usize::try_from(View::u32_le_at(payload, properties.end())?).ok()?;
     if point_count == 0 || point_count > 100_000 {
@@ -4501,30 +4499,37 @@ fn sketch_scalar_values(payload: &[u8], offset: usize, count: usize) -> Option<V
         .collect()
 }
 
+/// A record is a sketch surface where the type table registers it as one or
+/// where it stores a surface tag.
 fn parse_sketch_surface(
     payload: &[u8],
     record_at: usize,
+    registered: bool,
 ) -> Result<Option<ParsedSketchSurface>, CodecError> {
-    let Some(frame) = parse_sketch_surface_frame(payload) else {
-        return Ok(None);
+    let unread = || {
+        crate::design::text::malformed_design(format_args!(
+            "F3D sketch surface at byte {record_at} does not read"
+        ))
     };
-    let Some(coordinates) =
-        sketch_scalar_values(payload, frame.coordinates_at, frame.coordinate_count)
-    else {
-        return Ok(None);
+    let Some((properties, persistent_id)) = PropertyBlock::read(payload, 20).and_then(|block| {
+        let tag = std::num::NonZeroU64::new(block.unsigned("surface_tag")?)?;
+        Some((block, tag))
+    }) else {
+        return if registered { Err(unread()) } else { Ok(None) };
     };
-    let Some(u_knots) = sketch_scalar_values(payload, frame.u_knots_at, frame.u_knot_count) else {
-        return Ok(None);
-    };
-    let Some(v_knots) = sketch_scalar_values(payload, frame.v_knots_at, frame.v_knot_count) else {
-        return Ok(None);
-    };
+    let frame =
+        parse_sketch_surface_frame(payload, &properties, persistent_id).ok_or_else(unread)?;
+    let coordinates = sketch_scalar_values(payload, frame.coordinates_at, frame.coordinate_count)
+        .ok_or_else(unread)?;
+    let u_knots =
+        sketch_scalar_values(payload, frame.u_knots_at, frame.u_knot_count).ok_or_else(unread)?;
+    let v_knots =
+        sketch_scalar_values(payload, frame.v_knots_at, frame.v_knot_count).ok_or_else(unread)?;
 
     let mut points = Vec::new();
     for (ordinal, values) in coordinates.chunks_exact(3).enumerate() {
-        let Some(source) = FinitePoint3::new(Point3::new(values[0], values[1], values[2])) else {
-            return Ok(None);
-        };
+        let source =
+            FinitePoint3::new(Point3::new(values[0], values[1], values[2])).ok_or_else(unread)?;
         let point = scaled_sketch_point(source).ok_or_else(|| {
             crate::design::text::malformed_design(format_args!(
                 "F3D sketch surface at byte {record_at} control point {ordinal} overflows millimetres"
@@ -4539,15 +4544,14 @@ fn parse_sketch_surface(
         row_points.extend_from_slice(row);
         control_points.push(row_points);
     }
-    let Ok(geometry) = SketchSurfaceGeometry::from_checked_parts(
+    let geometry = SketchSurfaceGeometry::from_checked_parts(
         frame.u_degree,
         frame.v_degree,
         u_knots,
         v_knots,
         control_points,
-    ) else {
-        return Ok(None);
-    };
+    )
+    .map_err(|_| unread())?;
     Ok(Some(ParsedSketchSurface {
         entity_genesis: frame.entity_genesis,
         persistent_id: frame.persistent_id,
@@ -4567,6 +4571,15 @@ pub(crate) fn decode_sketch_surfaces(
     {
         let bytes = scan.entry_bytes(&entry.name)?;
         let offsets = scan.design_record_offsets(&entry.name)?;
+        let mut registered = HashSet::new();
+        if let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? {
+            registered.extend(
+                scan_design_primary_frames(scan, &entry.name, &meta)?
+                    .into_iter()
+                    .filter(|frame| frame.design_type.is_type(SKETCH_SURFACE_TYPE_GUID))
+                    .map(|frame| frame.start),
+            );
+        }
         for &header in offsets.headers() {
             let record_at = header.offset;
             let Some((class_tag, after_tag)) =
@@ -4579,15 +4592,17 @@ pub(crate) fn decode_sketch_surfaces(
             };
             let payload = &bytes[record_at..];
             let Some((surface, class_tag)) = super::record::recover(
-                parse_sketch_surface(payload, record_at).and_then(|surface| {
-                    surface
-                        .map(|surface| {
-                            crate::design::decode::text::class_tag_from_view(class_tag)
-                                .map_err(CodecError::Malformed)
-                                .map(|class_tag| (surface, class_tag))
-                        })
-                        .transpose()
-                }),
+                parse_sketch_surface(payload, record_at, registered.contains(&record_at)).and_then(
+                    |surface| {
+                        surface
+                            .map(|surface| {
+                                crate::design::decode::text::class_tag_from_view(class_tag)
+                                    .map_err(CodecError::Malformed)
+                                    .map(|class_tag| (surface, class_tag))
+                            })
+                            .transpose()
+                    },
+                ),
                 losses,
                 Cause::Undecoded,
                 DesignRecord::entity(&entry.name, record_index).at(record_at),
@@ -5205,27 +5220,18 @@ fn decode_arc_fields<const N: usize, const R: usize>(
 ) -> Result<Option<ArcFields<R>>, CodecError> {
     let fields = (|| {
         let values = f64s_at::<N>(payload, 133)?;
-        let vector = |at: usize| {
-            let y = at.checked_add(1)?;
-            let z = at.checked_add(2)?;
-            Some(Vector3::new(
-                *values.get(at)?,
-                *values.get(y)?,
-                *values.get(z)?,
-            ))
-        };
+        let [center, first, second] = sketch_scalar_vectors::<3>(&values)?;
+        let vector = |[x, y, z]: [f64; 3]| UnitVector3::new(Vector3::new(x, y, z));
+        let (stored_radii, &[start, end]) = values.get(9..)?.split_last_chunk::<2>()?;
         let mut radii = [PositiveLength::new(1.0)?; R];
-        for (radius, stored) in radii.iter_mut().zip(&values[9..]) {
+        for (radius, stored) in radii.iter_mut().zip(stored_radii) {
             *radius = PositiveLength::new(*stored)?;
         }
         Some((
-            FinitePoint3::new(Point3::new(values[0], values[1], values[2]))?,
-            [UnitVector3::new(vector(3)?)?, UnitVector3::new(vector(6)?)?],
+            FinitePoint3::new(Point3::new(center[0], center[1], center[2]))?,
+            [vector(first)?, vector(second)?],
             radii,
-            [
-                Angle::new(*values.get(N.checked_sub(2)?)?)?,
-                Angle::new(*values.get(N.checked_sub(1)?)?)?,
-            ],
+            [Angle::new(start)?, Angle::new(end)?],
         ))
     })();
     let Some((center, directions, mut radii, angles)) = fields else {
@@ -5631,38 +5637,26 @@ const COMPACT_LINE_VALUES: usize = 9;
 
 fn decode_compact_line(
     payload: &[u8],
+    values_at: usize,
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    const VALUES_AT: usize = 133;
-    const REFERENCE_AT: usize = VALUES_AT + 9 * 8;
-    let mut values = [0.0; 9];
-    for (ordinal, value) in values.iter_mut().enumerate() {
-        let Some(offset) = ordinal
-            .checked_mul(8)
-            .and_then(|delta| VALUES_AT.checked_add(delta))
-        else {
-            return Ok(None);
-        };
-        let Some(parsed) = View::f64_le_at(payload, offset) else {
-            return Ok(None);
-        };
-        *value = parsed;
-    }
+    let Some((mut vectors, reference_at)) = f64s_at::<9>(payload, values_at)
+        .and_then(|values| sketch_scalar_vectors::<3>(&values))
+        .zip(values_at.checked_add(COMPACT_LINE_VALUES * 8))
+    else {
+        return Ok(None);
+    };
     // A z component that is floating-point noise below the resolution of the
     // same vector's own coordinates reads as zero.
-    let planar = [(0, 1, 2), (3, 4, 5), (6, 7, 8)]
-        .iter()
-        .all(|&(x, y, z)| planar_z_is_zero(values[x], values[y], values[z]));
+    let planar = vectors.iter().all(|&[x, y, z]| planar_z_is_zero(x, y, z));
     let normal = if planar {
-        for z in [2, 5, 8] {
-            values[z] = 0.0;
+        for vector in &mut vectors {
+            vector[2] = 0.0;
         }
         Vector3::new(0.0, 0.0, 1.0)
     } else {
-        let direction = Vector3::new(values[6], values[7], values[8]);
-        let Some(displaced) =
-            UnitVector3::normalized(Vector3::new(values[3], values[4], values[5]))
-        else {
+        let [_, extent, direction] = vectors.map(|[x, y, z]| Vector3::new(x, y, z));
+        let Some(displaced) = UnitVector3::normalized(extent) else {
             return Ok(None);
         };
         let displaced_raw = *displaced.as_raw();
@@ -5677,18 +5671,29 @@ fn decode_compact_line(
         }
         direction
     };
-    let plain = marked_u32(payload, REFERENCE_AT).is_some_and(|(_, reference_end)| {
+    let plain = marked_u32(payload, reference_at).is_some_and(|(_, reference_end)| {
         reference_end
             .checked_add(6)
             .and_then(|end| payload.get(reference_end..end))
             == Some(&[0; 6])
     });
     if !plain
-        && cadmpeg_f3d_native::bytes::typed_local_reference_target(payload, REFERENCE_AT).is_none()
+        && cadmpeg_f3d_native::bytes::typed_local_reference_target(payload, reference_at).is_none()
     {
         return Ok(None);
     }
-    decode_line_components(&values, normal, record_at)
+    decode_line_components(vectors.as_flattened(), normal, record_at)
+}
+
+/// The count of doubles that the line at `values_at` stores.
+pub(crate) fn stored_line_values(
+    bytes: &[u8],
+    values_at: usize,
+) -> Result<Option<usize>, CodecError> {
+    if decode_line_values(bytes, values_at, values_at)?.is_some() {
+        return Ok(Some(12));
+    }
+    Ok(decode_compact_line(bytes, values_at, values_at)?.map(|_| COMPACT_LINE_VALUES))
 }
 
 const PLANAR_Z_NOISE_ULPS: f64 = 1024.0;
@@ -5700,12 +5705,10 @@ pub(in crate::design) fn planar_z_is_zero(x: f64, y: f64, z: f64) -> bool {
 /// Raw z components of a compact planar line at `payload` offset 133 when
 /// at least one is nonzero and each is noise admitted by [`planar_z_is_zero`].
 pub(in crate::design) fn compact_planar_line_z_noise(payload: &[u8]) -> Option<[f64; 3]> {
-    let values = f64s_at::<9>(payload, 133)?;
-    let raw = [values[2], values[5], values[8]];
-    let noise = raw.iter().any(|z| *z != 0.0)
-        && values
-            .chunks_exact(3)
-            .all(|vector| planar_z_is_zero(vector[0], vector[1], vector[2]));
+    let vectors = sketch_scalar_vectors::<3>(&f64s_at::<9>(payload, 133)?)?;
+    let raw = vectors.map(|[_, _, z]| z);
+    let noise =
+        raw.iter().any(|z| *z != 0.0) && vectors.iter().all(|&[x, y, z]| planar_z_is_zero(x, y, z));
     noise.then_some(raw)
 }
 
@@ -5716,7 +5719,8 @@ fn decode_line_family(
     if let Some(geometry) = decode_line(payload, record_at)? {
         return Ok(Some((geometry, 12)));
     }
-    Ok(decode_compact_line(payload, record_at)?.map(|geometry| (geometry, COMPACT_LINE_VALUES)))
+    Ok(decode_compact_line(payload, 133, record_at)?
+        .map(|geometry| (geometry, COMPACT_LINE_VALUES)))
 }
 
 fn decode_line_values(
@@ -5737,8 +5741,10 @@ fn decode_line_values(
         };
         *value = parsed;
     }
-    let stored_normal = Vector3::new(values[9], values[10], values[11]);
-    decode_line_components(&values, stored_normal, record_at)
+    let Some([_, _, _, [x, y, z]]) = sketch_scalar_vectors::<4>(&values) else {
+        return Ok(None);
+    };
+    decode_line_components(&values, Vector3::new(x, y, z), record_at)
 }
 
 fn decode_line_components(
@@ -5746,10 +5752,18 @@ fn decode_line_components(
     stored_normal: Vector3,
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    let displacement = Vector3::new(values[3], values[4], values[5]);
+    let Some([start, extent, direction, _]) = sketch_scalar_vectors::<4>(values).or_else(|| {
+        // The compact form stores no normal.
+        let [start, extent, direction] = sketch_scalar_vectors::<3>(values)?;
+        Some([start, extent, direction, [0.0; 3]])
+    }) else {
+        return Ok(None);
+    };
+    let vector = |[x, y, z]: [f64; 3]| Vector3::new(x, y, z);
+    let displacement = vector(extent);
     let (Some(_source_direction), Some(_stored_direction), Some(stored_normal)) = (
         UnitVector3::normalized(displacement),
-        UnitVector3::new(Vector3::new(values[6], values[7], values[8])),
+        UnitVector3::new(vector(direction)),
         UnitVector3::new(stored_normal),
     ) else {
         return Ok(None);
@@ -5758,7 +5772,8 @@ fn decode_line_components(
     // the persistent endpoint records. Imported sketches can retain a stale
     // auxiliary unit direction, so derive the neutral tangent from the
     // admitted endpoints just as the normal is orthogonalized below.
-    let Some(start_cm) = FinitePoint3::new(Point3::new(values[0], values[1], values[2])) else {
+    let [x, y, z] = start;
+    let Some(start_cm) = FinitePoint3::new(Point3::new(x, y, z)) else {
         return Ok(None);
     };
     let start = scale_sketch_point(start_cm, record_at, "line")?;

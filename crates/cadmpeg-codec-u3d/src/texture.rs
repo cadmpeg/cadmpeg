@@ -3,6 +3,8 @@
 //! `Texture Continuation` (`0xFFFFFF5C`) parsing and media validation.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -153,7 +155,7 @@ pub(crate) fn parse_texture_declaration(
     let bounded = view
         .counted(u64_from_index(cont_count), 10)
         .ok_or_else(|| "U3D texture continuation descriptors exceed block length".to_owned())?;
-    let mut continuations = Vec::with_capacity(bounded.get());
+    let mut continuations = Vec::new();
     for _ in 0..bounded.get() {
         if !budget.charge() {
             return Err("U3D texture descriptor loop exceeded work budget".into());
@@ -250,7 +252,7 @@ pub(crate) fn resolve_textures(
             .or_insert(cont.data.as_slice());
     }
 
-    let mut resolved = Vec::with_capacity(declarations.len());
+    let mut resolved = Vec::new();
     for decl in declarations {
         let Some(desc) = decl.continuations.first() else {
             resolved.push(ResolvedTexture::Pending {

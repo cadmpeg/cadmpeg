@@ -10,6 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::design::dimension::Dimension as IrDimension;
 use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::units::MM_PER_POINT;
 use cadmpeg_ir::ids::{Identity, PmiId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::pmi::{
@@ -36,7 +37,6 @@ use super::{
     vec3_scale, vector3_from, EmitCtx, NotesLookup, MIN_DIR_NORM,
 };
 
-const POINTS_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0 / 72.0;
 const PMI_BASE_BYTES: u64 = 96;
 
 fn resolve_font_style(model: &SkpModel, font_ref: Option<FontIdx>) -> (Option<TextStyle>, bool) {
@@ -57,7 +57,7 @@ fn resolve_font_style(model: &SkpModel, font_ref: Option<FontIdx>) -> (Option<Te
         let h = font
             .point_size
             .filter(|&pt| pt > 0)
-            .and_then(|pt| PositiveLength::new(f64::from(pt) * POINTS_TO_MM));
+            .and_then(|pt| PositiveLength::new(f64::from(pt) * MM_PER_POINT));
         (h, h.is_some())
     };
     let family = (!font.face_name.is_empty()).then(|| font.face_name.clone());

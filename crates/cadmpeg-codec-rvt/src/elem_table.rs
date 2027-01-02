@@ -115,7 +115,7 @@ pub(crate) fn parse_history(
             )?;
         }
     }
-    let mut deferred = Vec::with_capacity(inline.len().min(4096));
+    let mut deferred = Vec::new();
     for _ in inline {
         let (ep, next) = match decode_object_at(ctx, bytes, schema, pos, episode_tag, &limits)? {
             Ok(pair) => pair,
@@ -163,7 +163,7 @@ pub(crate) fn parse_history(
             )?;
         }
     }
-    let mut guids = Vec::with_capacity(count.min(4096));
+    let mut guids = Vec::new();
     for _ in 0..count {
         let (ep, next) = match decode_object_at(ctx, bytes, schema, pos, episode_tag, &limits)? {
             Ok(pair) => pair,
@@ -271,7 +271,7 @@ fn is_compacted_local(global: &[IncrementRow], local: &[IncrementRow]) -> bool {
 
 fn decode_increment_rows(val: &FieldValue) -> Result<Vec<IncrementRow>, String> {
     let items = val.as_array().ok_or("increment rows not an array")?;
-    let mut rows = Vec::with_capacity(items.len());
+    let mut rows = Vec::new();
     for item in items {
         let obj = item.as_obj().ok_or("increment row not an object")?;
         let greatest_episode = obj
@@ -290,7 +290,7 @@ fn decode_increment_rows(val: &FieldValue) -> Result<Vec<IncrementRow>, String> 
         let vers = obj
             .array_field("m_incrementVersions")
             .ok_or("increment m_incrementVersions missing")?;
-        let mut redirects = Vec::with_capacity(vers.len());
+        let mut redirects = Vec::new();
         for v in vers {
             let vobj = v.as_obj().ok_or("increment version not an object")?;
             let cause = vobj

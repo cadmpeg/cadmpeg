@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::vecmath::EPS_RADIUS_AGREEMENT;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
@@ -18,7 +19,6 @@ use super::{
     PositionalRuledRail, SurfaceKind,
 };
 
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_SWEEP_AGREEMENT: f64 = 1.0e-6;
 const EPS_FRAME_UNIT: f64 = 1.0e-6;
 const LINEAR_KIND: SurfaceKind = SurfaceKind::Extrusion(ExtrusionVariant::Linear);
@@ -435,7 +435,7 @@ fn decode_arc_z_rail(
     ))
 }
 
-fn consume_entity_id(body: &[u8], start: usize) -> Option<usize> {
+pub(super) fn consume_entity_id(body: &[u8], start: usize) -> Option<usize> {
     match *body.get(start)? {
         0xf6 => Some(start.checked_add(1)?),
         psb::token::ENTITY_REF => psb::skip_entity_ref(body, start),

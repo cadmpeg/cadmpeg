@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -33,11 +35,11 @@ pub(super) struct Plan<'a> {
 }
 
 /// Why a history has no `FreeCAD` form.
-pub(super) struct Refused {
+pub(in crate::writer) struct Refused {
     /// The place of the refused feature in the timeline, or `None` where the
     /// history as a whole has no form.
-    pub(super) at: Option<usize>,
-    pub(super) error: CodecError,
+    pub(in crate::writer) at: Option<usize>,
+    pub(in crate::writer) error: CodecError,
 }
 
 pub(super) struct Step<'a> {
@@ -190,7 +192,7 @@ fn history<'a>(
             }
         }
     }
-    let mut ordered = Vec::with_capacity(timeline.features.len());
+    let mut ordered = Vec::new();
     for placed in &timeline.features {
         let id = placed.feature;
         let feature = *features

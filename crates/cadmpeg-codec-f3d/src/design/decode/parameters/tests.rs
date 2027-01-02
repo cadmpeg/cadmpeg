@@ -1279,3 +1279,15 @@ fn a_parameter_companion_with_a_nonzero_byte_in_its_zero_run_reports_a_loss() {
         note.message
     );
 }
+
+#[test]
+fn a_typed_parameter_tail_reads_its_type_in_either_letter_case() {
+    let mut payload = vec![0; 64];
+    payload.extend_from_slice(&[0]);
+    crate::test_support::typed_local_reference(
+        &mut payload,
+        7,
+        "b0556f58-ee09-46a7-b18f-e296f48e5b13",
+    );
+    assert!(super::is_typed_parameter_frame(&payload));
+}

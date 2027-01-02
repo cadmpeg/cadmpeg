@@ -351,6 +351,7 @@ dependencies = [
 name = "cadmpeg-codec-catia"
 version = "0.7.19"
 dependencies = [
+ "allocation-counter",
  "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-derive",

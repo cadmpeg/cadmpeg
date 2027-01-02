@@ -657,6 +657,7 @@ fn parametric_plan(
     ir: &cadmpeg_ir::CadIr,
 ) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {
     with_service_context(b"", |ctx| super::super::parametric::plan(ctx, ir))
+        .map_err(|refused| refused.error)
 }
 
 pub(super) fn expect_bodies_without_history(ir: &cadmpeg_ir::CadIr) {
@@ -1262,6 +1263,28 @@ fn features_behind_a_stored_state_stay_live() {
 }
 
 #[test]
+fn a_stored_state_is_loaded_only_when_the_later_features_have_a_form() {
+    // A context in which loading any stored state is refused.
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_state_chain_depth = 0;
+    let over_stored = |ir: &cadmpeg_ir::CadIr| {
+        cadmpeg_core::decode::test_support::with_decode_context(b"", &policy, |ctx| {
+            super::super::parametric::plan_over_stored(ctx, ir, 2, "the pad has a draft")
+                .map(|body| body.is_some())
+        })
+    };
+
+    let mut ir = pocket_in_a_stored_pad();
+    assert!(matches!(
+        over_stored(&ir),
+        Err(cadmpeg_core::CodecError::ResourceLimit(_))
+    ));
+
+    design::extrude(&mut ir, "Pocket").draft = Some(ExtrudeDraft::new());
+    assert!(matches!(over_stored(&ir), Ok(false)));
+}
+
+#[test]
 fn a_state_that_stands_for_nothing_does_not_carry_a_history() {
     let mut stale = pocket_in_a_stored_pad();
     stale.design.evaluations[0].status = EvaluationStatus::Stale;
@@ -1342,6 +1365,7 @@ fn distance(
         b: Operand::Entity(design::entity_id("point")),
         along,
         doubled: None,
+        sides: None,
         value,
     }
 }

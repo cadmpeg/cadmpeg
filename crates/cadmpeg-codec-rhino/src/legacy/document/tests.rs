@@ -382,6 +382,23 @@ fn an_object_with_unreadable_attributes_is_transferred_with_a_note() {
         .any(|note| note.starts_with("V1 object attributes at offset")));
 }
 
+#[test]
+fn the_topology_around_a_stored_v1_point_is_derived() {
+    let result = decoded(&[chunk(super::super::TCODE_RH_POINT, &f64s(&[1.0, 2.0, 3.0]))]);
+    let geometry = &result.ir().geometry;
+    let exactness = result.source_fidelity().annotations.exactness();
+    for built in [
+        geometry.vertices[0].id.as_str(),
+        geometry.shells[0].id.as_str(),
+        geometry.regions[0].id.as_str(),
+        geometry.bodies[0].id.as_str(),
+    ] {
+        let note = exactness.get(built).expect("a built record has a mark");
+        assert_eq!(note.entity(), cadmpeg_ir::Exactness::Derived, "{built}");
+    }
+    assert!(!exactness.contains_key(geometry.points[0].id.as_str()));
+}
+
 fn construction_plane() -> Vec<u8> {
     let mut body = v1_plane();
     body.extend(f64s(&[0.5]));

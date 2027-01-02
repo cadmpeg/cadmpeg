@@ -34,8 +34,7 @@ fn report_gaps(report: &mut cadmpeg_ir::codec::DecodeBody, native: &F3dNative) {
         report,
         native,
         &crate::design::sketches::Sketches::default(),
-    )
-    .unwrap();
+    );
 }
 
 #[test]
@@ -158,6 +157,42 @@ fn recipe_side_search_past_its_work_cap_reports_a_loss() {
         .find(|loss| loss.code == F3dLossCode::RecipeSideSearchBudgetExceeded.kind())
         .expect("recipe search loss");
     assert!(loss.message.contains("f3d:test:face-operand#200"));
+}
+
+#[test]
+fn a_sketch_derivation_whose_recipe_search_stopped_reports_a_loss() {
+    let mut native = F3dNative::default();
+    native.sketch_derivations.push(
+        cadmpeg_f3d_native::records::sketch_geometry::SketchDerivation {
+            id: "f3d:test:sketch-derivation#100".to_owned(),
+            record_index: 100,
+            byte_offset: 100,
+            version: 1,
+            projected: true,
+            kind: 3,
+            sketch_reference: 1,
+            source_reference: 2,
+            results: Vec::new(),
+            resolved_source: None,
+            resolved_sketch_source: None,
+            datum_source: None,
+            sibling_candidates: Vec::new(),
+            recipe_search_exhausted: true,
+            sibling_occurrence_records: Vec::new(),
+            assumed_source: None,
+            source_places: None,
+        },
+    );
+    let mut report = cadmpeg_ir::codec::DecodeBody::new(TRANSFERRED_DESIGN);
+
+    report_gaps(&mut report, &native);
+
+    let loss = report
+        .losses
+        .iter()
+        .find(|loss| loss.code == F3dLossCode::FaceRecipeMatchWorkExceeded.kind())
+        .expect("stopped derivation loss");
+    assert!(loss.message.contains("f3d:test:sketch-derivation#100"));
 }
 
 #[test]

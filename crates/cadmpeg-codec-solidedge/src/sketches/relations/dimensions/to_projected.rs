@@ -387,6 +387,7 @@ pub(super) fn project_distance(
             b,
             along: Some(axis),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(length),
         },
     )?;

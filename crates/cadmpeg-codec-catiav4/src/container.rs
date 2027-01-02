@@ -3,15 +3,20 @@
 //! block decoding, and bounded element inventory parsing.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
-use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{
+    index_from_u32, u64_from_index, ArenaClass, DecodeContext, View, WorkBudget,
+};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::dialect::{self, CatiaV4Kind};
@@ -134,6 +139,7 @@ pub(crate) struct OpenedModel {
     pub(crate) inventory: Option<DataInventory>,
     pub(crate) sentinel_count: usize,
     pub(crate) losses: Vec<LossNote>,
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 /// Detects a CATIA V4 80-byte-framed `.model` header without throwing errors.
@@ -172,7 +178,7 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
 /// Opens a CATIA V4 `.model` container, validates chunk framing and word counts,
 /// and optionally walks Chunk 1 for element inventory and metadata.
 pub(crate) fn open(
-    _ctx: &DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     root: View<'_>,
     load_inventory: bool,
     work: &WorkBudget,
@@ -185,6 +191,7 @@ pub(crate) fn open(
 
     let bytes = root.window();
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
 
     if !bytes.len().is_multiple_of(RECORD_LEN) {
         losses.push(CatiaV4LossCode::ContainerNoncanonical.note(format!(
@@ -196,30 +203,66 @@ pub(crate) fn open(
     let header = parse_file_header(bytes)?;
     let (chunks, sentinel_count) = parse_chunks(bytes, &mut losses);
 
-    let control = chunks
-        .first()
-        .and_then(|chunk| {
-            chunk
-                .payload_offset
-                .checked_add(chunk.payload_len)
-                .and_then(|end| bytes.get(chunk.payload_offset..end))
-        })
-        .and_then(|payload| parse_control_header(payload, &mut losses));
+    let control = if let Some(chunk) = chunks.first() {
+        let chunk_view = chunk
+            .payload_offset
+            .checked_add(chunk.payload_len)
+            .and_then(|end| root.child(chunk.payload_offset, end));
+        if let Some(view) = chunk_view {
+            let mut chunk_losses = Vec::new();
+            match ctx.run_part(|| Ok(parse_control_header(view.window(), &mut chunk_losses)))? {
+                Ok(ctrl) => {
+                    losses.extend(chunk_losses);
+                    ctrl
+                }
+                Err(err) => {
+                    losses.extend(chunk_losses);
+                    let part = Part::new("catiav4", "chunk", view, [ArenaClass::Model])
+                        .named("control-header");
+                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, err)?);
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     if let Some(ctrl) = &control {
         validate_chunk_word_counts(ctrl, &chunks, &mut losses);
     }
 
     let inventory = if load_inventory {
-        chunks
-            .get(1)
-            .and_then(|chunk| {
-                chunk
-                    .payload_offset
-                    .checked_add(chunk.payload_len)
-                    .and_then(|end| bytes.get(chunk.payload_offset..end))
-            })
-            .map(|payload| scan_data_chunk(payload, work, &mut losses))
+        if let Some(chunk) = chunks.get(1) {
+            let chunk_view = chunk
+                .payload_offset
+                .checked_add(chunk.payload_len)
+                .and_then(|end| root.child(chunk.payload_offset, end));
+            if let Some(view) = chunk_view {
+                let mut chunk_losses = Vec::new();
+                match ctx
+                    .run_part(|| Ok(scan_data_chunk(view.window(), work, &mut chunk_losses)))?
+                {
+                    Ok(inv) => {
+                        losses.extend(chunk_losses);
+                        Some(inv)
+                    }
+                    Err(err) => {
+                        losses.extend(chunk_losses);
+                        let part =
+                            Part::new("catiav4", "chunk", view, [ArenaClass::Model]).named("data");
+                        given_up.push(ctx.give_up_part(part, Cause::Unreadable, err)?);
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -231,6 +274,7 @@ pub(crate) fn open(
         inventory,
         sentinel_count,
         losses,
+        given_up,
     })
 }
 
@@ -800,7 +844,10 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 pub(crate) fn ascii_trimmed(raw: &[u8]) -> Option<String> {
-    let mut out = Vec::with_capacity(raw.len());
+    let mut out = Vec::new();
+    if out.try_reserve_exact(raw.len()).is_err() {
+        return None;
+    }
     for &b in raw {
         if b == 0 {
             break;

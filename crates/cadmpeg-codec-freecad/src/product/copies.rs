@@ -2,6 +2,7 @@
 //! `Draft` arrays and mirrored products, read as products that place copies
 //! of one object.
 
+use crate::property_type::PLACEMENT_LIST_TAG;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -351,7 +352,7 @@ fn array(
         return Err("Base is no part of its own".into());
     }
     let count = value(stored(owned, "Count", count))?.ok_or("it stores no Count")?;
-    let list = value(stored(owned, "PlacementList", |property| {
+    let list = value(stored(owned, PLACEMENT_LIST_TAG, |property| {
         parse_placement_list(property, document.entries)
     }))?
     .unwrap_or_default();

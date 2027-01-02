@@ -2,7 +2,14 @@
 //! Decode source attribute chains into typed attribute values, colors, names,
 //! and transforms.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use crate::ids::{brep_id, IdFormat};
 use crate::sab::{AttributeBase, Record, Token};
@@ -41,7 +48,9 @@ pub(crate) fn attribute_chain<'r>(
     let mut overflow = crate::fast_hash::FastSet::<i64>::default();
     std::iter::from_fn(move || {
         let current = next.take()?;
-        if inline[..given.min(INLINE)].contains(&current)
+        if inline
+            .get(..given.min(INLINE))
+            .is_some_and(|seen| seen.contains(&current))
             || (given >= INLINE && !overflow.insert(current))
         {
             return None;
@@ -95,8 +104,8 @@ pub fn attribute_key(attribute: &SourceAttribute) -> &str {
     let bytes = s.as_bytes();
     let mut i: usize = bytes.len();
     while let Some(prev) = i.checked_sub(1) {
-        if bytes[prev] == b'#' {
-            return &s[i..];
+        if bytes.get(prev) == Some(&b'#') {
+            return s.get(i..).unwrap_or(s);
         }
         i = prev;
     }
@@ -146,7 +155,10 @@ fn scoped_source_attribute_tokens<'a>(
     target: AttributeTarget,
     mut reference: impl FnMut(i64) -> String,
 ) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
-    let mut values = Vec::with_capacity(record.tokens.len());
+    let mut values = Vec::new();
+    values.try_reserve_exact(record.tokens.len()).map_err(|_| {
+        cadmpeg_core::CodecError::malformed("attribute value buffer allocation failed")
+    })?;
     for token in tokens {
         let value = attribute_value(token, &mut reference).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(format_args!(
@@ -215,25 +227,14 @@ pub fn decode_transform(record: &Record) -> Option<cadmpeg_ir::transform::Transf
     if !(scale.is_finite() && scale > 0.0) {
         return None;
     }
+    let [x0, x1, x2] = x;
+    let [y0, y1, y2] = y;
+    let [z0, z1, z2] = z;
+    let [t0, t1, t2] = translation;
     cadmpeg_ir::transform::Transform::affine([
-        [
-            scale * x[0],
-            scale * y[0],
-            scale * z[0],
-            translation[0] * LEN_TO_MM,
-        ],
-        [
-            scale * x[1],
-            scale * y[1],
-            scale * z[1],
-            translation[1] * LEN_TO_MM,
-        ],
-        [
-            scale * x[2],
-            scale * y[2],
-            scale * z[2],
-            translation[2] * LEN_TO_MM,
-        ],
+        [scale * x0, scale * y0, scale * z0, t0 * LEN_TO_MM],
+        [scale * x1, scale * y1, scale * z1, t1 * LEN_TO_MM],
+        [scale * x2, scale * y2, scale * z2, t2 * LEN_TO_MM],
     ])
 }
 

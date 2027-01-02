@@ -850,12 +850,9 @@ impl Inputs<'_> {
         } else {
             None
         };
-        let seed_only = second.as_ref().map(|_| Dimension::Literal(false));
-        Some(PatternLayout::Linear(LinearLayout {
-            second,
-            seed_only,
-            ..LinearLayout::new(first)
-        }))
+        Some(PatternLayout::Linear(LinearLayout::repeating(
+            first, second,
+        )))
     }
 
     fn circular(&self, pattern: &Value) -> Option<PatternLayout> {

@@ -212,6 +212,13 @@ impl Vector3 {
         )
     }
 
+    /// Whether the dot product with `other` is zero to within `relative` of
+    /// the product of the two lengths.
+    pub fn is_perpendicular_to(self, other: Self, relative: f64) -> bool {
+        let bound = relative * self.norm() * other.norm();
+        bound.is_finite() && self.dot(other).abs() <= bound
+    }
+
     /// Whether the length differs from one by at most `tolerance`.
     #[must_use]
     pub fn is_unit_within(&self, tolerance: f64) -> bool {

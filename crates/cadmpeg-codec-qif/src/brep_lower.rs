@@ -2,6 +2,8 @@
 //! Lowering of ISO 23952 QIF exact B-rep (`<GeometrySet>` + `<TopologySet>`)
 //! into neutral [`cadmpeg_ir::brep::Topology`].
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -355,8 +357,7 @@ pub(crate) fn lower_exact_brep(
                         continue;
                     }
                     let loop_id = ids::loop_id(lid);
-                    let mut ring_coedge_ids: Vec<CoedgeId> =
-                        Vec::with_capacity(raw_loop.coedges.len());
+                    let mut ring_coedge_ids: Vec<CoedgeId> = Vec::new();
                     for (idx, raw_ce) in raw_loop.coedges.iter().enumerate() {
                         if !candidate_edges.contains_key(&raw_ce.edge_id) {
                             result.unlowered_reasons.push(format!(
@@ -723,9 +724,9 @@ fn lower_surface(
             u_periodic,
             v_periodic,
         } => {
-            let mut scaled_rows = Vec::with_capacity(control_points.len());
+            let mut scaled_rows = Vec::new();
             for row in control_points {
-                let mut scaled_row = Vec::with_capacity(row.len());
+                let mut scaled_row = Vec::new();
                 for &pt in row {
                     scaled_row.push(
                         scale_raw_point(pt, mm_per_unit)
@@ -735,12 +736,12 @@ fn lower_surface(
                 scaled_rows.push(scaled_row);
             }
             let poles = if let Some(w_grid) = weights {
-                let mut w_rows = Vec::with_capacity(scaled_rows.len());
+                let mut w_rows = Vec::new();
                 for (p_row, w_row) in scaled_rows.into_iter().zip(w_grid) {
                     if p_row.len() != w_row.len() {
                         return Err(format!("Nurbs23 id={sid} weight row length mismatch"));
                     }
-                    let mut wp_row = Vec::with_capacity(p_row.len());
+                    let mut wp_row = Vec::new();
                     for (pt, &w) in p_row.into_iter().zip(w_row) {
                         let weight = cadmpeg_ir::scalar::NonZeroReal::new(w)
                             .ok_or_else(|| format!("Nurbs23 id={sid} invalid weight {w}"))?;
@@ -824,7 +825,7 @@ fn lower_curve13(cid: u64, raw: &QifCurve13, mm_per_unit: f64) -> Result<Curve, 
             weights,
             periodic,
         } => {
-            let mut scaled = Vec::with_capacity(control_points.len());
+            let mut scaled = Vec::new();
             for &pt in control_points {
                 scaled.push(
                     scale_raw_point(pt, mm_per_unit)

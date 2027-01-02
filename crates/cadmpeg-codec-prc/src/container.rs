@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! PRC and 3D PDF container detection, opening, and `cadmpeg inspect` summary.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{
     CompressionMethod, ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel,
 };
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 use cadmpeg_pdf::{Pdf3dView, PdfExtraction, PdfHeader, StreamEmbedding, Target3dFormat};
 
@@ -39,6 +42,7 @@ pub(crate) struct OpenedDocument<'a> {
     pub(crate) pdf: Option<PdfExtraction<'a>>,
     pub(crate) streams: Vec<OpenedPrcStream<'a>>,
     pub(crate) losses: Vec<LossNote>,
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 impl OpenedDocument<'_> {
@@ -96,6 +100,7 @@ pub(crate) fn open<'a>(
                 structure_spans,
             }],
             losses,
+            given_up: Vec::new(),
         });
     }
 
@@ -119,10 +124,18 @@ pub(crate) fn open<'a>(
                 "PDF document contains no embedded PRC stream".into(),
             ));
         }
-        let mut streams = Vec::with_capacity(pdf.streams.len());
+        let mut streams = Vec::new();
+        let mut given_up = Vec::new();
         for mut extracted in std::mem::take(&mut pdf.streams) {
+            let payload_extent = extracted.payload;
             extracted.payload = trim_to_declared_size(extracted.payload);
-            match prc::parse_header(extracted.payload) {
+            let owner = match extracted.object_id {
+                Some((obj, gen_num)) => {
+                    format!("obj {obj} {gen_num} (offset {})", extracted.stream_offset)
+                }
+                None => format!("offset {}", extracted.stream_offset),
+            };
+            match ctx.run_part(|| prc::parse_header(extracted.payload))? {
                 Ok(header) => {
                     let structure_spans = collect_structure_spans(
                         &header,
@@ -141,16 +154,14 @@ pub(crate) fn open<'a>(
                         structure_spans,
                     });
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
-                    let owner = match extracted.object_id {
-                        Some((obj, gen_num)) => {
-                            format!("obj {obj} {gen_num} (offset {})", extracted.stream_offset)
-                        }
-                        None => format!("offset {}", extracted.stream_offset),
-                    };
+                    let reason = error.to_string();
+                    let part = Part::new("prc", "pdf-stream", payload_extent, [ArenaClass::Model])
+                        .named(owner.clone())
+                        .digest_only();
+                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
                     losses.push(PrcLossCode::PdfStreamUnreadable.note(format!(
-                        "embedded PRC stream in {owner} has unreadable header: {error}"
+                        "embedded PRC stream in {owner} has unreadable header: {reason}"
                     )));
                 }
             }
@@ -160,6 +171,7 @@ pub(crate) fn open<'a>(
             pdf: Some(pdf),
             streams,
             losses,
+            given_up,
         });
     }
 
@@ -184,7 +196,7 @@ fn collect_structure_spans(
     stream_len: usize,
     losses: &mut Vec<LossNote>,
 ) -> Vec<Vec<SectionSpan>> {
-    let mut all = Vec::with_capacity(header.file_structures.len());
+    let mut all = Vec::new();
     for index in 0..header.file_structures.len() {
         match prc::structure_section_spans(header, index, stream_len) {
             Ok(spans) => all.push(spans),

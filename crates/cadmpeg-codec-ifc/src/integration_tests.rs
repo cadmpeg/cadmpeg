@@ -48,6 +48,38 @@ fn detects_ifc_and_rejects_step_and_arbitrary_bytes() {
 }
 
 #[test]
+fn detects_and_refuses_ifcxml_after_doctype_with_declarations() {
+    let codec = IfcCodec;
+    let ifcxml_with_doctype = br#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE ifc:ifcXML [
+  <!ENTITY m "1">
+  <!ENTITY q "] >">
+  <!-- ]> -->
+  <?pi ]> ?>
+]>
+<ifc:ifcXML xmlns:ifc="http://www.buildingsmart-tech.org/ifcXML/IFC4/Add2" id="uos_1"/>
+"#;
+    assert_eq!(confidence(&codec, ifcxml_with_doctype), Confidence::Medium);
+    let err = codec
+        .inspect(
+            &mut Cursor::new(ifcxml_with_doctype.as_slice()),
+            &InspectOptions::default(),
+        )
+        .expect_err("refuse ifcXML with DOCTYPE declarations");
+    assert!(matches!(
+        err,
+        CodecError::UnsupportedDialect { ref dialects, .. }
+            if dialects.primary().dialect() == &IFC_IFCXML
+    ));
+
+    let uos_with_doctype = br#"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE uos [ <!ENTITY m ']>'> ]>
+<uos xmlns="http://www.buildingsmart-tech.org/ifcXML/IFC4/Add2"/>
+"#;
+    assert_eq!(confidence(&codec, uos_with_doctype), Confidence::Medium);
+}
+
+#[test]
 fn classifies_all_ifc_dialect_rows_and_agrees_with_inspect() {
     let codec = IfcCodec;
     let cases = [
@@ -294,4 +326,106 @@ fn handles_ifczip_packages_and_refuses_ifcxml_and_unsafe_paths() {
         err,
         DecodeFailure::Codec(CodecError::WrongFormat(_))
     ));
+}
+
+#[test]
+fn recovers_damaged_header_and_isolates_corrupt_ifczip_member() {
+    use std::io::Write;
+
+    use cadmpeg_core::decode::LimitScope;
+    use cadmpeg_ir::unknown::part::Cause;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    let codec = IfcCodec;
+
+    // 1. Missing semicolon after HEADER plus excessive nesting in FILE_DESCRIPTION.
+    let nested_open = "(".repeat(24);
+    let nested_close = ")".repeat(24);
+    let damaged_header = format!(
+        "ISO-10303-21;\nHEADER FILE_DESCRIPTION({nested_open}'d'{nested_close},'2;1');\nFILE_NAME('','','','','','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001',$,'DamagedHeader',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    let decoded = codec
+        .decode(
+            &mut Cursor::new(damaged_header.as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .expect("damaged header must still decode DATA");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| IfcLossCode::HeaderNoncanonical.matches(l)));
+    let attrs = &decoded.ir().source.as_ref().expect("source").attributes;
+    assert_eq!(attrs["ifc.project.name"], "DamagedHeader");
+    assert_eq!(attrs["ifc.file_schema"], "IFC4");
+
+    // 2. Non-root deflated member with corrupted payload bytes is isolated via give_up_part.
+    let ifc = rich_ifc("IFC4");
+    let mut zip_bytes = Vec::new();
+    {
+        let mut writer = ZipWriter::new(Cursor::new(&mut zip_bytes));
+        writer
+            .start_file(
+                "models/house.ifc",
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+            )
+            .expect("start root");
+        writer.write_all(&ifc).expect("write root");
+        writer
+            .start_file(
+                "extra/corrupt.bin",
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+            )
+            .expect("start corrupt member");
+        writer
+            .write_all(&[b'A'; 128])
+            .expect("write compressible payload");
+        writer.finish().expect("finish zip");
+    }
+    let marker = b"extra/corrupt.bin";
+    let name_pos = zip_bytes
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .expect("find corrupt member local header");
+    let extra_len = usize::from(u16::from_le_bytes([
+        zip_bytes[name_pos - 2],
+        zip_bytes[name_pos - 1],
+    ]));
+    let data_pos = name_pos + marker.len() + extra_len;
+    for byte in &mut zip_bytes[data_pos..data_pos + 4] {
+        *byte ^= 0xFF;
+    }
+
+    let zip_decoded = codec
+        .decode(&mut Cursor::new(&zip_bytes), &DecodeOptions::default())
+        .expect("corrupt non-root member must not abort ifczip");
+    assert!(zip_decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == Cause::Unreadable.kind()));
+    let zip_attrs = &zip_decoded.ir().source.as_ref().expect("source").attributes;
+    assert_eq!(zip_attrs["archive_root"], "models/house.ifc");
+
+    // 3. Session-scoped limit propagates cleanly instead of being swallowed.
+    let mut session_opts = DecodeOptions::default();
+    session_opts.policy.limits.max_entities = 0;
+    let err = codec
+        .decode(&mut Cursor::new(&ifc), &session_opts)
+        .expect_err("max_entities=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+
+    // 4. Truncated slices of bare .ifc and .ifczip never panic.
+    for sample in [ifc.as_slice(), zip_bytes.as_slice()] {
+        let len = sample.len();
+        for cut in [0, 1, 16, len / 2, len - 1] {
+            drop(codec.inspect(&mut Cursor::new(&sample[..cut]), &InspectOptions::default()));
+            drop(codec.decode(&mut Cursor::new(&sample[..cut]), &DecodeOptions::default()));
+        }
+    }
 }

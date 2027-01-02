@@ -5031,7 +5031,7 @@ Parsed by:
 
 ## `component_profile_source_placements`
 
-Spec §2 · layout: byte offsets · size: 85 B
+Spec §2 · layout: byte offsets · size: 89 B
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
@@ -5044,6 +5044,7 @@ Parsed by:
 | 45 | 4 | `source` | `u32` | little | spec | Other unextended children place the source record at prefix +45 |
 | 69 | 4 | `extended_source` | `u32` | little | spec | the source record starts at prefix +69 or at prefix +81 |
 | 81 | 4 | `late_extended_source` | `u32` | little | spec | the source record starts at prefix +69 or at prefix +81 |
+| 85 | 4 | `versioned_source` | `u32` | little | spec | a u32 version word at prefix +81 and a complete source record at prefix +85 |
 
 Unstated regions:
 
@@ -5966,6 +5967,21 @@ Parsed by:
 | 12 | 16 | `zeros` | `bytes[16]` | little | spec | sixteen zero bytes at +12 (seventeen at 19000) |
 | 28 | 1 | `frame_flag` | `u8` | little | spec | a frame flag at +28 (+29 at 19000) |
 
+## `reference_dimension_prefix_narrow`
+
+Spec §Dimension display objects · layout: byte offsets · size: 27 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/refdim.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `kind` | `u32` | little | spec | u32 `2` at +0 |
+| 4 | 4 | `first` | `u32` | little | spec | two native u32 words at +4 and +8 |
+| 8 | 4 | `second` | `u32` | little | spec | two native u32 words at +4 and +8 |
+| 12 | 14 | `zeros` | `bytes[14]` | little | spec | fourteen zero bytes stand at +12 |
+| 26 | 1 | `frame_flag` | `u8` | little | spec | the frame flag stands at +26 |
+
 ## `reference_dimension_prefix_extra_zero`
 
 Spec §Dimension display objects · layout: byte offsets · size: 30 B
@@ -6847,6 +6863,22 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 58 | `zeros` | `bytes[58]` | little | spec | is followed by 58 zero bytes in place of its 62-byte tail |
+
+## `variable_fillet_lists_lead`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 7 B
+
+The bytes between the dimension lists of a variable fillet and its edge lists.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/variable_fillet.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `zero` | `u8` | little | spec | seven bytes (a zero byte, a flag byte that is `0` or `1` |
+| 1 | 1 | `flag` | `u8` | little | spec | a flag byte that is `0` or `1` |
+| 2 | 4 | `word` | `u32` | little | spec | a little-endian u32 that is `0` or `1`, and a zero byte |
+| 6 | 1 | `close` | `u8` | little | spec | a little-endian u32 that is `0` or `1`, and a zero byte |
 
 ## `fillet_end_block_before_10000`
 

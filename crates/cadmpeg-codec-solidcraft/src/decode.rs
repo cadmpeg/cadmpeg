@@ -9,6 +9,8 @@
 //! content that is retained without decoding is named by a loss.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,8 +26,9 @@ use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::SourceFidelity;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::SourceMeta;
+use cadmpeg_ir::{SourceFidelity, StreamName};
 
 use crate::dialect::FORMAT;
 use crate::document::Header;
@@ -123,165 +126,259 @@ pub(crate) fn decode_source<'a>(
     let mut cached_history = None;
     let mut looks = None;
     let mut unread = Unread::nothing_read();
+    let mut given_up = Vec::new();
     if let (Some(package), Some(_)) = (&source.package, source.header()) {
         if !ctx.container_only() && has_cache(package) {
-            let document = package.member(ctx, DOCUMENT_MEMBER)?;
-            let outcome = crate::cache::decode(
-                ctx,
-                package,
-                document,
-                active_object,
-                &migrated_defaults.looks,
-                &mut ir,
-                &mut annotations,
-            )?;
-            losses.extend(outcome.losses);
-            unread.cache = outcome.unread;
-            outputs = outcome.outputs;
-            owners = outcome.components;
-            final_face_names = outcome.final_face_names;
-            cached_history = outcome.history;
-            looks = outcome.looks;
+            match ctx.run_part(|| package.member(ctx, DOCUMENT_MEMBER))? {
+                Ok(document) => {
+                    match ctx.run_part(|| {
+                        crate::cache::decode(
+                            ctx,
+                            package,
+                            document,
+                            active_object,
+                            &migrated_defaults.looks,
+                            &mut ir,
+                            &mut annotations,
+                        )
+                    })? {
+                        Ok(outcome) => {
+                            losses.extend(outcome.losses);
+                            unread.cache = outcome.unread;
+                            outputs = outcome.outputs;
+                            owners = outcome.components;
+                            final_face_names = outcome.final_face_names;
+                            cached_history = outcome.history;
+                            looks = outcome.looks;
+                        }
+                        Err(error) => {
+                            ir.geometry = cadmpeg_ir::brep::Topology::default();
+                            ir.model.tessellations.clear();
+                            annotations = Annotations::default();
+                            given_up.push(ctx.give_up_part(
+                                package_part(
+                                    package,
+                                    "model-cache",
+                                    crate::cache::MANIFEST_MEMBER,
+                                    UNKNOWN_CONTENT,
+                                ),
+                                Cause::Unreadable,
+                                error,
+                            )?);
+                        }
+                    }
+                }
+                Err(error) => {
+                    given_up.push(ctx.give_up_part(
+                        package_part(package, "document-member", DOCUMENT_MEMBER, UNKNOWN_CONTENT),
+                        Cause::Unreadable,
+                        error,
+                    )?);
+                }
+            }
         }
     }
     if let Some(document) = &source.document {
         if let (Some(_version), true) = (version, decodes_model) {
             let object = active_object.unwrap_or(&document.object);
-            let history = crate::history::decode(
-                ctx,
-                object,
-                migrated_defaults,
-                &outputs,
-                &owners,
-                &mut ir,
-                &mut losses,
-            )?;
-            annotations.append(history.annotations.build())?;
-            let looks = match looks {
-                Some(looks) => looks,
-                None => {
-                    let mut look_annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
-                    let losses = Looks::without_bodies(
-                        ctx,
-                        object,
-                        &migrated_defaults.looks,
-                        &mut ir,
-                        &mut look_annotations,
-                    )?;
-                    annotations.append(look_annotations.build())?;
-                    losses
+            let saved_losses = losses.len();
+            let history = match ctx.run_part(|| {
+                crate::history::decode(
+                    ctx,
+                    object,
+                    migrated_defaults,
+                    &outputs,
+                    &owners,
+                    &mut ir,
+                    &mut losses,
+                )
+            })? {
+                Ok(history) => Some(history),
+                Err(error) => {
+                    ir.design = cadmpeg_ir::document::Design::default();
+                    ir.model.product_definitions.clear();
+                    ir.model.occurrences.clear();
+                    losses.truncate(saved_losses);
+                    given_up.push(ctx.give_up_part(
+                        document_part(source, "feature-history", [ArenaClass::Design]),
+                        Cause::Unreadable,
+                        error,
+                    )?);
+                    None
                 }
             };
-            let of_material = SolidcraftLossCode::MaterialDataUndecoded.kind();
-            for loss in &looks {
-                let section = if loss.code == of_material {
-                    "user_materials"
-                } else {
-                    "appearances"
+            if let Some(history) = history {
+                annotations.append(history.annotations.build())?;
+                let looks = match looks {
+                    Some(looks) => looks,
+                    None => {
+                        let mut look_annotations =
+                            cadmpeg_ir::annotations::AnnotationBuilder::new();
+                        match ctx.run_part(|| {
+                            Looks::without_bodies(
+                                ctx,
+                                object,
+                                &migrated_defaults.looks,
+                                &mut ir,
+                                &mut look_annotations,
+                            )
+                        })? {
+                            Ok(losses) => {
+                                annotations.append(look_annotations.build())?;
+                                losses
+                            }
+                            Err(error) => {
+                                unread.sections.insert("appearances", ArenaClass::Model);
+                                given_up.push(ctx.give_up_part(
+                                    document_part(source, "appearances", [ArenaClass::Model]),
+                                    Cause::Unreadable,
+                                    error,
+                                )?);
+                                Vec::new()
+                            }
+                        }
+                    }
                 };
-                unread.sections.insert(section, ArenaClass::Model);
-            }
-            losses.extend(looks);
-            unread.document = history.unread;
-            if decodes_history {
-                crate::cache::name_final_faces(
-                    ctx,
-                    &mut ir,
-                    &final_face_names,
-                    &history.face_names,
-                )?;
-            }
-            if let Some(cached) = cached_history.take() {
-                crate::cache::decode_evaluations(
-                    ctx,
-                    cached,
-                    &history.face_names,
-                    &mut ir,
-                    &mut annotations,
-                    &mut losses,
-                    &mut unread.cache,
-                )?;
-            }
-            if history.unread_joints {
-                unread.sections.insert("assembly", ArenaClass::Design);
-            }
-            if history.unread_timeline_groups
-                || (!decodes_history && document.object.contains_key("timeline_groups"))
-            {
-                unread
-                    .sections
-                    .insert("timeline_groups", ArenaClass::Design);
-            }
-            if history.unread_sections.contains("reserved_body_names")
-                || (!decodes_history && document.object.contains_key("reserved_body_names"))
-            {
-                unread
-                    .sections
-                    .insert("reserved_body_names", ArenaClass::Design);
-            }
-            for name in crate::history::RECORD_SECTIONS {
-                if history.unread_sections.contains(name)
-                    || (!decodes_history && document.object.contains_key(*name))
-                {
-                    unread.sections.insert(name, ArenaClass::Design);
+                let of_material = SolidcraftLossCode::MaterialDataUndecoded.kind();
+                for loss in &looks {
+                    let section = if loss.code == of_material {
+                        "user_materials"
+                    } else {
+                        "appearances"
+                    };
+                    unread.sections.insert(section, ArenaClass::Model);
                 }
-            }
-            if let Some(counter) = document.object.get("next_component_color_index") {
-                if !counter.is_u64() && !counter.is_null() {
+                losses.extend(looks);
+                unread.document = history.unread;
+                if decodes_history {
+                    crate::cache::name_final_faces(
+                        ctx,
+                        &mut ir,
+                        &final_face_names,
+                        &history.face_names,
+                    )?;
+                }
+                if let Some(cached) = cached_history.take() {
+                    if let Err(error) = ctx.run_part(|| {
+                        crate::cache::decode_evaluations(
+                            ctx,
+                            cached,
+                            &history.face_names,
+                            &mut ir,
+                            &mut annotations,
+                            &mut losses,
+                            &mut unread.cache,
+                        )
+                    })? {
+                        unread.cache.insert(ArenaClass::Design);
+                        let part = match &source.package {
+                            Some(package) => package_part(
+                                package,
+                                "model-cache-history",
+                                crate::cache::MANIFEST_MEMBER,
+                                [ArenaClass::Design],
+                            ),
+                            None => {
+                                document_part(source, "model-cache-history", [ArenaClass::Design])
+                            }
+                        };
+                        given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                    }
+                }
+                if history.unread_joints {
+                    unread.sections.insert("assembly", ArenaClass::Design);
+                }
+                if history.unread_timeline_groups
+                    || (!decodes_history && document.object.contains_key("timeline_groups"))
+                {
                     unread
                         .sections
-                        .insert("next_component_color_index", ArenaClass::Model);
-                    losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(
-                        "document section next_component_color_index is not an unsigned integer \
-                         counter and stays in the retained section",
-                    ));
+                        .insert("timeline_groups", ArenaClass::Design);
                 }
-            }
-            // A section with a record of its own is marked there.
-            if !unread_changes(&document.header).is_empty()
-                || document
-                    .header
-                    .sections
-                    .iter()
-                    .map(String::as_str)
-                    .any(|name| {
-                        !DECODED_SECTIONS.contains(&name) && !SECTION_RECORDS.contains(&name)
-                    })
-            {
-                unread.document.extend(UNKNOWN_CONTENT);
-            }
-            let package = source.package.as_ref();
-            for (name, section) in [
-                (
-                    "canvases",
-                    crate::canvas::canvases(ctx, package, &document.object, &mut ir)?,
-                ),
-                (
-                    "notes",
-                    crate::notes::notes(ctx, &document.object, &mut ir)?,
-                ),
-                (
-                    "point_clouds",
-                    crate::points::clouds(ctx, package, &document.object, &mut ir)?,
-                ),
-                (
-                    "named_views",
-                    crate::views::views(ctx, &document.object, "named_views", &mut ir)?,
-                ),
-                (
-                    "home_view",
-                    crate::views::views(ctx, &document.object, "home_view", &mut ir)?,
-                ),
-                (
-                    "saved_sections",
-                    crate::views::views(ctx, &document.object, "saved_sections", &mut ir)?,
-                ),
-            ] {
-                losses.extend(section.losses);
-                unread.read_blobs.extend(section.read_blobs);
-                if section.unread {
-                    unread.sections.insert(name, ArenaClass::Model);
+                if history.unread_sections.contains("reserved_body_names")
+                    || (!decodes_history && document.object.contains_key("reserved_body_names"))
+                {
+                    unread
+                        .sections
+                        .insert("reserved_body_names", ArenaClass::Design);
                 }
+                for name in crate::history::RECORD_SECTIONS {
+                    if history.unread_sections.contains(name)
+                        || (!decodes_history && document.object.contains_key(*name))
+                    {
+                        unread.sections.insert(name, ArenaClass::Design);
+                    }
+                }
+                if let Some(counter) = document.object.get("next_component_color_index") {
+                    if !counter.is_u64() && !counter.is_null() {
+                        unread
+                            .sections
+                            .insert("next_component_color_index", ArenaClass::Model);
+                        losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(
+                            "document section next_component_color_index is not an unsigned integer \
+                             counter and stays in the retained section",
+                        ));
+                    }
+                }
+                // A section with a record of its own is marked there.
+                if !unread_changes(&document.header).is_empty()
+                    || document
+                        .header
+                        .sections
+                        .iter()
+                        .map(String::as_str)
+                        .any(|name| {
+                            !DECODED_SECTIONS.contains(&name) && !SECTION_RECORDS.contains(&name)
+                        })
+                {
+                    unread.document.extend(UNKNOWN_CONTENT);
+                }
+                let package = source.package.as_ref();
+                let mut read_section =
+                    |name: &'static str,
+                     kind: &'static str,
+                     read: &mut dyn FnMut(
+                        &mut CadIr,
+                    )
+                        -> Result<crate::section::SectionOutcome, CodecError>|
+                     -> Result<(), CodecError> {
+                        match ctx.run_part(|| read(&mut ir))? {
+                            Ok(section) => {
+                                losses.extend(section.losses);
+                                unread.read_blobs.extend(section.read_blobs);
+                                if section.unread {
+                                    unread.sections.insert(name, ArenaClass::Model);
+                                }
+                            }
+                            Err(error) => {
+                                unread.sections.insert(name, ArenaClass::Model);
+                                given_up.push(ctx.give_up_part(
+                                    document_part(source, kind, [ArenaClass::Model]),
+                                    Cause::Unreadable,
+                                    error,
+                                )?);
+                            }
+                        }
+                        Ok(())
+                    };
+                read_section("canvases", "section-canvases", &mut |ir| {
+                    crate::canvas::canvases(ctx, package, &document.object, ir)
+                })?;
+                read_section("notes", "section-notes", &mut |ir| {
+                    crate::notes::notes(ctx, &document.object, ir)
+                })?;
+                read_section("point_clouds", "section-point-clouds", &mut |ir| {
+                    crate::points::clouds(ctx, package, &document.object, ir)
+                })?;
+                read_section("named_views", "section-named-views", &mut |ir| {
+                    crate::views::views(ctx, &document.object, "named_views", ir)
+                })?;
+                read_section("home_view", "section-home-view", &mut |ir| {
+                    crate::views::views(ctx, &document.object, "home_view", ir)
+                })?;
+                read_section("saved_sections", "section-saved-sections", &mut |ir| {
+                    crate::views::views(ctx, &document.object, "saved_sections", ir)
+                })?;
             }
         }
     }
@@ -320,6 +417,7 @@ pub(crate) fn decode_source<'a>(
     if !ctx.container_only() {
         let records = retained_records(ctx, source, decodes_model.then_some(&unread))?;
         source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, records, ctx)?;
+        GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
         if ctx.depth() == DecodeDepth::Design {
             let bytes =
                 ctx.retained_copy(source.root.window(), "retain SolidCraft source image")?;
@@ -612,6 +710,38 @@ fn retained_records(
         }
     }
     Ok(records)
+}
+
+fn package_part<'a>(
+    package: &Package<'a>,
+    kind: &'static str,
+    name: &str,
+    holds: impl IntoIterator<Item = ArenaClass>,
+) -> Part<'a> {
+    let bytes = match package.stored(name) {
+        Ok(view) => view.window(),
+        Err(_) => &[],
+    };
+    let part = Part::at(FORMAT, kind, 0, bytes, holds)
+        .named(name)
+        .digest_only();
+    match StreamName::try_from(name.to_owned()) {
+        Ok(stream) => part.in_stream(stream),
+        Err(_) => part,
+    }
+}
+
+fn document_part<'a>(
+    source: &Source<'a>,
+    kind: &'static str,
+    holds: impl IntoIterator<Item = ArenaClass>,
+) -> Part<'a> {
+    match &source.package {
+        Some(package) => package_part(package, kind, DOCUMENT_MEMBER, holds),
+        None => Part::new(FORMAT, kind, source.root, holds)
+            .named(JSON_DOCUMENT_ENTRY)
+            .digest_only(),
+    }
 }
 
 pub(crate) fn source_image_id() -> UnknownId {

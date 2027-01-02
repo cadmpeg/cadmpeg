@@ -424,3 +424,13 @@ fn a_hidden_record_without_an_occurrence_reports_its_id() {
     );
     assert!(super::HiddenBinding::default().losses().is_empty());
 }
+
+#[test]
+fn a_repeated_hidden_record_hides_nothing_and_is_reported() {
+    let mut bytes = Vec::new();
+    hidden_record(&mut bytes, 11, &[40]);
+    hidden_record(&mut bytes, 11, &[30]);
+    let (decoded, unread) = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[30, 40]), &set(&[]));
+    assert!(decoded.is_empty(), "{decoded:#?}");
+    assert_eq!(unread.len(), 1);
+}

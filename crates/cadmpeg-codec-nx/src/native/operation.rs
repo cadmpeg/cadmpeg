@@ -3,6 +3,8 @@
 //!
 //! An operation states each operand in the field of its role.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -18,6 +20,7 @@ use cadmpeg_ir::scalar::{InteriorAngle, Length, NonNegativeLength, NonZeroLength
 use cadmpeg_ir::transform::Transform;
 
 use super::features::FeatureBooleanKind;
+use crate::om::datum_definitions::{DatumInput, DatumTarget};
 use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimits, ResolvedHole, ResolvedPattern,
     ResolvedThicken,
@@ -115,6 +118,8 @@ pub(crate) enum Definition {
     EdgeBlend(EdgeBlend),
     FaceBlend,
     Datum(DatumKind),
+    /// A datum whose inputs are read.
+    ConstructedDatum(Box<ConstructedDatum>),
     BridgeCurve,
     ProjectedCurve,
     CombinedProjection {
@@ -332,6 +337,27 @@ pub(crate) struct SymbolicThread {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WaveSource {
     pub(crate) face: String,
+}
+
+impl Definition {
+    /// The value of a datum, with or without its inputs.
+    pub(crate) fn datum(&self) -> Option<&DatumKind> {
+        match self {
+            Self::Datum(kind) => Some(kind),
+            Self::ConstructedDatum(datum) => Some(&datum.kind),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) type NamedDatumTarget = DatumTarget<PickedFace, PickedEdge, FeatureId>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ConstructedDatum {
+    /// The value at the last save.
+    pub(crate) kind: DatumKind,
+    /// A fixed datum has none.
+    pub(crate) inputs: Vec<DatumInput<NamedDatumTarget>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -687,7 +713,7 @@ impl SketchConstraintKind {
                 value: *value,
             },
             ResolvedConstraintKind::Offset { pairs, distance } => {
-                let mut resolved = Vec::with_capacity(pairs.len());
+                let mut resolved = Vec::new();
                 for [src, dst] in pairs {
                     resolved.push([by_oid.get(src)?.clone(), by_oid.get(dst)?.clone()]);
                 }

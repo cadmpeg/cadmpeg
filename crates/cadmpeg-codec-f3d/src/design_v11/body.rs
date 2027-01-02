@@ -2101,15 +2101,20 @@ fn shell(
     stored: &cadmpeg_f3d_native::records::feature::direct_face::DesignShellOperation,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    let mm = stored.thickness.get() * MM_PER_CM;
+    let mm = stored
+        .thickness
+        .map(|thickness| thickness.get() * MM_PER_CM);
     let thickness = match stored.outside.as_ref() {
         None => Thickness::OneSide {
-            value: Some(source.owned(
-                PositiveLength::new(mm)?,
-                mm,
-                Quantity::LENGTH,
-                stored.thickness_record_index,
-            )),
+            value: match mm {
+                Some(mm) => Some(source.owned(
+                    PositiveLength::new(mm)?,
+                    mm,
+                    Quantity::LENGTH,
+                    stored.thickness_record_index,
+                )),
+                None => None,
+            },
             side: Some(if stored.outward {
                 WallSide::Outside
             } else {
@@ -2117,20 +2122,23 @@ fn shell(
             }),
         },
         Some(outside) => {
-            let outer = outside.thickness.get() * MM_PER_CM;
-            Thickness::Offsets {
-                outside: Some(source.owned(
-                    Length::new(outer)?,
-                    outer,
-                    Quantity::LENGTH,
-                    outside.thickness_record_index,
-                )),
-                inside: Some(source.owned(
+            let length = |mm: Option<f64>, record| match mm {
+                Some(mm) => Some(Some(source.owned(
                     Length::new(mm)?,
                     mm,
                     Quantity::LENGTH,
-                    stored.thickness_record_index,
-                )),
+                    record,
+                ))),
+                None => Some(None),
+            };
+            Thickness::Offsets {
+                outside: length(
+                    outside
+                        .thickness
+                        .map(|thickness| thickness.get() * MM_PER_CM),
+                    outside.thickness_record_index,
+                )?,
+                inside: length(mm, stored.thickness_record_index)?,
             }
         }
     };

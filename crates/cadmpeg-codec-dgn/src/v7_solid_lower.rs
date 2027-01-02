@@ -3,6 +3,7 @@
 //! projection extrusions, revolutions, and ruled/cross-section lofts.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::f64::consts::TAU;
 
@@ -332,7 +333,7 @@ fn lower_ruled_loft(
         ));
         return Ok(());
     }
-    let mut sampled = Vec::with_capacity(children.len());
+    let mut sampled = Vec::new();
     for child in children {
         let Some(p) = sample_profile(env, child, DEFAULT_REV_SEGMENTS) else {
             out.pending_notes.push(format!(
@@ -403,15 +404,15 @@ fn emit_prism_brep(
     }
     let m = bot_pts.len();
     let mut b = BrepScratch::new();
-    let mut vb = Vec::with_capacity(m);
-    let mut vt = Vec::with_capacity(m);
+    let mut vb = Vec::new();
+    let mut vt = Vec::new();
     for i in 0..m {
         vb.push(alloc_vertex(env, bot_pts[i])?);
         vt.push(alloc_vertex(env, top_pts[i])?);
     }
-    let mut eb = Vec::with_capacity(m);
-    let mut et = Vec::with_capacity(m);
-    let mut ev = Vec::with_capacity(m);
+    let mut eb = Vec::new();
+    let mut et = Vec::new();
+    let mut ev = Vec::new();
     for i in 0..m {
         let next = next_idx(i, m);
         let (Some(e_b), Some(e_t), Some(e_v)) = (
@@ -426,10 +427,10 @@ fn emit_prism_brep(
         ev.push(e_v);
     }
 
-    let mut side_bot_ce = Vec::with_capacity(m);
-    let mut side_top_ce = Vec::with_capacity(m);
-    let mut side_left_ce = Vec::with_capacity(m);
-    let mut side_right_ce = Vec::with_capacity(m);
+    let mut side_bot_ce = Vec::new();
+    let mut side_top_ce = Vec::new();
+    let mut side_left_ce = Vec::new();
+    let mut side_right_ce = Vec::new();
 
     for i in 0..m {
         let next = next_idx(i, m);
@@ -500,7 +501,7 @@ fn emit_prism_brep(
         let bot_surf = b.add_surface(env, SolvedSurfaceGeometry::Plane(bot_plane))?;
         let f_bot = BrepScratch::alloc_face_id(env)?;
         let l_bot = BrepScratch::alloc_loop_id(env)?;
-        let mut bot_ids = Vec::with_capacity(m);
+        let mut bot_ids = Vec::new();
         for i in (0..m).rev() {
             let next = next_idx(i, m);
             let Some(pc) = BrepScratch::add_pcurve_segment(
@@ -533,7 +534,7 @@ fn emit_prism_brep(
         let top_surf = b.add_surface(env, SolvedSurfaceGeometry::Plane(top_plane))?;
         let f_top = BrepScratch::alloc_face_id(env)?;
         let l_top = BrepScratch::alloc_loop_id(env)?;
-        let mut top_ids = Vec::with_capacity(m);
+        let mut top_ids = Vec::new();
         for i in 0..m {
             let next = next_idx(i, m);
             let Some(pc) = BrepScratch::add_pcurve_segment(
@@ -585,7 +586,7 @@ fn emit_loft_tessellation(
     }
     let mut positions: Vec<[f64; 3]> = Vec::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
-    let mut ring_bases = Vec::with_capacity(rings.len());
+    let mut ring_bases = Vec::new();
     for ring in rings {
         let Ok(base) = u32::try_from(positions.len()) else {
             return Ok(None);
@@ -678,14 +679,14 @@ fn emit_revolution_tessellation(
         segs.checked_add(1).unwrap_or(segs)
     };
     let mut positions: Vec<[f64; 3]> = Vec::new();
-    let mut rings: Vec<Vec<u32>> = Vec::with_capacity(slice_count);
+    let mut rings: Vec<Vec<u32>> = Vec::new();
     for s in 0..slice_count {
         let angle = if full_sweep {
             (usize_to_f64(s) / usize_to_f64(segs)) * TAU
         } else {
             (usize_to_f64(s) / usize_to_f64(segs)) * sweep_rad
         };
-        let mut ring = Vec::with_capacity(profile.len());
+        let mut ring = Vec::new();
         for &p in profile {
             let rotated = rotate_around_axis(p, axis_origin, axis_dir, angle);
             let Ok(idx) = u32::try_from(positions.len()) else {
@@ -783,7 +784,9 @@ fn finalize_shaded_tessellation(
     if triangles.is_empty() || positions.is_empty() {
         return Ok(None);
     }
-    let mut normals = vec![[0.0_f64; 3]; positions.len()];
+    let mut normals = env
+        .ctx
+        .alloc_filled(positions.len(), [0.0_f64; 3], "DGN V7 mesh normals")?;
     for &[a, b, c] in &triangles {
         let (Ok(ia), Ok(ib), Ok(ic)) = (usize::try_from(a), usize::try_from(b), usize::try_from(c))
         else {
@@ -797,7 +800,7 @@ fn finalize_shaded_tessellation(
             normals[idx] = add(normals[idx], n);
         }
     }
-    let mut vertices = Vec::with_capacity(positions.len());
+    let mut vertices = Vec::new();
     for (&p, &n_acc) in positions.iter().zip(normals.iter()) {
         let len = vec_norm(n_acc);
         let unit = if len.is_finite() && len > NORMAL_LEN_TOL {
@@ -936,7 +939,7 @@ fn sample_profile(
             let ax = (env.vec_to_local)(col(*frame, 0));
             let ay = (env.vec_to_local)(col(*frame, 1));
             let sample_count = arc_segs.clamp(8, MAX_PROFILE_SAMPLES);
-            let mut pts = Vec::with_capacity(sample_count);
+            let mut pts = Vec::new();
             for i in 0..sample_count {
                 let theta = (usize_to_f64(i) / usize_to_f64(sample_count)) * TAU;
                 let (sin_t, cos_t) = theta.sin_cos();
@@ -975,7 +978,7 @@ fn sample_profile(
             } else {
                 sample_count.checked_add(1).unwrap_or(sample_count)
             };
-            let mut pts = Vec::with_capacity(count);
+            let mut pts = Vec::new();
             for i in 0..count {
                 let theta = start_rad + (usize_to_f64(i) / usize_to_f64(sample_count)) * sweep_rad;
                 let (sin_t, cos_t) = theta.sin_cos();
@@ -1022,7 +1025,7 @@ fn sample_profile(
             } else {
                 n.checked_add(1).unwrap_or(n)
             };
-            let mut pts = Vec::with_capacity(count);
+            let mut pts = Vec::new();
             for i in 0..count {
                 let t = t0 + (usize_to_f64(i) / usize_to_f64(n)) * (t1 - t0);
                 pts.push(eval_curve_1d(deg, &kv, &mm, weights.as_deref(), t)?);
@@ -1099,7 +1102,7 @@ fn resample_profile(pts: &[[f64; 3]], target: usize, closed: bool) -> Vec<[f64; 
     if seg_count == 0 {
         return pts.to_vec();
     }
-    let mut cum = Vec::with_capacity(seg_count.checked_add(1).unwrap_or(seg_count));
+    let mut cum = Vec::new();
     cum.push(0.0_f64);
     for i in 0..seg_count {
         let j = next_idx(i, pts.len());
@@ -1108,9 +1111,9 @@ fn resample_profile(pts: &[[f64; 3]], target: usize, closed: bool) -> Vec<[f64; 
     }
     let total = cum.last().copied().unwrap_or(0.0);
     if total <= DEGENERATE_LEN_TOL {
-        return std::iter::repeat_n(pts[0], target).collect();
+        return (0..target).map(|_| pts[0]).collect();
     }
-    let mut out = Vec::with_capacity(target);
+    let mut out = Vec::new();
     let denom = if closed {
         target
     } else {
