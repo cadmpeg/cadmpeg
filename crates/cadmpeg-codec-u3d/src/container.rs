@@ -2,17 +2,20 @@
 //! U3D and 3D PDF container detection, opening, and `cadmpeg inspect` summary.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{
     CompressionMethod, ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel,
 };
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
 use cadmpeg_pdf::{
     OtherPdfStream, Pdf3dAnnotation, Pdf3dView, PdfCalloutAnnotation, PdfExtraction, PdfHeader,
@@ -44,6 +47,7 @@ pub(crate) struct OpenedDocument<'a> {
     pub(crate) streams: Vec<OpenedU3dStream<'a>>,
     pub(crate) failed_stream_count: usize,
     pub(crate) losses: Vec<LossNote>,
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 impl OpenedDocument<'_> {
@@ -98,13 +102,14 @@ pub(crate) fn open<'a>(
 ) -> Result<OpenedDocument<'a>, CodecError> {
     if root.window().starts_with(u3d::U3D_MAGIC) {
         let mut losses = Vec::new();
+        let mut given_up = Vec::new();
         let header = u3d::parse_file_header(root, &mut losses).map_err(|error| match error {
             CodecError::ResourceLimit(limit) => CodecError::ResourceLimit(limit),
             CodecError::Io(io) => CodecError::Io(io),
             other => CodecError::WrongFormat(format!("invalid U3D stream header: {other}")),
         })?;
         let budget = WorkBudget::new(MAX_U3D_BLOCK_WORK);
-        let parsed = u3d::parse_stream(root, &header, &budget, &mut losses);
+        let parsed = u3d::parse_stream(ctx, root, &header, &budget, &mut losses, &mut given_up)?;
         return Ok(OpenedDocument {
             dialect: U3dDialect::Stream,
             pdf: None,
@@ -121,6 +126,7 @@ pub(crate) fn open<'a>(
             }],
             failed_stream_count: 0,
             losses,
+            given_up,
         });
     }
 
@@ -145,14 +151,31 @@ pub(crate) fn open<'a>(
             ));
         }
         let mut failed_stream_count = pdf.failed_stream_ids.len();
-        let mut streams = Vec::with_capacity(pdf.streams.len());
+        let mut streams = Vec::new();
+        let mut given_up = Vec::new();
         for mut extracted in std::mem::take(&mut pdf.streams) {
             extracted.payload = u3d::trim_to_declared_size(extracted.payload);
-            match u3d::parse_file_header(extracted.payload, &mut losses) {
-                Ok(header) => {
-                    let budget = WorkBudget::new(MAX_U3D_BLOCK_WORK);
-                    let parsed =
-                        u3d::parse_stream(extracted.payload, &header, &budget, &mut losses);
+            let owner = match extracted.object_id {
+                Some((obj, gen_num)) => {
+                    format!("obj {obj} {gen_num} (offset {})", extracted.stream_offset)
+                }
+                None => format!("offset {}", extracted.stream_offset),
+            };
+            let stream_result = ctx.run_part(|| {
+                let header = u3d::parse_file_header(extracted.payload, &mut losses)?;
+                let budget = WorkBudget::new(MAX_U3D_BLOCK_WORK);
+                let parsed = u3d::parse_stream(
+                    ctx,
+                    extracted.payload,
+                    &header,
+                    &budget,
+                    &mut losses,
+                    &mut given_up,
+                )?;
+                Ok((header, parsed))
+            })?;
+            match stream_result {
+                Ok((header, parsed)) => {
                     streams.push(OpenedU3dStream {
                         object_id: extracted.object_id,
                         embedding: Some(extracted.embedding),
@@ -165,20 +188,18 @@ pub(crate) fn open<'a>(
                         parsed,
                     });
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
                     failed_stream_count = failed_stream_count
                         .checked_add(1)
                         .ok_or_else(|| CodecError::malformed("u3d failed stream count overflow"))?;
-                    let owner = match extracted.object_id {
-                        Some((obj, gen_num)) => {
-                            format!("obj {obj} {gen_num} (offset {})", extracted.stream_offset)
-                        }
-                        None => format!("offset {}", extracted.stream_offset),
-                    };
-                    losses.push(U3dLossCode::PdfStreamUnreadable.note(format!(
-                        "embedded U3D stream in {owner} has unreadable header: {error}"
-                    )));
+                    let part =
+                        Part::new("u3d", "pdf-stream", extracted.payload, [ArenaClass::Model])
+                            .named(&owner)
+                            .digest_only();
+                    let note =
+                        format!("embedded U3D stream in {owner} has unreadable header: {error}");
+                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                    losses.push(U3dLossCode::PdfStreamUnreadable.note(note));
                 }
             }
         }
@@ -188,6 +209,7 @@ pub(crate) fn open<'a>(
             streams,
             failed_stream_count,
             losses,
+            given_up,
         });
     }
 

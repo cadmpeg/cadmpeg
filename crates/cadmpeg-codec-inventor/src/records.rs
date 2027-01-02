@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact Inventor `RSe` metadata tables and bulk-record framing.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{ArenaClass, View};
 use cadmpeg_core::CodecError;
@@ -398,8 +400,12 @@ pub(crate) fn parse_meta_tables<'a>(
         }
     }
 
-    let [pairs, revisions, external] = REFERENCE_SECTIONS
-        .map(|(index, width)| ReferenceTable::read(token, &sections[index], width));
+    let [pairs, revisions, external] = REFERENCE_SECTIONS.map(|(index, width)| {
+        let section = sections
+            .get(index)
+            .ok_or_else(|| CodecError::malformed("missing Inventor meta reference section"))?;
+        ReferenceTable::read(token, section, width)
+    });
     let references = [pairs?, revisions?, external?];
     Ok(MetaTables {
         prefix,
@@ -696,9 +702,9 @@ pub(crate) fn untyped_auxiliary_note(numbers: &[MetaSectionNumber]) -> String {
         [] => String::new(),
         [one] => one.clone(),
         [first, second] => format!("{first} and {second}"),
-        labels => {
-            let head = labels[..labels.len() - 1].join(", ");
-            format!("{head}, and {}", labels[labels.len() - 1])
+        [head @ .., last] => {
+            let head = head.join(", ");
+            format!("{head}, and {last}")
         }
     };
     let noun = if numbers.len() == 1 {

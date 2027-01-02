@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
@@ -48,6 +48,7 @@ use cadmpeg_ir::scalar::{
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
 };
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{
     CadIr, ContainerKind, ContainerSummary, ExternalDocument, SourceFidelity, SourceMeta,
 };
@@ -63,7 +64,7 @@ pub(crate) fn classify(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<DialectLayers, CodecError> {
-    let parsed = parse::parse_svg(ctx, root, true)?;
+    let (parsed, _) = parse::parse_svg(ctx, root, true)?;
     let (_, layers) = dialect::classify(
         parsed.metadata.version_attr.as_deref(),
         parsed.metadata.base_profile.as_deref(),
@@ -76,13 +77,14 @@ pub(crate) fn inspect(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
-    let parsed = parse::parse_svg(ctx, root, false)?;
+    let (parsed, given_up) = parse::parse_svg(ctx, root, false)?;
     let (version, layers) = dialect::classify(
         parsed.metadata.version_attr.as_deref(),
         parsed.metadata.base_profile.as_deref(),
         parsed.metadata.doctype.as_deref(),
     );
-    let losses = parse::collect_losses(&parsed, version.is_none());
+    let mut losses = parse::collect_losses(&parsed, version.is_none());
+    losses.extend(given_up.iter().map(GivenUpPart::loss));
 
     let mut root_attrs = BTreeMap::new();
     if let Some(v) = version {
@@ -141,13 +143,13 @@ pub(crate) fn inspect(
 }
 
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-    let parsed = parse::parse_svg(ctx, root, ctx.container_only())?;
+    let (parsed, mut given_up) = parse::parse_svg(ctx, root, ctx.container_only())?;
     let (version, layers) = dialect::classify(
         parsed.metadata.version_attr.as_deref(),
         parsed.metadata.base_profile.as_deref(),
         parsed.metadata.doctype.as_deref(),
     );
-    let losses = parse::collect_losses(&parsed, version.is_none());
+    let mut losses = parse::collect_losses(&parsed, version.is_none());
 
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
     populate_attributes(&parsed, version, &mut attributes);
@@ -156,11 +158,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     if !ctx.container_only() {
         let emit_design = ctx.depth() == DecodeDepth::Design;
-        lower_to_cadir(ctx, &parsed, emit_design, &mut ir)?;
+        lower_to_cadir(
+            ctx,
+            root.window(),
+            &parsed,
+            emit_design,
+            &mut ir,
+            &mut given_up,
+        )?;
     }
 
     ir.source = Some(SourceMeta::classified(layers, attributes));
-    let source_fidelity = SourceFidelity::for_root(root);
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let mut body = DecodeBody::new(DecodeTransfer::at(
         ctx.depth(),
         ir.has_transferred_geometry(),
@@ -290,6 +300,7 @@ fn populate_attributes(
 
 struct LowerState<'a> {
     ctx: &'a DecodeContext<'a>,
+    source: &'a [u8],
     ir: &'a mut CadIr,
     emit_design: bool,
     body_ids: Vec<BodyId>,
@@ -305,11 +316,111 @@ struct LowerState<'a> {
     next_layer: usize,
 }
 
+struct IrSnapshot {
+    bodies: usize,
+    regions: usize,
+    shells: usize,
+    curves: usize,
+    edges: usize,
+    points: usize,
+    vertices: usize,
+    appearances: usize,
+    appearance_bindings: usize,
+    presentation_layers: usize,
+    containers: usize,
+    features: usize,
+    sketches: usize,
+    sketch_entities: usize,
+    body_ids: usize,
+}
+
+impl LowerState<'_> {
+    fn snapshot(&self) -> IrSnapshot {
+        IrSnapshot {
+            bodies: self.ir.geometry.bodies.len(),
+            regions: self.ir.geometry.regions.len(),
+            shells: self.ir.geometry.shells.len(),
+            curves: self.ir.geometry.curves.len(),
+            edges: self.ir.geometry.edges.len(),
+            points: self.ir.geometry.points.len(),
+            vertices: self.ir.geometry.vertices.len(),
+            appearances: self.ir.model.appearances.len(),
+            appearance_bindings: self.ir.model.appearance_bindings.len(),
+            presentation_layers: self.ir.model.presentation_layers.len(),
+            containers: self.ir.design.containers.len(),
+            features: self.ir.design.features.len(),
+            sketches: self.ir.design.sketches.len(),
+            sketch_entities: self.ir.design.sketch_entities.len(),
+            body_ids: self.body_ids.len(),
+        }
+    }
+
+    fn rollback(&mut self, snap: &IrSnapshot) {
+        self.ir.geometry.bodies.truncate(snap.bodies);
+        self.ir.geometry.regions.truncate(snap.regions);
+        self.ir.geometry.shells.truncate(snap.shells);
+        self.ir.geometry.curves.truncate(snap.curves);
+        self.ir.geometry.edges.truncate(snap.edges);
+        self.ir.geometry.points.truncate(snap.points);
+        self.ir.geometry.vertices.truncate(snap.vertices);
+        let removed_appearances: BTreeSet<AppearanceId> = self
+            .ir
+            .model
+            .appearances
+            .drain(snap.appearances..)
+            .map(|app| app.id)
+            .collect();
+        if !removed_appearances.is_empty() {
+            self.appearances
+                .retain(|_, id| !removed_appearances.contains(id));
+        }
+        self.ir
+            .model
+            .appearance_bindings
+            .truncate(snap.appearance_bindings);
+        self.ir
+            .model
+            .presentation_layers
+            .truncate(snap.presentation_layers);
+        self.ir.design.containers.truncate(snap.containers);
+        self.ir.design.features.truncate(snap.features);
+        self.ir.design.sketches.truncate(snap.sketches);
+        self.ir
+            .design
+            .sketch_entities
+            .truncate(snap.sketch_entities);
+        self.body_ids.truncate(snap.body_ids);
+    }
+}
+
+fn group_part<'a>(source: &'a [u8], group: &SvgGroup, kind: &'static str) -> Part<'a> {
+    let (offset, bytes) = match &group.source_range {
+        Some(range) => (
+            u64_from_index(range.start),
+            source.get(range.clone()).unwrap_or_default(),
+        ),
+        None => (0, &[][..]),
+    };
+    let part = Part::at(
+        "svg",
+        kind,
+        offset,
+        bytes,
+        [ArenaClass::Model, ArenaClass::Design],
+    );
+    match &group.name {
+        Some(name) => part.named(name.clone()),
+        None => part,
+    }
+}
+
 fn lower_to_cadir(
     ctx: &DecodeContext<'_>,
+    source: &[u8],
     parsed: &ParsedSvg,
     emit_design: bool,
     ir: &mut CadIr,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
     if parsed.root_group.is_empty_recursive() && !parsed.root_group.has_layers_recursive() {
         return Ok(());
@@ -320,6 +431,7 @@ fn lower_to_cadir(
 
     let mut state = LowerState {
         ctx,
+        source,
         ir,
         emit_design,
         body_ids: Vec::new(),
@@ -336,7 +448,8 @@ fn lower_to_cadir(
     };
 
     let mut root_items = BTreeSet::new();
-    let root_members = state.lower_group(&parsed.root_group, true, None, &mut root_items)?;
+    let root_members =
+        state.lower_group(&parsed.root_group, true, None, &mut root_items, given_up)?;
 
     if state.body_ids.is_empty()
         && root_members.is_empty()
@@ -387,6 +500,7 @@ impl LowerState<'_> {
         is_root: bool,
         parent_layer: Option<&LayerId>,
         parent_items: &mut BTreeSet<InstanceTarget<PresentationItem>>,
+        given_up: &mut Vec<GivenUpPart>,
     ) -> Result<Vec<Member>, CodecError> {
         let mut members = Vec::new();
         let mut own_layer_items: BTreeSet<InstanceTarget<PresentationItem>> = BTreeSet::new();
@@ -404,37 +518,73 @@ impl LowerState<'_> {
         };
 
         if !group.curves.is_empty() {
-            if let Some(body_id) = self.emit_wire_body(group)? {
-                active_items.insert(InstanceTarget::new(PresentationItem::Body {
-                    body: body_id,
-                }));
+            let ctx = self.ctx;
+            let source = self.source;
+            let snap = self.snapshot();
+            match ctx.run_part(|| self.emit_wire_body(group, given_up))? {
+                Ok(Some(body_id)) => {
+                    active_items.insert(InstanceTarget::new(PresentationItem::Body {
+                        body: body_id,
+                    }));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.rollback(&snap);
+                    given_up.push(ctx.give_up_part(
+                        group_part(source, group, "group-geometry"),
+                        Cause::Unreadable,
+                        error,
+                    )?);
+                }
             }
             if self.emit_design {
-                let feature_id = self.emit_planar_sketch(group)?;
-                members.push(Member::Feature(feature_id));
+                let snap = self.snapshot();
+                match ctx.run_part(|| self.emit_planar_sketch(group))? {
+                    Ok(feature_id) => members.push(Member::Feature(feature_id)),
+                    Err(error) => {
+                        self.rollback(&snap);
+                        given_up.push(ctx.give_up_part(
+                            group_part(source, group, "group-sketch"),
+                            Cause::Unreadable,
+                            error,
+                        )?);
+                    }
+                }
             }
         } else if self.emit_design && !group.texts.is_empty() {
-            let feature_id = self.emit_planar_sketch(group)?;
-            members.push(Member::Feature(feature_id));
+            let ctx = self.ctx;
+            let source = self.source;
+            let snap = self.snapshot();
+            match ctx.run_part(|| self.emit_planar_sketch(group))? {
+                Ok(feature_id) => members.push(Member::Feature(feature_id)),
+                Err(error) => {
+                    self.rollback(&snap);
+                    given_up.push(ctx.give_up_part(
+                        group_part(source, group, "group-sketch"),
+                        Cause::Unreadable,
+                        error,
+                    )?);
+                }
+            }
         }
 
         for child in &group.children {
             if child.is_empty_recursive() && !child.has_layers_recursive() {
                 continue;
             }
-            if !self.emit_design {
-                // Geometry-only depth still lowers nested groups as wire bodies and layers.
-                // discarded-value: design container members are omitted at Geometry depth
-                let _ = self.lower_group(child, false, active_layer, active_items)?;
-                continue;
-            }
-            let child_members = self.lower_group(child, false, active_layer, active_items)?;
-            if child_members.is_empty() {
-                continue;
-            }
-            if child_members.len() == 1 && child.children.is_empty() && !is_root {
-                members.extend(child_members);
-            } else {
+            let ctx = self.ctx;
+            let source = self.source;
+            let snap = self.snapshot();
+            let mut child_items = BTreeSet::new();
+            let outcome = ctx.run_part(|| {
+                let child_members =
+                    self.lower_group(child, false, active_layer, &mut child_items, given_up)?;
+                if !self.emit_design || child_members.is_empty() {
+                    return Ok(None);
+                }
+                if child_members.len() == 1 && child.children.is_empty() && !is_root {
+                    return Ok(Some(child_members));
+                }
                 let container_id = self.mint_container_id()?;
                 self.ctx.charge_entities(1, "SVG group container")?;
                 self.ir.design.containers.push(Container::Unordered {
@@ -443,7 +593,23 @@ impl LowerState<'_> {
                     kind: UnorderedKind::Group,
                     members: child_members.into_iter().collect(),
                 });
-                members.push(Member::Container(container_id));
+                Ok(Some(vec![Member::Container(container_id)]))
+            })?;
+            match outcome {
+                Ok(maybe_members) => {
+                    active_items.extend(child_items);
+                    if let Some(child_members) = maybe_members {
+                        members.extend(child_members);
+                    }
+                }
+                Err(error) => {
+                    self.rollback(&snap);
+                    given_up.push(ctx.give_up_part(
+                        group_part(source, child, "group"),
+                        Cause::Unreadable,
+                        error,
+                    )?);
+                }
             }
         }
 
@@ -464,7 +630,11 @@ impl LowerState<'_> {
         Ok(members)
     }
 
-    fn emit_wire_body(&mut self, group: &SvgGroup) -> Result<Option<BodyId>, CodecError> {
+    fn emit_wire_body(
+        &mut self,
+        group: &SvgGroup,
+        given_up: &mut Vec<GivenUpPart>,
+    ) -> Result<Option<BodyId>, CodecError> {
         let body_num = self.next_body;
         self.next_body = self
             .next_body
@@ -474,10 +644,24 @@ impl LowerState<'_> {
         let mut wire_edges = Vec::new();
         let mut edge_styles = Vec::new();
         for (idx, curve) in group.curves.iter().enumerate() {
-            if let Some(edge_id) = self.emit_wire_edge(curve)? {
-                let style = group.curve_styles.get(idx).copied().unwrap_or_default();
-                wire_edges.push(edge_id);
-                edge_styles.push(style);
+            let ctx = self.ctx;
+            let source = self.source;
+            let snap = self.snapshot();
+            match ctx.run_part(|| self.emit_wire_edge(curve))? {
+                Ok(Some(edge_id)) => {
+                    let style = group.curve_styles.get(idx).copied().unwrap_or_default();
+                    wire_edges.push(edge_id);
+                    edge_styles.push(style);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.rollback(&snap);
+                    given_up.push(ctx.give_up_part(
+                        group_part(source, group, "curve").named(format!("curve-{idx}")),
+                        Cause::Unreadable,
+                        error,
+                    )?);
+                }
             }
         }
         if wire_edges.is_empty() {

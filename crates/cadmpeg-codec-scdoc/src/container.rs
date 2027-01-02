@@ -2,6 +2,8 @@
 //! `SpaceClaim` / Discovery OPC ZIP detection, opening, member classification,
 //! and bounded entry reading.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -266,7 +268,13 @@ pub(crate) fn read_member_bytes<'ctx>(
     }
     match snapshot.open(ctx, &entry.name) {
         Ok(view) => Ok(Some(view)),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
+        Err(
+            error @ (CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit {
+                scope: cadmpeg_core::decode::LimitScope::Session,
+                ..
+            })
+            | CodecError::Io(_)),
+        ) => Err(error),
         Err(_) => Ok(None),
     }
 }
@@ -287,7 +295,7 @@ pub(crate) fn probe_member_head(
         ZipCompression::Stored => {
             let slice = stored.window();
             let end = slice.len().min(max_bytes);
-            Ok(Some(slice[..end].to_vec()))
+            Ok(slice.get(..end).map(<[u8]>::to_vec))
         }
         ZipCompression::Deflate => ctx.inflate_probe(stored, max_bytes, false),
         ZipCompression::Zstd | ZipCompression::Unsupported(_) => Ok(None),
@@ -305,16 +313,22 @@ pub(crate) fn read_xml_optional<T>(
     let Some(entry) = find_member(snapshot, target) else {
         return Ok(None);
     };
-    let Some(view) = read_member_bytes(ctx, snapshot, entry, max_bytes)? else {
-        losses.push(ScdocLossCode::MetadataUnreadable.note(format!(
-            "`{}` exceeds admission bounds, is encrypted, or uses an unsupported method",
-            entry.name
-        )));
-        return Ok(None);
+    let view_outcome = ctx.run_part(|| {
+        read_member_bytes(ctx, snapshot, entry, max_bytes)
+            .and_then(|opt| opt.ok_or_else(|| CodecError::malformed("member unreadable")))
+    })?;
+    let view = match view_outcome {
+        Ok(view) => view,
+        Err(error) => {
+            losses.push(ScdocLossCode::MetadataUnreadable.note(format!(
+                "`{}` exceeds admission bounds, is encrypted, or uses an unsupported method: {error}",
+                entry.name
+            )));
+            return Ok(None);
+        }
     };
-    match parser(ctx, view.window()) {
+    match ctx.run_part(|| parser(ctx, view.window()))? {
         Ok(value) => Ok(Some(value)),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
         Err(error) => {
             losses.push(
                 ScdocLossCode::MetadataUnreadable

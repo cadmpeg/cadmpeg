@@ -9,6 +9,8 @@
 //! `moDrTemplate`, view records, and referenced model paths.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -115,7 +117,7 @@ fn parse_sheet_names_bytes(bytes: &[u8]) -> Option<SheetNames> {
     if count > MAX_SHEET_NAMES {
         return None;
     }
-    let mut names = Vec::with_capacity(usize::from(count).min(64));
+    let mut names = Vec::new();
     for _ in 0..count {
         let (text, next) = framed_string::text_at(bytes, view.position())?;
         view.seek(next)?;
@@ -532,7 +534,7 @@ pub(crate) fn decode(
         ir.model.drawings.push(drawing);
     }
 
-    let mut sheet_refs = Vec::with_capacity(sheet_count);
+    let mut sheet_refs = Vec::new();
     let mut unsized_sheets = Vec::new();
     for idx in 0..sheet_count {
         ctx.charge_entities(1, "admit SLDDRW sheet")?;

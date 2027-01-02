@@ -595,6 +595,10 @@ fn ap242_xml_profile_declares_schema_version_and_round_trips_separately_from_par
     // BO-Model schema is rejected for electrical harness Domain Model XML.
     assert!(write_harness_xml(&base, Ap242XmlSchemaVersion::BoModelEd2).is_err());
 
+    let mut unwritable = fixture_5573();
+    unwritable.scope.push('\u{1}');
+    assert!(write_harness_xml(&unwritable, Ap242XmlSchemaVersion::DomainModelEd5).is_err());
+
     // Header SchemaVersion contradicting namespace is rejected.
     let ed5 = write_harness_xml(&base, Ap242XmlSchemaVersion::DomainModelEd5).unwrap();
     let tampered = String::from_utf8(ed5)

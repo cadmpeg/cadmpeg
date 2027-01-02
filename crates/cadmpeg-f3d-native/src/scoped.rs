@@ -5,6 +5,7 @@
 //! this is `std::thread::scope`. On that target each spawned closure runs to completion when it
 //! is spawned and `join` returns its result, so the same code gives the same answer on one
 //! thread.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::indexing_slicing))]
 
 pub fn join<A: Send, B>(
     parallel: bool,

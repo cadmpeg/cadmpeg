@@ -38,6 +38,7 @@ mod extrude_limit_vertices;
 mod extrude_profile_faces;
 mod extrude_profile_places;
 mod extrude_prologue_offsets;
+mod extrude_shown_end;
 mod face_operand;
 mod full_round;
 mod guide_surface_sweep;

@@ -294,8 +294,8 @@ pub(crate) fn classify(
 
     let mut by_after: HashMap<u32, Vec<usize>> = HashMap::new();
     let mut by_before: HashMap<u32, Vec<usize>> = HashMap::new();
-    let mut has_after_candidate = Vec::with_capacity(residual.len());
-    let mut has_delete = Vec::with_capacity(residual.len());
+    let mut has_after_candidate = Vec::new();
+    let mut has_delete = Vec::new();
     for (pos, &(_, ordinal, ref steps)) in residual.iter().enumerate() {
         let before = ordinal
             .checked_sub(1)
@@ -315,8 +315,8 @@ pub(crate) fn classify(
     }
 
     let work = WorkBudget::new(work_cap);
-    let mut after_touched: Vec<Option<bool>> = vec![None; residual.len()];
-    let mut decided: Vec<bool> = vec![false; residual.len()];
+    let mut after_touched: Vec<Option<bool>> = (0..residual.len()).map(|_| None).collect();
+    let mut decided: Vec<bool> = (0..residual.len()).map(|_| false).collect();
     let mut live_part_bodies: Option<HashSet<i64>> = None;
     let mut previous_changes: Option<&[EntityChange]> = None;
 

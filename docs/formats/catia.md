@@ -1751,12 +1751,8 @@ Increasing allocation references are followed by an optional `00`, exactly
 later write the `00`; V5R21 to V5R27 omit it. An uncompressed roster has the
 packed bytes and the terminal `ff ff` or `00 00`. The packed control is `3`;
 bit `4+i` is the member orientation. For a standalone roster, zero follows the
-carrier chart normal and one opposes it. For a group named by a resolved
-visible-body list, the decoder reads one as forward and zero as reversed.
-The loops turn with the face. A selected sheet keeps this direction when
-the display triangles show its other side. Opposite votes report
-`topology.boundary-direction-assumed`. The independent check of this
-reading is open (SN-23). In this group, owned-child and tagged references count
+carrier chart normal and one opposes it. For a selected group, the bit
+interpretation remains open (SN-23). In this group, owned-child and tagged references count
 forward from the end of their frame's allocation. Width-coded and compact
 backward references count backward from its start. In the forward-only
 partition form, each roster member reference selects an allocation start.

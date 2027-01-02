@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared Fusion `MetaStream` segment framing.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::bytes::take_at;
 use std::collections::HashSet;
@@ -254,7 +255,10 @@ fn index_frames(
     meta: &MetaStream,
     bulk_len: usize,
 ) -> Result<(Vec<PrimaryRecordFrame>, FastMap<u64, usize>), CodecError> {
-    let mut frames = Vec::with_capacity(meta.records.len());
+    let mut frames = Vec::new();
+    frames
+        .try_reserve_exact(meta.records.len())
+        .map_err(|_| CodecError::Malformed("F3D primary record frame allocation failed".into()))?;
 
     let mut primary_by_entity = FastMap::with_capacity_and_hasher(
         meta.records.len(),
@@ -934,15 +938,17 @@ impl IndexedRecordOffsets {
         let mut order: Vec<(u32, usize)> =
             headers.iter().map(|h| (h.record_index, h.offset)).collect();
         order.sort_unstable_by_key(|&(record_index, offset)| (record_index, offset));
-        let mut offsets_pool = Vec::with_capacity(order.len());
+        let mut offsets_pool = Vec::new();
         let mut entries = Vec::new();
         let mut by_record_index = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
         let mut i = 0_usize;
-        while i < order.len() {
-            let record_index = order[i].0;
+        while let Some(&(record_index, _)) = order.get(i) {
             let start = offsets_pool.len();
-            while i < order.len() && order[i].0 == record_index {
-                offsets_pool.push(order[i].1);
+            while let Some(&(next_record_index, offset)) = order.get(i) {
+                if next_record_index != record_index {
+                    break;
+                }
+                offsets_pool.push(offset);
                 let Some(next) = i.checked_add(1) else {
                     break;
                 };
@@ -969,6 +975,33 @@ impl IndexedRecordOffsets {
 
     pub(crate) fn contains_index(&self, record_index: u32) -> bool {
         self.by_record_index.contains_key(&record_index)
+    }
+
+    /// The start of the one frame of `record_index`. The paired header that
+    /// closes a frame has another class tag than its primary header, so a
+    /// second header with the same tag starts a second frame.
+    pub(crate) fn sole_start(&self, bytes: &[u8], record_index: u32) -> Option<usize> {
+        let tag = |at: usize| bytes.get(at.checked_add(4)?..at.checked_add(7)?);
+        match self.offsets(record_index) {
+            [start] => Some(*start),
+            [start, paired] if tag(*start) != tag(*paired) => Some(*start),
+            _ => None,
+        }
+    }
+
+    /// The bytes of a record that has one frame and no paired header: from its
+    /// start to the next header.
+    pub(crate) fn open_frame(&self, bytes: &[u8], record_index: u32) -> Option<(usize, usize)> {
+        let start = self.sole_start(bytes, record_index)?;
+        let end = self.next_offset(start.checked_add(1)?);
+        Some((start, end.unwrap_or(bytes.len())))
+    }
+
+    /// The bytes of a record that has one frame: from its start to its paired
+    /// header.
+    pub(crate) fn sole_frame(&self, bytes: &[u8], record_index: u32) -> Option<(usize, usize)> {
+        self.sole_start(bytes, record_index)?;
+        self.frames(record_index).next()
     }
 
     pub(crate) fn offsets(&self, record_index: u32) -> &[usize] {

@@ -2,8 +2,8 @@
 //! Regions over which the step has nothing to do.
 
 use super::{
-    block, body, cells, lines, names, regions_with_names, unread, AsmHistoricalTopology, Block,
-    SketchProfileRegion, UNREAD,
+    block, body, cells, lines, names, regions_by, unread, AsmHistoricalTopology, Block,
+    SketchProfileRegion, Undecided, UNREAD,
 };
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profile_select::ring_names::RingNames;
@@ -44,13 +44,27 @@ pub(super) fn cut_between(
     states: [AsmHistoricalTopology; 2],
     names_of: Option<(&[&str], &[&str])>,
 ) -> Shown {
+    cut_by(entities, states, names_of, Undecided::Refused)
+}
+
+fn cut_by(
+    entities: &[SketchEntity],
+    states: [AsmHistoricalTopology; 2],
+    names_of: Option<(&[&str], &[&str])>,
+    undecided: Undecided,
+) -> Shown {
     let rings = names_of.map(|(named, omitted)| ring_names(entities, named, omitted));
     let through = travel(
         DesignExtrudeOperation::Cut,
         TravelSides::One(TravelEnd::ThroughAll),
     );
     let states = states.map(|topology| (topology, Vec::new()));
-    let (regions, ruled_out) = regions_with_names(entities, states, &through, rings.as_ref())?;
+    let (regions, ruled_out) = regions_by(
+        entities,
+        states.into(),
+        &through,
+        (rings.as_ref(), undecided),
+    )?;
     let curves = regions
         .iter()
         .map(|region| {
@@ -163,13 +177,17 @@ fn a_region_partly_over_air_needs_no_names() {
     );
 }
 
+/// Nothing changes over the first cell. An unread face that the Cut leaves can
+/// bound material there, and one that the Cut takes can bound a change.
 #[test]
-fn a_region_under_an_unread_face_is_not_ruled_out() {
+fn an_omitted_side_rules_out_a_region_under_an_unread_face_that_the_cut_leaves() {
     let middle = block(12, [1.0, 2.0], -1.0, 2.0);
     let last = block(13, [2.0, 3.0], -1.0, 2.0);
-    let states = [unread(&[middle, last], UNREAD), unread(&[last], UNREAD)];
-    let shown = cut_between(&cells(), states, Some((&MIDDLE, &["left"])));
-    assert_eq!(shown, None);
+    for (face, expected) in [(UNREAD, Some((vec![cell(MIDDLE)], 1))), (12_003, None)] {
+        let states = [unread(&[middle, last], face), unread(&[last], face)];
+        let shown = cut_between(&cells(), states, Some((&MIDDLE, &["left"])));
+        assert_eq!(shown, expected, "{face}");
+    }
 }
 
 /// The Sketch holds a separate part of three cells. The Cut takes the first
@@ -226,4 +244,19 @@ fn a_region_with_a_named_side_of_its_own_is_not_ruled_out() {
     assert_eq!(shown(&first), Some((vec![cell(first)], 1)));
     let named = ["bottom", "left", "right", "top", "other-bottom"];
     assert_eq!(shown(&named), None);
+}
+
+/// The first cell lies over air and no omitted curve is on its side.
+#[test]
+fn a_region_that_no_ring_decides_is_assumed_to_be_out_of_the_profile() {
+    let shown = |named: &[&str]| {
+        let states = [
+            body(&[block(10, [1.0, 3.0], -1.0, 2.0)]),
+            body(&[block(11, [2.0, 3.0], -1.0, 2.0)]),
+        ];
+        cut_by(&cells(), states, Some((named, &[])), Undecided::Assumed)
+    };
+    assert_eq!(shown(&MIDDLE), Some((vec![cell(MIDDLE)], 1)));
+    // A lost curve can have bounded a picked part of the first cell.
+    assert_eq!(shown(&["bottom", "first", "left", "second", "top"]), None);
 }

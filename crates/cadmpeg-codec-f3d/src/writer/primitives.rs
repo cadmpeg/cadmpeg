@@ -2,6 +2,7 @@
 //! Byte and predicate helpers shared by the source-less generator and the
 //! edit-and-patch engine.
 
+use cadmpeg_f3d_native::records::sketch_geometry::sketch_vector_scalars;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::configurations::{Configuration, OwnFeature, OwnParameter, ParameterCell};
@@ -241,20 +242,7 @@ pub(super) fn sketch_line_scalars(
     direction: [f64; 3],
     normal: [f64; 3],
 ) -> [f64; 12] {
-    [
-        start[0],
-        start[1],
-        start[2],
-        delta[0],
-        delta[1],
-        delta[2],
-        direction[0],
-        direction[1],
-        direction[2],
-        normal[0],
-        normal[1],
-        normal[2],
-    ]
+    sketch_vector_scalars([start, delta, direction, normal])
 }
 
 pub(super) fn sketch_arc_scalars(
@@ -265,20 +253,7 @@ pub(super) fn sketch_arc_scalars(
     start_angle: f64,
     end_angle: f64,
 ) -> [f64; 12] {
-    [
-        center[0],
-        center[1],
-        center[2],
-        normal[0],
-        normal[1],
-        normal[2],
-        reference[0],
-        reference[1],
-        reference[2],
-        radius,
-        start_angle,
-        end_angle,
-    ]
+    sketch_vector_scalars([center, normal, reference, [radius, start_angle, end_angle]])
 }
 
 /// The twelve stored doubles of a sketch line or arc (f3d.md §3.1): a line as

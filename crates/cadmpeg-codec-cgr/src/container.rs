@@ -3,6 +3,8 @@
 //! stream reconstruction, `FINJPL` segment scanning, and container summary.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::take_at;
 use std::borrow::Cow;
@@ -10,11 +12,12 @@ use std::ops::Range;
 
 use cadmpeg_core::bytes::{find, find_from};
 use cadmpeg_core::decode::{
-    bounded_len, index_from_u32, u64_from_index, DecodeContext, View, WorkBudget,
+    bounded_len, index_from_u32, u64_from_index, ArenaClass, DecodeContext, View, WorkBudget,
 };
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::loss::CgrLossCode;
 use crate::metadata::{self, PreviewInfo, SummaryInformation};
@@ -157,6 +160,7 @@ pub(crate) struct ParsedCgr {
     pub(crate) summary_info: Option<SummaryInformation>,
     pub(crate) preview: Option<PreviewInfo>,
     pub(crate) losses: Vec<LossNote>,
+    pub(crate) given_up: Vec<GivenUpPart>,
 }
 
 /// Detects standalone CATIA V5 `.cgr` containers within `bytes`.
@@ -246,6 +250,7 @@ pub(crate) fn open(
             summary_info: None,
             preview: None,
             losses,
+            given_up: Vec::new(),
         });
     };
 
@@ -297,8 +302,9 @@ pub(crate) fn open(
         ));
     }
 
-    let summary_info = extract_summary_information(ctx, data, dir, &mut losses)?;
-    let preview = extract_preview(ctx, data, dir, &mut losses)?;
+    let mut given_up = Vec::new();
+    let summary_info = extract_summary_information(ctx, data, dir, &mut losses, &mut given_up)?;
+    let preview = extract_preview(ctx, data, dir, &mut losses, &mut given_up)?;
 
     Ok(ParsedCgr {
         dir_offset,
@@ -311,6 +317,7 @@ pub(crate) fn open(
         summary_info,
         preview,
         losses,
+        given_up,
     })
 }
 
@@ -330,8 +337,12 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len().checked_mul(2).unwrap_or(0));
     for &byte in bytes {
-        out.push(char::from(HEX[usize::from(byte >> 4)]));
-        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+            out.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX.get(usize::from(byte & 0x0f)) {
+            out.push(char::from(lo));
+        }
     }
     out
 }
@@ -534,9 +545,10 @@ fn descriptor_name(dir_bytes: &[u8], ds: usize) -> String {
     };
     let mut name_len = 0usize;
     while let (Some(hi_idx), Some(next_len)) = (name_len.checked_add(1), name_len.checked_add(2)) {
-        if hi_idx < header_name.len()
-            && (0x20..0x7f).contains(&header_name[name_len])
-            && header_name[hi_idx] == 0
+        if header_name
+            .get(name_len)
+            .is_some_and(|b| (0x20..0x7f).contains(b))
+            && header_name.get(hi_idx) == Some(&0)
         {
             name_len = next_len;
         } else {
@@ -554,13 +566,17 @@ fn descriptor_name(dir_bytes: &[u8], ds: usize) -> String {
     {
         return String::new();
     }
-    decode_utf16le_ascii(&header_name[..name_len])
+    header_name
+        .get(..name_len)
+        .map_or_else(String::new, decode_utf16le_ascii)
 }
 
 fn decode_utf16le_ascii(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() / 2);
     for pair in bytes.chunks_exact(2) {
-        out.push(char::from(pair[0]));
+        if let [lo, _] = *pair {
+            out.push(char::from(lo));
+        }
     }
     out
 }
@@ -676,7 +692,10 @@ fn scan_finjpl_segments(
             );
             break;
         }
-        let Some(pos) = find_from(&data[..range.end], FINJPL_MARKER, search) else {
+        let Some(haystack) = data.get(..range.end) else {
+            break;
+        };
+        let Some(pos) = find_from(haystack, FINJPL_MARKER, search) else {
             break;
         };
         positions.push(pos);
@@ -692,7 +711,13 @@ fn scan_finjpl_segments(
         };
         search = next_search;
     }
-    let mut segments = Vec::with_capacity(positions.len());
+    let mut segments = Vec::new();
+    if segments.try_reserve_exact(positions.len()).is_err() {
+        losses.push(
+            CgrLossCode::BodyScanCapped.note("outer FINJPL segment list allocation was refused"),
+        );
+        return segments;
+    }
     for (idx, &pos) in positions.iter().enumerate() {
         let Some(type_word) = pos
             .checked_add(FINJPL_MARKER.len())
@@ -866,11 +891,28 @@ fn is_catia_document_name(value: &str) -> bool {
         })
 }
 
+pub(crate) fn descriptor_part<'a>(
+    data: &'a [u8],
+    desc: &StreamDescriptor,
+    base: usize,
+) -> Part<'a> {
+    let (offset, slice) = desc
+        .extents
+        .first()
+        .and_then(|ext| {
+            let range = ext.range(base)?;
+            Some((u64_from_index(range.start), data.get(range)?))
+        })
+        .unwrap_or((0, &[]));
+    Part::at("cgr", "stream", offset, slice, [ArenaClass::Model]).named(desc.name.clone())
+}
+
 fn extract_summary_information(
     ctx: &DecodeContext<'_>,
     data: &[u8],
     dir: &StreamDirectory,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<SummaryInformation>, CodecError> {
     let mut summaries = Vec::new();
     let mut saw_stream = false;
@@ -880,10 +922,22 @@ fn extract_summary_information(
         .filter(|d| d.name == "CATPropertySets")
     {
         saw_stream = true;
-        let bytes = reconstruct_stream(ctx, data, desc, dir.base)?;
-        if let Some(parsed) = metadata::parse_summary(&bytes) {
-            if !summaries.contains(&parsed) {
-                summaries.push(parsed);
+        match ctx.run_part(|| reconstruct_stream(ctx, data, desc, dir.base))? {
+            Ok(bytes) => {
+                if let Some(parsed) = metadata::parse_summary(&bytes) {
+                    if !summaries.contains(&parsed) {
+                        summaries.push(parsed);
+                    }
+                }
+            }
+            Err(err) => {
+                let part = descriptor_part(data, desc, dir.base);
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, err)?);
+                losses.push(
+                    CgrLossCode::MetadataUnreadable.note(
+                        "outer CATPropertySets stream could not be reconstructed within bounds",
+                    ),
+                );
             }
         }
     }
@@ -914,11 +968,23 @@ fn extract_preview(
     data: &[u8],
     dir: &StreamDirectory,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<PreviewInfo>, CodecError> {
     let Some(desc) = unique_largest_descriptor(dir, "CATPreview") else {
         return Ok(None);
     };
-    let bytes = reconstruct_stream(ctx, data, desc, dir.base)?;
+    let bytes = match ctx.run_part(|| reconstruct_stream(ctx, data, desc, dir.base))? {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            let part = descriptor_part(data, desc, dir.base);
+            given_up.push(ctx.give_up_part(part, Cause::Unreadable, err)?);
+            losses.push(
+                CgrLossCode::PreviewUnreadable
+                    .note("the CATPreview stream could not be reconstructed within bounds"),
+            );
+            return Ok(None);
+        }
+    };
     let preview = metadata::parse_preview(&bytes);
     if preview.is_none() && !metadata::preview_body(&bytes).is_empty() {
         losses.push(CgrLossCode::PreviewUnreadable.note(

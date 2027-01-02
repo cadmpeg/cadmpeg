@@ -3,7 +3,7 @@
 
 use super::ExactProfiles;
 use crate::carchive::reader::NestedFeature;
-use crate::test_support::carchive::walk_of;
+use crate::test_support::carchive::{stop_walk, walk_of};
 
 /// The object of the feature 9 stands from 10 to 90. The objects of the features 5 and 6 stand
 /// in it, and that of the feature 7 in the last one.
@@ -119,4 +119,34 @@ fn the_data_of_a_datum_after_its_holders_are_those_of_the_datum() {
     let spans = |feature, start| exact.own_spans("lane", feature, start..next(start), next);
     assert_eq!(spans(7, 32), std::slice::from_ref(&(32..62)));
     assert_eq!(spans(6, 22), std::slice::from_ref(&(22..30)));
+}
+
+/// The dimensions of a sketch have a known class only where the design reads the sketches of the
+/// walk: the sketch of the origin and the sketches of a stopped walk state none.
+#[test]
+fn a_dimension_is_read_where_the_walk_of_its_sketch_reached_the_end() {
+    use crate::carchive::reader::{WalkedDimension, WalkedSketch};
+
+    let dimension = WalkedDimension {
+        at: 20,
+        end: 60,
+        class: "sgPntPntDist".to_owned(),
+        name: "D1".to_owned(),
+        measure: None,
+        applied: true,
+        operands: Vec::new(),
+    };
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, "lane").sketches = vec![WalkedSketch {
+        dimensions: vec![dimension],
+        ..Default::default()
+    }];
+    let reads =
+        |exact: &ExactProfiles| [19, 20, 59, 60].map(|at| exact.reads_dimension("lane", at));
+    assert_eq!(reads(&exact), [false, true, true, false]);
+    walk_of(&mut exact, "lane").sketches[0].origin = true;
+    assert_eq!(reads(&exact), [false; 4]);
+    walk_of(&mut exact, "lane").sketches[0].origin = false;
+    stop_walk(&mut exact, "lane", 80);
+    assert_eq!(reads(&exact), [false; 4]);
 }

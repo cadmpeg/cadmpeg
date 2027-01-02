@@ -2,11 +2,13 @@
 //! `SolveSpace` `.slvs` document decode into [`cadmpeg_ir::CadIr`].
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
-use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
@@ -17,6 +19,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
@@ -118,6 +121,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     }
 
     let mut ir = CadIr::empty();
+    let mut given_up: Vec<GivenUpPart> = Vec::new();
     if !ctx.container_only() {
         populate_type_attributes(&parsed, &mut attributes)?;
 
@@ -174,7 +178,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
 
         // Lower cached rational Bézier B-rep surfaces and curves.
-        let brep_summary = brep::lower_cached_brep(&parsed, &mut ir, &mut losses)?;
+        let brep_outcome = ctx.run_part(|| {
+            brep::lower_cached_brep(ctx, &parsed, &mut ir, &mut losses, &mut given_up)
+        })?;
+        let brep_summary = match brep_outcome {
+            Ok(summary) => summary,
+            Err(error) => {
+                let part = Part::at("slvs", "brep", 0, &[], [ArenaClass::Model])
+                    .named("cached-brep")
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                brep::BrepLoweringSummary::default()
+            }
+        };
         if brep_summary.lowered_surfaces > 0 {
             attributes.insert(
                 cadmpeg_core::nonblank_const!("slvs.lowered_surface_count"),
@@ -207,7 +223,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
 
         // Lower Style records into Appearance and PresentationLayer records.
-        style::lower_styles(&parsed, &mut ir, &mut losses)?;
+        let style_outcome = ctx
+            .run_part(|| style::lower_styles(ctx, &parsed, &mut ir, &mut losses, &mut given_up))?;
+        if let Err(error) = style_outcome {
+            let part = Part::at("slvs", "styles", 0, &[], [ArenaClass::Model])
+                .named("styles")
+                .digest_only();
+            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+        }
 
         // Lower Groups, Params, Sketches, Features, and verified Constraints.
         let needs_design = !parsed.groups.is_empty()
@@ -216,18 +239,29 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             || !parsed.constraints.is_empty();
         if needs_design {
             if let Some(rid) = root_id.clone() {
-                let design_summary = design::lower_design(&parsed, &rid, &mut ir, &mut losses)?;
-                if design_summary.transferred_any && !has_root_def {
-                    ir.model
-                        .product_definitions
-                        .push(ProductDefinition::root(rid, ExternalDocument::default()));
-                    has_root_def = true;
-                }
-                if design_summary.unlowered_curve_entities > 0 {
-                    losses.push(SlvsLossCode::CurvePending.note(format!(
-                        "{} validated analytic entity curve(s) not attached to a lowered sketch",
-                        design_summary.unlowered_curve_entities
-                    )));
+                let design_outcome =
+                    ctx.run_part(|| design::lower_design(&parsed, &rid, &mut ir, &mut losses))?;
+                match design_outcome {
+                    Ok(design_summary) => {
+                        if design_summary.transferred_any && !has_root_def {
+                            ir.model
+                                .product_definitions
+                                .push(ProductDefinition::root(rid, ExternalDocument::default()));
+                            has_root_def = true;
+                        }
+                        if design_summary.unlowered_curve_entities > 0 {
+                            losses.push(SlvsLossCode::CurvePending.note(format!(
+                                "{} validated analytic entity curve(s) not attached to a lowered sketch",
+                                design_summary.unlowered_curve_entities
+                            )));
+                        }
+                    }
+                    Err(error) => {
+                        let part = Part::at("slvs", "design", 0, &[], [ArenaClass::Model])
+                            .named("design")
+                            .digest_only();
+                        given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                    }
                 }
             }
         } else if validated_curves > 0 {
@@ -255,11 +289,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
     }
 
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
+
     ir.source = Some(SourceMeta::classified(
         dialect::layers(parsed.revision, declared),
         attributes,
     ));
-    let source_fidelity = SourceFidelity::for_root(root);
     let mut body = DecodeBody::new(DecodeTransfer::at(
         ctx.depth(),
         ir.has_transferred_geometry(),

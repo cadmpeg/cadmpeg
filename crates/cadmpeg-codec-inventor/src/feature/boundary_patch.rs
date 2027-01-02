@@ -2,6 +2,7 @@
 //! Boundary Patch features
 //! ([spec §13.14](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md#1314-boundary-patch)).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -87,7 +88,7 @@ pub(crate) fn collect_loops(
     table: &RseRecordTable<'_>,
     out: &mut HashMap<(String, u32), EdgeLoop>,
 ) {
-    let mut by_ordinal = HashMap::with_capacity(table.records.len());
+    let mut by_ordinal = HashMap::new();
     for record in &table.records {
         by_ordinal
             .entry(record.ordinal)
@@ -147,7 +148,7 @@ fn parse_edge_loop_chain<'a: 'b, 'b>(
         return None;
     }
     let mut sketch_ordinal = None;
-    let mut edges = Vec::with_capacity(holder_refs.len());
+    let mut edges = Vec::new();
     for holder_ref in holder_refs {
         let holder_rec = unique(holder_ref, EDGE_HOLDER_TYPE)?;
         let selection_ref = parse_edge_holder(holder_rec.payload, version)?;
@@ -188,8 +189,8 @@ fn is_simple_closed_loop(edges: &[LoopEdge]) -> bool {
     if rest.is_empty() {
         return false;
     }
-    let mut seen_edges = HashSet::with_capacity(edges.len());
-    let mut seen_starts = HashSet::with_capacity(edges.len());
+    let mut seen_edges = HashSet::new();
+    let mut seen_starts = HashSet::new();
     for (edge, next) in edges.iter().zip(rest.iter().chain(std::iter::once(first))) {
         if edge.end_vertex != next.start_vertex
             || edge.start_vertex == edge.end_vertex
@@ -379,8 +380,8 @@ pub(super) fn project(
         .and_then(Option::as_ref)?;
     let sketch_id = index.sketch_ids.get(sketch.id().as_str())?;
     let read_sketch = index.sketches_by_id.get(sketch_id.as_str())?;
-    let mut curves = Vec::with_capacity(edge_loop.edges.len());
-    let mut seen_ids = HashSet::with_capacity(edge_loop.edges.len());
+    let mut curves = Vec::new();
+    let mut seen_ids = HashSet::new();
     for edge in &edge_loop.edges {
         let entity_id = index.profiles.curve_entity_id(
             token,

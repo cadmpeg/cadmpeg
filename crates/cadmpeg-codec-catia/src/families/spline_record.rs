@@ -3,6 +3,8 @@
 //! (`docs/formats/catia.md` §6.3 and §6.4).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError};
@@ -42,13 +44,15 @@ pub(in crate::families) fn space_spline(payload: &[u8]) -> Option<Result<SpaceSp
         _ => return None,
     };
     view.counted(u64_from_index(axis.pole_count), pole_bytes)?;
-    let mut poles = Vec::with_capacity(axis.pole_count);
+    let mut poles = Vec::new();
+    poles.try_reserve_exact(axis.pole_count).ok()?;
     for _ in 0..axis.pole_count {
         let [x, y, z] = scalars(&mut view)?;
         poles.push(FinitePoint3::new(Point3::new(x, y, z))?);
     }
     let weights = if rational == 1 {
-        let mut weights = Vec::with_capacity(axis.pole_count);
+        let mut weights = Vec::new();
+        weights.try_reserve_exact(axis.pole_count).ok()?;
         for _ in 0..axis.pole_count {
             weights.push(NonZeroReal::from(PositiveReal::new(view.f64_le()?)?));
         }
@@ -313,8 +317,9 @@ impl ChartSpline {
             }
         };
         let stop = leading.checked_add(spans)?;
-        let range = [*knots.get(leading)?, *knots.get(stop)?];
-        let last = [*knots.get(stop.checked_sub(1)?)?, range[1]];
+        let range_end = *knots.get(stop)?;
+        let range = [*knots.get(leading)?, range_end];
+        let last = [*knots.get(stop.checked_sub(1)?)?, range_end];
         if spans == 0 || !has_length(last, last_span) || !view.is_empty() {
             return None;
         }
@@ -335,7 +340,8 @@ fn has_length([start, end]: [f64; 2], length: f64) -> bool {
 
 fn chart_poles(view: &mut View<'_>, count: usize) -> Option<Vec<Point2>> {
     view.counted(u64_from_index(count), 16)?;
-    let mut poles = Vec::with_capacity(count);
+    let mut poles = Vec::new();
+    poles.try_reserve_exact(count).ok()?;
     for _ in 0..count {
         let [u, v] = scalars(view)?;
         poles.push(Point2::new(u, v));

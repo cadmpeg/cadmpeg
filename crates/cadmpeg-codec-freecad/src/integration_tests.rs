@@ -584,6 +584,8 @@ fn a_structurally_alien_document_under_a_foreign_version_still_fails() {
     }
 }
 
+mod part_isolation;
+
 mod techdraw;
 
 mod topology_export;
