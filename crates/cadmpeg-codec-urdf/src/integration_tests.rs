@@ -78,3 +78,31 @@ fn a_model_names_the_mesh_files_that_the_plan_writes() {
     assert_eq!(attribute(&decoded, "urdf.link_elements"), Some("1"));
     assert_eq!(attribute(&decoded, "urdf.visual_elements"), Some("2"));
 }
+
+#[test]
+fn truncations_and_session_limits_never_panic() {
+    use cadmpeg_core::decode::LimitScope;
+
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        MODEL.len() / 2,
+        MODEL.len().saturating_sub(1),
+    ] {
+        let slice = MODEL.get(..cut).unwrap_or(MODEL);
+        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
+        let _ = decode(slice);
+    }
+
+    let mut strict = DecodeOptions::default();
+    strict.limits.max_input_bytes = 0;
+    let err = UrdfCodec
+        .decode(&mut Cursor::new(MODEL), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+}

@@ -4,6 +4,8 @@
 //! `\x05SummaryInformation` / `\x05DocumentSummaryInformation` streams.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::property_set::{
     for_each_text_property, DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_COMMENTS,
@@ -338,7 +340,7 @@ fn decode_xml_text(bytes: &[u8]) -> Result<String, CodecError> {
             .map_err(|_| CodecError::Malformed("TopSolid XML is not valid UTF-8".to_owned()));
     }
     if let Some(rest) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        let mut units = Vec::with_capacity(rest.len() / 2);
+        let mut units = Vec::new();
         let mut offset = 0usize;
         while let Some(unit) = View::u16_le_at(rest, offset) {
             units.push(unit);
@@ -351,7 +353,7 @@ fn decode_xml_text(bytes: &[u8]) -> Result<String, CodecError> {
             .map_err(|_| CodecError::Malformed("TopSolid XML is not valid UTF-16LE".to_owned()));
     }
     if let Some(rest) = bytes.strip_prefix(&[0xfe, 0xff]) {
-        let mut units = Vec::with_capacity(rest.len() / 2);
+        let mut units = Vec::new();
         let mut offset = 0usize;
         while let Some(unit) = View::u16_be_at(rest, offset) {
             units.push(unit);

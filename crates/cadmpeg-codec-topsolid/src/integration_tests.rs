@@ -576,3 +576,34 @@ fn a_stream_with_a_broken_chain_is_given_up() {
         .count();
     assert_eq!(given_up, 1);
 }
+
+#[test]
+fn truncations_and_limit_scopes_behave_safely() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let full = synthetic_v7_part_zip();
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        full.len() / 2,
+        full.len().saturating_sub(1),
+    ] {
+        let slice = full.get(..cut).unwrap_or(&full);
+        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
+        let _ = TopSolidCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
+        let _ = TopSolidCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+    }
+
+    let mut session_opts = DecodeOptions::default();
+    session_opts.limits.max_input_bytes = 0;
+    let err = TopSolidCodec
+        .decode(&mut Cursor::new(&full), &session_opts)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+}

@@ -4,6 +4,8 @@
 //! member classification.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
@@ -14,7 +16,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::dialect::TopSolidDialect;
 use crate::loss::TopSolidLossCode;
@@ -419,17 +421,24 @@ pub(crate) fn detect_whole(
     }
 
     if bytes.starts_with(CFB_MAGIC) {
-        let snapshot = match CompoundSnapshot::new(ctx, root) {
-            Ok(snapshot) => snapshot,
-            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+        match CompoundSnapshot::new(ctx, root) {
+            Ok(snapshot) => {
+                let has_ts = has_topsolid_cfb_snapshot_evidence(&snapshot);
+                return Ok(if has_ts {
+                    Confidence::High
+                } else {
+                    Confidence::No
+                });
+            }
+            Err(
+                error @ (CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit {
+                    scope: cadmpeg_core::decode::LimitScope::Session,
+                    ..
+                })
+                | CodecError::Io(_)),
+            ) => return Err(error),
             Err(_) => return Ok(Confidence::No),
-        };
-        let has_ts = has_topsolid_cfb_snapshot_evidence(&snapshot);
-        return Ok(if has_ts {
-            Confidence::High
-        } else {
-            Confidence::No
-        });
+        }
     }
 
     if ArchiveSnapshot::is_archive(bytes, |_| false) {
@@ -549,6 +558,7 @@ fn open_v6_cfb<'a>(
         &cadmpeg_ir::stream_name!("topsolid:"),
     )?;
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
     let mut streams = Vec::new();
     let mut summary_info = None;
     let mut doc_summary_info = None;
@@ -580,7 +590,7 @@ fn open_v6_cfb<'a>(
                 break;
             };
             inspected = next;
-            match snapshot.open(ctx, stream) {
+            match ctx.run_part(|| snapshot.open(ctx, stream))? {
                 Ok(data) => {
                     let owned = data.window().to_vec();
                     if path == SUMMARY_INFO_STREAM {
@@ -590,10 +600,17 @@ fn open_v6_cfb<'a>(
                     }
                     Some(owned)
                 }
-                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-                    return Err(error);
-                }
                 Err(error) => {
+                    let part = Part::at(
+                        "topsolid",
+                        "cfb-stream",
+                        0,
+                        &[],
+                        [cadmpeg_core::decode::ArenaClass::Model],
+                    )
+                    .named(&path)
+                    .digest_only();
+                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error.clone())?);
                     losses.push(TopSolidLossCode::MetadataUnreadable.note(format!(
                         "TopSolid 6 CFB stream `{path}` could not be read: {error}"
                     )));
@@ -610,6 +627,7 @@ fn open_v6_cfb<'a>(
         });
     }
 
+    given_up.extend(ledger.give_ups(ctx, false)?);
     Ok(OpenedContainer {
         source: OpenedSource::V6Cfb {
             streams,
@@ -618,7 +636,7 @@ fn open_v6_cfb<'a>(
             stream_scan_capped,
         },
         losses,
-        given_up: ledger.give_ups(ctx, false)?,
+        given_up,
     })
 }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact ISO 23952 QIF 3.0 B-rep XML parsing (`<GeometrySet>` and `<TopologySet>`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
@@ -992,7 +994,7 @@ fn parse_control_point_grid(
     if u_count == 0 || v_count == 0 || u_count.checked_mul(v_count)? != flat.len() {
         return None;
     }
-    let mut grid = Vec::with_capacity(u_count);
+    let mut grid = Vec::new();
     for chunk in flat.chunks(v_count) {
         grid.push(chunk.to_vec());
     }
