@@ -161,6 +161,152 @@ fn overfull_surface_array_reports_overfull_reading() {
     }));
 }
 
+/// A section with the bytes of `rows` in its surface array and an edge between
+/// each pair of `edges`.
+fn section_with_edges(count: u8, rows: &[&[u8]], edges: &[[u8; 2]]) -> Vec<u8> {
+    let edge_count = u8::try_from(edges.len()).expect("edge count");
+    section_with_edge_count(count, rows, edge_count, edges)
+}
+
+fn section_with_edge_count(
+    count: u8,
+    rows: &[&[u8]],
+    edge_count: u8,
+    edges: &[[u8; 2]],
+) -> Vec<u8> {
+    let mut payload = [&b"srf_array\0\xf8"[..], &[count]].concat();
+    payload.extend(rows.concat());
+    payload.extend([&b"crv_array\0\xf3\xf8"[..], &[edge_count]].concat());
+    payload.extend(b"topol_ref_data\0");
+    for (id, faces) in (70..).zip(edges) {
+        crate::test_support::push_generated_topology_row(&mut payload, id, *faces, [id, id]);
+    }
+    payload
+}
+
+/// The row identifiers of `payload`, and what its one frame charges.
+fn read(payload: &[u8]) -> (Vec<u32>, Vec<(crate::surface::KeptRowReading, usize)>) {
+    let (rows, readings) = crate::surface::rows_with_packed_readings(payload);
+    let charged = readings.iter().map(|row| (row.kept, row.replaced));
+    (rows.iter().map(|row| row.id).collect(), charged.collect())
+}
+
+/// A row 9 that ends at `e3`, a row 11 whose body goes on after its header, and
+/// a header 5 in that body or after it.
+const HEADER_AFTER_ROW_11: [&[u8]; 3] = [
+    &[9, 0x24, 4, 0x01, 0, 11, 0x18, 0xe3],
+    &[11, 0x24, 4, 0x01, 0, 0, 0x18, 0x72],
+    &[5, 0x28, 6, 0xf6, 1, 7, 0xe3],
+];
+
+#[test]
+fn edges_that_name_the_rows_at_row_starts_select_the_rows_of_an_overfull_frame() {
+    use crate::surface::KeptRowReading::RowStarts;
+    let table = |count, edges| read(&section_with_edges(count, &HEADER_AFTER_ROW_11, edges));
+    assert_eq!(table(2, &[[9, 11]]), (vec![9, 11], vec![(RowStarts, 1)]));
+    // An edge can name a surface that has no row.
+    let further = table(2, &[[9, 40], [11, 40]]);
+    assert_eq!(further, (vec![9, 11], vec![(RowStarts, 1)]));
+    // The count has a place for the third header.
+    assert_eq!(table(3, &[[9, 11]]), (vec![9, 11, 5], Vec::new()));
+}
+
+#[test]
+fn an_overfull_frame_that_its_edges_do_not_settle_keeps_no_row() {
+    use crate::surface::KeptRowReading::{Neither, Overfull};
+    let withheld = |declared, rows| (Vec::new(), vec![(Overfull { declared }, rows)]);
+    let table = |count, edges| read(&section_with_edges(count, &HEADER_AFTER_ROW_11, edges));
+    // An edge names the header that is not at a row start: a row can follow a
+    // body without a row close.
+    assert_eq!(table(2, &[[9, 11], [11, 5]]), withheld(2, 3));
+    // No edge names row 11, or any row.
+    assert_eq!(table(2, &[[9, 40]]), withheld(2, 3));
+    assert_eq!(table(2, &[]), withheld(2, 3));
+    // The table counts an edge that is not read, and it can name any header.
+    let unread = section_with_edge_count(2, &HEADER_AFTER_ROW_11, 2, &[[9, 11]]);
+    assert_eq!(read(&unread), withheld(2, 3));
+    // Two edge arrays, and none.
+    let mut two_arrays = section_with_edges(2, &HEADER_AFTER_ROW_11, &[[9, 11]]);
+    two_arrays.extend(b"crv_array\0\xf3\xf8\0");
+    assert_eq!(read(&two_arrays), withheld(2, 3));
+    let no_array = [&b"srf_array\0\xf8\x02"[..], &HEADER_AFTER_ROW_11.concat()].concat();
+    assert_eq!(read(&no_array), withheld(2, 3));
+    // Fewer or more headers at row starts than the count.
+    assert_eq!(table(1, &[[9, 11]]), withheld(1, 3));
+    let one_start: [&[u8]; 3] = [
+        &[9, 0x24, 4, 0x01, 0, 11, 0x18],
+        &[11, 0x24, 4, 0x01, 0, 0, 0x18],
+        &[5, 0x28, 6, 0xf6, 1, 7, 0xe3],
+    ];
+    let payload = section_with_edges(2, &one_start, &[[9, 11]]);
+    assert_eq!(read(&payload), withheld(2, 3));
+    // Bytes after an `e3` of a body repeat the identifier of row 5, which
+    // follows a body without a row close.
+    let same_id: [&[u8]; 4] = [
+        &[9, 0x24, 4, 0x01, 0, 5, 0x18, 0xe3],
+        &[5, 0x28, 6, 0xf6, 1, 7, 0x18],
+        &[5, 0x24, 4, 0x01, 0, 0, 0x18],
+        &[3, 0x24, 6, 0x01, 0, 0, 0x18, 0xe3],
+    ];
+    let payload = section_with_edges(2, &same_id, &[[9, 5]]);
+    assert_eq!(read(&payload), withheld(2, 3));
+    // Row 13 starts at two row starts, so four headers do that and not two.
+    let mut repeated = HEADER_AFTER_ROW_11.to_vec();
+    repeated.push(&[13, 0x24, 4, 0x01, 0, 0, 0x18, 0xe3]);
+    repeated.push(&[13, 0x24, 6, 0x01, 0, 0, 0x18, 0xe3]);
+    let (rows, charged) = read(&section_with_edges(2, &repeated, &[[9, 11]]));
+    assert!(rows.is_empty());
+    assert_eq!(charged, [(Neither, 2), (Overfull { declared: 2 }, 3)]);
+    // An empty frame has no row for the edges to name.
+    let empty = section_with_edges(0, &[&[0x0f, 5, 0x24, 6, 0x01, 0, 0]], &[[9, 11]]);
+    assert_eq!(read(&empty), withheld(0, 1));
+}
+
+#[test]
+fn the_named_record_row_is_a_row_at_a_row_start() {
+    // No `e3` stands before its identifier.
+    let mut named = b"geom_id\0\x09geom_type\0\x24feat_id\0\x04orient\0\x01".to_vec();
+    named.extend(b"boundary_type\0\x00next_geom_ptr\0\x0b\x18\xe3");
+    let rows = [&named, HEADER_AFTER_ROW_11[1], HEADER_AFTER_ROW_11[2]];
+    let ids = |count, edges| read(&section_with_edges(count, &rows, edges)).0;
+    assert_eq!(ids(2, &[[9, 11]]), [9, 11]);
+    assert!(ids(2, &[[11, 40]]).is_empty());
+}
+
+#[test]
+fn a_full_frame_counts_only_rows_that_its_section_keeps() {
+    // The header at the row start has a boundary type that cross sections do
+    // not keep.
+    let mut payload = b"Sld_Xsections\0srf_array\0\xf8\x02".to_vec();
+    payload.extend([7, 0x22, 4, 0x01, 0, 8, 0x0f, 0xe3]);
+    payload.extend([5, 0x24, 6, 0x01, 1, 0, 0x18]);
+    payload.extend([8, 0x22, 4, 0x01, 0, 0, 0x0f, 0xe3]);
+    payload.extend(b"crv_array\0\xf3\xf8\0");
+    let (rows, readings) = crate::surface::cross_section_rows_with_packed_readings(&payload);
+    assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [7, 8]);
+    assert!(readings.is_empty(), "{readings:?}");
+}
+
+#[test]
+fn decode_charges_the_reading_of_an_overfull_frame_and_places_its_rows() {
+    use crate::loss::CreoLossCode;
+    let decode = |edges: &[[u8; 2]]| {
+        let payload = section_with_edges(2, &HEADER_AFTER_ROW_11, edges);
+        let result = crate::test_support::decode_section("ND:0:VisibGeom:0", payload);
+        let charged = |code: CreoLossCode| {
+            let losses = result.report().losses.iter();
+            losses.filter(|loss| loss.code == code.kind()).count()
+        };
+        [
+            result.ir().geometry.surfaces.len(),
+            charged(CreoLossCode::SurfaceRowStartReading),
+            charged(CreoLossCode::SurfaceArrayOverfull),
+        ]
+    };
+    assert_eq!(decode(&[[9, 11]]), [2, 1, 0]);
+    assert_eq!(decode(&[[9, 11], [11, 5]]), [0, 0, 1]);
+}
+
 #[test]
 fn a_header_inside_a_prototype_parameter_gap_does_not_remove_a_real_row() {
     let payload = b"srf_array\0\xf8\x01srf_prim_ptr(torus)\0\xe3\

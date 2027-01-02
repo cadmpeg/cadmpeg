@@ -32,8 +32,9 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
-use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::report::loss::{withdraw_all, LossNote};
 
 const REASONS: [F3dLossCode; 7] = [
     F3dLossCode::FeatureProfileRegionUnresolved,
@@ -263,6 +264,16 @@ impl SketchOperands<'_, '_> {
 }
 
 pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<LossNote>) {
+    let along_curves = features
+        .iter()
+        .filter(|feature| runs_along_its_curves(feature))
+        .map(|feature| feature.id.as_str().to_owned())
+        .collect();
+    withdraw_all(
+        losses,
+        &F3dLossCode::FeatureProfileRegionUnresolved.kind(),
+        &along_curves,
+    );
     let mut unheld = Vec::new();
     for feature in features {
         let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
@@ -301,6 +312,25 @@ pub(crate) fn charge_unheld_profiles(features: &[Feature], losses: &mut Vec<Loss
         )).with_entity(feature.id.as_str()));
     }
     losses.extend(unheld);
+}
+
+/// Whether `feature` is a surface or a wall along Sketch curves, all of which
+/// its profile names. Such a profile needs no region.
+fn runs_along_its_curves(feature: &Feature) -> bool {
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        return false;
+    };
+    let Picks::Named(picks) = &extrude.profile.picks else {
+        return false;
+    };
+    let picks = picks.as_slice();
+    matches!(
+        extrude.output.body,
+        Some(BodyForm::Thin(_) | BodyForm::Sheet)
+    ) && !picks.is_empty()
+        && picks
+            .iter()
+            .all(|pick| matches!(pick.target, PickTarget::SketchEntity(_)))
 }
 
 fn native_picks(profile: &OrderedSelection) -> Vec<&Picked> {

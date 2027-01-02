@@ -21,7 +21,7 @@ use crate::test_support::decode;
 
 pub(super) const DIM: &str = "CLSID_JDim";
 pub(super) const CURVE: u32 = 200;
-const DIMENSION: u32 = 300;
+pub(super) const DIMENSION: u32 = 300;
 const PLANE: u32 = 410;
 
 pub(super) const LINEAR: u8 = 1;
@@ -29,8 +29,8 @@ const ANGLE: u8 = 3;
 const TO_REFERENCE: u8 = 9;
 
 pub(super) const HORIZONTAL: u8 = 0x00;
-const ALIGNED: u8 = 0x01;
-const VERTICAL: u8 = 0x04;
+pub(super) const ALIGNED: u8 = 0x01;
+pub(super) const VERTICAL: u8 = 0x04;
 
 pub(super) const FIRST: u32 = 0x1;
 pub(super) const SECOND: u32 = 0x2;
@@ -42,7 +42,7 @@ pub(super) type Form = (usize, usize);
 pub(super) const CURRENT: Form = (144, 38);
 
 /// The projected line from (1, 2) to (9, 6) mm.
-const SLOPED: [f64; 4] = [0.001, 0.002, 0.009, 0.006];
+pub(super) const SLOPED: [f64; 4] = [0.001, 0.002, 0.009, 0.006];
 
 /// The sketch line from (20, 7) to (30, 31) mm. From its start to the end of
 /// [`SLOPED`] is 11 mm along x and 1 mm along y.
@@ -90,7 +90,7 @@ pub(super) fn dimension(
 }
 
 /// `curve` and `proxy` in both stored orders.
-fn both_orders(curve: u32, proxy: u32) -> [[(u32, u32); 2]; 2] {
+pub(super) fn both_orders(curve: u32, proxy: u32) -> [[(u32, u32); 2]; 2] {
     [
         [(CURVE, curve), (PROXY_ID, proxy)],
         [(PROXY_ID, proxy), (CURVE, curve)],
@@ -136,7 +136,7 @@ pub(super) fn split([a, b]: [&Operand<Planar>; 2]) -> (&Operand<Planar>, &Operan
     }
 }
 
-fn assert_whole_curve(operand: &Operand<Planar>) {
+pub(super) fn assert_whole_curve(operand: &Operand<Planar>) {
     let Operand::Entity(id) = operand else {
         panic!("the operand is not a sketch entity")
     };
@@ -144,7 +144,7 @@ fn assert_whole_curve(operand: &Operand<Planar>) {
 }
 
 /// Checks that `operand` is a point of the sketch at `(u, v)` mm.
-fn assert_point(result: &DecodeResult, operand: &Operand<Planar>, [u, v]: [f64; 2]) {
+pub(super) fn assert_point(result: &DecodeResult, operand: &Operand<Planar>, [u, v]: [f64; 2]) {
     let Operand::Entity(id) = operand else {
         panic!("the operand is not a sketch entity")
     };
@@ -291,18 +291,116 @@ fn a_sketch_point_is_at_a_distance_from_a_projected_line_of_each_tag() {
 }
 
 #[test]
-fn entries_without_a_selector_state_only_parallel_lines() {
+fn parallel_lines_and_first_points_read_without_a_selector() {
     let level = (CURVE, LINE, line_body(0.0, 0.003, 0.02, 0.003));
     for (curve, value, expected) in [
         (level.clone(), 0.003, Reading::Stated),
-        (level, 0.004, Reading::Unread),
-        (steep(), 0.007, Reading::Unread),
+        (level, 0.004, Reading::Disagrees),
+        (steep(), 0.007, Reading::Stated),
+        (steep(), 0.05, Reading::Disagrees),
     ] {
         for operands in both_orders(0, 0) {
             let body = dimension((88, 22), (LINEAR, ALIGNED), operands, value, 0);
             let proxy = line_proxy([0.001, 0.0, 0.009, 0.0]);
             let result = related(vec![curve.clone()], (DIM, body), proxy);
             assert_eq!(reading(&result), expected, "{value}");
+        }
+    }
+}
+
+/// A 22-byte form dimension with the point indices of the sketch line and of the
+/// projected line.
+fn indexed(
+    orientation: u8,
+    (curve, proxy): (u32, u32),
+    proxy_first: bool,
+    value: f64,
+    reference: u32,
+) -> DecodeResult {
+    let operands = both_orders(0, 0)[usize::from(proxy_first)];
+    let form = (88, 22);
+    let mut body = dimension(form, (LINEAR, orientation), operands, value, reference);
+    let indices = if proxy_first {
+        [proxy, curve]
+    } else {
+        [curve, proxy]
+    };
+    put_u32(&mut body, 92 + 18, indices[0]);
+    put_u32(&mut body, 92 + 22 + 18, indices[1]);
+    related(vec![steep()], (DIM, body), line_proxy(SLOPED))
+}
+
+#[test]
+fn a_short_entry_names_points_of_the_sketch_line_and_of_the_projected_line() {
+    let points = SolidEdgeLossCode::SketchDimensionPointsAssumed;
+    for proxy_first in [false, true] {
+        for (orientation, indices, value, axis, at, projected_at) in [
+            (
+                HORIZONTAL,
+                (0, 1),
+                0.011,
+                DistanceAxis::Horizontal,
+                [20.0, 7.0],
+                [9.0, 6.0],
+            ),
+            (
+                VERTICAL,
+                (0, 1),
+                0.001,
+                DistanceAxis::Vertical,
+                [20.0, 7.0],
+                [9.0, 6.0],
+            ),
+            (
+                HORIZONTAL,
+                (1, 0),
+                0.029,
+                DistanceAxis::Horizontal,
+                [30.0, 31.0],
+                [1.0, 2.0],
+            ),
+            // The middle of the projected line is at (5, 4) mm.
+            (
+                HORIZONTAL,
+                (0, 2),
+                0.015,
+                DistanceAxis::Horizontal,
+                [20.0, 7.0],
+                [5.0, 4.0],
+            ),
+        ] {
+            let result = indexed(orientation, indices, proxy_first, value, 0);
+            let (stated, length, operands) = distance(&result);
+            assert_eq!(stated, axis);
+            assert!((length - value * 1000.0).abs() < 1e-9);
+            let (projected, point) = split(operands);
+            assert_witness_point(projected, projected_at);
+            assert_point(&result, point, at);
+            assert_eq!(charges(&result, points), indices.1 == 2);
+            assert!(charges(
+                &result,
+                SolidEdgeLossCode::SketchDimensionDrivingAssumed
+            ));
+        }
+
+        let from_proxy = indexed(HORIZONTAL, (0, 1), proxy_first, start_to_sloped(), PROXY_ID);
+        let (projected, point) = split(distance(&from_proxy).2);
+        assert!(witness(projected).point.is_none());
+        assert_point(&from_proxy, point, [20.0, 7.0]);
+
+        let from_curve = indexed(HORIZONTAL, (0, 1), proxy_first, end_to_steep(), CURVE);
+        let (projected, line) = split(distance(&from_curve).2);
+        assert_witness_point(projected, [9.0, 6.0]);
+        assert_whole_curve(line);
+
+        for (indices, value, expected) in [
+            ((0, 0), 0.011, Reading::Disagrees),
+            ((0, 2), 0.011, Reading::Unread),
+            ((0, 5), 0.011, Reading::Unread),
+        ] {
+            let result = indexed(HORIZONTAL, indices, proxy_first, value, 0);
+            assert_eq!(reading(&result), expected, "{indices:?}");
+            assert!(!charges(&result, points));
         }
     }
 }
@@ -605,26 +703,27 @@ fn a_value_that_no_reading_gives_disagrees() {
 }
 
 #[test]
-fn the_center_of_a_projected_arc_is_a_point_by_assumption() {
+fn the_center_and_an_extreme_point_of_a_projected_arc_are_points_by_assumption() {
     // The centre is 11 mm from the start of the sketch line along x.
     let arc = [0.009, 0.007, 0.002];
-    for (selector, expected) in [(CENTER, Reading::Stated), (0x100, Reading::Unread)] {
+    for (selector, extreme) in [(CENTER, false), (0x100, true)] {
         let proxy = make_g2d_proxy(EDGE_TAG, &G2D_ARC_MARKER, &arc, Some((1, 0.0, 1.0)));
         let operands = [(CURVE, FIRST), (PROXY_ID, selector)];
         let body = dimension(CURRENT, (LINEAR, HORIZONTAL), operands, 0.011, 0);
         let result = related(vec![steep()], (DIM, body), proxy);
-        assert_eq!(reading(&result), expected, "{selector:#x}");
-        let stated = expected == Reading::Stated;
-        assert_eq!(assumed_uses(&result), usize::from(stated));
-        if stated {
-            let (_, _, operands) = distance(&result);
-            assert_witness_point(split(operands).0, [9.0, 7.0]);
-        }
+        let (axis, _, operands) = distance(&result);
+        assert_eq!(axis, DistanceAxis::Horizontal);
+        assert_witness_point(split(operands).0, [9.0, 7.0]);
+        assert_eq!(assumed_uses(&result), 1);
+        assert_eq!(
+            charges(&result, SolidEdgeLossCode::SketchExtremePointAssumed),
+            extreme
+        );
     }
 }
 
 #[test]
-fn an_unknown_selector_on_a_sketch_arc_is_unread() {
+fn an_aligned_distance_to_an_extreme_point_of_a_sketch_arc_is_unread() {
     let arc = arc_body(0.02, 0.007, 0.002, 1, 0.0, 1.0);
     for operands in both_orders(0x100, 0) {
         let body = dimension(CURRENT, (LINEAR, ALIGNED), operands, 0.05, 0);

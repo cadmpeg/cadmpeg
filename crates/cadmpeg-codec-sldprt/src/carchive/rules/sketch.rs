@@ -4967,7 +4967,9 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
     let id = r.u32()?;
     let stamp = r.u32()?;
+    let handle_at = r.p;
     let handle = r.ptr(None)?;
+    r.note_block_reference(handle_at, &handle);
     let slot = handle.value().and_then(V::as_int);
     let slot = slot.and_then(|slot| u16::try_from(slot).ok());
     if let (Some(slot), Some(&(_, at))) = (slot, r.open.last()) {
@@ -8508,9 +8510,10 @@ pub(crate) fn sgblock(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("sgBlock triples"));
     }
     for _ in 0..n {
+        let instance = r.u32()?;
         r.u32()?;
-        r.u32()?;
-        r.u32()?;
+        let entity = r.u32()?;
+        r.note_block_entity(instance, entity);
     }
     r.u32()?;
     let handle = r.ptr(Some(&["sgPointHandle", "sgLineHandle"]))?;
