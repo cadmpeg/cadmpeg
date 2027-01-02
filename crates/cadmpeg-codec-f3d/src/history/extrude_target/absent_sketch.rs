@@ -52,6 +52,7 @@ mod feet;
 mod floors;
 mod growth;
 mod mouths;
+mod moved;
 
 const EPS_NORMAL: f64 = 1.0e-9;
 const EPS_FULL_TURN: f64 = 1.0e-9;
@@ -91,6 +92,12 @@ enum Source {
     /// The floor of a Cut, which can leave the body at a side.
     Floors {
         is_turned: bool,
+    },
+    /// The face that the step moves as a whole.
+    Moved {
+        is_turned: bool,
+        /// Whether the Extrude stores no distance from its profile plane.
+        to_target: bool,
     },
 }
 
@@ -186,15 +193,25 @@ pub(crate) fn read(
                     })
             }
         };
-        let shown = shown.or_else(|| {
-            let shown = inputs.floors(selection, extrusion, step)?;
-            let is_turned = selection.is_turned;
-            Some((shown, Source::Floors { is_turned }))
-        });
-        let shown = shown.or_else(|| {
-            let shown = inputs.bounded_end(selection, extrusion, step)?;
-            Some((shown, Source::BoundedEnd))
-        });
+        let is_turned = selection.is_turned;
+        let shown = shown
+            .or_else(|| {
+                let shown = inputs.floors(selection, extrusion, step)?;
+                Some((shown, Source::Floors { is_turned }))
+            })
+            .or_else(|| {
+                let shown = inputs.bounded_end(selection, extrusion, step)?;
+                Some((shown, Source::BoundedEnd))
+            })
+            .or_else(|| {
+                let shown = inputs.moved(selection, extrusion, step)?;
+                let to_target = signed_length(extrusion).is_none();
+                let source = Source::Moved {
+                    is_turned,
+                    to_target,
+                };
+                Some((shown, source))
+            });
         let read = shown.and_then(|(shown, source)| {
             Some(CapProfile {
                 scope_id: extrusion.scope.id.clone(),
@@ -249,6 +266,19 @@ impl CapProfile {
         std::iter::once(self.loss()).chain(kind)
     }
 
+    /// How the stored normal is taken into the frame of the component of the
+    /// feature, where an occurrence turns it and `face` lies across it.
+    fn turned(&self, is_turned: bool, face: &str) -> String {
+        if !is_turned {
+            return String::new();
+        }
+        if self.from_cache {
+            format!("; an occurrence can turn the component of the feature, and the stored profile normal is assumed to hold in the frame of that component, where it is the normal of this {face}")
+        } else {
+            format!("; an occurrence turns the component of the feature, and its present place is assumed to be the one at the pick, which makes the stored profile normal the normal of this {face}")
+        }
+    }
+
     fn loss(&self) -> LossNote {
         let reading = match &self.source {
             Source::EndFaces { met: false } => {
@@ -270,12 +300,20 @@ impl CapProfile {
                 "the end face that it makes is read as its profile, which can reach farther into the body where the body bounds this face".to_owned()
             }
             Source::Floors { is_turned } => {
-                let turned = if *is_turned {
-                    "; an occurrence can turn the component of the feature, and the stored profile normal is assumed to hold in the frame of that component, where it is the normal of this floor"
+                let turned = self.turned(*is_turned, "floor");
+                format!("the floor that it cuts into the body is read as its profile, which can reach farther where the floor leaves the body{turned}")
+            }
+            Source::Moved {
+                is_turned,
+                to_target,
+            } => {
+                let turned = self.turned(*is_turned, "face");
+                let plane = if *to_target {
+                    ", and the plane of that face as the plane that it starts in"
                 } else {
                     ""
                 };
-                format!("the floor that it cuts into the body is read as its profile, which can reach farther where the floor leaves the body{turned}")
+                format!("the face of the body that it moves as a whole is read as its profile{plane}; the profile can reach farther where that changes no material{turned}")
             }
         };
         let asset = self
@@ -585,9 +623,14 @@ impl Inputs<'_> {
     }
 
     fn agree(&self, left: &Shown, right: &Shown) -> bool {
-        let pieces = |shown: &Shown| {
-            shown
-                .regions
+        left.frame.origin.get().distance(right.frame.origin.get()) <= self.linear_tolerance
+            && self.same_outline(&left.regions, &right.regions)
+    }
+
+    /// Whether the boundaries of `left` and `right` run along each other.
+    fn same_outline(&self, left: &[Region], right: &[Region]) -> bool {
+        let pieces = |regions: &[Region]| {
+            regions
                 .iter()
                 .flatten()
                 .flatten()
@@ -600,9 +643,21 @@ impl Inputs<'_> {
                 .all(|piece| piece.covered_by(those, self.linear_tolerance))
         };
         let (these, those) = (pieces(left), pieces(right));
-        left.frame.origin.get().distance(right.frame.origin.get()) <= self.linear_tolerance
-            && covers(&these, &those)
-            && covers(&those, &these)
+        covers(&these, &those) && covers(&those, &these)
+    }
+
+    /// The region that the loops of `face` bound.
+    fn region_of(
+        &self,
+        frame: SketchFrame,
+        index: &HistoricalTopologyIndex<'_>,
+        face: i64,
+    ) -> Option<Region> {
+        let mut loops = outline(frame, index, face, self.linear_tolerance)?;
+        let outer = outer_loop(&loops)?;
+        loops.swap(0, outer);
+        let pieces = |ring: &Vec<OutlineEdge>| ring.iter().map(|edge| edge.piece).collect();
+        Some(loops.iter().map(pieces).collect())
     }
 
     /// Whether the step changes a face in the plane at the end of its stored

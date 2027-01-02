@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Drop the selections whose stored profile normal is not known to hold in the
-//! component of their Extrude, and mark those of lost faces. The normal has the
-//! frame of the root component, and the B-rep states have the frame of the
-//! component. An Extrude that stores the place of its component at the pick is
-//! compared with that place.
+//! Take the stored profile normal of a selection into the component of its
+//! Extrude, where the component stands once and an occurrence turns it, and drop
+//! the selections whose component has no such place. The selections of lost
+//! faces keep their normal. The normal has the frame of the root component, and
+//! the B-rep states have the frame of the component. An Extrude that stores the
+//! place of its component at the pick is compared with that place.
 
 use std::collections::BTreeSet;
 
@@ -55,29 +56,35 @@ pub(crate) fn drop_turned(
     let owners = scope_components(scan, sources.scopes, sources.types)?;
     let streams = decode_local_components(scan, sources.naming_spaces)?;
     selections.retain_mut(|selection| {
-        let holds = !may_turn(selection)
-            || native_stream(&selection.scope_id).is_some_and(|stream| {
-                owners
-                    .get(&selection.scope_id)
-                    .copied()
-                    .flatten()
-                    .zip(streams.get(stream))
-                    .is_some_and(|(component, components)| {
-                        let occurrences = sources
-                            .occurrences
-                            .iter()
-                            .filter(|held| native_stream(&held.id) == Some(stream))
-                            .collect::<Vec<_>>();
-                        keeps(
-                            selection.normal,
-                            u64::from(component),
-                            components,
-                            &occurrences,
-                        )
-                    })
-            });
-        selection.is_turned = !holds;
-        holds || selection.cached_faces.is_some()
+        if !may_turn(selection) {
+            return true;
+        }
+        let normal = native_stream(&selection.scope_id).and_then(|stream| {
+            let component = owners.get(&selection.scope_id).copied().flatten()?;
+            let components = streams.get(stream)?;
+            let occurrences = sources
+                .occurrences
+                .iter()
+                .filter(|held| native_stream(&held.id) == Some(stream))
+                .collect::<Vec<_>>();
+            let component = u64::from(component);
+            if keeps(selection.normal, component, components, &occurrences) {
+                return Some(selection.normal);
+            }
+            selection.is_turned = true;
+            in_component(selection.normal, component, components, &occurrences)
+        });
+        if selection.cached_faces.is_some() {
+            selection.is_turned |= normal.is_none();
+            return true;
+        }
+        match normal {
+            Some(normal) => {
+                selection.normal = normal;
+                true
+            }
+            None => false,
+        }
     });
     Ok(())
 }
@@ -96,6 +103,45 @@ pub(super) fn is_turned(places: &DesignProfilePlaces, normal: Vector3) -> bool {
 
 fn moves_axis(placement: SketchPlacementMatrix, axis: Vector3) -> bool {
     axis.dot(axis) - turned(placement, axis).dot(axis) > EPS_NORMAL
+}
+
+/// The direction `normal` of the root component in the frame of `component`,
+/// where `component` and each one that holds it stand once.
+fn in_component(
+    normal: Vector3,
+    component: u64,
+    components: &StreamComponents,
+    occurrences: &[&DesignComponentOccurrence],
+) -> Option<Vector3> {
+    let mut seen = BTreeSet::new();
+    let mut placements = Vec::new();
+    let mut component = component;
+    while components.root_component? != component {
+        if !seen.insert(component) {
+            return None;
+        }
+        let mut placed = occurrences
+            .iter()
+            .filter(|held| held.component_record_index == component);
+        let (Some(occurrence), None) = (placed.next(), placed.next()) else {
+            return None;
+        };
+        placements.extend(occurrence.transform().map(|placement| placement.value));
+        let (holder, _) = components
+            .roots
+            .iter()
+            .find(|(_, definition)| definition.root_entity == occurrence.owner_entity)?;
+        component = *holder;
+    }
+    Some(placements.into_iter().rev().fold(normal, turned_back))
+}
+
+/// The direction that `placement` turns into `axis`.
+fn turned_back(axis: Vector3, placement: SketchPlacementMatrix) -> Vector3 {
+    let rows = placement.rows();
+    let [x, y, z] = [0, 1, 2]
+        .map(|column| Vector3::new(rows[0][column], rows[1][column], rows[2][column]).dot(axis));
+    Vector3::new(x, y, z)
 }
 
 /// Whether each occurrence of `component`, and each one that holds it, leaves

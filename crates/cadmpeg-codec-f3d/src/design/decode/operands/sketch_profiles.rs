@@ -1298,6 +1298,7 @@ pub(crate) fn sketchless_profiles(
     groups: &[DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
     extrusions: &[crate::design::extrusions::Extrusion<'_>],
+    lost: &LostReferences,
 ) -> Result<Vec<SketchlessProfile>, CodecError> {
     use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
 
@@ -1310,9 +1311,13 @@ pub(crate) fn sketchless_profiles(
         else {
             continue;
         };
-        let Some((_, member)) = sole_native_member(extrusion, &scope_groups) else {
+        let Some(member) = sole_profile_group(extrusion, &scope_groups).and_then(sole_member)
+        else {
             continue;
         };
+        if !gives_way_to_rings(&extrusion.profile, lost.selects_nothing(stream, member)) {
+            continue;
+        }
         let Some(header) = headers.get(&(stream, member)) else {
             continue;
         };
@@ -1365,6 +1370,22 @@ impl SketchlessProfile {
     }
 }
 
+/// Whether the stored rings of a selection without a Sketch can give the profile
+/// of an Extrude that is read as `profile`. The local identities beside a
+/// selection of Sketch curves name no face, so a face that the design lost gives
+/// way.
+fn gives_way_to_rings(profile: &crate::design::profiles::ProfileRef, is_lost: bool) -> bool {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+
+    match profile {
+        ProfileRef::Planar(PlanarProfileRef::Native(_)) => true,
+        ProfileRef::Planar(
+            PlanarProfileRef::HistoricalFaces { .. } | PlanarProfileRef::Faces(_),
+        ) => is_lost,
+        _ => false,
+    }
+}
+
 /// The record indices of the sole profile group of `extrusion` and of its sole
 /// member, when the profile is not read.
 fn sole_native_member(
@@ -1372,8 +1393,12 @@ fn sole_native_member(
     groups: &ScopeGroups<'_>,
 ) -> Option<(u32, u32)> {
     let group = sole_native_group(extrusion, groups)?;
+    Some((group.record_index, sole_member(group)?))
+}
+
+fn sole_member(group: &DesignConstructionOperandGroup) -> Option<u32> {
     match group.members() {
-        [member] => Some((group.record_index, member.value)),
+        [member] => Some(member.value),
         _ => None,
     }
 }
@@ -1385,12 +1410,18 @@ fn sole_native_group<'g>(
 ) -> Option<&'g DesignConstructionOperandGroup> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
-    if !matches!(
+    matches!(
         extrusion.profile,
         ProfileRef::Planar(PlanarProfileRef::Native(_))
-    ) {
-        return None;
-    }
+    )
+    .then(|| sole_profile_group(extrusion, groups))
+    .flatten()
+}
+
+fn sole_profile_group<'g>(
+    extrusion: &crate::design::extrusions::Extrusion<'_>,
+    groups: &ScopeGroups<'g>,
+) -> Option<&'g DesignConstructionOperandGroup> {
     let mut profiles = groups
         .of_scope(extrusion.scope)
         .iter()
