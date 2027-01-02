@@ -143,6 +143,7 @@ impl Serialize for DesignParameterScope {
             );
             emit_some!("extrude_limit_faces", extrude.extrude_limit_faces);
             emit_some!("extrude_limit_vertices", extrude.extrude_limit_vertices);
+            emit_some!("extrude_outside_targets", extrude.extrude_outside_targets);
             emit_opt!("extrude_shown_end", extrude.extrude_shown_end.as_ref());
             emit_opt!(
                 "extrude_opposed_normal",

@@ -737,6 +737,9 @@ pub(crate) enum F3dLossCode {
     /// The target face of an Extrude is lost, and the end face that the Extrude
     /// makes shows its plane.
     FeatureExtrudeEndFromStoredFaceAssumed => ("feature.extrude-end-from-stored-face-assumed", Warning, FeatureHistoryRetained),
+    /// The target of an Extrude is a face of a design that the file inserts, and
+    /// it is taken from the final state of this design.
+    FeatureExtrudeTargetExternalFinalStateAssumed => ("feature.extrude-target-external-final-state-assumed", Warning, FeatureHistoryRetained),
     /// An Extrude whose stored profile normal is opposite to its Sketch is read
     /// along the Sketch: its caps decide no side, or the Sketch is not known to
     /// belong to its component (DR-4697).
@@ -1827,6 +1830,7 @@ mod tests {
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-direction-by-caps-assumed",
                 "feature.extrude-end-from-stored-face-assumed",
+                "feature.extrude-target-external-final-state-assumed",
                 "feature.extrude-opposed-normal-assumed",
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-target-direction-assumed",
