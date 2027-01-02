@@ -23,8 +23,8 @@ use super::dimensions::SavedGeometry;
 use super::operands::{self, Form};
 use super::origin_proxy;
 use super::{
-    constraint_id, constraint_id_indexed, point_number_selector, point_position, MemberOutcome,
-    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_POINT, SEL_START, UNDECIDED,
+    constraint_id, constraint_id_indexed, point_number_selector, MemberOutcome, PointKind,
+    RelationCtx, SEL_CENTER, SEL_END, SEL_POINT, SEL_START, UNDECIDED,
 };
 use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, symmetric_2d};
 use crate::proxy::PROXY_CLASS;
