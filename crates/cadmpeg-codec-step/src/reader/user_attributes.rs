@@ -237,10 +237,16 @@ pub(super) fn decode(
                     continue;
                 }
             };
-        let read = match attribute_value(exchange, item, item_record, &mut losses, ctx)? {
-            Ok(read) => read,
-            Err(reason) => {
+        let read = match ctx
+            .run_part(|| attribute_value(exchange, item, item_record, &mut losses, ctx))?
+        {
+            Ok(Ok(read)) => read,
+            Ok(Err(reason)) => {
                 losses.push(unread(reason));
+                continue;
+            }
+            Err(error) => {
+                losses.push(unread(&format!("its value cannot be read: {error}")));
                 continue;
             }
         };

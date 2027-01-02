@@ -2,6 +2,7 @@
 //! PSB scalar forms with context-independent IEEE-754 mappings.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub(crate) mod sheet_frames;
 pub(crate) mod sweep;
@@ -1304,8 +1305,10 @@ pub(crate) fn valid_equal_scale_orthogonal_directions(first: [f64; 3], second: [
         && first_magnitude > EPS_PLANE_LAYOUT_NONZERO
         && second_magnitude > EPS_PLANE_LAYOUT_NONZERO
         && (first_magnitude - second_magnitude).abs() <= EPS_PLANE_LAYOUT_RELATIVE * scale
-        && crate::vecmath::dot(first, second).abs()
-            <= EPS_PLANE_LAYOUT_RELATIVE * first_magnitude * second_magnitude
+        && cadmpeg_ir::math::Vector3::from(first).is_perpendicular_to(
+            cadmpeg_ir::math::Vector3::from(second),
+            EPS_PLANE_LAYOUT_RELATIVE,
+        )
 }
 
 fn plane_support_layout(values: &[f64; 12], saw_zero_slot_prefix: bool) -> PlaneSupportFrameLayout {
@@ -3304,7 +3307,8 @@ pub(crate) fn decode_spline_frame_scalar_slots_prefix(
     count: usize,
 ) -> Option<(Vec<f64>, usize)> {
     let mut view = View::over_retained(body);
-    let mut values = Vec::with_capacity(count.min(body.len()));
+    let mut values = Vec::new();
+    values.try_reserve_exact(count.min(body.len())).ok()?;
     while values.len() < count {
         let cursor = view.read_len();
         let head = view.u8()?;
@@ -3316,7 +3320,8 @@ pub(crate) fn decode_spline_frame_scalar_slots_prefix(
                 if next > count {
                     return None;
                 }
-                values.resize(next, previous);
+                values.try_reserve(repeat).ok()?;
+                values.extend((0..repeat).map(|_| previous));
             }
             0x00 => {
                 if let Some((value, end)) = decode_old_constant_override(body, cursor) {

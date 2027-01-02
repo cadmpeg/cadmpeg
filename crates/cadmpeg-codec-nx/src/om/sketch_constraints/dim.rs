@@ -11,7 +11,8 @@ use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
 
-use super::super::model_objects::{read_compact_u15, read_om_scalar, ModelObjectTable};
+use super::super::model_objects::{read_om_scalar, ModelObjectTable};
+use super::super::number_token::read_short;
 use super::{
     find_bytes, ref_line_axis, ConstraintOutcome, DecodeEnv, DistanceDirection, GeomEntityKind,
     RefAxis, ResolvedConstraintKind, ResolvedConstraintOperand,
@@ -64,6 +65,7 @@ fn verify_and_make_distance(
         b: Operand::Entity(id_b),
         along: axis,
         doubled: None,
+        sides: None,
         value: Dimension::Literal(Length::from(length)),
     };
     let holds = relation
@@ -115,7 +117,7 @@ pub(super) fn parse_dim_payload(
     } else {
         let tail = after.strip_prefix(&DIM_ALT_PREFIX_04_65)?;
         let mut at = 0_usize;
-        read_compact_u15(tail, &mut at)?;
+        read_short(tail, &mut at)?;
         (tail.get(at..)?, true)
     };
     let mut at = 0_usize;

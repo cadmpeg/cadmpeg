@@ -1,6 +1,7 @@
 //! Owned sweep path references and generated circular sections.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub(crate) mod paths;
 pub(super) mod read;
@@ -8,7 +9,9 @@ pub(super) mod section;
 
 use super::profiles::ExactProfiles;
 use super::scalars::LaneObjects;
-use super::selections::{header_word_source_at, short_component_source_at};
+use super::selections::{
+    contradicting_sources_at, header_word_source_at, short_component_source_at,
+};
 use super::stream_votes::StreamVotes;
 use super::terminations::sweep_source_feature;
 use crate::carchive::reader::SweepTwist;
@@ -19,10 +22,10 @@ use crate::design_read::SweepPath;
 use crate::loss::SldprtLossCode;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::sole::{sole, unanimous_by};
-use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 pub(crate) struct Geometry<'a> {
     pub(crate) sketches: &'a [Sketch],
@@ -37,7 +40,7 @@ fn bind<E, G>(
     entity: impl Fn(paths::Curve<G>) -> Option<E>,
     same: impl Fn(&E, &E) -> Option<bool>,
 ) -> Option<Vec<usize>> {
-    let mut bound = Vec::with_capacity(curves.len());
+    let mut bound = Vec::new();
     let mut added = Vec::new();
     for curve in curves {
         let mut represented = (0..entities.len()).filter(|at| represents(&entities[*at], &curve));
@@ -222,6 +225,8 @@ struct SourceForms {
     short: bool,
     /// The section it uses names its sketch after a u32 header word.
     section_header: bool,
+    /// The section it uses holds two complete source records that name different sketches.
+    section_contradicted: bool,
 }
 
 fn source_forms(record: &Feature, lanes: &LaneObjects<'_>) -> SourceForms {
@@ -241,6 +246,8 @@ fn source_forms(record: &Feature, lanes: &LaneObjects<'_>) -> SourceForms {
             .any(|(payload, prefix)| short_component_source_at(payload, prefix));
         forms.section_header |=
             section.is_some_and(|(payload, prefix)| header_word_source_at(payload, prefix));
+        forms.section_contradicted |=
+            section.is_some_and(|(payload, prefix)| contradicting_sources_at(payload, prefix));
     }
     forms
 }
@@ -343,12 +350,84 @@ pub(crate) fn twist(
         .reduce(SweepTwist::with)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SweepAssumption {
+    ShortSource,
+    SectionHeader,
+    SectionContradicted,
+    UnnamedContact,
+    Curves(paths::Assumption),
+    PathHeader,
+}
+
+impl SweepAssumption {
+    fn loss(self) -> (SldprtLossCode, &'static str) {
+        match self {
+            Self::ShortSource => (
+                SldprtLossCode::FeatureComponentSourceFormAssumed,
+                "the sweep names its section or path sketch through a short component source \
+                 placement",
+            ),
+            Self::SectionHeader => (
+                SldprtLossCode::FeatureComponentSourceFormAssumed,
+                "the sweep names its section sketch through a component source after a u32 header \
+                 word",
+            ),
+            Self::SectionContradicted => (
+                SldprtLossCode::FeatureComponentSourceFormAssumed,
+                "the sweep holds two component sources that name different section sketches and \
+                 takes the earlier one",
+            ),
+            Self::UnnamedContact => (
+                SldprtLossCode::FeatureSweepPathContactAssumed,
+                "the sweep reads its path from the wire-contact body that its object stores \
+                 without a class name",
+            ),
+            Self::Curves(paths::Assumption::Roster) => (
+                SldprtLossCode::FeatureSweepPathRosterAssumed,
+                "the sweep reads path-line endpoints as positions in its sketch point roster",
+            ),
+            Self::Curves(paths::Assumption::PointBasis) => (
+                SldprtLossCode::FeatureSweepPathPointBasisAssumed,
+                "the sweep reads the endpoints of a curve record of a spatial path sketch as \
+                 point-record positions",
+            ),
+            Self::Curves(paths::Assumption::Orientation) => (
+                SldprtLossCode::FeatureSweepPathOrientationAssumed,
+                "the sweep reads a path whose stored curve directions are not one open chain",
+            ),
+            Self::PathHeader => (
+                SldprtLossCode::FeatureSweepPathHeaderAssumed,
+                "the sweep reads its path component source after a u32 header word",
+            ),
+        }
+    }
+}
+
+/// What the readings of the sweeps of a part assume. The part and each of its configurations read
+/// the same stored object of a sweep.
+#[derive(Debug, Default)]
+pub(crate) struct SweepAssumptions(BTreeSet<(FeatureId, SweepAssumption)>);
+
+impl SweepAssumptions {
+    fn hold(&mut self, node: &Node, assumption: SweepAssumption) {
+        self.0.insert((node.id.clone(), assumption));
+    }
+
+    pub(crate) fn into_notes(self) -> impl Iterator<Item = LossNote> {
+        self.0.into_iter().map(|(feature, assumption)| {
+            let (code, text) = assumption.loss();
+            code.note_about(&feature, text)
+        })
+    }
+}
+
 pub(crate) fn sweeps<'map>(
     nodes: &[Node],
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
     mut geometry: Geometry<'_>,
-    losses: &mut Vec<LossNote>,
+    assumed: &mut SweepAssumptions,
     classes: &impl Fn(&str) -> Option<&'map HashMap<u16, String>>,
 ) -> HashMap<String, SweepPath> {
     let mut result = HashMap::new();
@@ -368,26 +447,13 @@ pub(crate) fn sweeps<'map>(
         if sweep_class {
             let forms = source_forms(record, &lanes);
             if forms.short {
-                losses.push(
-                    SldprtLossCode::FeatureComponentSourceFormAssumed
-                        .note(format!(
-                            "{} names its section or path sketch through a short component source \
-                     placement.",
-                            node.id
-                        ))
-                        .with_entity(node.id.as_str()),
-                );
+                assumed.hold(node, SweepAssumption::ShortSource);
             }
             if forms.section_header {
-                losses.push(
-                    SldprtLossCode::FeatureComponentSourceFormAssumed
-                        .note(format!(
-                    "{} names its section sketch through a component source after a u32 header \
-                     word.",
-                    node.id
-                ))
-                        .with_entity(node.id.as_str()),
-                );
+                assumed.hold(node, SweepAssumption::SectionHeader);
+            }
+            if forms.section_contradicted {
+                assumed.hold(node, SweepAssumption::SectionContradicted);
             }
         }
         if has_path {
@@ -445,59 +511,22 @@ pub(crate) fn sweeps<'map>(
             )
         });
         if resolved.is_some() && contact_assumed {
-            losses.push(
-                SldprtLossCode::FeatureSweepPathContactAssumed
-                    .note(format!(
-                "{} reads its path from the wire-contact body that its object stores without a \
-                 class name.",
-                node.id
-            ))
-                    .with_entity(node.id.as_str()),
-            );
+            assumed.hold(node, SweepAssumption::UnnamedContact);
         }
-        let (path, assumed) = resolved.unwrap_or_else(|| {
+        let (path, curves) = resolved.unwrap_or_else(|| {
             let clause = format!("its path record {native}");
             (SweepPath::Retained(clause), Vec::new())
         });
         result.insert(record.id.clone(), path);
-        for assumption in assumed {
-            losses.push(match assumption {
-                paths::Assumption::Roster => SldprtLossCode::FeatureSweepPathRosterAssumed
-                    .note(format!(
-                        "{} reads path-line endpoints as positions in its sketch point roster.",
-                        node.id
-                    ))
-                    .with_entity(node.id.as_str()),
-                paths::Assumption::PointBasis => SldprtLossCode::FeatureSweepPathPointBasisAssumed
-                    .note(format!(
-                        "{} reads the endpoints of a curve record of a spatial path sketch as \
-                         point-record positions.",
-                        node.id
-                    ))
-                    .with_entity(node.id.as_str()),
-                paths::Assumption::Orientation => {
-                    SldprtLossCode::FeatureSweepPathOrientationAssumed
-                        .note(format!(
-                            "{} reads a path whose stored curve directions are not one open chain.",
-                            node.id
-                        ))
-                        .with_entity(node.id.as_str())
-                }
-            });
+        for assumption in curves {
+            assumed.hold(node, SweepAssumption::Curves(assumption));
         }
         if votes
             .iter()
             .filter_map(|(_, read)| read.operand())
             .any(|operand| operand.header_assumed)
         {
-            losses.push(
-                SldprtLossCode::FeatureSweepPathHeaderAssumed
-                    .note(format!(
-                        "{} reads its path component source after a u32 header word.",
-                        node.id
-                    ))
-                    .with_entity(node.id.as_str()),
-            );
+            assumed.hold(node, SweepAssumption::PathHeader);
         }
     }
     result

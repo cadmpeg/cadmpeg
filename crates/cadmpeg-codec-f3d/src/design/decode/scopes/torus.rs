@@ -4,16 +4,26 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::shared_frames::{extrude_operation_at, marked_record_reference, rigid_transform_at};
-use super::solid_primitive::exact_primitive_diameter;
+use super::solid_primitive::{exact_primitive_diameter, TYPE_GUID_OWNER, TYPE_GUID_PLACEMENT};
 use crate::layout::{
     marked_sphere_local_frame as local_frame, torus_compact_prefix as compact,
-    torus_shifted_prefix as shifted,
+    torus_shifted_prefix as shifted, torus_typed_prefix as typed,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::typed_local_reference;
 use cadmpeg_f3d_native::records::feature::primitives::{DesignTorusPosition, DesignTorusPrimitive};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+
+pub(super) const TYPE_GUID: &str = "13BE0EF0-467B-4F5A-BFFB-E0976171B678";
+const TYPE_GUID_RESULT: &str = "36D375CD-1C90-477B-963B-02D1CF4D0BD3";
+const REFERENCE_TYPES: [&str; 4] = [
+    TYPE_GUID_OWNER,
+    TYPE_GUID_PLACEMENT,
+    TYPE_GUID_OWNER,
+    TYPE_GUID_RESULT,
+];
 
 pub(super) fn decode(
     bytes: &[u8],
@@ -38,6 +48,7 @@ pub(super) fn decode(
                 compact::RESULT,
             ],
             compact::LEN,
+            false,
         ),
         (
             shifted::OPERATION,
@@ -49,29 +60,45 @@ pub(super) fn decode(
                 shifted::RESULT,
             ],
             shifted::LEN,
+            false,
+        ),
+        (
+            typed::OPERATION,
+            typed::MARKER,
+            [
+                typed::MAJOR_DIAMETER_OWNER,
+                typed::PLACEMENT,
+                typed::MINOR_DIAMETER_OWNER,
+                typed::RESULT,
+            ],
+            typed::LEN,
+            true,
         ),
     ];
-    let (operation, operation_at, [major, placement, minor, _], frame_at) = forms
-        .into_iter()
-        .find_map(|(operation_at, marker_at, references_at, frame_at)| {
-            let operation = extrude_operation_at(data, operation_at)?;
-            let reference = |at: usize| {
-                marked_record_reference(data, at).filter(|target| scope.names_record(*target))
-            };
-            let [major, placement, minor, result] = references_at;
-            let targets = [
-                reference(major)?,
-                reference(placement)?,
-                reference(minor)?,
-                reference(result)?,
-            ];
-            (data.get(marker_at) == Some(&1)).then_some((
-                operation,
-                operation_at,
-                targets,
-                frame_at,
-            ))
-        })?;
+    let (operation, operation_at, [major, placement, minor, _], frame_at) =
+        forms.into_iter().find_map(
+            |(operation_at, marker_at, references_at, frame_at, typed)| {
+                let operation = extrude_operation_at(data, operation_at)?;
+                let reference = |ordinal: usize| {
+                    let at = references_at[ordinal];
+                    let target = if typed {
+                        let (target, guid) = typed_local_reference(data, at)?;
+                        guid.eq_ignore_ascii_case(REFERENCE_TYPES[ordinal])
+                            .then_some(target)
+                    } else {
+                        marked_record_reference(data, at)
+                    };
+                    target.filter(|target| scope.names_record(*target))
+                };
+                let targets = [reference(0)?, reference(1)?, reference(2)?, reference(3)?];
+                (data.get(marker_at) == Some(&1)).then_some((
+                    operation,
+                    operation_at,
+                    targets,
+                    frame_at,
+                ))
+            },
+        )?;
     if major == minor {
         return None;
     }

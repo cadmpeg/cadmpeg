@@ -33,7 +33,7 @@ pub(crate) struct SplineRow {
     end: usize,
 }
 
-fn field(body: &[u8], cursor: usize, name: &str, named: bool) -> Option<usize> {
+pub(super) fn field(body: &[u8], cursor: usize, name: &str, named: bool) -> Option<usize> {
     if named {
         read_named_field_prefix(body, cursor, name).map(|(_, end)| end)
     } else {

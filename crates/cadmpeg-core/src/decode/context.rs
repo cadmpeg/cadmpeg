@@ -335,7 +335,12 @@ impl<'a> DecodeContext<'a> {
             self.budget
                 .retained_allocation_failed(u64_from_index(count), operation)
         })?;
-        values.resize(count, value);
+        if let Some(rest) = count.checked_sub(1) {
+            for _ in 0..rest {
+                values.push(value.clone());
+            }
+            values.push(value);
+        }
         Ok(values)
     }
 
@@ -538,14 +543,14 @@ impl<'a> DecodeContext<'a> {
         Ok(bytes.to_vec())
     }
 
-    /// Concatenates owned chunks into one retained buffer without an arena copy.
+    /// Concatenates chunks into one retained buffer without an arena copy.
     pub fn concat_retained(
         &self,
-        inputs: &[Vec<u8>],
+        inputs: &[impl AsRef<[u8]>],
         operation: &'static str,
     ) -> Result<Vec<u8>, CodecError> {
         self.concat_slices(
-            inputs.iter().map(Vec::as_slice),
+            inputs.iter().map(AsRef::as_ref),
             "cannot concatenate an empty buffer list",
             operation,
         )

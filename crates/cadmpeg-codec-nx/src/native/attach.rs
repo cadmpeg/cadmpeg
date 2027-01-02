@@ -36,7 +36,9 @@ pub(super) mod expressions;
 pub(super) mod feature_projection;
 mod lineage;
 mod model_projection;
+mod part_images;
 mod pattern_records;
+mod saved_views;
 mod sketch_frame;
 mod symbolic_thread;
 
@@ -149,7 +151,7 @@ fn attach_container_payloads(
         )?;
     }
     attach_jpeg_preview_assets(ctx, ir, scan, annotations, unknowns, losses)?;
-    Ok(())
+    part_images::attach(ctx, ir, scan, annotations, unknowns, losses)
 }
 
 fn attach_indexed_om_unknowns(
@@ -228,7 +230,9 @@ pub(super) fn attach(
     losses: &mut Vec<LossNote>,
 ) -> Result<(History, Vec<GivenUpPart>), CodecError> {
     let snapshot = AttachSnapshot::capture(ir, annotations, unknowns, losses);
-    match attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses) {
+    match ctx
+        .run_part(|| attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses))?
+    {
         Ok(history) => {
             let mut given_up = Vec::new();
             for (entry, kind, refusal, label) in [
@@ -275,7 +279,6 @@ pub(super) fn attach(
             }
             Ok((history, given_up))
         }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
             let attached = snapshot.attached_records(token, ir, unknowns);
             snapshot.restore(ir, annotations, unknowns, losses);
@@ -489,7 +492,7 @@ fn attach_records(
         losses,
         TypedNative::Available,
     )?;
-    assembly_occurrences::attach(ctx, ir, model, losses)?;
+    assembly_occurrences::attach(ctx, ir, (model, scan), losses)?;
     for section in &model.om.object_record_identity_bounded_sections {
         losses.push(section.loss());
     }
@@ -1322,9 +1325,9 @@ fn attach_feature_operations(
     annotations: &mut AnnotationBuilder,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let length_scale = match assembly_occurrences::part_length_unit(
-        model.om.expressions.iter().map(|exp| &exp.unit),
-    ) {
+    let length_unit =
+        assembly_occurrences::part_length_unit(model.om.expressions.iter().map(|exp| &exp.unit));
+    let length_scale = match length_unit {
         assembly_occurrences::PartLengthUnit::Inch => {
             cadmpeg_ir::design::units::UnitSymbol::In.canonical().0
         }
@@ -1332,6 +1335,15 @@ fn attach_feature_operations(
     };
     let model_projection =
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
+    saved_views::attach(
+        ctx,
+        ir,
+        &model_projection.views,
+        length_unit,
+        length_scale,
+        annotations,
+        losses,
+    )?;
     let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
     let mut edge_picks = crate::native::features::feature_operation_edge_picks(&scan.container)?;
     let feature_bodies = crate::native::features::feature_operation_bodies(&scan.container)?;
@@ -3394,7 +3406,7 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
     })
 }
 
-fn is_inert_common_frame<O, T>(frame: &crate::om::common_frame::CommonFrame<O, T>) -> bool {
+fn is_inert_common_frame<O>(frame: &crate::om::common_frame::CommonFrame<O>) -> bool {
     frame.legacy_inactive_modules() == Some(false)
         && frame.modifies_parasolid_data() == Some(false)
         && frame.split_tracking_data() == [0, 0]

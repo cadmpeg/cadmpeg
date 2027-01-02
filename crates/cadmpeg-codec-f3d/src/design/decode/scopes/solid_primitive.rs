@@ -5,6 +5,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::typed_reference_to;
 use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::shared_frames::exact_fixed_scalar;
@@ -37,8 +38,8 @@ use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 mod cylinder;
 
 const TYPE_GUID_SUPPORT_FACE: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
-const TYPE_GUID_PLACEMENT: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
-const TYPE_GUID_OWNER: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
+pub(super) const TYPE_GUID_PLACEMENT: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
+pub(super) const TYPE_GUID_OWNER: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 const TYPE_GUID_RESULT: &str = "CAA90BED-408E-4F03-A4E5-B1552D95C8EE";
 const TYPED_BOX_TABLE_GUIDS: [&str; 8] = [
     TYPE_GUID_SUPPORT_FACE,
@@ -379,19 +380,14 @@ fn exact_typed_reference_box_prologue(
     let members: Vec<u32> = scope.reference_members().values().copied().collect();
     for (ordinal, member) in members.iter().enumerate() {
         let entry = at(typed_box::REFERENCES)?.checked_add(ordinal.checked_mul(stride)?)?;
-        if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, entry)
-            != Some((*member, *TYPED_BOX_TABLE_GUIDS.get(ordinal)?))
-        {
+        if typed_reference_to(bytes, entry, TYPED_BOX_TABLE_GUIDS.get(ordinal)?) != Some(*member) {
             return None;
         }
     }
     for (ordinal, member_ordinal) in TYPED_BOX_PREFIX_MEMBERS.into_iter().enumerate() {
         let entry = at(typed_box::TYPED_REFERENCES)?.checked_add(ordinal.checked_mul(stride)?)?;
-        if cadmpeg_f3d_native::bytes::typed_local_reference(bytes, entry)
-            != Some((
-                *members.get(member_ordinal)?,
-                *TYPED_BOX_TABLE_GUIDS.get(member_ordinal)?,
-            ))
+        if typed_reference_to(bytes, entry, TYPED_BOX_TABLE_GUIDS.get(member_ordinal)?)
+            != Some(*members.get(member_ordinal)?)
         {
             return None;
         }

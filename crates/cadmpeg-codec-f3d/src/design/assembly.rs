@@ -371,7 +371,7 @@ pub(crate) fn joint_placed_identity_occurrences<'a>(
 /// What the joint-placed loss of a document is about: the root of that document.
 /// A member that joins an archive moves the subject with its other ids, so the
 /// loss of the member is about another root than the loss of the host.
-const JOINT_PLACED_ROOT: &str = "f3d:model:product-definition#root";
+const JOINT_PLACED_ROOT: &str = cadmpeg_f3d_native::ids::FILE_ROOT_DEFINITION_ID;
 
 pub(crate) fn joint_placed_occurrence_loss(
     joint_placed: usize,
@@ -752,15 +752,16 @@ pub(crate) fn typed_path_wrapper_gap(
     };
     use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 
-    let registered = |index: u32| types.get(u64::from(index));
     let locator_versions = if rigid_as_built_scope(scope) || compact_placement_as_built_scope(scope)
     {
         3..=3
     } else if super::decode::scopes::assembly_v3::registered(scope, types)
-        && registered(scope.record_index).is_some_and(|(_, version)| version == 3)
+        && types
+            .get(u64::from(scope.record_index))
+            .is_some_and(|(_, version)| version == 3)
         && path
             .checked_add(1)
-            .is_some_and(|skipped| registered(skipped).is_none())
+            .is_some_and(|skipped| !types.contains_key(u64::from(skipped)))
     {
         2..=3
     } else {
@@ -782,9 +783,9 @@ pub(crate) fn typed_path_wrapper_gap(
         ]
         .into_iter()
         .all(|(index, guid, versions)| {
-            registered(index).is_some_and(|(type_guid, version)| {
-                versions.contains(&version) && guid.eq_ignore_ascii_case(type_guid)
-            })
+            types
+                .version_of(index, guid)
+                .is_some_and(|version| versions.contains(&version))
         })
 }
 
@@ -1761,13 +1762,9 @@ pub(super) fn compact_as_built_relation_only(
     alignment: &cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
 ) -> bool {
-    let older_joint = scope
-        .record_index
-        .checked_sub(1)
-        .and_then(|index| stream_types.get(u64::from(index)))
-        .is_some_and(|(guid, version)| {
-            version == 4 && guid.eq_ignore_ascii_case(super::decode::joint_motion::JOINT_TYPE_GUID)
-        });
+    let older_joint = scope.record_index.checked_sub(1).is_some_and(|index| {
+        stream_types.version_of(index, super::decode::joint_motion::JOINT_TYPE_GUID) == Some(4)
+    });
     older_joint
         || matches!(
             &alignment.form,

@@ -13,7 +13,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
+use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane};
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::InlineSurface;
@@ -510,12 +510,12 @@ impl Reader<'_, '_> {
         let (Some(entity), None) = (curves.next(), curves.next()) else {
             return Err("the curve profile does not hold one curve".to_owned());
         };
-        let EntityDefinition::Free(PlanarCurve::Arc {
+        let Some(PlanarCurve::Arc {
             center,
             radius,
             start,
             end,
-        }) = &entity.definition
+        }) = entity.definition.solved_curve()
         else {
             return Err("the curve is not an arc".to_owned());
         };

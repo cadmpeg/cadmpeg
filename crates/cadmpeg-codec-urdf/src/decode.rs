@@ -5,6 +5,8 @@
 //! millimetres, kilograms, seconds, and radians, so lengths scale by `1e3` and
 //! moments of inertia scale by `1e6`.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::f64::consts::{PI, TAU};
@@ -360,21 +362,23 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                 )));
                 continue;
             }
-            if parent_joint[child_idx].is_some() {
+            if parent_joint.get(child_idx).is_some_and(Option::is_some) {
                 self.losses.push(UrdfLossCode::InvalidGraph.note(format!(
                     "link \"{}\" already has a parent joint; skipping <joint name=\"{}\">",
                     joint.child, joint.name
                 )));
                 continue;
             }
-            parent_joint[child_idx] = Some(j_idx);
+            if let Some(slot) = parent_joint.get_mut(child_idx) {
+                *slot = Some(j_idx);
+            }
             active_set.insert(j_idx);
         }
 
         // Detect and break cycles cleanly without unbounded recursion.
         let mut reported_cycle_joints = BTreeSet::new();
         for start in 0..link_count {
-            if parent_joint[start].is_none() {
+            if parent_joint.get(start).is_none_or(Option::is_none) {
                 continue;
             }
             let mut visited: BTreeMap<usize, usize> = BTreeMap::new();
@@ -387,7 +391,7 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                     )));
                 }
                 if visited.contains_key(&cur) {
-                    if let Some(j_idx) = parent_joint[cur].take() {
+                    if let Some(j_idx) = parent_joint.get_mut(cur).and_then(Option::take) {
                         active_set.remove(&j_idx);
                         if reported_cycle_joints.insert(j_idx) {
                             let jname = self
@@ -403,7 +407,7 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                     break;
                 }
                 visited.insert(cur, step);
-                let Some(j_idx) = parent_joint[cur] else {
+                let Some(j_idx) = parent_joint.get(cur).copied().flatten() else {
                     break;
                 };
                 let Some(joint) = self.model.joints.get(j_idx) else {
@@ -429,7 +433,9 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
             if let Some(j_idx) = *maybe_j {
                 if let Some(joint) = self.model.joints.get(j_idx) {
                     if let Some(&parent_idx) = link_index.get(joint.parent.as_str()) {
-                        children[parent_idx].push((child_idx, j_idx));
+                        if let Some(list) = children.get_mut(parent_idx) {
+                            list.push((child_idx, j_idx));
+                        }
                     }
                 }
             }
@@ -450,10 +456,17 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                     "URDF pose propagation exceeds work budget of {MAX_GRAPH_WORK} steps"
                 )));
             }
-            let parent_pose = world_poses[parent_idx];
-            for &(child_idx, j_idx) in &children[parent_idx] {
+            let Some(&parent_pose) = world_poses.get(parent_idx) else {
+                continue;
+            };
+            let Some(child_list) = children.get(parent_idx) else {
+                continue;
+            };
+            for &(child_idx, j_idx) in child_list {
                 if let Some(joint) = self.model.joints.get(j_idx) {
-                    world_poses[child_idx] = parent_pose.then(&joint.origin);
+                    if let Some(slot) = world_poses.get_mut(child_idx) {
+                        *slot = parent_pose.then(&joint.origin);
+                    }
                     queue.push_back(child_idx);
                 }
             }

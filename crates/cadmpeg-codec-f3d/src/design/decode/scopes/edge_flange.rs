@@ -226,8 +226,7 @@ fn edge_wrapper(
     edge: &DesignReferenceFlangeEdge,
 ) -> Option<DesignReferenceFlangeEdge> {
     let index = edge.wrapper.as_ref()?.value;
-    let (guid, version) = types.get(u64::from(index))?;
-    if !guid.eq_ignore_ascii_case(EDGE_WRAPPER_GUID) || version != 1 {
+    if types.version_of(index, EDGE_WRAPPER_GUID) != Some(1) {
         return None;
     }
     let mut found = None;
@@ -351,10 +350,10 @@ pub(super) fn bind(
         {
             continue;
         }
-        let Some((guid, version)) = types.get(u64::from(scope.record_index)) else {
+        let Some(version) = types.version_of(scope.record_index, OPERATION_GUID) else {
             continue;
         };
-        if !guid.eq_ignore_ascii_case(OPERATION_GUID) || !matches!(version, 3 | 4 | 6 | 7) {
+        if !matches!(version, 3 | 4 | 6 | 7) {
             continue;
         }
         let Some((start, end)) = usize::try_from(scope.byte_offset())

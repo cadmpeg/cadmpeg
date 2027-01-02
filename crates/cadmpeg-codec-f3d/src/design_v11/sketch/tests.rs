@@ -60,6 +60,7 @@ mod ownership;
 mod patterns;
 mod poles;
 mod relations;
+mod text;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const OWNER: &str = "f3d:model:feature#sketch:20";
@@ -701,6 +702,7 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
             b: point("p1"),
             along: Some(DistanceAxis::Horizontal),
             doubled: None,
+            sides: None,
             value: Dimension::Parameter(ParameterId::mint(parameter_id("width")).unwrap()),
         }
     );
@@ -716,6 +718,7 @@ fn a_sketch_states_its_entities_and_binds_its_dimensions_to_parameters_of_its_sc
             b: point("side"),
             along: Some(DistanceAxis::Aligned),
             doubled: Some(true),
+            sides: None,
             value: Dimension::Parameter(ParameterId::mint(parameter_id("width")).unwrap()),
         }
     );
@@ -1014,6 +1017,7 @@ fn the_length_of_a_spatial_line_is_the_distance_of_the_points_at_its_ends() {
             b: point("end"),
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value: Dimension::Literal(Length::new(7.0).unwrap()),
         }
     );

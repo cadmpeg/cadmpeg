@@ -9,6 +9,7 @@ use cadmpeg_core::decode::exactly_one;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -32,7 +33,10 @@ use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 
 use super::prototypes::{prototype_scalar, unique_surface_prototype_associations};
 
-fn add_transferred(total: &mut usize, delta: usize) -> Result<(), cadmpeg_core::CodecError> {
+pub(super) fn add_transferred(
+    total: &mut usize,
+    delta: usize,
+) -> Result<(), cadmpeg_core::CodecError> {
     *total = total.checked_add(delta).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("Creo surface transfer count overflows")
     })?;
@@ -588,6 +592,104 @@ fn tabulated_cylinder_dum_array_sweep(
     Some(crate::vecmath::scale(axis, length))
 }
 
+/// The carriers of one tabulated-cylinder row and the records that state them.
+pub(super) struct TabulatedExtrusion<'a> {
+    pub(super) section: &'a str,
+    pub(super) row: &'a crate::surface::SurfaceRow,
+    pub(super) surface_tag: &'static str,
+    pub(super) construction_tag: &'static str,
+    pub(super) directrix_record: CarrierRecord<'a>,
+    pub(super) directrix: NurbsCurve,
+    pub(super) surface: NurbsSurface,
+    /// The part of the directrix on which the construction has points.
+    pub(super) parameter_interval: [f64; 2],
+    /// The change of a surface point for one unit of its `v` parameter.
+    pub(super) direction: [f64; 3],
+}
+
+/// Admits the surface, the directrix, and the construction of one row. Returns
+/// false and changes nothing when the row has a carrier.
+pub(super) fn admit_tabulated_extrusion(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    source_carriers: &mut SourceUnitCarriers,
+    extrusion: TabulatedExtrusion<'_>,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let TabulatedExtrusion {
+        section,
+        row,
+        surface_tag,
+        construction_tag,
+        directrix_record,
+        directrix,
+        surface,
+        parameter_interval,
+        direction,
+    } = extrusion;
+    let curve_id = crate::identity::compose_checked::<CurveId>(
+        &crate::identity::VISIBGEOM_TABULATED_DIRECTRIX,
+        row.id,
+    )?;
+    let surface_id =
+        crate::identity::compose_checked::<SurfaceId>(&crate::identity::VISIBGEOM_SURFACE, row.id)?;
+    let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
+        &crate::identity::VISIBGEOM_TABULATED_EXTRUSION,
+        row.id,
+    )?;
+    if !source_carriers.admit_row_surface(
+        ctx,
+        ir,
+        annotations,
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+        CarrierRecord {
+            section,
+            offset: row.offset,
+            tag: surface_tag,
+            object: format_args!("{section}:{}", row.id),
+        },
+    )? {
+        return Ok(false);
+    }
+    annotate(
+        annotations,
+        &procedural_id,
+        section,
+        cadmpeg_core::decode::u64_from_index(row.offset),
+        construction_tag,
+        Exactness::Derived,
+    )?;
+    source_carriers.admit_row_curve(
+        ctx,
+        ir,
+        annotations,
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
+        directrix_record,
+    )?;
+    source_carriers.admit_procedural(
+        ir,
+        &surface_id,
+        cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+            curve_id,
+            Some(parameter_interval),
+            Vector3::from(direction),
+            None,
+            None,
+        )
+        .map(|admitted_payload| {
+            ProceduralSurface::new(
+                procedural_id,
+                ProceduralSurfaceDefinition::Extrusion(admitted_payload),
+                None,
+            )
+        })
+        .map_err(cadmpeg_core::CodecError::malformed)?,
+    )?;
+    Ok(true)
+}
+
 /// Transfer direct `srf_prim_ptr(tab_cyl)` cubic-Bezier prototypes whose
 /// local-space control points are stored in `dum_array`.
 pub(in super::super) fn transfer_tabulated_cylinder_dum_array_prototypes(
@@ -711,74 +813,29 @@ pub(in super::super) fn transfer_tabulated_cylinder_dum_array_prototypes(
             );
             continue;
         };
-        let curve_id = crate::identity::compose_checked::<CurveId>(
-            &crate::identity::VISIBGEOM_TABULATED_DIRECTRIX,
-            row.id,
-        )?;
-        let surface_id = crate::identity::compose_checked::<SurfaceId>(
-            &crate::identity::VISIBGEOM_SURFACE,
-            row.id,
-        )?;
-        let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
-            &crate::identity::VISIBGEOM_TABULATED_EXTRUSION,
-            row.id,
-        )?;
-        if !source_carriers.admit_row_surface(
+        let admitted = admit_tabulated_extrusion(
             ctx,
             ir,
             annotations,
-            surface_id.clone(),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            CarrierRecord {
+            source_carriers,
+            TabulatedExtrusion {
                 section: section.name(),
-                offset: row.offset,
-                tag: "tabulated_cylinder_dum_array_surface",
-                object: format_args!("{}:{}", section.name(), row.id),
-            },
-        )? {
-            continue;
-        }
-        annotate(
-            annotations,
-            &procedural_id,
-            section.name(),
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            "tabulated_cylinder_dum_array_extrusion",
-            Exactness::Derived,
-        )?;
-        source_carriers.admit_row_curve(
-            ctx,
-            ir,
-            annotations,
-            curve_id.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
-            CarrierRecord {
-                section: section.name(),
-                offset: record.offset,
-                tag: "tabulated_cylinder_dum_array_directrix",
-                object: format_args!("{}:tab_cyl_proto#{}", section.name(), row.id),
+                row,
+                surface_tag: "tabulated_cylinder_dum_array_surface",
+                construction_tag: "tabulated_cylinder_dum_array_extrusion",
+                directrix_record: CarrierRecord {
+                    section: section.name(),
+                    offset: record.offset,
+                    tag: "tabulated_cylinder_dum_array_directrix",
+                    object: format_args!("{}:tab_cyl_proto#{}", section.name(), row.id),
+                },
+                directrix,
+                surface,
+                parameter_interval: [0.0, 1.0],
+                direction: sweep,
             },
         )?;
-        source_carriers.admit_procedural(
-            ir,
-            &surface_id,
-            cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
-                curve_id,
-                Some([0.0, 1.0]),
-                Vector3::from(sweep),
-                None,
-                None,
-            )
-            .map(|admitted_payload| {
-                ProceduralSurface::new(
-                    procedural_id,
-                    ProceduralSurfaceDefinition::Extrusion(admitted_payload),
-                    None,
-                )
-            })
-            .map_err(cadmpeg_core::CodecError::malformed)?,
-        )?;
-        add_transferred(&mut transferred, 1_usize)?;
+        add_transferred(&mut transferred, usize::from(admitted))?;
     }
     Ok(transferred)
 }
@@ -826,10 +883,7 @@ fn admit_ruled_arc_z_rail(
 ) -> Result<CurveId, cadmpeg_core::CodecError> {
     let surface_id = record.surface_id;
     let body_offset = record.body_offset;
-    let curve_id = crate::identity::compose_checked::<CurveId>(
-        &crate::identity::VISIBGEOM_RULED_RAIL,
-        format_args!("{surface_id}:{rail_index}"),
-    )?;
+    let curve_id = crate::identity::ruled_rail(surface_id, rail_index)?;
     let geometry = ruled_rail_geometry(rail, range)?;
     let parameter_range =
         cadmpeg_ir::scalar::IncreasingParameterInterval::new(range).ok_or_else(|| {

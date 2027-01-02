@@ -3,6 +3,7 @@
 //! orientation for decoded IGES trimmed and bounded surfaces.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::super::geometry::BoundaryVertexDerivation;
 use crate::directory::DirectoryEntry;
@@ -44,9 +45,9 @@ use track::{
     FaceCarrier, LiftedPart, Place, Polyline, Search, Step,
 };
 
+const CORNER_PARAMETER_RATIO: f64 = 1.0e-6;
 const MIN_SEW_TOLERANCE_MM: f64 = 1.0e-6;
 const EDGE_SAMPLES: usize = 12;
-const EDGE_SAMPLE_POINTS: usize = EDGE_SAMPLES + 1;
 const EDGE_SAMPLES_F64: f64 = 12.0;
 const KINK_ANGLE_COS_THRESHOLD: f64 = 0.999_999; // ~0.08 deg turn marks a C0 corner.
 const MIN_SOLID_VOLUME_MM3: f64 = 1.0e-12 / 6.0;
@@ -261,7 +262,7 @@ impl<'entry> SewingWorkspace<'entry> {
         let mut coedges = BTreeMap::new();
         let mut loops = BTreeMap::new();
         let mut faces = BTreeMap::new();
-        let mut face_slots = Vec::with_capacity(group.len());
+        let mut face_slots = Vec::new();
         let mut coedge_by_edge = HashMap::new();
         let mut face_by_loop = HashMap::new();
 
@@ -373,7 +374,7 @@ impl<'entry> SewingWorkspace<'entry> {
         let Some(carrier) = self.face_carrier(carrier_index, face_idx) else {
             return Ok(None);
         };
-        let mut parts = Vec::with_capacity(coedge.pcurves.len());
+        let mut parts = Vec::new();
         for (index, pcurve_use) in coedge.pcurves.iter().enumerate() {
             let Some(pcurve) = self.pcurves.get(&pcurve_use.pcurve) else {
                 return Ok(None);
@@ -412,6 +413,75 @@ impl<'entry> SewingWorkspace<'entry> {
     }
 }
 
+/// A break of the tangent, or of the curvature, at a knot inside an edge.
+struct Kink {
+    parameter: f64,
+    point: FinitePoint3,
+    corner: bool,
+}
+
+fn edge_kinks(
+    edge: &Edge,
+    carrier_index: &ModelIndex<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Vec<Kink>, CodecError> {
+    let mut kinks = Vec::new();
+    let (Some(curve_id), Some(range)) = (edge.curve(), edge.param_range()) else {
+        return Ok(kinks);
+    };
+    let [t0, t1] = range.get();
+    let Some(curve) = carrier_index.curves(curve_id.as_str(), StandardIndex) else {
+        return Ok(kinks);
+    };
+    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry.solved() else {
+        return Ok(kinks);
+    };
+    let degree = usize::try_from(nurbs.degree()).unwrap_or(0);
+    if degree == 0 {
+        return Ok(kinks);
+    }
+    let knots = nurbs.knots();
+    let eps_t = (t1 - t0) * EPS_KNOT_COMPARE;
+    let mut idx: usize = 0;
+    while let Some(&knot) = knots.get(idx) {
+        let mult = knots.get(idx..).map_or(1_usize, |rest| {
+            rest.iter().take_while(|&&k| k == knot).count()
+        });
+        if mult >= degree && knot > t0 + eps_t && knot < t1 - eps_t {
+            let dt = (t1 - t0).min(knot - t0).min(t1 - knot) * 1.0e-3;
+            if dt > 0.0 {
+                let p_left = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot - dt),
+                )?)?;
+                let p_mid = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot),
+                )?)?;
+                let p_right = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot + dt),
+                )?)?;
+                if let (Some(pl), Some(pm), Some(pr)) = (p_left, p_mid, p_right) {
+                    let v1 = pm.get().vector_from(pl.get());
+                    let v2 = pr.get().vector_from(pm.get());
+                    let n1 = v1.norm();
+                    let n2 = v2.norm();
+                    kinks.push(Kink {
+                        parameter: knot,
+                        point: pm,
+                        corner: n1 > 0.0
+                            && n2 > 0.0
+                            && v1.dot(v2) / (n1 * n2) < KINK_ANGLE_COS_THRESHOLD,
+                    });
+                }
+            }
+        }
+        let Some(next_idx) = idx.checked_add(mult) else {
+            break;
+        };
+        idx = next_idx;
+    }
+    Ok(kinks)
+}
+
 fn collect_c0_kink_points(
     ws: &SewingWorkspace<'_>,
     carrier_index: &ModelIndex<'_>,
@@ -427,56 +497,13 @@ fn collect_c0_kink_points(
         if !visited_curves.insert((curve_id.clone(), t0.to_bits(), t1.to_bits())) {
             continue;
         }
-        let Some(curve) = carrier_index.curves(curve_id.as_str(), StandardIndex) else {
-            continue;
-        };
-        let Some(SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry.solved() else {
-            continue;
-        };
-        let degree = usize::try_from(nurbs.degree()).unwrap_or(0);
-        if degree == 0 {
-            continue;
-        }
-        let knots = nurbs.knots();
-        let eps_t = (t1 - t0) * EPS_KNOT_COMPARE;
-        let mut idx: usize = 0;
-        while let Some(&knot) = knots.get(idx) {
-            let mult = knots.get(idx..).map_or(1_usize, |rest| {
-                rest.iter().take_while(|&&k| k == knot).count()
-            });
-            if mult >= degree && knot > t0 + eps_t && knot < t1 - eps_t {
-                let dt = (t1 - t0).min(knot - t0).min(t1 - knot) * 1.0e-3;
-                if dt > 0.0 {
-                    let p_left = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot - dt),
-                    )?)?;
-                    let p_mid = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot),
-                    )?)?;
-                    let p_right = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, knot + dt),
-                    )?)?;
-                    if let (Some(pl), Some(pm), Some(pr)) = (p_left, p_mid, p_right) {
-                        let v1 = pm.get().vector_from(pl.get());
-                        let v2 = pr.get().vector_from(pm.get());
-                        let n1 = v1.norm();
-                        let n2 = v2.norm();
-                        let is_closed = edge.ends.as_ref().is_some_and(|e| e.start == e.end);
-                        if is_closed
-                            || (n1 > 0.0
-                                && n2 > 0.0
-                                && v1.dot(v2) / (n1 * n2) < KINK_ANGLE_COS_THRESHOLD)
-                        {
-                            candidates.push(pm.get());
-                        }
-                    }
-                }
-            }
-            let Some(next_idx) = idx.checked_add(mult) else {
-                break;
-            };
-            idx = next_idx;
-        }
+        let is_closed = edge.ends.as_ref().is_some_and(|e| e.start == e.end);
+        candidates.extend(
+            edge_kinks(edge, carrier_index, ctx)?
+                .into_iter()
+                .filter(|kink| is_closed || kink.corner)
+                .map(|kink| kink.point.get()),
+        );
     }
     Ok(candidates)
 }
@@ -490,7 +517,7 @@ fn split_edges_at_shared_vertices(
     split_points.extend(collect_c0_kink_points(ws, carrier_index, ctx)?);
 
     split_points.sort_by(|a, b| super::point_order(*a, *b));
-    let mut dedup_points = Vec::<Point3>::with_capacity(split_points.len());
+    let mut dedup_points = Vec::<Point3>::new();
     for pt in split_points {
         let low = dedup_points.partition_point(|e| e.x < pt.x - EPS_POINT_DEDUP_MM);
         if !dedup_points[low..]
@@ -608,6 +635,25 @@ fn split_of_edge(
             stops.push((place.parameter, place.point));
         }
     }
+    // A boundary that runs along a seam twice has several corners at one
+    // point, so a corner is a stop by its parameter.
+    if coedge.pcurves.is_empty() && matches!(track, EdgeTrack::Curve { .. }) {
+        if let Some([t0, t1]) = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
+        {
+            let near = (t1 - t0) * CORNER_PARAMETER_RATIO;
+            for kink in edge_kinks(edge, carrier_index, ctx)? {
+                if kink.corner
+                    && !stops
+                        .iter()
+                        .any(|(parameter, _)| (parameter - kink.parameter).abs() <= near)
+                {
+                    stops.push((kink.parameter, kink.point));
+                }
+            }
+        }
+    }
     if stops.is_empty() {
         return Ok(None);
     }
@@ -718,10 +764,12 @@ impl EdgeSplit {
             slices.reverse();
         }
         let mut slices = slices.into_iter();
-        let part_cap = last
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("edge split part count overflows usize"))?;
-        let mut parts = Vec::with_capacity(part_cap);
+        if last.checked_add(1).is_none() {
+            return Err(CodecError::malformed(
+                "edge split part count overflows usize",
+            ));
+        }
+        let mut parts = Vec::new();
         for (index, vertices) in break_vertices.windows(2).enumerate() {
             let stem = stem.slot(index);
             let edge_id = crate::ids::edge(&stem);
@@ -767,11 +815,10 @@ impl EdgeSplit {
 
         if let Some(lp) = ws.loops.get_mut(&coedge.owner_loop) {
             if let LoopBoundary::Ring(ring) = &lp.boundary {
-                let updated_cap =
-                    ring.coedges().len().checked_add(last).ok_or_else(|| {
-                        CodecError::malformed("loop coedge count overflows usize")
-                    })?;
-                let mut updated = Vec::with_capacity(updated_cap);
+                if ring.coedges().len().checked_add(last).is_none() {
+                    return Err(CodecError::malformed("loop coedge count overflows usize"));
+                }
+                let mut updated = Vec::new();
                 for existing in ring.coedges() {
                     if *existing == coedge.id {
                         updated.extend(parts.iter().cloned());
@@ -831,7 +878,7 @@ fn partition_pcurves(
     stops: &[SplitStop],
     tol: f64,
 ) -> Result<Option<PcurvePartition>, CodecError> {
-    let mut segments = Vec::with_capacity(uses.len());
+    let mut segments = Vec::new();
     for pcurve_use in uses {
         let Some(pcurve) = ws.pcurves.get(&pcurve_use.pcurve) else {
             return Ok(None);
@@ -859,12 +906,11 @@ fn partition_pcurves(
         .ok_or_else(|| CodecError::malformed("pcurve segment list is empty"))?;
     let end = (last_segment, last.range[1]);
     let mut previous = (0, first.range[0]);
-    let mut placed = Vec::with_capacity(stops.len());
-    let slice_cap = stops
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| CodecError::malformed("pcurve slice count overflows usize"))?;
-    let mut slices = Vec::with_capacity(slice_cap);
+    let mut placed = Vec::new();
+    if stops.len().checked_add(1).is_none() {
+        return Err(CodecError::malformed("pcurve slice count overflows usize"));
+    }
+    let mut slices = Vec::new();
     for stop in stops {
         let place =
             place_on_pcurves(carrier, ctx, &segments, previous, stop, tol)?.filter(|&place| {
@@ -1030,7 +1076,7 @@ fn sample_edge_descriptor(
     else {
         return Ok(None);
     };
-    let mut samples = Vec::with_capacity(EDGE_SAMPLE_POINTS);
+    let mut samples = Vec::new();
     for step in 0..=EDGE_SAMPLES {
         let fraction = count_to_f64(step)? / EDGE_SAMPLES_F64;
         let Some(point) = track.point(ctx, track.parameter(fraction))? else {
@@ -1120,7 +1166,7 @@ fn match_and_merge_edges(
         Ok::<_, CodecError>(matches)
     })?;
 
-    let mut adj: Vec<Vec<(usize, bool)>> = vec![Vec::new(); descs.len()];
+    let mut adj: Vec<Vec<(usize, bool)>> = descs.iter().map(|_| Vec::new()).collect();
     for (i, matches) in matches.enumerate() {
         for (j, opposite) in matches {
             adj[i].push((j, opposite));
@@ -1128,7 +1174,7 @@ fn match_and_merge_edges(
         }
     }
 
-    let mut matched = vec![false; descs.len()];
+    let mut matched: Vec<bool> = descs.iter().map(|_| false).collect();
     let mut accepted = Vec::<(usize, usize, bool)>::new();
 
     for i in 0..descs.len() {
@@ -1184,7 +1230,7 @@ fn match_and_merge_edges(
         v_idx_map.insert(id.clone(), idx);
     }
     let mut v_parent: Vec<usize> = (0..v_ids.len()).collect();
-    let mut merges = Vec::with_capacity(accepted.len());
+    let mut merges = Vec::new();
 
     for (i, j, opp) in accepted {
         // Rounding decides the order of the descriptors, so the identity of the
@@ -1222,7 +1268,7 @@ fn match_and_merge_edges(
         if members.len() <= 1 {
             continue;
         }
-        let mut positions = Vec::with_capacity(members.len());
+        let mut positions = Vec::new();
         let mut max_tol = 0.0_f64;
         for &m in members {
             let vid = &v_ids[m];
@@ -1541,10 +1587,10 @@ fn build_multi_group<'entry>(
     )?;
     let sheet_fallback = is_solid;
 
-    let mut faces = Vec::with_capacity(component.len());
+    let mut faces = Vec::new();
     let mut derivations_by_vertex: BTreeMap<VertexId, BoundaryVertexDerivation> = BTreeMap::new();
     let mut dependencies = Vec::new();
-    let mut fallback_singles = Vec::with_capacity(component.len());
+    let mut fallback_singles = Vec::new();
     for &idx in component {
         faces.push(ws.face_slots[idx].entry);
         for deriv in &ws.face_slots[idx].derivations {
@@ -1632,7 +1678,7 @@ fn orient_component(
                 .map(|(face, coedge)| (place[face], ws.coedges[coedge].sense == Sense::Reversed)),
         )
     });
-    let flips = disjoint_set::flips(&vec![None; component.len()], pairs);
+    let flips = disjoint_set::flips(&component.iter().map(|_| None).collect::<Vec<_>>(), pairs);
     for (&face, flipped) in component.iter().zip(flips.flipped) {
         if flipped {
             flip_face_orientation(ws, face);

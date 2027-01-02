@@ -133,11 +133,28 @@ fn paste(document: &mut Document) {
     document.definitions.push(holder);
 }
 
+fn assert_uncharged(stated: &Stated) {
+    assert_eq!(height(stated), None);
+    assert!(!noted_with(stated, OMITTED, PLACEMENT));
+    assert!(!noted_with(stated, OMITTED, "profile"));
+}
+
 #[test]
-fn a_profile_whose_component_stands_as_at_the_pick_states_nothing() {
+fn a_profile_whose_component_stands_as_at_the_pick_states_the_component_alone() {
     let mut document = of_root_sketch(10.0);
-    assert!(silent(&document.stated()));
+    let stated = document.stated();
+    assert!(reaches_root(&stated, &["1"]), "{:?}", context(&stated));
+    assert_uncharged(&stated);
     paste(&mut document);
+    let stated = document.stated();
+    assert!(reaches_root(&stated, &["2", "1"]), "{:?}", context(&stated));
+    assert_uncharged(&stated);
+}
+
+#[test]
+fn a_profile_whose_component_has_the_frame_of_the_feature_states_nothing() {
+    let mut document = of_root_sketch(0.0);
+    places(&mut document, place(&["1"], 0.0), place(&[], 0.0));
     assert!(silent(&document.stated()));
 }
 
@@ -161,14 +178,19 @@ fn a_component_pasted_into_another_one_since_the_pick_is_named_where_it_is() {
 }
 
 #[test]
-fn a_profile_in_a_child_component_that_moved_states_the_occurrence() {
+fn a_profile_in_a_child_component_states_the_occurrence() {
     let mut document = of_root_sketch(10.0);
     document.component = None;
     for held in document.sketch_components.values_mut() {
         *held = component("n");
     }
     places(&mut document, place(&[], 0.0), place(&["1"], 1.0));
-    assert!(silent(&document.stated()));
+    let stated = document.stated();
+    let Some(PickContext::Occurrence(held)) = context(&stated) else {
+        panic!("an occurrence: {:?}", context(&stated))
+    };
+    assert_eq!(*held, path(&["1"]));
+    assert_uncharged(&stated);
 
     document.occurrences[0].transform = raised(30.0);
     let stated = document.stated();
@@ -180,10 +202,21 @@ fn a_profile_in_a_child_component_that_moved_states_the_occurrence() {
 }
 
 #[test]
+fn a_component_that_does_not_read_needs_no_context_in_the_frame_of_the_feature() {
+    for (z, charged) in [(0.0, false), (10.0, true)] {
+        let mut document = of_root_sketch(z);
+        document.component = None;
+        document.sketch_components.clear();
+        places(&mut document, place(&["1"], 0.0), place(&[], 0.0));
+        assert_charged_alone(&document.stated(), charged);
+    }
+}
+
+#[test]
 fn an_extrude_without_a_component_takes_none_from_its_path() {
     let root: &[&str] = &[];
     for source in [root, &["2"]] {
-        for (z, charged) in [(10.0, false), (30.0, true)] {
+        for z in [10.0, 30.0] {
             let mut document = of_root_sketch(z);
             document.component = None;
             document.sketch_components.clear();
@@ -193,25 +226,25 @@ fn an_extrude_without_a_component_takes_none_from_its_path() {
             document.occurrences.push(other);
             let height = if source.is_empty() { 0.0 } else { 2.0 };
             places(&mut document, place(&["1"], 1.0), place(source, height));
-            assert_charged_alone(&document.stated(), charged);
+            assert_charged_alone(&document.stated(), true);
         }
     }
 }
 
 #[test]
 fn a_sketch_without_a_component_takes_none_from_its_path() {
-    for (z, charged) in [(10.0, false), (30.0, true)] {
+    for z in [10.0, 30.0] {
         let mut document = of_root_sketch(z);
         document.component = None;
         document.sketch_components.clear();
         places(&mut document, place(&[], 0.0), place(&["1"], 1.0));
-        assert_charged_alone(&document.stated(), charged);
+        assert_charged_alone(&document.stated(), true);
     }
 }
 
 #[test]
 fn a_profile_that_also_selects_in_the_component_of_the_feature_states_no_placement() {
-    for (z, charged) in [(10.0, false), (30.0, true)] {
+    for z in [10.0, 30.0] {
         let mut document = of_root_sketch(z);
         let root = document.sketches.entities[0].id.clone();
         let mut own = document.sketches.entities[0].clone();
@@ -228,13 +261,13 @@ fn a_profile_that_also_selects_in_the_component_of_the_feature_states_no_placeme
         });
         let stated = document.stated();
         assert_eq!(picks(&extrude(&stated).profile).len(), 2);
-        assert_charged_alone(&stated, charged);
+        assert_charged_alone(&stated, true);
     }
 }
 
 #[test]
 fn a_placement_of_the_file_itself_does_not_move_its_root_component() {
-    for (z, charged) in [(10.0, false), (30.0, true)] {
+    for z in [10.0, 30.0] {
         let mut document = of_root_sketch(z);
         places(&mut document, place(&["1"], 1.0), place(&["3"], 0.0));
         let mut assembly = ProductDefinition::new(component("assembly"), Storage::Embedded);
@@ -243,14 +276,14 @@ fn a_placement_of_the_file_itself_does_not_move_its_root_component() {
         placed.transform = raised(50.0);
         document.occurrences.push(placed);
         document.definitions.push(assembly);
-        assert_charged_alone(&document.stated(), charged);
+        assert_charged_alone(&document.stated(), true);
     }
 }
 
 type Change = fn(&mut Document);
 
 #[test]
-fn a_component_that_the_design_does_not_confirm_is_charged_where_one_moved() {
+fn a_component_that_the_design_does_not_confirm_is_charged() {
     let unknown = |document: &mut Document| {
         places(document, place(&["3"], 1.0), place(&[], 0.0));
     };
@@ -266,18 +299,13 @@ fn a_component_that_the_design_does_not_confirm_is_charged_where_one_moved() {
         document.definitions[0].occurrences.push(other.id.clone());
         document.occurrences.push(other);
     };
-    let cases: [(Change, f64, bool); 6] = [
-        (unknown, 10.0, false),
-        (unknown, 30.0, true),
-        (elsewhere, 10.0, false),
-        (elsewhere, 30.0, true),
-        (feature, 10.0, false),
-        (feature, 30.0, true),
-    ];
-    for (change, z, charged) in cases {
-        let mut document = of_root_sketch(z);
-        change(&mut document);
-        assert_charged_alone(&document.stated(), charged);
+    let changes: [Change; 3] = [unknown, elsewhere, feature];
+    for change in changes {
+        for z in [10.0, 30.0] {
+            let mut document = of_root_sketch(z);
+            change(&mut document);
+            assert_charged_alone(&document.stated(), true);
+        }
     }
 }
 
@@ -306,7 +334,8 @@ fn a_profile_of_an_archive_member_states_the_placement_whether_or_not_it_moved()
 #[test]
 fn a_member_that_states_its_component_follows_the_rules_of_the_root_document() {
     let stands = of_member(10.0).stating_component().stated();
-    assert!(silent(&stands), "{:?}", stands.losses);
+    assert!(reaches_root(&stands, &["1"]), "{:?}", context(&stands));
+    assert_uncharged(&stands);
     let moved = of_member(30.0).stating_component().stated();
     assert_eq!(height(&moved), Some(-10.0));
     assert!(reaches_root(&moved, &["1"]), "{:?}", context(&moved));

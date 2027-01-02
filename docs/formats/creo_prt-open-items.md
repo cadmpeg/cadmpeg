@@ -248,17 +248,17 @@ that stores the same real in text form and in binary form shows it.
 
 ### GS-06. Prototype-adjacent `tab_cyl` parameters
 
-**Question.** What does each parameter in a prototype-adjacent `tab_cyl` instance row control?
+**Question.** What does each parameter control in a `tab_cyl` instance row whose directrix is not a four-point cubic?
 
-**Known.** `creo_prt.md` §3.2 defines the complete type-19, degree-three, four-control-point knot production and the separate interpolation-point parameter production. The knot production fixes the directrix domain `[0, 1]`. It does not establish the roles of other instance parameters.
+**Known.** `creo_prt.md` §3.2 defines the complete row with a control-point directrix: its chart intervals, box corners, `local_sys`, and type-19, degree-three curve. It also defines the separate interpolation-point parameter production. A row with an interpolated `curve(spline)` directrix (`type = 12`) opens with the same ten envelope scalars. The roles of its later fields are not established. The four-point reader takes only `flip = 1`.
 
-**Need.** Establish the remaining instance parameter roles and their ownership before deriving a surface chart or placement.
+**Need.** Establish the remaining instance parameter roles and their ownership before deriving a surface chart or placement from a row with another directrix. Save a four-point row with a reversed directrix and compare its chart with the incident pcurves.
 
 ### GS-07. Ambiguous `tab_cyl` placement
 
 **Question.** How does a replay-bound `tab_cyl` select its placement when its axis span matches neither directrix-coordinate range uniquely?
 
-**Known.** `creo_prt.md` §3.2 "A repeated `tab_cyl` cubic-curve replay has this structure:" defines the repeated cubic replay, the unique axis-span placement cases, and the paired short second-coordinate form. A span mismatch caused by the unpaired reading of a paired short token is not a placement ambiguity.
+**Known.** A complete row with a control-point directrix states its `local_sys` and needs no selection rule. This item covers a replay whose row has the `00 0c 9a` frame. `creo_prt.md` §3.2 "A repeated `tab_cyl` cubic-curve replay has this structure:" defines the repeated cubic replay, the unique axis-span placement cases, and the paired short second-coordinate form. A span mismatch caused by the unpaired reading of a paired short token is not a placement ambiguity.
 
 **Need.** Establish whether each remaining span mismatch has a scalar cause before a selection rule is defined, and place the surface in model space only through a unique chart.
 
@@ -555,7 +555,8 @@ from bounded source fields and independent carrier or vertex constraints.
 `0x2a` side row outside the `tab_cyl` and `ruled_srf` line/arc forms?
 
 **Known.** A linear-extrusion `tab_cyl` row stores a directrix frame with marker
-`00 0c 9a`. A positional or first labelled `ruled_srf` row stores a twelve-slot
+`00 0c 9a`. A `0x2c` row can instead store a `local_sys` and a four-point
+cubic directrix, which `creo_prt.md` §3.2 defines. A positional or first labelled `ruled_srf` row stores a twelve-slot
 `local_sys`, a finite `height`, and two rail records. A rail is an
 `arc_z` (`type = 15`) or a `line`; at least one is an `arc_z`. A line stores
 `id`, `gen_info`, signed `flip`, and two endpoints. The ruled chart joins equal
@@ -1240,8 +1241,10 @@ vectors.
 
 **Known.** A `created_features` row binds its `feat_id`, `ft_type`, and `icon_name`. A group event can contain distinct child recipes with distinct owners. Class 916 removes material and class 917 adds material; neither class selects extrusion versus revolution. An incompatible creation recipe does not define current form, Boolean effect, or regeneration ancestry. Current parent tables and prototype references remain independent of creation history. Display names, previous-feature identifiers, and pattern membership do not select the current recipe.
 
-A class-917 row can store a feature form other than the linear and
-rotational forms. An owned section can contain a complete section-location
+Feature form `4` with the recipe name `featvarswp` is a sweep along a path
+(`creo_prt.md` §6). No field is known that states the role of the curves in the
+reference list of the sweep, a constant or variable section, the body form, or
+the orientation of the section along the path. An owned section can contain a complete section-location
 frame while another section of the same feature has no such frame. The frame
 places that section; it does not select a sweep family or an end condition.
 An operation-state record can also retain a material display name without a
@@ -1259,7 +1262,9 @@ features with surviving faces. A stored suppression flag for other features
 remains unread. Save the same feature active, suppressed, resumed,
 and deleted. Compare its operation-state records with current `AllFeatur`
 rows and definition ownership to distinguish retained history from an active
-feature. These saves must establish the current family and operands without
+feature. Save the path sweep with another path, with a section dimension that a
+`trajpar` relation drives, and as a surface with capped ends. Compare the
+reference lists, the feature rows, and the section definitions. These saves must establish the current family and operands without
 selecting a section or a history state by order.
 
 ### SP-39. Complete outer-entry ownership for simple-drilled dimensions
@@ -1403,7 +1408,7 @@ compare its array shape and instruction boundaries.
 
 **Question.** Which field selects a chamfer's dimension scheme, and which `dim_array` elements state the setbacks of a chamfer with two distances, with a distance and an angle, or with an offset distance (O x O)?
 
-**Known.** `creo_prt.md` §6 defines `dim_type` 9 as a chamfer distance. A chamfer with exactly one such element transfers as an equal setback on both faces. The D x D scheme stores one distance that is the setback on both faces. The 45 x D scheme stores one distance and a 45 degree angle; its setback on the second face equals that distance only when the faces are perpendicular. The O x O scheme also stores one distance, measured as an offset of the adjacent faces; its setback equals that distance only when the faces are perpendicular. The decoder does not read the scheme selector, so a one-distance O x O chamfer transfers as an equal setback and `feature.chamfer-distance-assumed` names that assumption. The decoder reads several bit-identical positive distance elements with the same setback assumption. Unequal distances and another `dim_type` leave the constant size unread.
+**Known.** `creo_prt.md` §6 defines `dim_type` 9 as a chamfer distance. A chamfer with exactly one such element transfers as an equal setback on both faces. The D x D scheme stores one distance that is the setback on both faces. The 45 x D scheme stores one distance and a 45 degree angle; its setback on the second face equals that distance only when the faces are perpendicular. The O x O scheme also stores one distance, measured as an offset of the adjacent faces; its setback equals that distance only when the faces are perpendicular. The decoder does not read the scheme selector, so a one-distance O x O chamfer transfers as an equal setback and `feature.chamfer-distance-assumed` names that assumption. The decoder reads several bit-identical positive distance elements with the same setback assumption. Two unequal distances, and a distance followed by a `dim_type` 21 angle, transfer as a two-value size. The decoder infers the face of the first value from the placed planes and charges `feature.chamfer-reference-inferred`, or leaves the face unread and charges `feature.chamfer-reference-unread`. Other element sets leave the size unread.
 
 **Need.** Save chamfers of each scheme (D x D, 45 x D, O x O, D1 x D2, Angle x D) on perpendicular and non-perpendicular faces. Compare the feature records to find the scheme selector, the element order, the `dim_type` of the angle, and the face of each distance, so an O x O chamfer can be refused or converted.
 
@@ -1532,6 +1537,26 @@ applied assumption reports `feature.section-construction-inferred`.
 line that shares an endpoint with it, and a free point. Toggle construction
 class independently for each entity. Copy the section and compare the type
 wrappers, external identifiers, endpoint records, and reference-line fields.
+
+### SP-4500. Copied features without a readable mirror source
+
+**Question.** Which fields relate a copied feature to its source when the source
+is listed later, when the record names no source, or when the record has labels?
+Which field states that a copy no longer follows the shape of its source?
+
+**Known.** A positional record with a type-20 row can name its source and its
+mirror plane. The members and the header of a copied group can have a type-20 row
+and a null source reference. A record can name a source whose step is later in
+the feature order. Labelled definitions state a type-20 row in `trf_arr`, and
+their source and plane operands are unread. No read field separates a dependent
+copy from an independent one, so the reader assumes that each mirrored copy
+follows its source and keeps its shape, with `creo/feature.mirror-copy-assumed`.
+
+**Need.** Save a part with one mirrored extrusion, one with a translated copy, and
+one with a rotated copy, each as a dependent and as an independent copy. Change one
+dimension of the source, then one of the copy, in separate saves. Mirror a
+pattern and a group about one datum plane. Compare the feature records, the
+source references, and the feature order.
 
 ## 4. Topology and appearance
 

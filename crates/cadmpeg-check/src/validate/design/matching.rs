@@ -472,7 +472,8 @@ pub(super) fn targeted_topology<'a>(
         HashMap::with_hasher(FastBuildHasher::default());
     let mut seed_set: HashSet<&'a str, FastBuildHasher> =
         HashSet::with_hasher(FastBuildHasher::default());
-    let mut queued: Vec<(&'a str, u8)> = Vec::with_capacity(seeds.len());
+    let mut queued: Vec<(&'a str, u8)> = Vec::new();
+    queued.try_reserve_exact(seeds.len()).ok()?;
     for &id in seeds {
         if seed_set.insert(id) {
             queued.push((id, MODE_LEAF));
@@ -772,8 +773,8 @@ struct MatcherCaches<'a> {
 impl MatcherCaches<'_> {
     fn new() -> Self {
         Self {
-            name_indexes: std::cell::RefCell::new(Vec::with_capacity(NAME_INDEX_CACHE_LIMIT)),
-            topologies: std::cell::RefCell::new(Vec::with_capacity(TOPOLOGY_CACHE_LIMIT)),
+            name_indexes: std::cell::RefCell::new(Vec::new()),
+            topologies: std::cell::RefCell::new(Vec::new()),
         }
     }
 }
@@ -791,9 +792,20 @@ pub(super) struct Matcher<'a> {
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum StateKey<'a> {
+pub(super) enum StateKey<'a> {
     Extents(Vec<*const Extent<'a>>),
     Evaluation(&'a str),
+}
+
+impl<'a> StateKey<'a> {
+    pub(super) fn of(state: &Stored<'a>) -> Self {
+        match state {
+            Stored::Extents(extents) => {
+                Self::Extents(extents.iter().map(std::sync::Arc::as_ptr).collect())
+            }
+            Stored::Evaluation(evaluation) => Self::Evaluation(evaluation),
+        }
+    }
 }
 
 impl<'a> Matcher<'a> {
@@ -802,23 +814,22 @@ impl<'a> Matcher<'a> {
         state: &Stored<'a>,
         caches: Rc<MatcherCaches<'a>>,
     ) -> Option<Self> {
-        let key = match state {
-            Stored::Extents(extents) => {
-                StateKey::Extents(extents.iter().map(std::sync::Arc::as_ptr).collect())
+        if let Stored::Evaluation(evaluation) = state {
+            if !states.has_evaluation(evaluation) {
+                return None;
             }
-            Stored::Evaluation(evaluation) => {
-                if !states.has_evaluation(evaluation) {
-                    return None;
-                }
-                StateKey::Evaluation(evaluation)
-            }
-        };
+        }
         Some(Self {
             states,
-            state: key,
+            state: StateKey::of(state),
             caches,
             name_index: OnceCell::new(),
         })
+    }
+
+    /// A matcher of `state` that shares no cache, for a worker of its own.
+    pub(super) fn alone(states: &StatesRef<'a>, state: &Stored<'a>) -> Option<Self> {
+        Self::new(states.clone(), state, Rc::new(MatcherCaches::new()))
     }
 
     fn name_index(&self) -> &NameIndex<'a> {
@@ -952,21 +963,25 @@ impl<'a> Matcher<'a> {
         let mut candidates = name_index.names.get(&target).cloned().unwrap_or_default();
         match name {
             TopoName::Bounded { faces, .. } => {
-                if let Some(topology) = self.topology() {
-                    candidates.extend(self.incident(
-                        faces,
-                        &topology.edge_faces,
-                        &topology.face_edges,
-                    ));
+                if let Some(sides) = self.sides(faces) {
+                    if let Some(topology) = self.topology() {
+                        candidates.extend(incident(
+                            &sides,
+                            &topology.edge_faces,
+                            &topology.face_edges,
+                        ));
+                    }
                 }
             }
             TopoName::Meeting { faces, .. } => {
-                if let Some(topology) = self.topology() {
-                    candidates.extend(
-                        self.incident(faces, &topology.vertex_faces, &topology.face_vertices)
-                            .into_iter()
-                            .filter(|vertex| topology.vertices.contains_key(vertex)),
-                    );
+                if let Some(sides) = self.sides(faces) {
+                    if let Some(topology) = self.topology() {
+                        candidates.extend(
+                            incident(&sides, &topology.vertex_faces, &topology.face_vertices)
+                                .into_iter()
+                                .filter(|vertex| topology.vertices.contains_key(vertex)),
+                        );
+                    }
                 }
             }
             _ => {}
@@ -1010,41 +1025,55 @@ impl<'a> Matcher<'a> {
         kept
     }
 
-    fn incident(
-        &self,
-        faces: &BTreeSet<TopoName>,
-        adjacency: &HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
-        reverse: &OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
-    ) -> Vec<&'a str> {
-        let mut sides: Vec<_> = faces.iter().map(|face| self.matched(face)).collect();
-        sides.sort_by_key(BTreeSet::len);
-        let Some((first, rest)) = sides.split_first() else {
-            return Vec::new();
-        };
-        let reverse = reverse.get_or_init(|| {
-            let mut map: HashMap<&'a str, Vec<&'a str>, FastBuildHasher> = HashMap::default();
-            for (&entity, adjacent) in adjacency {
-                for &face in adjacent {
-                    map.entry(face).or_default().push(entity);
-                }
+    /// The faces that match each of `faces`, fewest first. `None` where one
+    /// of them matches no face, so that no entity lies between them all.
+    fn sides(&self, faces: &BTreeSet<TopoName>) -> Option<Vec<BTreeSet<&'a str>>> {
+        let mut sides = Vec::new();
+        sides.try_reserve_exact(faces.len()).ok()?;
+        for face in faces {
+            let side = self.matched(face);
+            if side.is_empty() {
+                return None;
             }
-            map
-        });
-        let candidates: BTreeSet<_> = first
-            .iter()
-            .filter_map(|face| reverse.get(face))
-            .flatten()
-            .copied()
-            .collect();
-        candidates
-            .into_iter()
-            .filter(|entity| {
-                let adjacent = &adjacency[entity];
-                rest.iter()
-                    .all(|side| adjacent.iter().any(|face| side.contains(face)))
-            })
-            .collect()
+            sides.push(side);
+        }
+        sides.sort_by_key(BTreeSet::len);
+        (!sides.is_empty()).then_some(sides)
     }
+}
+
+/// The entities of `adjacency` that touch a face of each of `sides`.
+fn incident<'a>(
+    sides: &[BTreeSet<&'a str>],
+    adjacency: &HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    reverse: &OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
+) -> Vec<&'a str> {
+    let Some((first, rest)) = sides.split_first() else {
+        return Vec::new();
+    };
+    let reverse = reverse.get_or_init(|| {
+        let mut map: HashMap<&'a str, Vec<&'a str>, FastBuildHasher> = HashMap::default();
+        for (&entity, adjacent) in adjacency {
+            for &face in adjacent {
+                map.entry(face).or_default().push(entity);
+            }
+        }
+        map
+    });
+    let candidates: BTreeSet<_> = first
+        .iter()
+        .filter_map(|face| reverse.get(face))
+        .flatten()
+        .copied()
+        .collect();
+    candidates
+        .into_iter()
+        .filter(|entity| {
+            let adjacent = &adjacency[entity];
+            rest.iter()
+                .all(|side| adjacent.iter().any(|face| side.contains(face)))
+        })
+        .collect()
 }
 
 const fn own_index(name: &TopoName) -> Option<u32> {
@@ -1201,7 +1230,7 @@ fn index_places(name: &TopoName) -> BTreeMap<Place, BTreeSet<u32>> {
 }
 
 #[derive(Clone)]
-enum StatesRef<'a> {
+pub(super) enum StatesRef<'a> {
     #[cfg(test)]
     Borrowed(&'a States<'a>),
     Owned(std::sync::Arc<States<'a>>),
@@ -1233,7 +1262,7 @@ impl<'a> Matchers<'a> {
         Self {
             states: StatesRef::Borrowed(states),
             caches: Rc::new(MatcherCaches::new()),
-            built: std::cell::RefCell::new(Vec::with_capacity(MATCHER_CACHE_LIMIT)),
+            built: std::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -1241,12 +1270,16 @@ impl<'a> Matchers<'a> {
         Self {
             states: StatesRef::Owned(states),
             caches: Rc::new(MatcherCaches::new()),
-            built: std::cell::RefCell::new(Vec::with_capacity(MATCHER_CACHE_LIMIT)),
+            built: std::cell::RefCell::new(Vec::new()),
         }
     }
 
     pub(super) fn states(&self) -> &States<'a> {
         &self.states
+    }
+
+    pub(super) fn shared_states(&self) -> StatesRef<'a> {
+        self.states.clone()
     }
 
     pub(in crate::validate) fn extent_index(
@@ -1256,12 +1289,7 @@ impl<'a> Matchers<'a> {
     }
 
     pub(super) fn get(&self, state: &Stored<'a>) -> Option<Rc<Matcher<'a>>> {
-        let key = match state {
-            Stored::Extents(extents) => {
-                StateKey::Extents(extents.iter().map(std::sync::Arc::as_ptr).collect())
-            }
-            Stored::Evaluation(evaluation) => StateKey::Evaluation(evaluation),
-        };
+        let key = StateKey::of(state);
         {
             let mut cache = self.built.borrow_mut();
             if let Some(pos) = cache.iter().position(|(cached_key, _)| cached_key == &key) {

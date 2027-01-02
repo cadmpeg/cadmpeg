@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::BorrowMut;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::BuildHasher;
 
 use cadmpeg_ir::identity_hash::FastBuildHasher;
@@ -12,7 +12,7 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 
-use cadmpeg_ir::annotations::{AnnotationKey, Annotations};
+use cadmpeg_ir::annotations::{AnnotationKey, Annotations, FieldName};
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
 use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::brep::Topology;
@@ -208,6 +208,7 @@ pub struct ModelDraft<A = ()> {
 #[derive(Debug, Default)]
 pub struct DraftAccounting {
     exactness: BTreeMap<AnnotationKey, Exactness>,
+    derived_fields: BTreeSet<(AnnotationKey, FieldName)>,
 }
 
 impl Default for ModelDraft {
@@ -387,7 +388,10 @@ impl<A> ModelDraft<A> {
                 }
             },
         };
-        let mut staged = Vec::with_capacity(self.staged.entity_count());
+        let mut staged = Vec::new();
+        staged
+            .try_reserve_exact(self.staged.entity_count())
+            .map_err(|_| CodecError::malformed("draft identity staging allocation failed"))?;
         macro_rules! check_external_identities {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
                 $(for (index, entity) in self.staged.$home.$field.iter().enumerate() {
@@ -449,11 +453,19 @@ impl ModelDraft<DraftAccounting> {
         }
     }
 
+    /// Record that one field of a staged record is derived.
+    pub fn derived_field(&mut self, key: impl Into<AnnotationKey>, field: FieldName) {
+        self.accounting.derived_fields.insert((key.into(), field));
+    }
+
     /// Retains exactness notes selected by identity.
     pub fn retain_exactness(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.accounting
             .exactness
             .retain(|key, _| keep(key.as_str()));
+        self.accounting
+            .derived_fields
+            .retain(|(key, _)| keep(key.as_str()));
     }
 
     /// Commit decoded entities and transfer their owned exactness entries.
@@ -730,7 +742,12 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             .admission
             .as_ref()
             .is_some_and(|state| state.annotations_admitted);
-        let annotation_owners = if annotations_admitted && !accounting.exactness.is_empty() {
+        let DraftAccounting {
+            exactness,
+            derived_fields,
+        } = accounting;
+        let annotated = !exactness.is_empty() || !derived_fields.is_empty();
+        let annotation_owners = if annotations_admitted && annotated {
             if insertion_index.is_none() {
                 insertion_index = index_model_identities(&staged).ok();
             }
@@ -738,7 +755,10 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         } else {
             None
         };
-        for (key, exactness) in accounting.exactness {
+        for key in exactness
+            .keys()
+            .chain(derived_fields.iter().map(|(key, _)| key))
+        {
             if let Some(owners) = annotation_owners {
                 annotations_admitted &= identity_index_contains(
                     &staged,
@@ -749,7 +769,12 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             } else {
                 annotations_admitted = false;
             }
+        }
+        for (key, exactness) in exactness {
             transaction.exactness(key, exactness);
+        }
+        for (key, field) in derived_fields {
+            transaction.derived_field(key, field);
         }
         match self.state.commit_draft(
             ModelDraft {

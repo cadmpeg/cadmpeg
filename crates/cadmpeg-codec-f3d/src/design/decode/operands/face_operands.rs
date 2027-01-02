@@ -112,6 +112,10 @@ pub(crate) fn face_group_role_admitted(
         }
         Some(Fam::SheetMetalRip) => role == DesignOperandRole::BODIES_B,
         Some(Fam::SurfaceTrim) => role == DesignOperandRole::ROLE_0X9,
+        Some(Fam::Sweep) => {
+            role == DesignOperandRole::ROLE_0X5
+                && scope.sweep_guide_faces() == Some(group.record_index)
+        }
         Some(Fam::Thread) => {
             role == DesignOperandRole::ROLE_0X10
                 && scope
@@ -412,13 +416,10 @@ pub(crate) fn decode_face_operands(
             .enumerate()
         {
             if stream_types.as_ref().is_some_and(|types| {
-                !types
-                    .get(u64::from(*record_index))
-                    .is_some_and(|(guid, _)| {
-                        guid.eq_ignore_ascii_case(
-                            cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
-                        )
-                    })
+                !types.is(
+                    *record_index,
+                    cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
+                )
             }) {
                 continue;
             }
@@ -616,11 +617,10 @@ pub(crate) fn decode_face_operands(
                 continue;
             };
             if datum_types.as_ref().is_some_and(|types| {
-                !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
-                    guid.eq_ignore_ascii_case(
-                        cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
-                    )
-                })
+                !types.is(
+                    record_index,
+                    cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
+                )
             }) {
                 continue;
             }

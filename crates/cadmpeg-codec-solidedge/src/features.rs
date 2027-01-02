@@ -2,6 +2,7 @@
 //! The ordered feature tree of a document (`docs/formats/solidedge.md` §4),
 //! projected as one timeline of features that state their operation family
 //! and no operands.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub(crate) mod part_copy;
 mod unlisted;
@@ -1376,7 +1377,7 @@ fn expand_hole_groups(
     loop {
         let mut changed = false;
         let built_at_pass = built;
-        let mut next = Vec::with_capacity(listed.len());
+        let mut next = Vec::new();
         for (orig_idx, entry) in listed.into_iter().enumerate() {
             if entry.kind != Kind::Group {
                 next.push(entry);
@@ -1456,7 +1457,7 @@ fn expand_hole_groups(
                             break;
                         }
                         let mut seen = BTreeSet::new();
-                        let mut rewritten = Vec::with_capacity(members.len());
+                        let mut rewritten = Vec::new();
                         for id in members.drain(..) {
                             if let Some(children) = expanded_members.get(&id) {
                                 if seen.insert(id) {
@@ -1627,12 +1628,14 @@ pub(crate) fn project<'a>(
     ir.scope_entry(definition)
         .current
         .push(CurrentState::new(at, EvaluationStatus::Current));
-    let hole_diameters = crate::sketches::project(ctx, cluster, types, &listed, ir, losses)?;
+    let later = crate::sketches::project(ctx, cluster, types, &listed, ir, losses)?;
     part_copy::project(ctx, snapshot, cluster, types, &listed, ir, losses)?;
     crate::stored_body::project(cluster, types, &listed, &stored.keys, ir, losses);
-    crate::extents::project(cluster, types, &listed, &stored.keys, ir, losses);
+    let mut axes = crate::axis_source::AxisSources::new(ctx, cluster, types, &listed);
+    crate::extents::project(cluster, types, &listed, &stored.keys, &mut axes, ir, losses);
     crate::sweeps::project(cluster, types, &listed, ir, losses);
-    crate::helix::project(cluster, types, &listed, ir, losses);
+    crate::helix::project(cluster, types, &listed, &mut axes, ir, losses);
+    crate::sketches::note_unread_proxies(&later.unused_proxies, axes.proxies(), losses);
     crate::sheet_metal::project_base_tabs(cluster, types, &listed, ir, losses);
     crate::sheet_metal::project_tabs(cluster, types, &listed, ir, losses);
     crate::sheet_metal::project_insert_bends(cluster, types, &listed, ir, losses);
@@ -1658,7 +1661,7 @@ pub(crate) fn project<'a>(
         cluster,
         types,
         &listed,
-        &hole_diameters,
+        &later.hole_diameters,
         ir,
         losses,
     );

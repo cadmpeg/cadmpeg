@@ -147,6 +147,38 @@ cadmpeg_ir::loss_codes! {
     BodyResolutionUnread => ("body.resolution-unread", Warning, DecodeDiagnostic),
     FeatureRecognitionToleranceFloor => ("feature.recognition-tolerance-floor", Warning, DecodeDiagnostic),
     NameMergedFromGroups => ("history.name-merged-from-groups", Warning, FeatureHistoryRetained),
+    /// A view record of a `model` section does not read, or the view belongs to
+    /// a drawing sheet.
+    ViewNotTransferred => ("view.not-transferred", Warning, ObjectRecordsUntransferred),
+    /// The camera of a section view transferred without its cutting plane.
+    ViewSectionNotTransferred => ("view.section-not-transferred", Warning, ObjectRecordsUntransferred),
+    /// A view has a parallel camera, because the field that states a perspective
+    /// projection is not known.
+    ViewProjectionAssumed => ("view.projection-assumed", Warning, DecodeDiagnostic),
+    /// A view of subtype 7 has no cutting plane, because the field that states
+    /// one is not known.
+    ViewSectionAbsentAssumed => ("view.section-absent-assumed", Warning, DecodeDiagnostic),
+    ViewLengthUnitAssumed => ("view.length-unit-assumed", Warning, DecodeDiagnostic),
+    /// The header record of the part has another length, or its description has
+    /// a length or a letter without a reading.
+    DescriptionUnread => ("metadata.description-unread", Warning, MetadataNotTransferred),
+    DescriptionEncodingAssumed => ("metadata.description-encoding-assumed", Warning, DecodeDiagnostic),
+    /// A material record does not read.
+    MaterialNotTransferred => ("material.not-transferred", Warning, MetadataNotTransferred),
+    /// A material names a body that the decoder does not find, or one of
+    /// several bodies that share a stream.
+    MaterialBodyUnresolved => ("material.body-unresolved", Warning, MetadataNotTransferred),
+    MaterialValuesNotTransferred => ("material.values-not-transferred", Warning, MetadataNotTransferred),
+    /// A picture in the part has an unknown form.
+    ImageNotTransferred => ("image.not-transferred", Warning, ObjectRecordsUntransferred),
+    ImagePlacementNotTransferred => ("image.placement-not-transferred", Warning, ObjectRecordsUntransferred),
+    FamilyLinkUnread => ("part.family-link-unread", Warning, MetadataNotTransferred),
+    /// The part names its part family, and the row of the family is not known.
+    FamilyRowNotTransferred => ("part.family-row-not-transferred", Warning, MetadataNotTransferred),
+    AssemblySuppressionUnread => ("assembly.suppression-unread", Warning, ObjectRecordsUntransferred),
+    /// A change of a component of a sub-assembly that is not a suppression, or
+    /// whose override is missing or does not resolve.
+    AssemblyOverrideNotTransferred => ("assembly.override-not-transferred", Warning, ObjectRecordsUntransferred),
     StoredStateUnread => ("history.stored-state-unread", Warning, FeatureHistoryRetained),
     }
 }
@@ -444,6 +476,22 @@ mod tests {
                 "body.resolution-unread",
                 "feature.recognition-tolerance-floor",
                 "history.name-merged-from-groups",
+                "view.not-transferred",
+                "view.section-not-transferred",
+                "view.projection-assumed",
+                "view.section-absent-assumed",
+                "view.length-unit-assumed",
+                "metadata.description-unread",
+                "metadata.description-encoding-assumed",
+                "material.not-transferred",
+                "material.body-unresolved",
+                "material.values-not-transferred",
+                "image.not-transferred",
+                "image.placement-not-transferred",
+                "part.family-link-unread",
+                "part.family-row-not-transferred",
+                "assembly.suppression-unread",
+                "assembly.override-not-transferred",
                 "history.stored-state-unread",
             ]
         );

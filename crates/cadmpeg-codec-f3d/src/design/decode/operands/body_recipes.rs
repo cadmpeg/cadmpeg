@@ -254,9 +254,7 @@ impl BodyRecipeFrame {
             return None;
         }
         let start = usize::try_from(header.byte_offset).ok()?;
-        let [primary, paired] = records.offsets(header.record_index) else {
-            return None;
-        };
+        let (primary, paired) = records.sole_frame(bytes, header.record_index)?;
         let [first] = records.offsets(header.record_index.checked_add(1)?) else {
             return None;
         };
@@ -265,13 +263,13 @@ impl BodyRecipeFrame {
         };
         let next_at = records.first_at_or_after(*nested, next_index)?;
         let expected = [
-            (*paired, b"262"),
+            (paired, b"262"),
             (*first, b"328"),
             (*nested, b"301"),
             (next_at, b"291"),
         ];
-        if *primary != start
-            || [start, *paired, *first, *nested, next_at]
+        if primary != start
+            || [start, paired, *first, *nested, next_at]
                 .windows(2)
                 .any(|pair| {
                     pair[0]
@@ -551,7 +549,7 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
         return None;
     }
     let recipe_id = recipe.id.clone();
-    DesignBodyRecipeOperand::try_new(
+    let mut operand = DesignBodyRecipeOperand::try_new(
         cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperandDraft {
             id: String::new(),
             scope_record_index,
@@ -580,7 +578,9 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
             next_byte_offset: u64::try_from(next_at).ok()?,
         },
     )
-    .ok()
+    .ok()?;
+    operand.earlier_links = body_recipe_table::earlier_links(bytes, start, recipe_at);
+    Some(operand)
 }
 
 pub(crate) fn bind_body_recipe_operand_candidates(

@@ -25,7 +25,11 @@ use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfile
 
 /// A point inside a region, also inside one with a spline around it. `None`
 /// when no point is clear of its boundary.
-fn point_inside(sampled: &[Sampled<'_>], index: usize, tolerance: f64) -> Option<Point2> {
+pub(super) fn point_inside(
+    sampled: &[Sampled<'_>],
+    index: usize,
+    tolerance: f64,
+) -> Option<Point2> {
     sampled[index].point.or_else(|| {
         let rings = std::iter::once(index)
             .chain(sampled[index].nested.iter().copied())
@@ -238,7 +242,12 @@ pub(in crate::design::profile_select) fn regions_within(
     });
     if !has_corners
         || travel.operation == DesignExtrudeOperation::Join
-            && copies_another_body(&State::new(&frame, &before, tolerance), &shown, tolerance)
+            && copies_another_body(
+                (&State::new(&frame, &before, tolerance), &change),
+                &sampled,
+                &shown,
+                tolerance,
+            )
     {
         return Ok(None);
     }

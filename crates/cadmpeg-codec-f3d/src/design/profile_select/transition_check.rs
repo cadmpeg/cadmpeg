@@ -15,7 +15,8 @@ use super::{
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
     analytic_segment_intersections, boundary_use_carrier, boundary_use_samples, detached_curves,
-    entities_share_carrier, profile_nesting, sketch_geometry_parameter_range,
+    entities_share_carrier, profile_nesting, run_together, sketch_entity_endpoints,
+    sketch_geometry_parameter_range,
 };
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -65,6 +66,9 @@ pub(super) enum ShownBy {
     /// The material that the step changes, read over every region of the
     /// Sketch.
     Material,
+    /// As `Material`, where the stored rings decide the regions over which the
+    /// step has nothing to change.
+    MaterialAndNames,
 }
 
 #[derive(Default)]
@@ -79,6 +83,12 @@ struct Stored {
     hole_lost: Vec<FastSet<SketchEntityId>>,
     sides: FastMap<SketchEntityId, [bool; 2]>,
     hole_sides: FastMap<SketchEntityId, [bool; 2]>,
+    /// The traversal flags that the exterior rings of all stored regions give to
+    /// their curves.
+    exterior_sides: FastMap<SketchEntityId, [bool; 2]>,
+    /// The curves of hole rings that no exterior ring names with the area on the
+    /// inside of the hole, each with its traversal flag.
+    bare_holes: FastMap<SketchEntityId, bool>,
     closed: Vec<SketchProfileRegion>,
     assumed: Vec<SketchProfileRegion>,
     complete: bool,
@@ -176,6 +186,10 @@ impl Stored {
         let whole = entries.iter().all(|(_, curves, _)| !curves.is_empty());
         for (name, curves, reversed) in entries {
             self.absent |= curves.is_empty();
+            if let (true, [curve], Some(reversed)) = (outer, curves.as_slice(), reversed) {
+                let sides = self.exterior_sides.entry(curve.clone()).or_default();
+                sides[usize::from(reversed)] = true;
+            }
             if let ([curve], true) = (curves.as_slice(), region.is_some()) {
                 if let (true, Some(reversed)) = (outer || whole, reversed) {
                     let sides = if outer {
@@ -268,6 +282,21 @@ impl Stored {
                 self.hole_lost.push(around.cloned().collect());
             }
         }
+        let exterior_sides = &self.exterior_sides;
+        let is_bare = |curve: &SketchEntityId, reversed: bool| {
+            exterior_sides
+                .get(curve)
+                .is_none_or(|sides| !sides[usize::from(!reversed)])
+        };
+        let bare = self.hole_sides.iter().filter_map(|(curve, sides)| {
+            let reversed = match sides {
+                [true, false] => false,
+                [false, true] => true,
+                _ => return None,
+            };
+            is_bare(curve, reversed).then(|| (curve.clone(), reversed))
+        });
+        self.bare_holes = bare.collect();
     }
 }
 
@@ -284,22 +313,20 @@ pub(super) fn of_extrude(
         profile_work: &work,
         ..resolution
     };
-    let mut stored = match operand {
-        Some(operand) => of_operand(scope, operand, sketch, selection, rings)?,
-        None => of_group(scope, sketch, selection, rings)?,
-    };
+    let mut stored = stored_rings(scope, operand, sketch, selection, rings)?;
     // An edit can draw a curve again in the other direction. The material shows
     // the side by itself.
     if let (Some(stored), ShownBy::Material) = (&mut stored, shown_by) {
         stored.sides.clear();
+        stored.bare_holes.clear();
     }
     resolution.profile_work.note_skips_of(&work);
     match stored {
-        Some(stored) if stored.complete => compare(shown, stored, sketch, resolution),
+        Some(stored) if stored.complete => compare((shown, shown_by), stored, sketch, resolution),
         _ if work.skipped() => Ok(Checked::Unread),
         Some(mut stored) => {
             let coincident = stored.take_coincident();
-            let checked = compare(shown, stored, sketch, resolution)?;
+            let checked = compare((shown, shown_by), stored, sketch, resolution)?;
             // A taken region that a shown region covers changes nothing.
             let shown_regions = match shown {
                 PlanarProfileRef::SketchRegions { regions, .. } => regions.as_slice(),
@@ -318,6 +345,36 @@ pub(super) fn of_extrude(
         None if operand.is_none() && !names_curves(scope, selection) => Ok(Checked::Agrees),
         None => Ok(Checked::Assumed(shown.clone())),
     }
+}
+
+fn stored_rings(
+    scope: &DesignParameterScope,
+    operand: Option<&DesignSketchProfileOperand>,
+    sketch: &Sketch,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<Stored>, CodecError> {
+    match operand {
+        Some(operand) => of_operand(scope, operand, sketch, selection, resolution),
+        None => of_group(scope, sketch, selection, resolution),
+    }
+}
+
+/// Whether each stored exterior ring of the Extrude names a curve that bounds
+/// regions of `sketch`.
+pub(super) fn holds_each_exterior(
+    scope: &DesignParameterScope,
+    sketch: &Sketch,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let operand = scope
+        .extrude_profile()
+        .filter(|operand| operand.planar_region_selection().is_some());
+    let stored = stored_rings(scope, operand, sketch, selection, resolution)?;
+    Ok(stored.is_some_and(|stored| {
+        !stored.exteriors.is_empty() && stored.exteriors.iter().all(|ring| !ring.is_empty())
+    }))
 }
 
 pub(super) fn profile_groups<'a>(
@@ -582,7 +639,7 @@ fn of_open_group(
 }
 
 fn compare(
-    shown: &PlanarProfileRef,
+    (shown, shown_by): (&PlanarProfileRef, ShownBy),
     stored: Stored,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -604,9 +661,18 @@ fn compare(
             .filter(|loops| own_rings::states_loops(&closed, loops, std::slice::from_ref(sketch)));
         return Ok(Checked::Stored(loops.unwrap_or(closed)));
     }
-    let Some(mut regions) = regions else {
+    let Some(shown) = regions else {
         return Ok(Checked::Refused);
     };
+    let mut regions = Vec::with_capacity(shown.len());
+    let mut fills_hole = false;
+    for region in shown {
+        if fills_stored_hole(&region, &stored, sketch, resolution)? {
+            fills_hole = true;
+        } else {
+            regions.push(region);
+        }
+    }
     let mut lacking = Vec::new();
     for region in &stored.closed {
         match covers(&regions, region, sketch, resolution)? {
@@ -628,7 +694,9 @@ fn compare(
     }
     let named = stored.absent || adds_no_outline(&regions, &stored, sketch, resolution);
     let held = holds_outline(&regions, &stored, sketch, resolution);
-    if !(held || left_by_edits(&regions, &stored, sketch, resolution))
+    let is_left =
+        held || !fills_hole && left_by_edits((&regions, shown_by), &stored, sketch, resolution);
+    if !is_left
         || !(named || rejoins_rings(&regions, &stored, sketch, resolution))
         || lies_on_other_sides(&regions, &stored, sketch, resolution)?
     {
@@ -1053,7 +1121,7 @@ pub(super) fn joins_boundary_inside(
 }
 
 /// The lines and arcs of the boundary of `region`.
-fn boundary_segments(
+pub(super) fn boundary_segments(
     region: &SketchProfileRegion,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -1099,8 +1167,12 @@ fn adds_no_outline(
 
 /// Whether an edit of the Sketch after the pick can have taken each stored
 /// outline curve that is around none of `regions` off its ring.
+///
+/// Changed material shows the picked regions by themselves. When each exterior
+/// ring that names such a curve names the whole outline of a region too, its
+/// other curves left it, however many they are.
 fn left_by_edits(
-    regions: &[SketchProfileRegion],
+    (regions, shown_by): (&[SketchProfileRegion], ShownBy),
     stored: &Stored,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -1139,9 +1211,11 @@ fn left_by_edits(
                 let mut rings = rings.iter().filter(|ring| ring.contains(curve)).peekable();
                 rings.peek().is_some()
                     && rings.all(|ring| {
-                        outlines
-                            .iter()
-                            .any(|outline| closes_without(curve, ring, outline, stored, resolution))
+                        outlines.iter().any(|outline| {
+                            (shown_by != ShownBy::Faces
+                                && outline.iter().all(|other| ring.contains(other)))
+                                || closes_without(curve, ring, outline, stored, resolution)
+                        })
                     })
             };
             !closes
@@ -1339,6 +1413,8 @@ fn were_joined(
             .is_some_and(|detached| detached == [true, true])
 }
 
+/// Whether the stored rings name all curves of `regions` that they give a side
+/// with the area on the other side.
 fn lies_on_other_sides(
     regions: &[SketchProfileRegion],
     stored: &Stored,
@@ -1361,13 +1437,99 @@ fn lies_on_other_sides(
             let Some(stated) = stored.sides.get(curve) else {
                 continue;
             };
-            if stated[usize::from(*reversed)] {
+            if stated[usize::from(*reversed)]
+                || twin_states_side(curve, *reversed, stored, resolution)?
+            {
                 return Ok(false);
             }
             other = true;
         }
     }
     Ok(other)
+}
+
+/// Whether `region` lies inside a stored hole ring that bounds it whole, and no
+/// stored exterior ring picks the area inside the hole.
+fn fills_stored_hole(
+    region: &SketchProfileRegion,
+    stored: &Stored,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let is_bounded = region_curves(region, sketch).is_some_and(|curves| {
+        !curves.is_empty()
+            && curves
+                .iter()
+                .all(|curve| stored.bare_holes.contains_key(*curve))
+            && !stored.exteriors.iter().any(|ring| {
+                let mut ring = ring.iter().peekable();
+                ring.peek().is_some()
+                    && ring.all(|curve| lies_on(curve, curves.iter().copied(), resolution))
+            })
+    });
+    if !is_bounded {
+        return Ok(false);
+    }
+    let sides = polygons(region, sketch, resolution)?
+        .and_then(|polygons| area_sides(region, &polygons, sketch, resolution));
+    Ok(sides.is_some_and(|sides| {
+        sides
+            .iter()
+            .all(|(curve, reversed)| stored.bare_holes.get(curve) == Some(&!*reversed))
+    }))
+}
+
+/// Whether the stored rings name a second curve along the whole of `curve`, with
+/// the area on the left of a walk along `curve`, or of a walk against it where
+/// `reversed` holds. A closed curve has no such second curve.
+fn twin_states_side(
+    curve: &SketchEntityId,
+    reversed: bool,
+    stored: &Stored,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let tolerance = resolution.linear_tolerance;
+    let near = |a: Point2, b: Point2| distance(a, b) <= tolerance;
+    let find = |id: &SketchEntityId| {
+        let entity = resolution.profile_work.find_entity(resolution.entities, id);
+        entity.filter(|entity| !entity.construction)
+    };
+    let Some(own) = find(curve) else {
+        return Ok(false);
+    };
+    let Some([start, end]) = sketch_entity_endpoints(own, resolution.ctx)? else {
+        return Ok(false);
+    };
+    if near(start, end) {
+        return Ok(false);
+    }
+    for (id, stated) in &stored.sides {
+        if id == curve {
+            continue;
+        }
+        let Some(twin) = find(id) else {
+            continue;
+        };
+        let Some([from, to]) = sketch_entity_endpoints(twin, resolution.ctx)? else {
+            continue;
+        };
+        let is_against = near(start, to) && near(end, from);
+        if !(is_against || near(start, from) && near(end, to)) {
+            continue;
+        }
+        let segments = own
+            .geometry
+            .whole_segment()
+            .zip(twin.geometry.whole_segment());
+        let runs_along = match segments {
+            Some((own, twin)) => near(own.middle(), twin.middle()),
+            None => run_together(own, twin, tolerance),
+        };
+        if runs_along && stated[usize::from(reversed != is_against)] {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Each boundary curve of `region`, and whether the traversal that has the
@@ -1458,6 +1620,8 @@ fn outline_curves<'a>(
     )
 }
 
+/// Whether `curve` is one of `others`, lies on the line or circle of one, or runs
+/// along a spline or an elliptical curve of them.
 pub(super) fn lies_on<'a>(
     curve: &SketchEntityId,
     others: impl Iterator<Item = &'a SketchEntityId> + Clone,
@@ -1470,9 +1634,10 @@ pub(super) fn lies_on<'a>(
     let Some(curve) = find(curve) else {
         return false;
     };
-    others
-        .filter_map(find)
-        .any(|other| entities_share_carrier(&[curve, other], resolution.linear_tolerance))
+    let tolerance = resolution.linear_tolerance;
+    others.filter_map(find).any(|other| {
+        entities_share_carrier(&[curve, other], tolerance) || run_together(curve, other, tolerance)
+    })
 }
 
 pub(super) fn covers(
@@ -1606,6 +1771,30 @@ fn polygons(
         rings.push(polygon);
     }
     Ok(Some(rings))
+}
+
+/// Whether `left` and `right` take the same part of `sketch`.
+pub(super) fn same_regions(
+    left: &PlanarProfileRef,
+    right: &PlanarProfileRef,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    if left == right {
+        return Ok(true);
+    }
+    let (Some(left), Some(right)) = (given_regions(left), given_regions(right)) else {
+        return Ok(false);
+    };
+    if !same_area(&left, &right, sketch, resolution) {
+        return Ok(false);
+    }
+    for region in &right {
+        if covers(&left, region, sketch, resolution)? != Some(true) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether `left` and `right` have the same area. A boundary that is off by

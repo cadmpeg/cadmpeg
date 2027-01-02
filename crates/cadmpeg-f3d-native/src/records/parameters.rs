@@ -78,6 +78,33 @@ pub fn is_document_source_kind(source_kind: &str) -> bool {
     DOCUMENT_PARAMETER_SOURCE_KINDS.contains(&source_kind)
 }
 
+const FEATURE_INPUT_SOURCE_KINDS: &[&str] = &[
+    "AlongDistance",
+    "AngleX",
+    "AngleY",
+    "AngleZ",
+    "OffsetX",
+    "OffsetY",
+    "OffsetZ",
+    "ProfileOffset",
+    "Radius",
+    "Side1Offset",
+    "Side2Offset",
+    "Side2TaperAngle",
+    "TaperAngle",
+    "Thickness",
+    "leftDistance",
+    "rightDistance",
+    "rotateAngle",
+];
+
+/// Whether `source_kind` names an input that a feature states, which a
+/// parameter without an owner can also state. A pattern input holds the name of
+/// its pattern before its own.
+pub fn is_feature_input_source_kind(source_kind: &str) -> bool {
+    FEATURE_INPUT_SOURCE_KINDS.contains(&source_kind) || source_kind.starts_with("R-Pattern")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnedDesignParameter {
     source_kind: NonBlankString,
@@ -619,6 +646,12 @@ enum ParameterFrameOrder {
 }
 
 impl DesignParameterOwner {
+    /// Whether the frame stores a u32 count in place of the scalar. The count is
+    /// the whole part of the value of the parameter.
+    pub fn stores_count(&self) -> bool {
+        self.text_value.is_none() && matches!(self.frame_length, 99..=101 | 299..=301)
+    }
+
     pub fn id(&self) -> &String {
         &self.id
     }

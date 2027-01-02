@@ -188,10 +188,8 @@ fn sketch_and_extrude_of(profile: Source, span: Span<Length>, later: bool) -> Ca
 
 pub(super) fn kinds(decoded: &CadIr) -> Vec<&'static str> {
     let native = super::f3d_native(decoded);
-    let ordinals = crate::design::features::ordinals(
-        &native.design_parameter_scopes,
-        &native.design_feature_timelines,
-    );
+    let ordinals =
+        crate::design::features::ordinals(&native.design_parameter_scopes, native.order_records());
     let mut features = crate::design::features::read(
         &native.design_parameter_scopes,
         &ordinals,
@@ -940,6 +938,7 @@ fn dimensioned_profile(value: Dimension<Length>, edge: Option<DesignParameter>) 
         b: profile.operand("p2"),
         along: Some(DistanceAxis::Aligned),
         doubled: None,
+        sides: None,
         value,
     };
     profile.constraint("edge", relation);

@@ -8,6 +8,8 @@
 //! spelling is read through the typed record reader, and an arena where a
 //! check fails is read again through the typed record reader, which states
 //! the refusal.
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
@@ -57,6 +59,14 @@ impl serde::Serialize for Archived<'_> {
 }
 
 impl<'a> Archived<'a> {
+    /// The bytes that the record states, as the archive stores them.
+    pub(crate) fn stored(&self) -> &[u8] {
+        self.record
+            .deflated
+            .as_ref()
+            .map_or_else(|| self.record.data(), |stream| stream.as_ref())
+    }
+
     pub(crate) fn add_reference(&mut self, owner: &str) -> Result<(), cadmpeg_core::CodecError> {
         self.record.add_reference(owner)
     }
@@ -123,7 +133,7 @@ pub(crate) fn checked_entries(
             .then(|| Pending::Text(text.to_owned()))
     });
     let count = namespace.arenas().get("entries").map_or(0, Vec::len);
-    let mut output = Vec::with_capacity(count);
+    let mut output = Vec::new();
     let width = cadmpeg_core::parallelism()
         .min(count)
         .checked_mul(2)

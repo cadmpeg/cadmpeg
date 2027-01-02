@@ -42,7 +42,7 @@ use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, UnknownRecord};
 
-use crate::container::InventorContainer;
+use crate::container::{InventorContainer, ReferenceModel};
 use crate::database::{RevisionPayload, VersionTuple};
 use crate::dialect::classify_container;
 use crate::external_reference::UfrxState;
@@ -1366,6 +1366,7 @@ fn decode_container<'a>(
         }
     }
     let mut referenced_companion_models = Vec::new();
+    let mut assumed_companion_models = Vec::new();
     let (
         drawing_segment_count,
         drawing_sheet_count,
@@ -1375,12 +1376,13 @@ fn decode_container<'a>(
         document_kind,
         DocumentKind::Drawing | DocumentKind::Presentation
     ) {
-        referenced_companion_models = collect_companion_referenced_models(
-            &container.reference_models,
-            external_references,
-            &database_references,
-            &drawing_inventory.records,
-        );
+        (referenced_companion_models, assumed_companion_models) =
+            collect_companion_referenced_models(
+                &container.reference_models,
+                external_references,
+                &database_references,
+                &drawing_inventory.records,
+            );
         let drawing_segments = container
             .rse
             .segments
@@ -1521,6 +1523,21 @@ fn decode_container<'a>(
                 }
             }
             _ => {}
+        }
+        if !assumed_companion_models.is_empty() {
+            losses.push(InventorLossCode::ReferenceNameAssumed.note(format!(
+                "{} model file name(s) in the reference streams can start or end at another \
+                 place: {}.",
+                assumed_companion_models.len(),
+                assumed_companion_models.join(", ")
+            )));
+        }
+        if container.unread_reference_name {
+            losses.push(InventorLossCode::ReferenceNameUnread.note(
+                "The reference streams hold a model file extension with no readable name before \
+                 it, or with more text directly after it. Such an extension gives no external \
+                 model.",
+            ));
         }
     }
     if !ctx.container_only()
@@ -4220,19 +4237,23 @@ impl MetadataProjection {
     }
 }
 
+/// The external models of a drawing or a presentation, each once, and those
+/// that only doubtful names of the reference streams give, with all readings.
 fn collect_companion_referenced_models(
-    reference_models: &[String],
+    reference_models: &[ReferenceModel],
     external_references: &[ExternalReferenceRecord],
     database_references: &[DatabaseReferenceRecord],
     drawing_records: &[crate::drawing::Record],
-) -> Vec<String> {
+) -> (Vec<String>, Vec<String>) {
     let mut seen = std::collections::BTreeSet::new();
     let mut models = Vec::new();
     let mut push = |candidate: &str| {
         let trimmed = candidate.trim();
-        if !trimmed.is_empty() && seen.insert(trimmed.to_ascii_lowercase()) {
+        let new = !trimmed.is_empty() && seen.insert(trimmed.to_ascii_lowercase());
+        if new {
             models.push(trimmed.to_owned());
         }
+        new
     };
     for reference in external_references {
         if !reference.path().is_empty() {
@@ -4253,10 +4274,34 @@ fn collect_companion_referenced_models(
             push(path);
         }
     }
-    for path in reference_models {
-        push(path);
+    let stated: std::collections::BTreeSet<_> = reference_models
+        .iter()
+        .filter(|model| model.doubt.is_none())
+        .map(|model| model.name.to_ascii_lowercase())
+        .collect();
+    let mut searched = std::collections::BTreeSet::new();
+    let mut assumed = Vec::new();
+    for ReferenceModel { name, doubt } in reference_models {
+        let key = name.to_ascii_lowercase();
+        if push(name) {
+            searched.insert(key.clone());
+        }
+        if let (Some(shorter), true) = (doubt, searched.contains(&key) && !stated.contains(&key)) {
+            let numbers: Vec<_> = shorter.iter().map(usize::to_string).collect();
+            assumed.push(if numbers.is_empty() {
+                format!("\"{name}\"")
+            } else {
+                let characters = if shorter == &[1] {
+                    "character"
+                } else {
+                    "characters"
+                };
+                let numbers = numbers.join(" or ");
+                format!("\"{name}\" (or without its first {numbers} {characters})")
+            });
+        }
     }
-    models
+    (models, assumed)
 }
 
 fn path_basename(path: &str) -> &str {

@@ -48,6 +48,7 @@ pub(crate) struct Inputs<'a> {
 
 pub(crate) mod absent_sketch;
 pub(crate) mod across_travel;
+pub(crate) mod cached_profile;
 
 pub(crate) type Targets = HashMap<String, Target>;
 
@@ -602,7 +603,7 @@ fn eval_candidate_inner(
         );
         crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
             "Extrude termination {} selects {selection} by the names of the first prefix operand of its recipe; no complete face boundary confirms the selection, and {caps}.", operand.id
-        ))
+        )).about(&operand.id)
     };
     let own = if has_multi_named {
         match recipe_cache.get(&recipe_key) {
@@ -677,7 +678,7 @@ fn eval_candidate_inner(
         if let Some(capped) = selected.filter(|_| own == Some(slot)) {
             losses.push(crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
                 "Extrude termination {} selects preceding face {capped} in place of face {slot}, which carries the same names of the first prefix operand of its recipe: a stored cap agrees with face {capped}.", operand.id
-            )));
+            )).about(&operand.id));
         }
     }
     let selected = selected.or_else(|| {
@@ -714,7 +715,7 @@ fn eval_candidate_inner(
     let undecided = |selection: &str| {
         crate::loss::F3dLossCode::FeatureExtrudeTargetCandidateAssumed.note(format!(
             "Extrude termination {} selects {selection} by the candidate rules: the first prefix operand of its recipe names faces {named:?}, and no recipe node, common plane or stored cap selects one of them.", operand.id
-        ))
+        )).about(&operand.id)
     };
     if selected.is_none() && kept {
         losses.push(undecided(&format!("preceding faces {derived:?}")));
@@ -750,7 +751,7 @@ fn eval_candidate_inner(
     if had_candidate {
         losses.push(crate::loss::F3dLossCode::FeatureExtrudeTargetDisputed.note(format!(
             "Extrude termination {} retains its native recipe because its derived faces and recipe candidates have no unique stored-cap agreement.", operand.id
-        )));
+        )).about(&operand.id));
     }
     Ok(Some(CandidateEval {
         operand_idx,
@@ -960,7 +961,7 @@ fn reconciled(
         );
         crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
             "Extrude termination {} selects {selection} by the names of the first prefix operand of its recipe; no complete face boundary confirms the selection, and {caps}.", operand.id
-        ))
+        )).about(&operand.id)
     };
     let own = if has_multi_named {
         match recipe_cache.get(&recipe_key) {
@@ -1017,7 +1018,7 @@ fn reconciled(
         if let Some(capped) = selected.filter(|_| own == Some(slot)) {
             losses.push(crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
                 "Extrude termination {} selects preceding face {capped} in place of face {slot}, which carries the same names of the first prefix operand of its recipe: a stored cap agrees with face {capped}.", operand.id
-            )));
+            )).about(&operand.id));
         }
     }
     OwnNameFace::settle(input.own_names, &operand.id);
@@ -1049,7 +1050,7 @@ fn reconciled(
     let undecided = |selection: &str| {
         crate::loss::F3dLossCode::FeatureExtrudeTargetCandidateAssumed.note(format!(
             "Extrude termination {} selects {selection} by the candidate rules: the first prefix operand of its recipe names faces {named:?}, and no recipe node, common plane or stored cap selects one of them.", operand.id
-        ))
+        )).about(&operand.id)
     };
     if selected.is_none() && kept {
         losses.push(undecided(&format!("preceding faces {derived:?}")));
@@ -1077,7 +1078,7 @@ fn reconciled(
     if had_candidate {
         losses.push(crate::loss::F3dLossCode::FeatureExtrudeTargetDisputed.note(format!(
             "Extrude termination {} retains its native recipe because its derived faces and recipe candidates have no unique stored-cap agreement.", operand.id
-        )));
+        )).about(&operand.id));
     }
     Ok(Some(Target {
         group: native.clone(),
@@ -1383,5 +1384,6 @@ fn passing_targets(
 
 pub(crate) mod opposed_normal;
 pub(crate) mod other_component;
+pub(crate) mod shown_end;
 #[cfg(test)]
 mod tests;

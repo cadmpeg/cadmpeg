@@ -211,6 +211,7 @@ fn decode_stream(
                 resolved_sketch_source: None,
                 datum_source: None,
                 sibling_candidates: Vec::new(),
+                recipe_search_exhausted: false,
                 sibling_occurrence_records: Vec::new(),
                 assumed_source: None,
                 source_places: None,

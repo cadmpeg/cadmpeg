@@ -104,3 +104,20 @@ pub(crate) fn zlib_compress_at_level(raw: &[u8], level: u32) -> Vec<u8> {
     e.write_all(raw).unwrap();
     e.finish().unwrap()
 }
+
+/// A PNG image with an empty data chunk.
+pub(crate) fn png_image(width: u32, height: u32) -> Vec<u8> {
+    let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+    let size = [width.to_be_bytes(), height.to_be_bytes()].concat();
+    for (kind, data) in [
+        (b"IHDR", [size.as_slice(), &[8, 2, 0, 0, 0]].concat()),
+        (b"IDAT", Vec::new()),
+        (b"IEND", Vec::new()),
+    ] {
+        image.extend(u32::try_from(data.len()).unwrap().to_be_bytes());
+        image.extend(kind);
+        image.extend(data);
+        image.extend([0; 4]);
+    }
+    image
+}

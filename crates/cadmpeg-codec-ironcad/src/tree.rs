@@ -2,6 +2,8 @@
 //! `Brep Data` kernel record tree.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::ops::Range;
 
@@ -163,7 +165,9 @@ pub(crate) fn read(payload: View<'_>) -> Result<Tree<'_>, TreeError> {
                     record.child_start = Some(child_rel);
                     child_nodes.push(child..at);
                     if let Some(node) = level.node {
-                        nodes[node].holds_pair = true;
+                        if let Some(slot) = nodes.get_mut(node) {
+                            slot.holds_pair = true;
+                        }
                         record.assembly = Some(node);
                     }
                 }
@@ -248,41 +252,57 @@ fn assemble<'a>(
     closed: &[usize],
 ) -> Tree<'a> {
     for index in 0..nodes.len() {
-        if nodes[index].holds_pair {
-            let mut at = nodes[index].parent;
+        let Some(node) = nodes.get(index) else {
+            continue;
+        };
+        if node.holds_pair {
+            let mut at = node.parent;
             while let Some(parent) = at {
-                if nodes[parent].holds_pair {
+                let Some(slot) = nodes.get_mut(parent) else {
+                    break;
+                };
+                if slot.holds_pair {
                     break;
                 }
-                nodes[parent].holds_pair = true;
-                at = nodes[parent].parent;
+                slot.holds_pair = true;
+                at = slot.parent;
             }
         }
     }
-    let mut number = vec![None; nodes.len()];
+    let mut number: Vec<Option<usize>> = nodes.iter().map(|_| None).collect();
     let mut order = Vec::new();
-    for &node in closed.iter().filter(|&&node| nodes[node].holds_pair) {
-        number[node] = Some(order.len());
+    for &node in closed
+        .iter()
+        .filter(|&&node| nodes.get(node).is_some_and(|entry| entry.holds_pair))
+    {
+        if let Some(slot) = number.get_mut(node) {
+            *slot = Some(order.len());
+        }
         order.push(node);
     }
     let holder = |mut node: Option<usize>| {
         while let Some(at) = node {
-            if number[at].is_some() {
-                return number[at];
+            if let Some(Some(id)) = number.get(at) {
+                return Some(*id);
             }
-            node = nodes[at].parent;
+            node = nodes.get(at).and_then(|entry| entry.parent);
         }
         None
     };
     let assemblies = order
         .iter()
-        .map(|&node| Assembly {
-            parent: holder(nodes[node].parent),
-            end: nodes[node].end,
+        .filter_map(|&node| {
+            let entry = nodes.get(node)?;
+            Some(Assembly {
+                parent: holder(entry.parent),
+                end: entry.end,
+            })
         })
         .collect();
     for record in &mut records {
-        record.assembly = record.assembly.and_then(|node| number[node]);
+        record.assembly = record
+            .assembly
+            .and_then(|node| number.get(node).copied().flatten());
     }
     Tree {
         records,

@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::sheet_metal_rule::typed;
+use super::prologue_fields::nullable_reference;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::design::{design_feature_family, DesignFeatureFamily};
@@ -76,13 +76,15 @@ pub(in crate::design) struct FixedScalarFrame<T = FiniteReal> {
     pub(in crate::design) value_offset: u64,
 }
 
-/// `Shell`, `SurfaceStitch`, `OffsetFaces`, `Sweep` and `Pipe`.
-const TYPED_SCALAR_OWNER_TYPES: [&str; 6] = [
+/// `Extrude`, `Shell`, `SurfaceStitch`, `OffsetFaces`, `Sweep`, `Thicken` and
+/// `Pipe`.
+const TYPED_SCALAR_OWNER_TYPES: [&str; 7] = [
     "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
     "E8063467-BC05-4688-8196-AECB90F0EFEE",
     "16722593-7399-4963-9EB3-656FE1949577",
     "D087EFE5-2D28-42E6-BB45-61739E7D0204",
     "FCBB1707-4450-46B3-9E65-0F61682EA8CA",
+    "BCE0AD0E-377B-4A37-9F4F-112D0DAFEAA1",
     cadmpeg_f3d_native::records::feature::path_features::pipe::PIPE_GUID,
 ];
 
@@ -123,15 +125,20 @@ pub(in crate::design) fn exact_fixed_scalar(
                 || slice(19, 24) != Some(&[1, 1, 0, 0, 0])
                 || !TYPED_SCALAR_OWNER_TYPES
                     .iter()
+                    .chain([&super::torus::TYPE_GUID])
                     .any(|guid| guid.eq_ignore_ascii_case(owner.1))
                 || repeated_owner != owner
                 || trailing_owner != owner
                 || companion_indices != [record_index.checked_add(1)?, record_index.checked_add(2)?]
-                || parameter.1 != "7A6A3D31-BE74-4E19-9115-20642944C2E4"
-                || !matches!(
-                    presentation.1,
-                    "6CCF41D5-40BE-48ED-A834-18F3EAED6C57" | "8C780195-72C0-4A56-A911-E43AB14357F2"
-                )
+                || !parameter
+                    .1
+                    .eq_ignore_ascii_case("7A6A3D31-BE74-4E19-9115-20642944C2E4")
+                || ![
+                    "6CCF41D5-40BE-48ED-A834-18F3EAED6C57",
+                    "8C780195-72C0-4A56-A911-E43AB14357F2",
+                ]
+                .iter()
+                .any(|guid| guid.eq_ignore_ascii_case(presentation.1))
                 || slice(typed_extrude_scalar::ZERO_RUN, typed_extrude_scalar::VALUE)
                     != Some(&[0; 4])
             {
@@ -195,12 +202,7 @@ pub(in crate::design::decode) fn marked_reference(bytes: &[u8], at: usize) -> Op
 }
 
 pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize) -> Option<u32> {
-    if bytes.get(at) != Some(&1)
-        || bytes.get(at.checked_add(5_usize)?..at.checked_add(11_usize)?)? != [0; 6]
-    {
-        return None;
-    }
-    View::u32_le_at(bytes, at.checked_add(1_usize)?)
+    cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, false)
 }
 
 /// The target of a reference, or `None` for a null reference.
@@ -255,14 +257,9 @@ impl Members<'_> {
     }
 
     pub(super) fn reference(&mut self) -> Option<Nullable> {
-        match self.0.u8()? {
-            0 => return Some(Nullable::Absent),
-            1 => {}
-            _ => return None,
-        }
-        let target = self.0.u32_le()?;
-        self.zeros(const { MARKED_REFERENCE_LEN - 5 })?;
-        Some(Nullable::Record(target))
+        let (target, len) = nullable_reference(self.0.unread(), 0, false)?;
+        self.0.skip(len)?;
+        Some(target.map_or(Nullable::Absent, Nullable::Record))
     }
 
     pub(super) fn run(&mut self) -> Option<Vec<u32>> {
@@ -327,16 +324,17 @@ pub(super) fn bind_typed_scope<T>(
     read: impl Fn(&DesignParameterScope) -> Option<T>,
     slot: impl for<'a> Fn(DesignScopePayloadMut<'a>) -> Option<&'a mut Option<T>>,
 ) {
-    for scope in scopes
-        .iter_mut()
-        .filter(|scope| scope.kind() == kind && typed(types, scope.record_index, guid, version))
-    {
+    for scope in scopes.iter_mut().filter(|scope| {
+        scope.kind() == kind && types.version_of(scope.record_index, guid) == Some(version)
+    }) {
         let value = read(scope);
         if let Some(slot) = slot(scope.payload_mut()) {
             *slot = value;
         }
     }
 }
+
+pub(super) const FACE_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
 pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = local_reference_len(false);
 
@@ -386,6 +384,7 @@ mod tests {
     const SWEEP_TYPE: &[u8; 36] = b"FCBB1707-4450-46B3-9E65-0F61682EA8CA";
     const PIPE_TYPE: &[u8; 36] = b"73615646-8752-4EE6-AD02-0B90804B7CD7";
     const STITCH_TYPE: &[u8; 36] = b"16722593-7399-4963-9EB3-656FE1949577";
+    const THICKEN_TYPE: &[u8; 36] = b"BCE0AD0E-377B-4A37-9F4F-112D0DAFEAA1";
 
     fn typed_scalar(owner_type: &[u8; 36]) -> Vec<u8> {
         let mut bytes = vec![0; typed_extrude_scalar::LEN];
@@ -414,7 +413,14 @@ mod tests {
 
     #[test]
     fn a_typed_fixed_scalar_belongs_to_a_scope_of_a_listed_type() {
-        for owner in [EXTRUDE_TYPE, SHELL_TYPE, STITCH_TYPE, SWEEP_TYPE, PIPE_TYPE] {
+        for owner in [
+            EXTRUDE_TYPE,
+            SHELL_TYPE,
+            STITCH_TYPE,
+            SWEEP_TYPE,
+            THICKEN_TYPE,
+            PIPE_TYPE,
+        ] {
             let bytes = typed_scalar(owner);
             let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
             let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
@@ -424,5 +430,13 @@ mod tests {
         let bytes = typed_scalar(b"00000000-0000-0000-0000-000000000000");
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
+    }
+
+    #[test]
+    fn a_typed_fixed_scalar_can_belong_to_a_torus() {
+        let bytes = typed_scalar(b"13BE0EF0-467B-4F5A-BFFB-E0976171B678");
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
+        assert_eq!(scalar.owner_record_index, Some(10));
     }
 }

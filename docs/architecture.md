@@ -102,11 +102,18 @@ Codecs with a geometry-depth fast path skip design work below `Design`:
 | `ir_version`, `command`, `generator` | Wire version (`"11"`), invoking subcommand name, and binary identifier. |
 | `status` | `"ok"`, `"refused"`, or `"failed"`, which exit `0`, `1`, and `2`. |
 | `error` | The message of an operational failure of `dump`, `convert`, or `edit` that has no typed refusal. |
-| `refusal` | `null` on success, or `{ stage, code, message, dialects?, target?, resource?, depth? }`. |
+| `refusal` | `null` on success, or `{ stage, code, message, dialects?, target?, resource?, depth?, detection?, format? }`. |
 | `input_path` | Optional canonical input path recorded on `check --report`. |
 | Command payload | Command-specific sections such as `summary`, `decode_report`, `check_report`, `export`, or `measure`. |
 
 Resource refusals report `code: "resource_limit"` with `resource: { dimension, reason, limit, used, requested, operation }`, where `dimension` is `input_bytes`, `decompressed_bytes`, `retained_bytes`, `entities`, or `recursion_depth`, and `reason` is `budget_exceeded` or `allocation_failed`. `--max-input-bytes` overrides the input-byte ceiling of `--limits`.
+
+Detection, selection, and inspection-admission refusals report `stage: "detect"` and exit `2` (`status: "failed"`):
+
+- `ambiguous_input`: multiple codecs tied at the strongest confidence; includes `detection: { confidence, candidates }`.
+- `unregistered_input_format`: the forced input format is absent from the catalog; includes `format`.
+- `unrecognized_input`: no codec recognized the input (and, outside `inspect`, it does not begin as CADIR JSON).
+- `unsupported_input_format`: `inspect` received a format it does not inspect; includes `format` (such as `"cadir"`).
 
 ```json
 {
@@ -136,7 +143,7 @@ Decoders return `DecodeReport`, which contains `DecodeTransfer` (tagged as `cont
 
 Encoders return `ExportReport`, which records the format ID, `target`, entity census, losses, notes, and `write_path`. The CLI reports the path the encoder took. The format lists below describe current capabilities, not a guarantee for every input or dialect:
 
-- `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES, SolidCraft).
+- `verbatim_replay`: unchanged retained source bytes (F3D, SLDPRT, IGES, SolidCraft, FreeCAD).
 - `patched`: retained source patched in place (F3D, SLDPRT, FreeCAD, SolidCraft).
 - `synthesized`: generated from neutral IR (F3D, SLDPRT, FreeCAD, IGES, CADIR, STEP, Rhino, SolidCraft, USD, XT).
 
@@ -190,7 +197,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |
 | `cadmpeg-codec-f3d` | Autodesk Fusion `.f3d`/`.f3z` decode, parallel member composition, patching, and synthesis. |
 | `cadmpeg-f3d-native` | Internal Autodesk Fusion `.f3d` native record, construction-history, identifier, byte-reading, and arena serialization types for `cadmpeg-codec-f3d`. |
-| `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
+| `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, replay, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
 | `cadmpeg-codec-iges` | IGES Fixed/Compressed ASCII and Binary decode, replay, and Fixed ASCII writing. |
 | `cadmpeg-codec-inventor` | Autodesk Inventor `.ipt`/`.iam` CFB/RSe, ASM/ACIS body, assembly, and design decode. |
 | `cadmpeg-codec-ironcad` | IronCAD `.ics` scene decode. |

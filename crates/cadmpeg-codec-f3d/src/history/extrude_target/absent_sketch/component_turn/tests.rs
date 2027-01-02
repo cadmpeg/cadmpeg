@@ -94,6 +94,83 @@ fn a_component_without_a_known_place_does_not_keep_the_normal() {
     assert!(!kept(3, &[occurrence(3, 70, SPUN)]));
 }
 
+/// What stays of one selection whose component an occurrence tips. The Extrude
+/// can store the untipped place of its component at the pick.
+fn remaining(cached_faces: Option<usize>, has_place: bool) -> Vec<SketchlessProfile> {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    use crate::test_support::extrusion::new_body;
+    use crate::test_support::streams_fixture::design_metastream;
+    use crate::test_support::zip_fixture::{design_stream_archive, with_scan};
+    use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+
+    let scope = DesignParameterScope::try_empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::Extrude,
+        10,
+    )
+    .unwrap();
+    let place = || DesignOccurrencePlace {
+        keys: Vec::new(),
+        placement: SPUN.try_into().unwrap(),
+    };
+    let profile = ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone()));
+    let mut extrusion = new_body(&scope, profile);
+    extrusion.profile_places = has_place.then(|| DesignProfilePlaces {
+        group_record_index: 5,
+        own: place(),
+        source: place(),
+    });
+    let mut selections = vec![SketchlessProfile {
+        scope_id: scope.id.clone(),
+        asset_guid: GUID.to_owned(),
+        is_foreign: false,
+        owner_text: "77".to_owned(),
+        normal: UP,
+        groups: Vec::new(),
+        cached_faces,
+        is_turned: false,
+    }];
+    let archive = design_stream_archive(
+        "FusionAssetName[Active]/Design1/BulkStream.dat",
+        &[],
+        &design_metastream(&[]),
+    );
+    with_scan(&archive, |scan| {
+        drop_turned(
+            scan,
+            &mut selections,
+            &Sources {
+                extrusions: std::slice::from_ref(&extrusion),
+                scopes: std::slice::from_ref(&scope),
+                types: &[],
+                naming_spaces: &[],
+                occurrences: &[occurrence(2, 10, TIPPED)],
+            },
+        )
+        .unwrap();
+    });
+    selections
+}
+
+#[test]
+fn a_selection_with_a_place_at_the_pick_does_not_follow_later_turns() {
+    assert_eq!(remaining(None, true).len(), 1);
+}
+
+#[test]
+fn a_turn_marks_a_selection_of_lost_faces_and_drops_another_one() {
+    let marks = |cached_faces, has_place| {
+        remaining(cached_faces, has_place)
+            .iter()
+            .map(|selection| selection.is_turned)
+            .collect::<Vec<_>>()
+    };
+    assert!(marks(None, false).is_empty());
+    assert_eq!(marks(Some(1), false), [true]);
+    assert_eq!(marks(Some(1), true), [false]);
+}
+
 #[test]
 fn a_place_at_the_pick_that_tips_the_component_turns_the_normal() {
     use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;

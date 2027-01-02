@@ -7,10 +7,10 @@ use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::records::identity::{located_references, located_references_at, Located};
 
-use super::point_direction::sole_start;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
+use super::shared_frames::FACE_SELECTION_TYPE_GUID;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
@@ -41,8 +41,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 const EPS_SCOPES_EXACT_RECTANGULAR_PATTERN_INSTANCES_E8: f64 = 1.0e-8;
 
 const EPS_SCOPES_SAME_TRANSFORM_BASIS_E10: f64 = 1.0e-10;
-
-const DIRECTION_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
 pub(super) fn exact_rectangular_pattern_construction(
     bytes: &[u8],
@@ -150,6 +148,7 @@ pub(super) fn linked_direction_losses(
     scope: &str,
     directions: &[patterns::DesignRectangularPatternDirection],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use crate::layout::circular_pattern_linked_axis_record as flagged;
     use crate::layout::circular_pattern_typed_linked_axis_record as typed_linked;
     use crate::layout::rectangular_pattern_direction_record as frame;
     use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_extent;
@@ -164,6 +163,10 @@ pub(super) fn linked_direction_losses(
         let (links, typed) = match end.checked_sub(start)? {
             linked::LEN | linked_extent::LEN => (
                 [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO],
+                false,
+            ),
+            flagged::LEN => (
+                [flagged::SELECTION_LINK_ONE, flagged::SELECTION_LINK_TWO],
                 false,
             ),
             typed_linked::LEN => (
@@ -329,15 +332,20 @@ fn selection_entity(
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record: u32,
 ) -> Option<patterns::DesignPatternAxisEntity> {
-    if stream_types.get(u64::from(record)) != Some((DIRECTION_SELECTION_TYPE_GUID, 1)) {
+    if stream_types.version_of(record, FACE_SELECTION_TYPE_GUID) != Some(1) {
         return None;
     }
-    let names_curve = match stream_types.get(u64::from(record.checked_add(3)?))? {
-        (TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0) => false,
-        (PATH_CURVE_IDENTITY_TYPE_GUID, 0) => true,
+    let identity = record.checked_add(3)?;
+    let version = |guid| stream_types.version_of(identity, guid);
+    let names_curve = match (
+        version(TRACKED_ENTITY_IDENTITY_TYPE_GUID),
+        version(PATH_CURVE_IDENTITY_TYPE_GUID),
+    ) {
+        (Some(0), _) => false,
+        (_, Some(0)) => true,
         _ => return None,
     };
-    let start = sole_start(bytes, records, record)?;
+    let start = records.sole_start(bytes, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let frame = parse_entity_selection_frame(bytes, record, u64::try_from(start).ok()?, class_tag)?;
     (frame.secondary.is_some() == names_curve).then(|| pattern_axis_entity(&frame))
@@ -465,6 +473,7 @@ fn exact_pattern_direction_frame(
         ) if circular_axis && unflagged() => 1,
         (circular::LEN, circular::CONTROL_VALUE) if circular_axis => 0,
         (linked_circular::LEN, circular::CONTROL_VALUE) if circular_axis && unflagged() => 1,
+        (linked_circular::LEN, 7 | 8 | 10) if !circular_axis && unflagged() => 1,
         (compact::LEN | linked_extent::LEN, 1..) if circular_axis => 0,
         (
             frame::LEN | compact::LEN | compact_extent::LEN | linked::LEN | linked_extent::LEN,
@@ -472,7 +481,7 @@ fn exact_pattern_direction_frame(
         ) if !circular_axis => 0,
         _ => return None,
     };
-    let circular_links = circular_axis && length == linked_circular::LEN;
+    let circular_links = length == linked_circular::LEN;
     let compact_spacing = length == compact::LEN;
     let linked_unflagged = length == linked_extent::LEN;
     let linked_record = length == linked::LEN || linked_unflagged;
@@ -1106,14 +1115,10 @@ fn exact_rectangular_pattern_distribution(
     let block_at = bodies_end.checked_sub(layout::ZERO_RUN)?;
     let mut untyped_body_references = 0_u32;
     for body in &bodies {
-        let is_browser_node =
-            stream_types
-                .get(u64::from(body.value))
-                .is_some_and(|(type_guid, _)| {
-                    type_guid.eq_ignore_ascii_case(
-                        cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-                    )
-                });
+        let is_browser_node = stream_types.is(
+            body.value,
+            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+        );
         if !is_browser_node {
             untyped_body_references = untyped_body_references.checked_add(1)?;
         }
@@ -1590,7 +1595,7 @@ fn exact_axis_entity(
     records: &IndexedRecordOffsets,
     record: u32,
 ) -> Option<patterns::DesignPatternAxisEntity> {
-    let start = sole_start(bytes, records, record)?;
+    let start = records.sole_start(bytes, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let at = u64::try_from(start).ok()?;
     let frame = parse_entity_selection_frame(bytes, record, at, class_tag).or_else(|| {
@@ -1875,15 +1880,8 @@ fn exact_circular_pattern_payload(
                 typed: cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, angle_at)
                     .is_some(),
             };
-            let ref_len = form.reference_len();
-            let widening = if ref_len >= PLAIN_REFERENCE_LEN {
-                ref_len.abs_diff(PLAIN_REFERENCE_LEN)
-            } else {
-                0_usize
-            };
-            let Some(axis_at) = start
-                .checked_add(prefix::AXIS)
-                .and_then(|at| at.checked_add(widening))
+            let Some(axis_at) =
+                start.checked_add(form.widened(prefix::AXIS, &[prefix::ANGLE_OWNER]))
             else {
                 continue;
             };
@@ -1892,9 +1890,8 @@ fn exact_circular_pattern_payload(
             {
                 continue;
             }
-            let Some(prefix_end) = widening
-                .checked_mul(2_usize)
-                .and_then(|delta| start.checked_add(prefix::LEN)?.checked_add(delta))
+            let Some(prefix_end) =
+                start.checked_add(form.widened(prefix::LEN, &[prefix::ANGLE_OWNER, prefix::AXIS]))
             else {
                 continue;
             };

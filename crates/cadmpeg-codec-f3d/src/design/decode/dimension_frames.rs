@@ -310,14 +310,15 @@ fn consecutive_reference_run(prefix: &[u8], at: usize) -> Option<(u32, u32, usiz
     Some((count, first, end))
 }
 
+const PAIRED_PREFIX_FORM: u32 = 2;
 const STANDARD_PREFIX_FORM: u32 = 3;
-const MINIMUM_GROUP_COUNT: u32 = 4;
+const MINIMUM_UNAMBIGUOUS_GROUP_COUNT: u32 = 4;
 
 pub(crate) fn one_reference_per_operand(
     prefix: &[u8],
     references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
 ) -> bool {
-    View::u32_le_at(prefix, 14) == Some(STANDARD_PREFIX_FORM)
+    is_standard_recipe_reference_frame(prefix)
         && cadmpeg_f3d_native::records::dimensions::reference_lanes(references).len()
             == references.len()
         && references
@@ -335,15 +336,15 @@ pub(crate) fn decode_recipe_references(
     let Some(prefix_offset) = prefix_offset.checked_add(u64_from_index(runs)) else {
         return Vec::new();
     };
-    match group_count {
-        2 => decode_paired_recipe_references(prefix, prefix_offset),
+    let named_form = match group_count {
+        PAIRED_PREFIX_FORM => decode_paired_recipe_references(prefix, prefix_offset),
         STANDARD_PREFIX_FORM => decode_standard_recipe_references(prefix, prefix_offset),
-        group_count if group_count >= MINIMUM_GROUP_COUNT => usize::try_from(group_count)
-            .ok()
-            .map_or_else(Vec::new, |group_count| {
-                decode_grouped_recipe_references(prefix, prefix_offset, group_count)
-            }),
         _ => Vec::new(),
+    };
+    if named_form.is_empty() {
+        decode_grouped_recipe_references(prefix, prefix_offset, index_from_u32(group_count))
+    } else {
+        named_form
     }
 }
 
@@ -522,6 +523,9 @@ fn grouped_recipe_operands(
     const GROUP_COUNT_WORD_SIZE: usize = 4;
     const MINIMUM_GROUP_SIZE: usize = GROUP_COUNT_WORD_SIZE + MINIMUM_PACKED_OPERAND_SIZE;
 
+    if group_count == 0 {
+        return None;
+    }
     let mut references = Vec::new();
     let mut at = grouped_recipe::LEN;
     let available = prefix.len().checked_sub(at)?;
@@ -569,10 +573,32 @@ fn grouped_recipe_operands(
 /// Whether a closing table with entries follows the groups of the grouped
 /// prefix `prefix`.
 pub(super) fn is_grouped_prefix_with_table(prefix: &[u8]) -> bool {
-    recipe_prefix_body(prefix)
-        .filter(|(_, _, groups)| *groups >= MINIMUM_GROUP_COUNT)
-        .and_then(|(body, _, groups)| grouped_recipe_operands(body, 0, index_from_u32(groups)))
-        .is_some_and(|operands| operands.has_table)
+    prefix_groups(prefix).is_some_and(|operands| operands.has_table)
+}
+
+/// Whether the groups of a grouped prefix, whatever their count, fill `prefix`.
+fn fills_groups(prefix: &[u8]) -> bool {
+    prefix_groups(prefix).is_some()
+}
+
+fn prefix_groups(prefix: &[u8]) -> Option<GroupedRecipeOperands> {
+    let (body, _, groups) = recipe_prefix_body(prefix)?;
+    grouped_recipe_operands(body, 0, index_from_u32(groups))
+}
+
+/// Whether `bytes` end with a grouped prefix that has no closing table.
+pub(super) fn ends_with_plain_grouped_prefix(bytes: &[u8]) -> bool {
+    /// The end of the zero bytes and the constant that precede the group count.
+    const HEADER_END: [u8; 10] = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+    const HEADER_END_AT: usize = grouped_recipe::GROUP_COUNT - HEADER_END.len();
+
+    let operands = || {
+        let at = memchr::memmem::rfind(bytes, &HEADER_END)?.checked_sub(HEADER_END_AT)?;
+        let body = bytes.get(at..)?;
+        let groups = View::u32_le_at(body, grouped_recipe::GROUP_COUNT)?;
+        grouped_recipe_operands(body, 0, index_from_u32(groups))
+    };
+    operands().is_some_and(|operands| !operands.has_table)
 }
 
 pub(in crate::design) fn is_paired_recipe_reference_frame(prefix: &[u8]) -> bool {
@@ -580,7 +606,7 @@ pub(in crate::design) fn is_paired_recipe_reference_frame(prefix: &[u8]) -> bool
 }
 
 pub(crate) fn is_grouped_recipe_reference_frame(prefix: &[u8]) -> bool {
-    matches!(recipe_prefix_body(prefix), Some((body, _, groups)) if groups >= MINIMUM_GROUP_COUNT
+    matches!(recipe_prefix_body(prefix), Some((body, _, groups)) if groups >= MINIMUM_UNAMBIGUOUS_GROUP_COUNT
         && !decode_grouped_recipe_references(body, 0, index_from_u32(groups)).is_empty())
 }
 
@@ -588,7 +614,7 @@ pub(crate) fn is_standard_recipe_reference_frame(prefix: &[u8]) -> bool {
     matches!(
         recipe_prefix_body(prefix),
         Some((_, _, STANDARD_PREFIX_FORM))
-    )
+    ) && !fills_groups(prefix)
 }
 
 fn recipe_prefix_body(prefix: &[u8]) -> Option<(&[u8], usize, u32)> {
@@ -851,9 +877,8 @@ fn tokenless_name_end(bytes: &[u8], at: usize, form: ClosingName) -> Option<usiz
     let references_end = references_at.checked_add(reference_count.checked_mul(4)?)?;
     let references = bytes.get(references_at..references_end)?;
     let end = references_end.checked_add(form.discriminator_len())?;
-    let discriminator = bytes.get(references_end..end)?;
     let is_name = references.chunks_exact(4).all(|word| word != [0; 4])
-        && discriminator.iter().all(|byte| *byte == 0);
+        && zeros_in(bytes, references_end..end);
     is_name.then_some(end)
 }
 
@@ -2087,11 +2112,7 @@ fn frame_owner(
     let operands = start.checked_add(24)?;
     let (paired, _) = paired_record(bytes, offsets, operands, record_index)
         .filter(|(paired, _)| *paired < end)?;
-    let reaches_paired = |run_end: usize| {
-        bytes
-            .get(run_end..paired)
-            .is_some_and(|rest| rest.iter().all(|byte| *byte == 0))
-    };
+    let reaches_paired = |run_end: usize| zeros_in(bytes, run_end..paired);
     sole((operands..paired).filter_map(|at| {
         let marked = marked_record_reference(bytes, at)
             .map(|owner| (owner, MARKED_REFERENCE_LEN))
@@ -2341,12 +2362,7 @@ fn parse_dimension_annotation_frame_with_offsets(
             };
             cursor = next;
         }
-        if !valid
-            || bytes
-                .get(cursor..paired_byte_offset)?
-                .iter()
-                .any(|byte| *byte != 0)
-        {
+        if !valid || !zeros_in(bytes, cursor..paired_byte_offset) {
             continue;
         }
         let mut operand_members = [0u32; 64];

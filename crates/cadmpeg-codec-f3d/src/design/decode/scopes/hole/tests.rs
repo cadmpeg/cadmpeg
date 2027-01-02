@@ -458,3 +458,78 @@ fn a_hole_accepts_a_lowercase_point_direction_type_guid() {
     types.insert(55, (lower.as_str(), 4));
     assert!(exact_hole_construction(&bytes, &records, &scope, &types).is_some());
 }
+
+#[test]
+fn a_hole_keeps_the_places_beside_an_unread_point_record_only_for_sketch_points() {
+    // The carrier reference type at this offset: 13 places one Hole on each
+    // sketch point, 19 is a face point whose rules read every location.
+    for (carrier, kept_records) in [(13_u32, &[70_u32][..]), (19, &[])] {
+        let (mut bytes, mut scope, position_at, _) = hole_point_stream_version(4);
+        bytes[position_at + 64..position_at + 68].copy_from_slice(&carrier.to_le_bytes());
+        // Record 71 is registered as point data and has no frame.
+        with_point_records(&mut scope, &mut bytes, &[(70, [0.3, 0.5, 0.7], 10)]);
+        scope
+            .try_edit(|draft| {
+                let mut values: Vec<u32> = draft.reference_members.values().copied().collect();
+                values.push(71);
+                draft.reference_members =
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(values);
+                draft.layout_fixture_frame();
+            })
+            .unwrap();
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let types = StreamTypes::from_iter([
+            (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
+            (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+            (71_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+        ]);
+        let hole = exact_hole_construction(&bytes, &records, &scope, &types).unwrap();
+        let kept = hole.locations.iter().map(|location| location.record_index);
+        assert_eq!(kept.collect::<Vec<_>>(), kept_records, "carrier {carrier}");
+    }
+}
+
+#[test]
+fn a_vertex_input_with_a_tracked_identity_names_a_design_record() {
+    const TRACKED: &str =
+        crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
+    const SELECTION: u32 = 90;
+    const IDENTITY: u32 = 92;
+    const POINT: u32 = 640;
+    let null_pair = [0; 2];
+    let (mut bytes, mut scope, position_at, _) = hole_point_stream_tail(4, &null_pair);
+    bytes[position_at..position_at + 24].fill(0);
+    bytes[position_at + 64..position_at + 68].copy_from_slice(&13_u32.to_le_bytes());
+    with_point_records(&mut scope, &mut bytes, &[(70, [0.3, 0.5, 0.7], 10)]);
+    let paired_header = bytes.len() - 11;
+    bytes.splice(paired_header..paired_header, null_pair);
+    indexed_header(&mut bytes, *b"379", SELECTION);
+    bytes.extend_from_slice(&[0; 10]);
+    crate::test_support::push_reference_u64(&mut bytes, u64::from(IDENTITY));
+    indexed_header(&mut bytes, *b"259", SELECTION);
+    indexed_header(&mut bytes, *b"261", IDENTITY);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&u64::from(POINT).to_le_bytes());
+    indexed_header(&mut bytes, *b"257", IDENTITY + 1);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let named = |identity_type: &str| {
+        let hole = exact_hole_construction(
+            &bytes,
+            &records,
+            &scope,
+            &StreamTypes::from_iter([
+                (55_u64, (POINT_DIRECTION_TYPE_GUID, 4)),
+                (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+                (u64::from(SELECTION), (super::FACE_SELECTION_TYPE_GUID, 1)),
+                (u64::from(IDENTITY), (identity_type, 0)),
+            ]),
+        )
+        .expect("a hole with its point record");
+        let [location] = hole.locations.as_slice() else {
+            panic!("one location")
+        };
+        location.vertex_record
+    };
+    assert_eq!(named(TRACKED), Some(POINT));
+    assert_eq!(named("11111111-2222-3333-4444-555555555555"), None);
+}

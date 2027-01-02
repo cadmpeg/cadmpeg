@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Retained-document serialization: the ZIP repack and the `Document.xml`
-//! patch.
+//! patch. [`target`] writes an unedited document as its source file.
 //!
 //! What to write is decided in [`target`], which is the one resolution gate this
 //! codec has. This module carries out what that gate settled. An edit the patch
 //! cannot hold stays as the source stores it, and a retained record the archive
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod brep;
+mod design;
 mod parametric;
 mod raw_member;
+mod reached;
 mod synthesis;
 pub(crate) mod target;
 mod topology;
@@ -214,17 +218,21 @@ fn write_seekable(
         "unsupported retained entries and unedited XML records were preserved".into(),
     ];
     Ok(WriteOutcome {
-        census: cadmpeg_ir::report::export::EntityCensus {
-            counts: resolution.ir().census(),
-            ..cadmpeg_ir::report::export::EntityCensus::new(
-                cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            )
-        },
+        census: census(resolution.ir()),
         losses,
         kept: dropped,
         omitted,
         notes,
     })
+}
+
+fn census(ir: &cadmpeg_ir::CadIr) -> cadmpeg_ir::report::export::EntityCensus {
+    cadmpeg_ir::report::export::EntityCensus {
+        counts: ir.census(),
+        ..cadmpeg_ir::report::export::EntityCensus::new(
+            cadmpeg_ir::report::export::CensusBasis::IrArenas,
+        )
+    }
 }
 
 /// Writes `xml` as `Document.xml` before the other archive entries.
@@ -355,7 +363,7 @@ impl Unheld {
                 .collect::<Vec<_>>()
         };
         let mut split = Self {
-            expected: Vec::with_capacity(written.len()),
+            expected: Vec::new(),
             emptied: BTreeSet::new(),
             omitted: Vec::new(),
             members: HashSet::new(),
@@ -1038,8 +1046,8 @@ fn patch_object_touches(
             if !object.is_touched()
                 || node
                     .attribute("Touched")
-                    .and_then(|value| value.parse::<i64>().ok())
-                    .is_some_and(|value| value != 0)
+                    .and_then(crate::native::parse_int_flag)
+                    == Some(true)
             {
                 continue;
             }

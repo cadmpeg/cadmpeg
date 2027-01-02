@@ -89,8 +89,8 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -323,6 +323,13 @@ impl ExactProfiles {
 
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
         self.word(lane, span, |walk| &walk.thin_walls)
+    }
+
+    /// Whether a thin specification in `span` of the lane `lane` holds the
+    /// dimension display of its cap ends.
+    pub(crate) fn wall_caps(&self, lane: &str, span: &std::ops::Range<usize>) -> bool {
+        let caps = self.slice(lane, |walk| &walk.wall_caps);
+        caps.iter().any(|at| span.contains(at))
     }
 
     pub(crate) fn combine_word(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
@@ -947,7 +954,7 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.thread_values, |held| {
             span.contains(&held.at)
         })
-        .copied()
+        .cloned()
     }
 
     /// The fixed face of the last object of the flat pattern `name`. A lane writes one object of it
@@ -969,6 +976,16 @@ impl ExactProfiles {
             .map(|(_, edge)| edge.as_ref())
             .collect::<Option<Vec<_>>>()?;
         (!edges.is_empty()).then_some(edges)
+    }
+
+    /// The hem edge chains that start in `span` of the lane `lane`, in stream order.
+    pub(crate) fn hem_chains(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, crate::carchive::references::Named)] {
+        let chains = self.slice(lane, |walk| &walk.hem_chains);
+        in_span(chains, span, |(start, _), at| *start < at)
     }
 
     pub(crate) fn thread(
@@ -1093,6 +1110,17 @@ impl ExactProfiles {
             Some((sketch, name.as_str()))
         });
         owned.collect()
+    }
+
+    /// Whether a sketch of the lane, where the walk reached its end, has the dimension object that
+    /// holds `offset`.
+    pub(crate) fn reads_dimension(&self, lane: &str, offset: u64) -> bool {
+        let sketches = self.walked_sketches(lane).into_iter().flatten();
+        let sketches = sketches.filter(|sketch| !sketch.origin);
+        let mut dimensions = sketches.flat_map(|sketch| &sketch.dimensions);
+        dimensions.any(|dimension| {
+            (u64_from_index(dimension.at)..u64_from_index(dimension.end)).contains(&offset)
+        })
     }
 
     /// Whether the record at `offset` of the lane is the head of an `sgSlot_c` object.
@@ -2002,7 +2030,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                 walked_texts,
                 lane,
                 start..end,
-                &sketch_id,
+                (&sketch_id, native_feature.source_value()),
                 &project_point,
                 texts,
             );
@@ -2102,6 +2130,7 @@ enum MarkerGeometryFailure {
 
 const MARKER_GEOMETRY_PLACEHOLDER: &str = "sldprt:marker-geometry:";
 pub(super) const DEGENERATE_LINE_PLACEHOLDER: &str = "sldprt:marker-geometry:degenerate-line";
+pub(super) const DEGENERATE_ARC_PLACEHOLDER: &str = "sldprt:marker-geometry:degenerate-arc";
 const ARC_POINTS_PLACEHOLDER: &str = "sldprt:marker-geometry:arc-points";
 
 fn marker_placeholder(geometry: &SketchGeometry) -> Option<&str> {
@@ -2234,6 +2263,7 @@ pub(crate) fn finalize_unread_marker_entities(
             "1" => ("line-or-circle", SldprtLossCode::SketchHandleUnresolved),
             "2" | "arc-points" => ("arc", SldprtLossCode::SketchHandleUnresolved),
             "degenerate-line" => ("line-or-circle", SldprtLossCode::SketchLineDegenerate),
+            "degenerate-arc" => ("arc", SldprtLossCode::SketchArcDegenerate),
             _ => continue,
         };
         let marker = entity
@@ -2249,6 +2279,11 @@ pub(crate) fn finalize_unread_marker_entities(
         losses.push(code.note(match code {
             SldprtLossCode::SketchLineDegenerate => format!(
                 "sketch {} entity {}: the two read endpoints of {role} handle {marker} coincide; the entity keeps its marker role",
+                entity.sketch,
+                entity.id()
+            ),
+            SldprtLossCode::SketchArcDegenerate => format!(
+                "sketch {} entity {}: the centre and the two ends of {role} handle {marker} coincide, so that the arc has no extent; the entity keeps its marker role",
                 entity.sketch,
                 entity.id()
             ),
@@ -2523,11 +2558,47 @@ fn walked_text_id(lane: &FeatureInputLane, at: usize) -> Option<SketchEntityId> 
     .ok()
 }
 
+/// The path of `text` of the sketch of the feature with the number `feature`, where each character
+/// has a position in the sketch.
+fn text_path(
+    text: &crate::carchive::reader::WalkedText,
+    feature: Option<u32>,
+    project: &dyn Fn([f64; 2]) -> Option<Point2>,
+) -> Option<crate::design_read::sketches::SketchTextPath> {
+    let crate::carchive::reader::WalkedEntity::SketchCurve {
+        sketch,
+        handle,
+        slot,
+    } = text.path.as_ref()?
+    else {
+        return None;
+    };
+    if feature != Some(*sketch) {
+        return None;
+    }
+    let placed = text.characters.iter().map(|character| {
+        let [x, y, _] = character.position;
+        let [right, up, _] = character.normal;
+        let (at, tip) = (project([x, y])?, project([x + right, y + up])?);
+        let (u, v) = (tip.u - at.u, tip.v - at.v);
+        let length = u.hypot(v);
+        let normal = Vector3::new(u / length, v / length, 0.0);
+        Some((at, FiniteVector3::new(normal)?))
+    });
+    let (characters, normals) = placed.collect::<Option<Vec<_>>>()?.into_iter().unzip();
+    Some(crate::design_read::sketches::SketchTextPath {
+        kind: super::relation_table::class_kind(handle)?,
+        slot: *slot,
+        characters,
+        normals,
+    })
+}
+
 fn place_walked_texts(
     walked: &[crate::carchive::reader::WalkedText],
     lane: &FeatureInputLane,
     span: std::ops::Range<usize>,
-    sketch: &SketchId,
+    (sketch, feature): (&SketchId, Option<u32>),
     project: &dyn Fn([f64; 2]) -> Option<Point2>,
     texts: &mut Vec<crate::design_read::sketches::SketchText>,
 ) {
@@ -2559,6 +2630,7 @@ fn place_walked_texts(
             content: text.content.clone(),
             format,
             anchor,
+            path: text_path(text, feature, project),
             outline: super::text_outline::curves(text, walked, project),
         });
     }
@@ -3046,7 +3118,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             walked_texts,
                             lane,
                             start..end,
-                            &sketch_id,
+                            (&sketch_id, native_feature.source_value()),
                             &|position: [f64; 2]| transform?.place_native(position),
                             texts,
                         );
@@ -4067,6 +4139,9 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             .and_then(|(walked, _)| {
                                 project_coordinates([walked.position[0], walked.position[1]])
                             });
+                    text.path = walked.and_then(|(walked, _)| {
+                        text_path(walked, native_feature.source_value(), &project_coordinates)
+                    });
                     text.outline = walked.and_then(|(walked, texts)| {
                         super::text_outline::curves(walked, texts, &project_coordinates)
                     });
@@ -4077,7 +4152,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 walked_texts,
                 lane,
                 start..end,
-                &sketch_id,
+                (&sketch_id, native_feature.source_value()),
                 &project_coordinates,
                 texts,
             );
@@ -5981,6 +6056,7 @@ mod detached_legacy_sketch_tests {
                 size,
             }),
             on_path,
+            path: None,
         };
         let mut exact = ExactProfiles::default();
         crate::test_support::carchive::walk_of(&mut exact, lane_id).texts = vec![

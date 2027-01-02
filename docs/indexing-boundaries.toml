@@ -1,0 +1,245 @@
+# SPDX-License-Identifier: Apache-2.0
+# Untrusted indexing boundary modules, read by the `indexing_boundaries`
+# rule of scripts/check-source-policy.py (docs/source-policy.md).
+#
+# Each crate table sets either:
+# - `modules = ["src/...", ...]`: sorted, unique crate-relative `.rs` paths that
+#   enable `clippy::indexing_slicing` for production code; or
+# - `exempt = "<reason>"`: non-empty reason the crate has no enforced boundary.
+
+require_all_crates = true
+
+[cadmpeg]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-asm]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-brep]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-check]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-3dxml]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-alibre]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-brep]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-brlcad]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-c3d]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-catia]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-catiav4]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-cgr]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-ckd]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-cocreate]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-creo]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-dgn]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-dwf]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-dwg]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-dxf]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-edrawings]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-f3d]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-fbx]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-freecad]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-idf]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-idx]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-ifc]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-iges]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-inventor]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-ironcad]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-jt]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-kompas]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-mjcf]
+exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
+
+[cadmpeg-codec-nwd]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-nx]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-onshape]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-openscad]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-plasticity]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-pln]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-prc]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-pvz]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-qif]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-rhino]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-rvt]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-sat]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-scdoc]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-shapr3d]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-skp]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-sldprt]
+modules = [
+    "src/swift.rs",
+]
+
+[cadmpeg-codec-slvs]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-solidcraft]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-solidedge]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-step]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-svg]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-topsolid]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-u3d]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-urdf]
+exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
+
+[cadmpeg-codec-usd]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-vda]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-vwx]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-wire]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-xt]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-codec-zw3d]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-container]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-core]
+modules = [
+    "src/decode/view.rs",
+]
+
+[cadmpeg-derive]
+exempt = "compile-time proc-macro crate; processes Rust TokenStream input only, no runtime file decoding"
+
+[cadmpeg-f3d-native]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-ir]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-jt]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-layout-tables]
+exempt = "test-only layout-table verifier with no src/ library or binary"
+
+[cadmpeg-lower]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-measure]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-mechanism]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-parasolid]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-pdf]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-protein]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-registry]
+exempt = "not yet migrated to clippy::indexing_slicing"
+
+[cadmpeg-tessellate]
+exempt = "not yet migrated to clippy::indexing_slicing"

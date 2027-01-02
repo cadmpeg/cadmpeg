@@ -12,6 +12,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -45,36 +46,6 @@ pub(crate) struct TimelineRun {
     pub(crate) items: HashMap<u64, u64>,
     pub(crate) leaders: HashMap<u32, u32>,
     pub(crate) operations: HashMap<u32, u32>,
-}
-
-pub(crate) fn authored_scope_ordinals_per_stream<'a>(
-    scopes: &'a [DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
-) -> Result<HashMap<(&'a str, u32), u64>, CodecError> {
-    let mut streams = HashMap::<&str, Vec<&DesignParameterScope>>::new();
-    for scope in scopes {
-        let stream = native_stream(&scope.id).unwrap_or(ids::DEFAULT_STREAM);
-        if !streams.contains_key(stream) {
-            streams.insert(stream, Vec::new());
-        }
-        streams
-            .get_mut(stream)
-            .ok_or_else(|| CodecError::malformed("authored stream index lost its key"))?
-            .push(scope);
-    }
-    let mut out = HashMap::new();
-    for stream_scopes in streams.into_values() {
-        for (key, ordinal) in
-            authored_scope_ordinals_for_stream(&stream_scopes, timelines)?.positions
-        {
-            if out.insert(key, ordinal).is_some() {
-                return Err(CodecError::Malformed(
-                    "Design scope record identity is not unique".into(),
-                ));
-            }
-        }
-    }
-    Ok(out)
 }
 
 /// The number of Position scopes without ordered references in each stream
@@ -113,7 +84,7 @@ fn without_unlisted_positions<'a>(
 
 pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     scopes: &[&'a DesignParameterScope],
-    timelines: &[DesignFeatureTimeline],
+    records: OrderRecords<'_>,
 ) -> Result<ScopeOrder<'a>, CodecError> {
     let mut out = HashMap::new();
     let mut datum_envelopes = HashMap::new();
@@ -157,7 +128,8 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     }
 
     let mut stream_timelines = Vec::new();
-    for timeline in timelines
+    for timeline in records
+        .timelines
         .iter()
         .filter(|timeline| native_stream(timeline.id()).unwrap_or(ids::DEFAULT_STREAM) == stream)
     {
@@ -279,6 +251,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     cadmpeg_f3d_native::records::feature::derived_base::take_owner_positions(
         stream,
         scopes,
+        records.bodies,
         &item_ordinals,
         &mut out,
     );

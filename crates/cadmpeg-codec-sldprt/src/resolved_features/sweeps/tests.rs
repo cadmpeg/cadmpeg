@@ -201,7 +201,7 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
 }
 
 fn read(input: &mut Input) -> (Vec<LossNote>, HashMap<String, SweepPath>) {
-    let mut losses = Vec::new();
+    let mut assumed = SweepAssumptions::default();
     let paths = sweeps(
         &input.nodes,
         std::slice::from_ref(&input.history),
@@ -211,10 +211,63 @@ fn read(input: &mut Input) -> (Vec<LossNote>, HashMap<String, SweepPath>) {
             entities: &mut input.entities,
             spatial_entities: &mut input.spatial_entities,
         },
-        &mut losses,
+        &mut assumed,
         &|_| None,
     );
-    (losses, paths)
+    (assumed.into_notes().collect(), paths)
+}
+
+/// Writes a cross-section child in the sweep, before its wire contact: a source record at each of
+/// `records`, its offset from the child's prefix and its source.
+fn put_section(input: &mut Input, records: &[(usize, u32)]) {
+    let name = input.lane.names.iter().find(|name| name.value == "sweep");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 16;
+    let mut section = Vec::new();
+    for class in ["moGeneralCurveRef_w", "moCompProfile_c"] {
+        section.extend_from_slice(&[0xff, 0xff, 1, 0]);
+        section.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
+        section.extend_from_slice(class.as_bytes());
+    }
+    let prefix = section.len();
+    section.extend_from_slice(&[0x2b, 0x80, 2]);
+    section.resize(prefix + 160, 0);
+    for (offset, source) in records {
+        let record = prefix + offset;
+        section[record..record + 4].copy_from_slice(&source.to_le_bytes());
+        section[record + 4..record + 8].copy_from_slice(&0x0102_0304u32.to_le_bytes());
+        for handle in [32, 36] {
+            section[record + handle..record + handle + 4]
+                .copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        }
+    }
+    for class in &mut input.lane.classes {
+        class.offset += u64::try_from(section.len()).unwrap();
+    }
+    input.lane.classes.push(FeatureInputClass {
+        id: "section".into(),
+        parent: input.lane.id.clone(),
+        ordinal: 0,
+        offset: u64::try_from(at).unwrap(),
+        name: "moGeneralCurveRef_w".into(),
+    });
+    let mut payload = input.lane.native_payload.to_vec();
+    payload.splice(at..at, section);
+    input.lane.native_payload = payload.into();
+}
+
+#[test]
+fn a_section_with_two_contradicting_sources_charges_the_earlier_one() {
+    for (second, charged) in [(11, false), (12, true)] {
+        let mut input = input(false, false);
+        put_section(&mut input, &[(41, 11), (85, second)]);
+        let losses = apply(&mut input);
+        let (code, text) = SweepAssumption::SectionContradicted.loss();
+        let stated = losses
+            .iter()
+            .filter(|note| note.code == code.kind() && note.message.contains(text))
+            .count();
+        assert_eq!(stated, usize::from(charged), "{losses:?}");
+    }
 }
 
 #[test]
@@ -242,7 +295,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
     };
     let point = sketch.point(2).unwrap();
     other.native_payload[point + 82..point + 90].copy_from_slice(&0.010f64.to_le_bytes());
-    let mut losses = Vec::new();
+    let mut assumed = SweepAssumptions::default();
     let paths = sweeps(
         &input.nodes,
         &[input.history],
@@ -252,7 +305,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
             entities: &mut input.entities,
             spatial_entities: &mut input.spatial_entities,
         },
-        &mut losses,
+        &mut assumed,
         &|_| None,
     );
     assert!(input.spatial_entities.is_empty());
@@ -301,7 +354,7 @@ fn a_configuration_path_that_differs_in_its_last_digits_is_the_same_path() {
         let at = sketch.point(2).unwrap() + 82;
         let stored = cadmpeg_core::decode::View::f64_le_at(&other.native_payload, at).unwrap();
         other.native_payload[at..at + 8].copy_from_slice(&(stored + 1.0e-14).to_le_bytes());
-        let mut losses = Vec::new();
+        let mut assumed = SweepAssumptions::default();
         let paths = sweeps(
             &input.nodes,
             &[input.history],
@@ -311,7 +364,7 @@ fn a_configuration_path_that_differs_in_its_last_digits_is_the_same_path() {
                 entities: &mut input.entities,
                 spatial_entities: &mut input.spatial_entities,
             },
-            &mut losses,
+            &mut assumed,
             &|_| None,
         );
         assert!(matches!(
@@ -394,7 +447,9 @@ fn configurations_that_disagree_on_the_twist_keep_the_path() {
 
 #[test]
 fn the_walk_states_the_twist_of_a_lane_whose_path_does_not_read() {
-    use crate::carchive::reader::{WalkedSweep, WalkedSweepCurve, WalkedSweepOptions};
+    use crate::carchive::reader::{
+        WalkedSweep, WalkedSweepCurve, WalkedSweepOptions, WalkedSweepSection,
+    };
     use cadmpeg_ir::scalar::Angle;
 
     let input = input(false, true);
@@ -409,7 +464,7 @@ fn the_walk_states_the_twist_of_a_lane_whose_path_does_not_read() {
     let stated = SweepTwist::Angle(Angle::HALF_TURN);
     crate::test_support::carchive::walk_of(&mut exact, &lane.id).sweeps = vec![WalkedSweep {
         name: sweep.name.clone(),
-        section: None,
+        section: WalkedSweepSection::Unread,
         path: None,
         chain: None,
         partial: false,

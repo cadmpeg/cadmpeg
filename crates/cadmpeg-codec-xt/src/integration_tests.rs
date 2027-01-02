@@ -814,6 +814,7 @@ fn null_owner_free_vertex_chain_is_kept() {
     );
 }
 
+mod computed_ranges;
 mod fin_curve_direction;
 mod mesh_body;
 mod ring_trims;
@@ -1177,4 +1178,38 @@ fn neutral_binary_user_fields_report_user_fields_loss_once() {
             .all(|loss| loss.code != XtLossCode::SourceBareStreamUnframed.kind()),
         "losses: {losses:?}"
     );
+}
+
+#[test]
+fn truncations_and_session_limits_never_panic() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let stream = cadmpeg_parasolid::test_support::transmit::transmit_header_of(
+        b": TRANSMIT FILE (partition) uf",
+        b"SCH_999_13006",
+        None,
+    );
+    let full = transmit_file("binary", "\n", &stream);
+    for cut in [
+        0_usize,
+        1,
+        8,
+        32,
+        full.len() / 2,
+        full.len().saturating_sub(1),
+    ] {
+        let slice = full.get(..cut).unwrap_or(&full);
+        drop(XtCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(decode(slice));
+    }
+
+    let mut strict = DecodeOptions::default();
+    strict.policy.limits.max_input_bytes = 0;
+    let err = XtCodec
+        .decode(&mut Cursor::new(&full), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
 }

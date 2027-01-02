@@ -1784,3 +1784,40 @@ fn ed5_pmi_diameter_partial_bounds_distinguished_from_untoleranced_and_round_tri
         .iter()
         .any(|l| l.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()));
 }
+
+#[test]
+fn an_author_holding_a_character_without_an_xml_form_is_written_without_it() {
+    let source_pkg = build_source_package();
+    let decoded = StepCodec::default()
+        .decode_root(
+            &mut Cursor::new(&source_pkg),
+            "assembly.stpx",
+            &DecodeOptions::default(),
+        )
+        .expect("decode source");
+    let writer = StepCodec {
+        options: StepWriteOptions {
+            author: "first\u{1}last".to_owned(),
+            xml: StepXmlWriteOptions {
+                standalone_xml: true,
+                ..StepXmlWriteOptions::default()
+            },
+            ..StepWriteOptions::default()
+        },
+    };
+    let plan = writer
+        .plan(
+            EncodeInput::new(decoded.ir(), None)
+                .with_target(TargetRequest::Explicit("step:ap242-domain-model-xml")),
+        )
+        .expect("plan standalone XML");
+    let mut bytes = Vec::new();
+    let report = plan.write_to(&mut bytes).expect("write standalone XML");
+    let text = std::str::from_utf8(&bytes).expect("utf8");
+    Document::parse(text).expect("the written document is well formed");
+    assert!(text.contains("firstlast"));
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "metadata.text-characters-omitted"));
+}

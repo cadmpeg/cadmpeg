@@ -201,6 +201,9 @@ jobs:
           # Verify Cargo.toml excludes and check non-excluded sources do not
           # reference excluded paths.
           python3 scripts/check-crate-package.py
+          # Advisory audit of multi-part codecs using container/expand/give_up_part
+          # APIs without DecodeContext::run_part (exits 0 until migration completes).
+          python3 scripts/check-part-isolation.py
           CHECKS
           if [ "$PROSE_ONLY" = true ]; then
             launch <<'CHECKS'
@@ -342,6 +345,11 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.changes.outputs.test_shards || '["workspace"]') }}
     steps:
+      - name: Set when the tests must end
+        # Ahead of the job's timeout, so that a kill names the running tests
+        # and the later steps run.
+        shell: bash
+        run: echo "CI_TESTS_END=$(($(date +%s) + 85 * 60))" >> "$GITHUB_ENV"
       - name: Require valid gate selection
         shell: bash
         run: test "${{ needs.changes.result }}" = success
@@ -797,8 +805,13 @@ jobs:
       CI_FULL: ${{ needs.changes.outputs.full }}
       CARGO_PROFILE_DEV_OPT_LEVEL: "1"
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
+      - name: Set when the tests must end
+        # Ahead of the job's timeout, so that a kill names the running tests
+        # and the later steps run.
+        shell: bash
+        run: echo "CI_TESTS_END=$(($(date +%s) + 145 * 60))" >> "$GITHUB_ENV"
       - name: Require valid gate selection
         shell: bash
         run: test "${{ needs.changes.result }}" = success
@@ -885,6 +898,12 @@ jobs:
           name: cargo-timing-${{ runner.os }}
           path: target/cargo-timings/cargo-timing.html
           if-no-files-found: ignore
+
+      - name: Set when the tests must end
+        # Ahead of the step's timeout, so that a kill names the running tests
+        # and the later steps run.
+        shell: bash
+        run: echo "CI_TESTS_END=$(($(date +%s) + 38 * 60))" >> "$GITHUB_ENV"
 
       - name: Unit and integration tests
         timeout-minutes: 40

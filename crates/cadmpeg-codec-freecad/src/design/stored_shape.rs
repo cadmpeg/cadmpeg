@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
-use cadmpeg_ir::topology::{Face, Sense};
+use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::transform::Transform;
 
 use crate::native::POSITION_TOLERANCE_MM as POSITION_TOLERANCE;
@@ -30,11 +30,10 @@ pub(super) fn outward_plane(
     let SolvedSurfaceGeometry::Plane(plane) = surface else {
         return None;
     };
-    let normal = match face.sense {
-        Sense::Forward => *plane.frame().axis(),
-        Sense::Reversed => plane.frame().axis().negated(),
-    };
-    Some((plane.origin().get(), normal))
+    Some((
+        plane.origin().get(),
+        face.sense.orient(*plane.frame().axis()),
+    ))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

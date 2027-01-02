@@ -711,7 +711,7 @@ fn compact_planar_line_reads_sub_resolution_z_noise_as_zero() {
         bytes
     };
     let noisy = line(1.0e-76);
-    let parsed = crate::design::decode::sketch::decode_compact_line(&noisy, 0)
+    let parsed = crate::design::decode::sketch::decode_compact_line(&noisy, 133, 0)
         .expect("line parse")
         .expect("noisy planar line");
     let SketchCurveGeometry::Line { start, .. } = parsed else {
@@ -729,7 +729,7 @@ fn compact_planar_line_reads_sub_resolution_z_noise_as_zero() {
 
     let non_planar = line(1.0e-3);
     assert!(
-        crate::design::decode::sketch::decode_compact_line(&non_planar, 0)
+        crate::design::decode::sketch::decode_compact_line(&non_planar, 133, 0)
             .expect("line parse")
             .is_none()
     );
@@ -753,7 +753,7 @@ fn compact_line_out_of_the_sketch_plane_keeps_its_z_components() {
         bytes
     };
     let stored = line([2.0 / 3.0, 1.0 / 3.0, -2.0 / 3.0]);
-    let parsed = crate::design::decode::sketch::decode_compact_line(&stored, 0)
+    let parsed = crate::design::decode::sketch::decode_compact_line(&stored, 133, 0)
         .expect("line parse")
         .expect("spatial line");
     let SketchCurveGeometry::Line {
@@ -771,7 +771,7 @@ fn compact_line_out_of_the_sketch_plane_keeps_its_z_components() {
 
     for contradicted in [[-2.0 / 3.0, -1.0 / 3.0, 2.0 / 3.0], [1.0, 0.0, 0.0]] {
         assert!(
-            crate::design::decode::sketch::decode_compact_line(&line(contradicted), 0)
+            crate::design::decode::sketch::decode_compact_line(&line(contradicted), 133, 0)
                 .expect("line parse")
                 .is_none()
         );

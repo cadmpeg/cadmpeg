@@ -15,13 +15,28 @@ const ROWS: [[f64; 4]; 4] = [
 ];
 
 fn fixture(operation_at: usize, marker: u8, position: u32) -> (Vec<u8>, DesignParameterScope) {
+    fixture_with(operation_at, marker, position, None)
+}
+
+/// A torus whose prefix references carry the type GUIDs `types`, where given.
+fn fixture_with(
+    operation_at: usize,
+    marker: u8,
+    position: u32,
+    types: Option<[&str; 4]>,
+) -> (Vec<u8>, DesignParameterScope) {
     let mut frame = vec![0; operation_at];
     frame.extend_from_slice(&2u32.to_le_bytes());
     frame.push(1);
-    for target in [50u32, 40, 45, 60] {
-        frame.push(1);
-        frame.extend_from_slice(&target.to_le_bytes());
-        frame.extend_from_slice(&[0; 6]);
+    for (ordinal, target) in [50u32, 40, 45, 60].into_iter().enumerate() {
+        match types {
+            Some(types) => crate::test_support::typed_local_reference(
+                &mut frame,
+                u64::from(target),
+                types[ordinal],
+            ),
+            None => crate::test_support::push_marked_reference(&mut frame, target),
+        }
     }
     frame.push(marker);
     if marker != 1 {
@@ -85,6 +100,33 @@ fn each_prefix_of_a_torus_reads_its_operation_and_references() {
         assert_eq!(torus.position, DesignTorusPosition::OnCenter);
         assert!(!torus.local_frame_assumed);
     }
+}
+
+#[test]
+fn a_torus_reads_prefix_references_that_carry_their_types() {
+    const OWNER: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
+    const PLACEMENT: &str = "7B6C3C2D-4096-4E6D-B225-699E8C2D9355";
+    const RESULT: &str = "36D375CD-1C90-477B-963B-02D1CF4D0BD3";
+    for (marker, transform) in [
+        (1, SketchPlacementMatrix::IDENTITY),
+        (0, ROWS.try_into().unwrap()),
+    ] {
+        let types = [OWNER, PLACEMENT, OWNER, RESULT];
+        let (bytes, scope) = fixture_with(25, marker, 1, Some(types));
+        let torus = read(&bytes, &scope).unwrap();
+        assert_eq!(torus.operation, DesignExtrudeOperation::Cut);
+        assert_eq!(torus.placement_record_index, 40);
+        assert_eq!(torus.major_diameter.get(), 2.0);
+        assert_eq!(torus.minor_diameter.get(), 0.4);
+        assert_eq!(torus.transform, transform);
+        assert_eq!(torus.position, DesignTorusPosition::Outside);
+    }
+    let lower = [OWNER, PLACEMENT, OWNER, RESULT].map(str::to_ascii_lowercase);
+    let types = std::array::from_fn(|ordinal| lower[ordinal].as_str());
+    let (bytes, scope) = fixture_with(25, 0, 1, Some(types));
+    assert!(read(&bytes, &scope).is_some());
+    let (bytes, scope) = fixture_with(25, 0, 1, Some([PLACEMENT, OWNER, OWNER, RESULT]));
+    assert_eq!(read(&bytes, &scope), None);
 }
 
 #[test]

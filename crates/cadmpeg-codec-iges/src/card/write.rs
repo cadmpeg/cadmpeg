@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writing of Fixed ASCII cards.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::{counted_string, CardWidth, CountedStringFault, CARD_WIDTH};
 use crate::error::malformed;
@@ -113,13 +114,15 @@ impl CardWriter {
     }
 
     pub(crate) fn parameters(&mut self, text: &[u8], owner: u32) -> Result<(), CodecError> {
-        let estimated = text
+        if text
             .len()
             .checked_div(PARAMETER_DATA_WIDTH)
             .and_then(|lines| lines.checked_add(1))
             .and_then(|lines| CARD_LINE_WIDTH.checked_mul(lines))
-            .ok_or_else(|| (self.fault)("Parameter Data reservation overflows"))?;
-        self.parameters.reserve(estimated);
+            .is_none()
+        {
+            return Err((self.fault)("Parameter Data reservation overflows"));
+        }
         lay_out(FreeFormat::Parameter, text, (b',', b';'), |data| {
             self.parameter(data, owner)
         })
@@ -155,12 +158,9 @@ impl CardWriter {
                 return Err((self.fault)("section count exceeds seven digits"));
             }
         }
-        let reserve = self
-            .parameters
-            .len()
-            .checked_add(CARD_LINE_WIDTH)
-            .ok_or_else(|| (self.fault)("Terminate card reservation overflows"))?;
-        self.leading.reserve_exact(reserve);
+        if self.parameters.len().checked_add(CARD_LINE_WIDTH).is_none() {
+            return Err((self.fault)("Terminate card reservation overflows"));
+        }
         self.leading.append(&mut self.parameters);
         push_card(&mut self.leading, &counts, b'T', &mut 0, self.fault)?;
         Ok(self.leading)

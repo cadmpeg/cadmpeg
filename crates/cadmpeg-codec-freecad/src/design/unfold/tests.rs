@@ -14,7 +14,8 @@ use cadmpeg_test_support::polyhedron::polyhedron;
 
 use super::*;
 use crate::design::operand::{ReadLinePick, ReadLink};
-use crate::native::{PropertyBody, PropertyFamily, RetainedXml};
+use crate::native::{PropertyBody, RetainedXml};
+use crate::property_type::PropertyFamily;
 use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 const WIDTH: f64 = 12.0;

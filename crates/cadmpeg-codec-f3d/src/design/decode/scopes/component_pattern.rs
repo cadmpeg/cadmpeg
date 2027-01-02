@@ -84,10 +84,7 @@ fn listing(bytes: &[u8], scope: &DesignParameterScope, types: &StreamTypes<'_>) 
     let mut steps = Vec::new();
     for _ in 0..counted(prologue, &mut at, reference_layout::LEN + 1)? {
         let step = local_target(prologue, &mut at, DERIVED_INSTANCE_RELATION_TYPE_GUID)?;
-        if !types
-            .get(u64::from(step))
-            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(DERIVED_INSTANCE_RELATION_TYPE_GUID))
-        {
+        if !types.is(step, DERIVED_INSTANCE_RELATION_TYPE_GUID) {
             return None;
         }
         // Flag `1` states the identity placement, and `0` precedes a matrix.

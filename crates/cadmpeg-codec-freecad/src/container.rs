@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `FCStd` archive scanning and physical byte accounting.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::native::unique_child_element;
 use cadmpeg_core::container::ContainerRole;
@@ -44,6 +46,8 @@ pub(crate) struct Persistence<'a> {
 
 pub(crate) struct UnreadableEntry<'a> {
     pub(crate) name: String,
+    /// The bytes of the member as the archive stores them.
+    pub(crate) stored: &'a [u8],
     part: Part<'a>,
     error: CodecError,
 }
@@ -221,7 +225,12 @@ pub(crate) fn scan<'a>(
             part = part.contained_in(Identity::new(containing).map_err(CodecError::malformed)?);
         }
         unreadable_names.insert(name.clone());
-        unreadable.push(UnreadableEntry { name, part, error });
+        unreadable.push(UnreadableEntry {
+            name,
+            stored: stored.window(),
+            part,
+            error,
+        });
         Ok(())
     };
     open_members(ctx, &archive, &mut accept)?;
@@ -274,7 +283,9 @@ fn open_members<'a>(
     };
     let workers = parallelism();
     for wave in wave_ranges(files, WAVE_ENTRIES, wave_bytes, weight) {
-        let wave_files = &files[wave];
+        let Some(wave_files) = files.get(wave) else {
+            continue;
+        };
         let mut inflated = ctx
             .commit_prefix(ctx.fork_each_with(
                 ForkOptions {
@@ -379,13 +390,15 @@ pub(crate) fn entry_records<'a>(
         readable.push((entry, bytes));
     }
     let built = Schedule::default().map(readable.len(), |at| {
-        let (entry, bytes) = readable[at];
+        let Some(&(entry, bytes)) = readable.get(at) else {
+            return Err(CodecError::malformed("FCStd entry index out of range"));
+        };
         let owners = references
             .get(entry.name.as_str())
             .map_or(&[][..], Vec::as_slice);
         let referenced_by = owners
             .iter()
-            .map(|&index| properties[index].id.clone())
+            .filter_map(|&index| properties.get(index).map(|prop| prop.id.clone()))
             .collect();
         let record = EntryRecord::new(
             crate::native::native_id("entry", &entry.name),
@@ -399,7 +412,7 @@ pub(crate) fn entry_records<'a>(
             None => record,
         })
     });
-    let mut records = Vec::with_capacity(built.len());
+    let mut records = Vec::new();
     for ((_, bytes), record) in readable.iter().zip(built) {
         ctx.retain_bytes(
             cadmpeg_core::decode::u64_from_index(bytes.len()),
@@ -568,9 +581,12 @@ pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
     let mut nodes = 1_u64;
     let mut objects = 0_u64;
     let mut envelope = None;
-    while offset < bytes.len() {
-        if bytes[offset] != b'<' {
-            let next = bytes[offset..]
+    while let Some((&byte, _)) = bytes.get(offset).zip(bytes.get(offset..)) {
+        let Some(rest) = bytes.get(offset..) else {
+            break;
+        };
+        if byte != b'<' {
+            let next = rest
                 .iter()
                 .position(|byte| *byte == b'<')
                 .map_or(Some(bytes.len()), |delta| offset.checked_add(delta))?;
@@ -578,7 +594,6 @@ pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
             offset = next;
             continue;
         }
-        let rest = &bytes[offset..];
         if let Some((prefix, suffix)) = [
             (b"<!--".as_slice(), b"-->".as_slice()),
             (b"<![CDATA[".as_slice(), b"]]>".as_slice()),
@@ -588,7 +603,7 @@ pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
         .find(|(prefix, _)| rest.starts_with(prefix))
         {
             nodes = nodes.checked_add(1)?;
-            let tail = &rest[prefix.len()..];
+            let tail = rest.get(prefix.len()..)?;
             let end = tail
                 .windows(suffix.len())
                 .position(|window| window == suffix)?;
@@ -616,10 +631,11 @@ pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
             return None;
         }
         let end = scan_tag_end(bytes, name_end)?;
-        let name = bytes[name_start..name_end]
+        let raw_name = bytes.get(name_start..name_end)?;
+        let name = raw_name
             .rsplit(|byte| *byte == b':')
             .next()
-            .unwrap_or(&bytes[name_start..name_end]);
+            .unwrap_or(raw_name);
         if closing {
             depth = depth.checked_sub(1)?;
             if depth == 1 {
@@ -636,7 +652,8 @@ pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
             } else if depth == 2 && envelope == Some(name) {
                 objects = objects.checked_add(1)?;
             }
-            let self_closing = bytes[name_end..end]
+            let self_closing = bytes
+                .get(name_end..end)?
                 .iter()
                 .rev()
                 .find(|byte| !byte.is_ascii_whitespace())
@@ -807,7 +824,7 @@ pub(crate) fn is_exact_chain(spans: impl IntoIterator<Item = ByteSpan>, len: Opt
     spans.first().is_some_and(|span| span.start() == 0)
         && spans
             .windows(2)
-            .all(|pair| pair[0].end() == pair[1].start())
+            .all(|pair| matches!(pair, [left, right] if left.end() == right.start()))
         && len.is_none_or(|len| spans.last().is_some_and(|span| span.end() == len))
 }
 

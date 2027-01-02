@@ -53,7 +53,15 @@ pub(super) struct Stated {
     pub(super) histories: std::collections::BTreeMap<String, (String, super::session::RootWalk)>,
     pub(super) joints: Vec<ScopeJoint>,
     pub(super) linear_tolerances: std::collections::HashMap<String, f64>,
+    pub(super) replaced: Replaced,
 }
+
+/// The external definitions that the merge removed, each with the member
+/// definition that took its place.
+pub(super) type Replaced = std::collections::BTreeMap<
+    cadmpeg_ir::ids::ProductDefinitionId,
+    cadmpeg_ir::ids::ProductDefinitionId,
+>;
 
 pub(super) fn merge_archive(
     ctx: &DecodeContext<'_>,
@@ -96,6 +104,7 @@ pub(super) fn merge_archive(
         joints,
         linear_tolerances: std::collections::HashMap::new(),
         histories: std::collections::BTreeMap::new(),
+        replaced: Replaced::new(),
     };
     let merged = merger.merge(ir, report, fidelity, &table)?;
     merger.merge_derive_sources(ir, report, fidelity, followed)?;
@@ -103,6 +112,7 @@ pub(super) fn merge_archive(
         joints,
         linear_tolerances,
         histories,
+        replaced,
         ..
     } = merger;
     Ok((
@@ -112,6 +122,7 @@ pub(super) fn merge_archive(
             histories,
             joints,
             linear_tolerances,
+            replaced,
         },
     ))
 }
@@ -240,6 +251,7 @@ struct MergeSession<'r, 'a> {
     joints: Vec<ScopeJoint>,
     histories: std::collections::BTreeMap<String, (String, super::session::RootWalk)>,
     linear_tolerances: std::collections::HashMap<String, f64>,
+    replaced: Replaced,
 }
 
 impl MergeSession<'_, '_> {
@@ -251,7 +263,6 @@ impl MergeSession<'_, '_> {
         table: &XrefTable,
     ) -> Result<usize, CodecError> {
         let placements = member_placements(&parent_ir.model, table, None);
-        let placed_documents = placed_documents(&parent_ir.model);
         let mut member_roots = std::collections::BTreeMap::new();
         let session = self.session;
         self.hold_external(&session.model_root, &mut parent_report.losses);
@@ -316,10 +327,23 @@ impl MergeSession<'_, '_> {
             &posed,
             &mut parent_report.losses,
         )?;
-        let placed = self::placed_documents(&parent_ir.model);
-        parent_ir.model.product_definitions.retain(|definition| {
-            !placed_documents.contains(&definition.id) || placed.contains(&definition.id)
-        });
+        let placed = placed_documents(&parent_ir.model);
+        self.replaced
+            .retain(|document, _| !placed.contains(document));
+        let removed = self
+            .replaced
+            .keys()
+            .map(cadmpeg_ir::ids::ProductDefinitionId::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        if !removed.is_empty() {
+            parent_ir
+                .model
+                .product_definitions
+                .retain(|definition| !removed.contains(definition.id.as_str()));
+            parent_fidelity
+                .annotations
+                .retain_entities(|id| !removed.contains(id));
+        }
         parent_report
             .losses
             .retain(|loss| loss.code != F3dLossCode::SavedFreeEdgeBodyUnowned.kind());
@@ -468,7 +492,8 @@ impl MergeSession<'_, '_> {
                 .get(&placement.parent)
                 .and_then(|&pos| parent_ir.model.occurrences.get_mut(pos))
                 .ok_or_else(|| CodecError::malformed("missing F3Z placing occurrence"))?;
-            placing.prototype = member.definition;
+            let document = std::mem::replace(&mut placing.prototype, member.definition.clone());
+            self.replaced.insert(document, member.definition);
             self.instance_scopes
                 .insert(placement.parent.clone(), format!("f3d:{occurrence}"));
             self.stack.push(reference.relative_path.as_str().to_owned());
@@ -634,12 +659,17 @@ impl MergeSession<'_, '_> {
             }
             Some(ClassifiedMember::Unreadable(_)) => return Ok(None),
             Some(ClassifiedMember::Scanned { .. }) => {
-                match self
-                    .session
-                    .take_member(self.ctx, names.path, self.decoded, self.design)
-                {
+                match self.ctx.run_part(|| {
+                    self.session
+                        .take_member(self.ctx, names.path, self.decoded, self.design)
+                })? {
                     Ok(member) => return Ok(Some(member)),
-                    Err(error) if error.is_fatal() => return Err(error),
+                    Err(
+                        error @ CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit {
+                            dimension: cadmpeg_core::decode::ResourceDimension::RecursionDepth,
+                            ..
+                        }),
+                    ) => return Err(error),
                     Err(error) => self.scan.give_up_entry(
                         self.ctx,
                         names.path,
@@ -2198,7 +2228,6 @@ fn define_member(
         definition.part_number = part_number.or(definition.part_number.take());
         definition.description = description.or(definition.description.take());
         definition.storage = storage;
-        crate::tree::retarget_meshes(&mut ir.model, &crate::tree::file_root_id(), &id);
         return Ok(id);
     }
     ctx.charge_entities(1, "F3Z member product definition")?;
@@ -2209,7 +2238,6 @@ fn define_member(
     definition.part_number = part_number;
     definition.description = description;
     ir.model.product_definitions.push(definition);
-    crate::tree::retarget_meshes(&mut ir.model, &crate::tree::file_root_id(), &id);
     Ok(id)
 }
 
@@ -2217,6 +2245,9 @@ fn rescope_fidelity(
     mut fidelity: SourceFidelity,
     occurrence: &str,
 ) -> Result<SourceFidelity, CodecError> {
+    fidelity
+        .annotations
+        .retain_entities(|id| id != cadmpeg_f3d_native::ids::FILE_ROOT_DEFINITION_ID);
     fidelity.rescope(&|id| rescope(id, occurrence), &|stream| {
         Some(rescope_stream(stream, occurrence))
     })?;
@@ -2239,8 +2270,15 @@ fn occurrence_component(text: &str) -> String {
     cadmpeg_f3d_native::ids::identity_key_component(text).replace('/', "%2F")
 }
 
+/// The definitions of a document that [`define_member`] states as the one
+/// definition of the member.
+const OWN_DEFINITIONS: [&str; 2] = [
+    cadmpeg_f3d_native::ids::ARCHIVE_PRODUCT_DEFINITION_ID,
+    cadmpeg_f3d_native::ids::FILE_ROOT_DEFINITION_ID,
+];
+
 pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
-    if text == cadmpeg_f3d_native::ids::ARCHIVE_PRODUCT_DEFINITION_ID {
+    if OWN_DEFINITIONS.contains(&text) {
         let placing = occurrence.rsplit_once("/xref/").map(|(placing, _)| placing);
         return cadmpeg_f3d_native::ids::member_definition_id(placing, occurrence)
             .ok()
@@ -2312,20 +2350,15 @@ pub(super) fn rewrite_scheme_ids(
 }
 
 fn rescope_text(text: &str, occurrence: &str) -> Result<String, CodecError> {
-    use cadmpeg_f3d_native::ids::{ARCHIVE_PRODUCT_DEFINITION_ID, SCHEME_PREFIX};
+    use cadmpeg_f3d_native::ids::SCHEME_PREFIX;
     rewrite_scheme_ids(text, true, |full, head, after| {
-        if full.starts_with(ARCHIVE_PRODUCT_DEFINITION_ID) {
-            if let Some(definition) = rescope(ARCHIVE_PRODUCT_DEFINITION_ID, occurrence) {
+        if let Some(own) = OWN_DEFINITIONS.iter().find(|own| full.starts_with(**own)) {
+            if let Some(definition) = rescope(own, occurrence) {
                 let tail = definition
                     .strip_prefix(SCHEME_PREFIX)
                     .unwrap_or(&definition)
                     .to_owned();
-                return Some((
-                    ARCHIVE_PRODUCT_DEFINITION_ID
-                        .len()
-                        .checked_sub(SCHEME_PREFIX.len())?,
-                    tail,
-                ));
+                return Some((own.len().checked_sub(SCHEME_PREFIX.len())?, tail));
             }
         }
         if !after.starts_with('@') && !full.starts_with(crate::cam::MEMBER_SCOPE) {

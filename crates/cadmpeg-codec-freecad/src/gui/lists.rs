@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Color, material, and scalar lists in the side entries of view providers.
 
+use crate::property_type::MATERIAL_LIST_TAG;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::View;
@@ -77,7 +78,7 @@ pub(super) fn validate_gui_list_payloads(
                 let version = property
                     .values
                     .iter()
-                    .find(|value| value.tag == "MaterialList")
+                    .find(|value| value.tag == MATERIAL_LIST_TAG)
                     .and_then(|value| value.attributes.get("version"))
                     .map(|value| {
                         value.parse::<u32>().map_err(|_| {

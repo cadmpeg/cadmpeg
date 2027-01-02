@@ -494,6 +494,9 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             native_options.insert(name, NativeOption::Length(radius));
             reader.out.thin_corners.push(reader.feature.id.clone());
         }
+        if reader.context.read.wall_caps(record) && reader.closed_profile() != Some(false) {
+            reader.unread(CAP_ENDS);
+        }
     }
     if record.input_class.as_deref() == Some(GUSSET_CLASS) {
         let shape = reader.kept_dimensions().into_iter();
@@ -569,6 +572,7 @@ const GUSSET_CLASS: &str = "moGusset_c";
 
 const THIN_CUT: &str = "moCutThin_c";
 
+const CAP_ENDS: &str = "the cap ends of a hollow wall";
 const STARTS_AT: &str = "where an extrude starts";
 const ENDS_AT: &str = "the face an extrude ends at";
 
