@@ -27,6 +27,62 @@ pub fn projection_step(tangent: Vector3, residual: Vector3) -> Option<FiniteReal
     })
 }
 
+/// Scalar least-squares step along a finite nonzero tangent, using guarded
+/// plain `f64` arithmetic inside the normal-product range and falling back to
+/// `exact_small_dot` on cancellation or [`projection_step`] outside the range
+/// or on non-normal intermediate values.
+pub fn projection_step_plain(tangent: Vector3, residual: Vector3) -> Option<FiniteReal> {
+    if !tangent.is_finite() || !residual.is_finite() {
+        return None;
+    }
+    let (tx, ty, tz) = (tangent.x, tangent.y, tangent.z);
+    let (rx, ry, rz) = (residual.x, residual.y, residual.z);
+    let max_t = max_finite(max_finite(tx.abs(), ty.abs()), tz.abs());
+    if max_t == 0.0 {
+        return None;
+    }
+    let max_r = max_finite(max_finite(rx.abs(), ry.abs()), rz.abs());
+    if max_r == 0.0 {
+        return Some(FiniteReal::ZERO);
+    }
+    if (1.0e-100..=1.0e100).contains(&max_t) && (1.0e-100..=1.0e100).contains(&max_r) {
+        let t_sq = (tx * tx + ty * ty) + tz * tz;
+        if t_sq.is_normal() {
+            let p0 = tx * rx;
+            let p1 = ty * ry;
+            let p2 = tz * rz;
+            let normal_product =
+                |a: f64, b: f64, p: f64| a == 0.0 || b == 0.0 || p.abs() >= f64::MIN_POSITIVE;
+            if normal_product(tx, rx, p0)
+                && normal_product(ty, ry, p1)
+                && normal_product(tz, rz, p2)
+            {
+                let sum = (p0 + p1) + p2;
+                let scale = max_finite(max_finite(p0.abs(), p1.abs()), p2.abs());
+                if scale == 0.0 {
+                    return Some(FiniteReal::ZERO);
+                }
+                if sum.is_finite() && sum.abs() >= 1.0e-3 * scale {
+                    if let Some(q) = FiniteReal::new(sum / t_sq).filter(|q| q.get().is_normal()) {
+                        return Some(q);
+                    }
+                } else if let Some(exact_num) =
+                    crate::scalar::sum::exact_small_dot([tx, ty, tz], [rx, ry, rz], [p0, p1, p2])
+                {
+                    if exact_num.get() == 0.0 {
+                        return Some(FiniteReal::ZERO);
+                    }
+                    let q = exact_num.get() / t_sq;
+                    if q.is_normal() {
+                        return FiniteReal::new(q);
+                    }
+                }
+            }
+        }
+    }
+    projection_step(tangent, residual)
+}
+
 /// Pre-factored two-column normal-equation system for repeated solves against
 /// the same surface partial derivatives `(du, dv)`.
 #[derive(Clone, Copy, Debug)]
@@ -599,6 +655,94 @@ mod tests {
                 .map(FiniteReal::get),
             None
         );
+    }
+
+    #[test]
+    fn projection_step_plain_matches_exact_across_range_edges_and_cancellation() {
+        let edges = [
+            1.0e-100_f64.next_down(),
+            1.0e-100,
+            1.0e-100_f64.next_up(),
+            1.0e100_f64.next_down(),
+            1.0e100,
+            1.0e100_f64.next_up(),
+        ];
+        for t in edges {
+            for r in edges {
+                let tangent = Vector3::new(t, -0.5 * t, 0.25 * t);
+                let residual = Vector3::new(0.75 * r, r, -0.25 * r);
+                let exact = super::projection_step(tangent, residual).unwrap().get();
+                let plain = super::projection_step_plain(tangent, residual)
+                    .unwrap()
+                    .get();
+                assert!(
+                    (plain - exact).abs() <= 1.0e-12 * exact.abs(),
+                    "t={t:e} r={r:e}: exact={exact:e} plain={plain:e}"
+                );
+            }
+        }
+        let cases = [
+            // Subnormal mixed product falls back to exact sum.
+            (
+                Vector3::new(1.0, 1.0e-200, 0.0),
+                Vector3::new(0.0, 1.0e-120, 0.0),
+            ),
+            // Axis-orthogonal returns exact zero without fallback.
+            (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
+            // Cancelling orthogonal vectors return exact zero.
+            (Vector3::new(0.6, 0.8, 0.0), Vector3::new(-0.8, 0.6, 0.0)),
+            (Vector3::new(1.0, 2.0, 3.0), Vector3::new(4.0, -5.0, 2.0)),
+            // Nearly orthogonal vectors across the cancellation guard boundary.
+            (Vector3::new(0.6, 0.8, 0.0), Vector3::new(-0.8, 0.6, 1.0e-4)),
+            (
+                Vector3::new(1.0, 1.0, 1.0e-4),
+                Vector3::new(1.0, -1.0, 1.0e-4),
+            ),
+            (
+                Vector3::new(1.0, 1.0, 1.0e-8),
+                Vector3::new(1.0, -1.0, 1.0e-8),
+            ),
+            (
+                Vector3::new(1.0, 1.0, 1.0e-12),
+                Vector3::new(1.0, -1.0, 1.0e-12),
+            ),
+            (
+                Vector3::new(1.0, 1.0, 1.0e-15),
+                Vector3::new(1.0, -1.0, 1.0e-15),
+            ),
+            // Exact zero residual.
+            (Vector3::new(3.0, -4.0, 12.0), Vector3::new(0.0, 0.0, 0.0)),
+        ];
+        for (tangent, residual) in cases {
+            let exact = super::projection_step(tangent, residual).unwrap().get();
+            let plain = super::projection_step_plain(tangent, residual)
+                .unwrap()
+                .get();
+            let tol = 1.0e-12 * exact.abs();
+            assert!(
+                (plain - exact).abs() <= tol,
+                "t={tangent:?} r={residual:?}: exact={exact:e} plain={plain:e}"
+            );
+        }
+        // Quotient overflow, zero tangent, and non-finite inputs return None.
+        for (tangent, residual) in [
+            (
+                Vector3::new(1.0e-200, 0.0, 0.0),
+                Vector3::new(1.0e200, 0.0, 0.0),
+            ),
+            (Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
+            (
+                Vector3::new(f64::NAN, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            ),
+            (
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(f64::INFINITY, 0.0, 0.0),
+            ),
+        ] {
+            assert_eq!(super::projection_step(tangent, residual), None);
+            assert_eq!(super::projection_step_plain(tangent, residual), None);
+        }
     }
 
     #[test]

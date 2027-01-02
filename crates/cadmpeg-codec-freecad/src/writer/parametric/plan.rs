@@ -35,11 +35,11 @@ pub(super) struct Plan<'a> {
 }
 
 /// Why a history has no `FreeCAD` form.
-pub(super) struct Refused {
+pub(in crate::writer) struct Refused {
     /// The place of the refused feature in the timeline, or `None` where the
     /// history as a whole has no form.
-    pub(super) at: Option<usize>,
-    pub(super) error: CodecError,
+    pub(in crate::writer) at: Option<usize>,
+    pub(in crate::writer) error: CodecError,
 }
 
 pub(super) struct Step<'a> {

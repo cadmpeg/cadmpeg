@@ -20,7 +20,14 @@
 //! is typed by lexical form alone: every field stays one token, so record
 //! indexing and reference resolution hold for every record.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::bytes::take_at;
 use std::borrow::Cow;
@@ -235,7 +242,9 @@ pub fn text_header_start(bytes: &[u8]) -> usize {
 /// Whether `bytes` begins like a text ASM stream: an ASCII digit run (the
 /// save-format word) followed by a space.
 pub fn has_text_magic(bytes: &[u8]) -> bool {
-    let bytes = &bytes[text_header_start(bytes)..];
+    let Some(bytes) = bytes.get(text_header_start(bytes)..) else {
+        return false;
+    };
     let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
     digits >= 3 && bytes.get(digits) == Some(&b' ')
 }
@@ -266,7 +275,7 @@ struct FieldReader<'a> {
 
 impl<'a> FieldReader<'a> {
     fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len() && is_ws(self.bytes[self.pos]) {
+        while self.bytes.get(self.pos).is_some_and(|byte| is_ws(*byte)) {
             let Some(next) = self.pos.checked_add(1) else {
                 break;
             };
@@ -276,16 +285,15 @@ impl<'a> FieldReader<'a> {
 
     fn next_field(&mut self) -> Option<(usize, Cow<'a, str>)> {
         self.skip_ws();
-        if self.pos >= self.bytes.len() {
-            return None;
-        }
         let start = self.pos;
-        if matches!(self.bytes[self.pos], b'#' | b'{' | b'}') {
+        let &first = self.bytes.get(start)?;
+        if matches!(first, b'#' | b'{' | b'}') {
             self.pos = self.pos.checked_add(1)?;
         } else {
-            while self.pos < self.bytes.len()
-                && !is_ws(self.bytes[self.pos])
-                && !matches!(self.bytes[self.pos], b'#' | b'{' | b'}')
+            while self
+                .bytes
+                .get(self.pos)
+                .is_some_and(|byte| !is_ws(*byte) && !matches!(byte, b'#' | b'{' | b'}'))
             {
                 let Some(next) = self.pos.checked_add(1) else {
                     break;
@@ -297,7 +305,7 @@ impl<'a> FieldReader<'a> {
     }
 
     fn text(&mut self, start: usize, end: usize) -> Cow<'a, str> {
-        let raw = &self.bytes[start..end];
+        let raw = self.bytes.get(start..end).unwrap_or(&[]);
         match std::str::from_utf8(raw) {
             Ok(text) => Cow::Borrowed(text),
             Err(error) => {
@@ -343,7 +351,12 @@ impl<'a> FieldReader<'a> {
 
 fn header_line<'a>(bytes: &'a [u8], pos: &mut usize, what: &str) -> Result<&'a [u8], StreamError> {
     let start = *pos;
-    let end = bytes[start..]
+    let tail = bytes.get(start..).ok_or_else(|| StreamError {
+        format: StreamFormat::Text,
+        offset: start,
+        reason: format!("missing {what} line"),
+    })?;
+    let end = tail
         .iter()
         .position(|b| *b == b'\n')
         .and_then(|off| start.checked_add(off))
@@ -357,7 +370,11 @@ fn header_line<'a>(bytes: &'a [u8], pos: &mut usize, what: &str) -> Result<&'a [
         offset: end,
         reason: format!("{what} line offset overflow"),
     })?;
-    Ok(&bytes[start..end])
+    bytes.get(start..end).ok_or_else(|| StreamError {
+        format: StreamFormat::Text,
+        offset: start,
+        reason: format!("missing {what} line"),
+    })
 }
 
 fn header_int<T: std::str::FromStr>(
@@ -381,7 +398,7 @@ fn counted_string<'a>(
     at: usize,
     what: &str,
 ) -> Result<&'a [u8], StreamError> {
-    while *pos < line.len() && is_ws(line[*pos]) {
+    while line.get(*pos).is_some_and(|byte| is_ws(*byte)) {
         *pos = pos.checked_add(1).ok_or_else(|| StreamError {
             format: StreamFormat::Text,
             offset: at,
@@ -389,15 +406,16 @@ fn counted_string<'a>(
         })?;
     }
     let start = *pos;
-    while *pos < line.len() && line[*pos].is_ascii_digit() {
+    while line.get(*pos).is_some_and(u8::is_ascii_digit) {
         *pos = pos.checked_add(1).ok_or_else(|| StreamError {
             format: StreamFormat::Text,
             offset: at,
             reason: format!("header {what} offset overflow"),
         })?;
     }
-    let len: usize = std::str::from_utf8(&line[start..*pos])
-        .ok()
+    let len: usize = line
+        .get(start..*pos)
+        .and_then(|digits| std::str::from_utf8(digits).ok())
         .and_then(|digits| digits.parse().ok())
         .ok_or_else(|| StreamError {
             format: StreamFormat::Text,
@@ -431,12 +449,12 @@ fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, Str
         };
         at = next;
     }
-    let word_end = bytes[at..]
-        .iter()
-        .position(|byte| is_ws(*byte))
+    let word_end = bytes
+        .get(at..)
+        .and_then(|tail| tail.iter().position(|byte| is_ws(*byte)))
         .and_then(|offset| at.checked_add(offset))
         .unwrap_or(bytes.len());
-    match &bytes[at..word_end] {
+    match bytes.get(at..word_end).unwrap_or(&[]) {
         b"F" => {
             *pos = word_end;
             Ok(None)
@@ -461,7 +479,10 @@ fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, Str
             let ext_start = cursor
                 .checked_add(1)
                 .ok_or_else(|| error("offset overflow"))?;
-            let text = counted_string(&bytes[ext_start..], &mut offset, at, "header extension")
+            let ext_tail = bytes
+                .get(ext_start..)
+                .ok_or_else(|| error("has a malformed counted string"))?;
+            let text = counted_string(ext_tail, &mut offset, at, "header extension")
                 .map_err(|_| error("has a malformed counted string"))?;
             let text = std::str::from_utf8(text)
                 .map_err(|_| error("string is not valid UTF-8"))?
@@ -498,7 +519,7 @@ fn push_diagnostic(
 fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailure> {
     let header_start = *pos;
     *pos = pos
-        .checked_add(text_header_start(&bytes[*pos..]))
+        .checked_add(text_header_start(bytes.get(*pos..).unwrap_or(&[])))
         .ok_or_else(|| StreamError {
             format: StreamFormat::Text,
             offset: header_start,
@@ -516,12 +537,13 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
         }
         .into());
     }
-    let save_format_version = header_int(line1[0], at, "save format")?;
-    let record_count = header_int::<u32>(line1[1], at, "record count")
+    let [save_fmt_field, rec_count_field, entity_count_field, flags_field] = line1;
+    let save_format_version = header_int(save_fmt_field, at, "save format")?;
+    let record_count = header_int::<u32>(rec_count_field, at, "record count")
         .ok()
         .map(u64::from);
-    let entity_count = header_int(line1[2], at, "entity count")?;
-    let flags = header_int(line1[3], at, "flags")?;
+    let entity_count = header_int(entity_count_field, at, "entity count")?;
+    let flags = header_int(flags_field, at, "flags")?;
     let mut diagnostics = Vec::new();
     if at != header_start {
         push_diagnostic(
@@ -533,7 +555,7 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
             ),
         );
     }
-    if let Err(error) = header_int::<u32>(line1[1], at, "record count") {
+    if let Err(error) = header_int::<u32>(rec_count_field, at, "record count") {
         diagnostics.push(StreamDiagnostic {
             kind: StreamDiagnosticKind::Metadata,
             error,
@@ -570,7 +592,12 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
 
     let at = *pos;
     let line2_start = *pos;
-    let line2_end = bytes[line2_start..]
+    let line2_tail = bytes.get(line2_start..).ok_or_else(|| StreamError {
+        format: StreamFormat::Text,
+        offset: at,
+        reason: "missing product line".to_string(),
+    })?;
+    let line2_end = line2_tail
         .iter()
         .position(|b| *b == b'\n')
         .and_then(|off| line2_start.checked_add(off))
@@ -579,7 +606,13 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
             offset: at,
             reason: "missing product line".to_string(),
         })?;
-    let line2 = &bytes[line2_start..line2_end];
+    let line2 = bytes
+        .get(line2_start..line2_end)
+        .ok_or_else(|| StreamError {
+            format: StreamFormat::Text,
+            offset: at,
+            reason: "missing product line".to_string(),
+        })?;
     *pos = line2_end.checked_add(1).ok_or_else(|| StreamError {
         format: StreamFormat::Text,
         offset: line2_end,
@@ -623,7 +656,10 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
             }
         }
     }
-    if line2[cursor..].iter().any(|byte| !is_ws(*byte)) {
+    if line2
+        .get(cursor..)
+        .is_some_and(|tail| tail.iter().any(|byte| !is_ws(*byte)))
+    {
         diagnostics.push(StreamDiagnostic {
             kind: StreamDiagnosticKind::Metadata,
             error: StreamError {
@@ -642,13 +678,14 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
     let line3 = header_line(bytes, pos, "tolerance")?;
     let mut fields = line3.split(|b| is_ws(*b)).filter(|field| !field.is_empty());
     let line3: [Option<&[u8]>; 3] = std::array::from_fn(|_| fields.next());
+    let [units_field, resabs_field, resnor_field] = line3;
     let extra_fields = fields.next().is_some();
     let float = |field: Option<&[u8]>| -> Option<f64> {
         field
             .and_then(|field| std::str::from_utf8(field).ok())
             .and_then(|field| field.parse().ok())
     };
-    let units = match float(line3[0]).and_then(PositiveReal::new) {
+    let units = match float(units_field).and_then(PositiveReal::new) {
         Some(scale) => TextUnits::Declared(scale),
         None => {
             push_diagnostic(
@@ -677,8 +714,8 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
         }
         Ok(value)
     };
-    let resabs = tolerance(line3[1], "resabs")?;
-    let resnor = tolerance(line3[2], "resnor")?;
+    let resabs = tolerance(resabs_field, "resabs")?;
+    let resnor = tolerance(resnor_field, "resnor")?;
     let normalized_resabs_cm = resabs
         .and_then(|value| NonNegativeReal::new(resabs_cm(scale, value)))
         .filter(|value| value.get() > 0.0);
@@ -769,8 +806,8 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
     let mut legacy_cache_tail_records = 0usize;
     let mut removed = crate::sab::ExtendedBaseRemoval::default();
     let mut admitted_entities = 0_u64;
-    let mut prims: Vec<Prim> = Vec::with_capacity(32);
-    let mut tokens: Vec<Token> = Vec::with_capacity(32);
+    let mut prims: Vec<Prim> = Vec::new();
+    let mut tokens: Vec<Token> = Vec::new();
     'stream: loop {
         let table_complete = terminator.is_some()
             || record_count.is_some_and(|count| {
@@ -781,9 +818,9 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                         .is_some_and(|len| cadmpeg_core::decode::u64_from_index(len) >= count)
             });
         if let Some(next) = segments::next_header(bytes, reader.pos, table_complete) {
-            let unread_start = bytes[reader.pos..next]
-                .iter()
-                .position(|byte| !is_ws(*byte))
+            let unread_start = bytes
+                .get(reader.pos..next)
+                .and_then(|gap| gap.iter().position(|byte| !is_ws(*byte)))
                 .and_then(|offset| reader.pos.checked_add(offset))
                 .unwrap_or(next);
             let mut end = next;
@@ -791,7 +828,9 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                 Ok(header) => header,
                 Err(error) if error.is_refusal() => return Err(error),
                 Err(error) => {
-                    let layout = bytes[next..]
+                    let layout = bytes
+                        .get(next..)
+                        .unwrap_or(&[])
                         .split(|byte| is_ws(*byte))
                         .find(|word| !word.is_empty())
                         .and_then(|word| std::str::from_utf8(word).ok())
@@ -934,10 +973,10 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
 
         let record_tokens: std::sync::Arc<[Token]> = tokens.drain(..).collect();
         if prims.capacity() > 4096 {
-            prims = Vec::with_capacity(32);
+            prims = Vec::new();
         }
         if tokens.capacity() > 4096 {
-            tokens = Vec::with_capacity(32);
+            tokens = Vec::new();
         }
         records.push(Record {
             index: records.len(),
@@ -1024,7 +1063,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         plane_pcurves::convert(&mut records, &segment_scales).map_err(|index| {
             StreamFailure::NotImplemented(StreamError {
                 format: StreamFormat::Text,
-                offset: records[index].offset,
+                offset: records.get(index).map_or(0, |record| record.offset),
                 reason: TypeFailure::UnrepresentableLength.reason().to_string(),
             })
         })?;
@@ -1032,7 +1071,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         push_diagnostic(
             &mut framing,
             StreamDiagnosticKind::SharedPcurveUnit,
-            records[index].offset,
+            records.get(index).map_or(0, |record| record.offset),
             format_args!(
                 "pcurve or pole block is shared between a planar and a non-planar face; \
                  its unit is in conflict and the planar use stays unscaled"
@@ -1708,14 +1747,15 @@ fn bs_surface_block(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
     push_token!(cur, out, Token::Long(knots_u));
     push_token!(cur, out, Token::Long(knots_v));
     let mut poles = [0usize; 2];
-    for (direction, (knots, degree)) in [(knots_u, degree_u), (knots_v, degree_v)]
-        .into_iter()
-        .enumerate()
+    for (slot, (knots, degree)) in poles
+        .iter_mut()
+        .zip([(knots_u, degree_u), (knots_v, degree_v)])
     {
-        poles[direction] = spline_poles(cur, knots, degree, out)?;
+        *slot = spline_poles(cur, knots, degree, out)?;
     }
     let per_pole = 3_usize.checked_add(usize::from(rational))?;
-    let Some(total_poles) = poles[0].checked_mul(poles[1]) else {
+    let [u_poles, v_poles] = poles;
+    let Some(total_poles) = u_poles.checked_mul(v_poles) else {
         return cur.invalid_spline_count();
     };
     if cur
@@ -1894,11 +1934,8 @@ fn nullable_surface_flex(
                     Token::Vector3(vector) => Some(*vector),
                     _ => None,
                 })?;
-                push_token!(
-                    cur,
-                    out,
-                    Token::Double(major[0].hypot(major[1]).hypot(major[2]))
-                );
+                let [mx, my, mz] = major;
+                push_token!(cur, out, Token::Double(mx.hypot(my).hypot(mz)));
             } else {
                 take_slot(cur, Slot::DLen, out)?;
             }
@@ -2656,5 +2693,43 @@ mod tests {
             bs2_poles(&stream.records[9].tokens, 0),
             [1.0, 2.0, 3.0, 4.0]
         );
+    }
+
+    #[test]
+    fn bogus_declared_counts_and_truncated_sat_frames_never_panic() {
+        let huge_string = inch_stream("body $-1 -1 $-1 @999999999999 hi #\n");
+        assert!(matches!(
+            parse(&huge_string),
+            Err(super::StreamError {
+                format: super::StreamFormat::Text,
+                ..
+            })
+        ));
+
+        let huge_float_array = inch_stream(
+            "intcurve $-1 -1 $-1 forward { exact_int_cur full nubs 1 open 2 0 1 1 1 \
+             0 0 0 1 0 0 0 null_surface null_surface nullbs nullbs I I 999999999 0 0 0 \
+             I I } I I #\n",
+        );
+        drop(parse(&huge_float_array));
+
+        let huge_knots = inch_stream(
+            "spline $-1 -1 $-1 forward { exact_spl_sur full nubs 3 3 open open none none \
+             999999999 999999999 } I I I I #\n",
+        );
+        assert!(matches!(
+            parse(&huge_knots),
+            Err(super::StreamError {
+                format: super::StreamFormat::Text,
+                ..
+            })
+        ));
+
+        let full = inch_stream("point $-1 -1 $-1 1 2 3 #\n");
+        for len in 0..full.len() {
+            drop(parse(&full[..len]));
+            drop(super::parse_container(&full[..len]));
+            let _ = super::has_text_magic(&full[..len]);
+        }
     }
 }

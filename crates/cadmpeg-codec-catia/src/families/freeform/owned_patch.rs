@@ -584,7 +584,12 @@ pub(super) fn append(
             break;
         }
         for member in owners {
-            if let Some(patch) = fit(ir, surface, frame.byte_offset(), member, &boundary) {
+            if let Some(mut patch) = fit(ir, surface, frame.byte_offset(), member, &boundary) {
+                patch.sense_inferred |= sheet_members.contains_key(&key)
+                    && sheets
+                        .selection
+                        .as_ref()
+                        .is_some_and(|s| !s.all_hidden && s.source == key.0);
                 patches.push(patch);
             }
         }

@@ -372,7 +372,10 @@ pub(super) fn exact_joint_origin_frame(
             {
                 continue;
             }
-            let reference = marked_record_reference(bytes, start.checked_add(45_usize)?)?;
+            let Some(reference) = marked_record_reference(bytes, start.checked_add(45_usize)?)
+            else {
+                continue;
+            };
             let matrix_at = start.checked_add(60_usize)?;
             let Some(transform) = rigid_transform_at(bytes, matrix_at) else {
                 continue;

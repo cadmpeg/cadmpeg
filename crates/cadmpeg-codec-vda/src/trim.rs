@@ -4,6 +4,8 @@
 //! stitching / shell closure (`VDA-02`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -175,7 +177,9 @@ fn signed_polygon_area_uv(poly: &[[f64; 2]]) -> f64 {
     let mut sum = 0.0_f64;
     for i in 0..n {
         let next = i.checked_add(1).map_or(0, |v| if v == n { 0 } else { v });
-        sum += poly[i][0] * poly[next][1] - poly[next][0] * poly[i][1];
+        if let (Some(&[xi, yi]), Some(&[xn, yn])) = (poly.get(i), poly.get(next)) {
+            sum += xi * yn - xn * yi;
+        }
     }
     0.5 * sum
 }
@@ -191,8 +195,9 @@ fn point_in_polygon_uv(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
         return false;
     };
     for i in 0..n {
-        let [xi, yi] = poly[i];
-        let [xj, yj] = poly[prev_idx];
+        let (Some(&[xi, yi]), Some(&[xj, yj])) = (poly.get(i), poly.get(prev_idx)) else {
+            return false;
+        };
         let crosses = (yi > py) != (yj > py);
         if crosses {
             let denom = yj - yi;
@@ -231,22 +236,34 @@ fn validate_and_prepare_loops(input: &TrimmedFaceInput<'_>) -> Result<Vec<Prepar
         return Err("FACE declares no trimming loops".to_owned());
     }
     let surf = input.surf_ref;
-    let u_lo = surf.u_knots[0];
-    let u_hi = surf.u_knots[surf.nu];
-    let v_lo = surf.v_knots[0];
-    let v_hi = surf.v_knots[surf.nv];
+    let u_lo = *surf
+        .u_knots
+        .first()
+        .ok_or_else(|| "surface u_knots empty".to_owned())?;
+    let u_hi = *surf
+        .u_knots
+        .get(surf.nu)
+        .ok_or_else(|| "surface u_knots missing upper bound".to_owned())?;
+    let v_lo = *surf
+        .v_knots
+        .first()
+        .ok_or_else(|| "surface v_knots empty".to_owned())?;
+    let v_hi = *surf
+        .v_knots
+        .get(surf.nv)
+        .ok_or_else(|| "surface v_knots missing upper bound".to_owned())?;
     let uv_bounds = [[u_lo, u_hi], [v_lo, v_hi]];
     let uv_span = (u_hi - u_lo).max(v_hi - v_lo).max(1.0);
     let uv_domain_tol = 1.0e-5 * uv_span;
     let uv_close_tol = (1.0e-4 * uv_span).max(1.0e-5);
     let p3_close_tol = input.tolerance.max(1.0e-4);
 
-    let mut prepared_loops = Vec::with_capacity(input.loops.len());
+    let mut prepared_loops = Vec::new();
     for (lp_idx, loop_segs) in input.loops.iter().enumerate() {
         if loop_segs.is_empty() {
             return Err(format!("loop {lp_idx} is empty"));
         }
-        let mut prepared = Vec::with_capacity(loop_segs.len());
+        let mut prepared = Vec::new();
         for seg_spec in loop_segs {
             let cons = input
                 .cons_by_name
@@ -293,7 +310,7 @@ fn validate_and_prepare_loops(input: &TrimmedFaceInput<'_>) -> Result<Vec<Prepar
             let (p_end, _, _) = polynomial::eval_surf_and_partials(surf, uv_end[0], uv_end[1])?;
             let (p_mid, _, _) = polynomial::eval_surf_and_partials(surf, uv_mid[0], uv_mid[1])?;
 
-            let mut uv_samples = Vec::with_capacity(LOOP_SAMPLE_STEPS);
+            let mut uv_samples = Vec::new();
             let denom = f64_from_index(LOOP_SAMPLE_STEPS).unwrap_or(1.0);
             for step in 0..LOOP_SAMPLE_STEPS {
                 let frac = f64_from_index(step).unwrap_or(0.0) / denom;
@@ -324,13 +341,16 @@ fn validate_and_prepare_loops(input: &TrimmedFaceInput<'_>) -> Result<Vec<Prepar
             let next_i = i
                 .checked_add(1)
                 .map_or(0, |v| if v == count { 0 } else { v });
-            let uv_gap = uv_distance(prepared[i].uv_end, prepared[next_i].uv_start);
+            let (Some(curr_seg), Some(next_seg)) = (prepared.get(i), prepared.get(next_i)) else {
+                return Err(format!("loop {lp_idx} segment index out of range"));
+            };
+            let uv_gap = uv_distance(curr_seg.uv_end, next_seg.uv_start);
             if uv_gap > uv_close_tol {
                 return Err(format!(
                     "loop {lp_idx} is open in UV space between segment {i} and {next_i} (gap {uv_gap:.6})"
                 ));
             }
-            let p3_gap = prepared[i].p_end.distance(prepared[next_i].p_start);
+            let p3_gap = curr_seg.p_end.distance(next_seg.p_start);
             if p3_gap > p3_close_tol {
                 return Err(format!(
                     "loop {lp_idx} is open in 3D space between segment {i} and {next_i} (gap {p3_gap:.6})"
@@ -366,8 +386,8 @@ fn try_partner_3d_curve(
 ) -> Option<(cadmpeg_ir::geometry::nurbs::NurbsCurve, [f64; 2])> {
     let partner = cons.partner?;
     let curve = curve_by_name.get(&partner.curve_name)?;
-    let c_lo = cons.knots[0];
-    let c_hi = cons.knots[cons.segments.len()];
+    let c_lo = *cons.knots.first()?;
+    let c_hi = *cons.knots.get(cons.segments.len())?;
     let c_span = c_hi - c_lo;
     if !c_span.is_finite() || c_span <= EPS_MIN_INTERVAL {
         return None;
@@ -466,7 +486,10 @@ pub(crate) fn try_lower_trimmed_face(
 
     // Determine outer loop (largest |signed area|) and verify inner containment.
     let mut outer_idx = 0_usize;
-    let mut best_area = prepared_loops[0].signed_area.abs();
+    let mut best_area = prepared_loops
+        .first()
+        .ok_or_else(|| "FACE declares no trimming loops".to_owned())
+        .map_or(0.0, |lp| lp.signed_area.abs());
     for (idx, lp) in prepared_loops.iter().enumerate().skip(1) {
         let mag = lp.signed_area.abs();
         if mag > best_area {
@@ -474,12 +497,17 @@ pub(crate) fn try_lower_trimmed_face(
             outer_idx = idx;
         }
     }
+    let Some(outer_poly) = prepared_loops.get(outer_idx).map(|lp| &lp.polygon_uv) else {
+        return Ok(Err("missing outer loop polygon".to_owned()));
+    };
     for (idx, lp) in prepared_loops.iter().enumerate() {
         if idx == outer_idx {
             continue;
         }
-        let sample = lp.polygon_uv[0];
-        if !point_in_polygon_uv(sample, &prepared_loops[outer_idx].polygon_uv) {
+        let Some(&sample) = lp.polygon_uv.first() else {
+            return Ok(Err(format!("loop {idx} has no UV samples")));
+        };
+        if !point_in_polygon_uv(sample, outer_poly) {
             return Ok(Err(format!(
                 "loop {idx} is not contained inside outer loop {outer_idx}"
             )));
@@ -501,9 +529,9 @@ pub(crate) fn try_lower_trimmed_face(
     let target_tol = (input.tolerance * TARGET_COMPOSE_TOL_SCALE)
         .clamp(TARGET_COMPOSE_TOL_MIN, TARGET_COMPOSE_TOL_MAX);
     let mut built_curves: Vec<Vec<(cadmpeg_ir::geometry::nurbs::NurbsCurve, [f64; 2])>> =
-        Vec::with_capacity(prepared_loops.len());
+        Vec::new();
     for lp in &prepared_loops {
-        let mut loop_curves = Vec::with_capacity(lp.segments.len());
+        let mut loop_curves = Vec::new();
         for seg in &lp.segments {
             let Some(cons) = input.cons_by_name.get(&seg.cons_name) else {
                 return Ok(Err(format!("missing CONS '{}'", seg.cons_name)));
@@ -575,13 +603,15 @@ pub(crate) fn try_lower_trimmed_face(
         .ok_or_else(|| CodecError::malformed("VDA trimmed face charge overflow"))?;
     ctx.charge_entities(u64_from_index(charge), "vda_trimmed_face")?;
 
-    let mut loop_ids = Vec::with_capacity(prepared_loops.len());
+    let mut loop_ids = Vec::new();
     let mut outer_loop_id: Option<LoopId> = None;
     let mut inner_loop_ids = Vec::new();
-    let mut coedge_infos = Vec::with_capacity(total_segs);
+    let mut coedge_infos = Vec::new();
     let mut global_seg_ord = 0_usize;
 
-    let interior_uv = mean_uv(&prepared_loops[outer_idx].polygon_uv);
+    let interior_uv = prepared_loops
+        .get(outer_idx)
+        .map_or([0.0, 0.0], |lp| mean_uv(&lp.polygon_uv));
 
     for (lp_idx, (lp, lp_curves)) in prepared_loops.into_iter().zip(built_curves).enumerate() {
         let lp_ord = body_ord
@@ -592,7 +622,7 @@ pub(crate) fn try_lower_trimmed_face(
         let seg_count = lp.segments.len();
 
         // Create shared corner vertices for this loop.
-        let mut corner_vtx_ids = Vec::with_capacity(seg_count);
+        let mut corner_vtx_ids = Vec::new();
         for i in 0..seg_count {
             let prev_i = if i == 0 {
                 seg_count
@@ -602,8 +632,12 @@ pub(crate) fn try_lower_trimmed_face(
                 i.checked_sub(1)
                     .ok_or_else(|| CodecError::malformed("VDA loop index underflow"))?
             };
-            let a = transform_point(input.pre_transform, lp.segments[prev_i].p_end);
-            let b = transform_point(input.pre_transform, lp.segments[i].p_start);
+            let (Some(prev_seg), Some(curr_seg)) = (lp.segments.get(prev_i), lp.segments.get(i))
+            else {
+                return Err(CodecError::malformed("VDA loop segment index out of range"));
+            };
+            let a = transform_point(input.pre_transform, prev_seg.p_end);
+            let b = transform_point(input.pre_transform, curr_seg.p_start);
             let avg = Point3::new(0.5 * (a.x + b.x), 0.5 * (a.y + b.y), 0.5 * (a.z + b.z));
             let Some(fp) = FinitePoint3::new(avg) else {
                 return Ok(Err("corner vertex is non-finite".to_owned()));
@@ -622,7 +656,7 @@ pub(crate) fn try_lower_trimmed_face(
             corner_vtx_ids.push(vtx_id);
         }
 
-        let mut coedge_ids = Vec::with_capacity(seg_count);
+        let mut coedge_ids = Vec::new();
         for (i, (seg, (nurbs_3d, range_3d))) in lp.segments.into_iter().zip(lp_curves).enumerate() {
             let seg_ord = body_ord
                 .checked_mul(65536)
@@ -637,11 +671,17 @@ pub(crate) fn try_lower_trimmed_face(
             let pcurve_id = ids::pcurve(seg_ord, "trim")?;
             let coedge_id = ids::coedge(seg_ord, "trim")?;
 
-            let start_vtx = corner_vtx_ids[i].clone();
+            let start_vtx = corner_vtx_ids
+                .get(i)
+                .cloned()
+                .ok_or_else(|| CodecError::malformed("VDA corner vertex missing"))?;
             let next_i = i
                 .checked_add(1)
                 .map_or(0, |v| if v == seg_count { 0 } else { v });
-            let end_vtx = corner_vtx_ids[next_i].clone();
+            let end_vtx = corner_vtx_ids
+                .get(next_i)
+                .cloned()
+                .ok_or_else(|| CodecError::malformed("VDA corner vertex missing"))?;
 
             ir.geometry.curves.push(Curve {
                 source_object: Some(ids::source_object(
@@ -830,7 +870,7 @@ fn sample_edge_points(
     let Some(p_start) = vertex_position(ir, start_vtx) else {
         return Ok(None);
     };
-    let mut pts = Vec::with_capacity(EDGE_VOLUME_STEPS);
+    let mut pts = Vec::new();
     pts.push(p_start);
     if let Some(curve_id) = edge.curve() {
         if let Some(curve) = ir.geometry.curves.iter().find(|c| &c.id == curve_id) {
@@ -881,7 +921,7 @@ fn compute_shell_signed_volume(
                 }
             }
         }
-        let mut rings = Vec::with_capacity(tf.loop_ids.len());
+        let mut rings = Vec::new();
         for lp_id in &tf.loop_ids {
             let Some(lp) = ir.geometry.loops.iter().find(|l| &l.id == lp_id) else {
                 return Ok(None);
@@ -1002,8 +1042,9 @@ pub(crate) fn stitch_top_records(
             )));
             continue;
         };
-        let f1 = &trimmed_faces[f1_idx];
-        let f2 = &trimmed_faces[f2_idx];
+        let (Some(f1), Some(f2)) = (trimmed_faces.get(f1_idx), trimmed_faces.get(f2_idx)) else {
+            continue;
+        };
         let (Some(c1_idx), Some(c2_idx)) = (
             find_matching_coedge(f1, cons1, *t1_start, *t1_end),
             find_matching_coedge(f2, cons2, *t2_start, *t2_end),
@@ -1021,8 +1062,9 @@ pub(crate) fn stitch_top_records(
             )));
             continue;
         }
-        let c1 = &f1.coedges[c1_idx];
-        let c2 = &f2.coedges[c2_idx];
+        let (Some(c1), Some(c2)) = (f1.coedges.get(c1_idx), f2.coedges.get(c2_idx)) else {
+            continue;
+        };
         let (Some(e1), Some(e2)) = (
             edge_ends_map.get(&c1.edge_id),
             edge_ends_map.get(&c2.edge_id),
@@ -1111,7 +1153,9 @@ pub(crate) fn stitch_top_records(
     for (i, v) in ir.geometry.vertices.iter().enumerate() {
         let root = disjoint_set::root(&mut vtx_parents, i);
         if root != i {
-            vtx_canon.insert(v.id.clone(), ir.geometry.vertices[root].id.clone());
+            if let Some(root_vtx) = ir.geometry.vertices.get(root) {
+                vtx_canon.insert(v.id.clone(), root_vtx.id.clone());
+            }
         }
     }
 
@@ -1130,12 +1174,11 @@ pub(crate) fn stitch_top_records(
     for (i, vertex) in ir.geometry.vertices.iter().enumerate() {
         let root = disjoint_set::root(&mut vtx_parents, i);
         if let Some(&slot) = point_slots.get(&vertex.point) {
-            corners
-                .entry(root)
-                .or_default()
-                .push(ir.geometry.points[slot].position().get());
-            if root == i {
-                vertex_slots.insert(root, slot);
+            if let Some(pt) = ir.geometry.points.get(slot) {
+                corners.entry(root).or_default().push(pt.position().get());
+                if root == i {
+                    vertex_slots.insert(root, slot);
+                }
             }
         }
     }
@@ -1145,12 +1188,15 @@ pub(crate) fn stitch_top_records(
             continue;
         };
         if let (Some(&slot), Some(mean)) = (vertex_slots.get(&root), FinitePoint3::new(mean)) {
-            let point = &mut ir.geometry.points[slot];
-            *point = Point::new(point.id.clone(), mean, None);
+            if let Some(point) = ir.geometry.points.get_mut(slot) {
+                *point = Point::new(point.id.clone(), mean, None);
+            }
         }
         if spread > ir.tolerances.linear.get() {
-            ir.geometry.vertices[root].tolerance =
-                PositiveReal::new(spread).map(PositiveLength::from_assigned_positive_real);
+            if let Some(vertex) = ir.geometry.vertices.get_mut(root) {
+                vertex.tolerance =
+                    PositiveReal::new(spread).map(PositiveLength::from_assigned_positive_real);
+            }
         }
     }
 
@@ -1158,8 +1204,18 @@ pub(crate) fn stitch_top_records(
     let mut dropped_edges: BTreeSet<EdgeId> = BTreeSet::new();
     for outcome in &stitched {
         let (f1_idx, c1_idx, f2_idx, c2_idx) = outcome.pair_ref;
-        let c1_id = &trimmed_faces[f1_idx].coedges[c1_idx].coedge_id;
-        let c2_id = &trimmed_faces[f2_idx].coedges[c2_idx].coedge_id;
+        let (Some(c1_id), Some(c2_id)) = (
+            trimmed_faces
+                .get(f1_idx)
+                .and_then(|f| f.coedges.get(c1_idx))
+                .map(|c| &c.coedge_id),
+            trimmed_faces
+                .get(f2_idx)
+                .and_then(|f| f.coedges.get(c2_idx))
+                .map(|c| &c.coedge_id),
+        ) else {
+            continue;
+        };
         dropped_edges.insert(outcome.drop_edge_id.clone());
 
         if let Some(co1) = ir.geometry.coedges.iter_mut().find(|c| &c.id == c1_id) {
@@ -1250,12 +1306,19 @@ pub(crate) fn stitch_top_records(
             continue;
         }
         let member_set: BTreeSet<usize> = member_indices.iter().copied().collect();
-        let canon_idx = member_indices[0];
-        let canon_body = trimmed_faces[canon_idx].body_id.clone();
-        let canon_shell = trimmed_faces[canon_idx].shell_id.clone();
+        let Some(&canon_idx) = member_indices.first() else {
+            continue;
+        };
+        let Some(canon_face) = trimmed_faces.get(canon_idx) else {
+            continue;
+        };
+        let canon_body = canon_face.body_id.clone();
+        let canon_shell = canon_face.shell_id.clone();
 
         for &idx in &member_indices {
-            let tf = &trimmed_faces[idx];
+            let Some(tf) = trimmed_faces.get(idx) else {
+                continue;
+            };
             if idx != canon_idx {
                 dropped_bodies.insert(tf.body_id.clone());
                 body_remap.insert(tf.body_id.clone(), canon_body.clone());
@@ -1273,8 +1336,18 @@ pub(crate) fn stitch_top_records(
         for outcome in &stitched {
             let (f1, c1, f2, c2) = outcome.pair_ref;
             if member_set.contains(&f1) && member_set.contains(&f2) {
-                let c1_id = trimmed_faces[f1].coedges[c1].coedge_id.clone();
-                let c2_id = trimmed_faces[f2].coedges[c2].coedge_id.clone();
+                let (Some(c1_id), Some(c2_id)) = (
+                    trimmed_faces
+                        .get(f1)
+                        .and_then(|f| f.coedges.get(c1))
+                        .map(|c| c.coedge_id.clone()),
+                    trimmed_faces
+                        .get(f2)
+                        .and_then(|f| f.coedges.get(c2))
+                        .map(|c| c.coedge_id.clone()),
+                ) else {
+                    continue;
+                };
                 adj.entry(f1)
                     .or_default()
                     .push((f2, c1_id.clone(), c2_id.clone()));
@@ -1303,20 +1376,26 @@ pub(crate) fn stitch_top_records(
                 disjoint_set::opposed_pair([(local, along(su)), (other, along(sv))])
             })
             .collect();
-        let flips = disjoint_set::flips(&vec![None; member_indices.len()], pairs);
+        let seeds: Vec<Option<bool>> = member_indices.iter().map(|_| None).collect();
+        let flips = disjoint_set::flips(&seeds, pairs);
         let orientable = !unstated && flips.conflicts.is_empty();
 
         if orientable {
             for (&f_idx, &should_flip) in member_indices.iter().zip(&flips.flipped) {
                 if should_flip {
-                    flip_face_orientation(ir, &trimmed_faces[f_idx].face_id);
+                    if let Some(tf) = trimmed_faces.get(f_idx) {
+                        flip_face_orientation(ir, &tf.face_id);
+                    }
                 }
             }
 
             // Check whether every edge in the shell is 2-manifold and oppositely oriented.
             let mut edge_uses: BTreeMap<EdgeId, Vec<Sense>> = BTreeMap::new();
             for &f_idx in &member_indices {
-                for lp_id in &trimmed_faces[f_idx].loop_ids {
+                let Some(tf) = trimmed_faces.get(f_idx) else {
+                    continue;
+                };
+                for lp_id in &tf.loop_ids {
                     if let Some(lp) = ir.geometry.loops.iter().find(|l| &l.id == lp_id) {
                         for cid in lp.coedges() {
                             if let Some(co) = ir.geometry.coedges.iter().find(|c| &c.id == cid) {
@@ -1329,15 +1408,19 @@ pub(crate) fn stitch_top_records(
             let closed_manifold = !edge_uses.is_empty()
                 && edge_uses
                     .values()
-                    .all(|senses| senses.len() == 2 && senses[0] != senses[1]);
+                    .all(|senses| matches!(senses.as_slice(), [s0, s1] if s0 != s1));
 
             if closed_manifold {
-                let comp_faces: Vec<&TrimmedFaceInfo> =
-                    member_indices.iter().map(|&i| &trimmed_faces[i]).collect();
+                let comp_faces: Vec<&TrimmedFaceInfo> = member_indices
+                    .iter()
+                    .filter_map(|&i| trimmed_faces.get(i))
+                    .collect();
                 if let Some(vol) = compute_shell_signed_volume(ctx, ir, &comp_faces)? {
                     if vol < 0.0 {
                         for &f_idx in &member_indices {
-                            flip_face_orientation(ir, &trimmed_faces[f_idx].face_id);
+                            if let Some(tf) = trimmed_faces.get(f_idx) {
+                                flip_face_orientation(ir, &tf.face_id);
+                            }
                         }
                     }
                     if let Some(body) = ir.geometry.bodies.iter_mut().find(|b| b.id == canon_body) {

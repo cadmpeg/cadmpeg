@@ -92,11 +92,15 @@ fn removed_face_selection(
 /// The wall offset of a `Shell` whose walls on both sides are equal, in
 /// millimetres.
 fn wall_offset(stored: &DesignShellOperation) -> Option<f64> {
-    let inside = stored.thickness.get();
+    let inside = stored.thickness?.get();
     stored
         .outside
         .as_ref()
-        .is_none_or(|outside| outside.thickness.get().to_bits() == inside.to_bits())
+        .is_none_or(|outside| {
+            outside
+                .thickness
+                .is_some_and(|thickness| thickness.get().to_bits() == inside.to_bits())
+        })
         .then_some(inside * MM_PER_CM)
 }
 
