@@ -462,8 +462,20 @@ pub(super) fn recover_mapped(
     }
     let mut restricted = edge.clone();
     restricted.curve = edge.curve.restricted(cut, 0.).ok()?;
-    if let PcurveGeometry::Nurbs { nurbs } = &mut restricted.pcurve {
-        *nurbs = nurbs.restricted(cut, 0.).ok()?;
+    // A previously trimmed spline still declares the old interval on its
+    // wrapper. Restrict the basis itself so that both curves end together.
+    let basis = match &edge.pcurve {
+        PcurveGeometry::Trimmed(trim)
+            if trim.same_sense() && trim.parameter_range().endpoints() == bounds =>
+        {
+            trim.basis()
+        }
+        geometry => geometry,
+    };
+    if let PcurveGeometry::Nurbs { nurbs } = basis {
+        restricted.pcurve = PcurveGeometry::Nurbs {
+            nurbs: nurbs.restricted(cut, 0.).ok()?,
+        };
     }
     if !fits_surface(&restricted, other) {
         return None;
@@ -565,7 +577,7 @@ mod tests {
             .expect("plane"),
         );
         let first = edge(vec![Point2::new(0., 0.), Point2::new(1., 0.)], true);
-        let recover = |y| {
+        let recover = |prior: &Use, y| {
             let mut second = first.clone();
             second.forward = false;
             second.inferred_accuracy = Some(super::super::InferredEdgeAccuracy {
@@ -573,16 +585,28 @@ mod tests {
                 bound_mm: 0.011,
                 stations: [Some(Point3::new(0.01, y, 0.)), None],
             });
-            recover_mapped(&first, &second, &patch, &peer)
+            recover_mapped(prior, &second, &patch, &peer)
         };
-        assert!(recover(0.002).is_none());
-        let (mapped, restricted) = recover(0.).expect("station on edge");
+        assert!(recover(&first, 0.002).is_none());
+        let (mapped, restricted) = recover(&first, 0.).expect("station on edge");
         let restricted = restricted.expect("trimmed peer");
         let range = restricted.curve.full_knot_endpoints();
         assert!((range[0] - 0.01).abs() <= GAP_MM);
         assert_eq!(mapped.curve.full_knot_endpoints(), range);
         assert_eq!(restricted.vertices, first.vertices);
         assert!(fits_surface(&restricted, &peer));
+
+        let mut wrapped = first.clone();
+        wrapped.pcurve = PcurveGeometry::Trimmed(
+            cadmpeg_ir::geometry::pcurve::TrimmedPcurve::try_new(
+                [0., 1.],
+                true,
+                Box::new(first.pcurve.clone()),
+            )
+            .expect("previously trimmed spline"),
+        );
+        let (_, other) = recover(&wrapped, 0.).expect("same station on trimmed basis");
+        assert_eq!(other.expect("trimmed peer").pcurve, restricted.pcurve);
     }
 
     #[test]
