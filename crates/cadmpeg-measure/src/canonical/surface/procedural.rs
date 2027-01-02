@@ -3,18 +3,22 @@
 //! first partials at `(u, v)` in the construction's own coordinates, mapped
 //! by the body placement.
 
+use std::sync::{Arc, OnceLock};
+
 use cadmpeg_ir::eval::foot::{
     definitely_farther, nearest_starts, surface_foot, FastNormFootJet, FootAxis, FootJet,
     FootSearch, NoisyFootJet,
 };
 use cadmpeg_ir::eval::swept::SweptSurface;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::{Chart, Partials};
 use crate::cached_values::Placement;
+use crate::canonical::column::{nurbs_curve_point_and_tangent_cached, CurveSpanCache};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
@@ -28,6 +32,60 @@ const PROCEDURAL_INVERSION_TRIALS: usize = 8;
 const MAX_PROCEDURAL_INVERSION_STARTS: usize = 4;
 
 #[derive(Debug, Clone, Copy)]
+pub(crate) struct DirectrixMap {
+    pub(crate) carrier_start: f64,
+    pub(crate) directrix_start: f64,
+    pub(crate) derivative: f64,
+    pub(crate) reversed: bool,
+}
+
+impl DirectrixMap {
+    fn apply(self, u: f64) -> Option<f64> {
+        let raw = (u - self.carrier_start).mul_add(self.derivative, self.directrix_start);
+        let t = if self.reversed { -raw } else { raw };
+        t.is_finite().then_some(t)
+    }
+
+    fn slope(self) -> f64 {
+        if self.reversed {
+            -self.derivative
+        } else {
+            self.derivative
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Sweep<'ir> {
+    pub(crate) directrix: &'ir NurbsCurve,
+    spans: OnceLock<CurveSpanCache>,
+    pub(crate) rate: Vector3,
+    pub(crate) map: Option<DirectrixMap>,
+}
+
+impl<'ir> Sweep<'ir> {
+    pub(crate) fn new(
+        directrix: &'ir NurbsCurve,
+        direction: Vector3,
+        placement: Placement,
+        map: Option<DirectrixMap>,
+    ) -> Option<Self> {
+        let rate = FiniteVector3::new(placement.vector(direction))?.get();
+        Some(Self {
+            directrix,
+            spans: OnceLock::new(),
+            rate,
+            map,
+        })
+    }
+
+    fn spans(&self) -> &CurveSpanCache {
+        self.spans
+            .get_or_init(|| CurveSpanCache::for_nurbs(self.directrix))
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct ProceduralChart<'ir> {
     pub(crate) surface: &'ir SurfaceId,
     pub(crate) placement: Placement,
@@ -36,6 +94,7 @@ pub(crate) struct ProceduralChart<'ir> {
     pub(crate) seed_counts: [u32; 2],
     pub(crate) clamps: [Option<[f64; 2]>; 2],
     pub(crate) linear_v: bool,
+    pub(crate) sweep: Option<Arc<Sweep<'ir>>>,
 }
 
 pub(super) fn skipped(failure: &MeasureFailure) -> bool {
@@ -49,7 +108,71 @@ pub(super) fn skipped(failure: &MeasureFailure) -> bool {
 }
 
 impl ProceduralChart<'_> {
+    pub(crate) fn swept(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Option<Partials>> {
+        let Some(sweep) = &self.sweep else {
+            return Ok(None);
+        };
+        if !u.is_finite() || !v.is_finite() {
+            return Ok(None);
+        }
+        if let Some([low, high]) = self.clamps[0] {
+            if u < low || u > high {
+                return Ok(None);
+            }
+        }
+        let t = match sweep.map {
+            Some(map) => {
+                let Some(t) = map.apply(u) else {
+                    return Ok(None);
+                };
+                t
+            }
+            None => u,
+        };
+        let mut local = None;
+        let Some((p, mut du)) = nurbs_curve_point_and_tangent_cached(
+            eval,
+            sweep.directrix,
+            t,
+            &self.placement,
+            sweep.spans(),
+            &mut local,
+        )?
+        else {
+            return Ok(None);
+        };
+        if let Some(map) = sweep.map {
+            let slope = map.slope();
+            du = Vector3::new(du.x * slope, du.y * slope, du.z * slope);
+            if !(du.x.is_finite() && du.y.is_finite() && du.z.is_finite()) {
+                return Ok(None);
+            }
+        }
+        let rate = sweep.rate;
+        let point = if v == 0.0 {
+            p
+        } else {
+            Point3::new(p.x + v * rate.x, p.y + v * rate.y, p.z + v * rate.z)
+        };
+        if !(point.x.is_finite() && point.y.is_finite() && point.z.is_finite()) {
+            return Ok(None);
+        }
+        Ok(Some(Partials {
+            point,
+            du,
+            dv: rate,
+        }))
+    }
+
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
+        if let Some(found) = self.swept(eval, u, v)? {
+            eval.charge(1)?;
+            return Ok(found);
+        }
+        self.by_id(eval, u, v)
+    }
+
+    fn by_id(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         eval.charge(1)?;
         super::eval_placed_partials(eval, &self.placement, |admission| {
             cadmpeg_ir::eval::model_surface_partials_by_id_plain(
@@ -93,7 +216,7 @@ impl ProceduralChart<'_> {
         seed: Option<[f64; 2]>,
         tolerance: f64,
     ) -> Measure<Option<[f64; 2]>> {
-        let chart = Chart::Procedural(*self);
+        let chart = Chart::Procedural(self.clone());
         if let Some(seed) = seed {
             if let Some(uv) = self.refine_with_chart(&chart, eval, point, seed, tolerance)? {
                 return Ok(Some(uv));

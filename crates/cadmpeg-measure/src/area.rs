@@ -319,6 +319,24 @@ fn inner_isoline(
     span_bases: Option<&[Option<SpanBasis>]>,
     mode: AreaMode,
 ) -> Measure<Option<(f64, f64)>> {
+    if let (false, Chart::Procedural(chart)) = (along_u, chart) {
+        let length = interval[1] - interval[0];
+        if length.is_finite() {
+            if let Some(partials) = chart.swept(eval, coord, 0.0)? {
+                let normal = partials.du.cross(partials.dv).norm();
+                let value = normal * length;
+                let normal_scale = partials.du.norm() * partials.dv.norm();
+                let error = 16.0
+                    * f64::EPSILON
+                    * (length.abs() * normal_scale
+                        + (interval[0].abs() + interval[1].abs()) * normal);
+                if value.is_finite() && error.is_finite() {
+                    eval.charge(1)?;
+                    return Ok(Some((value, error)));
+                }
+            }
+        }
+    }
     let column = Column::with_axis(eval, chart, along_u, coord, span_bases, Some(interval))?;
     isoline_area(
         eval,
