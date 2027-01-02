@@ -692,7 +692,7 @@ fn build_general_lifted_plan(
                     }
                 }
             }
-            let Some((mut lifted, fit_tolerance)) = super::standard_carriers::lift_pcurve_to_3d(
+            let Some((lifted, fit_tolerance)) = super::standard_carriers::lift_pcurve_to_3d(
                 ctx,
                 &pcurve_raw,
                 &eval_surface,

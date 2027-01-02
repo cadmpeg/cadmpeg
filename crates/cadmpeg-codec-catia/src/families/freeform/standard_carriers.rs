@@ -2059,7 +2059,7 @@ impl<'a> CarrierResolver<'a> {
         let mut directrix_arc = None;
         let Some((curve_3d, fit_tolerance)) = self.decode_3d_curve(
             (curve_index, curve_record),
-            v_range,
+            Some(v_range),
             &mut directrix_arc,
             refusal,
             depth,
@@ -2077,7 +2077,7 @@ impl<'a> CarrierResolver<'a> {
             directrix_pos: curve_record.byte_offset(),
             directrix_tag,
             directrix: curve_3d,
-            directrix_range: v_range,
+            directrix_range: Some(v_range),
             direction,
             u_bounds,
             solved,
@@ -2271,7 +2271,7 @@ impl<'a> CarrierResolver<'a> {
         let mut profile_arc = None;
         let Some((profile, fit_tolerance)) = self.decode_3d_curve(
             (profile_index, profile_record),
-            prof_bounds,
+            Some(prof_bounds),
             &mut profile_arc,
             refusal,
             depth,

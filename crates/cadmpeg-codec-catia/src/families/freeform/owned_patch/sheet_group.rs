@@ -780,7 +780,7 @@ impl Allocations {
     ) -> Option<Vec<(usize, usize, bool)>> {
         let index = self.index_of(group)?;
         let distance = backward_shell_distance(payload(bytes, &self.records[index])?)?;
-        let target = self.backward_target(index, distance)?;
+        let target = self.ending_before(self.after(index).checked_sub(distance)?)?;
         self.single_sheet_faces(bytes, target)
     }
 
