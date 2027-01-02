@@ -5,6 +5,8 @@
 //! `<SurfaceAttributes>` / `<LineAttributes>`).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
 use std::collections::BTreeMap;
@@ -587,7 +589,9 @@ fn parse_polygonal_rep(
     }
 
     let selected_idx = select_finest_lod(&lod_nodes);
-    let selected_lod = lod_nodes[selected_idx];
+    let Some(&selected_lod) = lod_nodes.get(selected_idx) else {
+        return;
+    };
     if let Some(omitted) = lod_nodes.len().checked_sub(1) {
         if omitted > 0 {
             losses.push(ThreeDxmlLossCode::TessellationLodOmitted.note(format!(
@@ -875,9 +879,16 @@ fn parse_positions(
         return None;
     }
 
-    let mut positions = Vec::with_capacity(values.len() / 3);
+    let mut positions = Vec::new();
+    if positions.try_reserve_exact(values.len() / 3).is_err() {
+        out.had_errors = true;
+        return None;
+    }
     for chunk in values.chunks_exact(3) {
-        let Some(point) = FinitePoint3::new(Point3::new(chunk[0], chunk[1], chunk[2])) else {
+        let &[x, y, z] = chunk else {
+            continue;
+        };
+        let Some(point) = FinitePoint3::new(Point3::new(x, y, z)) else {
             out.had_errors = true;
             losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
                 "`{label}` `<Positions>` contains non-finite vertex position"
@@ -932,9 +943,15 @@ fn parse_normals(
         return None;
     }
 
-    let mut normals = Vec::with_capacity(values.len() / 3);
+    let mut normals = Vec::new();
+    if normals.try_reserve_exact(values.len() / 3).is_err() {
+        out.had_errors = true;
+        return None;
+    }
     for chunk in values.chunks_exact(3) {
-        let (nx, ny, nz) = (chunk[0], chunk[1], chunk[2]);
+        let &[nx, ny, nz] = chunk else {
+            continue;
+        };
         let len_sq = nx * nx + ny * ny + nz * nz;
         if !len_sq.is_finite() || len_sq == 0.0 {
             out.had_errors = true;
@@ -998,9 +1015,16 @@ fn parse_uvs_2d(
         return None;
     }
 
-    let mut uvs = Vec::with_capacity(values.len() / 2);
+    let mut uvs = Vec::new();
+    if uvs.try_reserve_exact(values.len() / 2).is_err() {
+        out.had_errors = true;
+        return None;
+    }
     for chunk in values.chunks_exact(2) {
-        let Some(uv) = FinitePoint2::new(cadmpeg_ir::math::Point2::new(chunk[0], chunk[1])) else {
+        let &[u, v] = chunk else {
+            continue;
+        };
+        let Some(uv) = FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)) else {
             out.had_errors = true;
             return None;
         };
@@ -1108,10 +1132,12 @@ fn parse_face_children(
             if face_color.is_some() {
                 acc.has_face_colors = true;
             }
-            let mut group_tris = match end_tri.checked_sub(start_tri) {
-                Some(cap) => Vec::with_capacity(cap),
-                None => Vec::new(),
-            };
+            let mut group_tris = Vec::new();
+            if let Some(cap) = end_tri.checked_sub(start_tri) {
+                if group_tris.try_reserve_exact(cap).is_err() {
+                    return;
+                }
+            }
             for ord in start_tri..end_tri {
                 if let Ok(ord_u32) = u32::try_from(ord) {
                     group_tris.push(ord_u32);
@@ -1160,8 +1186,8 @@ fn decode_triangles_attr(
         if usize::try_from(idx).map_or(true, |v| v >= vertex_count) {
             xml::increment_u64(invalid_index_count);
             valid_triplet = false;
-        } else {
-            triplet[count] = idx;
+        } else if let Some(slot) = triplet.get_mut(count) {
+            *slot = idx;
         }
         let Some(next) = count.checked_add(1) else {
             count = 0;
@@ -1396,9 +1422,16 @@ fn parse_polyline_element(
         )));
         return;
     }
-    let mut points = Vec::with_capacity(scalars.len() / 3);
+    let mut points = Vec::new();
+    if points.try_reserve_exact(scalars.len() / 3).is_err() {
+        out.had_errors = true;
+        return;
+    }
     for chunk in scalars.chunks_exact(3) {
-        let Some(point) = FinitePoint3::new(Point3::new(chunk[0], chunk[1], chunk[2])) else {
+        let &[x, y, z] = chunk else {
+            continue;
+        };
+        let Some(point) = FinitePoint3::new(Point3::new(x, y, z)) else {
             out.had_errors = true;
             return;
         };

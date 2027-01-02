@@ -2,6 +2,8 @@
 //! Transfer of Solid Edge style libraries, body styles, face styles, and
 //! stored display meshes (`docs/formats/solidedge.md` §16).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -623,11 +625,10 @@ fn attach_cache(
         *state.cached_bodies.entry(body.clone()).or_default() |= level.inherits_body_style;
     }
 
-    let mut triangle_groups = Vec::with_capacity(level.grouped.len());
+    let mut triangle_groups = Vec::new();
     let mut bound_faces = BTreeSet::new();
     let mut unbound_faces = 0usize;
-    let mut group_links: Vec<(String, Option<FaceId>, Option<u32>)> =
-        Vec::with_capacity(level.grouped.len());
+    let mut group_links: Vec<(String, Option<FaceId>, Option<u32>)> = Vec::new();
     for (face_num, (tris, style_word)) in level.grouped {
         let source_id = format!("se-face-{face_num}");
         let mut group = TessellationTriangleGroup::new(Some(source_id.clone()), tris);
@@ -799,7 +800,9 @@ fn pad_truncated_cfb(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<Vec
         .checked_add(pad)
         .ok_or_else(|| CodecError::Malformed("padded cache size overflow".into()))?;
     let mut padded = ctx.alloc_filled(padded_len, 0u8, "pad truncated Solid Edge display cache")?;
-    padded[..bytes.len()].copy_from_slice(bytes);
+    if let Some(prefix) = padded.get_mut(..bytes.len()) {
+        prefix.copy_from_slice(bytes);
+    }
     Ok(Some(padded))
 }
 

@@ -725,6 +725,125 @@ fn a_cavity_of_the_body_is_no_hole_of_the_profile() {
     assert!(one(Case::new(Cut, -3.0, &[4, 4]), &before, &after).is_none());
 }
 
+/// A block with a square hole through it that is wider above the height `level`.
+fn stepped(level: i32) -> Vec<Face> {
+    let mut faces = block(10, [0, 9], [0, 9], [0, 9]);
+    faces[4].3.push(flat([2, 5], [2, 5], 0));
+    faces[5].3.push(flat([1, 7], [1, 7], 9));
+    faces.extend(walls(60, [2, 5], [2, 5], [0, level], false));
+    faces.extend(walls(70, [1, 7], [1, 7], [level, 9], false));
+    let floor = vec![flat([1, 7], [1, 7], level), flat([2, 5], [2, 5], level)];
+    faces.push((80 + i64::from(level), 2, true, floor));
+    faces
+}
+
+#[test]
+fn a_cut_that_starts_in_the_body_shows_its_profile_at_its_start() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    for length in [4.0, 6.0] {
+        for case in [Case::new(Cut, length, &[4]), cached_cut(length)] {
+            let read = one(case, &before, &pocketed(5)).unwrap();
+            assert_eq!(
+                corners(&read),
+                (5.0, vec![vec![rectangle([2.0, 5.0], [2.0, 5.0])]])
+            );
+            assert!(matches!(read.source, Source::EndFaces { met: false }));
+        }
+    }
+
+    let mut bored = block(10, [0, 9], [0, 9], [0, 9]);
+    bored[4].3.push(flat([2, 5], [2, 5], 0));
+    bored[5].3.push(flat([2, 5], [2, 5], 9));
+    bored.extend(walls(60, [2, 5], [2, 5], [0, 9], false));
+    let read = one(cached_cut(8.0), &bored, &stepped(6)).unwrap();
+    assert_eq!(
+        corners(&read),
+        (6.0, vec![vec![rectangle([1.0, 7.0], [1.0, 7.0])]])
+    );
+}
+
+#[test]
+fn the_start_of_a_cut_shows_no_profile_without_every_change_of_the_step() {
+    let body = block(10, [0, 9], [0, 9], [0, 9]);
+    for case in [Case::new(Cut, 3.0, &[4]), cached_cut(3.0)] {
+        assert!(one(case, &body, &pocketed(5)).is_none());
+    }
+
+    // The second lost face lies below another body, which its Cut passes.
+    let whole = block(90, [20, 29], [0, 9], [6, 9]);
+    let mut holed = whole.clone();
+    holed[4].3.push(flat([22, 25], [2, 5], 6));
+    holed[5].3.push(flat([22, 25], [2, 5], 9));
+    holed.extend(walls(100, [22, 25], [2, 5], [6, 9], false));
+    let read = |other: &[Face]| {
+        let two = Case {
+            cached_faces: Some(2),
+            ..cached_cut(4.0)
+        };
+        let before = [body.clone(), whole.clone()].concat();
+        let after = [pocketed(5), other.to_vec()].concat();
+        one(two, &before, &after).is_some()
+    };
+    assert!(read(&whole));
+    assert!(!read(&holed));
+}
+
+/// A Join of one lost face.
+fn cached_join(length: f64) -> Case {
+    Case {
+        groups: Vec::new(),
+        cached_faces: Some(1),
+        ..Case::new(Join, length, &[])
+    }
+}
+
+#[test]
+fn a_join_to_a_wall_of_the_body_shows_the_profile_of_a_lost_face() {
+    let (before, after) = (stepped(3), stepped(6));
+    for (length, plane) in [(3.0, 3.0), (5.0, 1.0)] {
+        let read = one(cached_join(length), &before, &after).unwrap();
+        assert_eq!(
+            corners(&read),
+            (
+                plane,
+                vec![vec![
+                    rectangle([1.0, 7.0], [1.0, 7.0]),
+                    rectangle([2.0, 5.0], [2.0, 5.0]),
+                ]]
+            )
+        );
+        assert!(matches!(read.source, Source::BoundedEnd));
+        assert!(read.loss().message.contains("farther into the body"));
+    }
+    for length in [2.0, -3.0] {
+        assert!(one(cached_join(length), &before, &after).is_none());
+    }
+    assert!(one(Case::new(Join, 3.0, &[4, 4]), &before, &after).is_none());
+    let turned = Case {
+        is_turned: true,
+        ..cached_join(3.0)
+    };
+    assert!(one(turned, &before, &after).is_none());
+}
+
+#[test]
+fn a_join_to_a_wall_needs_every_change_and_leaves_nothing_inside() {
+    let apart = block(90, [20, 22], [0, 3], [4, 5]);
+    let inside = block(90, [5, 6], [5, 6], [4, 5]);
+    let with = |mut faces: Vec<Face>, more: &[Face]| {
+        faces.extend_from_slice(more);
+        faces
+    };
+    let read = |before: &[Face], after: &[Face]| one(cached_join(5.0), before, after).is_some();
+    assert!(read(&with(stepped(3), &apart), &with(stepped(6), &apart)));
+    assert!(!read(&with(stepped(3), &apart), &stepped(6)));
+    assert!(!read(&stepped(3), &with(stepped(6), &apart)));
+    assert!(!read(
+        &with(stepped(3), &inside),
+        &with(stepped(6), &inside)
+    ));
+}
+
 /// A block with square holes from its top to its bottom.
 fn pierced(holes: &[([i32; 2], [i32; 2])]) -> Vec<Face> {
     let mut faces = block(10, [0, 9], [0, 9], [0, 9]);

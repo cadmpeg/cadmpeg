@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An opened design file: its encoding, its document, and its blob audit.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -40,12 +43,12 @@ impl<'a> Source<'a> {
             let package = Package::open(ctx, root)?;
             let (document, document_error) =
                 if *package.marker() != Marker::Drawing && package.contains(DOCUMENT_MEMBER) {
-                    match package
-                        .member(ctx, DOCUMENT_MEMBER)
-                        .and_then(|view| crate::document::parse(ctx, view))
-                    {
+                    match ctx.run_part(|| {
+                        package
+                            .member(ctx, DOCUMENT_MEMBER)
+                            .and_then(|view| crate::document::parse(ctx, view))
+                    })? {
                         Ok(document) => (Some(document), None),
-                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                         Err(error) => (None, Some(error)),
                     }
                 } else {
@@ -129,7 +132,7 @@ impl<'a> Source<'a> {
             let Some(package) = &self.package else {
                 continue;
             };
-            let check = match package.member(ctx, &reference.target) {
+            let check = match ctx.run_part(|| package.member(ctx, &reference.target))? {
                 Ok(view) => {
                     if cadmpeg_ir::hash::sha256_hex(view.window()) == blob.digest {
                         BlobCheck::Verified
@@ -137,7 +140,6 @@ impl<'a> Source<'a> {
                         BlobCheck::Mismatch
                     }
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(_) => BlobCheck::Unreadable,
             };
             if check != BlobCheck::Verified {

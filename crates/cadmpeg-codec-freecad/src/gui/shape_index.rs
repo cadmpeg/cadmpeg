@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bodies and indexed subelements of the displayed shapes.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -190,7 +191,7 @@ impl<'i> IdIndex<'i> {
     fn new(ids: impl Iterator<Item = &'i str>) -> Self {
         let mut first =
             HashMap::with_capacity_and_hasher(ids.size_hint().0, FastBuildHasher::default());
-        let mut keys = Vec::with_capacity(ids.size_hint().0);
+        let mut keys = Vec::new();
         for (index, id) in ids.enumerate() {
             first.entry(id).or_insert(index);
             keys.push((crate::native::id_key(id), index));

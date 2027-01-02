@@ -2,6 +2,8 @@
 //! Geometric sketch relation constraints (`docs/formats/solidedge.md` §5.5).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeSet;
 use std::f64::consts::FRAC_PI_2;
@@ -1026,8 +1028,8 @@ fn project_offset(
     let Some(count) = rows.len().checked_div(OFFSET_ENTRY_LEN) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let mut raw_pairs = Vec::with_capacity(count);
-    let mut all_sources = Vec::with_capacity(count);
+    let mut raw_pairs = Vec::new();
+    let mut all_sources = Vec::new();
     let mut sources = BTreeSet::new();
     let mut results = BTreeSet::new();
     let mut sketch_sources = 0usize;
@@ -1071,8 +1073,8 @@ fn project_offset(
             rctx.missing_operand_reason(&all_sources),
         ));
     }
-    let mut pairs = Vec::with_capacity(count);
-    let mut distances = Vec::with_capacity(count);
+    let mut pairs = Vec::new();
+    let mut distances = Vec::new();
     for &(src, dst) in &raw_pairs {
         let (Some((id_s, cs)), Some((id_d, cd))) =
             (rctx.sketch.curves.get(&src), rctx.sketch.curves.get(&dst))

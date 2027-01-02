@@ -193,18 +193,19 @@ fn transfer_shape(
     occurrences.extend(builder.occurrences);
     losses.extend(builder.losses);
     starts.keep_first(ir, payload, profile, losses);
-    retain_wire_owners(
-        &mut ir.geometry.shells[starts.shells..],
-        &ir.geometry.coedges[starts.coedges..],
-        profile,
-        losses,
-    );
-    let coedges = &mut ir.geometry.coedges[starts.coedges..];
-    radial_rings::link(coedges);
-    let referenced_pcurves = referenced_pcurve_ids(coedges);
-    retain_suffix(&mut ir.geometry.pcurves, starts.pcurves, |pcurve| {
-        referenced_pcurves.contains(&pcurve.id)
-    });
+    if let (Some(shells), Some(coedges)) = (
+        ir.geometry.shells.get_mut(starts.shells..),
+        ir.geometry.coedges.get(starts.coedges..),
+    ) {
+        retain_wire_owners(shells, coedges, profile, losses);
+    }
+    if let Some(coedges) = ir.geometry.coedges.get_mut(starts.coedges..) {
+        radial_rings::link(coedges);
+        let referenced_pcurves = referenced_pcurve_ids(coedges);
+        retain_suffix(&mut ir.geometry.pcurves, starts.pcurves, |pcurve| {
+            referenced_pcurves.contains(&pcurve.id)
+        });
+    }
     Ok(occurrences)
 }
 
@@ -316,7 +317,7 @@ fn keep_first_from<T: PartialEq>(
     let mut repeated = Vec::new();
     let appended = if start == 0 {
         let records = std::mem::take(arena);
-        *arena = Vec::with_capacity(records.len());
+        *arena = Vec::new();
         records
     } else {
         arena.split_off(start)

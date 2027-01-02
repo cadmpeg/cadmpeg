@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Working sheets from the drawing sheet group.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 use crate::assembly::{SiteDocuments, SITE_CLASSES};
 use crate::container::DocStreams;
 use crate::layout::{
@@ -468,7 +470,9 @@ fn views(
                     "document projection-angle preference is absent, invalid or conflicting",
                 ));
         }
-        let body = &object.bytes[crate::layout::object_frame::LEN..];
+        let Some(body) = object.bytes.get(crate::layout::object_frame::LEN..) else {
+            continue;
+        };
         let mut view = DrawingView::default();
         if let Some((product, _)) = models.get(&object.id) {
             view.shows.push(InstanceTarget::new(PmiTarget::Product {
@@ -494,7 +498,7 @@ fn views(
             }
         });
         let stated = related.or(direct);
-        let table = stated.or_else(|| paired.then(|| tables[ordinal]));
+        let table = stated.or_else(|| paired.then(|| tables.get(ordinal).copied()).flatten());
         if let Some(table) = table {
             if let Some(body) = table.bytes.get(crate::layout::object_frame::LEN..) {
                 if let Some((direction, x_direction)) = table_orientation(body) {
@@ -646,7 +650,7 @@ fn member_entries(
             )));
             break;
         };
-        if entry[member_entry::TAG] != member_entry::TAG_VALUE {
+        if entry.get(member_entry::TAG) != Some(&member_entry::TAG_VALUE) {
             losses.push(
                 Loss::DrawingMemberListUnread
                     .note(format!("entry {index} of a member list has an unread tag")),
@@ -1860,9 +1864,14 @@ fn annotations(
         sheets.sort();
         sheets.dedup();
         if sheets.is_empty() {
-            let slot = usize::from(class == BALLOON_CLASS);
-            if let Some(next) = unplaced[slot].checked_add(1) {
-                unplaced[slot] = next;
+            let [other, balloon] = &mut unplaced;
+            let count = if class == BALLOON_CLASS {
+                balloon
+            } else {
+                other
+            };
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
             } else {
                 losses.push(loss.note("unplaced annotation count overflows"));
             }
