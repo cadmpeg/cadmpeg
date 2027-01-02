@@ -30,7 +30,7 @@ use crate::om::feature_constructions::{
 };
 use crate::om::model_objects::{
     common_frame_datum_reference_index, extract_datum_reference_index, parse_datum_axis,
-    parse_datum_csys_object, parse_datum_plane, parse_model_point, parse_sketch_from_tol_csys,
+    parse_datum_csys_object, parse_datum_plane, parse_model_point, parse_sketch_from_new_sketch,
     point_feature_reference_index, resolve_unique_model, scan_om_sections, ExpressionObjectTable,
     ExtLinkTable, ModelObjectTable, OmSectionSpan, ResolvedSketch,
 };
@@ -199,13 +199,13 @@ impl ModelProjection {
                 else {
                     continue;
                 };
-                if let Some((tol_csys_oid, sketch)) =
+                if let Some((new_sketch_oid, sketch)) =
                     resolve_sketch(record, &ext_links, tables, length_scale, tolerances)
                 {
                     let mut note_owner = |oid: u32| {
                         insert_consistent(&mut curve_oid_to_sketch, oid, label_offset);
                     };
-                    note_owner(tol_csys_oid);
+                    note_owner(new_sketch_oid);
                     for entity in &sketch.entities {
                         note_owner(entity.object_id);
                     }
@@ -553,7 +553,7 @@ fn resolve_sketch(
     let (_, terminal) = field.into_positioned().last()?;
     let link = ext_links.get(terminal.token.value())?;
     let sketch = resolve_unique_model(tables, link.object_id, |table, idx| {
-        parse_sketch_from_tol_csys(table, idx, length_scale, tolerances)
+        parse_sketch_from_new_sketch(table, idx, length_scale, tolerances)
     })?;
     Some((link.object_id, sketch))
 }

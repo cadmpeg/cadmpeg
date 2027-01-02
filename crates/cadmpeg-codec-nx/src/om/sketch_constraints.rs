@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cross-section decoder for `UGS::CS2_constraint` and `UGS::CS2_dim_constraint`
-//! records linked from a `model`-section `UGS::SKETCH_new_sketch` object.
+//! records linked from a `model`-section `UGS::CS2_permanent_cs` object.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -172,7 +172,7 @@ pub(crate) enum ResolvedConstraintKind {
     },
 }
 
-/// One decoded constraint owned by a `UGS::SKETCH_new_sketch` object.
+/// One decoded constraint owned by a `UGS::CS2_permanent_cs` object.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ResolvedSketchConstraint {
     pub(crate) object_id: u32,
@@ -181,7 +181,7 @@ pub(crate) struct ResolvedSketchConstraint {
     pub(crate) kind: ResolvedConstraintKind,
 }
 
-/// Outcome of parsing the constraint list of one `UGS::SKETCH_new_sketch`.
+/// Outcome of parsing the constraint list of one `UGS::CS2_permanent_cs`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ParsedSketchConstraints {
     pub(crate) vertices: Vec<ResolvedSketchVertex>,
@@ -1297,7 +1297,7 @@ fn is_empty_fixed_record(bytes: &[u8], self_idx: usize) -> bool {
     parse_geo_code(after) == Some((0x13, 0x01))
 }
 
-/// Inputs for parsing the constraint list of one `UGS::SKETCH_new_sketch`.
+/// Inputs for parsing the constraint list of one `UGS::CS2_permanent_cs`.
 pub(super) struct SketchConstraintInput<'a> {
     pub(super) sketch_index: usize,
     pub(super) sketch_bytes: &'a [u8],
@@ -1309,7 +1309,7 @@ pub(super) struct SketchConstraintInput<'a> {
     pub(super) tolerances: &'a Tolerances,
 }
 
-/// Parses the constraint list of one `UGS::SKETCH_new_sketch` object.
+/// Parses the constraint list of one `UGS::CS2_permanent_cs` object.
 pub(super) fn parse_sketch_constraints(
     table: &ModelObjectTable<'_>,
     input: &SketchConstraintInput<'_>,

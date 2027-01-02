@@ -436,6 +436,17 @@ fn the_fields_behind_a_direction_follow_the_limits() {
 }
 
 #[test]
+fn the_fields_behind_a_direction_are_not_known_for_other_limits() {
+    let start = until(0, &[0xff], true);
+    let mut extrude = Extrude::with_limits(&start, &distance(1, false), [0; 2]);
+    for values in [[0x00, 0x00], [0x01, 0x01], [0x02, 0x01]] {
+        extrude.behind = vec![values[0], values[1], 0x00];
+        let gaps = read(&extrude).gaps;
+        assert!(gaps.contains(&ExtrudeGap::BehindDirection), "{values:02x?}");
+    }
+}
+
+#[test]
 fn a_limit_at_a_face_names_the_face() {
     let start = distance(0, true);
     for (option, offset, extra) in [

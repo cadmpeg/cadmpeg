@@ -1493,7 +1493,8 @@ a0 3c 01  direction:link  values  ff[9]
 
 The first tolerance is a length in the unit of the part, and the second one is 0.95 of it. The
 section is a row to the `UGS::SC_section` of the profile. The rows and loops of `UGS::EXTRUDE`
-are those of **Extrude labels**, and its last truth is 1.
+are those of **Extrude labels**, and its last truth is 1. The two numbers in front of it have
+no known meaning. The decoder reads over them without a loss.
 
 The field list of `UGS::ModlUtils::BooleanComponent` is not known. Its bytes are:
 
@@ -1549,6 +1550,10 @@ distance, all    distance, all    01 01
 next             distance         01 01
 symmetric                         01 01
 ```
+
+The values of other pairs are not known. The decoder charges
+`nx/feature.extrude-operand-unread` for them, and for a listed pair with other values. The
+third value has no known meaning and no loss.
 
 Where the extrude makes a thin wall, `offsets` is a `UGS::LIMITS_NON_SYMMETRIC` of two
 distances, the offsets of the wall from the profile, and the fields of `UGS::THICKEN` are
@@ -1929,7 +1934,7 @@ The structured extrusion branch begins `32 00 00` after its unique body-referenc
 
 A complete structured-`32` extrusion construction requires exactly one self-witnessed structured branch, one non-empty profile-reference field with contiguous ordinals, and unique data-block resolution for every profile reference and every member of the branch's three index lanes. It retains the branch, body identity, ordered profile references, and the four resolved block lanes without assigning unresolved semantic roles to the three branch lanes. A duplicate branch rejects the construction atomically.
 
-An `EXTRUDE` operation projects as a neutral extrusion. Exactly one complete construction profile supplies its native profile identity; no complete profile or simultaneous branch-`11` and structured-`32` profiles leave the profile unresolved. A nonempty complete transferred output set containing only solid bodies selects solid construction; one containing only sheet bodies selects sheet construction. An empty, incomplete, mixed, wire, or general output set leaves the solid selection unresolved. When the primary body has no preceding writer, resolves to exactly one transferred solid or sheet output, and the extrusion is its first writer, the Boolean mode is new-body. Wire, mixed-dimensional, multiple, absent, and later writer states leave the Boolean mode unresolved. The scalar lanes do not assign direction, start condition, termination, or draft, so those fields remain unresolved.
+An `EXTRUDE` operation projects as a neutral extrusion. Exactly one complete construction profile supplies its native profile identity; no complete profile or simultaneous branch-`11` and structured-`32` profiles leave the profile unresolved. A nonempty complete transferred output set containing only solid bodies selects solid construction; one containing only sheet bodies selects sheet construction. An empty, incomplete, mixed, wire, or general output set leaves the solid selection unresolved. When the primary body has no preceding writer, resolves to exactly one transferred solid or sheet output, and the extrusion is its first writer, the Boolean mode is new-body. Wire, mixed-dimensional, multiple, absent, and later writer states leave the Boolean mode unresolved. The scalar lanes do not assign direction, start condition, termination, or draft. **Operands of an extrude** gives these fields.
 
 A `BLOCK` payload begins `control:u8, 00 00 01 00 00`, eighteen contiguous canonical payload references, `01`, one terminal canonical payload reference, eleven `ff` bytes, and four zero bytes. A canonical payload reference is `f0, value:u8` for `0..255` or `f1, value:u16 BE` for `256..65535`; noncanonical widths invalidate the complete field. The nineteen ordered references retain their exact tokens and offsets and address offset-only OM data blocks under the uniqueness rule used by sketch and extrusion profile references. The control byte is retained independently of the ordered reference lane.
 

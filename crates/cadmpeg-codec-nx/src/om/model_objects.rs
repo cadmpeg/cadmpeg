@@ -2,8 +2,8 @@
 //! Cross-section NX object-model index and geometry decoders.
 //!
 //! Resolves `feature_history` external-object link rows into `model`-section
-//! indexed objects (`UGS::MATRIX`, `UGS::SKETCH_tol_csys`,
-//! `UGS::SKETCH_new_sketch`, planar sketch `Line`/`ARC`/`POINT` entities, and
+//! indexed objects (`UGS::MATRIX`, `UGS::SKETCH_new_sketch`,
+//! `UGS::CS2_permanent_cs`, planar sketch `Line`/`ARC`/`POINT` entities, and
 //! `DatumAxis`/`DatumPlane` records).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -36,7 +36,7 @@ pub(super) const OBJECT_BASE: usize = 12;
 
 const VIEW_CACHE_CLASS: &[u8] = b"UGS::LAYOUT_view_cache";
 
-const SKETCH_NEW_SKETCH_MARKER: [u8; 4] = [0xcc, 0x01, 0x0a, 0x01];
+const SKETCH_PERMANENT_CS_MARKER: [u8; 4] = [0xcc, 0x01, 0x0a, 0x01];
 const SKETCH_MATRIX_MARKER: [u8; 5] = [0xe0, 0x40, 0x01, 0x00, 0x61];
 const SKETCH_ORIGIN_MARKER: [u8; 8] = [0x2d, 0xfb, 0x7c, 0xdf, 0xd9, 0xd7, 0xbd, 0xbb];
 const SKETCH_REF_ENTITIES_MARKER: [u8; 5] = [0xcc, 0x01, 0x15, 0xe1, 0x01];
@@ -1026,7 +1026,7 @@ pub(crate) struct ResolvedSketchEntity {
 }
 
 /// Solved sketch plane, optional name, and planar curves decoded from a
-/// `UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch` pair.
+/// `UGS::SKETCH_new_sketch` -> `UGS::CS2_permanent_cs` pair.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ResolvedSketch {
     pub(crate) name: Option<String>,
@@ -1040,20 +1040,20 @@ pub(crate) struct ResolvedSketch {
     pub(crate) unread_constraint_count: usize,
 }
 
-/// Resolves a `SKETCH` feature's `UGS::SKETCH_tol_csys` object into its sketch
+/// Resolves a `SKETCH` feature's `UGS::SKETCH_new_sketch` object into its sketch
 /// plane frame, name, and solved planar entities.
-pub(crate) fn parse_sketch_from_tol_csys(
+pub(crate) fn parse_sketch_from_new_sketch(
     table: &ModelObjectTable<'_>,
-    tol_csys_index: usize,
+    new_sketch_index: usize,
     length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<ResolvedSketch> {
-    let (tol_bytes, _) = table.object(tol_csys_index)?;
-    let name = extract_compact_ascii_name(tol_bytes);
-    let marker = find(tol_bytes, &SKETCH_NEW_SKETCH_MARKER)?;
-    let mut at = marker.checked_add(SKETCH_NEW_SKETCH_MARKER.len())?;
-    let new_sketch_index = read_model_ref(tol_bytes, &mut at, tol_csys_index)?.index()?;
-    parse_sketch_new_sketch(table, new_sketch_index, name, length_scale, tolerances)
+    let (sketch_bytes, _) = table.object(new_sketch_index)?;
+    let name = extract_compact_ascii_name(sketch_bytes);
+    let marker = find(sketch_bytes, &SKETCH_PERMANENT_CS_MARKER)?;
+    let mut at = marker.checked_add(SKETCH_PERMANENT_CS_MARKER.len())?;
+    let permanent_cs_index = read_model_ref(sketch_bytes, &mut at, new_sketch_index)?.index()?;
+    parse_permanent_cs(table, permanent_cs_index, name, length_scale, tolerances)
 }
 
 fn extract_compact_ascii_name(bytes: &[u8]) -> Option<String> {
@@ -1069,7 +1069,7 @@ fn extract_compact_ascii_name(bytes: &[u8]) -> Option<String> {
     })
 }
 
-fn parse_sketch_new_sketch(
+fn parse_permanent_cs(
     table: &ModelObjectTable<'_>,
     index: usize,
     name: Option<String>,
@@ -1589,7 +1589,7 @@ fn find_section_header(bytes: &[u8]) -> Option<usize> {
     None
 }
 
-/// Extracts candidate sketch-entity or `UGS::SKETCH_tol_csys` object IDs
+/// Extracts candidate sketch-entity or `UGS::SKETCH_new_sketch` object IDs
 /// referenced by a `model` section (`UGS::SECTION_section`) or collector object.
 pub(crate) fn parse_section_sketch_refs(table: &ModelObjectTable<'_>, index: usize) -> Vec<u32> {
     let Some((bytes, _)) = table.object(index) else {

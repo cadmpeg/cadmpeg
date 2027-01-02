@@ -475,8 +475,8 @@ fn sketch_projection_decodes_plane_curves_handles_flipped_arc_and_refuses_off_pl
     // 6: off-plane line at z=15 (must be rejected)
     // 7: degenerate zero-length line (must be rejected)
     // 8: planar point at (3, 4, 10)
-    // 9: SKETCH_new_sketch
-    // 10: SKETCH_tol_csys ("SKETCH_000", ref -> idx 9 via 0x3f)
+    // 9: CS2_permanent_cs
+    // 10: SKETCH_new_sketch ("SKETCH_000", ref -> idx 9 via 0x3f)
     let ref_line = make_line([0.0, 0.0, 10.0], [1.0, 0.0, 10.0]);
     let good_line = make_line([0.0, 0.0, 10.0], [20.0, 0.0, 10.0]);
     let full_circle = make_arc([5.0, 5.0, 10.0], 3.0, 0.0, std::f64::consts::TAU, 0x3c);
@@ -496,24 +496,24 @@ fn sketch_projection_decodes_plane_curves_handles_flipped_arc_and_refuses_off_pl
         point_obj.extend_from_slice(&encode_om_f64(s));
     }
 
-    let mut new_sketch = vec![0x06, 0x00];
-    new_sketch.extend_from_slice(&SKETCH_MATRIX_MARKER);
-    new_sketch.push(0x37); // 9 - 9 = 0 => 0x40 - 9 = 0x37
-    new_sketch.extend_from_slice(&SKETCH_REF_ENTITIES_MARKER);
-    new_sketch.push(0x02); // count = 2 => 1 ref (idx 2 = 9 - 7 => 0x39)
-    new_sketch.push(0x39);
-    new_sketch.extend_from_slice(&SKETCH_GEOM_ENTITIES_MARKER);
-    new_sketch.push(0x08); // count = 8 => 7 refs: 2, 3, 4, 5, 6, 7, 8
-    new_sketch.extend_from_slice(&[0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f]);
-    new_sketch.extend_from_slice(&SKETCH_ORIGIN_MARKER);
+    let mut permanent_cs = vec![0x06, 0x00];
+    permanent_cs.extend_from_slice(&SKETCH_MATRIX_MARKER);
+    permanent_cs.push(0x37); // 9 - 9 = 0 => 0x40 - 9 = 0x37
+    permanent_cs.extend_from_slice(&SKETCH_REF_ENTITIES_MARKER);
+    permanent_cs.push(0x02); // count = 2 => 1 ref (idx 2 = 9 - 7 => 0x39)
+    permanent_cs.push(0x39);
+    permanent_cs.extend_from_slice(&SKETCH_GEOM_ENTITIES_MARKER);
+    permanent_cs.push(0x08); // count = 8 => 7 refs: 2, 3, 4, 5, 6, 7, 8
+    permanent_cs.extend_from_slice(&[0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f]);
+    permanent_cs.extend_from_slice(&SKETCH_ORIGIN_MARKER);
     for s in [0.0, 0.0, 10.0] {
-        new_sketch.extend_from_slice(&encode_om_f64(s));
+        permanent_cs.extend_from_slice(&encode_om_f64(s));
     }
 
-    let mut tol_csys = vec![0x06, 0x00, 0x03, 0x0c];
-    tol_csys.extend_from_slice(b"SKETCH_000\0");
-    tol_csys.extend_from_slice(&SKETCH_NEW_SKETCH_MARKER);
-    tol_csys.push(0x3f); // 10 - 1 = 9
+    let mut new_sketch = vec![0x06, 0x00, 0x03, 0x0c];
+    new_sketch.extend_from_slice(b"SKETCH_000\0");
+    new_sketch.extend_from_slice(&SKETCH_PERMANENT_CS_MARKER);
+    new_sketch.push(0x3f); // 10 - 1 = 9
 
     let bytes = build_model_section(
         &[
@@ -526,15 +526,15 @@ fn sketch_projection_decodes_plane_curves_handles_flipped_arc_and_refuses_off_pl
             (106, off_plane_line),
             (107, zero_line),
             (108, point_obj),
-            (109, new_sketch),
-            (110, tol_csys),
+            (109, permanent_cs),
+            (110, new_sketch),
         ],
         false,
     );
     let spans = scan_om_sections(&bytes, 0);
     let table = ModelObjectTable::parse(spans[0]).expect("table");
     let resolved =
-        parse_sketch_from_tol_csys(&table, 10, 1.0, &tolerances).expect("resolved sketch");
+        parse_sketch_from_new_sketch(&table, 10, 1.0, &tolerances).expect("resolved sketch");
 
     assert_eq!(resolved.name.as_deref(), Some("SKETCH_000"));
     assert_eq!(resolved.plane.origin.get(), Point3::new(0.0, 0.0, 10.0));
@@ -1379,7 +1379,7 @@ fn a_sketch_reads_each_of_128_entities_and_a_name_of_130_letters() {
     let mut frame = vec![0x06, 0x00, 0x03, 0x80, 0x83];
     frame.extend([b'S'; 130]);
     frame.push(0);
-    frame.extend(SKETCH_NEW_SKETCH_MARKER);
+    frame.extend(SKETCH_PERMANENT_CS_MARKER);
     frame.push(0x3f);
     let section = build_model_section(
         &[
@@ -1394,7 +1394,7 @@ fn a_sketch_reads_each_of_128_entities_and_a_name_of_130_letters() {
         false,
     );
     let table = ModelObjectTable::parse(scan_om_sections(&section, 0)[0]).unwrap();
-    let sketch = parse_sketch_from_tol_csys(&table, 3, 1.0, &Tolerances::default()).unwrap();
+    let sketch = parse_sketch_from_new_sketch(&table, 3, 1.0, &Tolerances::default()).unwrap();
     assert_eq!(sketch.entities.len(), 1);
     assert_eq!(sketch.name, Some("S".repeat(130)));
 }

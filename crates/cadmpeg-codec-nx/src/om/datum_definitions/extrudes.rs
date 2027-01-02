@@ -589,24 +589,25 @@ fn kind(side: Fields<'_, '_>, start: bool) -> Result<Limit, DatumGap> {
     }
 }
 
-/// Whether the fields behind the direction have values whose meaning is known.
+/// Whether the fields behind the direction have the values that go with `limits`.
 /// One form of the class has one field there. The other one has three: two that
 /// follow the kinds of the limits, and a third one that is 0, 1, or 2. Then
 /// follow nine null links.
 fn follows_limits(behind: &[u8], limits: &[Limit]) -> bool {
     const NULLS: [u8; 9] = [0xff; 9];
     let kinds = match limits {
-        [Limit::Distance, Limit::Next | Limit::Face] => [0x01, 0x03],
-        [Limit::All, Limit::Next] => [0x03, 0x02],
-        [Limit::Face, Limit::Face] => [0x02, 0x02],
+        [Limit::Distance, Limit::Next | Limit::Face] => Some([0x01, 0x03]),
+        [Limit::All, Limit::Next] => Some([0x03, 0x02]),
+        [Limit::Face, Limit::Face] => Some([0x02, 0x02]),
         [Limit::Distance]
         | [Limit::Distance | Limit::All, Limit::Distance | Limit::All]
-        | [Limit::Next, Limit::Distance] => [0x01, 0x01],
-        _ => [0; 2],
+        | [Limit::Next, Limit::Distance] => Some([0x01, 0x01]),
+        // The values of other limits are not known.
+        _ => None,
     };
     let links = match behind {
         [0x01, links @ ..] if links.starts_with(&NULLS) => links,
-        [first, second, 0x00..=0x02, links @ ..] if [*first, *second] == kinds => links,
+        [first, second, 0x00..=0x02, links @ ..] if Some([*first, *second]) == kinds => links,
         _ => return false,
     };
     links.starts_with(&NULLS)
