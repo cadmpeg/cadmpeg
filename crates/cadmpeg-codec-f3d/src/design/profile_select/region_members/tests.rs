@@ -725,6 +725,37 @@ fn resolve_atomic_regions_checks_the_selected_regions_own_loops() {
 }
 
 #[test]
+fn a_loop_that_is_an_exterior_and_a_hole_adds_no_face() {
+    let entities = plate_with_island();
+    let (clockwise, inner) = (island(1, 5..=8), island(0, 5..=8));
+    let plate_loop = island(0, 1..=4);
+    let plate = (plate_loop.as_slice(), Some(clockwise.as_slice()));
+    let own = [
+        (clockwise.as_slice(), false),
+        (clockwise.as_slice(), true),
+        (plate_loop.as_slice(), false),
+    ];
+    let mut profile = atomic_operand_of_loops(&own, &[plate]);
+    let selection = profile.region_selection.as_mut().unwrap();
+    let members = selection
+        .regions
+        .iter_mut()
+        .flat_map(|ring| &mut ring.members);
+    for (offset, member) in (100u64..).zip(members) {
+        member.curve_primary_id_offset = offset;
+    }
+    let plate_only = selected_exteriors(&entities, &profile).unwrap();
+    assert_eq!(plate_only, [vec![1, 2, 3, 4]]);
+
+    // An atomic region that holds the face still selects it.
+    let held = atomic_operand_of_loops(&own, &[plate, (inner.as_slice(), None)]);
+    assert_eq!(
+        selected_exteriors(&entities, &held).unwrap(),
+        [vec![1, 2, 3, 4], vec![5, 6, 7, 8]]
+    );
+}
+
+#[test]
 fn an_exterior_loop_that_no_atomic_region_names_leaves_the_selection_unread() {
     let entities = plate_with_island();
     let (counterclockwise, clockwise) = (island(0, 5..=8), island(1, 5..=8));

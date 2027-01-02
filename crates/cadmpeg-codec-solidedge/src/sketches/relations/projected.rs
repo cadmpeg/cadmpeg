@@ -12,19 +12,21 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchRelation};
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
+use cadmpeg_ir::geometry::InlineCurve;
 
 use super::super::KEYPOINT_CLASS;
 use super::dimensions::{self, SavedGeometry};
 use super::geometric::{
-    self, COLINEAR_CLASS, CONCENTRIC_CLASS, EPS_TAN_MM, EQUAL_CLASS, FILLET_CLASS, FIX_CLASS,
-    HORIZ_CLASS, LINK_2D_CLASS, LINK_CLASS, OFFSET_CLASS, PARALLEL_CLASS, PERPENDICULAR_CLASS,
-    SYMMETRIC_CLASS, TANGENT_CLASS, VERT_CLASS,
+    self, COLINEAR_CLASS, CONCENTRIC_CLASS, EPS_TAN_MM, EQUAL_CLASS, FILLET_CLASS,
+    FILLET_OLDER_CLASS, FIX_CLASS, HORIZ_CLASS, LINK_2D_CLASS, LINK_CLASS, OFFSET_CLASS,
+    PARALLEL_CLASS, PERPENDICULAR_CLASS, SYMMETRIC_CLASS, TANGENT_CLASS, VERT_CLASS,
 };
 use super::operands::{self, CurvePair, Form, Operands, PointOnCurve, PointPair};
 use super::origin_proxy::{self, Embedded, ProjectedCurve2d};
 use super::{
-    build_point_relation, constraint_id, lies_on_curve, points_fit, MemberOutcome,
+    build_point_relation, constraint_id, lies_on_curve, meets_curve, points_fit, MemberOutcome,
     PointRelationKind, RelationCtx, SketchContext, ALIGN_HZ_CLASS, ALIGN_VT_CLASS,
     EPS_POINT_FIT_MM, INTERSECT_CLASS, POINT_ON_CLASS, UNDECIDED,
 };
@@ -47,16 +49,16 @@ const NUMBERED_POINT_ON: &[usize] = &[
 const PAIR: &[usize] = &[pair_relation_2d::FIRST, pair_relation_2d::SECOND];
 
 /// A projected curve and the operand that states it.
-struct Projected {
-    curve: PlanarCurve,
-    operand: Operand<Planar>,
-    older_tag: bool,
+pub(super) struct Projected {
+    pub(super) curve: PlanarCurve,
+    pub(super) operand: Operand<Planar>,
+    pub(super) older_tag: bool,
     /// Whether the proxy is of a reference plane, also when the plane does not
     /// resolve. The ends of its line then have no meaning.
-    plane: bool,
+    pub(super) plane: bool,
 }
 
-fn embedded(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Embedded> {
+pub(super) fn embedded(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Embedded> {
     let object = rctx
         .cluster
         .object_of_class(rctx.types, proxy, PROXY_CLASS)?;
@@ -97,7 +99,7 @@ fn plane_operand(
 
 /// The curve of the topology proxy `proxy` and the operand that states it: the
 /// reference plane it names, or a native selection with the curve as witness.
-fn resolve(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Projected> {
+pub(super) fn resolve(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Projected> {
     let Embedded {
         curve,
         older_tag,
@@ -156,7 +158,7 @@ pub(super) fn project_member(
         PARALLEL_CLASS | PERPENDICULAR_CLASS | TANGENT_CLASS | COLINEAR_CLASS
         | CONCENTRIC_CLASS | EQUAL_CLASS => project_pair(rctx, class, object),
         SYMMETRIC_CLASS => project_symmetric(rctx, object),
-        FILLET_CLASS => project_fillet(rctx, object),
+        FILLET_CLASS | FILLET_OLDER_CLASS => project_fillet(rctx, object),
         _ => Ok(None),
     }
 }
@@ -190,7 +192,7 @@ pub(super) fn count_tag(rctx: &mut RelationCtx<'_, '_>, older_tag: bool) -> Resu
 
 /// Counts a relation that uses a projected curve in a place where that use is
 /// an assumption (§5.5).
-fn count_operand(rctx: &mut RelationCtx<'_, '_>) -> Result<(), CodecError> {
+pub(super) fn count_operand(rctx: &mut RelationCtx<'_, '_>) -> Result<(), CodecError> {
     rctx.out.assumed_projected_operands = rctx
         .out
         .assumed_projected_operands
@@ -199,8 +201,49 @@ fn count_operand(rctx: &mut RelationCtx<'_, '_>) -> Result<(), CodecError> {
     Ok(())
 }
 
+/// Counts a relation of which `operand` is the spline of a topology proxy. The
+/// spline is read as polynomial (§5.2).
+pub(super) fn count_spline(
+    rctx: &mut RelationCtx<'_, '_>,
+    operand: &Operand<Planar>,
+) -> Result<(), CodecError> {
+    let Operand::Model(selection) = operand else {
+        return Ok(());
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        return Ok(());
+    };
+    let is_spline = picks
+        .as_slice()
+        .iter()
+        .filter_map(|pick| pick.witness.as_ref())
+        .flat_map(|witness| &witness.curves)
+        .any(|curve| matches!(curve, InlineCurve::Nurbs(_)));
+    if is_spline {
+        rctx.out.polynomial_operands = rctx
+            .out
+            .polynomial_operands
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("projected spline count overflows"))?;
+    }
+    Ok(())
+}
+
 fn fits(residual: Residual, slack: f64) -> bool {
     residual.holds() || residual.off() <= slack
+}
+
+/// Whether `point` is on `curve` or on the extension of a line or a circle.
+/// `None` where the saved geometry does not decide it: the point that a record of
+/// the current length places off a spline can be on the extension of the spline.
+fn lies_on(point: (f64, f64), curve: &PlanarCurve, form: Form) -> Option<bool> {
+    if matches!(curve, PlanarCurve::Nurbs(_)) {
+        let on_spline = lies_on_curve(Some(point), curve);
+        return (on_spline || form == Form::Short).then_some(on_spline);
+    }
+    Shape::of_planar(curve)
+        .and_then(|curve| Shape::point([point.0, point.1]).meets(curve, &SavedGeometry))
+        .map(|residual| fits(residual, EPS_POINT_FIT_MM))
 }
 
 /// The operands of a relation in their stored order.
@@ -243,6 +286,7 @@ fn project_points(
     else {
         return Ok(None);
     };
+    let is_line = matches!(projected, ProjectedCurve2d::Line { .. });
     let Some(target) = origin_proxy::point_operand(&sketch.frame, projected, proxy.1) else {
         return Ok(None);
     };
@@ -258,8 +302,9 @@ fn project_points(
         )));
     }
     let point = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+    count_spline(rctx, &target.operand)?;
     let (a, b) = ordered(proxy_first, target.operand, Operand::Entity(point));
-    if form == Form::Short && !matches!(projected, ProjectedCurve2d::Line { .. }) {
+    if form == Form::Short && !is_line {
         count_operand(rctx)?;
     }
     emit(rctx, member, older_tag, build_point_relation(kind, a, b))
@@ -285,20 +330,23 @@ fn project_point_on(
     let Some(target) = resolve(rctx, proxy) else {
         return Ok(None);
     };
-    let Some(residual) = rctx
+    let Some(on_curve) = rctx
         .keypoints
         .coords(&plan)
-        .zip(Shape::of_planar(&target.curve))
-        .and_then(|((u, v), curve)| Shape::point([u, v]).meets(curve, &SavedGeometry))
+        .and_then(|point| lies_on(point, &target.curve, form))
     else {
         return Ok(None);
     };
-    if !fits(residual, EPS_POINT_FIT_MM) {
+    if !on_curve {
         return Ok(Some(MemberOutcome::Disagrees(
             "the saved point is not on the curve",
         )));
     }
     let point = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+    if matches!(target.curve, PlanarCurve::Nurbs(_)) {
+        count_spline(rctx, &target.operand)?;
+        count_operand(rctx)?;
+    }
     emit(
         rctx,
         object.id,
@@ -345,6 +393,7 @@ fn project_owner_on(
             "the saved point is not on the curve",
         )));
     }
+    count_spline(rctx, &target.operand)?;
     let relation = SketchRelation::Coincident {
         a: target.operand,
         b: Operand::Entity(id.clone()),
@@ -370,7 +419,7 @@ fn project_intersect(
     let Some(plan) = rctx.keypoints.plan(rctx.sketch, owner, selector) else {
         return Ok(None);
     };
-    let (Some((u, v)), Some(first), Some(second)) = (
+    let (Some(at), Some(first), Some(second)) = (
         rctx.keypoints.coords(&plan),
         curve_or_projected(rctx, first),
         curve_or_projected(rctx, second),
@@ -378,12 +427,10 @@ fn project_intersect(
         return Ok(None);
     };
     for curve in [&first.curve, &second.curve] {
-        let Some(residual) = Shape::of_planar(curve)
-            .and_then(|curve| Shape::point([u, v]).meets(curve, &SavedGeometry))
-        else {
+        let Some(on_curve) = lies_on(at, curve, Form::Full) else {
             return Ok(None);
         };
-        if !fits(residual, EPS_POINT_FIT_MM) {
+        if !on_curve {
             return Ok(Some(MemberOutcome::Disagrees(
                 "the saved point is not on both curves",
             )));
@@ -391,6 +438,9 @@ fn project_intersect(
     }
     let point = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
     let older_tag = first.older_tag || second.older_tag;
+    for operand in [&first.operand, &second.operand] {
+        count_spline(rctx, operand)?;
+    }
     for (curve, index) in [(first.operand, 0_u32), (second.operand, 1_u32)] {
         rctx.emit(
             super::constraint_id_indexed(rctx.source_profile, object.id, index),
@@ -429,6 +479,24 @@ fn project_pair(
     let Some(target) = resolve(rctx, proxy) else {
         return Ok(None);
     };
+    let hole = if form == Form::Full && class == PERPENDICULAR_CLASS {
+        geometric::hole_center(rctx, if proxy_first { second } else { first })
+    } else {
+        None
+    };
+    if let (Some(center), PlanarCurve::Line { .. }) = (hole, &target.curve) {
+        return match meets_curve(Some(center), &target.curve) {
+            Some(true) => {
+                let relation = SketchRelation::Coincident {
+                    a: Operand::Entity(id.clone()),
+                    b: target.operand,
+                };
+                emit(rctx, object.id, target.older_tag, relation)
+            }
+            Some(false) => Ok(Some(MemberOutcome::Disagrees(geometric::HOLE_OFF_LINE))),
+            None => Ok(Some(MemberOutcome::Unread(UNDECIDED))),
+        };
+    }
     if form == Form::Short && class == TANGENT_CLASS && !target.plane {
         let decided = Shape::of_planar(saved)
             .zip(Shape::of_planar(&target.curve))
@@ -436,6 +504,7 @@ fn project_pair(
         if !decided {
             return match geometric::tangent_at_shared_end(saved, &target.curve) {
                 Some(true) => {
+                    count_spline(rctx, &target.operand)?;
                     let (a, b) = ordered(proxy_first, target.operand, Operand::Entity(id.clone()));
                     let relation = SketchRelation::Tangent {
                         a,
@@ -707,7 +776,7 @@ fn record_forms(class: &str) -> Option<&'static [RecordForm]> {
                 symmetric_2d::SECOND,
             ],
         )],
-        FILLET_CLASS => &[(
+        FILLET_CLASS | FILLET_OLDER_CLASS => &[(
             fillet_cns_2d::LEN,
             &[
                 fillet_cns_2d::FIRST,

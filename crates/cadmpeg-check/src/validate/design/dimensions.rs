@@ -24,6 +24,7 @@ use cadmpeg_ir::design::walk::Walk;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 use cadmpeg_ir::report::check::Finding;
+use cadmpeg_ir::scalar::{Fraction, NonNegativeReal};
 
 pub(super) fn check_dimensions(
     index: &DesignRecords<'_>,
@@ -163,6 +164,19 @@ pub(super) fn value_type<T: Bound>() -> ValueType {
         negatable: T::NEGATABLE,
         kind: T::kind(),
         admits: admits::<T>,
+    }
+}
+
+/// The value type of a [`PathExtent`] fraction: a parameter above 1 runs the
+/// sweep past the end of its path (§6.3).
+///
+/// [`PathExtent`]: cadmpeg_ir::design::ops::swept::PathExtent
+pub(super) fn path_fraction_type() -> ValueType {
+    ValueType {
+        admits: |value, negated| {
+            Dimension::<Fraction>::from_cache::<NonNegativeReal>(value, negated).is_ok()
+        },
+        ..value_type::<Fraction>()
     }
 }
 

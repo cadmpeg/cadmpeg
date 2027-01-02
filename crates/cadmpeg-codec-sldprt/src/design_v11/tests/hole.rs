@@ -1107,9 +1107,20 @@ fn a_cosmetic_thread_takes_the_pitch_of_its_values() {
     let lane = &native.feature_input_lanes[0];
     let at = lane.names.iter().find(|name| name.value == "Thread1");
     let at = usize::try_from(at.unwrap().offset).unwrap() + 1;
-    for (per_mm, read) in [(0.5, Some(2.0)), (1.0, None)] {
+    let din = || ["DIN", "Machine thread", "M12x1.25"].map(str::to_owned);
+    for (per_mm, stored, names, read) in [
+        (Some(0.5), None, Default::default(), Some(2.0)),
+        (Some(1.0), None, Default::default(), None),
+        (None, Some(0.00125), din(), Some(1.25)),
+    ] {
         let mut exact = ExactProfiles::default();
-        walk_of(&mut exact, &lane.id).thread_values = vec![ThreadValues { at, per_mm }];
+        let named = !names[0].is_empty();
+        walk_of(&mut exact, &lane.id).thread_values = vec![ThreadValues {
+            at,
+            per_mm,
+            pitch: stored,
+            names,
+        }];
         let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = super::typed_timeline_with(&ir, &native, None, objects);
@@ -1124,6 +1135,14 @@ fn a_cosmetic_thread_takes_the_pitch_of_its_values() {
         assert_eq!(pitch, read);
         let clause = "the pitch and the hand of a thread";
         assert_eq!(unread(feature, &typed).contains(clause), read.is_none());
+        let standard = thread.spec.standard.as_ref();
+        assert_eq!(standard.is_some(), named);
+        if let Some(standard) = standard {
+            assert_eq!(standard.standard.as_str(), "DIN");
+            assert!(
+                matches!(&standard.size, Some(Dimension::Literal(size)) if size.as_str() == "M12x1.25")
+            );
+        }
     }
 }
 

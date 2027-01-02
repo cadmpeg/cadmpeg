@@ -2,6 +2,7 @@
 //! How the result of a feature combines with the bodies, by the bodies of
 //! the stored states before and after it, where its record does not state it.
 
+use cadmpeg_core::collections::insert_consistent_option;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimits;
@@ -229,10 +230,7 @@ pub(in crate::design_v11) fn sole_makers(
             continue;
         };
         let maker = makers.get(&face.id).copied();
-        let held = sole.entry(body).or_insert(maker);
-        if *held != maker {
-            *held = None;
-        }
+        insert_consistent_option(&mut sole, body, maker);
     }
     sole.into_values().flatten().cloned().collect()
 }

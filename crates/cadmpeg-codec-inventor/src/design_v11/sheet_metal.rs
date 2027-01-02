@@ -209,6 +209,14 @@ pub(super) fn project(
             }
         }
     }
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut projected,
+            &ir.design.parameters,
+        )
+        .into_iter()
+        .map(|refused| InventorLossCode::FeatureSheetMetalStyleFactorConflict.note(refused)),
+    );
     ir.design.sheet_metal_rules.extend(projected);
     ir.design.sheet_metal_rules.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(())

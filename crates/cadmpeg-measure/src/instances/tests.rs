@@ -4,12 +4,14 @@ use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::placed::Place;
+use cadmpeg_ir::queries::Standing;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::assembly::push_placing_timeline;
 
-use super::enumerate_instances;
+use super::{enumerate_instances, PlacedInstance};
 use crate::reason::UnavailableReason;
 
 fn prod(key: &str) -> ProductDefinitionId {
@@ -47,6 +49,13 @@ fn two_level_assembly() -> CadIr {
     ir
 }
 
+fn placed(ir: &CadIr) -> Vec<PlacedInstance<'_>> {
+    let instances = enumerate_instances(ir).unwrap();
+    assert!(instances.open_by.is_empty());
+    let placed = instances.placed.into_iter();
+    placed.map(Standing::or_as_held).collect()
+}
+
 #[test]
 fn enumerates_nested_instances_in_source_order_with_overrides_and_suppression() {
     let mut ir = two_level_assembly();
@@ -63,12 +72,12 @@ fn enumerates_nested_instances_in_source_order_with_overrides_and_suppression() 
             ))]))
         });
 
-    let instances = enumerate_instances(&ir).unwrap();
+    let instances = placed(&ir);
     assert_eq!(instances.len(), 2);
     assert_eq!(instances[0].chain, vec![&occ("owner_a"), &occ("insert")]);
-    assert_eq!(instances[0].placement, shift(15.0, 0.0, 0.0));
+    assert_eq!(instances[0].placement, Place::At(shift(15.0, 0.0, 0.0)));
     assert_eq!(instances[1].chain, vec![&occ("owner_b"), &occ("insert")]);
-    assert_eq!(instances[1].placement, shift(125.0, 0.0, 0.0));
+    assert_eq!(instances[1].placement, Place::At(shift(125.0, 0.0, 0.0)));
 
     ir.model
         .occurrences
@@ -76,7 +85,7 @@ fn enumerates_nested_instances_in_source_order_with_overrides_and_suppression() 
         .find(|entry| entry.id == occ("owner_a"))
         .unwrap()
         .suppressed = Some(true);
-    let instances = enumerate_instances(&ir).unwrap();
+    let instances = placed(&ir);
     assert_eq!(instances.len(), 1);
     assert_eq!(instances[0].chain, vec![&occ("owner_b"), &occ("insert")]);
 }
@@ -86,7 +95,7 @@ fn skips_an_occurrence_placed_after_the_rollback() {
     for (built, count) in [(false, 1), (true, 2)] {
         let mut ir = two_level_assembly();
         push_placing_timeline(&mut ir, &occ("owner_b"), built);
-        let instances = enumerate_instances(&ir).unwrap();
+        let instances = placed(&ir);
         assert_eq!(instances.len(), count);
         assert_eq!(instances[0].chain[0], &occ("owner_a"));
     }
@@ -117,7 +126,7 @@ fn skips_external_and_inactive_and_uses_instance_bodies() {
             PathStep::new(StepRef::Occurrence(occ("insert"))),
         ])));
 
-    let instances = enumerate_instances(&ir).unwrap();
+    let instances = placed(&ir);
     assert_eq!(instances.len(), 1);
     assert_eq!(instances[0].body, &body);
     assert_eq!(instances[0].chain, vec![&occ("owner_a"), &occ("insert")]);
@@ -128,7 +137,7 @@ fn skips_external_and_inactive_and_uses_instance_bodies() {
         .find(|def| def.id == prod("part"))
         .unwrap()
         .active = Some(false);
-    assert!(enumerate_instances(&ir).unwrap().is_empty());
+    assert!(placed(&ir).is_empty());
 }
 
 #[test]

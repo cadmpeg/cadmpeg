@@ -174,7 +174,7 @@ When an output version lacks Type 143, Type 186 or Type 514 Form 2, the writer f
 
 An IGES 4.0 Type 102 holds at least two constituents. The writer states a composite curve of one constituent as that constituent. A Type 122 directrix of one constituent has no such form, because the constituent does not carry the composite parameter range; the writer reports the surface as not written.
 
-**Body transforms and reflection.** The writer emits a rigid solid body's transform as the Type 124 Directory transformation of its Type 186 (`Form 0` for rotation, `Form 1` for reflection). Because the decoder reads a Type 124 body transform only on Type 186, all other body transforms are baked directly into the body's geometry:
+**Body transforms and reflection.** Type 186 can state a rigid body transform as its Type 124 Directory transformation, but common readers leave that transformation out and show the solid in its own space. The writer therefore bakes every body transform directly into the body's geometry:
 
 - Points and NURBS/polyline control points are transformed directly.
 - Lines, conics, and composite curves map to curves of the same family with shifted/scaled parameters, except a circle under a non-similarity transform becomes an ellipse; composite segments retain their parameter spans.

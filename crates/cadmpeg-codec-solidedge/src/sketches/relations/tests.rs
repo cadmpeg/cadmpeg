@@ -65,6 +65,15 @@ const CLASSES: &[&str] = &[
     "LinkCns",
     "CLSID_JLinkCns2d",
     "TopologyProxyObject",
+    "CLSID_JExtRefObject",
+    "CLSID_JReverseSite",
+    "CLSID_JInterPartNode",
+    "Line Object",
+    "Circle Object",
+    "Arc Object",
+    "Point Object",
+    "BspCurve Object",
+    "FilletCns",
 ];
 
 fn form(name: &str) -> u16 {
@@ -476,6 +485,43 @@ fn fillet_and_offset_constraints_emit_tangent_and_signed_offset() {
     assert!((split[1].1 - 5.0).abs() < 1e-6);
     assert_eq!(split[2].0, 2);
     assert!((split[2].1 - 5.0).abs() < 1e-6);
+}
+
+#[test]
+fn both_class_names_of_a_fillet_state_two_tangencies_at_shared_ends() {
+    let mut fillet = vec![0_u8; 62 - 8];
+    put_u32(&mut fillet, 8, 200);
+    put_u32(&mut fillet, 12, 201);
+    put_u32(&mut fillet, 16, 202);
+    // The arc about (10, 5) mm with radius 5 mm runs from (10, 0) to (15, 5) mm.
+    let curves = |u: f64| {
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            (
+                201,
+                "CLSID_JArc2d",
+                arc_body(0.01, 0.005, 0.005, 0, 0.0, -FRAC_PI_2),
+            ),
+            (202, "CLSID_JLine2d", line_body(0.015, 0.005, u, 0.02)),
+        ]
+    };
+    for class in ["CLSID_JFilletCns2d", "FilletCns"] {
+        let (relations, disagrees) = relations_of(curves(0.015), class, fillet.clone());
+        assert_eq!(relations.len(), 2, "{class}");
+        assert!(disagrees.is_empty(), "{class}");
+        for relation in relations {
+            assert!(matches!(
+                relation,
+                SketchRelation::Tangent {
+                    contact: Some(cadmpeg_ir::design::ops::sketch::Contact::Ends(_)),
+                    ..
+                }
+            ));
+        }
+        let (relations, disagrees) = relations_of(curves(0.02), class, fillet.clone());
+        assert_eq!(relations, [], "{class}");
+        assert_eq!(disagrees.len(), 1, "{class}");
+    }
 }
 
 /// The relations of one member `(class, body)` over the lines `lines`, in
@@ -1093,9 +1139,14 @@ fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
     );
 }
 
+mod extreme_points;
+mod hole_on_line;
 mod point_fix;
 mod projected;
+mod projected_dimensions;
 mod projected_links;
+mod projected_splines;
+mod radial_difference;
 mod shorter_projected;
 mod shorter_records;
 mod sketch_dimensions;
@@ -1193,7 +1244,7 @@ fn projected_edge_proxy_projects_keypoint_and_linear_dim_with_witness() {
     put_u32(&mut dim, 148 + 38 + 26, 0);
     put_f64(&mut dim, 144 + 20 + 76, 0.02);
 
-    // Mismatched distance (25 mm instead of 20 mm) must stay unread.
+    // A distance of 25 mm instead of 20 mm disagrees with the projected line.
     let mut bad_dim = dim.clone();
     put_f64(&mut bad_dim, 144 + 20 + 76, 0.025);
 
@@ -1247,10 +1298,8 @@ fn projected_edge_proxy_projects_keypoint_and_linear_dim_with_witness() {
         })
         .count();
     assert_eq!(dists, 1);
-    assert_eq!(
-        messages(&result, "sketch.relations-unread"),
-        vec!["1 profile member(s) of class CLSID_JDim are not read: proxy operand"]
-    );
+    assert!(messages(&result, "sketch.relations-unread").is_empty());
+    assert_eq!(messages(&result, "sketch.relation-disagrees").len(), 1);
 }
 
 fn make_g2d_proxy(

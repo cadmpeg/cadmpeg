@@ -97,6 +97,9 @@ fn count_framed_curve_transfer_reports_its_unverified_placement() {
             })
             .collect::<Vec<_>>();
         assert_eq!(reported.len(), expected);
+        assert!(reported
+            .iter()
+            .all(|loss| loss.is_about(&ir.geometry.curves[0].id)));
         assert!(reported.iter().all(|loss| loss.code.taxonomy()
             == cadmpeg_ir::report::loss::LossTaxonomy::CarrierAxisInferred));
     }

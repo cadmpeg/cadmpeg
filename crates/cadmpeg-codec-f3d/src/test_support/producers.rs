@@ -2,6 +2,8 @@
 //! The producers of features that a test states as rows, without their
 //! timeline records.
 
+use std::collections::HashMap;
+
 use crate::design::scope_histories::ScopeHistories;
 
 use cadmpeg_ir::design::ids::FeatureId;
@@ -92,26 +94,27 @@ fn producers<'a>(features: &[FeatureRow], scopes: &'a [DesignParameterScope]) ->
         .collect()
 }
 
-/// What the scopes of `native` make. Their `output_bodies` stand for the bodies
-/// that the body history changes.
-pub(crate) fn made_bodies(native: &cadmpeg_f3d_native::native::F3dNative) -> MadeBodies {
+/// What the scopes of `native` make, where the body history changes the bodies
+/// of `changed`, by scope id.
+pub(crate) fn made_bodies(
+    native: &cadmpeg_f3d_native::native::F3dNative,
+    changed: &HashMap<String, Vec<BodyId>>,
+) -> MadeBodies {
     let scopes = &native.design_parameter_scopes;
-    let timelines = &native.design_feature_timelines;
-    let changed = scopes
-        .iter()
-        .filter(|scope| !scope.output_bodies.is_empty())
-        .map(|scope| {
-            let made = made::Made::Changed {
-                bodies: scope.output_bodies.clone(),
-                unbound: Vec::new(),
-                inactive: false,
-            };
-            (scope.id.clone(), made)
-        });
+    let in_history = |scope: &str| changed.get(scope).cloned().unwrap_or_default();
+    let stated = changed.iter().filter(|(_, bodies)| !bodies.is_empty());
+    let changes = stated.map(|(scope, bodies)| {
+        let made = made::Made::Changed {
+            bodies: bodies.clone(),
+            unbound: Vec::new(),
+            inactive: false,
+        };
+        (scope.clone(), made)
+    });
     let named = crate::design::stored_results::read(
         scopes,
-        timelines,
-        &crate::design::features::ordinals(scopes, timelines),
+        native.order_records(),
+        &crate::design::features::ordinals(scopes, native.order_records()),
         &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(
             &native.design_body_bindings,
         ),
@@ -121,12 +124,12 @@ pub(crate) fn made_bodies(native: &cadmpeg_f3d_native::native::F3dNative) -> Mad
     .filter_map(|producer| {
         let made = match (producer.results, producer.history_bindings) {
             (Some(results), _) => made::Made::Named(results),
-            (None, Some(_)) => made::Made::NamedInHistory(producer.scope.output_bodies.clone()),
+            (None, Some(_)) => made::Made::NamedInHistory(in_history(&producer.scope.id)),
             (None, None) => return None,
         };
         Some((producer.scope.id.clone(), made))
     });
-    changed.chain(named).collect()
+    changes.chain(named).collect()
 }
 
 pub(crate) fn bind_feature_outputs(
@@ -139,7 +142,7 @@ pub(crate) fn bind_feature_outputs(
 ) -> Result<SourceOutputs, cadmpeg_core::CodecError> {
     let stored = StoredResults {
         producers: producers(features, scopes),
-        released: Vec::new(),
+        named: HashMap::new(),
     };
     let bound = crate::history::feature_outputs::bind_source_outputs(
         &stored,

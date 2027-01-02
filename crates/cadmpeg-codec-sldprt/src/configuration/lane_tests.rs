@@ -60,6 +60,7 @@ fn sketch_states(
             read,
             histories,
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+            sweep_assumptions: &mut crate::resolved_features::sweeps::SweepAssumptions::default(),
         },
         crate::resolved_features::lane_cache::CachedLanes {
             lanes,

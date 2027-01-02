@@ -12,7 +12,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
+use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::Law;
@@ -28,6 +28,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use cadmpeg_ir::design::names::CodecName;
 
+use crate::axis_source::{AxisSource, AxisSources, AxisStep};
 use crate::extents::{
     axis_at, axis_length_at, finite_kind, output, positive_length, profile_of_selection, slot,
     FeatureSlots, Profile, KIND_FROM_TO,
@@ -95,11 +96,7 @@ const HAND_RIGHT: f64 = 2.0;
 const EPS_LAW: f64 = 1e-6;
 const EPS_OFF_AXIS: f64 = 1e-9;
 
-fn frame(
-    axis: &cadmpeg_ir::design::construction::AxisValue,
-    reversed: bool,
-    profile: &Profile,
-) -> Result<FrameValue, String> {
+fn frame(axis: &AxisValue, reversed: bool, profile: &Profile) -> Result<FrameValue, String> {
     let z_axis = if reversed {
         axis.direction.negated()
     } else {
@@ -132,6 +129,14 @@ struct HelixMode {
     thin_wall: [Option<f64>; THIN_WALL_SLOTS.len()],
 }
 
+struct ReadHelix {
+    sweep: Box<HelicalSweep>,
+    axis_source: AxisSource,
+    taper_side: TaperSide,
+    hand_assumed: bool,
+    unread_thin_wall: Vec<&'static str>,
+}
+
 enum HelixError {
     Unread(String),
     InvalidPitch(String),
@@ -151,7 +156,7 @@ fn helix(
     end: usize,
     profile: &Profile,
     mode: HelixMode,
-) -> Result<(FeatureOperation, TaperSide, bool, Vec<&'static str>), HelixError> {
+) -> Result<ReadHelix, HelixError> {
     let slots = FeatureSlots::new(cluster, types, object, end);
     let kind = slots.scalar(helix_options::EXTENT_KIND, "extent kind", Double)?;
     if is(kind, KIND_FROM_TO) {
@@ -229,7 +234,7 @@ fn helix(
             "the pitch times the revolutions is not the height".to_owned(),
         ));
     }
-    let axis = axis_at(cluster, types, object, end, helix_options::AXIS)?;
+    let (axis, axis_source) = axis_at(cluster, types, object, end, helix_options::AXIS)?;
     let placement = frame(&axis, reversed, profile)?;
     let mut native_options = NativeOptions::new();
     let revolutions =
@@ -333,7 +338,7 @@ fn helix(
             )?),
         }
     };
-    let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
+    let sweep = Box::new(HelicalSweep {
         native_options,
         ..HelicalSweep::new(
             HelicalSection::Profile(mode.section),
@@ -352,8 +357,14 @@ fn helix(
             },
             output(mode.cut),
         )
-    }));
-    Ok((operation, taper_side, hand_assumed, unread_thin_wall))
+    });
+    Ok(ReadHelix {
+        sweep,
+        axis_source,
+        taper_side,
+        hand_assumed,
+        unread_thin_wall,
+    })
 }
 
 enum TaperSide {
@@ -428,6 +439,7 @@ pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
+    axes: &mut AxisSources<'_, '_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
@@ -485,10 +497,10 @@ pub(crate) fn project(
                         false,
                         "helix",
                     )?;
-                    Ok((sketch, section))
+                    Ok((profile_id, sketch, section))
                 })
                 .map_err(HelixError::Unread)
-                .and_then(|(sketch, section)| {
+                .and_then(|(profile_id, sketch, section)| {
                     let profile = profile_of_selection(ir, &sketch, &section).ok_or_else(|| {
                         HelixError::Unread("the profile is not a stated sketch".to_owned())
                     })?;
@@ -506,6 +518,7 @@ pub(crate) fn project(
                             thin_wall,
                         },
                     )
+                    .map(|read| (read, profile_id, sketch))
                 });
             let unread = |reason: &str| {
                 format!(
@@ -514,7 +527,28 @@ pub(crate) fn project(
             )
             };
             match read {
-                Ok((operation, taper_side, hand_assumed, unread_thin_wall)) => {
+                Ok((read, profile_id, sketch)) => {
+                    let ReadHelix {
+                        mut sweep,
+                        axis_source,
+                        taper_side,
+                        hand_assumed,
+                        unread_thin_wall,
+                    } = read;
+                    let placement = &mut sweep.helix.placement;
+                    if let Some(frame) = &placement.resolved {
+                        let step = AxisStep {
+                            object: object_id,
+                            sketch: &sketch,
+                            profile: Some(profile_id),
+                            subject: Subject::ZAxis,
+                        };
+                        let axis = AxisValue {
+                            origin: frame.origin,
+                            direction: frame.z_axis,
+                        };
+                        placement.inputs = axes.inputs(ir, &step, axis_source, &axis, losses);
+                    }
                     if cut {
                         losses.push(SolidEdgeLossCode::FeatureHelixCutoutAssumed.note(format!(
                         "feature object {object_id:#x}: the helical cutout uses the slots and axis-length height fallback of a helical protrusion with a cut boolean; unstated cutout options could differ"
@@ -551,7 +585,7 @@ pub(crate) fn project(
                         "feature object {object_id:#x}: helix thin-wall enabled, end caps, remove-inside, thickness and side remain native; the helical sweep has no thin-wall fields."
                     )));
                     }
-                    Ok((operation, members_unread))
+                    Ok((FeatureOperation::HelicalSweep(sweep), members_unread))
                 }
                 Err(HelixError::InvalidPitch(reason)) => {
                     Err((SolidEdgeLossCode::FeatureHelixPitchInvalid, unread(&reason)))

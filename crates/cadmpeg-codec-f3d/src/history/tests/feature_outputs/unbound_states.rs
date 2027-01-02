@@ -103,10 +103,11 @@ fn stored<'a>(
     )
     .unwrap();
     let timelines = std::slice::from_ref(&timeline);
-    let ordinals = crate::design::features::ordinals(scopes, timelines);
+    let ordinals =
+        crate::design::features::ordinals(scopes, crate::design::test_support::order_of(timelines));
     crate::design::stored_results::read(
         scopes,
-        timelines,
+        crate::design::test_support::order_of(timelines),
         &ordinals,
         &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(body_bindings),
     )
@@ -472,7 +473,8 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
             &[],
             &mut Vec::new(),
         )
-        .settle(&stored.producers);
+        .settle(&stored.producers)
+        .0;
         assert!(scope_histories.is_empty());
         let result = crate::history::feature_outputs::bind_source_outputs(
             &stored,

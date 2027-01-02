@@ -1862,6 +1862,7 @@ pub(crate) mod restated;
 mod revolve;
 mod rollback;
 mod scene_lights;
+mod sheet_allowance;
 mod short_guide;
 mod sketch_groups;
 mod sketch_kinds;

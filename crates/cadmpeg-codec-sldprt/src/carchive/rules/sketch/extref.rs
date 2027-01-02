@@ -32,6 +32,7 @@ use super::{
     SYNCH_EDGE_REACH, SYNCH_EDGE_VALUES, SYNCH_EDGE_VALUES_AT, SYNCH_GROUP_HANDLE,
     SYNCH_GROUP_REACH, SYNCH_GROUP_VALUES, SYNCH_GROUP_VALUES_AT, V,
 };
+use crate::carchive::start_blocks::BLOCK_ANCHOR;
 
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
@@ -671,6 +672,17 @@ fn sketchextref_circle_and_mate(
     Ok(None)
 }
 
+/// Where the name of a silhouette vertex stands when it follows the version at `version` and ten
+/// zero bytes.
+pub(super) fn silhouette_vertex_name(reader: &Reader<'_>, version: usize) -> Option<usize> {
+    let zeros = version.checked_add(4)?;
+    let name = zeros.checked_add(SILHOUETTE_NAME_ZEROS)?;
+    (isver(reader, version)
+        && reader.zeros(zeros, SILHOUETTE_NAME_ZEROS)
+        && reader.eq(name, &STRING_MARKER))
+    .then_some(name)
+}
+
 fn sketchextref_silhouette(
     reader: &mut Reader<'_>,
     entry: &Ptr,
@@ -681,6 +693,8 @@ fn sketchextref_silhouette(
         && (1..=16).contains(&reader.pu32(at)?)
         && (1..=8).contains(&reader.pu32(at_off(at, 20, "silh vertex")?)?)
     {
+        let end = reader.pu32(at_off(at, 20, "silh vertex")?)?;
+        reader.note_silhouette(at, Some(end));
         reader.skip(4);
         let first = vec![V::from(reader.f64()?), V::from(reader.f64()?)];
         reader.skip(4);
@@ -719,6 +733,17 @@ fn sketchextref_silhouette(
         {
             // Two i32 `-12345` in place of three.
             reader.skip(12);
+            if let Some(name) = silhouette_vertex_name(reader, reader.p) {
+                // The version, ten zero bytes and the name, with no backed-up point.
+                reader.p = name;
+                let nm = V::Str(reader.cstring()?);
+                return Ok(Some(V::List(vec![
+                    V::from(entry.clone()),
+                    V::List(first),
+                    V::None,
+                    nm,
+                ])));
+            }
             version_tail(reader)?;
         } else {
             handle_run(reader)?;
@@ -734,6 +759,7 @@ fn sketchextref_silhouette(
         ])));
     }
     if eclass == Some("moCompSilhEdge_c") && (1..=16).contains(&reader.pu32(at)?) {
+        reader.note_silhouette(at, None);
         reader.skip(4);
         let first = vec![V::from(reader.f64()?), V::from(reader.f64()?)];
         // The low bytes of the block's first field, and of the context component's tag, can be
@@ -842,6 +868,34 @@ fn sketchextref_silhouette(
     Ok(None)
 }
 
+/// The identifier and the point of the end point reference whose handle block with two i32
+/// `-12345` stands at `block`: u32 `1`, u32 `0`, the identifier, twelve zero bytes, the run,
+/// u32 `0`, the version, eight zero bytes, the point (three f64), the fraction along the edge
+/// (an f64) and u32 `0`. The last two bytes of that u32 open the extrusion's block.
+fn end_point_two_sentinels(reader: &Reader<'_>, block: usize) -> Option<(usize, usize)> {
+    const RUN: usize = 8;
+    const POINT: usize = 24;
+    let id_at = block.checked_add(8)?;
+    let run_at = block.checked_add(END_POINT_RUN_AT)?;
+    let zero_at = run_at.checked_add(RUN)?;
+    let version_at = zero_at.checked_add(4)?;
+    let point_at = version_at.checked_add(12)?;
+    let fraction_at = point_at.checked_add(POINT)?;
+    let end = fraction_at.checked_add(12)?;
+    (reader.eq(block, &[1, 0, 0, 0, 0, 0, 0, 0])
+        && reader.zeros(id_at.checked_add(4)?, 12)
+        && reader.eq(run_at, &M12345[..RUN])
+        && reader.zeros(zero_at, 4)
+        && isver(reader, version_at)
+        && reader.zeros(version_at.checked_add(4)?, 8)
+        && reader
+            .pf64(fraction_at)
+            .is_ok_and(|fraction| (0.0..=1.0).contains(&fraction))
+        && reader.zeros(end.checked_sub(4)?, 4)
+        && reader.eq(end, &BLOCK_ANCHOR))
+    .then_some((id_at, point_at))
+}
+
 fn sketchextref_end_point_and_block(
     reader: &mut Reader<'_>,
     entry: &Ptr,
@@ -904,6 +958,24 @@ fn sketchextref_end_point_and_block(
             V::from(id),
             V::from(version),
         ])));
+    }
+    if me == "moEndPointRef_w" && zeros_ >= 2 {
+        if let Some((id_at, point_at)) = at
+            .checked_add(zeros_)
+            .and_then(|block| end_point_two_sentinels(reader, block))
+        {
+            let id = reader.pu32(id_at)?;
+            reader.p = point_at;
+            let pt = f64s(reader, 3)?;
+            let fr = reader.f64()?;
+            reader.expect_zeros(4, "end point u32 0")?;
+            return Ok(Some(V::List(vec![
+                V::from(entry.clone()),
+                pt,
+                V::from(fr),
+                V::from(id),
+            ])));
+        }
     }
     if reader.st.sk.byref()
         && reader.zeros(at, 62)
@@ -1124,6 +1196,27 @@ fn sketchextref_vertex(
     Ok(None)
 }
 
+/// Whether the box of a face's handle block starts at `box_at`: four f64, the first `-1`, u32 `0`
+/// and two u32, then the next object after no bytes, u16 `0`, or u16 `0` and a third u32.
+pub(super) fn face_box_at(reader: &Reader<'_>, box_at: usize) -> bool {
+    let object = |delta: usize| off(box_at, delta).is_some_and(|p| objat(reader, p));
+    let body = || {
+        off(box_at, FACE_BOX_TAIL).is_some_and(|p| {
+            matches!(
+                reader.back_ref_class(p),
+                Some("moSolidRef_w" | "moConstSurfRef_w")
+            )
+        })
+    };
+    // An object after those bytes and two more has its tag where the third u32 would stand.
+    let third_word = || object(FACE_BOX_TAIL + 4) && !object(FACE_BOX_TAIL + 2);
+    reader.pf64(box_at).is_ok_and(|v| v == -1.0)
+        && off(box_at, 32).is_some_and(|p| reader.zeros(p, 4))
+        && (object(FACE_BOX_TAIL - 2)
+            || (off(box_at, FACE_BOX_TAIL - 2).is_some_and(|p| reader.zeros(p, 2))
+                && (object(FACE_BOX_TAIL) || body() || third_word())))
+}
+
 fn sketchextref_face_and_body(
     reader: &mut Reader<'_>,
     entry: &Ptr,
@@ -1160,21 +1253,7 @@ fn sketchextref_face_and_body(
         ])));
     }
     if eclass == Some("moCompFace_c") {
-        let boxed = |box_at: usize| {
-            reader.pf64(box_at).is_ok_and(|v| v == -1.0)
-                && off(box_at, 32).is_some_and(|p| reader.zeros(p, 4))
-                && ((off(box_at, 44).is_some_and(|p| reader.zeros(p, 2))
-                    && off(box_at, FACE_BOX_TAIL).is_some_and(|p| {
-                        objat(reader, p)
-                            || matches!(
-                                reader.back_ref_class(p),
-                                Some("moSolidRef_w" | "moConstSurfRef_w")
-                            )
-                    }))
-                    || off(box_at, FACE_BOX_TAIL - 2).is_some_and(|p| objat(reader, p))
-                    || (off(box_at, 44).is_some_and(|p| reader.zeros(p, 2))
-                        && off(box_at, FACE_BOX_TAIL + 4).is_some_and(|p| objat(reader, p))))
-        };
+        let boxed = |box_at: usize| face_box_at(reader, box_at);
         let reach = at_off(at, FACE_HANDLE_REACH, "face handle reach")?;
         let three = reader
             .find(&M12345, at, reach)

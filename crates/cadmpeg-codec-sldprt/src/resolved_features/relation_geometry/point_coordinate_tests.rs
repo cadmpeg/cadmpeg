@@ -271,6 +271,7 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
             read: &mut read,
             histories: &native.feature_histories,
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
+            sweep_assumptions: &mut crate::resolved_features::sweeps::SweepAssumptions::default(),
         },
         crate::resolved_features::lane_cache::CachedLanes {
             lanes: &native.feature_input_lanes,

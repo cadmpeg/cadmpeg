@@ -17,23 +17,25 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::configured::{
     configured_statements, nested_statements, occurrence_overrides, prototype_in_force,
     Levels as ConfiguredLevels,
 };
-use super::EditError;
+use super::{EditError, Standing, Unsettled};
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::brep::Topology;
 use crate::design::configuration::AppearancePrecedence;
-use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride};
-use crate::design::configuration::{ParameterLookup, Stated};
+use crate::design::configuration::{
+    Arrangement, ArrangementRef, DesignConfiguration, OccurrenceOverride, ParameterLookup, Stated,
+};
 use crate::design::evaluation::Evaluation;
 use crate::design::ids::{ConfigurationId, ParameterId};
+use crate::design::nested_override::NestedOverride;
 use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::refs::{ConfigurationRef, Evaluated, StateRef};
-use crate::design::scope::DesignScope;
+use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::display::{item_record, own_display, target_record, DisplayIndex};
 use crate::document::Design;
@@ -42,7 +44,7 @@ use crate::ids::TessellationId;
 use crate::ids::{AppearanceId, BodyId, Identity, OccurrenceId, ProductDefinitionId, VertexId};
 use crate::presentation::{hidden_layers, PresentationItem, PresentationLayer};
 use crate::products::{InstanceState, Occurrence, ProductDefinition};
-use crate::queries::resolve::ParameterOverrides;
+use crate::queries::resolve::{marked_arrangement, ParameterOverrides};
 use crate::references::InstanceTarget;
 use crate::tessellation::Tessellation;
 use crate::topology::owners::EntityOwners;
@@ -50,8 +52,15 @@ use crate::topology::Color;
 use crate::transform::Transform;
 use crate::CadIr;
 
+mod current;
 #[cfg(test)]
 mod tests;
+
+pub use current::{
+    CurrentDefinition, CurrentInstance, CurrentOccurrence, CurrentProducts, OccurrenceState,
+    Placement, ShownInstance, Shows,
+};
+pub(crate) use current::{Held, Holders};
 
 #[derive(Clone, Copy)]
 struct ColorStatement {
@@ -76,9 +85,92 @@ struct Level<'a> {
     occurrence: &'a OccurrenceId,
     record: &'a Occurrence,
     scope: Option<&'a DesignScope>,
-    configuration: Option<ConfigurationId>,
+    /// The index in the path of the last occurrence that the definition of
+    /// `scope` owns: a path from that definition starts there.
+    start: Option<usize>,
+    /// Whether the occurrence states overrides of occurrences below it.
+    nests: bool,
+    configuration: Option<&'a ConfigurationId>,
     prototype: &'a ProductDefinitionId,
     arrangements: Vec<&'a Arrangement>,
+    chain: Vec<&'a DesignConfiguration>,
+    /// As in [`Below`].
+    unsettled: Option<Unsettled<'a>>,
+}
+
+/// What applies to the occurrences that an instance shows below it: their
+/// scope, the configuration of it, and what that configuration puts in force.
+struct Below<'a> {
+    scope: Option<&'a DesignScope>,
+    configuration: Option<&'a ConfigurationId>,
+    arrangements: Vec<&'a Arrangement>,
+    chain: Vec<&'a DesignConfiguration>,
+    /// The first record that leaves the values of the occurrences open. What
+    /// then resolves is stated at [`super::Standing::Open`].
+    unsettled: Option<Unsettled<'a>>,
+}
+
+impl<'a> Level<'a> {
+    /// The occurrence `record` of `owner` below the last of `levels`, where
+    /// `below` applies. Its prototype is the one of its override in the
+    /// configuration, else in its parent's, else its base prototype (§5.11).
+    /// An arrangement's override states no prototype (part 10).
+    fn new(
+        levels: &[Self],
+        owner: Option<&ProductDefinition>,
+        record: &'a Occurrence,
+        below: &Below<'a>,
+    ) -> Self {
+        let owns = below
+            .scope
+            .zip(owner)
+            .is_some_and(|(scope, owner)| scope.definition == owner.id);
+        let above = levels.last().filter(|above| {
+            let definition = |scope: Option<&'a DesignScope>| scope.map(|scope| &scope.definition);
+            definition(above.scope) == definition(below.scope)
+        });
+        let overrides = occurrence_overrides(&below.arrangements, &below.chain);
+        Self {
+            occurrence: &record.id,
+            record,
+            scope: below.scope,
+            start: if owns {
+                Some(levels.len())
+            } else {
+                above.and_then(|above| above.start)
+            },
+            nests: nested_statements(overrides, record).next().is_some(),
+            configuration: below.configuration,
+            prototype: prototype_in_force(&configured_statements(&below.chain, record), record),
+            arrangements: below.arrangements.clone(),
+            chain: below.chain.clone(),
+            unsettled: below.unsettled,
+        }
+    }
+
+    /// What the occurrence states below itself, in the order of
+    /// [`nested_statements`].
+    fn nested(&self) -> impl Iterator<Item = &'a NestedOverride> + '_ {
+        let overrides = self
+            .nests
+            .then(|| occurrence_overrides(&self.arrangements, &self.chain));
+        overrides
+            .into_iter()
+            .flat_map(|overrides| nested_statements(overrides, self.record))
+    }
+
+    /// The first value that the levels in force state for the occurrence,
+    /// else the one of its scope.
+    fn design_state(
+        &self,
+        stated: impl Fn(&OccurrenceOverride) -> Option<bool>,
+        own: impl Fn(&OccurrenceDesign) -> Option<bool>,
+    ) -> Option<bool> {
+        occurrence_overrides(&self.arrangements, &self.chain)
+            .filter_map(|level| level.occurrences.get(self.occurrence))
+            .find_map(stated)
+            .or_else(|| own(self.scope?.occurrences.get(self.occurrence)?))
+    }
 }
 
 type Levels<'a> = (Vec<Level<'a>>, Vec<&'a OccurrenceId>);
@@ -90,11 +182,93 @@ pub(crate) struct PathResolver<'a> {
     occurrences: &'a [Occurrence],
     definitions: &'a [ProductDefinition],
     passed_over: Cell<bool>,
-    requested: Option<&'a ConfigurationId>,
+    /// A scope and what applies in it in place of the configuration that
+    /// would: another one, or the base.
+    requested: Option<(&'a ProductDefinitionId, Option<&'a ConfigurationId>)>,
     outer: Option<&'a DesignScope>,
+    /// A marked arrangement in force states what it holds, as one that is
+    /// stated in full does, and leaves no path open.
+    marked_apply: bool,
+    index: Option<Index<'a>>,
+}
+
+/// The records of a document by identity, for a walk over all of them.
+struct Index<'a> {
+    occurrences: HashMap<&'a OccurrenceId, &'a Occurrence>,
+    owners: HashMap<&'a OccurrenceId, &'a ProductDefinition>,
+    scopes: HashMap<&'a ProductDefinitionId, &'a DesignScope>,
+    poses: HashMap<&'a ProductDefinitionId, Poses<'a>>,
+}
+
+/// The current poses of a scope, by the occurrences of their paths, and the
+/// paths that lead to one.
+#[derive(Default)]
+struct Poses<'a> {
+    stated: HashMap<Vec<&'a OccurrenceId>, Transform>,
+    leading: HashSet<Vec<&'a OccurrenceId>>,
+}
+
+impl<'a> Index<'a> {
+    fn new(ir: &'a CadIr) -> Self {
+        let occurrences =
+            crate::queries::design::first_by(&ir.model.occurrences, |r| &r.id, |_, r| r);
+        let owners = crate::products::first_listing(&ir.model.product_definitions, |definition| {
+            &definition.occurrences
+        });
+        let mut scopes = HashMap::with_capacity(ir.design.scopes.len());
+        let mut poses = HashMap::<_, Poses<'_>>::new();
+        for scope in &ir.design.scopes {
+            scopes.entry(&scope.definition).or_insert(scope);
+            let held = poses.entry(&scope.definition).or_default();
+            for (path, pose) in scope.current.iter().flat_map(|current| &current.poses) {
+                let Some(ids) = path.occurrence_ids() else {
+                    continue;
+                };
+                for end in 1..ids.len() {
+                    held.leading.insert(ids[..end].to_vec());
+                }
+                held.stated.entry(ids).or_insert(*pose);
+            }
+        }
+        Self {
+            occurrences,
+            owners,
+            scopes,
+            poses,
+        }
+    }
 }
 
 impl<'a> PathResolver<'a> {
+    /// A resolver that finds each record without a search of its arena.
+    fn indexed(ir: &'a CadIr) -> Self {
+        Self {
+            index: Some(Index::new(ir)),
+            ..Self::of(ir)
+        }
+    }
+
+    fn record(&self, id: &OccurrenceId) -> Option<&'a Occurrence> {
+        match &self.index {
+            Some(index) => index.occurrences.get(id).copied(),
+            None => self.occurrences.iter().find(|record| &record.id == id),
+        }
+    }
+
+    fn owner(&self, id: &OccurrenceId) -> Option<&'a ProductDefinition> {
+        match &self.index {
+            Some(index) => index.owners.get(id).copied(),
+            None => crate::products::owner(self.definitions, id),
+        }
+    }
+
+    fn scope(&self, definition: &ProductDefinitionId) -> Option<&'a DesignScope> {
+        match &self.index {
+            Some(index) => index.scopes.get(definition).copied(),
+            None => self.design.design_scope(definition),
+        }
+    }
+
     pub(crate) fn of(ir: &'a CadIr) -> Self {
         Self {
             design: &ir.design,
@@ -103,13 +277,38 @@ impl<'a> PathResolver<'a> {
             passed_over: Cell::new(false),
             requested: None,
             outer: None,
+            marked_apply: false,
+            index: None,
         }
     }
 
-    fn requested_in(&self, scope: &DesignScope) -> Option<ConfigurationId> {
-        self.requested
-            .filter(|requested| self.holds(scope, requested))
-            .cloned()
+    /// A resolver that applies each marked arrangement as one that is stated
+    /// in full.
+    pub(crate) fn applying_marked(ir: &'a CadIr) -> Self {
+        Self {
+            marked_apply: true,
+            ..Self::of(ir)
+        }
+    }
+
+    /// A resolver that applies `configuration`, or the base, in `scope`.
+    pub(super) fn requesting(
+        ir: &'a CadIr,
+        scope: &'a ProductDefinitionId,
+        configuration: Option<&'a ConfigurationId>,
+    ) -> Self {
+        Self {
+            requested: Some((scope, configuration)),
+            outer: ir.design.design_scope(scope),
+            ..Self::of(ir)
+        }
+    }
+
+    /// Whether `path` leads to an instance of the product: each step is an
+    /// occurrence that the document holds and that a part which takes the
+    /// place of another holds too. An error leaves the path as it is stated.
+    pub(super) fn leads(&self, path: &OccurrencePath) -> bool {
+        !matches!(self.levels(path), Ok(None))
     }
 }
 
@@ -161,8 +360,9 @@ impl CadIr {
     /// Resolves each occurrence of `path`, outermost first, as
     /// [`CadIr::effective_transform`] does. `configuration` applies in
     /// place of the configuration its scope would otherwise apply, to each
-    /// occurrence whose scope holds it. `None` where a step is `Native` or
-    /// names an occurrence the document does not hold.
+    /// occurrence whose scope holds it. `None` where a step is `Native`,
+    /// names an occurrence the document does not hold, or names one that is
+    /// not in the part which a configuration puts in place above it.
     ///
     /// # Errors
     ///
@@ -172,8 +372,12 @@ impl CadIr {
         path: &OccurrencePath,
         configuration: Option<&ConfigurationId>,
     ) -> Result<Option<Vec<ResolvedOccurrence>>, EditError> {
+        let requested = configuration.and_then(|id| {
+            let mut held = self.design.configurations.iter();
+            held.find(|configuration| &configuration.id == id)
+        });
         let resolver = PathResolver {
-            requested: configuration,
+            requested: requested.map(|held| (&held.scope, Some(&held.id))),
             ..PathResolver::of(self)
         };
         let Some((levels, ids)) = resolver.levels(path)? else {
@@ -181,7 +385,7 @@ impl CadIr {
         };
         let mut resolved = Vec::with_capacity(levels.len());
         for at in 0..levels.len() {
-            let occurrence = resolver.resolve_level(&levels, &ids, at)?;
+            let occurrence = resolver.resolve_level(&levels, &ids, at);
             resolved.push(ResolvedOccurrence {
                 transform: occurrence.transform,
                 visible: occurrence.visible,
@@ -277,7 +481,7 @@ impl CadIr {
                 .and_then(|scope| scope.occurrences.get(reached.occurrence))
                 .map(|design| &design.parameters)
         });
-        let selected = match resolver.selected_reference(reached, step.configuration.as_ref())? {
+        let selected = match resolver.selected_reference(reached, step.configuration.as_ref()) {
             Some(ConfigurationRef::Named(_)) => {
                 return Ok(own
                     .and_then(|own| own.get(&record.id))
@@ -292,24 +496,21 @@ impl CadIr {
         });
         let configuration = match held {
             Some(held) => Some(held),
-            None => self.active_configuration_of(reached.prototype)?.cloned(),
+            None => self.active_configuration_of(reached.prototype)?,
         };
-        let chain = match &configuration {
+        let chain = match configuration {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        let mut arrangements = match prototype {
+        let used = match prototype {
             Some(prototype) => resolver.arranged_below(&levels, &ids, prototype),
             None => Vec::new(),
         };
-        for arrangement in self
-            .design
-            .arrangements_in_force(reached.prototype, configuration.as_ref())?
-        {
-            if !crate::design::configuration::replaced(&arrangements, arrangement) {
-                arrangements.push(arrangement);
-            }
+        if let Some(marked) = marked_arrangement(&used) {
+            return Err(marked.into());
         }
+        let arrangements =
+            (self.design).arrangements_in_force(reached.prototype, configuration, &used)?;
         let below = ConfiguredLevels {
             arrangements,
             chain,
@@ -328,7 +529,8 @@ impl CadIr {
     /// Whether the instance is suppressed or a definition it uses is inactive.
     /// An instance of an occurrence that does not exist in the current state
     /// ([`CadIr::rolled_back_occurrences`]) is suppressed where `target`
-    /// states no state.
+    /// states no state, and so is one inside a part that another took the
+    /// place of.
     ///
     /// # Errors
     ///
@@ -346,7 +548,14 @@ impl CadIr {
                     return Ok(true);
                 }
             }
-            if let Some((levels, ids)) = resolver.levels(path)? {
+            let levels = resolver.levels(path)?;
+            if levels.is_none() {
+                let ids = path.occurrence_ids().unwrap_or_default();
+                if !ids.is_empty() && ids.iter().all(|id| resolver.record(id).is_some()) {
+                    return Ok(true);
+                }
+            }
+            if let Some((levels, ids)) = levels {
                 if target.state.is_none() {
                     let absent = self.rolled_back_occurrences();
                     if ids.iter().any(|id| absent.contains(id)) {
@@ -354,7 +563,7 @@ impl CadIr {
                     }
                 }
                 for (at, level) in levels.iter().enumerate() {
-                    if resolver.resolve_level(&levels, &ids, at)?.suppressed == Some(true)
+                    if resolver.resolve_level(&levels, &ids, at).suppressed == Some(true)
                         || self.definition_inactive(level.prototype)
                     {
                         return Ok(true);
@@ -363,7 +572,7 @@ impl CadIr {
             }
         }
         let mut resolved_target = target.clone();
-        resolved_target.state = self.display_state(target)?;
+        resolved_target.state = self.display_state(&resolver, target)?;
         Ok(self
             .target_definition(&resolved_target)?
             .as_ref()
@@ -531,11 +740,15 @@ impl CadIr {
         &self,
         target: &InstanceTarget<AppearanceTarget>,
     ) -> Result<Option<Color>, EditError> {
-        DisplayQueries::of(self).color(target)
+        match DisplayQueries::of(self).color(target)? {
+            Standing::Settled(color) => Ok(color),
+            Standing::Open { reason, .. } => Err(reason.into()),
+        }
     }
 
     fn display_state(
         &self,
+        resolver: &PathResolver<'_>,
         target: &InstanceTarget<AppearanceTarget>,
     ) -> Result<Option<StateRef>, EditError> {
         if target.state.is_some() {
@@ -544,7 +757,7 @@ impl CadIr {
         let Some(path) = &target.path else {
             return Ok(None);
         };
-        let resolver = PathResolver::of(self);
+        resolver.passed_over.set(false);
         let Some((levels, _)) = resolver.levels(path)? else {
             return Ok(None);
         };
@@ -558,8 +771,8 @@ impl CadIr {
             last,
             path.0.last().and_then(|step| step.configuration.as_ref()),
             Some(scope),
-        )?;
-        if resolver.passed_over.get() || configuration == scope.active_configuration {
+        );
+        if resolver.passed_over.get() || configuration == scope.active_configuration.as_ref() {
             return Ok(None);
         }
         let entity = match &target.entity {
@@ -584,7 +797,7 @@ impl CadIr {
         let current_body = holding_body(&self.geometry, &entity);
         for current in &scope.current {
             let of = Evaluated::State(current.at.clone());
-            let Some(evaluation) = self.content_at(configuration.as_ref(), &of) else {
+            let Some(evaluation) = self.content_at(configuration, &of) else {
                 continue;
             };
             let records = self.resolved(&evaluation.id)?.records;
@@ -596,7 +809,7 @@ impl CadIr {
                     .is_some_and(|body| records.bodies.iter().any(|record| record.id == body))
             {
                 return Ok(Some(StateRef {
-                    configuration: configuration.clone(),
+                    configuration: configuration.cloned(),
                     ..StateRef::new(of)
                 }));
             }
@@ -689,8 +902,9 @@ impl<'a> DisplayQueries<'a> {
         if let Some(record) = in_display_index(target) {
             return Ok(self.current().is_shown(record));
         }
+        let resolver = PathResolver::of(self.ir);
         if let Some(path) = &target.path {
-            if let Some(resolved) = PathResolver::of(self.ir).resolve_path(path)? {
+            if let Some(resolved) = resolver.resolve_path(path)? {
                 if resolved
                     .iter()
                     .any(|occurrence| occurrence.visible == Some(false))
@@ -699,7 +913,7 @@ impl<'a> DisplayQueries<'a> {
                 }
             }
         }
-        let state = self.ir.display_state(target)?;
+        let state = self.ir.display_state(&resolver, target)?;
         let topology = self.ir.state_topology(state.as_ref())?;
         let body = holding_body(&topology, &target.entity);
         let mut entities = vec![target.entity.clone()];
@@ -769,19 +983,44 @@ impl<'a> DisplayQueries<'a> {
             .any(|layer| layer.items.iter().any(listed)))
     }
 
-    /// As [`CadIr::effective_display_color`].
+    /// The colour of the statement that holds at `target` (§4). Where a marked
+    /// arrangement leaves it open, the held colour is the one that holds with
+    /// what the marked arrangements in force on the path state.
     ///
     /// # Errors
     ///
-    /// As [`CadIr::effective_visibility`].
-    pub fn color(
+    /// As [`CadIr::effective_visibility`], except where only marked
+    /// arrangements leave the colour open.
+    pub fn color<'t>(
+        &'t self,
+        target: &'t InstanceTarget<AppearanceTarget>,
+    ) -> Result<Standing<'t, Option<Color>>, EditError> {
+        if let Some(record) = in_display_index(target) {
+            return Ok(Standing::Settled(self.current().color(record)));
+        }
+        let resolver = PathResolver::of(self.ir);
+        let refusal = match self.resolved_color(&resolver, target) {
+            Ok(color) => return Ok(Standing::Settled(color)),
+            Err(refusal) => refusal,
+        };
+        let path = target.path.as_ref();
+        let Some(reason @ Unsettled::Arrangement(_)) =
+            path.and_then(|path| resolver.levels(path).err())
+        else {
+            return Err(refusal);
+        };
+        match self.resolved_color(&PathResolver::applying_marked(self.ir), target) {
+            Ok(held) => Ok(Standing::Open { held, reason }),
+            Err(_) => Err(refusal),
+        }
+    }
+
+    fn resolved_color(
         &self,
+        resolver: &PathResolver<'_>,
         target: &InstanceTarget<AppearanceTarget>,
     ) -> Result<Option<Color>, EditError> {
-        if let Some(record) = in_display_index(target) {
-            return Ok(self.current().color(record));
-        }
-        let state = self.ir.display_state(target)?;
+        let state = self.ir.display_state(resolver, target)?;
         let topology = self.ir.state_topology(state.as_ref())?;
         let own = |entity: &AppearanceTarget| {
             own_display(&self.ir.model, &topology, entity, |id| self.mesh(id)).0
@@ -804,7 +1043,6 @@ impl<'a> DisplayQueries<'a> {
             .filter(|_| inherits)
             .map(AppearanceTarget::Body)
             .filter(|body| body != &target.entity);
-        let resolver = PathResolver::of(self.ir);
         let levels = match &target.path {
             Some(path) => resolver.levels(path)?.map(|(levels, _)| levels),
             None => None,
@@ -815,9 +1053,24 @@ impl<'a> DisplayQueries<'a> {
             .map_or(&[][..], |path| path.0.as_slice());
         let mut resolved_target = target.clone();
         resolved_target.state = state;
+        // Below a marked arrangement a target keeps the state that it names,
+        // also where `None` reaches the same one (§8).
+        let shown = (levels.as_ref())
+            .and_then(|levels| levels.last())
+            .filter(|_| resolver.marked_apply && resolved_target.state.is_none())
+            .and_then(|last| (self.ir.design.design_scope(last.prototype)).or(last.scope));
+        let names_shown = |state: &StateRef| {
+            shown.is_some_and(|scope| {
+                let active = &scope.active_configuration;
+                (state.configuration.is_none() || &state.configuration == active)
+                    && (scope.current.iter())
+                        .any(|current| state.of == Evaluated::State(current.at.clone()))
+            })
+        };
         let matches_state = |bound_state: &Option<StateRef>,
                              bound_path: &Option<OccurrencePath>| {
             bound_state == &resolved_target.state
+                || bound_state.as_ref().is_some_and(names_shown)
                 || (target.state.is_none() && bound_state.is_none() && bound_path.is_some())
         };
         let outer_state = |bound_state: &Option<StateRef>, bound_path: &Option<OccurrencePath>| {
@@ -995,13 +1248,13 @@ impl<'a> PathResolver<'a> {
     /// The scope that states an occurrence's design: the scope of the
     /// definition that owns it, else the scope of the step above it, which
     /// spans that definition (§5.1).
-    fn owning_scope<'p>(
-        &'p self,
+    fn owning_scope(
+        &self,
         occurrence: &OccurrenceId,
-        above: Option<&'p DesignScope>,
-    ) -> Option<&'p DesignScope> {
-        crate::products::owner(self.definitions, occurrence)
-            .and_then(|definition| self.design.design_scope(&definition.id))
+        above: Option<&'a DesignScope>,
+    ) -> Option<&'a DesignScope> {
+        self.owner(occurrence)
+            .and_then(|definition| self.scope(&definition.id))
             .or(above)
     }
 
@@ -1012,18 +1265,14 @@ impl<'a> PathResolver<'a> {
     /// force there (§5.1, §5.11).
     fn selected_reference(
         &self,
-        level: &Level<'_>,
-        stated: Option<&ConfigurationRef>,
-    ) -> Result<Option<ConfigurationRef>, EditError> {
-        Ok(match (stated, level.scope) {
-            (Some(stated), _) => Some(stated.clone()),
+        level: &Level<'a>,
+        stated: Option<&'a ConfigurationRef>,
+    ) -> Option<&'a ConfigurationRef> {
+        match (stated, level.scope) {
+            (Some(stated), _) => Some(stated),
             (None, None) => None,
             (None, Some(scope)) => {
-                let chain = match &level.configuration {
-                    Some(configuration) => self.design.configuration_chain(configuration)?,
-                    None => Vec::new(),
-                };
-                let statements = configured_statements(&chain, level.record);
+                let statements = configured_statements(&level.chain, level.record);
                 let own = scope.occurrences.get(level.occurrence);
                 let selected = self.design.selected_of(
                     level.prototype,
@@ -1037,48 +1286,48 @@ impl<'a> PathResolver<'a> {
                 if selected.is_none() && stated {
                     self.passed_over.set(true);
                 }
-                selected.cloned()
+                selected
             }
-        })
+        }
     }
 
     fn selected_configuration(
         &self,
-        level: &Level<'_>,
-        stated: Option<&ConfigurationRef>,
-    ) -> Result<Option<ConfigurationId>, EditError> {
-        Ok(match self.selected_reference(level, stated)? {
+        level: &Level<'a>,
+        stated: Option<&'a ConfigurationRef>,
+    ) -> Option<&'a ConfigurationId> {
+        match self.selected_reference(level, stated) {
             Some(ConfigurationRef::Local(configuration)) => Some(configuration),
             Some(ConfigurationRef::Named(_)) => {
                 self.passed_over.set(true);
                 None
             }
             None => None,
-        })
+        }
     }
 
     fn applies_below(
         &self,
-        parent: &Level<'_>,
-        stated: Option<&ConfigurationRef>,
-        scope: Option<&DesignScope>,
-    ) -> Result<Option<ConfigurationId>, EditError> {
+        parent: &Level<'a>,
+        stated: Option<&'a ConfigurationRef>,
+        scope: Option<&'a DesignScope>,
+    ) -> Option<&'a ConfigurationId> {
         let Some(scope) = scope.filter(|scope| &scope.definition == parent.prototype) else {
-            if stated.is_some() || !matches!(self.selected_configuration(parent, None), Ok(None)) {
+            if stated.is_some() || self.selected_configuration(parent, None).is_some() {
                 self.passed_over.set(true);
             }
-            return Ok(parent.configuration.clone());
+            return parent.configuration;
         };
         if scope.unstated.is_some() {
             self.passed_over.set(true);
         }
-        match self.selected_configuration(parent, stated)? {
-            Some(selected) if self.holds(scope, &selected) => Ok(Some(selected)),
+        match self.selected_configuration(parent, stated) {
+            Some(selected) if self.holds(scope, selected) => Some(selected),
             other => {
                 if other.is_some() {
                     self.passed_over.set(true);
                 }
-                Ok(scope.active_configuration.clone())
+                scope.active_configuration.as_ref()
             }
         }
     }
@@ -1138,33 +1387,21 @@ impl<'a> PathResolver<'a> {
                     && definition.occurrences.contains(level.occurrence)
             });
             let scoped = level.scope.is_some() || !self.mentioned(level.occurrence);
-            if !once
-                || !owned
-                || !scoped
-                || !self.applies_in(level.scope, level.configuration.as_ref())
-            {
+            if !once || !owned || !scoped || !self.applies_in(level.scope, level.configuration) {
                 return None;
             }
             above = Some(level.prototype);
         }
         let last = levels.last()?;
         let scope = self.design.design_scope(last.prototype).or(last.scope)?;
-        let configuration = self.applies_below(last, None, Some(scope)).ok()?;
-        (!self.passed_over.get() && self.applies_in(Some(scope), configuration.as_ref())).then_some(
+        let configuration = self.applies_below(last, None, Some(scope));
+        (!self.passed_over.get() && self.applies_in(Some(scope), configuration)).then_some(
             Selected {
                 prototype: last.prototype,
                 scope,
-                configuration,
+                configuration: configuration.cloned(),
             },
         )
-    }
-
-    fn in_force_at(&self, level: &Level<'_>) -> Result<Vec<&Arrangement>, EditError> {
-        let Some(scope) = level.scope else {
-            return Ok(Vec::new());
-        };
-        self.design
-            .arrangements_in_force(&scope.definition, level.configuration.as_ref())
     }
 
     fn resolve_path(&self, path: &OccurrencePath) -> Result<Option<Vec<InstanceState>>, EditError> {
@@ -1173,66 +1410,93 @@ impl<'a> PathResolver<'a> {
         };
         let mut resolved = Vec::with_capacity(levels.len());
         for at in 0..levels.len() {
-            resolved.push(self.resolve_level(&levels, &ids, at)?);
+            resolved.push(self.resolve_level(&levels, &ids, at));
         }
         Ok(Some(resolved))
     }
 
-    fn levels<'x>(&'x self, path: &'x OccurrencePath) -> Result<Option<Levels<'x>>, EditError> {
+    fn levels<'x>(&self, path: &'x OccurrencePath) -> Result<Option<Levels<'x>>, Unsettled<'x>>
+    where
+        'a: 'x,
+    {
+        let resolver: &PathResolver<'x> = self;
         let Some(ids) = occurrence_ids(path) else {
             return Ok(None);
         };
         let mut levels: Vec<Level<'_>> = Vec::with_capacity(ids.len());
         for (at, occurrence) in ids.iter().enumerate() {
-            let Some(record) = self
-                .occurrences
-                .iter()
-                .find(|record| &record.id == *occurrence)
-            else {
+            let Some(record) = resolver.record(occurrence) else {
                 return Ok(None);
             };
             let parent = levels.last();
-            let scope =
-                self.owning_scope(occurrence, parent.map_or(self.outer, |level| level.scope));
-            let requested = scope.and_then(|scope| self.requested_in(scope));
-            let configuration = match parent {
-                _ if requested.is_some() => requested,
-                None => scope.and_then(|scope| scope.active_configuration.clone()),
-                Some(parent) => {
-                    self.applies_below(parent, path.0[at - 1].configuration.as_ref(), scope)?
-                }
-            };
-            let prototype = self.prototype_in_force(record, configuration.as_ref())?;
-            levels.push(Level {
+            if parent.is_some_and(|parent| resolver.gone(parent, occurrence)) {
+                return Ok(None);
+            }
+            let scope = resolver.owning_scope(
                 occurrence,
-                record,
-                scope,
-                configuration,
-                prototype,
-                arrangements: Vec::new(),
-            });
-            levels[at].arrangements = self.arranged_for(&levels, &ids, at)?;
+                parent.map_or(resolver.outer, |level| level.scope),
+            );
+            let stated = at
+                .checked_sub(1)
+                .and_then(|above| path.0[above].configuration.as_ref());
+            let below = resolver.below(&levels, &ids[..at], scope, stated);
+            if let Some(reason) = below.unsettled {
+                return Err(reason);
+            }
+            let level = Level::new(&levels, resolver.owner(occurrence), record, &below);
+            levels.push(level);
         }
         Ok(Some((levels, ids)))
     }
 
-    /// The prototype of an occurrence in `configuration`, the configuration
-    /// of its scope that applies to it: the `prototype` of its override in
-    /// that configuration, else in its parent's, else its base prototype
-    /// (§5.11). An arrangement's override states no prototype (part 10).
-    fn prototype_in_force<'p>(
-        &'p self,
-        record: &'p Occurrence,
-        configuration: Option<&ConfigurationId>,
-    ) -> Result<&'p ProductDefinitionId, EditError> {
-        let Some(configuration) = configuration else {
-            return Ok(&record.prototype);
+    /// Whether `occurrence` is not in the part that a configuration puts in
+    /// place at `parent`.
+    fn gone(&self, parent: &Level<'_>, occurrence: &OccurrenceId) -> bool {
+        parent.prototype != &parent.record.prototype
+            && self
+                .owner(occurrence)
+                .is_none_or(|owner| &owner.id != parent.prototype)
+    }
+
+    /// What applies to the occurrences of `scope` below the last of `levels`,
+    /// whose path step states the configuration `stated`; for no level, to
+    /// those at the top of a path. Below an occurrence that is not settled,
+    /// nothing is: its part, the configuration that it selects, and what it
+    /// states for the occurrences below it are open.
+    fn below(
+        &self,
+        levels: &[Level<'a>],
+        ids: &[&OccurrenceId],
+        scope: Option<&'a DesignScope>,
+        stated: Option<&'a ConfigurationRef>,
+    ) -> Below<'a> {
+        let requested = scope.and_then(|scope| {
+            let (_, configuration) =
+                (self.requested).filter(|(requested, _)| *requested == &scope.definition)?;
+            Some(configuration)
+        });
+        let configuration = match (requested, levels.last()) {
+            (Some(requested), _) => requested,
+            (None, None) => scope.and_then(|scope| scope.active_configuration.as_ref()),
+            (None, Some(parent)) => self.applies_below(parent, stated, scope),
         };
-        let chain = self.design.configuration_chain(configuration)?;
-        Ok(prototype_in_force(
-            &configured_statements(&chain, record),
-            record,
-        ))
+        let chain = match configuration {
+            Some(configuration) => self.design.configuration_chain(configuration),
+            None => Ok(Vec::new()),
+        };
+        let (chain, unchained) = match chain {
+            Ok(chain) => (chain, None),
+            Err(reason) => (Vec::new(), Some(reason)),
+        };
+        let (arrangements, unarranged) = self.arranged_for(levels, ids, scope, configuration);
+        let above = levels.last().and_then(|parent| parent.unsettled);
+        Below {
+            scope,
+            configuration,
+            arrangements,
+            chain,
+            unsettled: above.or(unchained).or(unarranged),
+        }
     }
 
     fn resolve_level(
@@ -1240,14 +1504,10 @@ impl<'a> PathResolver<'a> {
         levels: &[Level<'_>],
         ids: &[&OccurrenceId],
         at: usize,
-    ) -> Result<InstanceState, EditError> {
+    ) -> InstanceState {
         let level = &levels[at];
-        let chain = match &level.configuration {
-            Some(configuration) => self.design.configuration_chain(configuration)?,
-            None => Vec::new(),
-        };
         let mut from_levels = InstanceState::default();
-        for overrides in occurrence_overrides(&level.arrangements, &chain) {
+        for overrides in occurrence_overrides(&level.arrangements, &level.chain) {
             if let Some(entry) = overrides.occurrences.get(level.occurrence) {
                 from_levels = from_levels.or(entry.into());
             }
@@ -1256,63 +1516,72 @@ impl<'a> PathResolver<'a> {
             transform: self.current_pose(levels, ids, at),
             ..InstanceState::default()
         };
-        Ok(posed
-            .or(self.nested_for(levels, ids, at)?)
+        posed
+            .or(Self::nested_for(levels, ids, at))
             .or(from_levels)
-            .or(level.record.into()))
+            .or(level.record.into())
     }
 
     /// The nested overrides that the occurrences above the one at `at` state
     /// for it, per field: for one occurrence above, in the order of
     /// [`nested_statements`]; across them the outermost occurrence's value
     /// holds (§4).
-    fn nested_for(
-        &self,
-        levels: &[Level<'_>],
-        ids: &[&OccurrenceId],
-        at: usize,
-    ) -> Result<InstanceState, EditError> {
+    fn nested_for(levels: &[Level<'_>], ids: &[&OccurrenceId], at: usize) -> InstanceState {
         let mut nested = InstanceState::default();
-        for above in 0..at {
-            let below = &ids[above + 1..=at];
-            let outer = &levels[above];
-            let chain = match &outer.configuration {
-                Some(configuration) => self.design.configuration_chain(configuration)?,
-                None => Vec::new(),
-            };
-            let levels = occurrence_overrides(&outer.arrangements, &chain);
-            for entry in nested_statements(levels, outer.record) {
-                if names(&entry.path, below) {
+        for (above, outer) in levels[..at].iter().enumerate() {
+            for entry in outer.nested() {
+                if names(&entry.path, &ids[above + 1..=at]) {
                     nested = nested.or(entry.into());
                 }
             }
         }
-        Ok(nested)
+        nested
     }
 
-    /// The arrangements in force for the occurrence at `at`, whose outer
-    /// levels hold theirs: per kind, where its scope is its parent's
-    /// prototype, the one a `nested` entry of an arrangement in force above
-    /// names for the parent instance, the outermost entry first, else the one
-    /// its parent occurrence uses for the prototype; else the one in force
-    /// in the configuration that applies to it (§4, §5.1, §5.11).
-    fn arranged_for<'p>(
-        &'p self,
-        levels: &[Level<'p>],
+    /// The arrangements in force for the occurrences of `scope` below the last
+    /// of `levels`, in `configuration`. Where its scope is its parent's
+    /// prototype: per kind, the one a `nested` entry of an arrangement in force
+    /// above names for the parent instance, the outermost entry first, else the
+    /// one its parent occurrence uses for the prototype, else the one in force
+    /// in the configuration that applies to it. Where the scope spans its
+    /// parent's prototype, those of the parent, which stands in the same
+    /// instance of the scope's definition (§4, §5.1, §5.11).
+    ///
+    /// With them, what leaves open which values they state. Where that is the
+    /// scope, a configuration, or an arrangement that one of the two puts in
+    /// force, the arrangements that the two put in force are left out. For a
+    /// resolver that [applies](Self::applying_marked) the marked ones, a mark
+    /// of an arrangement leaves nothing out and nothing open.
+    fn arranged_for(
+        &self,
+        levels: &[Level<'a>],
         ids: &[&OccurrenceId],
-        at: usize,
-    ) -> Result<Vec<&'p Arrangement>, EditError> {
-        let level = &levels[at];
-        let mut in_force = match level.scope {
-            Some(scope) => self.arranged_below(&levels[..at], ids, scope),
-            None => Vec::new(),
+        scope: Option<&'a DesignScope>,
+        configuration: Option<&'a ConfigurationId>,
+    ) -> (Vec<&'a Arrangement>, Option<Unsettled<'a>>) {
+        let Some(scope) = scope else {
+            return (Vec::new(), None);
         };
-        for arrangement in self.in_force_at(level)? {
-            if !crate::design::configuration::replaced(&in_force, arrangement) {
-                in_force.push(arrangement);
-            }
+        let spanned = levels.last().filter(|parent| {
+            parent.prototype != &scope.definition
+                && (parent.scope).is_some_and(|held| held.definition == scope.definition)
+        });
+        if let Some(parent) = spanned {
+            return (parent.arrangements.clone(), None);
         }
-        Ok(in_force)
+        let used = self.arranged_below(levels, ids, scope);
+        let (in_force, marked) = if self.marked_apply {
+            let named = (self.design).arrangements_named(&scope.definition, configuration, &used);
+            (named, None)
+        } else {
+            let settled =
+                (self.design).arrangements_in_force(&scope.definition, configuration, &used);
+            (settled, marked_arrangement(&used))
+        };
+        match in_force {
+            Ok(in_force) => (in_force, marked),
+            Err(reason) => (used, Some(reason)),
+        }
     }
 
     /// The arrangements of `scope` that the occurrences `above` name for the
@@ -1332,12 +1601,8 @@ impl<'a> PathResolver<'a> {
         else {
             return in_force;
         };
-        for (outer, holder) in above.iter().enumerate() {
-            let Some(from) = holder.scope.and_then(|holder| {
-                (0..=outer)
-                    .rev()
-                    .find(|&start| self.owned_by(ids[start], &holder.definition))
-            }) else {
+        for holder in above {
+            let Some(from) = holder.start else {
                 continue;
             };
             let instance = &ids[from..above.len()];
@@ -1401,13 +1666,13 @@ impl<'a> PathResolver<'a> {
     ) -> Option<Transform> {
         let level = &levels[at];
         let scope = level.scope?;
-        if level.configuration != scope.active_configuration {
+        if level.configuration != scope.active_configuration.as_ref() {
             return None;
         }
-        let from = (0..=at)
-            .rev()
-            .find(|&start| self.owned_by(ids[start], &scope.definition))?;
-        let key = &ids[from..=at];
+        let key = &ids[level.start?..=at];
+        if let Some(index) = &self.index {
+            return index.poses.get(&scope.definition)?.stated.get(key).copied();
+        }
         scope
             .current
             .iter()
@@ -1416,9 +1681,20 @@ impl<'a> PathResolver<'a> {
             .map(|(_, pose)| *pose)
     }
 
-    fn owned_by(&self, occurrence: &OccurrenceId, definition: &ProductDefinitionId) -> bool {
-        crate::products::owner(self.definitions, occurrence)
-            .is_some_and(|owner| &owner.id == definition)
+    /// Whether the current state of `scope` states a pose for an instance
+    /// below the one that `ids` reaches from its definition.
+    fn poses_below(&self, scope: &DesignScope, ids: &[&OccurrenceId]) -> bool {
+        let leads = |path: &OccurrencePath| {
+            path.past(ids.iter().copied())
+                .is_some_and(|rest| !rest.is_empty())
+        };
+        match &self.index {
+            Some(index) => (index.poses.get(&scope.definition))
+                .is_some_and(|poses| poses.leading.contains(ids)),
+            None => (scope.current.iter())
+                .flat_map(|current| current.poses.keys())
+                .any(leads),
+        }
     }
 }
 

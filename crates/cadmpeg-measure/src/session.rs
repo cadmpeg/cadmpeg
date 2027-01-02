@@ -15,6 +15,7 @@ use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, ResourceLimit,
 };
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::queries::Unsettled;
 use cadmpeg_ir::report::strictness::{code_name, Strictness};
 use cadmpeg_ir::source_fidelity::SourceFidelity;
 use cadmpeg_ir::topology::{Edge, Face};
@@ -34,6 +35,7 @@ use crate::edges::measure_edge;
 use crate::face::{FaceInput, FaceNeeds, FaceResult, Verdict};
 use crate::failure::{settle, Missing, Outcome};
 use crate::geom::Aabb;
+use crate::instances::{EnumerationFailure, Instances};
 use crate::loss::MeasureLossCode;
 use crate::owners::Owners;
 use crate::reason::CaveatCode;
@@ -195,11 +197,17 @@ pub(crate) struct MeasureSession<'a, 'ir> {
     owners: Owners<'a, 'ir>,
 }
 
+/// The occurrences that the rows of a pass stand for.
+#[derive(Default)]
+struct Reached<'ir> {
+    occurrence: Option<crate::report::OccurrenceMeasures>,
+    /// The records that leave one of them open.
+    open_by: BTreeSet<Unsettled<'ir>>,
+}
+
 struct ResolvedRows<'ir> {
     space: Option<crate::occurrence::Space<'ir>>,
-    instances: Option<
-        Result<Vec<crate::instances::PlacedInstance<'ir>>, crate::instances::EnumerationFailure>,
-    >,
+    instances: Option<Result<Instances<'ir>, EnumerationFailure>>,
     body_level: bool,
     face_rows: BTreeSet<&'ir str>,
     edge_rows: BTreeSet<&'ir str>,
@@ -461,16 +469,18 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         let (scope, instances) = if selection.instances {
             let scope = self.scope(selection, None)?;
             let enumerated =
-                crate::instances::enumerate_instances(self.input.ir).map(|mut list| {
+                crate::instances::enumerate_instances(self.input.ir).map(|mut found| {
                     if let Some(scope) = &scope {
-                        list.retain(|inst| scope.contains(inst.body.as_str()));
+                        found.placed.retain(|placed| {
+                            scope.contains(placed.as_ref().or_as_held().body.as_str())
+                        });
                     }
-                    list
+                    found
                 });
             let active_scope = match &enumerated {
-                Ok(list) => Some(
-                    list.iter()
-                        .map(|inst| inst.body.as_str())
+                Ok(found) => Some(
+                    (found.placed.iter())
+                        .map(|placed| placed.as_ref().or_as_held().body.as_str())
                         .collect::<BTreeSet<_>>(),
                 ),
                 Err(_) => Some(BTreeSet::new()),
@@ -695,7 +705,10 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             ],
         );
         self.finish_report(
-            space.map(|space| space.report),
+            space.map_or_else(Reached::default, |space| Reached {
+                occurrence: Some(space.report),
+                open_by: space.open_by,
+            }),
             body_out,
             face_out,
             edge_out,
@@ -708,10 +721,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         &self,
         ctx: &DecodeContext<'_>,
         selection: &Selection,
-        instances: Result<
-            Vec<crate::instances::PlacedInstance<'ir>>,
-            crate::instances::EnumerationFailure,
-        >,
+        instances: Result<Instances<'ir>, EnumerationFailure>,
         body_level: bool,
         face_rows: &BTreeSet<&'ir str>,
         edge_rows: &BTreeSet<&'ir str>,
@@ -727,8 +737,11 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             needed_edges: BTreeSet<&'a str>,
         }
 
-        let enumerated = match instances {
-            Ok(enumerated) => enumerated,
+        let Instances {
+            placed: enumerated,
+            open_by,
+        } = match instances {
+            Ok(instances) => instances,
             Err(failure) => {
                 let unplaced =
                     Unavailable::new(failure.reason, failure.entity.as_deref(), failure.message);
@@ -743,7 +756,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 };
                 let document = Self::document(&rows, DocumentOrientation::default(), &pass, [0, 0]);
                 return self.finish_report(
-                    None,
+                    Reached::default(),
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
@@ -781,6 +794,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         let mut total_items = 0_usize;
 
         for instance in &enumerated {
+            let instance = instance.as_ref().or_as_held();
             let body_id = instance.body.as_str();
             let selection_for_body = match per_body.entry(body_id) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -837,7 +851,8 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             if !has_work {
                 continue;
             }
-            let key = key_of(body_id, &instance.placement);
+            let transform = instance.placement.or_from_origins();
+            let key = key_of(body_id, &transform);
             if let std::collections::hash_map::Entry::Vacant(entry) = seen_keys.entry(key) {
                 let items =
                     selection_for_body.needed_faces.len() + selection_for_body.needed_edges.len();
@@ -851,7 +866,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                     )
                 })?;
                 entry.insert(unique_keys.len());
-                unique_keys.push((key, instance.placement));
+                unique_keys.push((key, transform));
             }
         }
 
@@ -898,8 +913,10 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         let display = cadmpeg_ir::queries::DisplayQueries::of(self.input.ir);
 
         for instance in &enumerated {
+            let unsettled = instance.reason();
+            let instance = instance.as_ref().or_as_held();
             let body_id = instance.body.as_str();
-            let key = key_of(body_id, &instance.placement);
+            let key = key_of(body_id, &instance.placement.or_from_origins());
             let Some(&index) = seen_keys.get(&key) else {
                 continue;
             };
@@ -910,6 +927,9 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                     .iter()
                     .map(|id| id.as_str().to_owned())
                     .collect(),
+                unstated_placement: (instance.placement.unstated())
+                    .map(|occurrence| occurrence.as_str().to_owned()),
+                unsettled_by: unsettled.map(|reason| reason.record().to_owned()),
             };
             let mut bodies = template.body_out.clone();
             for row in &mut bodies {
@@ -977,7 +997,11 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             [face_out.len(), edge_out.len()]
         };
         let document = Self::document(&rows, orientation_sets.finish(), &pass, counts);
-        self.finish_report(None, body_out, face_out, edge_out, surface_out, document)
+        let reached = Reached {
+            occurrence: None,
+            open_by,
+        };
+        self.finish_report(reached, body_out, face_out, edge_out, surface_out, document)
     }
 
     fn measure_subset(
@@ -1270,7 +1294,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
 
     fn finish_report(
         &self,
-        occurrence: Option<crate::report::OccurrenceMeasures>,
+        reached: Reached<'ir>,
         body_out: Vec<BodyMeasures>,
         face_out: Vec<FaceMeasures>,
         edge_out: Vec<EdgeMeasures>,
@@ -1292,6 +1316,13 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 "the decode transferred no geometry",
             ));
         }
+        caveats.extend(reached.open_by.into_iter().map(|reason| {
+            Caveat::new(
+                CaveatCode::InstanceUnsettled,
+                Some(reason.record()),
+                format!("{reason}; the instances below it are measured as the records hold them"),
+            )
+        }));
         caveats.sort();
         let losses = if self.input.ir.scope().model {
             Vec::new()
@@ -1300,7 +1331,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 .note("the document's scope holds no model class, so the pass measured no body")]
         };
         let report = MeasureReport {
-            occurrence,
+            occurrence: reached.occurrence,
             tolerances: ReportTolerances {
                 linear: self.input.ir.tolerances.linear.get(),
                 angular: self.input.ir.tolerances.angular.get(),

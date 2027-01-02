@@ -12,7 +12,7 @@ use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
-fn damage_local_frame(bytes: &mut [u8], name: &str) {
+pub(super) fn damage_local_frame(bytes: &mut [u8], name: &str) {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
