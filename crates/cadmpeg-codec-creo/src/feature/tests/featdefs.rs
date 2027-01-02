@@ -327,8 +327,11 @@ fn scan_solves_featdefs_trim_vertex_line_intersection() {
 
 #[test]
 fn a_relation_row_can_state_a_negative_sign_and_no_dimension() {
-    let payload = b"feat_defs_40\0relat_ptr\0\xf4\x04\xf8\x05\xf7\x6a\xfb\xe2\
-        \xe0\x01id\0\xe0\x01used\0\xe0\x01type\0\xf1\xf7\x6a\xe2\
+    let payload = b"feat_defs_40\0relat_ptr\0\xf4\x04\xf8\x04\xf7\x6a\xfb\xe2\
+        \xe0\x01id\0\x33\xe0\x01used\0\x00\
+        \xe0\x01a\0\xf8\x04\x00\xe6\xe0\x01b\0\xf8\x04\x00\xe6\
+        \xe0\x02c\0\xf8\x04\x0f\xe6\xe0\x01sign\0\x01\
+        \xe0\x01idim\0\x02\xe0\x01type\0\x0e\xf1\xf7\x6a\xe2\
         \x34\x00\x05\x01\xf6\xe4\x00\xe6\x0f\x10\x0f\xe4\xf6\x04\x00\xe2\
         \x35\x01\x07\x29\x32\xf6\x00\xe6\x0f\x10\x0f\xe4\x00\xf6\x00\xe2\
         \x36\x01\x07\x29\x32\xf6\x00\xe6\x0f\x10\x0f\xe4\x01\x2a\x03\xe2"
@@ -349,14 +352,22 @@ fn a_relation_row_can_state_a_negative_sign_and_no_dimension() {
                 row.relation_type
             ))
             .collect::<Vec<_>>(),
-        [(52, -1, Some(4), 0), (53, 0, None, 0), (54, 1, Some(42), 3)]
+        [
+            (51, 1, Some(2), 14),
+            (52, -1, Some(4), 0),
+            (53, 0, None, 0),
+            (54, 1, Some(42), 3)
+        ]
     );
 }
 
 #[test]
 fn scan_decodes_counted_featdefs_constraint_relations() {
-    let mut payload = b"feat_defs_40\0relat_ptr\0\xf4\x04\xf8\x04\xf7\x6a\xfb\xe2\
-        \xe0\x01id\0\xe0\x01used\0\xe0\x01type\0\xf1\xf7\x6a\xe2\
+    let mut payload = b"feat_defs_40\0relat_ptr\0\xf4\x04\xf8\x03\xf7\x6a\xfb\xe2\
+        \xe0\x01id\0\x33\xe0\x01used\0\x00\
+        \xe0\x01a\0\xf8\x04\x00\xe6\xe0\x01b\0\xf8\x04\x00\xe6\
+        \xe0\x02c\0\xf8\x04\x0f\xe6\xe0\x01sign\0\x01\
+        \xe0\x01idim\0\x02\xe0\x01type\0\x0e\xf1\xf7\x6a\xe2\
         \x34\x00\x05\x01\xf6\xe4\x00\xe6\x0f\x10\x0f\xe4\x00\x00\x00\xe2\
         \x35\x01\x07\x29\x32\xf6\x00\xe6\x0f\x10\x0f\xe4\x01\x2a\x03\xe2"
         .to_vec();
@@ -377,30 +388,33 @@ fn scan_decodes_counted_featdefs_constraint_relations() {
         .relations
         .as_ref()
         .expect("relat_ptr");
-    assert_eq!(relations.declared_count, 4);
+    assert_eq!(relations.declared_count, 3);
     assert_eq!(relations.entity_ref, Some(106));
-    assert_eq!(relations.rows.len(), 2);
-    assert_eq!(relations.rows[0].relation_id, 52);
-    assert_eq!(relations.rows[0].used, 0);
+    assert_eq!(relations.rows.len(), 3);
+    assert_eq!(relations.rows[0].bound_radius(), Some(0));
+    assert_eq!(relations.rows[0].relation_id, 51);
+    assert_eq!(relations.rows[0].dimension_id, Some(2));
+    assert_eq!(relations.rows[1].relation_id, 52);
+    assert_eq!(relations.rows[1].used, 0);
     assert_eq!(
-        relations.rows[0].operands,
+        relations.rows[1].operands,
         [0x05, 0x01, 0xf6, 0xe4, 0x00, 0xe6, 0x0f, 0x10, 0x0f, 0xe4]
     );
     assert_eq!(
-        relations.rows[0].operand_vectors,
+        relations.rows[1].operand_vectors,
         Some([
             [Some(5), Some(1), None, Some(1)],
             [Some(0), Some(0), Some(0), Some(0)],
             [Some(15), Some(16), Some(15), Some(1)],
         ])
     );
-    assert_eq!(relations.rows[0].sign, 0);
-    assert_eq!(relations.rows[0].dimension_id, Some(0));
-    assert_eq!(relations.rows[0].relation_type, 0);
-    assert_eq!(relations.rows[1].relation_id, 53);
-    assert_eq!(relations.rows[1].used, 1);
-    assert_eq!(relations.rows[1].dimension_id, Some(42));
-    assert_eq!(relations.rows[1].relation_type, 3);
+    assert_eq!(relations.rows[1].sign, 0);
+    assert_eq!(relations.rows[1].dimension_id, Some(0));
+    assert_eq!(relations.rows[1].relation_type, 0);
+    assert_eq!(relations.rows[2].relation_id, 53);
+    assert_eq!(relations.rows[2].used, 1);
+    assert_eq!(relations.rows[2].dimension_id, Some(42));
+    assert_eq!(relations.rows[2].relation_type, 3);
     assert_eq!(relations.skamps().len(), 1);
     assert_eq!(relations.skamps()[0].id, 5);
     assert_eq!(relations.skamps()[0].kind, 2);
@@ -460,7 +474,7 @@ fn scan_decodes_counted_featdefs_constraint_relations() {
             &(coverage),
             crate::coverage::DECODED_FEATURE_RELATION_COUNT.as_str()
         ),
-        2
+        3
     );
     assert_eq!(
         wire::coverage_count(

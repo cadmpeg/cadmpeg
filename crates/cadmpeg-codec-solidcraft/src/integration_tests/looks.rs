@@ -4,6 +4,7 @@
 use std::io::Cursor;
 
 use cadmpeg_core::json;
+use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_test_support::appearance::{shown_color, stated_color};
@@ -275,6 +276,21 @@ fn a_body_without_a_name_is_visible_where_the_design_states_visibility() {
     assert_eq!(visible(None), Some(true));
     assert_eq!(visible(Some("Body1")), Some(false));
     assert_eq!(visible(Some("Body2")), Some(true));
+}
+
+#[test]
+fn a_hidden_body_is_written_as_hidden() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    ir.geometry.bodies[0].visible = Some(false);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let document: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    assert_eq!(document["visibility"]["hidden_bodies"], json!(["Body1"]));
 }
 
 #[test]

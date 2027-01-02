@@ -72,6 +72,8 @@ pub(crate) struct Round<'a> {
     pub(crate) stored: Option<&'a DesignFilletSet>,
 }
 
+/// The sets of a fillet. A group that the set list of the scope does not name is
+/// a superseded pick and has no set, when each listed set has its group.
 pub(crate) fn rounds<'a>(
     stored: &'a DesignFilletScope,
     records: &impl Records<'a>,
@@ -107,6 +109,9 @@ pub(crate) fn rounds<'a>(
                 rounds[index].weight = Some(weight);
             }
         }
+    }
+    if !rounds.is_empty() && rounds.iter().all(|round| round.group.is_some()) {
+        return rounds;
     }
     for assignment in records.radius_groups() {
         let group = groups

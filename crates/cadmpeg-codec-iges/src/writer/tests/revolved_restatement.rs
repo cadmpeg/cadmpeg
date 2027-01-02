@@ -15,24 +15,26 @@ use std::f64::consts::{PI, TAU};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, SphereSurface, TorusSurface,
+    CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, LineCurve,
+    SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, EdgeId, FaceId, LoopId, PcurveId, RegionId, ShellId, SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, RegionId, ShellId, SurfaceId,
+    VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::DirectedParameterRange;
-use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
-    LoopBoundary, LoopRing, PcurveUse, Region, Sense, Shell,
+    LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -1155,6 +1157,52 @@ fn an_edge_without_a_curve_at_a_pole_is_written_as_a_use_of_its_vertex() {
 }
 
 #[test]
+fn a_pole_edge_whose_curve_is_one_point_is_written_as_a_use_of_its_vertex() {
+    let mut ir = sphere_lune_with_pole_edges(SECTOR);
+    for (key, height) in [("north", SPHERE_RADIUS), ("south", -SPHERE_RADIUS)] {
+        let point = DegenerateCurve::try_new(Point3::new(0.0, 0.0, height)).expect("a point");
+        let curve = id(CurveId::mint, "curve", key);
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(point)),
+        ));
+        ir.geometry
+            .edges
+            .iter_mut()
+            .find(|edge| edge.id == id(EdgeId::mint, "edge", key))
+            .expect("the pole edge")
+            .carrier = EdgeCarrier::unbounded(Some(curve));
+    }
+    ir.finalize();
+    let (losses, read) = written_under(ir, UNMOVED, &[]);
+    assert!(
+        charged(&losses, "iges/writer.face-omitted").is_empty(),
+        "{losses:#?}"
+    );
+    assert_eq!(read.geometry.loops[0].anchored_vertex_uses().len(), 2);
+}
+
+#[test]
+fn a_vertex_just_beside_its_curve_keeps_its_face() {
+    for (gap, faces) in [(3.0e-4, 1), (0.5, 0)] {
+        let mut ir = sphere_lune(SECTOR);
+        let north = ir
+            .geometry
+            .points
+            .iter_mut()
+            .find(|point| point.position().get().z > 0.0)
+            .expect("the north point");
+        *north = Point::new(
+            north.id.clone(),
+            FinitePoint3::new(Point3::new(0.0, 0.0, SPHERE_RADIUS + gap)).expect("finite"),
+            None,
+        );
+        let (losses, read) = written_under(ir, UNMOVED, &[]);
+        assert_eq!(read.geometry.faces.len(), faces, "{gap}: {losses:#?}");
+    }
+}
+
+#[test]
 fn a_pole_edge_within_a_tolerance_in_force_is_written_as_a_use_of_its_vertex() {
     type Widen = fn(&mut CadIr, cadmpeg_ir::scalar::PositiveLength);
     const OFF_POLE: f64 = 0.02;
@@ -1931,7 +1979,7 @@ fn a_restated_support_gives_its_new_curves_ids_that_no_curve_has() {
         restated.into_owned()
     };
     let mut checked = 0;
-    for ir in [
+    for ir in vec![
         sphere_lune(1.0),
         sphere_lune(5.0),
         cone_sector(5.0),

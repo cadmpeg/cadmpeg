@@ -83,6 +83,8 @@ pub(crate) const IDENTITY: u64 = 0x1122_3344_5566_7788;
 #[derive(Clone, Copy)]
 pub(crate) enum Head {
     TenZero,
+    FourteenZero,
+    Marked,
     MarkedShifted,
 }
 
@@ -145,6 +147,8 @@ pub(crate) fn fixture(
     let mut prologue = Vec::new();
     let head: &[u8] = match form.head {
         Head::TenZero => &[0; 10],
+        Head::FourteenZero => &[0; 14],
+        Head::Marked => &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
         Head::MarkedShifted => &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
     };
     prologue.extend_from_slice(head);

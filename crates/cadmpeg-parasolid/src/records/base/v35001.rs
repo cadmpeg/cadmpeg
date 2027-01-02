@@ -21,56 +21,14 @@ pub(super) const fn assumes(kind: u16) -> bool {
 
 pub(super) const MAXIMUM: u16 = super::v30100::MAXIMUM;
 
-const BODY: [BorrowedField<'static>; 36] = [
-    scalar("highest_node_id", DataType::Integer),
-    pointer("attributes_features", 1019),
-    pointer("attribute_chains", 70),
-    pointer("lattice", 1006),
-    pointer("surface", 1006),
-    pointer("curve", 1008),
-    pointer("point", 29),
-    pointer("mesh", 1006),
-    pointer("polyline", 1008),
-    pointer("key", 102),
-    scalar("res_size", DataType::Real),
-    scalar("res_linear", DataType::Real),
-    pointer("ref_instance", 11),
-    pointer("next", 12),
-    pointer("previous", 12),
-    scalar("state", DataType::Byte),
-    pointer("owner", 1040),
-    scalar("body_type", DataType::Byte),
-    scalar("nom_geom_state", DataType::Byte),
-    pointer("shell", 13),
+pub(in crate::records) const BODY: [BorrowedField<'static>; 36] = super::with_field(
+    &super::with_field::<35, 34>(&super::v30100::BODY, 3, pointer("lattice", 1006)),
+    20,
     pointer("boundary_lattice", 1006),
-    pointer("boundary_surface", 1006),
-    pointer("boundary_curve", 1008),
-    pointer("boundary_point", 29),
-    pointer("boundary_mesh", 1006),
-    pointer("boundary_polyline", 1008),
-    pointer("region", 19),
-    pointer("edge", 16),
-    pointer("vertex", 18),
-    scalar("index_map_offset", DataType::Integer),
-    pointer("index_map", 82),
-    pointer("node_id_index_map", 82),
-    pointer("schema_embedding_map", 82),
-    pointer("child", 12),
-    scalar("lowest_node_id", DataType::Integer),
-    pointer("mesh_offset_data", 206),
-];
+);
 
-const REGION: [BorrowedField<'static>; 9] = [
-    scalar("node_id", DataType::Integer),
-    pointer("attributes_features", 1019),
-    pointer("body", 12),
-    pointer("next", 19),
-    pointer("previous", 19),
-    pointer("shell", 13),
-    pointer("reserved", 0),
-    scalar("type", DataType::Char),
-    pointer("owner", 12),
-];
+const REGION: [BorrowedField<'static>; 9] =
+    super::with_field(&super::v30100::REGION, 6, pointer("reserved", 0));
 
 const ATTRIB_DEF: [BorrowedField<'static>; 7] = [
     pointer("next", 80),

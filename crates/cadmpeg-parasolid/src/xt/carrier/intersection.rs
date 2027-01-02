@@ -41,8 +41,9 @@ use crate::records::fields::{is_null_real, NULL_REAL};
 use chart_samples::{ChartPreamble, ChartSamples, SourceChartData};
 use native_parameters::PointChart;
 
+use crate::xmt::past_escape;
 use crate::xmt::{NonNullXmt, XmtTarget};
-use crate::xt::framing::read_xmt_width as read_xmt;
+use crate::xt::framing::{identity_starts, read_xmt_width as read_xmt};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::{limit_term_use, FixedLayout, RecordStarts};
 use crate::xt::topology::{self, CompositeCurve};
@@ -873,7 +874,7 @@ pub(crate) fn blend_bound_at(stream: &[u8], tag: usize) -> Option<(BlendBound, u
         if matches!(
             framing,
             BlendBoundFraming::PartitionEscaped | BlendBoundFraming::DeltasEscaped
-        ) && stream.get(tag + 2) != Some(&0xff)
+        ) && past_escape(stream, tag + 2) == Some(tag + 2)
         {
             continue;
         }
@@ -1101,15 +1102,7 @@ fn probe_escape<T>(
     mut decode: impl FnMut(usize, bool) -> Option<T>,
 ) -> Option<T> {
     (stream.get(tag..tag + 2) == Some(&expected_tag)).then_some(())?;
-    for escaped in [false, true] {
-        if escaped && stream.get(tag + 2) != Some(&0xff) {
-            continue;
-        }
-        if let Some(value) = decode(tag + 2 + usize::from(escaped), escaped) {
-            return Some(value);
-        }
-    }
-    None
+    identity_starts(stream, tag, false).find_map(|at| decode(at, at != tag + 2))
 }
 
 /// Decode the complete `CHART_s` source record at `tag`, with its end offset.

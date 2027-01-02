@@ -188,12 +188,21 @@ pub(super) fn write_full_report(writer: &mut impl Write, full: FullReport<'_>) -
     writeln!(writer, "  (shortened; {full})")
 }
 
+/// Where the text ends that introduces a list. The colon after a record id introduces a
+/// sentence about that record.
+fn list_start(message: &str) -> Option<usize> {
+    let mut colons = message.match_indices(": ").map(|(at, _)| at);
+    colons.find(|&at| {
+        let word = message[..at].rsplit(' ').next();
+        !word.is_some_and(|word| word.contains('#'))
+    })
+}
+
 fn bounded(message: &str) -> (&str, bool) {
     if message.len() <= LIST_BYTES {
         return (message, false);
     }
-    let after_items = message
-        .find(": ")
+    let after_items = list_start(message)
         .filter(|&start| start < LIST_BYTES)
         .and_then(|start| {
             let list = start.checked_add(2_usize)?;

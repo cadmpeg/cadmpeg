@@ -45,6 +45,7 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
         TwoSelections,
         OutsideRecord,
         RecipeType,
+        FirstRecipeVersion,
         NoSelection,
         OffPath,
         FifthMember,
@@ -116,6 +117,13 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
             None,
         ),
         case(XZ_PLANE, XZ_PLANE, Stored::Offset, Alter::RecipeType, None),
+        case(
+            XZ_PLANE,
+            XZ_PLANE,
+            Stored::Offset,
+            Alter::FirstRecipeVersion,
+            None,
+        ),
         case(XZ_PLANE, XZ_PLANE, Stored::Offset, Alter::NoSelection, None),
         case(XZ_PLANE, XZ_PLANE, Stored::Offset, Alter::OffPath, None),
         case(XZ_PLANE, XZ_PLANE, Stored::Offset, Alter::FifthMember, None),
@@ -286,10 +294,10 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
             )
             .unwrap()
         };
-        let (selection_guid, selection_version) = if case.alter == Alter::RecipeType {
-            (RECIPE_GUID, 3)
-        } else {
-            (SELECTION_GUID, 1)
+        let (selection_guid, selection_version) = match case.alter {
+            Alter::RecipeType => (RECIPE_GUID, 3),
+            Alter::FirstRecipeVersion => (RECIPE_GUID, 1),
+            _ => (SELECTION_GUID, 1),
         };
         document.records.design_types = vec![
             design_type(
@@ -384,6 +392,13 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
             noted(F3dLossCode::WorkPlaneOffsetParentUnread),
             noted(F3dLossCode::WorkPlaneOffsetParentInferred),
         );
+        let names_record = matches!(
+            &input.reference,
+            Some(InputReference::Picks(selection)) if matches!(
+                &selection.picks,
+                Picks::Named(members) if members.as_slice().iter().any(|pick| pick.native.is_some())
+            )
+        );
         let targets = match &input.reference {
             Some(InputReference::Picks(selection)) => match &selection.picks {
                 Picks::Named(members) => members
@@ -410,6 +425,10 @@ fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
             None => {
                 assert_eq!(targets, vec![PickTarget::Native { within: None }]);
                 assert!(inferred && !unread);
+                assert_eq!(
+                    names_record,
+                    matches!(case.alter, Alter::RecipeType | Alter::FirstRecipeVersion)
+                );
                 assert!(stated.losses.iter().any(|loss| {
                     loss.code == F3dLossCode::WorkPlaneOffsetParentInferred.kind()
                         && loss.message.contains(

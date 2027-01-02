@@ -130,6 +130,7 @@ walk_fields! {
         height,
         width_factor,
         angle,
+        mirror: _,
         horizontal: _,
         vertical: _,
         horizontal_box: _,

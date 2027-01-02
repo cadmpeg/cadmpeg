@@ -25,7 +25,7 @@ use crate::design::ops::sketch::{
     EntityForm, EntityRole, InterpolatedSpline, Operand, Planar, PlanarCurve, Sketch,
     SketchConstraint, SketchEntity, SketchLoop, SketchPlane, SketchRelation, SketchSolve,
     SketchSpace, SketchText, SolveState, Spatial, SpatialCurve, SpatialSketch, SplineHandle,
-    TextAlign, TextContent, TextHorizontalBox, TextLayout, TextVerticalBox,
+    TextAlign, TextContent, TextHorizontalBox, TextLayout, TextMirror, TextVerticalBox,
 };
 use crate::design::selection::{BoundaryUse, Fragment};
 use crate::document::{CadIr, Design};
@@ -331,6 +331,7 @@ fn text_contents() -> Vec<TextContent> {
             height: Some(lit(length(5.0))),
             width_factor: Some(lit(real(1.2))),
             angle: Some(lit(angle(0.5))),
+            mirror: Some(TextMirror::Vertical),
             horizontal: Some(TextAlign::Center),
             vertical: Some(TextAlign::Start),
             horizontal_box: Some(TextHorizontalBox::Pen),
@@ -341,6 +342,14 @@ fn text_contents() -> Vec<TextContent> {
             ..TextContent::new(text("CADMPEG"))
         },
         TextContent::new(text("A")),
+        TextContent {
+            mirror: Some(TextMirror::Horizontal),
+            ..TextContent::new(text("B"))
+        },
+        TextContent {
+            mirror: Some(TextMirror::Both),
+            ..TextContent::new(text("C"))
+        },
     ]
 }
 

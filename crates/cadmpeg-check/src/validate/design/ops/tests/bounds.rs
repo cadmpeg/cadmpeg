@@ -4,20 +4,20 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::test_support::design::{id, parameter};
 
-use super::super::super::fixture::design_findings;
-use super::{named, positive, sketch_pick, solid, with};
+use super::super::super::fixture::{assert_no_finding, assert_warning, design_findings};
+use super::{named, positive, sketch_pick, solid, sweep, unread, with};
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, ParameterOverride,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, RadialDimension, Span};
-use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape, Revolve};
+use cadmpeg_ir::design::ops::swept::{PathExtent, Primitive, PrimitiveShape, Revolve, SweepGuide};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, NonNegativeLength};
 
 const ERROR_RULE: &str = "design.bounded-value";
 const WARNING_RULE: &str = "design.cached-values-parameters-dimensions-bind";
@@ -270,4 +270,29 @@ fn the_angles_of_a_revolve_sum_to_at_most_a_full_turn() {
     assert_eq!(past(degrees(-300.0), degrees(-61.0)), 1);
     assert_eq!(past(Limit::AtOrigin, degrees(361.0)), 1);
     assert_eq!(past(degrees(361.0), Limit::ThroughAll), 0);
+}
+
+#[test]
+fn a_parameter_runs_a_sweep_past_the_end_of_its_path() {
+    const ADMISSION: &str = "design.dimension-binds-cached-value-does-not";
+    let extent = || PathExtent {
+        along: Some(Dimension::Parameter(id("parameter", "along"))),
+        against: Some(Dimension::Literal(Fraction::ZERO)),
+        ..PathExtent::new()
+    };
+    let mut guided = sweep(PathExtent::new());
+    if let FeatureOperation::Sweep(sweep) = &mut guided {
+        sweep.guides.push(SweepGuide {
+            extent: Some(extent()),
+            ..SweepGuide::new(unread())
+        });
+    }
+    for operation in [sweep(extent()), guided] {
+        let past = bound(operation.clone(), "along", Quantity::REAL, Some(1.5));
+        for rule in [ADMISSION, ERROR_RULE, WARNING_RULE] {
+            assert_no_finding(&past, rule);
+        }
+        let before = bound(operation, "along", Quantity::REAL, Some(-0.5));
+        assert_warning(&before, ADMISSION);
+    }
 }

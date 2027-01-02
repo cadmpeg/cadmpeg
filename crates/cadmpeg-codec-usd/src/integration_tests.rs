@@ -384,3 +384,13 @@ fn mesh_colors_survive_a_round_trip() {
         );
     }
 }
+
+#[test]
+fn a_display_colour_outside_the_unit_range_is_reported() {
+    let result = decode("#usda 1.0\ndef Mesh \"M\"\n{\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\nint[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]\nuniform token subdivisionScheme = \"none\"\ncolor3f[] primvars:displayColor = [(1.5, 0, 0)]\n}\n");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::UsdLossCode::MaterialValueClamped.kind()));
+}

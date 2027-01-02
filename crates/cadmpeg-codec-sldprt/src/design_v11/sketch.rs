@@ -85,7 +85,7 @@ use super::ops::{
 use super::parameters::Entries;
 use super::profile_check;
 
-mod curves;
+pub(super) mod curves;
 mod helpers;
 pub(super) mod points;
 pub(super) mod records;
@@ -512,6 +512,12 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
     }
 }
 
+/// The entity of the host sketch that states the block instance of `feature`.
+pub(super) fn block_entity(feature: &FeatureId) -> Option<SketchEntityId> {
+    let key = feature.as_str().split_once('#')?.1;
+    SketchEntityId::mint(format!("sldprt:model:sketch-entity#block:{key}")).ok()
+}
+
 struct DesignEntities<'a> {
     sketches: HashSet<&'a SketchId>,
     entities: &'a [SketchEntity<Planar>],
@@ -589,7 +595,7 @@ fn placed_block<'a>(
     }
     copies.extend(points);
     let key = node.id.as_str().split_once('#')?.1;
-    let id = SketchEntityId::mint(format!("sldprt:model:sketch-entity#block:{key}")).ok()?;
+    let id = block_entity(&node.id)?;
     let plane = records
         .planar(host)
         .and_then(|sketch| sketch.record)

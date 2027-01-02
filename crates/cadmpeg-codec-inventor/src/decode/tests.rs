@@ -15,10 +15,15 @@ mod pmdc_versions;
 mod presentation_admission;
 mod property_admission;
 
-use super::{known_property_set_fmtid, preview_bytes, MetadataProjection};
+use super::{
+    collect_companion_referenced_models, known_property_set_fmtid, preview_bytes,
+    MetadataProjection,
+};
+use crate::container::ReferenceModel;
 use crate::loss::InventorLossCode;
-use crate::native::{DatabaseIssueRecord, DatabaseRecord};
+use crate::native::{DatabaseIssueRecord, DatabaseRecord, DatabaseReferenceRecord};
 use crate::property_set::{Property, PropertyValue};
+use crate::test_support::name_readings;
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, fixture, primary_envelope_fixture,
     primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing,
@@ -136,14 +141,18 @@ fn metadata_projection_selects_summary_fields_by_fmtid_and_id() {
 }
 
 #[test]
-fn a_summary_field_with_two_values_keeps_the_first_and_is_counted_once() {
+fn a_summary_field_with_two_values_keeps_the_first_and_names_the_property() {
     let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking fmtid");
     let mut projection = MetadataProjection::default();
     for value in ["P-1", "P-2", "P-3"] {
         consider(&mut projection, &tracking, 5, Some("Part Number"), value);
     }
     assert_eq!(projection.part_number.as_deref(), Some("P-1"));
-    assert_eq!(projection.unmapped, 1);
+    assert_eq!(
+        projection.conflicts,
+        std::collections::BTreeSet::from(["part_number"])
+    );
+    assert_eq!(projection.unmapped, 0);
 
     let mut unit_code = None;
     let mut conflicted = false;
@@ -804,4 +813,60 @@ fn unmapped_support_chart_charges_support_chart_loss() {
     assert!(losses[0]
         .message
         .starts_with("Curve test:model:construction#0 support side 0 "));
+}
+
+#[test]
+fn a_doubtful_reference_name_is_assumed_only_if_no_other_source_states_it() {
+    let doubtful = |name: &str, shorter: &[usize]| ReferenceModel {
+        name: name.to_owned(),
+        doubt: Some(shorter.to_vec()),
+    };
+    let references = [
+        doubtful("use.ipt", &[]),
+        doubtful("1plate.ipt", &[1, 2]),
+        doubtful("frame.iam", &[]),
+        doubtful("FRAME.iam", &[1]),
+        doubtful("part.ipt", &[]),
+        ReferenceModel {
+            name: "Part.ipt".to_owned(),
+            doubt: None,
+        },
+    ];
+    let collect = |database: &[DatabaseReferenceRecord]| {
+        let (models, assumed) =
+            collect_companion_referenced_models(&references, &[], database, &[]);
+        let readings: Vec<Vec<String>> = assumed
+            .iter()
+            .flat_map(|names| name_readings(names))
+            .collect();
+        (models, readings)
+    };
+    let (models, readings) = collect(&[]);
+    assert_eq!(models, ["use.ipt", "1plate.ipt", "frame.iam", "part.ipt"]);
+    assert_eq!(
+        readings,
+        [
+            vec!["use.ipt"],
+            vec!["1plate.ipt", "plate.ipt", "late.ipt"],
+            vec!["frame.iam"],
+            vec!["FRAME.iam", "RAME.iam"],
+        ]
+    );
+    let frame = DatabaseReferenceRecord {
+        id: String::new(),
+        band: 0,
+        ordinal: 0,
+        index: 1,
+        database_id: String::new(),
+        path: "FRAME.iam".to_owned(),
+        band_label: String::new(),
+        name: String::new(),
+        values: [0; 3],
+    };
+    let (models, readings) = collect(&[frame]);
+    assert_eq!(models, ["FRAME.iam", "use.ipt", "1plate.ipt", "part.ipt"]);
+    assert_eq!(
+        readings,
+        [vec!["use.ipt"], vec!["1plate.ipt", "plate.ipt", "late.ipt"],]
+    );
 }

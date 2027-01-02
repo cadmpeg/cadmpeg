@@ -15,20 +15,28 @@ use crate::test_support::parasolid::{
     owned_triangle, owned_triangle_with_resolution, parasolid_with_body, triangle_sheet,
 };
 use crate::test_support::tessellation::display_list_payload;
+use crate::test_support::visual_states::{Shown, VisualStates};
+use cadmpeg_test_support::EditableDecodeResult;
 
 fn two_configurations() -> Vec<u8> {
     two_configurations_of(sldprt_with_colliding_sites())
 }
 
-fn two_configurations_of(mut source: Vec<u8>) -> Vec<u8> {
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords Name="Bracket">
+const KEYWORDS: &str = r#"<Keywords Name="Bracket">
     <Configuration Name="First" SourceIndex="0"/>
     <Configuration Name="Second" SourceIndex="1"/>
     <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
-</Keywords>"#,
+</Keywords>"#;
+
+fn two_configurations_of(source: Vec<u8>) -> Vec<u8> {
+    configurations_of(source, KEYWORDS)
+}
+
+fn configurations_of(mut source: Vec<u8>, keywords: &str) -> Vec<u8> {
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
     ));
     source.extend(make_block(
         0x42,
@@ -90,6 +98,166 @@ fn the_current_geometry_holds_the_active_configuration_alone() {
         .iter()
         .any(|loss| loss.code == SldprtLossCode::ConfigIncoherentBodyRefs.kind()));
     assert_valid(&result);
+}
+
+/// `source` with an appearance stream; the configurations have the identifiers 4 and 9.
+fn with_display_states(source: Vec<u8>, stream: &[u8]) -> Vec<u8> {
+    let keywords = KEYWORDS
+        .replace("Name=\"First\"", "Name=\"First\" id=\"4\"")
+        .replace("Name=\"Second\"", "Name=\"Second\" id=\"9\"");
+    let mut source = configurations_of(source, &keywords);
+    source.extend(make_block(0x44, "ThirdPtyStore/VisualStates", stream));
+    native_envelope_fixture(&source)
+}
+
+fn losses_of(result: &EditableDecodeResult, code: SldprtLossCode) -> usize {
+    let losses = &result.report().losses;
+    losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .count()
+}
+
+fn scope_losses(result: &EditableDecodeResult) -> usize {
+    losses_of(result, SldprtLossCode::NativeAppearanceScopeUnresolved)
+}
+
+#[test]
+fn faces_take_the_colour_of_the_display_state_that_the_active_configuration_shows() {
+    let states = &[(2, "<First>_Display State 1"), (3, "Display State-2")];
+    let red_and_blue = &[Shown::Rgb([255, 0, 0]), Shown::Rgb([0, 0, 255])];
+    for (shown, expected) in [
+        ([(4, 2), (9, 3)], [0, 0, 255, 255]),
+        ([(4, 3), (9, 2)], [255, 0, 0, 255]),
+        ([(9, 3), (4, 2)], [0, 0, 255, 255]),
+        ([(4, 2), (9, 2)], [255, 0, 0, 255]),
+    ] {
+        let stream = VisualStates::new(&shown, states).part(red_and_blue).bytes();
+        let result = decode(with_display_states(sldprt_with_colliding_sites(), &stream));
+        let faces = &result.ir().geometry.faces;
+        assert!(!faces.is_empty());
+        for face in faces {
+            assert_eq!(
+                face.color.map(cadmpeg_ir::topology::Color::to_rgba8),
+                Some(expected)
+            );
+        }
+        assert_eq!(scope_losses(&result), 0, "{shown:?}");
+        assert_valid(&result);
+    }
+}
+
+/// A part whose active configuration has one face, with an identity list, on the body 502.
+fn sldprt_with_identities() -> Vec<u8> {
+    use crate::test_support::parasolid::{
+        int_list_attribute, triangle_nodes, BODY_SCHEMA, PARTITION_DESCRIPTION,
+    };
+    let mut nodes = triangle_nodes();
+    let list = [81, 37, 0x6523_4178, 0, 2, 0, 7];
+    int_list_attribute(&mut nodes, "FACE_ID_2001", &[9, 9, 1, 1], 1100, 10, &list);
+    int_list_attribute(&mut nodes, "ATOM_ID_2001", &[9, 1], 1110, 900, &[502]);
+    let partition = parasolid_with_body(PARTITION_DESCRIPTION, BODY_SCHEMA, &nodes.stream_body());
+    let mut source = outer_header();
+    for (block, name) in [
+        (0x20, "Contents/Config-0-Partition"),
+        (0x21, "Contents/Config-1-Partition"),
+    ] {
+        source.extend(make_block(block, name, &partition));
+    }
+    source
+}
+
+#[test]
+fn a_face_component_without_an_entry_costs_no_colour_of_another_component() {
+    let red = &[Shown::Rgb([255, 0, 0])];
+    let body = |stream: VisualStates| stream.part(&[Shown::Nothing]).solid_body(502, red);
+    let face = |stream: VisualStates| stream.face([37, 0x6523_4178], [2, 0, 7], &[Shown::Absent]);
+    let empty = VisualStates::new(&[(4, 1), (9, 1)], &[(1, "Display State-1")]);
+    for empty in [empty.clone(), empty.without_face_end()] {
+        for stream in [
+            face(empty.clone()).solid_body(502, red),
+            face(empty.clone()).part(red),
+            face(empty.clone()).face([37, 0x6523_4178], [2, 0, 7], red),
+            face(body(empty.clone())),
+            face(body(empty.clone())).with_string_count(3),
+        ] {
+            let result = decode(with_display_states(
+                sldprt_with_identities(),
+                &stream.bytes(),
+            ));
+            let [face] = result.ir().geometry.faces.as_slice() else {
+                panic!("one face");
+            };
+            let red = cadmpeg_ir::topology::Color::from_rgba8(255, 0, 0, 255);
+            assert_eq!(face.color, Some(red));
+            assert_eq!(scope_losses(&result), 0);
+            assert_valid(&result);
+        }
+    }
+}
+
+#[test]
+fn an_appearance_stream_that_stops_charges_a_loss_with_and_without_a_solid() {
+    let part = VisualStates::new(&[(4, 1), (9, 1)], &[(1, "Display State-1")])
+        .part(&[Shown::Rgb([255, 0, 0])]);
+    let stream = part.clone().feature(36, 10, &[Shown::Rgb([0, 0, 255])]);
+    let whole = stream.clone().bytes();
+    let part_end = part.bytes().len() - 8;
+    let class = b"moVisualProperties_c";
+    let declared = memchr::memmem::find(&whole, class).unwrap() + class.len();
+    let red = cadmpeg_ir::topology::Color::from_rgba8(255, 0, 0, 255);
+    for source in [sldprt_with_colliding_sites(), outer_header()] {
+        for (cut, colour, lost) in [
+            (declared - class.len(), None, 0),
+            (declared, None, 2),
+            (part_end, Some(red), 2),
+        ] {
+            let result = decode(with_display_states(source.clone(), &whole[..cut]));
+            let faces = &result.ir().geometry.faces;
+            assert!(faces.iter().all(|face| face.color == colour), "{cut}");
+            assert_eq!(scope_losses(&result), lost, "{cut}");
+            assert_valid(&result);
+        }
+    }
+}
+
+#[test]
+fn an_assumed_display_state_and_a_texture_image_are_losses() {
+    let red = [255, 0, 0];
+    // The active configuration has the identifier 9.
+    for (row, shown, expected) in [
+        ((9, 1), Shown::Rgb(red), [0, 0]),
+        ((5, 1), Shown::Rgb(red), [1, 0]),
+        ((9, 1), Shown::Image(red, "teak.jpg"), [0, 1]),
+    ] {
+        let stream = VisualStates::new(&[row], &[(1, "Display State-1")]);
+        let stream = stream.part(&[shown]).bytes();
+        let result = decode(with_display_states(sldprt_with_colliding_sites(), &stream));
+        let losses = [
+            SldprtLossCode::AppearanceDisplayStateAssumed,
+            SldprtLossCode::AppearanceTextureNotTransferred,
+        ]
+        .map(|code| losses_of(&result, code));
+        assert_eq!(losses, expected, "{row:?} {shown:?}");
+        let faces = &result.ir().geometry.faces;
+        assert!(!faces.is_empty());
+        let red = Some(cadmpeg_ir::topology::Color::from_rgba8(255, 0, 0, 255));
+        assert!(faces.iter().all(|face| face.color == red));
+    }
+}
+
+#[test]
+fn a_row_of_no_configuration_and_no_display_state_is_a_loss() {
+    for (rows, losses) in [
+        (&[(4, 1), (9, 1)][..], 0),
+        (&[(4, 1), (9, 1), (5, 1)], 0),
+        (&[(4, 1), (9, 1), (5, 7)], 2),
+    ] {
+        let stream = VisualStates::new(rows, &[(1, "Display State-1")]);
+        let stream = stream.part(&[Shown::Rgb([255, 0, 0])]).bytes();
+        let result = decode(with_display_states(sldprt_with_colliding_sites(), &stream));
+        assert_eq!(scope_losses(&result), losses, "{rows:?}");
+    }
 }
 
 #[test]

@@ -4,7 +4,8 @@
 //! A parameter of the design is a parameter of the scope of the document
 //! that holds it: a model parameter owned by the feature of a timeline item,
 //! or a user parameter. `Host` names the feature that takes a parameter of a
-//! companion scope with no timeline item. The feature of a timeline item
+//! companion scope with no timeline item, or of the scope of an item whose
+//! operation a linked scope states. The feature of a timeline item
 //! without a parameter scope owns the parameters whose owner records the item
 //! names. The feature that holds a sketch owns the parameter of a dimension
 //! whose owner record has no scope and whose frame names the sketch; the
@@ -288,6 +289,7 @@ pub(crate) fn project(
     }
     let unplaced = |parameter: &Parameter| {
         moved(parameter)
+            || matches!(parameter.host, Some(Host::Item(_)))
             || places
                 .get(&parameter.record)
                 .is_some_and(OwnerPlace::is_unscoped)

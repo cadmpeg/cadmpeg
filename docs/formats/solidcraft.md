@@ -247,14 +247,21 @@ where `taper2` is absent. An optional `corner` names the rule for a sharp
 corner that the taper opens.
 
 A `revolve` turns the profiles of its `sketch` about its `axis` (a
-`sketch_axis` `x` or `y`, a `world` axis, a `sketch_line`, a model edge, or
-a construction axis) by `angle`, with `angle2` on the other side or split
-evenly when `symmetric`. The sweep leaves the profile toward the sketch
-normal: the rotation axis is the axis or its reverse, whichever turns the
-profile's centre toward the normal. Only the curves that bound the chosen
-profiles count for this centre. The decoder keeps the axis where the centre
-lies on it. A negative `angle` without `angle2` turns the profile against the
-normal. CADIR decision: an angle within 1e-9 rad of a full turn is a full turn.
+`sketch_axis` `x` or `y`, a `world` axis, a `sketch_line`, a free `line` with
+an `origin` and a `dir`, a model edge, or a construction axis) by `angle`,
+with `angle2` on the other side or split evenly when `symmetric`. The sweep
+leaves the profile toward the sketch normal: the rotation axis is the axis or
+its reverse, whichever turns the profile's centre toward the normal. Only the
+curves that bound the chosen profiles count for this centre. The decoder keeps
+the axis where the centre lies on it. A negative `angle` without `angle2`
+turns the profile against the normal. CADIR decision: an angle within 1e-9 rad
+of a full turn is a full turn. CADIR decision: where the writer has no form
+for the source of an axis (a model edge, a datum axis, more than one input, an
+input that the decoder did not read, or a sketch curve that it does not
+write), it states the resolved axis as a free `line`, and
+`solidcraft/writer.revolve-axis-baked` names each link that is not written.
+Without a resolved axis, or with an axis for each configuration, the writer
+refuses such a revolve.
 
 A `box` has a `corner`, a `length`, a `width`, and a `height` along x, y,
 and z, centred on the corner when `centred`. A `cylinder` and a `cone`
@@ -359,6 +366,13 @@ constrain. The decoder reads a positive `distance_x` or `distance_y` from the
 lower point to the upper one, and a negative one as the difference from `p` to
 `q`. Two curves that index one point share it, and two points at one
 place are not joined: only a `coincident` constraint keeps them together.
+
+Writer decision: a CADIR angle that states no sector can be the angle of any of
+the four sectors of its two lines. The writer takes the sector that the saved
+lines have. It states that sector of two lines with the order of `a` and `b` and
+with `flip`, and that sector of a line and a sketch axis with the value of
+`line_angle`. An angle that agrees with no sector of the saved lines to 0.001
+radians is left out, and `solidcraft/writer.sketch-relation-omitted` names it.
 
 A constraint between operands that are all fixed moves nothing. SolidCraft
 accepts it where the stored geometry meets it, and reports the sketch as failed
@@ -475,7 +489,9 @@ includes a rolled-back `new_body`.
 `materials` maps a body name to a material name, and `user_materials` lists
 the user's materials with a `density` in g/cm³ and an `appearance`. `visibility`
 lists the `hidden_bodies` by name and the `hidden_occurrences` by path of
-occurrence ids, with other hidden and shown sets. CADIR decision: the
+occurrence ids, with other hidden and shown sets. The writer lists a hidden
+body in `hidden_bodies`; where no written feature names the body, it reports
+`solidcraft/writer.look-omitted`. CADIR decision: the
 writer does not state a hidden state where a step of its path has no record or
 is not resolved. It reports `solidcraft/writer.hidden-occurrence-omitted`, except
 where a suppressed occurrence, or one inside a component that only suppressed
