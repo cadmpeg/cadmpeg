@@ -17,16 +17,19 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::brep::Topology;
-use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
+use cadmpeg_ir::eval::{decode::pcurve_uv, finite_or_refusal};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PcurveId, PointId, RegionId,
     ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -429,6 +432,8 @@ pub(super) fn emit(
                         (0..edges.len()).collect()
                     };
                     let mut ring = Vec::new();
+                    let first_coedge = sink.geometry.coedges.len();
+                    let first_pcurve = sink.geometry.pcurves.len();
                     for position in order {
                         let oriented = &edges[position];
                         let edge = index(oriented.edge, brep.edges.len(), "edge")?;
@@ -532,6 +537,17 @@ pub(super) fn emit(
                             )
                         });
                         ring.push(coedge);
+                    }
+                    if let (Transfer::Omit, Some(surface)) = (
+                        transfer,
+                        sink.geometry.surfaces[surface_index].geometry.solved(),
+                    ) {
+                        join_loop_pcurves(
+                            ctx,
+                            LoopWalk::on(surface),
+                            &sink.geometry.coedges[first_coedge..],
+                            &mut sink.geometry.pcurves[first_pcurve..],
+                        )?;
                     }
                     LoopBoundary::Ring(
                         LoopRing::new(ring, Vec::new()).map_err(CodecError::malformed)?,
@@ -693,6 +709,73 @@ pub(super) fn emit(
     Ok(Some(body))
 }
 
+/// Moves the derived pcurves of one loop by whole periods so that each starts
+/// where the one before it ends. `pcurves` holds the pcurves of `coedges` in
+/// ring order. A polar pcurve states its angle by its shape and keeps its
+/// place, so the walk starts at one where the loop has one.
+fn join_loop_pcurves(
+    ctx: &DecodeContext<'_>,
+    mut walk: LoopWalk,
+    coedges: &[Coedge],
+    pcurves: &mut [Pcurve],
+) -> Result<(), CodecError> {
+    let mut chain: Vec<Option<(usize, [[f64; 2]; 2])>> = Vec::new();
+    let mut at = 0_usize;
+    for coedge in coedges {
+        if coedge.pcurves.is_empty() {
+            chain.push(None);
+        }
+        for used in &coedge.pcurves {
+            let mut ends = None;
+            if let (Some(pcurve), Some(range)) = (pcurves.get(at), used.parameter_range) {
+                let [from, to] = range.endpoints();
+                let uv = |t| finite_or_refusal(pcurve_uv(ctx, &pcurve.geometry, t));
+                if let (Some(from), Some(to)) = (uv(from)?, uv(to)?) {
+                    ends = Some((at, [from, to].map(|end| [end.get().u, end.get().v])));
+                }
+            }
+            chain.push(ends);
+            at = at
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("solidcraft loop pcurve count overflow"))?;
+        }
+    }
+    let anchor = chain
+        .iter()
+        .position(|link| {
+            link.is_some_and(|(at, _)| {
+                pcurves
+                    .get(at)
+                    .is_some_and(|pcurve| !matches!(pcurve.geometry, PcurveGeometry::Nurbs { .. }))
+            })
+        })
+        .unwrap_or(0);
+    let (before, from_anchor) = chain.split_at(anchor);
+    for link in from_anchor.iter().chain(before) {
+        let Some((at, ends)) = *link else {
+            walk.break_off();
+            continue;
+        };
+        let shift = match pcurves.get_mut(at).map(|pcurve| &mut pcurve.geometry) {
+            Some(PcurveGeometry::Nurbs { nurbs }) => {
+                let [u, v] = walk.joint(ends).shift;
+                if [u, v] != [0.0; 2] {
+                    nurbs.try_map_control_points_in_place(|pole| {
+                        let pole = pole.get();
+                        FinitePoint2::new(Point2::new(pole.u + u, pole.v + v)).ok_or_else(|| {
+                            CodecError::malformed("solidcraft moved pcurve pole is not finite")
+                        })
+                    })?;
+                }
+                [u, v]
+            }
+            _ => [0.0; 2],
+        };
+        walk.advance(ends, shift);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -702,6 +785,94 @@ mod tests {
     use cadmpeg_ir::ids::IdentityKey;
 
     use super::{emit, Brep, Sink, Tally};
+
+    #[test]
+    fn the_derived_pcurves_of_a_loop_across_the_seam_meet() {
+        let (sine, cosine) = 0.5_f64.sin_cos();
+        let frame = |z: f64| {
+            cadmpeg_core::json!({"origin": [0.0, 0.0, z],
+                                 "x_axis": [1.0, 0.0, 0.0], "y_axis": [0.0, 1.0, 0.0]})
+        };
+        let arc = |z: f64, vertices: [u32; 2]| {
+            cadmpeg_core::json!({"curve": {"kind": "circle", "frame": frame(z), "radius": 1.0},
+                                 "interval": [-0.5, 0.5], "vertices": vertices,
+                                 "tolerance": 1.0e-6, "uses": []})
+        };
+        let ruling = |y: f64, vertices: [u32; 2]| {
+            cadmpeg_core::json!({"curve": {"kind": "line", "start": [cosine, y, 0.0],
+                                           "end": [cosine, y, 1.0]},
+                                 "interval": [0.0, 1.0], "vertices": vertices,
+                                 "tolerance": 1.0e-6, "uses": []})
+        };
+        let vertex =
+            |y: f64, z: f64| cadmpeg_core::json!({"point": [cosine, y, z], "tolerance": 1.0e-6});
+        let side = |edge: u32, forward: bool| {
+            cadmpeg_core::json!({"edge": edge, "forward": forward,
+                                 "pcurve": {"kind": "spline", "knots": [0.0, 0.0, 1.0, 1.0],
+                                            "points": [[0.0, 0.0], [1.0, 0.0]]}})
+        };
+        let brep: Brep = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "version": 5,
+            "tolerance": 1.0e-6,
+            "regions": [{"shells": [], "void": true}],
+            "shells": [{"kind": "faces", "faces": [{"face": 0, "forward": true}], "wires": []}],
+            "faces": [{
+                "surface": {"kind": "cylinder", "frame": frame(0.0), "radius": 1.0},
+                "nurbs": {"kind": "spline", "u_knots": [0.0, 0.0, 1.0, 1.0],
+                          "v_knots": [0.0, 0.0, 1.0, 1.0],
+                          "points": [[[1.0, -0.5, 0.0], [1.0, -0.5, 1.0]],
+                                     [[1.0, 0.5, 0.0], [1.0, 0.5, 1.0]]]},
+                "domain": [[0.0, 1.0], [0.0, 1.0]],
+                "loops": [{"kind": "edges", "edges": [
+                    side(0, true), side(1, true), side(2, false), side(3, false)
+                ]}]
+            }],
+            "edges": [
+                arc(0.0, [0, 1]), ruling(sine, [1, 2]), arc(1.0, [3, 2]), ruling(-sine, [0, 3])
+            ],
+            "vertices": [
+                vertex(-sine, 0.0), vertex(sine, 0.0), vertex(sine, 1.0), vertex(-sine, 1.0)
+            ]
+        }))
+        .unwrap();
+        let mut geometry = Topology::default();
+        let mut annotations = AnnotationBuilder::default();
+        let mut tally = Tally::default();
+        crate::test_support::with_context(|ctx| {
+            let mut sink = Sink {
+                geometry: &mut geometry,
+                annotations: &mut annotations,
+                tally: &mut tally,
+            };
+            emit(ctx, &brep, &IdentityKey::from(0_usize), None, &mut sink).unwrap();
+        });
+        let ends: Vec<[[f64; 2]; 2]> = geometry
+            .coedges
+            .iter()
+            .map(|coedge| {
+                let used = &coedge.pcurves[0];
+                let pcurve = geometry
+                    .pcurves
+                    .iter()
+                    .find(|pcurve| pcurve.id == used.pcurve)
+                    .unwrap();
+                used.parameter_range.unwrap().endpoints().map(|t| {
+                    let uv = crate::test_support::with_context(|ctx| {
+                        cadmpeg_ir::eval::decode::pcurve_uv(ctx, &pcurve.geometry, t).unwrap()
+                    });
+                    [uv.get().u, uv.get().v]
+                })
+            })
+            .collect();
+        assert_eq!(ends.len(), 4);
+        for (at, [_, end]) in ends.iter().enumerate() {
+            let [start, _] = ends[(at + 1) % ends.len()];
+            assert!(
+                (end[0] - start[0]).abs() < 1.0e-9 && (end[1] - start[1]).abs() < 1.0e-9,
+                "use {at} ends at {end:?} and the next starts at {start:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_stated_edge_use_with_a_missing_loop_does_not_break_the_ring() {
