@@ -3,8 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::f64::consts::TAU;
-
 use cadmpeg_core::convert::truncate_f64_to_u32;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{

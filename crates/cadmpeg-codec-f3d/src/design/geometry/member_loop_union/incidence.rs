@@ -82,7 +82,6 @@ pub(super) fn validate(
 /// A full-turn piece is an edge when the arc edges on its circle together make
 /// one turn.
 fn is_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bool {
-    use std::f64::consts::TAU;
     if let PlanarSegment::Arc {
         radius,
         start_angle,

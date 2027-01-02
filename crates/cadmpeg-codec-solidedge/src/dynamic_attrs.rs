@@ -479,18 +479,20 @@ fn parse_value_cluster(
     (seen == cluster.item_count()).then_some(all_accountable)
 }
 
+/// The object ids that the streams give one name, with that name.
+fn stated(names: &BTreeMap<u32, Option<String>>) -> Vec<(u32, &String)> {
+    names
+        .iter()
+        .filter_map(|(&id, name)| Some((id, name.as_ref()?)))
+        .collect()
+}
+
 fn apply_names(
     root_psm: Option<(&Cluster<'_>, &TypeTable)>,
     extracted: &Extracted,
     design_bodies: &[BodyId],
     ir: &mut CadIr,
 ) {
-    let stated = |names: &'_ BTreeMap<u32, Option<String>>| {
-        names
-            .iter()
-            .filter_map(|(&id, name)| Some((id, name.as_ref()?)))
-            .collect::<Vec<_>>()
-    };
     let object_names = stated(&extracted.object_names);
     let mut profile_names: BTreeMap<u32, String> = BTreeMap::new();
     if let Some((cluster, types)) = root_psm {

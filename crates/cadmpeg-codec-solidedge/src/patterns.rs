@@ -1523,7 +1523,9 @@ fn smart_pattern_instance_index(
             }
             let coord = match arc_direction {
                 Some(1) => occ,
-                Some(0) if is_full_turn(count, step) => count.checked_sub(occ)?,
+                Some(0) if is_full_turn(f64::from(count) * step, FULL_TURN_TOLERANCE) => {
+                    count.checked_sub(occ)?
+                }
                 _ => return None,
             };
             Some(InstanceIndex(vec![i32::try_from(coord).ok()?]))
