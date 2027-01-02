@@ -35,7 +35,7 @@ use cadmpeg_f3d_native::records::entity_header::type_table;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::occurrence_transfer::copy_placements_valid;
 use cadmpeg_f3d_native::records::feature::scope::{
-    DesignJointOriginTransform, DesignParameterScope,
+    DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope,
 };
 use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
