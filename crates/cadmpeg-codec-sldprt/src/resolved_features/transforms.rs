@@ -711,6 +711,7 @@ pub(super) fn sketch_entity_locus_points(
         | SketchGeometryDefinition::Arc { center, .. } => Some(center.get()),
         SketchGeometryDefinition::Line { .. }
         | SketchGeometryDefinition::Nurbs { .. }
+        | SketchGeometryDefinition::Interpolated { .. }
         | SketchGeometryDefinition::Native { .. } => None,
     };
     let [start, end] = entity

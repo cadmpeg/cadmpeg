@@ -73,7 +73,9 @@ pub(super) fn shape(entity: &SketchEntity, point: Option<CurvePoint>) -> Option<
             let radii = [radii.major().get(), radii.minor().get()];
             Some(Shape::ellipse([center.u, center.v], [cos, sin], radii))
         }
-        SketchGeometryDefinition::Nurbs { .. } | SketchGeometryDefinition::Native { .. } => None,
+        SketchGeometryDefinition::Nurbs { .. }
+        | SketchGeometryDefinition::Interpolated { .. }
+        | SketchGeometryDefinition::Native { .. } => None,
     }
 }
 

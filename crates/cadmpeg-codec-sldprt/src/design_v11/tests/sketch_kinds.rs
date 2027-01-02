@@ -185,6 +185,62 @@ fn a_dimension_without_a_named_operand_or_parameter_is_counted() {
     assert!(note.message.starts_with("2 "), "{note:#?}");
 }
 
+/// `docs/formats/sldprt.md` §2.3: a spline without a stored curve is stated through its fit points.
+#[test]
+fn a_spline_without_a_curve_names_its_fit_points() {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use cadmpeg_ir::design::ops::sketch::{
+        DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar,
+    };
+    use cadmpeg_ir::math::Point2;
+
+    let (mut ir, native, mut read) = sketch_and_extrude();
+    let sketch = read.sketches[0].id.clone();
+    let places = [[2.0, 3.0], [4.0, 6.0], [7.0, 3.5]].map(|[u, v]| Point2::new(u, v));
+    let points = places.map(|position| SketchGeometryDefinition::Point { position });
+    let spline = SketchGeometryDefinition::Interpolated {
+        fit: places.to_vec(),
+    };
+    for (key, geometry) in ["p0", "p1", "p2", "spline"]
+        .into_iter()
+        .zip(points.into_iter().chain([spline]))
+    {
+        read.sketch_entities.push(SketchEntity::new(
+            entity_id(key),
+            sketch.clone(),
+            SketchGeometry::try_from(geometry).unwrap(),
+        ));
+    }
+    let losses = project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+    let entities = &ir.design.sketch_entities;
+    let entity = |key: &str| {
+        let id = entity_id(key);
+        let found = entities.iter().find(|entity| entity.id == id);
+        found.expect("an entity of the sketch")
+    };
+    let EntityDefinition::Defined { form, solved: None } = &entity("spline").definition else {
+        panic!("a spline without a curve");
+    };
+    let EntityForm::Interpolated(form) = form.as_ref() else {
+        panic!("a spline through points");
+    };
+    assert!(form.closed.is_none() && form.handles.is_empty());
+    for (index, key) in (0..).zip(["p0", "p1", "p2"]) {
+        let roles = &entity(key).roles;
+        let named = |held: &&EntityRole<Planar>| {
+            held.of == entity_id("spline") && held.role == DefiningRole::Fit(index)
+        };
+        assert_eq!(roles.iter().filter(named).count(), 1, "{roles:#?}");
+    }
+    let native = SldprtLossCode::DesignSketchEntityNative.kind();
+    assert!(losses.iter().all(|note| note.code != native));
+}
+
 #[test]
 fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
     const SPATIAL: &str = "sldprt:model:spatial-sketch#path";

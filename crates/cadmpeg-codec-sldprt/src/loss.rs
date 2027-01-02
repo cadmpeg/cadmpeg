@@ -137,6 +137,7 @@ pub(crate) enum SldprtLossCode {
     SketchSplineRecordUnread => ("sketch.spline-record-unread", Warning, FeatureHistoryRetained),
     SketchSplineListClassAssumed => ("sketch.spline-list-class-assumed", Warning, FeatureHistoryRetained),
     SketchSplineValueAssumed => ("sketch.spline-value-assumed", Warning, FeatureHistoryRetained),
+    SketchSplineEndAssumed => ("sketch.spline-end-assumed", Warning, FeatureHistoryRetained),
     /// A curve record of an `sgSketch` object that no sketch marker stands on
     /// and that writes no object and is no helper gives no sketch curve: its
     /// selector has bit 0 set (open item EV-27), its form does not read, or a
@@ -900,6 +901,7 @@ mod tests {
                 "sketch.spline-record-unread",
                 "sketch.spline-list-class-assumed",
                 "sketch.spline-value-assumed",
+                "sketch.spline-end-assumed",
                 "sketch.curve-record-unread",
                 "sketch.records-unread",
                 "sketch.record-head-unread",

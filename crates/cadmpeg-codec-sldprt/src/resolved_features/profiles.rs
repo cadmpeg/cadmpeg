@@ -5109,6 +5109,12 @@ impl BlockCopy {
                     .ok()?;
                 SketchGeometryDefinition::Nurbs { curve: copied }
             }
+            SketchGeometryDefinition::Interpolated { fit } => {
+                let fit = fit.iter().map(|&at| point(at));
+                SketchGeometryDefinition::Interpolated {
+                    fit: fit.collect::<Option<_>>()?,
+                }
+            }
             SketchGeometryDefinition::Native { .. } => return None,
         })
         .ok()

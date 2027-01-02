@@ -413,6 +413,10 @@ pub(crate) enum SketchGeometryDefinition<P = Point2, L = Length, M = EllipseRadi
     Nurbs {
         curve: PcurveNurbs,
     },
+    /// A spline through its fit points, whose curve the file does not store.
+    Interpolated {
+        fit: Vec<P>,
+    },
     Native {
         native_kind: NonBlankString,
     },
@@ -481,6 +485,7 @@ impl SketchGeometry {
                 bounds,
             },
             Definition::Nurbs { curve } => Definition::Nurbs { curve },
+            Definition::Interpolated { fit } => Definition::Interpolated { fit },
             Definition::Native { native_kind } => Definition::Native { native_kind },
         }))
     }
@@ -527,7 +532,7 @@ impl SketchGeometry {
                 }
             }
             Definition::Nurbs { curve } => PlanarCurve::Nurbs(curve.clone()),
-            Definition::Native { .. } => return None,
+            Definition::Interpolated { .. } | Definition::Native { .. } => return None,
         })
     }
 
@@ -606,6 +611,9 @@ impl TryFrom<SketchGeometryDefinition> for SketchGeometry {
                 bounds,
             },
             Definition::Nurbs { curve } => Definition::Nurbs { curve },
+            Definition::Interpolated { fit } => Definition::Interpolated {
+                fit: fit.into_iter().map(point).collect::<Result<_, _>>()?,
+            },
             Definition::Native { native_kind } => Definition::Native { native_kind },
         })
     }

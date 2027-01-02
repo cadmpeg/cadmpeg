@@ -456,6 +456,79 @@ fn the_endpoints_of_a_spline_trim_a_longer_curve() {
     }
 }
 
+/// `docs/formats/sldprt.md` §2.3: an end of a longer curve can stand up to 1 µm off it. The record
+/// then ends at the nearest place, and a loss names the assumption.
+#[test]
+fn a_spline_ends_at_the_nearest_place_to_a_point_just_off_it() {
+    let poles = [[0.0, 0.0, 0.0], [0.05, 0.05, 0.0], [0.1, 0.0, 0.0]];
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let assumed = SldprtLossCode::SketchSplineEndAssumed.kind();
+    for (off, near) in [(0.0, false), (4.0e-7, true)] {
+        let places = [[0.025, 0.018_75], [0.05, 0.025 + off]];
+        let payload = spline_through(&places, &[0, 1], &knots, &poles);
+        let record = last_curve(&payload);
+        let Some(Ok(entity)) = read(&payload, record, &millimetres) else {
+            panic!("a trimmed spline");
+        };
+        let [_, end] = entity.geometry.ends().expect("two ends");
+        assert!((end.u - 50.0).hypot(end.v - 25.0) < 1e-5, "{end:?}");
+        let lane = feature_lane("sldprt:feature-input:synthetic#1", payload);
+        let lanes = std::slice::from_ref(&lane);
+        let cache = LaneScanCache::new(&[], lanes);
+        let mut losses = Vec::new();
+        report_unread_records(lanes, &cache, &|_| None, &mut losses);
+        assert_eq!(losses.iter().any(|loss| loss.code == assumed), near);
+    }
+}
+
+/// `docs/formats/sldprt.md` §2.3: a spline whose record has no knots states its fit points alone.
+#[test]
+fn a_spline_without_knots_is_known_by_its_fit_points() {
+    let places = [[0.0, 0.0], [0.03, 0.02], [0.04, 0.0]];
+    let mut payload = spline_through(&places, &[0, 1, 2], &[], &[]);
+    let record = last_curve(&payload);
+    assert!(matches!(read(&payload, record, &millimetres), Some(Err(_))));
+    let ends = [(-1000.0_f64).to_le_bytes(); 2].concat();
+    let word = memchr::memmem::find(&payload, &ends).unwrap() + 24;
+    payload[word..word + 4].copy_from_slice(&[0; 4]);
+    let Some(Ok(entity)) = read(&payload, record, &millimetres) else {
+        panic!("a spline");
+    };
+    let SketchGeometryDefinition::Interpolated { fit } = entity.geometry.definition() else {
+        panic!("a spline without a curve");
+    };
+    let fit = fit.iter().map(|at| [at.get().u, at.get().v]);
+    assert_eq!(
+        fit.collect::<Vec<_>>(),
+        [[0.0, 0.0], [30.0, 20.0], [40.0, 0.0]]
+    );
+    let lists = SketchRecordLists::new(&payload);
+    assert_eq!(super::spline_failure(&payload, &lists, record, None), None);
+}
+
+/// `docs/formats/sldprt.md` §2.3: a spline record with a null list states no curve. With the
+/// selector of a deleted entity it is a helper.
+#[test]
+fn a_deleted_spline_without_a_list_is_a_helper() {
+    let places = [[0.0, 0.0], [0.04, 0.0]];
+    for (kind, mark) in [(SPLINE_SENSE, 4_u16), (COUNTERCLOCKWISE, 0xffff)] {
+        for (selector, expected) in [(5, Some(Helper::Deleted)), (4, None)] {
+            let mut payload = spline_through(&places, &[0, 1], &[], &[]);
+            let record = last_curve(&payload);
+            let fields = record + CURRENT_FIELDS;
+            payload[record + SELECTOR..record + SELECTOR + 2]
+                .copy_from_slice(&u16::to_le_bytes(selector));
+            payload[fields + SENSE..fields + SENSE + 4].copy_from_slice(&kind.to_le_bytes());
+            payload.truncate(fields + SPLINE_LIST_MARK);
+            payload.extend_from_slice(&mark.to_le_bytes());
+            push_fields(&mut payload, "u16:0 00*8 f64:-1000.0 f64:-1000.0 00*124");
+            let lists = SketchRecordLists::new(&payload);
+            let helper = helper_record(&payload, &lists, record, None);
+            assert_eq!(helper, expected, "{kind} {selector}");
+        }
+    }
+}
+
 /// A closed spline whose one endpoint point record stands away from its seam stays whole.
 #[test]
 fn a_closed_spline_with_one_endpoint_is_whole() {
@@ -895,7 +968,7 @@ fn passing_handles_knot_span_exceeding_f64_max() {
         poles: vec![[0.0, 0.0], [1.0, 0.0]],
         fit: Vec::new(),
     };
-    let at = super::passing(&spline, [0.5, 0.0], -1.0e308)
+    let at = super::passing(&spline, [0.5, 0.0], -1.0e308, super::EPS_SPLINE_END_M)
         .expect("passing parameter on span wider than f64::MAX");
     assert!(at.is_finite(), "at={at}");
     assert!(at.abs() < 1.0e292, "expected parameter near 0, got {at}");
