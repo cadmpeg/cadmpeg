@@ -344,13 +344,18 @@ fn gap_before(
 /// out-of-bounds, inverted, or overlapping ranges.
 pub fn splice(source: &[u8], edits: &mut [Splice<'_>]) -> Result<Vec<u8>, SpliceError> {
     edits.sort_unstable_by_key(|edit| (edit.range.start, edit.range.end));
-    let mut out = Vec::with_capacity(source.len());
+    let mut out = Vec::new();
+    // discarded-value: fallible pre-allocation hint; splice appends validated slices
+    let _ = out.try_reserve_exact(source.len());
     let mut copied = 0;
     for edit in edits.iter() {
-        out.extend_from_slice(&source[gap_before(&edit.range, source.len(), &mut copied)?]);
+        let gap = gap_before(&edit.range, source.len(), &mut copied)?;
+        let chunk = source.get(gap).ok_or(SpliceError::OutOfBounds)?;
+        out.extend_from_slice(chunk);
         out.extend_from_slice(&edit.with);
     }
-    out.extend_from_slice(&source[copied..]);
+    let tail = source.get(copied..).ok_or(SpliceError::OutOfBounds)?;
+    out.extend_from_slice(tail);
     Ok(out)
 }
 

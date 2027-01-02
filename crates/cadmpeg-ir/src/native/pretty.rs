@@ -2,6 +2,7 @@
 //! Native arenas written as pretty JSON from the stored text of their records.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::json_text::pretty::{pretty_format_compact_json, Pretty, PrettyText};
 use crate::json_text::{Nesting, RawJsonChunk};
@@ -177,10 +178,7 @@ impl NativeChunk {
         for (at, record) in records.iter().enumerate() {
             if at > 0 {
                 text.push_str(",\n");
-                text.extend(std::iter::repeat_n(
-                    ' ',
-                    const { 2 * NATIVE_RECORD_INDENT_LEVEL },
-                ));
+                text.extend(std::iter::repeat(' ').take(const { 2 * NATIVE_RECORD_INDENT_LEVEL }));
             }
             let record =
                 pretty_format_record(record.borrow(), NATIVE_RECORD_INDENT_LEVEL, &mut text);
@@ -370,7 +368,10 @@ impl Serialize for DigestNativeRecord<'_, '_> {
                         let _g4 = enter()?;
                     }
                     _ => {
-                        let mut guards = Vec::with_capacity(extra);
+                        let mut guards = Vec::new();
+                        guards.try_reserve_exact(extra).map_err(|_| {
+                            serde::ser::Error::custom("native pretty guard allocation failed")
+                        })?;
                         for _ in 0..extra {
                             guards.push(enter()?);
                         }

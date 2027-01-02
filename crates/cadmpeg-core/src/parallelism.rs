@@ -311,7 +311,9 @@ impl Schedule {
         items: &mut impl ExactSizeIterator<Item = I>,
         mut run: impl FnMut(I) -> Result<R, E>,
     ) -> Result<Vec<R>, E> {
-        let mut done = Vec::with_capacity(items.len());
+        let mut done = Vec::new();
+        // discarded-value: fallible pre-allocation hint; pushes stay bounded by items.len()
+        let _ = done.try_reserve_exact(items.len());
         if self.runs_serially() {
             for item in items {
                 done.push(run(item)?);

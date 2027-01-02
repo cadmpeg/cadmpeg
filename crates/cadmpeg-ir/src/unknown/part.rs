@@ -8,6 +8,8 @@
 //! contains it, its bytes are retained, and one loss names it:
 //! `record.unreadable` where its bytes break its format's rules, and
 //! `record.undecoded` where they conform and the decoder does not decode
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 //! them. Nothing else in the document describes the failure.
 
 pub mod at_offset;
@@ -1301,7 +1303,11 @@ fn merge_sorted_records(arena: &mut Vec<NativeRecord>, mut incoming: Vec<NativeR
         return;
     }
     let existing = std::mem::take(arena);
-    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
+    let mut merged = Vec::new();
+    if let Some(total) = existing.len().checked_add(incoming.len()) {
+        // discarded-value: fallible pre-allocation hint; loop pushes merged records
+        let _ = merged.try_reserve_exact(total);
+    }
     let mut left = existing.into_iter().peekable();
     let mut right = incoming.into_iter().peekable();
     loop {

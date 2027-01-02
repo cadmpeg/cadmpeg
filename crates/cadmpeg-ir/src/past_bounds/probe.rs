@@ -8,6 +8,8 @@
 //! text: it takes the same walk through the same `Serialize` code, opens and
 //! closes the JSON containers each call writes as `serde_json` writes them,
 //! and enters the walk's depth admission at each call as the canonical writer
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 //! does. It therefore finds the records and values that [`Measure`] finds,
 //! and stops with the error the writer stops with, without formatting a
 //! number or hashing a byte.
@@ -62,7 +64,7 @@ pub(crate) fn probe_with_workers(
         mode: FullMode {
             admission: admission.context(),
             places: Places {
-                levels: Vec::with_capacity(FOLLOWED),
+                levels: Vec::new(),
                 found: Measured::default(),
             },
             guards: Vec::new(),

@@ -49,7 +49,10 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
     count: usize,
     mut targets: impl FnMut(usize) -> T,
 ) -> Cycles<usize> {
-    let mut order: Vec<usize> = std::iter::repeat_n(0, count).collect();
+    let mut order: Vec<usize> = Vec::new();
+    // discarded-value: fallible pre-allocation hint before filling `count` entries
+    let _ = order.try_reserve_exact(count);
+    order.extend(std::iter::repeat(0_usize).take(count));
     let mut to_cycle = Vec::new();
     let mut reached = 0;
     let mut incomplete = Vec::new();
@@ -105,7 +108,11 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
                 if cyclic {
                     let mut set = incomplete.split_off(below);
                     set.sort_unstable();
-                    to_cycle.resize(count, false);
+                    if let Some(need) = count.checked_sub(to_cycle.len()) {
+                        // discarded-value: fallible pre-allocation hint before extending to `count`
+                        let _ = to_cycle.try_reserve_exact(need);
+                        to_cycle.extend(std::iter::repeat(false).take(need));
+                    }
                     for &member in &set {
                         order[member] = COMPLETE;
                         to_cycle[member] = true;
@@ -172,7 +179,11 @@ pub fn dependency_order<T: IntoIterator<Item = usize>, P: Ord>(
     mut place: impl FnMut(usize) -> P,
 ) -> Vec<usize> {
     let mut readers: Vec<Vec<usize>> = Vec::new();
-    readers.resize_with(count, Vec::new);
+    // discarded-value: fallible pre-allocation hint before pushing `count` lists
+    let _ = readers.try_reserve_exact(count);
+    for _ in 0..count {
+        readers.push(Vec::new());
+    }
     let mut waiting = Vec::new();
     let mut ready = BinaryHeap::new();
     for node in 0..count {

@@ -7,6 +7,8 @@
 //! [`dialect`] and [`target`] (format/dialect identity and write targets), and
 //! [`container`] ([`ContainerEntry`] metadata).
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 #[doc(hidden)]
 pub mod absent_key;
 pub mod agreement;

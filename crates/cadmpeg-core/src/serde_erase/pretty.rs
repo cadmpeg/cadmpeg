@@ -326,9 +326,9 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
             peak: 0,
             refused: None,
             json_error: None,
-            state_stack: Vec::with_capacity(32),
+            state_stack: Vec::new(),
             raw_value: false,
-            scratch: Vec::with_capacity(64),
+            scratch: Vec::new(),
         }
     }
 

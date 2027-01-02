@@ -434,7 +434,10 @@ impl<'text> Doctype<'text> {
             })
             .ok_or(Stop::Unbounded)?;
         admit(analysis).map_err(Stop::Refused)?;
-        let mut declared = Vec::with_capacity(entities);
+        let mut declared = Vec::new();
+        declared
+            .try_reserve_exact(entities)
+            .map_err(|_| Stop::Unbounded)?;
         walk(bytes, start, |entity| declared.push(entity))
             .map_err(|reason| Stop::Malformed(reason.to_owned()))?;
         let mut names = (0..declared.len()).collect::<Vec<_>>();
@@ -493,17 +496,22 @@ impl<'text> Doctype<'text> {
         let bytes = text.as_bytes();
         let capacity =
             memchr::memchr_iter(b'&', bytes.get(self.range.clone()).unwrap_or_default()).count();
-        let mut references = Vec::with_capacity(
-            capacity
-                .checked_mul(Use::ALL.len())
-                .ok_or(Stop::Unbounded)?,
-        );
+        let ref_cap = capacity
+            .checked_mul(Use::ALL.len())
+            .ok_or(Stop::Unbounded)?;
+        let mut references = Vec::new();
+        references
+            .try_reserve_exact(ref_cap)
+            .map_err(|_| Stop::Unbounded)?;
         let plan_count = self
             .declared
             .len()
             .checked_mul(Use::ALL.len())
             .ok_or(Stop::Unbounded)?;
-        let mut plans = Vec::with_capacity(plan_count);
+        let mut plans = Vec::new();
+        plans
+            .try_reserve_exact(plan_count)
+            .map_err(|_| Stop::Unbounded)?;
         for entity in &self.declared {
             for usage in Use::ALL {
                 let first = references.len();
@@ -546,9 +554,11 @@ impl<'text> Doctype<'text> {
                         Use::Attribute => {
                             for at in value.clone() {
                                 check().map_err(Stop::Refused)?;
-                                if let Some(name) = reference(&bytes[at..value.end]) {
-                                    if !refer(name, Use::Attribute) {
-                                        return Err(Stop::Unbounded);
+                                if let Some(slice) = bytes.get(at..value.end) {
+                                    if let Some(name) = reference(slice) {
+                                        if !refer(name, Use::Attribute) {
+                                            return Err(Stop::Unbounded);
+                                        }
                                     }
                                 }
                             }
@@ -567,7 +577,10 @@ impl<'text> Doctype<'text> {
                 });
             }
         }
-        let mut stack = Vec::with_capacity(plan_count);
+        let mut stack = Vec::new();
+        stack
+            .try_reserve_exact(plan_count)
+            .map_err(|_| Stop::Unbounded)?;
         let names = self
             .declared
             .iter()

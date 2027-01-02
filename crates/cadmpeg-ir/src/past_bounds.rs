@@ -5,6 +5,8 @@
 //! finds them with [`Measure`] while it writes the document's canonical JSON
 //! for the content digest, or with [`probe`] where no caller reads the digest.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use crate::bounds::{
     balanced_noted, build_delim_table, clear_balanced, expression_noted, note_expression_past,
     take_balanced, take_expression_past, Balanced,
@@ -253,12 +255,12 @@ impl<S: Sink> Measure<S> {
         clear_balanced();
         Self {
             inner,
-            pending: std::iter::repeat_n(0, PENDING_BYTES).collect(),
+            pending: std::iter::repeat(0_u8).take(PENDING_BYTES).collect(),
             held: 0,
             scan: Scan::default(),
             line: Line::Read,
             places: Places {
-                levels: Vec::with_capacity(FOLLOWED),
+                levels: Vec::new(),
                 found: Measured::default(),
             },
             in_key: false,

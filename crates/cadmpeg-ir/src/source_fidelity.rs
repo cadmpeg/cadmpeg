@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source annotations and retained native records produced during decode.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -921,8 +922,11 @@ fn stream_bound_value<T: Serialize + ?Sized>(
                 .checked_add(key.len())
                 .and_then(|n| n.checked_add(4_usize))
                 .ok_or_else(|| write_err(std::io::Error::other("JSON prefix overflow")))?;
-            let mut prefix = Vec::with_capacity(prefix_cap);
-            prefix.resize(indent_bytes, b' ');
+            let mut prefix = Vec::new();
+            prefix
+                .try_reserve_exact(prefix_cap)
+                .map_err(|_| write_err(std::io::Error::other("JSON prefix allocation failed")))?;
+            prefix.extend(std::iter::repeat(b' ').take(indent_bytes));
             prefix.push(b'"');
             prefix.extend_from_slice(key.as_bytes());
             prefix.extend_from_slice(b"\": ");
@@ -998,15 +1002,21 @@ fn stream_bound_value<T: Serialize + ?Sized>(
             let cap = indent
                 .checked_add(2_usize)
                 .ok_or_else(|| write_err(std::io::Error::other("JSON closing buffer overflow")))?;
-            let mut close = Vec::with_capacity(cap);
+            let mut close = Vec::new();
+            close.try_reserve_exact(cap).map_err(|_| {
+                write_err(std::io::Error::other(
+                    "JSON closing buffer allocation failed",
+                ))
+            })?;
             if self.has_field {
                 close.push(b'\n');
             }
-            let new_len = close
+            // discarded-value: overflow check guards subsequent extend
+            let _ = close
                 .len()
                 .checked_add(indent)
                 .ok_or_else(|| write_err(std::io::Error::other("JSON closing buffer overflow")))?;
-            close.resize(new_len, b' ');
+            close.extend(std::iter::repeat(b' ').take(indent));
             close.push(b'}');
             self.writer.write_all(&close).map_err(write_err)
         }
@@ -1086,8 +1096,11 @@ fn write_retained_records_streaming(
     let suffix_cap = indent_bytes
         .checked_add(1_usize)
         .ok_or_else(|| write_err(std::io::Error::other("JSON suffix overflow")))?;
-    let mut suffix = Vec::with_capacity(suffix_cap);
-    suffix.resize(indent_bytes, b' ');
+    let mut suffix = Vec::new();
+    suffix
+        .try_reserve_exact(suffix_cap)
+        .map_err(|_| write_err(std::io::Error::other("JSON suffix allocation failed")))?;
+    suffix.extend(std::iter::repeat(b' ').take(indent_bytes));
     suffix.push(b'}');
     writer.write_all(&suffix).map_err(write_err)?;
     Ok(())
@@ -1116,12 +1129,18 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
                              out: &mut Vec<u8>,
                              batch: &mut PrettyBatch|
      -> Result<(), CanonicalJsonError> {
+        let indent_bytes = 2_usize
+            .checked_mul(entry_level)
+            .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
         for (idx, (key, value)) in slice.iter().enumerate() {
-            let indent_len = 2_usize
-                .checked_mul(entry_level)
-                .and_then(|spaces| out.len().checked_add(spaces))
+            // discarded-value: overflow check guards subsequent extend
+            let _ = out
+                .len()
+                .checked_add(indent_bytes)
                 .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
-            out.resize(indent_len, b' ');
+            out.try_reserve(indent_bytes)
+                .map_err(|_| write_err(std::io::Error::other("JSON indent allocation failed")))?;
+            out.extend(std::iter::repeat(b' ').take(indent_bytes));
             batch
                 .render_serialize_at(0, out, key)
                 .map_err(CanonicalJsonError::from)?;
@@ -1147,7 +1166,8 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
             .and_then(|need| need.checked_sub(out.capacity()))
             .filter(|&extra| extra > 0)
         {
-            out.reserve(extra);
+            // discarded-value: fallible pre-allocation hint; serialization grows as needed
+            let _ = out.try_reserve(extra);
         }
         let mut batch = PrettyBatch::new(JsonFloats::Canonical);
         render_chunk_into(slice, is_last, &mut out, &mut batch)?;
@@ -1160,7 +1180,9 @@ fn write_entries<K: Serialize + Sync, V: Serialize + Sync>(
         let cap = chunk_size
             .checked_mul(96_usize)
             .ok_or_else(|| write_err(std::io::Error::other("chunk buffer size overflow")))?;
-        let mut out = Vec::with_capacity(cap);
+        let mut out = Vec::new();
+        out.try_reserve_exact(cap)
+            .map_err(|_| write_err(std::io::Error::other("chunk buffer allocation failed")))?;
         let mut batch = PrettyBatch::new(JsonFloats::Canonical);
         for (ci, chunk) in chunks.iter().enumerate() {
             out.clear();
@@ -1254,14 +1276,22 @@ fn write_retained_record_streaming(
         )));
     };
     let indent = |buf: &mut Vec<u8>, indent_level: usize| -> Result<(), CanonicalJsonError> {
-        let target = indent_level
+        let spaces = indent_level
             .checked_mul(2_usize)
-            .and_then(|spaces| buf.len().checked_add(spaces))
             .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
-        buf.resize(target, b' ');
+        // discarded-value: overflow check guards subsequent extend
+        let _ = buf
+            .len()
+            .checked_add(spaces)
+            .ok_or_else(|| write_err(std::io::Error::other("JSON indent overflow")))?;
+        buf.try_reserve(spaces)
+            .map_err(|_| write_err(std::io::Error::other("JSON indent allocation failed")))?;
+        buf.extend(std::iter::repeat(b' ').take(spaces));
         Ok(())
     };
-    let mut head = Vec::with_capacity(256);
+    let mut head = Vec::new();
+    head.try_reserve_exact(256)
+        .map_err(|_| write_err(std::io::Error::other("JSON head allocation failed")))?;
     indent(&mut head, entry_level)?;
     render_pretty_at(0, JsonFloats::Canonical, &mut head, &|s| key.serialize(s))
         .map_err(CanonicalJsonError::from)?;
@@ -1290,7 +1320,9 @@ fn write_retained_record_streaming(
 
     crate::bytes::write_base64_streaming(data, writer, workers).map_err(write_err)?;
 
-    let mut tail = Vec::with_capacity(128);
+    let mut tail = Vec::new();
+    tail.try_reserve_exact(128)
+        .map_err(|_| write_err(std::io::Error::other("JSON tail allocation failed")))?;
     tail.extend_from_slice(b"\"\n");
     indent(&mut tail, field_level)?;
     tail.extend_from_slice(b"},\n");
@@ -1339,8 +1371,11 @@ fn write_map_parallel<K: Serialize + Sync, V: Serialize + Sync>(
     let suffix_cap = indent_bytes
         .checked_add(1_usize)
         .ok_or_else(|| write_err(std::io::Error::other("JSON suffix overflow")))?;
-    let mut suffix = Vec::with_capacity(suffix_cap);
-    suffix.resize(indent_bytes, b' ');
+    let mut suffix = Vec::new();
+    suffix
+        .try_reserve_exact(suffix_cap)
+        .map_err(|_| write_err(std::io::Error::other("JSON suffix allocation failed")))?;
+    suffix.extend(std::iter::repeat(b' ').take(indent_bytes));
     suffix.push(b'}');
     writer.write_all(&suffix).map_err(write_err)?;
     Ok(())
