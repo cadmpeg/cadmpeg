@@ -247,10 +247,7 @@ mod tests {
         let mut defs = BTreeMap::new();
         defs.insert(
             def_id.clone(),
-            ProductDefinition::root(
-                def_id.clone(),
-                cadmpeg_ir::products::ExternalDocument::default(),
-            ),
+            ProductDefinition::root(def_id.clone(), cadmpeg_ir::ExternalDocument::default()),
         );
         let emitted_occurrences = BTreeSet::new();
         let topo_map = QifTopologyMap::default();
@@ -318,10 +315,7 @@ mod tests {
         let mut defs = BTreeMap::new();
         defs.insert(
             def_id.clone(),
-            ProductDefinition::root(
-                def_id.clone(),
-                cadmpeg_ir::products::ExternalDocument::default(),
-            ),
+            ProductDefinition::root(def_id.clone(), cadmpeg_ir::ExternalDocument::default()),
         );
         let emitted_occurrences = BTreeSet::new();
         let topo_map = QifTopologyMap::default();

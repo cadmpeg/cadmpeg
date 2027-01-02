@@ -661,19 +661,19 @@ fn duplicate_mate_and_occurrence_name_first_position_and_code() {
     let losses = report.losses();
     assert!(
         losses.iter().any(|l| {
-            l.code.to_string() == "onshape/assembly.record-repeated"
-                && l.message.contains("mate identity repeats")
-                && l.message.contains("first declared at")
-                && l.message.contains("/features/0")
+            l.code.as_deref() == Some("onshape/assembly.record-repeated")
+                && l.detail.contains("mate identity repeats")
+                && l.detail.contains("first declared at")
+                && l.detail.contains("/features/0")
         }),
         "{losses:?}"
     );
     assert!(
         losses.iter().any(|l| {
-            l.code.to_string() == "onshape/assembly.record-repeated"
-                && l.message.contains("occurrence path repeats")
-                && l.message.contains("first declared at")
-                && l.message.contains("/occurrences/0")
+            l.code.as_deref() == Some("onshape/assembly.record-repeated")
+                && l.detail.contains("occurrence path repeats")
+                && l.detail.contains("first declared at")
+                && l.detail.contains("/occurrences/0")
         }),
         "{losses:?}"
     );
