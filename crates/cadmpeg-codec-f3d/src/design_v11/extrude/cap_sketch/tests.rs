@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use cadmpeg_f3d_native::records::feature::extrude::cap_profile::{
-    DesignExtrudeCapCurve, DesignExtrudeCapProfile,
-};
+use cadmpeg_f3d_native::records::feature::extrude::cap_profile::DesignExtrudeCapCurve;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignFeatureKind, DesignScopePayloadMut,
 };
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint2, PositiveLength};
 

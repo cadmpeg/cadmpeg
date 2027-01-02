@@ -51,6 +51,7 @@ pub(crate) mod component_turn;
 mod feet;
 mod floors;
 mod growth;
+pub(crate) mod lost_members;
 mod mouths;
 
 const EPS_NORMAL: f64 = 1.0e-9;

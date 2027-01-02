@@ -31,6 +31,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::entity_header::type_table;
+use cadmpeg_f3d_native::records::feature::extrude::cap_profile::DesignExtrudeCapProfile;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::occurrence_transfer::copy_placements_valid;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -179,18 +180,40 @@ pub(super) fn extrude_profile_faces_hold<'a>(
 /// Whether the cap profile of `scope` has a plane frame and closed regions, and
 /// takes the place of a profile that names no registered Sketch.
 pub(super) fn extrude_cap_profile_holds(scope: &DesignParameterScope) -> bool {
-    scope.extrude_cap_profile().is_none_or(|profile| {
-        let unit =
-            |vector: cadmpeg_ir::math::Vector3| (vector.dot(vector) - 1.0).abs() <= EPS_CAP_FRAME;
-        scope.extrude_profile().is_none()
-            && unit(profile.normal)
-            && unit(profile.u_axis)
-            && profile.normal.dot(profile.u_axis).abs() <= EPS_CAP_FRAME
-            && !profile.regions.is_empty()
-            && profile
-                .regions
-                .iter()
-                .all(|region| region.loops().all(|ring| !ring.is_empty()))
+    scope
+        .extrude_cap_profile()
+        .is_none_or(|profile| scope.extrude_profile().is_none() && shown_profile_holds(profile))
+}
+
+fn shown_profile_holds(profile: &DesignExtrudeCapProfile) -> bool {
+    let unit =
+        |vector: cadmpeg_ir::math::Vector3| (vector.dot(vector) - 1.0).abs() <= EPS_CAP_FRAME;
+    unit(profile.normal)
+        && unit(profile.u_axis)
+        && profile.normal.dot(profile.u_axis).abs() <= EPS_CAP_FRAME
+        && !profile.regions.is_empty()
+        && profile
+            .regions
+            .iter()
+            .all(|region| region.loops().all(|ring| !ring.is_empty()))
+}
+
+/// Whether the lost members of `scope` have one region for each record, and the
+/// records are some of the members of one profile group.
+pub(super) fn extrude_lost_members_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    scope.extrude_lost_members().is_none_or(|lost| {
+        let records = lost.record_indices.iter().copied().collect::<HashSet<_>>();
+        scope.extrude_cap_profile().is_none()
+            && shown_profile_holds(&lost.shown)
+            && lost.shown.regions.len() == lost.record_indices.len()
+            && groups.clone().any(|group| {
+                design::decode::operands::limit_places::selects_profile(group)
+                    && group.members().len() > records.len()
+                    && records.iter().all(|record| group.has_member(*record))
+            })
     })
 }
 
@@ -2056,6 +2079,10 @@ pub(super) fn validate_parameter_scopes(
             extrude_profile_faces_hold(scope, &scope_groups),
         );
         check("extrude_cap_profile", extrude_cap_profile_holds(scope));
+        check(
+            "extrude_lost_members",
+            extrude_lost_members_hold(scope, &scope_groups),
+        );
         check("operand_places", operand_places_hold(scope, &scope_groups));
         check("combine_tool_entities", combine_tool_entities_hold(scope));
         check("unique_index", unique_index);

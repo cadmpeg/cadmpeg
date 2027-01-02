@@ -23,13 +23,13 @@ use cadmpeg_f3d_native::records::topology::entity_selection::{
 use cadmpeg_ir::scalar::PositiveLength;
 use DesignExtrudeOperation::{Cut, Join, NewBody};
 
-const STREAM: &str = "f3d:Design/BulkStream.dat";
+pub(super) const STREAM: &str = "f3d:Design/BulkStream.dat";
 const ASSET: &str = "e72ed0d8-58b4-4b8e-800d-5eaeea9c0c4b";
 
-type Corner = [i32; 3];
+pub(super) type Corner = [i32; 3];
 
 /// A planar face: its slot, its outward axis, the sign on it, and its loops.
-type Face = (i64, usize, bool, Vec<Vec<Corner>>);
+pub(super) type Face = (i64, usize, bool, Vec<Vec<Corner>>);
 
 fn vertex([x, y, z]: Corner) -> i64 {
     1_000_000 + i64::from(x) * 10_000 + i64::from(y) * 100 + i64::from(z)
@@ -195,14 +195,14 @@ fn walls(slot: i64, x: [i32; 2], y: [i32; 2], [low, high]: [i32; 2], outward: bo
         .collect()
 }
 
-fn block(slot: i64, x: [i32; 2], y: [i32; 2], z: [i32; 2]) -> Vec<Face> {
+pub(super) fn block(slot: i64, x: [i32; 2], y: [i32; 2], z: [i32; 2]) -> Vec<Face> {
     let mut faces = walls(slot, x, y, z, true);
     faces.push((slot + 4, 2, false, vec![flat(x, y, z[0])]));
     faces.push((slot + 5, 2, true, vec![flat(x, y, z[1])]));
     faces
 }
 
-fn rings(sizes: &[u64]) -> Vec<DesignProfileRegionGroup> {
+pub(super) fn rings(sizes: &[u64]) -> Vec<DesignProfileRegionGroup> {
     let region = sizes
         .iter()
         .enumerate()
@@ -222,7 +222,7 @@ fn rings(sizes: &[u64]) -> Vec<DesignProfileRegionGroup> {
     }]
 }
 
-struct Case {
+pub(super) struct Case {
     record: u32,
     operation: DesignExtrudeOperation,
     start: TravelStart,
@@ -238,7 +238,7 @@ struct Case {
 }
 
 impl Case {
-    fn new(operation: DesignExtrudeOperation, length: f64, loops: &[u64]) -> Self {
+    pub(super) fn new(operation: DesignExtrudeOperation, length: f64, loops: &[u64]) -> Self {
         Self {
             record: 10,
             operation,
@@ -253,14 +253,14 @@ impl Case {
         }
     }
 
-    fn through(end: TravelEnd, reversed: bool, loops: &[u64]) -> Self {
+    pub(super) fn through(end: TravelEnd, reversed: bool, loops: &[u64]) -> Self {
         Self {
             through: Some((end, reversed)),
             ..Self::new(Cut, 0.0, loops)
         }
     }
 
-    fn travel(&self) -> crate::design::extrude_travel::ExtrudeTravel {
+    pub(super) fn travel(&self) -> crate::design::extrude_travel::ExtrudeTravel {
         let (end, reversed) = self
             .through
             .clone()
@@ -272,7 +272,7 @@ impl Case {
         }
     }
 
-    fn scope(&self) -> DesignParameterScope {
+    pub(super) fn scope(&self) -> DesignParameterScope {
         let mut scope = history_scope(
             &format!("{STREAM}:design-parameter-scope#{}", self.record),
             DesignFeatureKind::Extrude,
@@ -309,7 +309,7 @@ impl Case {
 
 /// The history of one step from `before` to `after`. A slot that both states
 /// hold with other loops has another record in each.
-fn step_history(before: &[Face], after: &[Face]) -> AsmHistory {
+pub(super) fn step_history(before: &[Face], after: &[Face]) -> AsmHistory {
     let state = |state_id: i64, faces: &[Face], other: &[Face]| {
         let versions = faces
             .iter()
@@ -390,12 +390,15 @@ fn one(case: Case, before: &[Face], after: &[Face]) -> Option<CapProfile> {
 }
 
 /// The corners of one loop in sketch coordinates.
-type Ring = Vec<(f64, f64)>;
+pub(super) type Ring = Vec<(f64, f64)>;
 
 /// The height of the profile plane, and for each region the corners of its
 /// loops in sketch coordinates.
 fn corners(read: &CapProfile) -> (f64, Vec<Vec<Ring>>) {
-    let profile = &read.profile;
+    corners_of(&read.profile)
+}
+
+pub(super) fn corners_of(profile: &DesignExtrudeCapProfile) -> (f64, Vec<Vec<Ring>>) {
     let v_axis = profile.normal.cross(profile.u_axis);
     let regions = profile
         .regions
@@ -426,7 +429,7 @@ fn corners(read: &CapProfile) -> (f64, Vec<Vec<Ring>>) {
     (profile.origin.z, regions)
 }
 
-fn rectangle([x0, x1]: [f64; 2], [y0, y1]: [f64; 2]) -> Vec<(f64, f64)> {
+pub(super) fn rectangle([x0, x1]: [f64; 2], [y0, y1]: [f64; 2]) -> Vec<(f64, f64)> {
     vec![(x0, y0), (x0, y1), (x1, y0), (x1, y1)]
 }
 
@@ -845,7 +848,7 @@ fn a_join_to_a_wall_needs_every_change_and_leaves_nothing_inside() {
 }
 
 /// A block with square holes from its top to its bottom.
-fn pierced(holes: &[([i32; 2], [i32; 2])]) -> Vec<Face> {
+pub(super) fn pierced(holes: &[([i32; 2], [i32; 2])]) -> Vec<Face> {
     let mut faces = block(10, [0, 9], [0, 9], [0, 9]);
     for (&(x, y), slot) in holes.iter().zip((40..).step_by(10)) {
         faces[4].3.push(flat(x, y, 0));

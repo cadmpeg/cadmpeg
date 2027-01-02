@@ -1769,6 +1769,7 @@ mod cut_taper;
 mod direction_to_target;
 mod early_two_sided;
 mod face_extend;
+mod lost_members;
 mod mixed_profile_walls;
 mod opaque_walls;
 mod opposed_normal;
