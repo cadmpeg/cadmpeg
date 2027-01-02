@@ -2792,15 +2792,14 @@ pub(super) fn cache_chart(
 /// follow them.
 fn skip_stated_cone_bounds(cur: &mut Cur<'_>) {
     let mark = cur.pos();
-    let followed = cur.take_optional_range().is_some()
+    let bounded = cur.take_optional_range().is_some();
+    let after = cur.pos();
+    let followed = bounded
         && cur
             .take_f64()
             .zip(cur.take_f64())
             .is_some_and(|(sine, cosine)| (sine.hypot(cosine) - 1.0).abs() <= UNIT_PAIR_EPSILON);
-    cur.set_pos(mark);
-    if followed {
-        let _ = cur.take_optional_range();
-    }
+    cur.set_pos(if followed { after } else { mark });
 }
 
 /// How far the hypotenuse of a stored sine and cosine may be from one.
