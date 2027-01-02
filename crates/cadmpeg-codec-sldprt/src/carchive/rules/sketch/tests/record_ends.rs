@@ -448,20 +448,3 @@ fn sketchextref_propagates_refused_budget_from_comp_ent_group_member() {
     });
     assert!(matches!(sketchextref(&mut reader), Err(Stop::Refused(_))));
 }
-
-/// Where more than one length of the list fits, the length taken is an assumption.
-#[test]
-fn a_record_list_end_that_several_lengths_fit_is_assumed() {
-    let mut several = vec![0; 42];
-    push_fields(&mut several, "07 00");
-    let mut one = vec![0; 18];
-    push_fields(&mut one, "u16:1 00*8 ff*4");
-    for (bytes, assumed) in [(several, 1), (one, 0)] {
-        let line = V::map([("b", V::Int(0))]);
-        let found = read_with(&bytes, None, |reader| {
-            list_trailer(reader, &[line]).expect("the trailer");
-            reader.layout_assumptions.len()
-        });
-        assert_eq!(found, assumed);
-    }
-}

@@ -1519,7 +1519,7 @@ const LIST_TRAILER_REACH: usize = 64;
 /// The zero bytes after a sketch's record list, chosen by its last record:
 /// the first length in that record's list whose zero bytes a dimension or
 /// relation count follows.
-pub(crate) fn list_trailer(reader: &mut Reader<'_>, lines: &[V]) -> Res<usize> {
+pub(crate) fn list_trailer(reader: &Reader<'_>, lines: &[V]) -> Res<usize> {
     let last = lines.last();
     let spline = |kinds: &[&str]| matches!(last.map(|v| v.get("spline")), Some(V::List(parts)) if parts.first().and_then(V::as_str).is_some_and(|k| kinds.contains(&k)));
     let has = |key: &str| matches!(last, Some(V::Map(map)) if map.contains_key(key));
@@ -1567,19 +1567,14 @@ pub(crate) fn list_trailer(reader: &mut Reader<'_>, lines: &[V]) -> Res<usize> {
     if let Some(zeros) = counted {
         return Ok(zeros);
     }
-    let mut fitting = order.iter().copied().filter(|&zeros| {
-        reader.zeros(reader.p, zeros)
+    for &zeros in order {
+        if reader.zeros(reader.p, zeros)
             && off(reader.p, zeros).is_some_and(|p| okat(reader, p).unwrap_or(false))
-    });
-    let (first, another) = (fitting.next(), fitting.next().is_some());
-    let zeros = first.ok_or_else(|| bad(format!("sketch list trailer at +{}", reader.p)))?;
-    if another {
-        reader.layout_assumptions.push(format!(
-            "sketch record list: assume {zeros} zero bytes end it at {}, where other lengths fit too",
-            reader.p
-        ));
+        {
+            return Ok(zeros);
+        }
     }
-    Ok(zeros)
+    Err(bad(format!("sketch list trailer at +{}", reader.p)))
 }
 
 /// The three dimension groups of the sketch `walked`, each a u16 count and its dimensions; returns
