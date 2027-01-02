@@ -391,6 +391,7 @@ fn of_spatial_curve(document: Document, owner: Option<ProductDefinitionId>) -> D
         profile: Some(DesignSelectedProfile::SpatialEntities(vec![edge])),
         ..DesignSweptSelection::default()
     });
+    document.sketch_components.clear();
     document.spatial_sketch_component = owner;
     document
 }
