@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Strict content detection for Autodesk FBX binary and ASCII streams.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::bytes::assemble_u32_le;
 use cadmpeg_ir::codec::Confidence;
@@ -60,13 +67,10 @@ pub(crate) fn detect_whole(bytes: &[u8]) -> Confidence {
 
 /// Checks the 27-byte binary FBX magic + version header.
 pub(crate) fn probe_binary(bytes: &[u8]) -> Option<u32> {
-    if bytes.len() < FBX_BINARY_HEADER_LEN {
+    if bytes.get(..FBX_BINARY_MAGIC.len())? != FBX_BINARY_MAGIC {
         return None;
     }
-    if &bytes[..23] != FBX_BINARY_MAGIC {
-        return None;
-    }
-    let version_bytes: [u8; 4] = bytes[23..27].try_into().ok()?;
+    let version_bytes: [u8; 4] = bytes.get(23..FBX_BINARY_HEADER_LEN)?.try_into().ok()?;
     let version = assemble_u32_le(version_bytes);
     if !(BINARY_VERSION_LOWER_BOUND..=BINARY_VERSION_UPPER_BOUND).contains(&version) {
         return None;
@@ -78,7 +82,7 @@ pub(crate) fn probe_binary(bytes: &[u8]) -> Option<u32> {
 /// unrelated text formats (XML, STEP, USDA, OBJ, VDA-FS, DXF, JSON, `OpenSCAD`).
 fn probe_ascii(bytes: &[u8]) -> bool {
     let window_len = bytes.len().min(MAX_DETECT_SCAN_BYTES);
-    let mut window = &bytes[..window_len];
+    let mut window = bytes.get(..window_len)?;
     if let Some(stripped) = window.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         window = stripped;
     }
@@ -94,7 +98,10 @@ fn probe_ascii(bytes: &[u8]) -> bool {
             if err.error_len().is_some() {
                 return false;
             }
-            match std::str::from_utf8(&window[..err.valid_up_to()]) {
+            let Some(valid) = window.get(..err.valid_up_to()) else {
+                return false;
+            };
+            match std::str::from_utf8(valid) {
                 Ok(s) => s,
                 Err(_) => return false,
             }
@@ -211,11 +218,10 @@ fn starts_with_fbx_node_key(line: &str) -> bool {
         return false;
     };
     let key = key.trim();
-    !key.is_empty()
+    key.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
         && key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        && key.as_bytes()[0].is_ascii_alphabetic()
 }
 
 fn is_block_section(line: &str, name: &str) -> bool {

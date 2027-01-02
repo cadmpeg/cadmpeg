@@ -930,3 +930,114 @@ fn handles_malformed_corrupt_zlib_unknown_props_and_cycles_gracefully() {
         .iter()
         .any(|l| FbxLossCode::SyntaxNoncanonical.matches(l)));
 }
+
+#[test]
+fn isolates_part_limit_on_zlib_array_and_propagates_session_limit() {
+    use cadmpeg_core::decode::LimitScope;
+    use cadmpeg_ir::unknown::part::Cause;
+
+    let mesh_zlib = BinNode::new("Geometry")
+        .prop(BinProp::L(101))
+        .prop(BinProp::S("ZlibMesh\0\x01Geometry".to_owned()))
+        .prop(BinProp::S("Mesh".to_owned()))
+        .child(BinNode::new("Vertices").prop(BinProp::F64Arr {
+            values: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            compress: true,
+        }))
+        .child(BinNode::new("PolygonVertexIndex").prop(BinProp::I32Arr {
+            values: vec![0, 1, !2],
+            compress: false,
+        }));
+    let mesh_ok = BinNode::new("Geometry")
+        .prop(BinProp::L(102))
+        .prop(BinProp::S("PlainMesh\0\x01Geometry".to_owned()))
+        .prop(BinProp::S("Mesh".to_owned()))
+        .child(BinNode::new("Vertices").prop(BinProp::F64Arr {
+            values: vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0],
+            compress: false,
+        }))
+        .child(BinNode::new("PolygonVertexIndex").prop(BinProp::I32Arr {
+            values: vec![0, 1, !2],
+            compress: false,
+        }));
+    let bytes = build_fbx_binary(
+        7400,
+        &[BinNode::new("Objects").child(mesh_zlib).child(mesh_ok)],
+    );
+
+    // Tight per-expand ceiling isolates only the zlib array while decoding the second mesh.
+    let mut part_opts = DecodeOptions::default();
+    part_opts.policy.limits.max_decompressed_bytes_per_expand = 32;
+    let decoded = FbxCodec
+        .decode(&mut Cursor::new(&bytes), &part_opts)
+        .expect("zlib per-expand cap must not abort file");
+    assert_cadir_valid(decoded.ir());
+    assert_eq!(decoded.ir().model.tessellations.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| l.code == Cause::Undecoded.kind()));
+
+    // Session-scoped limit propagates cleanly.
+    let mut session_opts = DecodeOptions::default();
+    session_opts.policy.limits.max_entities = 0;
+    let err = FbxCodec
+        .decode(&mut Cursor::new(&bytes), &session_opts)
+        .expect_err("max_entities=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}
+
+#[test]
+fn survives_truncated_binary_huge_array_count_and_lossy_ascii_utf8() {
+    let mut huge_arr = Vec::new();
+    huge_arr.extend_from_slice(&u32::MAX.to_le_bytes()); // declared array_len = u32::MAX
+    huge_arr.extend_from_slice(&0_u32.to_le_bytes()); // uncompressed
+    huge_arr.extend_from_slice(&4_u32.to_le_bytes()); // short payload
+    huge_arr.extend_from_slice(&[1, 2, 3, 4]);
+
+    let geom = BinNode::new("Geometry")
+        .prop(BinProp::L(201))
+        .prop(BinProp::S("Huge\0\x01Geometry".to_owned()))
+        .prop(BinProp::S("Mesh".to_owned()))
+        .child(BinNode::new("Vertices").prop(BinProp::RawProp {
+            code: b'd',
+            payload: huge_arr,
+        }));
+    let bytes = build_fbx_binary(7400, &[BinNode::new("Objects").child(geom)]);
+    let decoded = decode_default(&bytes);
+    assert_cadir_valid(decoded.ir());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|l| FbxLossCode::ScanCapped.matches(l) || FbxLossCode::SyntaxNoncanonical.matches(l)));
+
+    // Truncated slices never panic.
+    let len = bytes.len();
+    for cut in [0, 1, 16, 27, len / 2, len - 1] {
+        // discarded-value: panic-freedom sweep over truncated prefixes
+        let _ = FbxCodec.inspect(&mut Cursor::new(&bytes[..cut]), &InspectOptions::default());
+        // discarded-value: panic-freedom sweep over truncated prefixes
+        let _ = FbxCodec.decode(&mut Cursor::new(&bytes[..cut]), &DecodeOptions::default());
+    }
+
+    // Forced ASCII parse with invalid UTF-8 byte after valid section recovers nodes.
+    let mut ascii =
+        b"; FBX 7.4.0 project file\nFBXHeaderExtension: {\n\tFBXVersion: 7400\n}\n; bad ".to_vec();
+    ascii.extend_from_slice(&[0xFF, 0xFE, b'\n']);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, view) = DecodeContext::from_root_bytes(&ascii, &arena, &policy).expect("ctx");
+    let doc = crate::ascii::parse(&ctx, view.window()).expect("lossy ascii parse");
+    ctx.finish_session().expect("finish session");
+    assert_eq!(doc.binary_version, Some(7400));
+    assert!(doc
+        .losses
+        .iter()
+        .any(|l| FbxLossCode::SyntaxNoncanonical.matches(l)));
+}
