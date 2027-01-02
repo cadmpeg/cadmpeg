@@ -156,6 +156,8 @@ fn a_box_names_a_region_whose_curves_the_sketch_lost() {
     assert_eq!(chosen(&[right], &[]), Some((vec![right_part()], false)));
     let moved = by_box([0.015, 0.01, 0.036], [0.03, 0.03]);
     assert_eq!(chosen(&[moved], &[]), None);
+    let raised = by_box([0.015, 0.03, 0.035], [0.03, 0.03]);
+    assert_eq!(chosen(&[raised], &[]), Some((vec![right_part()], false)));
     let larger = by_box([0.015, 0.01, 0.035], [0.03, 0.031]);
     assert_eq!(chosen(&[larger], &[]), None);
 }

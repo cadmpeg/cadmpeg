@@ -4401,7 +4401,10 @@ its own parts. The decoder takes, for a contour, the region that the named
 curves close, all of them in its boundary. Where several regions have the same
 curves, the pairs of curves that meet select one, then the box. Where the sketch
 does not hold one of the curves, or they close no region, the box alone selects
-the one region with that center and that diagonal. The box of a region follows
+the one region with that center and that diagonal. The center can lie off the
+plane of the sketch: a sketch that moves along its normal after the feature takes
+its contours keeps its regions, so only the place of the center along the normal
+can differ. The box of a region follows
 its lines, arcs, ellipses and polynomial splines. The decoder does not measure a
 rational spline, and its regions match no box. A contour can name a curve
 that an edit of the sketch removed later, and no region can then have its box.
