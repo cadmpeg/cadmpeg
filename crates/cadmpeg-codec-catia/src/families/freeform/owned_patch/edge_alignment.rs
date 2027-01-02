@@ -58,8 +58,10 @@ fn fit_on_surface(
     let nurbs = PcurveNurbs::project(&fit, |pole| Point2::new(pole.x, pole.y)).ok()?;
     let pcurve = PcurveGeometry::Nurbs { nurbs };
     let mut error = 0.0_f64;
-    for step in 0..=LOCUS_STEPS {
-        let parameter = interval_parameter(range, f64::from(step) / f64::from(LOCUS_STEPS));
+    let uniform = (0..=LOCUS_STEPS)
+        .map(|step| interval_parameter(range, f64::from(step) / f64::from(LOCUS_STEPS)));
+    // The fit can leave the curve at a knot between two of these steps.
+    for parameter in uniform.chain(pcurve.breaks_between(range[0], range[1])) {
         let lifted = lift(evaluate_uv(&pcurve, parameter)?)?;
         let gap = lifted.distance(curve_point(curve, parameter)?);
         if gap > max_lift {
@@ -316,6 +318,22 @@ mod tests {
             inferred_accuracy: None,
             lift_error_mm: 0.0,
         }
+    }
+
+    #[test]
+    fn a_fit_that_leaves_the_curve_at_a_knot_between_two_steps_is_refused() {
+        // The corner of the parameter curve puts a knot of the fit at a place
+        // between two of the uniform steps, and the curve has its spike there.
+        let spike = 43.0 / 128.0;
+        let half = 0.5 / 128.0;
+        let knots = vec![0.0, 0.0, spike - half, spike, spike + half, 1.0, 1.0];
+        let poles = [0.0, spike - half, spike, spike + half, 1.0]
+            .map(|t| Point3::new(t, if t == spike { 0.1 } else { 0.0 }, 0.0));
+        let curve =
+            NurbsCurve::from_lanes(1, knots, poles.to_vec(), None, false).expect("spiked curve");
+        let corner = |t: f64| Some([t, 0.005 * (t - spike).abs(), 0.0]);
+        let lift = |uv: Point2| Some(Point3::new(uv.u, uv.v, 0.0));
+        assert!(fit_on_surface(&curve, corner, &UV_FITS, 0.01, lift).is_none());
     }
 
     #[test]

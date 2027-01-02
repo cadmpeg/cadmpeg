@@ -14,7 +14,7 @@ use cadmpeg_core::printable::PrintableString;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-pub(super) fn field_names(primary: &PrimaryRecords<'_>) -> Vec<FieldNamesRecord> {
+pub(super) fn field_names(primary: &PrimaryRecords<'_>) -> Coalesced<FieldNamesRecord> {
     coalesce(
         primary,
         FIELD_NAMES,
@@ -33,7 +33,6 @@ pub(super) fn field_names(primary: &PrimaryRecords<'_>) -> Vec<FieldNamesRecord>
         },
         FieldNamesRecord::states_the_fields_of,
     )
-    .records
 }
 
 pub(super) fn attributes(primary: &PrimaryRecords<'_>) -> Coalesced<Entity51Record> {
@@ -164,6 +163,21 @@ pub(super) struct Coalesced<T> {
     pub(super) records: Vec<T>,
     /// Offsets of copies that state the same fields as the kept record.
     pub(super) copy_offsets: Vec<usize>,
+    /// The indices that keep nothing. A record of one of them that a scan finds
+    /// behind the node sequence is not kept either.
+    pub(super) rejected: BTreeSet<u32>,
+}
+
+impl<T> Coalesced<T> {
+    /// Appends the records that a scan found behind the node sequence, and
+    /// returns those of a rejected index, which are not kept.
+    pub(super) fn extend_scanned(&mut self, scanned: Vec<T>, index: impl Fn(&T) -> u32) -> Vec<T> {
+        let (left, kept): (Vec<_>, Vec<_>) = scanned
+            .into_iter()
+            .partition(|record| self.rejected.contains(&index(record)));
+        self.records.extend(kept);
+        left
+    }
 }
 
 /// Keeps the first node of an index when every node of that index parses and
@@ -225,6 +239,7 @@ fn coalesce<'p, T>(
     let mut coalesced = Coalesced {
         records: Vec::new(),
         copy_offsets: Vec::new(),
+        rejected: BTreeSet::new(),
     };
     for index in order {
         match groups.remove(&index) {
@@ -236,7 +251,10 @@ fn coalesce<'p, T>(
                 coalesced.copy_offsets.extend(extra_offsets);
                 coalesced.records.push(value);
             }
-            Some(Group::Rejected) | None => {}
+            Some(Group::Rejected) => {
+                coalesced.rejected.insert(index);
+            }
+            None => {}
         }
     }
     coalesced

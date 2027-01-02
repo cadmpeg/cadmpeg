@@ -14,7 +14,7 @@
 //! than its edge is wrong and not uneven, so the checks of the writer see it.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -22,8 +22,10 @@ use cadmpeg_ir::eval::{
     decode::pcurve_uv, finite_or_refusal, model_curve_point_by_id, model_surface_point,
 };
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::scalar::interpolate;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, PcurveUse};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::use_intervals::finite_domain;
@@ -35,7 +37,8 @@ const MAX_DISTANCE_MM: f64 = 1e-6;
 /// The widest distance in millimeters between their ends.
 // resource-cap: MAX_END_DISTANCE_MM = N
 const MAX_END_DISTANCE_MM: f64 = 1e-2;
-/// The compared places, as parts of the edge.
+/// The compared places, as parts of the edge, beside the knots of the
+/// parameter curve.
 const PLACES: [f64; 7] = [0.0, 0.13, 0.31, 0.5, 0.71, 0.89, 1.0];
 
 struct Comparison<'a, 'c, 'ir> {
@@ -70,7 +73,15 @@ impl Comparison<'_, '_, '_> {
             .unwrap_or([start, end]);
         let mut ends = [true; 2];
         let mut paces = [true; 2];
-        for place in PLACES {
+        // A spline can leave its edge at a knot between two places. Each knot is
+        // a place in both directions.
+        let knots = (pcurve.geometry)
+            .breaks_between(first.min(last), first.max(last))
+            .map(|knot| (knot - first) / (last - first));
+        for place in PLACES
+            .into_iter()
+            .chain(knots.flat_map(|share| [share, 1.0 - share]))
+        {
             let Some(at) = interpolate(start, end, place) else {
                 return Ok(false);
             };
@@ -145,17 +156,13 @@ pub(super) fn without_uneven_pcurves<'ir>(
         .filter(|shell| regions.contains(&shell.region))
         .map(|shell| &shell.id)
         .collect();
-    let faces: BTreeMap<_, _> = geometry
+    let faces: HashMap<_, _, FastBuildHasher> = geometry
         .faces
         .iter()
         .filter(|face| shells.contains(&face.shell))
-        .filter_map(|face| Some((&face.id, *surfaces.get(&face.surface)?)))
+        .filter_map(|face| Some((&face.id, (&face.id, *surfaces.get(&face.surface)?))))
         .collect();
-    let loops: BTreeMap<_, _> = geometry
-        .loops
-        .iter()
-        .filter_map(|loop_| Some((&loop_.id, (&loop_.face, *faces.get(&loop_.face)?))))
-        .collect();
+    let loops = loops_from_faces(&faces, &geometry.loops);
     let lines: BTreeSet<_> = geometry
         .curves
         .iter()

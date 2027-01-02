@@ -296,8 +296,9 @@ pub fn attribute_facts_with_primary(
             let mut refused = Vec::new();
             if let Some(stop) = primary.stop_offset() {
                 let scan = readers::scanned_entity_51_from(bytes, stop);
-                kept.records.extend(scan.records);
+                let left = kept.extend_scanned(scan.records, |record| u32::from(record.xmt));
                 refused.extend(scan.refused);
+                refused.extend(left.into_iter().map(|record| (record.offset, record.xmt)));
             }
             (kept.records, kept.copy_offsets, refused)
         }

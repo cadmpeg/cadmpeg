@@ -892,6 +892,29 @@ fn early_stop_reports_refused_type_81_header_behind_stop() {
 }
 
 #[test]
+fn a_record_behind_the_stop_does_not_revive_an_identity_that_the_nodes_contradict() {
+    let mut bytes = header();
+    bytes.extend(instance(40, 7, 50, 300, &[101]));
+    bytes.extend(instance(40, 8, 50, 300, &[101]));
+    bytes.extend(field_name_list(70, &[102]));
+    bytes.extend(field_name_list(70, &[103]));
+    bytes.extend_from_slice(&[0x00, 0xfb, 0x00, 0x00]);
+    bytes.extend(instance(40, 7, 50, 300, &[101]));
+    bytes.extend(field_name_list(70, &[102]));
+
+    let primary = crate::records::PrimaryRecords::read(&bytes)
+        .unwrap()
+        .expect("framed nodes before stop");
+    assert!(primary.stop_offset().is_some());
+
+    let entities = crate::xt::attribute::readers::entity_51_records_in(&bytes, Some(&primary));
+    assert!(entities.is_empty(), "entities: {entities:?}");
+    let names = crate::xt::attribute::readers::field_names_records_in(&bytes, Some(&primary));
+    assert!(names.is_empty(), "names: {names:?}");
+    assert!(attribute_facts(&bytes).unwrap().instances.is_empty());
+}
+
+#[test]
 fn early_stop_readers_find_records_behind_stop() {
     let mut bytes = header();
     bytes.extend(key(60, "CLASS"));

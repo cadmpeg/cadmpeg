@@ -93,3 +93,41 @@ fn a_spline_without_a_stated_range_that_loses_pace_with_its_circle_is_left_out()
     let kept = without_uneven_pcurves(&ctx, &even).expect("no limit is reached");
     assert_eq!(*kept, even);
 }
+
+/// The top circle as cubic arcs over `[0, TAU]` that keep its pace, with the
+/// point at one knot between two compared places moved outward.
+fn spiked_circle() -> PcurveGeometry {
+    const ARCS: u32 = 128;
+    const SPIKE: u32 = 20;
+    let step = TAU / f64::from(ARCS);
+    let on = |arc: u32, along: f64| {
+        let angle = step * f64::from(arc);
+        let r = CYLINDER_RADIUS * if arc == SPIKE { 1.1 } else { 1.0 };
+        Point2::new(
+            r * angle.cos() - along * r * angle.sin(),
+            r * angle.sin() + along * r * angle.cos(),
+        )
+    };
+    let mut points = vec![on(0, 0.0)];
+    let mut knots = vec![0.0; 4];
+    for arc in 0..ARCS {
+        points.extend([
+            on(arc, step / 3.0),
+            on(arc + 1, -step / 3.0),
+            on(arc + 1, 0.0),
+        ]);
+        knots.extend([step * f64::from(arc + 1); 3]);
+    }
+    knots.push(TAU);
+    PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(3, knots, points, None, false).expect("a circle"),
+    }
+}
+
+#[test]
+fn a_spline_that_leaves_its_circle_at_a_knot_between_two_places_is_left_out() {
+    let ctx = service_decode_context();
+    let spiked = capped(spiked_circle());
+    let written = without_uneven_pcurves(&ctx, &spiked).expect("no limit is reached");
+    assert!(written.geometry.pcurves.is_empty());
+}
