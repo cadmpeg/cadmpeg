@@ -4923,7 +4923,13 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         let mut flush = |pending: &mut Vec<MatchedPcurve<'_>>,
                          owners: &mut Vec<(&cadmpeg_ir::ids::CoedgeId, usize)>|
          -> Result<(), cadmpeg_core::CodecError> {
-            measure_departures(&model_index, geometry_budget, pending, schedule, started)?;
+            measure_departures(
+                &model_index,
+                geometry_budget,
+                pending,
+                schedule.serial_span,
+                started,
+            )?;
             for (statement, (coedge, source_index)) in pending.drain(..).zip(owners.drain(..)) {
                 if let Some(metadata) = statement.metadata() {
                     let departure = statement.raised.map(|raised| DepartureStatement {
@@ -5243,19 +5249,16 @@ pub(super) fn restate_departures_within(
                 .iter()
                 .map(|(statement, geometry)| statement.lane(geometry))
                 .collect();
-            let schedule = if lanes.len() >= 2 {
-                Schedule::at_once(workers)
-            } else {
-                Schedule::default()
-            };
-            measure_departures_within(
-                &index,
-                &budget,
-                &mut matched,
-                schedule,
-                Some(std::time::Instant::now()),
-                statement_work,
-            )?;
+            budget.with_workers(workers, || {
+                measure_departures_within(
+                    &index,
+                    &budget,
+                    &mut matched,
+                    std::time::Duration::ZERO,
+                    Some(std::time::Instant::now()),
+                    statement_work,
+                )
+            })?;
             Ok::<_, cadmpeg_core::CodecError>(
                 matched
                     .iter()
@@ -5500,14 +5503,14 @@ fn measure_departures(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     budget: &GeometryWorkBudget<'_>,
     statements: &mut [MatchedPcurve<'_>],
-    schedule: Schedule,
+    serial_span: std::time::Duration,
     started: Option<std::time::Instant>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     measure_departures_within(
         index,
         budget,
         statements,
-        schedule,
+        serial_span,
         started,
         COMPLETED_PCURVE_STATEMENT_WORK,
     )
@@ -5517,24 +5520,24 @@ fn measure_departures_within(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     budget: &GeometryWorkBudget<'_>,
     statements: &mut [MatchedPcurve<'_>],
-    schedule: Schedule,
+    serial_span: std::time::Duration,
     started: Option<std::time::Instant>,
     statement_work: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut done = 0;
-    while done < statements.len() && started.is_none_or(|t| t.elapsed() < schedule.serial_span) {
+    while done < statements.len() && started.is_none_or(|t| t.elapsed() < serial_span) {
         statements[done].finish(index, budget, statement_work)?;
         done += 1;
     }
     let rest = &mut statements[done..];
     let min_parallel = if started.is_none() {
         8
-    } else if schedule.serial_span.is_zero() {
+    } else if serial_span.is_zero() {
         2
     } else {
         4
     };
-    if rest.len() < min_parallel || schedule.workers <= 1 {
+    if rest.len() < min_parallel || budget.workers() <= 1 {
         for statement in rest {
             statement.finish(index, budget, statement_work)?;
         }

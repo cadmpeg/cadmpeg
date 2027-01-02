@@ -97,7 +97,6 @@ fn parallel_line() -> PcurveGeometry {
 
 #[test]
 fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
-    use cadmpeg_core::parallelism::Schedule;
     use cadmpeg_ir::geometry::PlacedSurface;
     use cadmpeg_ir::transform::Transform;
 
@@ -148,16 +147,15 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
                     departure: None,
                 })
                 .collect::<Vec<_>>();
-                let result = measure_departures(
-                    &index,
-                    &budget,
-                    &mut statements,
-                    Schedule {
-                        workers,
-                        serial_span: std::time::Duration::ZERO,
-                    },
-                    (workers > 1).then(std::time::Instant::now),
-                );
+                let result = budget.with_workers(workers, || {
+                    measure_departures(
+                        &index,
+                        &budget,
+                        &mut statements,
+                        std::time::Duration::ZERO,
+                        (workers > 1).then(std::time::Instant::now),
+                    )
+                });
                 assert_eq!(budget.remaining(), 1);
                 result.map(|()| {
                     statements
@@ -277,8 +275,6 @@ fn section_line(s: f64) -> PcurveGeometry {
 
 #[test]
 fn departures_on_a_blend_measured_on_forks_are_those_measured_in_order() {
-    use cadmpeg_core::parallelism::Schedule;
-
     let (ir, blend, rail) = blend_and_rail();
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     let ids = (rail, blend);
@@ -309,17 +305,17 @@ fn departures_on_a_blend_measured_on_forks_are_those_measured_in_order() {
                     }
                 })
                 .collect::<Vec<_>>();
-            measure_departures(
-                &index,
-                &budget,
-                &mut statements,
-                Schedule {
-                    workers,
-                    serial_span: std::time::Duration::ZERO,
-                },
-                (workers > 1).then(std::time::Instant::now),
-            )
-            .unwrap();
+            budget
+                .with_workers(workers, || {
+                    measure_departures(
+                        &index,
+                        &budget,
+                        &mut statements,
+                        std::time::Duration::ZERO,
+                        (workers > 1).then(std::time::Instant::now),
+                    )
+                })
+                .unwrap();
             assert_eq!(budget.remaining(), 1);
             statements
                 .into_iter()
@@ -356,8 +352,6 @@ fn departures_on_a_blend_measured_on_forks_are_those_measured_in_order() {
 
 #[test]
 fn measure_departures_parallel_forks_do_not_drain_outer_budget() {
-    use cadmpeg_core::parallelism::Schedule;
-
     const OUTER_BUDGET: usize = 100_000;
     let (ir, blend, rail) = blend_and_rail();
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
@@ -384,17 +378,17 @@ fn measure_departures_parallel_forks_do_not_drain_outer_budget() {
                 departure: None,
             })
             .collect::<Vec<_>>();
-        measure_departures(
-            &index,
-            &budget,
-            &mut statements,
-            Schedule {
-                workers: 4,
-                serial_span: std::time::Duration::ZERO,
-            },
-            None,
-        )
-        .unwrap();
+        budget
+            .with_workers(4, || {
+                measure_departures(
+                    &index,
+                    &budget,
+                    &mut statements,
+                    std::time::Duration::ZERO,
+                    None,
+                )
+            })
+            .unwrap();
         assert_eq!(budget.remaining(), OUTER_BUDGET);
         assert!(statements
             .iter()
