@@ -514,6 +514,7 @@ fn a_distance_of_lines_that_lie_far_along_each_other_is_not_widened() {
         let omitted = charged(&losses, SolidcraftLossCode::WriterSketchRelationOmitted);
         (written["constraints"].as_array().unwrap().len(), omitted)
     };
-    assert_eq!(written(1.0), (1, 0));
+    // A held distance of lines is a parallel and a point-line distance.
+    assert_eq!(written(1.0), (2, 0));
     assert_eq!(written(1.015), (0, 1));
 }

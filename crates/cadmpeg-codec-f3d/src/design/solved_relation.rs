@@ -42,6 +42,10 @@ impl Tolerance for Positions {
     fn angle_between(&self, first: f64, second: f64) -> f64 {
         self.angle(first.max(second))
     }
+
+    fn swing(&self, within: f64, spread: f64) -> f64 {
+        direction_allowance(within, spread)
+    }
 }
 
 /// Whether the segment `line` runs along the unit vector `direction` within

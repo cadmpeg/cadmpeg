@@ -7324,11 +7324,14 @@ fn reflected_geometry_matches_at_tolerance(
     }
 }
 
-/// The line through two points that are far enough apart to give it.
+/// The unbounded line through two points that are far enough apart to give it.
 fn mirror_axis(start: Point2, end: Point2) -> Option<Shape> {
-    Shape::segment([start.u, start.v], [end.u, end.v]).filter(|shape| {
-        matches!(shape, Shape::Line(line) if line.length > Some(EPS_REFLECTION_AXIS_LENGTH))
-    })
+    match Shape::segment([start.u, start.v], [end.u, end.v])? {
+        Shape::Line(line) if line.length > Some(EPS_REFLECTION_AXIS_LENGTH) => {
+            Some(Shape::Line(Straight::new(line.through, line.direction)))
+        }
+        _ => None,
+    }
 }
 
 const EPS_REFLECTION_AXIS_LENGTH: f64 = 1.0e-9;

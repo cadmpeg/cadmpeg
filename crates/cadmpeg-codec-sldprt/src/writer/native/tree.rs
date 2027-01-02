@@ -257,7 +257,12 @@ fn plane_data(archive: &mut Archive, plane: PrincipalPlane) {
     archive.f64s(&[0.0, 0.0, 0.0]);
     archive.f64s(&plane.normal());
     match plane.reference_rotation() {
-        Some(rows) => {
+        Some(mut rows) => {
+            // The Right plane stores the zeros of the first column as negative.
+            if plane == PrincipalPlane::Right {
+                rows[0] = -0.0;
+                rows[3] = -0.0;
+            }
             archive.u8(1);
             archive.f64s(&rows);
         }

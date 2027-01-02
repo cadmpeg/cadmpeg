@@ -42,6 +42,12 @@ pub trait Tolerance {
     fn angle_between(&self, first: f64, second: f64) -> f64 {
         self.angle(first + second)
     }
+
+    /// The angle, in radians, by which the line of a segment of `spread` may
+    /// turn beyond its ends, where its ends are `within` of their places.
+    fn swing(&self, within: f64, spread: f64) -> f64 {
+        within * spread
+    }
 }
 
 /// The largest angle, in radians, that the ends of a segment leave of its
@@ -193,8 +199,8 @@ impl Straight {
             .map_or(0.0, |length| (along - length).max(-along).max(0.0))
     }
 
-    fn swung(self, within: f64, away: f64) -> f64 {
-        within + direction_allowance(within, self.spread()) * away
+    fn swung(self, within: f64, away: f64, tolerance: &impl Tolerance) -> f64 {
+        within + tolerance.swing(within, self.spread()) * away
     }
 
     fn on(self, point: Vector3, tolerance: &impl Tolerance) -> Residual {
@@ -203,7 +209,7 @@ impl Straight {
         if self.length.is_some_and(|length| length <= within) {
             return Residual::new(self.distance(point).portable_hypot(beyond), within);
         }
-        Residual::new(self.distance(point), self.swung(within, beyond))
+        Residual::new(self.distance(point), self.swung(within, beyond, tolerance))
     }
 
     fn touches(
@@ -217,7 +223,7 @@ impl Straight {
         let within = tolerance.length(distance.max(support));
         Residual::new(
             (distance - support).abs(),
-            self.swung(within, self.beyond(center) + turn),
+            self.swung(within, self.beyond(center) + turn, tolerance),
         )
     }
 
@@ -229,7 +235,7 @@ impl Straight {
             .reach()
             .max(Shape::Point(second).reach());
         let away = 2.0 * self.beyond(middle) + joining.norm();
-        Residual::new(off, self.swung(tolerance.length(size), away))
+        Residual::new(off, self.swung(tolerance.length(size), away, tolerance))
     }
 
     /// The end of a segment.
@@ -275,7 +281,7 @@ impl Straight {
         for (end, line) in self.ends_across(other) {
             let distance = line.distance(end);
             let within = tolerance.length(distance);
-            let slack = direction_allowance(within, line.spread()) * line.beyond(end);
+            let slack = tolerance.swing(within, line.spread()) * line.beyond(end);
             range = [
                 range[0].min(distance - slack),
                 range[1].max(distance + slack),

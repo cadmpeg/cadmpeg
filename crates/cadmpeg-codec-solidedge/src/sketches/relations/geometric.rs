@@ -532,9 +532,12 @@ pub(super) fn symmetric_curves(
     if len <= EPS_DIST_MM {
         return Err("degenerate symmetry axis");
     }
-    let [Some(axis), Some(first), Some(second)] = [axis, a, b].map(Shape::of_planar) else {
+    let [Some(Shape::Line(axis)), Some(first), Some(second)] = [axis, a, b].map(Shape::of_planar)
+    else {
         return Err("unsupported operand type");
     };
+    // The axis is the line of the segment, with no error of direction.
+    let axis = Shape::Line(Straight::new(axis.through, axis.direction));
     let mirrored = first
         .mirrors(second, axis, &SavedGeometry)
         .ok_or("unsupported operand type")?

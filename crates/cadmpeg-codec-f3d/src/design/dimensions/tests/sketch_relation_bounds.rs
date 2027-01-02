@@ -19,7 +19,7 @@ use crate::design::sketches::{
     SketchConstraintDefinition, SketchEntity, SketchGeometry, SpatialSketchConstraintDefinition,
     SpatialSketchEntity, SpatialSketchGeometry,
 };
-use crate::design::solved_relation::solved_holds;
+use crate::design::solved_relation::{shapes_meet, solved_holds};
 use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, SketchRelation};
 use cadmpeg_ir::design::sketch_measure::Shape;
@@ -535,4 +535,18 @@ fn short_lines_are_not_parallel_beyond_the_limit_of_a_direction() {
         line.geometry.curve().and_then(Shape::of_planar)
     };
     assert!(!solved_holds(&relation, shape, 1.0e-4));
+}
+
+#[test]
+fn a_direction_is_known_beyond_its_ends_within_one_limit() {
+    let holds_at = |length: f64, off: f64| {
+        let line = Shape::segment([0.0, 0.0], [length, 0.0]).expect("segment");
+        shapes_meet(Shape::point([10.0, off]), line, 1.0e-6)
+    };
+    // 2e-6 / 1 mm is below the limit of 1e-4 rad.
+    assert!(holds_at(1.0, 1.5e-5));
+    assert!(!holds_at(1.0, 3.0e-5));
+    // 2e-6 / 0.01 mm is 2e-4 rad, above the limit.
+    assert!(holds_at(0.01, 0.5e-3));
+    assert!(!holds_at(0.01, 1.5e-3));
 }
