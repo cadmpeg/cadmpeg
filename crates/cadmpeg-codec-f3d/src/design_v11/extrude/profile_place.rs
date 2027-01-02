@@ -47,23 +47,15 @@ pub(super) fn state(
     if stored.is_empty() || source.scope.extrude_cap_profile().is_some() {
         return;
     }
-    let groups = source.read.groups(source.scope).iter();
-    let sole = groups.filter(|group| selects_profile(group)).count() == 1;
-    let sole = match stored {
-        [places] if sole => Some(places),
-        _ => None,
-    };
+    let common = common_places(stored, source);
     if lacks_component(picks, source) {
-        state_without_component(
-            stored,
-            sole.as_slice(),
-            picks,
-            (HOLDER, native_options),
-            source,
-        );
+        let covered = stored.iter().filter(|_| common.is_some());
+        let covered = covered.collect::<Vec<_>>();
+        state_without_component(stored, &covered, picks, (HOLDER, native_options), source);
         return;
     }
-    let reach = sole.and_then(|places| source.read.profile_reach(places, source.component, picks));
+    let reach =
+        common.and_then(|places| source.read.profile_reach(places, source.component, picks));
     let Some(reach) = reach else {
         if !needs_no_context(stored, picks, source) {
             source.unread.push(HOLDER);
@@ -73,6 +65,22 @@ pub(super) fn state(
     if let Some(context) = place(&reach, (HOLDER, Placed::Profile), native_options, source) {
         reached(profile, &context);
     }
+}
+
+/// The places of the profile groups of an Extrude, where each group stores the
+/// same two.
+fn common_places<'p>(
+    stored: &'p [DesignProfilePlaces],
+    source: &Source<'_>,
+) -> Option<&'p DesignProfilePlaces> {
+    let groups = source.read.groups(source.scope).iter();
+    let count = groups.filter(|group| selects_profile(group)).count();
+    let (first, others) = stored.split_first()?;
+    let is_common = stored.len() == count
+        && others
+            .iter()
+            .all(|places| places.own == first.own && places.source == first.source);
+    is_common.then_some(first)
 }
 
 /// Whether the feature belongs to an archive member, and it or one of `picks`
