@@ -366,8 +366,8 @@ fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_v8_container() {
     let v8 = synthetic_v8_document(true);
     for len in [0usize, 1, 8, 64, v8.len() / 2, v8.len() - 1] {
         let slice = v8.get(..len).unwrap_or(&v8);
-        let _ = DgnCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
-        let _ = DgnCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+        drop(DgnCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        drop(DgnCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
     }
 
     let mut part_policy = DecodePolicy::default();

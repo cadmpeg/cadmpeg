@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bounded CoCreate / SolidDesigner stream header and member parser.
-
-#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 //! Bounded header, member directory (`contents`), hierarchy, transform, and
 //! record-framing parser for PTC Creo Elements/Direct (`CoCreate` /
 //! `OneSpace Designer` / `SolidDesigner`) package, bundle, and content streams.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::take_at;
@@ -1079,9 +1077,7 @@ fn parse_member_line(line: &str, in_contents_block: bool) -> Option<StreamMember
 
 fn parse_pipe_member(line: &str) -> Option<StreamMember> {
     let parts: Vec<&str> = line.split('|').map(str::trim).collect();
-    let Some(&first) = parts.first() else {
-        return None;
-    };
+    let &first = parts.first()?;
     if parts.len() < 2 || first.is_empty() {
         return None;
     }

@@ -608,8 +608,8 @@ fn truncated_prefixes_never_panic_and_part_expand_cap_preserves_dwf_archive() {
     ]);
     for len in [0usize, 1, 8, 16, dwf.len() / 2, dwf.len() - 1] {
         let slice = dwf.get(..len).unwrap_or(&dwf);
-        let _ = DwfCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
-        let _ = DwfCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+        drop(DwfCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        drop(DwfCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
     }
 
     let mut part_policy = DecodePolicy::default();
