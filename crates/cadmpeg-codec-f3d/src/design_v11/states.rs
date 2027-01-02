@@ -4529,7 +4529,6 @@ impl<'r> Reader<'r, '_> {
             }
         };
         let current = current_index.view(ir);
-        current.current.sort_ids();
         let spaces = histories
             .iter()
             .map(|history| history.space.as_str())
@@ -5393,11 +5392,13 @@ impl<'r> Reader<'r, '_> {
         // memo candidates vs misses.
         let mut remaining_heavy = BTreeSet::new();
         let mut remaining_normal = BTreeSet::new();
+        let mut walks = false;
         for (index, history) in histories.iter().enumerate() {
             let (key, _, _) = build_key(index, reach);
             if memo.contains_key(&key) {
                 continue;
             }
+            walks |= !key.early_skip;
             if index < parallel {
                 if history.blob.len() >= HEAVY_BYTES {
                     remaining_heavy.insert(index);
@@ -5405,6 +5406,10 @@ impl<'r> Reader<'r, '_> {
                     remaining_normal.insert(index);
                 }
             }
+        }
+
+        if walks {
+            current.current.sort_ids();
         }
 
         let outer_workers = self.workers;

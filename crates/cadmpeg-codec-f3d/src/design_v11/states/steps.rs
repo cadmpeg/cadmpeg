@@ -1445,7 +1445,7 @@ macro_rules! versions {
                 }
             }
 
-            fn sorted(&self, records: &Topology) -> &[SortedRecordRef] {
+            fn sorted(&self, records: &Topology, workers: usize) -> &[SortedRecordRef] {
                 self.sorted.get_or_init(|| {
                     let mut total = 0_usize;
                     $(
@@ -1467,12 +1467,10 @@ macro_rules! versions {
                     };
                     if refs.len() > SORTED_ID_RUN {
                         let runs = refs.chunks_mut(SORTED_ID_RUN).collect();
-                        cadmpeg_core::parallelism::Schedule::at_once(
-                            cadmpeg_core::parallelism::parallelism(),
-                        )
-                        .map_owned(runs, |run: &mut [SortedRecordRef]| {
-                            run.sort_unstable_by(by_id);
-                        });
+                        cadmpeg_core::parallelism::Schedule::at_once(workers)
+                            .map_owned(runs, |run: &mut [SortedRecordRef]| {
+                                run.sort_unstable_by(by_id);
+                            });
                     }
                     // A stable sort merges the sorted runs.
                     refs.sort_by(by_id);
@@ -1609,7 +1607,9 @@ macro_rules! versions {
             }
 
             fn sorted(&self) -> &[SortedRecordRef] {
-                self.index().sorted(self.records)
+                // A sort on the pool can wait inside this lock and take a
+                // walk that asks for the same order, so a lazy sort is serial.
+                self.index().sorted(self.records, 1)
             }
         }
     };
@@ -1649,7 +1649,8 @@ impl<'c> Current<'c> {
     /// Sorts the identities on the whole pool. A walk calls this before its
     /// threads need the order, because they would wait on one of them to sort.
     pub(crate) fn sort_ids(&self) {
-        self.sorted();
+        self.index()
+            .sorted(self.records, cadmpeg_core::parallelism::parallelism());
     }
 
     pub(crate) fn sorted_ids(&self) -> impl Iterator<Item = &'c str> + '_ {
