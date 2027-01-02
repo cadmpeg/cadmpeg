@@ -60,7 +60,7 @@ pub(crate) fn withdraw(
         let mut withdrawn = HashSet::new();
         for operand in operands
             .iter_mut()
-            .filter(|operand| in_group(operand, group) && sources.names_cached(operand))
+            .filter(|operand| in_group(&**operand, group) && sources.names_cached(operand))
         {
             if holds_face(operand) {
                 clear(operand);
