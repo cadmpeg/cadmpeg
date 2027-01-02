@@ -1417,5 +1417,6 @@ fn passing_targets(
 
 pub(crate) mod opposed_normal;
 pub(crate) mod other_component;
+pub(crate) mod shown_end;
 #[cfg(test)]
 mod tests;

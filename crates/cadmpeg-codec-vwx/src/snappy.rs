@@ -6,6 +6,8 @@
 //! followed by a raw `Snappy` block stream.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{
     index_from_u32, u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget,

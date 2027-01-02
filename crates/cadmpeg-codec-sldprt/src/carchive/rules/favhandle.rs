@@ -57,8 +57,7 @@ const FAV_OLD_DISPLAY_ZEROS: usize = 36;
 
 const FAV_VIEW_BLOCK: u32 = 0x1_0000;
 
-/// The first `swVersion` whose favourite handle writes four zero bytes before a flag word with
-/// bit 7 set.
+/// The first `swVersion` whose favourite handle writes four zero bytes before its flag word.
 const FAV_LED_FLAG_VERSION: u32 = 20000;
 const FAV_FLAG_WORD: usize = 4;
 /// The bytes between a flag word with bit 7 set and the lead of the string it announces.
@@ -77,6 +76,55 @@ fn led_string_flag(r: &Reader<'_>) -> bool {
         && r.zeros(r.p, FAV_FLAG_WORD)
         && r.pu32(word).is_ok_and(|flag| flag & 0x80 != 0)
         && r.eq(marker, &STRING_MARKER)
+}
+
+/// Whether four zero bytes stand before a flag word that has bit 16 and not bit 7 set, told by the
+/// view block after the word: it opens with a byte `1`, or with a byte `0` and a unit vector.
+fn led_view_flag(r: &Reader<'_>) -> bool {
+    let Some(word) = r.p.checked_add(FAV_FLAG_WORD) else {
+        return false;
+    };
+    ver_or(r, 0) >= FAV_LED_FLAG_VERSION
+        && r.zeros(r.p, FAV_FLAG_WORD)
+        && r.pu32(word)
+            .is_ok_and(|flag| flag & !FAV_VIEW_BLOCK <= 1 && flag & FAV_VIEW_BLOCK != 0)
+        && word
+            .checked_add(FAV_FLAG_WORD)
+            .is_some_and(|at| match r.byte(at) {
+                Ok(0) => at
+                    .checked_add(1)
+                    .is_some_and(|axis| unit_vector_at(r, axis)),
+                Ok(byte) => byte == 1,
+                Err(_) => false,
+            })
+}
+
+/// Whether the three f64 at `at` are a unit vector.
+fn unit_vector_at(r: &Reader<'_>, at: usize) -> bool {
+    const UNIT_TOLERANCE: f64 = 1e-9;
+    let square = |step: usize| {
+        let value = r.pf64(at.checked_add(step)?).ok()?;
+        Some(value * value)
+    };
+    [0, 8, 16]
+        .into_iter()
+        .map(square)
+        .sum::<Option<f64>>()
+        .is_some_and(|length| (length - 1.0).abs() <= UNIT_TOLERANCE)
+}
+
+/// Whether the first direction of the linear pattern that is being read follows its reverse-flags
+/// record at `at`.
+fn linear_direction_at(r: &Reader<'_>, at: usize) -> bool {
+    use crate::layout::linear_pattern_reverse_flags as flags;
+    const SEPARATOR: usize = flags::LEN - flags::SEPARATOR_VALUE.len();
+    r.open.iter().any(|(class, _)| &**class == "moLPattern_c")
+        && at
+            .checked_add(SEPARATOR)
+            .is_some_and(|separator| r.eq(separator, &flags::SEPARATOR_VALUE))
+        && at
+            .checked_add(flags::LEN)
+            .is_some_and(|direction| objat(r, direction))
 }
 
 const FAV_NEAR_DISPLAY: usize = 30;
@@ -119,6 +167,26 @@ fn object_list_at(r: &Reader<'_>, at: usize) -> bool {
             .checked_add(2)
             .is_some_and(|p| r.pu16(p).is_ok_and(|count| count > 0))
         && at.checked_add(4).is_some_and(|p| objat(r, p))
+}
+
+/// The zero bytes between a flag word without a view and the `CString` behind it: six, or ten from
+/// `swVersion` 20000.
+fn plain_string_lead(r: &Reader<'_>) -> Option<usize> {
+    const LEAD: usize = 6;
+    const LATER_LEAD: usize = LEAD + FAV_FLAG_WORD;
+    let string_at = |lead: usize| {
+        r.zeros(r.p, lead)
+            && r.p
+                .checked_add(lead)
+                .is_some_and(|at| r.eq(at, &STRING_MARKER))
+    };
+    if string_at(LEAD) {
+        Some(LEAD)
+    } else if ver_or(r, 0) >= FAV_LED_FLAG_VERSION && string_at(LATER_LEAD) {
+        Some(LATER_LEAD)
+    } else {
+        None
+    }
 }
 
 pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
@@ -231,7 +299,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     if fill_rings_at(r, r.p) {
         return Ok(list(s));
     }
-    if led_string_flag(r) {
+    if led_string_flag(r) || led_view_flag(r) {
         r.skip(FAV_FLAG_WORD);
     }
     let fl_at = r.p;
@@ -343,14 +411,9 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             }
         }
     }
-    if fl & 0x10080 == 0
-        && r.zeros(r.p, 6)
-        && r.p
-            .checked_add(6)
-            .is_some_and(|at| r.eq(at, &STRING_MARKER))
-    {
+    if let Some(lead) = (fl & 0x10080 == 0).then(|| plain_string_lead(r)).flatten() {
         let q = r.p;
-        r.skip(6);
+        r.skip(lead);
         s.push(V::from(r.cstring()?));
         if r.p.checked_add(28).is_some_and(|at| objat(r, at)) {
             r.skip(28);
@@ -401,11 +464,16 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     } else {
         None
     };
-    // Files of `swVersion` 20000 write four more zero bytes before the next object.
+    // Files of `swVersion` 20000 write four more zero bytes before the next object, or before the
+    // record between a linear pattern's dimensions and its first direction.
     let later = (ver_or(r, 0) >= 20000
         && fl & 0x10080 == 0
         && r.p.checked_add(l).is_some_and(|at| {
-            !objat(r, at) && r.zeros(at, 4) && at.checked_add(4).is_some_and(|next| objat(r, next))
+            !objat(r, at)
+                && r.zeros(at, 4)
+                && at.checked_add(4).is_some_and(|next| {
+                    objat(r, next) || (!linear_direction_at(r, at) && linear_direction_at(r, next))
+                })
         }))
     .then(|| l.checked_add(4))
     .flatten();
@@ -680,5 +748,60 @@ mod tests {
             assert_eq!(after_flag(version, 1), Ok(42), "{version}");
         }
         assert_ne!(after_flag(9000, 0), Ok(42));
+    }
+    /// `docs/formats/sldprt.md`, "Dimension display objects": files of `swVersion` 20000 write four
+    /// zero bytes before the flag word, whatever follows the handle.
+    #[test]
+    fn four_zero_bytes_stand_before_the_flag_word_at_20000() {
+        const EMPTY: &str = "ff fe ff 00";
+        const VIEW: &str = "01 00*80 18 00 00 00";
+        let after_strings = |version: u32, owner: &str, fields: &str| {
+            let mut bytes = Vec::new();
+            push_fields(
+                &mut bytes,
+                &format!("00*206 {EMPTY} {EMPTY} {EMPTY} {EMPTY} 00*92 {EMPTY} {EMPTY}"),
+            );
+            push_fields(&mut bytes, &format!("00*12 {EMPTY} 00*40 {EMPTY}"));
+            let strings_end = bytes.len();
+            push_fields(&mut bytes, &format!("{fields} 01 80 00*64"));
+            let known = HashMap::from([(1, "moLineRef_w".into())]);
+            read_with_classes(&bytes, known, 2, Some(version), |reader| {
+                reader.open.push((owner.into(), 0));
+                favhandle(reader).map(|_| reader.p - strings_end)
+            })
+        };
+        let circular = "moCirPattern_c";
+        let linear = "moLPattern_c";
+        // The view block of an angle dimension, and u16 `0` before the axis of a circular pattern.
+        let led = format!("00*4 u32:65536 {VIEW} 00*2");
+        let plain = format!("u32:65536 {VIEW} 00*2");
+        assert_eq!(after_strings(20_000, circular, &led), Ok(93));
+        assert_eq!(after_strings(20_000, circular, &plain), Ok(89));
+        assert_eq!(after_strings(19_000, circular, &plain), Ok(89));
+        assert_ne!(after_strings(19_000, circular, &led), Ok(93));
+        // A view block that opens with a byte `0`, told by its unit vector.
+        for (axis, end) in [
+            ("f64:0 f64:0.6 f64:-0.8", Some(93)),
+            ("f64:0 f64:0.6 f64:-0.6", None),
+        ] {
+            let led = format!("00*4 u32:65537 00 {axis} 00*56 1b 00 00 00 00*2");
+            let read = after_strings(20_000, circular, &led);
+            assert_eq!(read.ok().filter(|&at| at == 93), end, "{axis}");
+        }
+        // A zero flag word and a string that the next object follows.
+        let led = format!("00*4 u32:0 00*6 {EMPTY} 00*28");
+        let plain = format!("u32:0 00*6 {EMPTY} 00*28");
+        assert_eq!(after_strings(20_000, "moDisplayDim_c", &led), Ok(46));
+        assert_eq!(after_strings(20_000, "moDisplayDim_c", &plain), Ok(42));
+        assert_eq!(after_strings(19_000, "moDisplayDim_c", &plain), Ok(42));
+        assert_ne!(after_strings(19_000, "moDisplayDim_c", &led), Ok(46));
+        // A zero flag word and the reverse flags of a linear pattern, before its first direction.
+        for flags in ["00*4", "01 00 00 00", "01 01 00 00"] {
+            let led = format!("00*4 u32:0 00*50 {flags} 00*2");
+            let plain = format!("u32:0 00*50 {flags} 00*2");
+            assert_eq!(after_strings(20_000, linear, &led), Ok(58), "{flags}");
+            assert_eq!(after_strings(20_000, linear, &plain), Ok(54), "{flags}");
+            assert_eq!(after_strings(19_000, linear, &plain), Ok(54), "{flags}");
+        }
     }
 }

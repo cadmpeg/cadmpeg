@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -98,33 +97,28 @@ pub(super) struct ReadCleanup {
 }
 
 pub(super) fn read_cleanup(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadCleanup>, CodecError> {
     let refine = match super::property(properties, "Refine") {
-        Some(property) => Some(required!(super::direct_bool_value(ctx, property)?)),
+        Some(property) => Some(required!(super::direct_bool_value(property))),
         None => None,
     };
     let fuzzy = match super::property(properties, "FuzzyTolerance") {
-        Some(property) => Some(required!(read_fuzzy(ctx, property)?)),
+        Some(property) => Some(required!(read_fuzzy(property)?)),
         None => None,
     };
     Ok(Some(ReadCleanup { refine, fuzzy }))
 }
 
-fn read_fuzzy(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-) -> Result<Option<ReadFuzzy>, CodecError> {
+fn read_fuzzy(property: &PropertyRecord) -> Result<Option<ReadFuzzy>, CodecError> {
     if property.type_name != "App::PropertyFloatConstraint" {
         return Ok(None);
     }
     let value = required!(super::direct_parsed_value(
-        ctx,
         property,
-        "Float",
+        crate::property_type::FLOAT_TAG,
         |text| crate::native::parse_finite(text).and_then(FiniteReal::new)
-    )?);
+    ));
     Ok(Some(match PositiveLength::from_assigned_real(value) {
         Some(explicit) => ReadFuzzy::Explicit(explicit),
         None if value.get() < 0.0 => ReadFuzzy::Automatic,

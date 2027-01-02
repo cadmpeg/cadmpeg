@@ -212,7 +212,9 @@ fn vector_list_option(
     entries: &BTreeMap<String, View<'_>>,
 ) -> Option<NativeOption> {
     if property.type_name != "App::PropertyVectorList"
-        || property.sole_value("VectorList").is_none()
+        || property
+            .sole_value(crate::property_type::VECTOR_LIST_TAG)
+            .is_none()
         || property.side_entries().is_empty()
     {
         return None;

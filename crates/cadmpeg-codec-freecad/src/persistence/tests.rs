@@ -383,7 +383,7 @@ fn recovers_objects_dynamic_properties_links_and_side_entries() {
         support.links()[0].as_ref().expect("link").object(),
         Some("fcstd:native:object#Sketch")
     );
-    assert_eq!(support.family, crate::native::PropertyFamily::Link);
+    assert_eq!(support.family, crate::property_type::PropertyFamily::Link);
     assert_eq!(
         support.links()[0].as_ref().expect("link").subelements(),
         vec!["Face1"]
@@ -417,7 +417,7 @@ fn recovers_objects_dynamic_properties_links_and_side_entries() {
         .iter()
         .find(|property| property.name == "Shape")
         .expect("shape");
-    assert_eq!(shape.family, crate::native::PropertyFamily::Geometry);
+    assert_eq!(shape.family, crate::property_type::PropertyFamily::Geometry);
     assert_eq!(shape.side_entries(), vec!["Shape.brp"]);
     let shape_payloads = crate::test_support::shape_payloads(result.ir());
     assert_eq!(shape_payloads.len(), 1);
@@ -737,7 +737,10 @@ fn unknown_property_runtime_names_do_not_select_a_family_by_substring() {
         .into_iter()
         .find(|property| property.name == "Custom")
         .expect("custom property");
-    assert_eq!(property.family, crate::native::PropertyFamily::Unknown);
+    assert_eq!(
+        property.family,
+        crate::property_type::PropertyFamily::Unknown
+    );
     assert!(property.links().is_empty());
 }
 
@@ -1019,4 +1022,31 @@ fn only_a_payload_entry_drops_or_requires_its_geometry_property() {
         assert_eq!(dropped, needed, "{property}");
         assert!(resolves, "{property}");
     }
+}
+
+#[test]
+fn a_label_of_two_strings_keeps_the_first_and_is_reported() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="App::Part" name="Part"/></Objects>
+<ObjectData Count="1"><Object name="Part"><Properties Count="1">
+ <Property name="Label" type="App::PropertyString"><String value="one"/><String value="two"/></Property>
+</Properties></Object></ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("two label strings");
+    let properties = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace")
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("properties");
+    assert_eq!(properties[0].label(), Some("one"));
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == crate::loss::FreecadLossCode::PersistencePropertyRepeated
+            .note(String::new())
+            .code));
 }

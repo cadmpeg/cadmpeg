@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 32000-1 §7.4.4.4 TIFF Predictor 2 and PNG predictors (10–15).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
@@ -92,7 +93,9 @@ fn apply_tiff_predictor<'a>(
 ) -> Result<View<'a>, CodecError> {
     let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
     // A row is never longer than the data, whatever the dictionary states.
-    let mut row = Vec::with_capacity(row_bytes.min(data.len()));
+    let mut row = Vec::new();
+    row.try_reserve_exact(row_bytes.min(data.len()))
+        .map_err(|_| CodecError::Malformed("TIFF predictor row allocation failed".into()))?;
     for chunk in data.chunks(row_bytes) {
         row.clear();
         row.extend_from_slice(chunk);
@@ -100,8 +103,13 @@ fn apply_tiff_predictor<'a>(
             8 => {
                 for i in colors..row.len() {
                     let prev_idx = i.abs_diff(colors);
-                    // wrapping-exception: TIFF predictor 2 adds component deltas modulo 2^8
-                    row[i] = row[i].wrapping_add(row[prev_idx]);
+                    let Some(&prev) = row.get(prev_idx) else {
+                        break;
+                    };
+                    if let Some(cur) = row.get_mut(i) {
+                        // wrapping-exception: TIFF predictor 2 adds component deltas modulo 2^8
+                        *cur = cur.wrapping_add(prev);
+                    }
                 }
             }
             16 => {
@@ -109,19 +117,25 @@ fn apply_tiff_predictor<'a>(
                     CodecError::Malformed("TIFF predictor stride overflow".into())
                 })?;
                 let mut i = stride;
-                while let Some(pair) = row.get(i..).and_then(|s| s.get(..2)) {
+                while let Some(&[cur_hi, cur_lo]) = row.get(i..).and_then(|s| s.get(..2)) {
                     let prev_idx = i.abs_diff(stride);
-                    let prev_pair = &row[prev_idx..prev_idx.checked_add(2).unwrap_or(row.len())];
+                    let Some(&[prev_hi, prev_lo]) = row.get(prev_idx..).and_then(|s| s.get(..2))
+                    else {
+                        break;
+                    };
                     // endian-exception: reconstructed-scalar
-                    let cur = u16::from_be_bytes([pair[0], pair[1]]);
+                    let cur = u16::from_be_bytes([cur_hi, cur_lo]);
                     // endian-exception: reconstructed-scalar
-                    let prev = u16::from_be_bytes([prev_pair[0], prev_pair[1]]);
+                    let prev = u16::from_be_bytes([prev_hi, prev_lo]);
                     // wrapping-exception: TIFF predictor 2 adds 16-bit component deltas modulo 2^16
-                    let sum = cur.wrapping_add(prev).to_be_bytes();
-                    row[i] = sum[0];
-                    let low = i.checked_add(1).unwrap_or(row.len());
-                    if let Some(slot) = row.get_mut(low) {
-                        *slot = sum[1];
+                    let [sum_hi, sum_lo] = cur.wrapping_add(prev).to_be_bytes();
+                    if let Some(slot) = row.get_mut(i) {
+                        *slot = sum_hi;
+                    }
+                    if let Some(low) = i.checked_add(1) {
+                        if let Some(slot) = row.get_mut(low) {
+                            *slot = sum_lo;
+                        }
                     }
                     i = match i.checked_add(2) {
                         Some(next) => next,
@@ -141,7 +155,10 @@ fn apply_tiff_predictor<'a>(
                     .len()
                     .checked_mul(per_byte)
                     .ok_or_else(|| CodecError::Malformed("TIFF sub-byte sample overflow".into()))?;
-                let mut samples = Vec::with_capacity(total_samples);
+                let mut samples = Vec::new();
+                samples.try_reserve_exact(total_samples).map_err(|_| {
+                    CodecError::Malformed("TIFF sub-byte sample allocation failed".into())
+                })?;
                 for &byte in &row {
                     for s in 0..per_byte {
                         let shift = 8_usize
@@ -151,8 +168,13 @@ fn apply_tiff_predictor<'a>(
                 }
                 for i in colors..samples.len() {
                     let prev_idx = i.abs_diff(colors);
-                    // wrapping-exception: TIFF sub-byte predictor 2 wraps modulo 2^bpc
-                    samples[i] = samples[i].wrapping_add(samples[prev_idx]) & mask;
+                    let Some(&prev) = samples.get(prev_idx) else {
+                        break;
+                    };
+                    if let Some(cur) = samples.get_mut(i) {
+                        // wrapping-exception: TIFF sub-byte predictor 2 wraps modulo 2^bpc
+                        *cur = cur.wrapping_add(prev) & mask;
+                    }
                 }
                 for (byte_idx, byte) in row.iter_mut().enumerate() {
                     let mut out = 0_u8;
@@ -209,53 +231,64 @@ fn apply_png_predictor<'a>(
         let len = payload.len().min(row_bytes);
         match filter {
             0 => {
-                cur_row[..len].copy_from_slice(&payload[..len]);
+                if let (Some(dst), Some(src)) = (cur_row.get_mut(..len), payload.get(..len)) {
+                    dst.copy_from_slice(src);
+                }
             }
             1 => {
-                for i in 0..len {
+                for (i, &p) in payload.iter().take(len).enumerate() {
                     let left = if i >= bpp {
-                        cur_row[i.abs_diff(bpp)]
+                        cur_row.get(i.abs_diff(bpp)).copied().unwrap_or(0)
                     } else {
                         0
                     };
-                    // wrapping-exception: PNG Sub filter reconstructs modulo 256
-                    cur_row[i] = payload[i].wrapping_add(left);
+                    if let Some(dst) = cur_row.get_mut(i) {
+                        // wrapping-exception: PNG Sub filter reconstructs modulo 256
+                        *dst = p.wrapping_add(left);
+                    }
                 }
             }
             2 => {
-                for i in 0..len {
-                    // wrapping-exception: PNG Up filter reconstructs modulo 256
-                    cur_row[i] = payload[i].wrapping_add(prev_row[i]);
+                for (i, &p) in payload.iter().take(len).enumerate() {
+                    let up = prev_row.get(i).copied().unwrap_or(0);
+                    if let Some(dst) = cur_row.get_mut(i) {
+                        // wrapping-exception: PNG Up filter reconstructs modulo 256
+                        *dst = p.wrapping_add(up);
+                    }
                 }
             }
             3 => {
-                for i in 0..len {
+                for (i, &p) in payload.iter().take(len).enumerate() {
                     let left = if i >= bpp {
-                        u16::from(cur_row[i.abs_diff(bpp)])
+                        u16::from(cur_row.get(i.abs_diff(bpp)).copied().unwrap_or(0))
                     } else {
                         0
                     };
-                    let up = u16::from(prev_row[i]);
+                    let up = u16::from(prev_row.get(i).copied().unwrap_or(0));
                     let avg = u8::try_from((left.checked_add(up).unwrap_or(0)) / 2).unwrap_or(0);
-                    // wrapping-exception: PNG Average filter reconstructs modulo 256
-                    cur_row[i] = payload[i].wrapping_add(avg);
+                    if let Some(dst) = cur_row.get_mut(i) {
+                        // wrapping-exception: PNG Average filter reconstructs modulo 256
+                        *dst = p.wrapping_add(avg);
+                    }
                 }
             }
             4 => {
-                for i in 0..len {
+                for (i, &p) in payload.iter().take(len).enumerate() {
                     let left = if i >= bpp {
-                        cur_row[i.abs_diff(bpp)]
+                        cur_row.get(i.abs_diff(bpp)).copied().unwrap_or(0)
                     } else {
                         0
                     };
-                    let up = prev_row[i];
+                    let up = prev_row.get(i).copied().unwrap_or(0);
                     let up_left = if i >= bpp {
-                        prev_row[i.abs_diff(bpp)]
+                        prev_row.get(i.abs_diff(bpp)).copied().unwrap_or(0)
                     } else {
                         0
                     };
-                    // wrapping-exception: PNG Paeth filter reconstructs modulo 256
-                    cur_row[i] = payload[i].wrapping_add(paeth(left, up, up_left));
+                    if let Some(dst) = cur_row.get_mut(i) {
+                        // wrapping-exception: PNG Paeth filter reconstructs modulo 256
+                        *dst = p.wrapping_add(paeth(left, up, up_left));
+                    }
                 }
             }
             other => {
@@ -264,10 +297,13 @@ fn apply_png_predictor<'a>(
                 )));
             }
         }
-        if len < row_bytes {
-            cur_row[len..].fill(0);
+        if let Some(tail) = cur_row.get_mut(len..) {
+            tail.fill(0);
         }
-        writer.write(&cur_row[..len])?;
+        let out = cur_row
+            .get(..len)
+            .ok_or_else(|| CodecError::Malformed("PNG predictor row slice out of bounds".into()))?;
+        writer.write(out)?;
         prev_row.copy_from_slice(&cur_row);
     }
 

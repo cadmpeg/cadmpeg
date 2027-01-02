@@ -66,7 +66,7 @@ use cadmpeg_f3d_native::records::{
 };
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cap_regions::material::ChangedRegions;
+use cap_regions::material::{ChangedRegions, Undecided};
 use picked_loops::{
     loops_of_curves, loops_using, member_run, only_loop, picked_curve, sole_loop, ProfileLoop,
 };
@@ -653,7 +653,7 @@ struct ChangedMaterial {
 fn changed_material_profile(
     scope: &DesignParameterScope,
     sketch: Option<&crate::design::sketches::Sketch>,
-    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    (travel, undecided): (&crate::design::extrude_travel::ExtrudeTravel, Undecided),
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
     curves: &SketchCurveIndex<'_>,
@@ -672,14 +672,14 @@ fn changed_material_profile(
     };
     let scoped = resolution.scoped(histories);
     let names = ring_names::RingNames::of_extrude(scope, sketch, selection, scoped, curves);
-    let shown =
-        cap_regions::material::changed_regions(sketch, scoped, states, travel, names.as_ref())?;
+    let rings = (names.as_ref(), undecided);
+    let shown = cap_regions::material::changed_regions(sketch, scoped, states, travel, rings)?;
     if let Some(mut shown) = shown {
         let operand = scope
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
         let shown_by = if shown.uses_names() {
-            ShownBy::Faces
+            ShownBy::MaterialAndNames
         } else {
             ShownBy::Material
         };
@@ -718,6 +718,88 @@ fn changed_material_profile(
         }));
     }
     Ok(None)
+}
+
+/// Whether the material that the stored step of `scope` changes shows that
+/// `profile` is the whole profile. The material decides every region of the
+/// Sketch and changes the area of `profile`. A new body shows each picked part.
+/// A Join or a Cut can change nothing over a part whose ring lost every curve.
+fn changed_material_shows_whole(
+    profile: &crate::design::profiles::ProfileRef,
+    scope: &DesignParameterScope,
+    sketch: Option<&crate::design::sketches::Sketch>,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
+) -> Result<bool, CodecError> {
+    let (crate::design::profiles::ProfileRef::Planar(stated), Some(sketch)) = (profile, sketch)
+    else {
+        return Ok(false);
+    };
+    let work = resolution.profile_work.with_isolated_flags();
+    let isolated = ExtrudeProfileResolution {
+        profile_work: &work,
+        ..*resolution
+    };
+    let changed = changed_material_profile(
+        scope,
+        Some(sketch),
+        (travel, Undecided::Refused),
+        selection,
+        &isolated,
+        curves,
+    )?;
+    let Some(changed) = changed.filter(|changed| {
+        !changed.contradicts_rings
+            && !changed.shown.uses_names()
+            && changed.shown.edits == transition_check::OutlineEdits::default()
+    }) else {
+        return Ok(false);
+    };
+    let histories = histories_of_scope(isolated.scope_histories.of(&scope.id), isolated.histories);
+    let scoped = isolated.scoped(histories);
+    if travel.operation != DesignExtrudeOperation::NewBody
+        && !transition_check::holds_each_exterior(scope, sketch, selection, scoped)?
+    {
+        return Ok(false);
+    }
+    transition_check::same_regions(stated, &changed.shown.profile, sketch, scoped)
+}
+
+/// Whether the changed material states the profile against its stored rings. It
+/// does not when the Sketch is in another component than the Extrude.
+fn states_profile(changed: &ChangedMaterial, is_placed: bool) -> bool {
+    !changed.contradicts_rings || !is_placed
+}
+
+/// The loss of a profile that the changed material shows.
+fn changed_material_loss(
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    changed: &ChangedMaterial,
+    undecided: Undecided,
+) -> cadmpeg_ir::report::loss::LossNote {
+    let rings = if changed.contradicts_rings {
+        "the stored rings contradict them or cannot be compared with them, and a new body shows its whole profile"
+    } else {
+        outline_edits_text(changed.shown.edits)
+    };
+    let ChangedRegions {
+        ruled_out, taken, ..
+    } = changed.shown;
+    let others = if undecided == Undecided::Assumed {
+        format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings name a side of each with the area on the side of the region, and {ruled_out} are assumed to be no part of it; its stored rings do not decide each of them")
+    } else if taken > 0 {
+        format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings run around more than half of each, and {ruled_out} are not")
+    } else if ruled_out == 0 {
+        "over every other region of its Sketch the step leaves material or air in its reach"
+            .to_owned()
+    } else {
+        format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
+    };
+    crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed
+        .note(format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; {others}; {rings} (DR-4294)."))
+        .with_entity(feature_id.as_str())
 }
 
 /// What the loss of a profile that the changed material shows says about its
@@ -1076,6 +1158,56 @@ fn states_of_scope(
     Some((scope.history_state_id()?, previous))
 }
 
+/// The regions of `profile` without those that the stored step of `scope`
+/// leaves, when its stored area has more regions in the Sketch of today than its
+/// rings state. `None` when every region stays or the step does not decide them.
+fn profile_without_left_regions(
+    profile: &crate::design::profiles::ProfileRef,
+    scope: &DesignParameterScope,
+    sketch: Option<&crate::design::sketches::Sketch>,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    let (
+        ProfileRef::Planar(PlanarProfileRef::SketchRegions {
+            sketch: id,
+            regions,
+        }),
+        Some(sketch),
+        Some(stored),
+    ) = (
+        profile,
+        sketch,
+        scope
+            .extrude_profile()
+            .and_then(DesignSketchProfileOperand::planar_region_selection),
+    )
+    else {
+        return Ok(None);
+    };
+    let exteriors = stored.regions.iter().filter(|ring| !ring.hole).count();
+    let regions = regions.as_slice();
+    if *id != sketch.id || regions.len() <= exteriors.max(stored.atomic_regions.len()) {
+        return Ok(None);
+    }
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
+    let Some(states) = states_of_scope(scope, histories) else {
+        return Ok(None);
+    };
+    let kept = cap_regions::material::divided::without_left_regions(
+        sketch,
+        regions,
+        resolution.scoped(histories),
+        states,
+        travel,
+    )?;
+    Ok(kept.and_then(|kept| PlanarProfileRef::sketch_regions(sketch.id.clone(), kept).ok()))
+}
+
 /// The profile that both end sections of the new body of an Extrude show.
 fn section_profile(
     scope: &DesignParameterScope,
@@ -1273,6 +1405,7 @@ fn bind_one_extrude_profile_selection_indexed(
         let mut transition_refused = false;
         let mut refused_regions = None;
         let mut transition_loss = None;
+        let mut shown_beside_open_rings = false;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
                 let unresolved_profile_group = scope
@@ -2001,8 +2134,9 @@ fn bind_one_extrude_profile_selection_indexed(
                             Checked::Agrees => Some(merged),
                             Checked::Assumed(assumed) => {
                                 *inferred = true;
+                                shown_beside_open_rings = true;
                                 transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
-                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; no stored ring contradicts them, and not every stored ring closes with its stored pieces.{lost}"
+                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows, without a region that fills a stored hole, and from its stored rings that close; no stored ring contradicts this profile, and not every stored ring closes with its stored pieces.{lost}"
                                 )).with_entity(feature_id.as_str()));
                                 Some(ProfileRef::Planar(assumed))
                             }
@@ -2300,14 +2434,14 @@ fn bind_one_extrude_profile_selection_indexed(
                     )
                 )
         };
-        let material = || {
+        let material = |undecided| {
             let (shown, assumptions) = resolution.profile_work.reading(|| {
                 changed_material_profile(
                     scope,
                     planar_source.or_else(|| {
                         absent_curves::stored_sketch(scope, curve_resolution, curves())
                     }),
-                    travel,
+                    (travel, undecided),
                     curve_resolution,
                     &resolution,
                     curves(),
@@ -2315,11 +2449,25 @@ fn bind_one_extrude_profile_selection_indexed(
             });
             Ok::<_, CodecError>(shown?.map(|shown| (shown, assumptions)))
         };
+        if shown_beside_open_rings
+            && transition_loss.is_some()
+            && changed_material_shows_whole(
+                profile,
+                scope,
+                planar_source,
+                travel,
+                curve_resolution,
+                &resolution,
+                curves(),
+            )?
+        {
+            transition_loss = None;
+        }
         // The faces that a Cut leaves beside the picked area can name the same
         // curves, so a cap of the state after it does not outrank the material.
         // Material that decides with the names of the rings bars no cap.
         let cut_away = if cut && stays_native(profile) {
-            material()?
+            material(Undecided::Refused)?
         } else {
             None
         };
@@ -2440,40 +2588,24 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
         if stays_native(profile) {
-            let shown = if cut { cut_away } else { material()? };
-            let shown = shown
-                .filter(|(changed, _)| !changed.contradicts_rings || profile_places.is_none())
-                .map(|(changed, assumptions)| {
-                    let rings = if changed.contradicts_rings {
-                        "the stored rings contradict them or cannot be compared with them, and a new body shows its whole profile"
-                    } else {
-                        outline_edits_text(changed.shown.edits)
-                    };
-                    let ChangedRegions {
-                        profile,
-                        ruled_out,
-                        taken,
-                        ..
-                    } = changed.shown;
-                    let profile = ProfileRef::Planar(profile);
-                    (profile, (taken, ruled_out), assumptions, rings)
-                });
-            if let Some((selected, (taken, ruled_out), assumptions, rings)) =
-                shown.filter(|(shown, ..)| !unstated(shown))
-            {
+            let shown = if cut {
+                cut_away
+            } else {
+                material(Undecided::Refused)?
+            };
+            let shown =
+                shown.filter(|(changed, _)| states_profile(changed, profile_places.is_some()));
+            if let Some((changed, assumptions)) = shown.filter(|(changed, _)| {
+                !unstated(&ProfileRef::Planar(changed.shown.profile.clone()))
+            }) {
                 resolution.profile_work.assume(assumptions);
-                *profile = selected;
+                losses.push(changed_material_loss(
+                    feature_id,
+                    &changed,
+                    Undecided::Refused,
+                ));
+                *profile = ProfileRef::Planar(changed.shown.profile);
                 *inferred = true;
-                let others = if taken > 0 {
-                    format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings run around more than half of each, and {ruled_out} are not")
-                } else if ruled_out == 0 {
-                    "over every other region of its Sketch the step leaves material or air in its reach".to_owned()
-                } else {
-                    format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
-                };
-                losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
-                    format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; {others}; {rings} (DR-4294).")
-                ).with_entity(feature_id.as_str()));
             }
         }
 
@@ -2614,6 +2746,23 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        if stays_native(profile) {
+            let shown = material(Undecided::Assumed)?
+                .filter(|(changed, _)| states_profile(changed, profile_places.is_some()));
+            if let Some((changed, assumptions)) = shown.filter(|(changed, _)| {
+                !unstated(&ProfileRef::Planar(changed.shown.profile.clone()))
+            }) {
+                resolution.profile_work.assume(assumptions);
+                losses.push(changed_material_loss(
+                    feature_id,
+                    &changed,
+                    Undecided::Assumed,
+                ));
+                *profile = ProfileRef::Planar(changed.shown.profile);
+                *inferred = true;
+            }
+        }
+
         if let ProfileRef::Planar(whole) = &*profile {
             let histories = histories_of_scope(
                 resolution.scope_histories.of(&scope.id),
@@ -2632,6 +2781,19 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
                     format!("Feature {feature_id} selects a whole Sketch loop whose curves run past their crossings; the profile is the only area that every curve of the loop bounds, and the parts of the curves beyond the crossings are assumed to bound nothing (DR-4294).")
+                ).with_entity(feature_id.as_str()));
+            }
+        }
+        if !unstated(profile) && !picks_text && profile_places.is_none() {
+            let (kept, assumptions) = resolution.profile_work.reading(|| {
+                profile_without_left_regions(profile, scope, planar_source, travel, &resolution)
+            });
+            if let Some(kept) = kept? {
+                resolution.profile_work.assume(assumptions);
+                *profile = ProfileRef::Planar(kept);
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
+                    format!("Feature {feature_id} leaves out the regions of its stored area over which its stored step changes nothing although it reaches them; curves that its stored rings do not name divide this area, and they are assumed to be later than the step (DR-4294).")
                 ).with_entity(feature_id.as_str()));
             }
         }

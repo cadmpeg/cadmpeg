@@ -3,6 +3,7 @@
 
 use super::axis::SectionAxis;
 use super::equations_coordinate::approximately_equal;
+use crate::vecmath::EPS_RADIUS_AGREEMENT;
 
 use crate::feature::definitions::VariableType;
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,7 +40,6 @@ use crate::decode::sketch_transfer::loci::{
 use crate::feature::segment_rows::SegmentRow;
 
 const EPS_RADIUS_NONZERO: f64 = 1.0e-12;
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 
 fn append_radius_candidate(candidates: &mut BTreeMap<u32, Vec<f64>>, radius_id: u32, value: f64) {
     let values = candidates.entry(radius_id).or_default();

@@ -11,6 +11,7 @@
 //! typed 3D views, and non-3D attachment listing.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod crypto;
 mod decrypt;

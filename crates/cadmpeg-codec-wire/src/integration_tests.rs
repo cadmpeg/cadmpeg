@@ -288,3 +288,32 @@ fn inspect_reports_header_regions_and_trailing_body() {
         vec!["header-prefix", "product-header", "version-banner", "body"]
     );
 }
+
+#[test]
+fn truncations_and_session_limits_never_panic() {
+    use cadmpeg_core::decode::LimitScope;
+
+    let full = test_support::build_studio_9_0([0_u8; 12], b"abcdef");
+    for cut in [
+        0_usize,
+        1,
+        8,
+        24,
+        full.len() / 2,
+        full.len().saturating_sub(1),
+    ] {
+        let slice = full.get(..cut).unwrap_or(&full);
+        drop(WireCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(WireCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+    }
+
+    let mut strict = DecodeOptions::default();
+    strict.policy.limits.max_input_bytes = 0;
+    let err = WireCodec
+        .decode(&mut Cursor::new(&full), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
+}

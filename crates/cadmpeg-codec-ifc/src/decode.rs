@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 16739 IFC container inspection, dialect classification, and decode.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use std::collections::BTreeMap;
 
@@ -13,6 +20,7 @@ use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary, SourceFidelity};
 
@@ -42,6 +50,7 @@ pub(crate) fn inspect(
     let parsed = parse::parse_exchange(opened.text.window(), ctx, &work)?;
     let (schema, layers) = dialect::classify(&parsed.header);
     let mut losses = parsed.losses.clone();
+    losses.extend(opened.given_up.iter().map(GivenUpPart::loss));
     append_semantic_losses(schema, &parsed, &mut losses);
 
     let mut logical_entries = vec![header_entry(&parsed.header, schema)];
@@ -172,12 +181,20 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     );
 
     ir.source = Some(SourceMeta::classified(layers, attributes));
-    let source_fidelity = SourceFidelity::for_root(root);
+    let mut source_fidelity = SourceFidelity::for_root(root);
     let mut body = DecodeBody::new(DecodeTransfer::at(
         ctx.depth(),
         ir.has_transferred_geometry(),
     ));
     body.losses = losses;
+    GivenUpPart::commit_all(
+        opened.given_up,
+        ctx,
+        &mut ir,
+        &mut source_fidelity,
+        &mut body.losses,
+    )?;
+    body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_transferred_geometry());
     Ok(Decoded {
         ir,
         body,
@@ -353,12 +370,11 @@ fn populate_inventory_attributes(
     if !top.is_empty() {
         attributes.insert(cadmpeg_core::nonblank_const!("ifc.top_entities"), top);
     }
-    if !inventory.projects.is_empty() {
+    if let Some(first) = inventory.projects.first() {
         attributes.insert(
             cadmpeg_core::nonblank_const!("ifc.project_count"),
             inventory.projects.len().to_string(),
         );
-        let first = &inventory.projects[0];
         if let Some(id) = &first.global_id {
             attributes.insert(
                 cadmpeg_core::nonblank_const!("ifc.project.global_id"),

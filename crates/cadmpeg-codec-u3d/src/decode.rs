@@ -2,6 +2,8 @@
 //! Bounded decoding for ECMA-363 Universal 3D streams and 3D PDF containers.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +35,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 
 use crate::container::{self, insert_attribute, OpenedU3dStream};
@@ -56,6 +59,7 @@ const AFFINE_HOMOGENEOUS_TOL: f64 = 1.0e-5;
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let mut opened = container::open(ctx, root)?;
     let mut losses = std::mem::take(&mut opened.losses);
+    let mut given_up = std::mem::take(&mut opened.given_up);
     let mut attributes = BTreeMap::new();
     let mut declared: Vec<(NonBlankString, String)> = Vec::new();
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
@@ -285,14 +289,23 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
 
         if holds_model {
-            emit_stream_model(
-                ctx,
-                stream,
-                stream_idx,
-                &resolved_textures,
-                &mut ir,
-                &mut losses,
-            )?;
+            let stream_outcome = ctx.run_part(|| {
+                emit_stream_model(
+                    ctx,
+                    stream,
+                    stream_idx,
+                    &resolved_textures,
+                    &mut ir,
+                    &mut losses,
+                    &mut given_up,
+                )
+            })?;
+            if let Err(error) = stream_outcome {
+                let part = Part::new("u3d", "stream-model", stream.view, [ArenaClass::Model])
+                    .named(format!("u3d-stream[{stream_idx}]"))
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+            }
         }
     }
 
@@ -304,13 +317,21 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             .map_or(1.0, |m| {
                 m * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get()
             });
-        pdf_views::apply_pdf_views_and_nodes(
-            ctx,
-            opened.views(),
-            primary_scale_to_mm,
-            &mut ir,
-            &mut losses,
-        )?;
+        let views_outcome = ctx.run_part(|| {
+            pdf_views::apply_pdf_views_and_nodes(
+                ctx,
+                opened.views(),
+                primary_scale_to_mm,
+                &mut ir,
+                &mut losses,
+            )
+        })?;
+        if let Err(error) = views_outcome {
+            let part = Part::at("u3d", "pdf-views", 0, &[], [ArenaClass::Model])
+                .named("pdf-3dviews")
+                .digest_only();
+            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+        }
         if let Some(note) = opened
             .pdf
             .as_ref()
@@ -386,6 +407,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         body.source_holds(ArenaClass::Model);
     }
 
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
+
     ir.source = Some(SourceMeta::classified(
         dialect::layers(opened.dialect, declared),
         attributes,
@@ -395,7 +419,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     Ok(Decoded {
         ir,
         body,
-        source_fidelity: SourceFidelity::for_root(root),
+        source_fidelity,
     })
 }
 
@@ -530,6 +554,7 @@ fn emit_stream_model(
     resolved_textures: &[ResolvedTexture],
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
     let (scale_to_mm, units_unspecified) = match stream.header.units_scaling_factor {
         Some(meters_per_unit) => (
@@ -696,22 +721,36 @@ fn emit_stream_model(
                     .get(base_mesh.name.as_str())
                     .and_then(|node_name| shading_mods_by_chain.get(node_name).copied())
             });
-        if emit_mesh_with_args(
-            ctx,
-            &MeshEmitArgs {
-                stream_idx,
-                mesh_idx,
-                base_mesh,
-                scale_to_mm,
-                owner,
-                shading_mod,
-                shaders_by_name: &shaders_by_name,
-                appearances_by_name: &appearances_by_name,
-            },
-            ir,
-            losses,
-        )? {
-            emitted_spatial_data = true;
+        let mesh_outcome = ctx.run_part(|| {
+            emit_mesh_with_args(
+                ctx,
+                &MeshEmitArgs {
+                    stream_idx,
+                    mesh_idx,
+                    base_mesh,
+                    scale_to_mm,
+                    owner,
+                    shading_mod,
+                    shaders_by_name: &shaders_by_name,
+                    appearances_by_name: &appearances_by_name,
+                },
+                ir,
+                losses,
+            )
+        })?;
+        match mesh_outcome {
+            Ok(true) => emitted_spatial_data = true,
+            Ok(false) => {}
+            Err(error) => {
+                let part = Part::at("u3d", "mesh", 0, &[], [ArenaClass::Model])
+                    .named(&base_mesh.name)
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(U3dLossCode::MeshUnreadable.note(format!(
+                    "U3D base mesh `{}` could not be emitted",
+                    base_mesh.name
+                )));
+            }
         }
     }
 
@@ -728,19 +767,33 @@ fn emit_stream_model(
                 &point_set.name,
             )?,
         };
-        if emit_point_set(
-            ctx,
-            &PointSetEmitArgs {
-                stream_idx,
-                point_idx,
-                point_set,
-                scale_to_mm,
-                owner,
-            },
-            ir,
-            losses,
-        )? {
-            emitted_spatial_data = true;
+        let ps_outcome = ctx.run_part(|| {
+            emit_point_set(
+                ctx,
+                &PointSetEmitArgs {
+                    stream_idx,
+                    point_idx,
+                    point_set,
+                    scale_to_mm,
+                    owner,
+                },
+                ir,
+                losses,
+            )
+        })?;
+        match ps_outcome {
+            Ok(true) => emitted_spatial_data = true,
+            Ok(false) => {}
+            Err(error) => {
+                let part = Part::at("u3d", "point-set", 0, &[], [ArenaClass::Model])
+                    .named(&point_set.name)
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(U3dLossCode::PointSetPending.note(format!(
+                    "U3D point set `{}` could not be emitted",
+                    point_set.name
+                )));
+            }
         }
     }
 
@@ -757,19 +810,33 @@ fn emit_stream_model(
                 &line_set.name,
             )?),
         };
-        if emit_line_set(
-            ctx,
-            &LineSetEmitArgs {
-                stream_idx,
-                line_idx,
-                line_set,
-                scale_to_mm,
-                owner,
-            },
-            ir,
-            losses,
-        )? {
-            emitted_spatial_data = true;
+        let ls_outcome = ctx.run_part(|| {
+            emit_line_set(
+                ctx,
+                &LineSetEmitArgs {
+                    stream_idx,
+                    line_idx,
+                    line_set,
+                    scale_to_mm,
+                    owner,
+                },
+                ir,
+                losses,
+            )
+        })?;
+        match ls_outcome {
+            Ok(true) => emitted_spatial_data = true,
+            Ok(false) => {}
+            Err(error) => {
+                let part = Part::at("u3d", "line-set", 0, &[], [ArenaClass::Model])
+                    .named(&line_set.name)
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(U3dLossCode::LineSetPending.note(format!(
+                    "U3D line set `{}` could not be emitted",
+                    line_set.name
+                )));
+            }
         }
     }
 
@@ -1092,7 +1159,7 @@ fn emit_point_set(
     let point_set = args.point_set;
     let scale_to_mm = args.scale_to_mm;
     let owner = args.owner.clone();
-    let mut positions = Vec::with_capacity(point_set.positions.len());
+    let mut positions = Vec::new();
     for &[x, y, z] in &point_set.positions {
         let Some(pt) = FinitePoint3::new(Point3::new(
             x * scale_to_mm,
@@ -1110,7 +1177,6 @@ fn emit_point_set(
 
     let mut normals = Vec::new();
     if point_set.normals.len() == point_set.positions.len() {
-        normals.reserve(point_set.normals.len());
         let mut all_finite = true;
         for &[nx, ny, nz] in &point_set.normals {
             if let Some(v) = FiniteVector3::new(Vector3::new(nx, ny, nz)) {
@@ -1163,7 +1229,7 @@ fn emit_line_set(
     let line_set = args.line_set;
     let scale_to_mm = args.scale_to_mm;
     let owner = args.owner.clone();
-    let mut scaled_positions = Vec::with_capacity(line_set.positions.len());
+    let mut scaled_positions = Vec::new();
     for &[x, y, z] in &line_set.positions {
         let Some(pt) = FinitePoint3::new(Point3::new(
             x * scale_to_mm,
@@ -1180,7 +1246,7 @@ fn emit_line_set(
     }
 
     let mut vertex_ids: BTreeMap<u32, VertexId> = BTreeMap::new();
-    let mut wire_edges: Vec<EdgeId> = Vec::with_capacity(line_set.segments.len());
+    let mut wire_edges: Vec<EdgeId> = Vec::new();
 
     for (seg_idx, seg) in line_set.segments.iter().enumerate() {
         let (Ok(si), Ok(ei)) = (usize::try_from(seg.start), usize::try_from(seg.end)) else {
@@ -1327,7 +1393,7 @@ fn emit_mesh_with_args(
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, CodecError> {
     let base_mesh = args.base_mesh;
-    let mut vertices = Vec::with_capacity(base_mesh.positions.len());
+    let mut vertices = Vec::new();
     for &[x, y, z] in &base_mesh.positions {
         let pt = Point3::new(
             x * args.scale_to_mm,
@@ -1346,7 +1412,7 @@ fn emit_mesh_with_args(
 
     let mesh = if let Some(ref raw_cn) = base_mesh.corner_normals {
         if raw_cn.len() == base_mesh.triangles.len() {
-            let mut shaded = Vec::with_capacity(base_mesh.triangles.len());
+            let mut shaded = Vec::new();
             let mut all_finite = true;
             for (&corners, &tri_normals) in base_mesh.triangles.iter().zip(raw_cn.iter()) {
                 let mut admitted_normals = [FiniteVector3::ZERO; 3];
@@ -1441,32 +1507,42 @@ fn emit_mesh_with_args(
                 TessellationTriangleGroup::new(Some(format!("shading-{sid}")), triangles.clone())
             })
             .collect();
-        tessellation = tessellation.with_triangle_groups(groups).map_err(|error| {
-            CodecError::malformed(format_args!("u3d triangle groups rejected: {error}"))
-        })?;
-        for &sid in shading_buckets.keys() {
-            if let Some(app_id) = resolve_shading_appearance(
-                sid,
-                args.shading_mod,
-                args.shaders_by_name,
-                args.appearances_by_name,
-            ) {
-                let binding_id = AppearanceBindingId::mint(format!(
-                    "u3d:model:appearance-binding#stream-{}-mesh-{}-shading-{sid}",
-                    args.stream_idx, args.mesh_idx
-                ))
-                .map_err(|error| {
-                    CodecError::malformed(format_args!("u3d appearance binding id: {error}"))
-                })?;
-                ctx.charge_entities(1, "U3D triangle group appearance binding")?;
-                ir.model.appearance_bindings.push(AppearanceBinding::new(
-                    binding_id,
-                    AppearanceTarget::TriangleGroup {
-                        tessellation: tess_id.clone(),
-                        group: format!("shading-{sid}"),
-                    },
-                    app_id.clone(),
-                ));
+        match tessellation.clone().with_triangle_groups(groups) {
+            Ok(grouped) => {
+                tessellation = grouped;
+                for &sid in shading_buckets.keys() {
+                    if let Some(app_id) = resolve_shading_appearance(
+                        sid,
+                        args.shading_mod,
+                        args.shaders_by_name,
+                        args.appearances_by_name,
+                    ) {
+                        let binding_id = AppearanceBindingId::mint(format!(
+                            "u3d:model:appearance-binding#stream-{}-mesh-{}-shading-{sid}",
+                            args.stream_idx, args.mesh_idx
+                        ))
+                        .map_err(|error| {
+                            CodecError::malformed(format_args!(
+                                "u3d appearance binding id: {error}"
+                            ))
+                        })?;
+                        ctx.charge_entities(1, "U3D triangle group appearance binding")?;
+                        ir.model.appearance_bindings.push(AppearanceBinding::new(
+                            binding_id,
+                            AppearanceTarget::TriangleGroup {
+                                tessellation: tess_id.clone(),
+                                group: format!("shading-{sid}"),
+                            },
+                            app_id.clone(),
+                        ));
+                    }
+                }
+            }
+            Err(error) => {
+                losses.push(U3dLossCode::ShadingResourcesPending.note(format!(
+                    "U3D base mesh `{}` triangle groups omitted: {error}",
+                    base_mesh.name
+                )));
             }
         }
     } else if let Some((&sid, _)) = shading_buckets.iter().next() {
@@ -1494,8 +1570,7 @@ fn emit_mesh_with_args(
 
     if let Some(ref raw_uvs) = base_mesh.corner_texcoords {
         if raw_uvs.len() == base_mesh.triangles.len() {
-            let uv_cap = raw_uvs.len().checked_mul(3).unwrap_or(0);
-            let mut values = Vec::with_capacity(uv_cap);
+            let mut values = Vec::new();
             let mut all_finite = true;
             for tri_uv in raw_uvs {
                 for &[u, v] in tri_uv {
@@ -1518,21 +1593,22 @@ fn emit_mesh_with_args(
                         TextureCoordinateAddressing::Corner,
                     )
                 };
-                tessellation = tessellation
-                    .with_texture_coordinates(vec![uv_set])
-                    .map_err(|error| {
-                        CodecError::malformed(format_args!(
-                            "u3d texture coordinates rejected: {error}"
-                        ))
-                    })?;
+                match tessellation.clone().with_texture_coordinates(vec![uv_set]) {
+                    Ok(with_uvs) => tessellation = with_uvs,
+                    Err(error) => {
+                        losses.push(U3dLossCode::ShadingResourcesPending.note(format!(
+                            "U3D base mesh `{}` texture coordinates omitted: {error}",
+                            base_mesh.name
+                        )));
+                    }
+                }
             }
         }
     }
 
     if let Some(ref raw_colors) = base_mesh.corner_diffuse_colors {
         if raw_colors.len() == base_mesh.triangles.len() {
-            let col_cap = raw_colors.len().checked_mul(3).unwrap_or(0);
-            let mut values = Vec::with_capacity(col_cap);
+            let mut values = Vec::new();
             let mut all_valid = true;
             let mut out_of_range = false;
             let mut unit = |value: f64| {
@@ -1567,11 +1643,15 @@ fn emit_mesh_with_args(
                     values,
                     ..MeshColors::new(ColorAddressing::Corner)
                 };
-                tessellation = tessellation
-                    .with_colors(Some(mesh_colors))
-                    .map_err(|error| {
-                        CodecError::malformed(format_args!("u3d vertex colors rejected: {error}"))
-                    })?;
+                match tessellation.clone().with_colors(Some(mesh_colors)) {
+                    Ok(with_colors) => tessellation = with_colors,
+                    Err(error) => {
+                        losses.push(U3dLossCode::ShadingResourcesPending.note(format!(
+                            "U3D base mesh `{}` vertex colors omitted: {error}",
+                            base_mesh.name
+                        )));
+                    }
+                }
             }
         }
     }

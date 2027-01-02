@@ -263,7 +263,7 @@ fn document() -> CadIr {
 }
 
 /// The reports of the commands that share the body of `convert`.
-fn command_reports() -> [(Value, &'static [&'static str]); 4] {
+fn command_reports() -> [(Value, &'static [&'static str]); 6] {
     let classified = decode_report(&cadmpeg_core::json!({
         "kind": "classified", "dialects": dialects()
     }));
@@ -290,6 +290,18 @@ fn command_reports() -> [(Value, &'static [&'static str]); 4] {
         )),
         decode_report: None,
         validation: None,
+    };
+    let ambiguous = ConversionRefusal::AmbiguousInput {
+        confidence: cadmpeg_ir::codec::Confidence::Low,
+        candidates: vec![
+            cadmpeg_ir::format_id!("f3d"),
+            cadmpeg_ir::format_id!("fcstd"),
+        ],
+        message: "ambiguous low-confidence input format: f3d, fcstd; pass --input-format".into(),
+    };
+    let unregistered = ConversionRefusal::UnregisteredInputFormat {
+        format: cadmpeg_ir::format_id!("step"),
+        message: "forced input format step is not in this catalog; pass --input-format".into(),
     };
     [
         (
@@ -320,6 +332,14 @@ fn command_reports() -> [(Value, &'static [&'static str]); 4] {
         ),
         (
             command(CommandReportBody::Refused(&target, None, false)),
+            &[],
+        ),
+        (
+            command(CommandReportBody::Refused(&ambiguous, None, false)),
+            &[],
+        ),
+        (
+            command(CommandReportBody::Refused(&unregistered, None, false)),
             &[],
         ),
     ]

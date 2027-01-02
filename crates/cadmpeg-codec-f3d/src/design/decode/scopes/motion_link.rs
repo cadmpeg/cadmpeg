@@ -31,10 +31,8 @@ pub(super) fn read(
 ) -> Option<DesignLinkedMotions> {
     let has_type = |index: u32, guid: &str, versions: RangeInclusive<u32>| {
         types
-            .get(u64::from(index))
-            .is_some_and(|(saved_guid, saved_version)| {
-                saved_guid.eq_ignore_ascii_case(guid) && versions.contains(&saved_version)
-            })
+            .version_of(index, guid)
+            .is_some_and(|version| versions.contains(&version))
     };
     if scope.kind() != DesignFeatureKind::MotionLink
         || !has_type(scope.record_index, SCOPE_TYPE, 3..=3)

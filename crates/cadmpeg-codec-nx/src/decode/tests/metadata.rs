@@ -37,6 +37,7 @@ fn decoded_unknown_limit_error(
         match super::super::decoded(
             ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            &crate::container::Container::empty(),
             cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
             super::super::Read {
                 ir,

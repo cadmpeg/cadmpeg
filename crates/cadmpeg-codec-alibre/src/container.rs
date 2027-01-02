@@ -7,7 +7,6 @@ use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSn
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::error::readable;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::Confidence;
@@ -128,6 +127,16 @@ fn prefix_indicates_drawing(bytes: &[u8]) -> bool {
         || (find(bytes, b"<Repository ").is_some() && find(bytes, b"||3|").is_some())
 }
 
+/// Runs `read` in a part-scoped recovery boundary: fatal session/I/O errors
+/// propagate, while malformed/truncated reads and `LimitScope::Part` refusals
+/// recover and yield `None`.
+pub(crate) fn readable_part<T>(
+    ctx: &DecodeContext<'_>,
+    read: impl FnOnce() -> Result<T, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    Ok(ctx.run_part(read)?.ok())
+}
+
 fn classify_snapshot(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
@@ -142,7 +151,7 @@ fn classify_snapshot(
         }
         if has(STEP_STREAM) || has(PROPERTIES_STREAM) || has(CONSTITUENTS_STREAM) {
             if let Some(entry) = snapshot.stream(VERSION_STREAM) {
-                if let Some(view) = readable(snapshot.open(ctx, entry))? {
+                if let Some(view) = readable_part(ctx, || snapshot.open(ctx, entry))? {
                     if references::version(view)
                         .is_some_and(|record| record.kind() == references::DRAWING_KIND)
                     {
@@ -152,7 +161,7 @@ fn classify_snapshot(
             }
         }
         if let Some(entry) = snapshot.stream(STEP_STREAM) {
-            if let Some(view) = readable(snapshot.open(ctx, entry))? {
+            if let Some(view) = readable_part(ctx, || snapshot.open(ctx, entry))? {
                 if step_indicates_drawing(view.window()) {
                     return Ok(Some(DocumentKind::Drawing));
                 }
@@ -160,7 +169,7 @@ fn classify_snapshot(
         }
         if has(STEP_STREAM) || has(VERSION_STREAM) || has(CONSTITUENTS_STREAM) {
             if let Some(entry) = snapshot.stream(PROPERTIES_STREAM) {
-                if let Some(view) = readable(snapshot.open(ctx, entry))? {
+                if let Some(view) = readable_part(ctx, || snapshot.open(ctx, entry))? {
                     if properties::drawing_subtype(view) == Some(properties::DRAWING_SUBTYPE) {
                         return Ok(Some(DocumentKind::Drawing));
                     }
@@ -275,7 +284,7 @@ impl<'a> AlibreContainer<'a> {
         &self,
         ctx: &DecodeContext<'a>,
     ) -> Result<Option<String>, CodecError> {
-        Ok(readable(self.stream(ctx, VERSION_STREAM))?
+        Ok(readable_part(ctx, || self.stream(ctx, VERSION_STREAM))?
             .and_then(|view| version_document_guid(view.window())))
     }
 
@@ -292,22 +301,35 @@ impl<'a> AlibreContainer<'a> {
         &self,
         ctx: &DecodeContext<'a>,
         carried: &[&str],
-    ) -> Option<LossNote> {
+    ) -> Result<Option<LossNote>, CodecError> {
         let read: &[&str] = match self.kind {
             DocumentKind::Part => &[SAB_STREAM, STEP_STREAM],
             DocumentKind::Assembly => &[STEP_STREAM],
             DocumentKind::Drawing => &[],
         };
-        undecoded_streams(&self.snapshot, |entry| {
+        let fatal = std::cell::RefCell::new(None);
+        let text = undecoded_streams(&self.snapshot, |entry| {
             let name = entry.path();
-            read.iter()
+            if read
+                .iter()
                 .chain(carried)
                 .any(|read| name.eq_ignore_ascii_case(read))
-                || self
-                    .stream(ctx, name)
-                    .is_ok_and(|view| is_empty_form(name, view.window()))
-        })
-        .map(|text| AlibreLossCode::SourceStreamsUndecoded.note(text))
+            {
+                return true;
+            }
+            match readable_part(ctx, || self.stream(ctx, name)) {
+                Ok(Some(view)) => is_empty_form(name, view.window()),
+                Ok(None) => false,
+                Err(error) => {
+                    fatal.borrow_mut().get_or_insert(error);
+                    false
+                }
+            }
+        });
+        if let Some(error) = fatal.into_inner() {
+            return Err(error);
+        }
+        Ok(text.map(|text| AlibreLossCode::SourceStreamsUndecoded.note(text)))
     }
 
     pub(crate) fn summary(

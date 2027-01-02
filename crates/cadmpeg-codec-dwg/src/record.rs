@@ -3,6 +3,8 @@
 //! code, data/string/handle sub-streams, and common entity/object headers).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 
@@ -391,7 +393,7 @@ pub(crate) fn frame_object_record<'a>(
         } else {
             None
         };
-        let mut reactors = Vec::with_capacity(reactors_len.min(16));
+        let mut reactors = Vec::new();
         for _ in 0..reactors_len {
             reactors.push(handles.read_h()?.resolve(obj_handle));
         }
@@ -540,7 +542,7 @@ pub(crate) fn frame_object_record<'a>(
         } else {
             let own_raw = handles.read_h()?.resolve(obj_handle);
             let own = (own_raw != 0).then_some(own_raw);
-            let mut reacts = Vec::with_capacity(reactors_len.min(16));
+            let mut reacts = Vec::new();
             for _ in 0..reactors_len {
                 reacts.push(handles.read_h()?.resolve(obj_handle));
             }

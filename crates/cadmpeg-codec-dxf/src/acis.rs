@@ -2,6 +2,8 @@
 //! Bounded helpers for inspecting embedded ACIS SAT and binary SAB payloads.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 /// Error returned when a hex-encoded binary chunk is malformed or overflows
 /// the caller's byte cap.
@@ -79,8 +81,11 @@ pub(crate) fn decode_hex_prefix(
         if out.len() >= max_bytes {
             break;
         }
-        let hi = hex_nibble(pair[0]).ok_or(HexError::InvalidDigit)?;
-        let lo = hex_nibble(pair[1]).ok_or(HexError::InvalidDigit)?;
+        let [hi_b, lo_b] = *pair else {
+            break;
+        };
+        let hi = hex_nibble(hi_b).ok_or(HexError::InvalidDigit)?;
+        let lo = hex_nibble(lo_b).ok_or(HexError::InvalidDigit)?;
         out.push((hi << 4) | lo);
     }
     if total > max_bytes && out.len() == max_bytes {

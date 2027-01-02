@@ -15,7 +15,7 @@ use cadmpeg_ir::ContainerKind;
 use crate::loss::U3dLossCode;
 use crate::test_support::{
     assemble_pdf, build_2d_pdf, build_3d_pdf_annotation, build_3d_pdf_embedded_file,
-    build_3d_pdf_prc_only, build_minimal_u3d, build_u3d_file,
+    build_3d_pdf_prc_only, build_block, build_minimal_u3d, build_u3d_file,
     build_u3d_with_compressed_and_pending_blocks, build_u3d_with_uncompressed_triangle,
     pdf_dict_obj, pdf_stream_obj,
 };
@@ -806,4 +806,90 @@ fn compares_two_occurrence_review_pdf_by_explicit_ids_revision_and_refuses_reatt
             && n.code.taxonomy() == LossTaxonomy::SourceAssociationOmitted));
 
     ctx.finish_session().unwrap();
+}
+
+#[test]
+fn damaged_block_huge_counts_and_truncations_survive_without_panic() {
+    use cadmpeg_core::decode::LimitScope;
+
+    // Truncated prefixes of both standalone U3D and 3D PDF never panic.
+    let u3d = build_u3d_with_uncompressed_triangle(Some(0.001));
+    let pdf = build_3d_pdf_annotation(&u3d, false);
+    for sample in [u3d.as_slice(), pdf.as_slice()] {
+        for cut in [
+            0_usize,
+            1,
+            8,
+            32,
+            sample.len() / 2,
+            sample.len().saturating_sub(1),
+        ] {
+            let slice = sample.get(..cut).unwrap_or(sample);
+            drop(U3dCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+            drop(U3dCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
+        }
+    }
+
+    // Compressed CLOD Base Mesh Continuation claiming huge face_count with 2-byte payload
+    // must fail cleanly per block without preallocating or panicking.
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&4_u16.to_le_bytes()); // name len
+    payload.extend_from_slice(b"Huge");
+    payload.extend_from_slice(&0_u32.to_le_bytes()); // chain_index
+    payload.extend_from_slice(&2_000_000_u32.to_le_bytes()); // base_face_count
+    payload.extend_from_slice(&0_u32.to_le_bytes()); // base_position_count
+    payload.extend_from_slice(&0_u32.to_le_bytes()); // base_normal_count
+    payload.extend_from_slice(&0_u32.to_le_bytes()); // base_diffuse_count
+    payload.extend_from_slice(&0_u32.to_le_bytes()); // base_specular_count
+    payload.extend_from_slice(&0_u32.to_le_bytes()); // base_texcoord_count
+    payload.extend_from_slice(&[0_u8; 2]); // truncated compressed stream
+    let huge_u3d = build_u3d_file(
+        0,
+        Some(0.001),
+        &[],
+        &[],
+        &[build_block(0xFFFF_FF3B, &payload, &[])],
+    );
+    let decoded = U3dCodec
+        .decode(&mut Cursor::new(&huge_u3d), &DecodeOptions::default())
+        .expect("huge declared face count in compressed block must not abort file");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|note| U3dLossCode::MeshUnreadable.matches(note)));
+
+    // Corrupt second stream in a 3D PDF does not abort decoding the valid first stream.
+    let mut bad_u3d = build_minimal_u3d(false, Some(0.001));
+    if let Some(byte) = bad_u3d.get_mut(24) {
+        *byte = 4;
+    }
+    let two_stream_pdf = assemble_pdf(&[
+        pdf_dict_obj(1, 0, "<< /Type /Catalog /Pages 2 0 R >>"),
+        pdf_dict_obj(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        pdf_dict_obj(
+            3,
+            0,
+            "<< /Type /Page /Parent 2 0 R /Annots [4 0 R 6 0 R] >>",
+        ),
+        pdf_dict_obj(4, 0, "<< /Type /Annot /Subtype /3D /3DD 5 0 R >>"),
+        pdf_stream_obj(5, 0, "/Type /3D /Subtype /U3D", &u3d, false),
+        pdf_dict_obj(6, 0, "<< /Type /Annot /Subtype /3D /3DD 7 0 R >>"),
+        pdf_stream_obj(7, 0, "/Type /3D /Subtype /U3D", &bad_u3d, false),
+    ]);
+    let pdf_decoded = U3dCodec
+        .decode(&mut Cursor::new(&two_stream_pdf), &DecodeOptions::default())
+        .expect("valid stream in 3D PDF must survive bad sibling stream");
+    assert_eq!(pdf_decoded.ir().model.tessellations.len(), 1);
+
+    // Session-scoped max_input_bytes = 0 escapes ctx.run_part.
+    let mut strict = DecodeOptions::default();
+    strict.policy.limits.max_input_bytes = 0;
+    let err = U3dCodec
+        .decode(&mut Cursor::new(&u3d), &strict)
+        .expect_err("max_input_bytes=0 must refuse");
+    assert!(matches!(
+        err,
+        DecodeFailure::Codec(CodecError::ResourceLimit(limit)) if limit.scope == LimitScope::Session
+    ));
 }

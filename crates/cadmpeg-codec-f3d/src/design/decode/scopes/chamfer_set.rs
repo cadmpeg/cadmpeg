@@ -317,7 +317,7 @@ fn chamfer_set(
     scope: &DesignParameterScope,
     layout: ChamferSetLayout,
 ) -> Option<DesignChamferSet> {
-    let (start, end) = sole(records.frames(record_index))?;
+    let (start, end) = records.sole_frame(bytes, record_index)?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.seek(start.checked_add(head::ZERO_RUN_10)?)?;
     let mut members = Members(view);

@@ -198,7 +198,10 @@ impl PreparedDerivationJob<'_> {
             return;
         };
         let selected = |finding: &Option<Finding<SourceHit>>| {
-            matches!(finding, Some(Finding::Assumed(_) | Finding::Open))
+            matches!(
+                finding,
+                Some(Finding::Assumed(_) | Finding::Open | Finding::Exhausted)
+            )
         };
         let in_component = |history: usize| history == component.history_index;
         if read
@@ -934,6 +937,7 @@ pub(super) fn finish_sketch_derivation_sources(
             every_name: hit.every_name,
         };
         let derivation = &mut derivations[job.derivation_index];
+        derivation.recipe_search_exhausted |= findings.contains(&Finding::Exhausted);
         match choose_source(findings, job.entering) {
             SourceChoice::Stated(hit) => {
                 derivation.source_places = job.places_of(hit);
@@ -1024,6 +1028,8 @@ enum Finding<T> {
     Stated(T),
     Assumed(T),
     Open,
+    /// Open because the recipe search reached its work limit.
+    Exhausted,
 }
 
 impl<T> Finding<T> {
@@ -1032,6 +1038,7 @@ impl<T> Finding<T> {
             Self::Stated(item) => Finding::Stated(change(item)),
             Self::Assumed(item) => Finding::Assumed(change(item)),
             Self::Open => Finding::Open,
+            Self::Exhausted => Finding::Exhausted,
         }
     }
 }
@@ -1076,14 +1083,14 @@ enum SourceChoice {
 }
 
 fn choose_source(findings: Vec<Finding<SourceHit>>, entering: Option<usize>) -> SourceChoice {
-    let open = findings.contains(&Finding::Open);
+    let open = findings.contains(&Finding::Open) || findings.contains(&Finding::Exhausted);
     let mut stated = Vec::new();
     let mut assumed = Vec::new();
     for finding in findings {
         match finding {
             Finding::Stated(hit) => stated.push(hit),
             Finding::Assumed(hit) => assumed.push(hit),
-            Finding::Open => {}
+            Finding::Open | Finding::Exhausted => {}
         }
     }
     if let Some(only) = one_match(&stated, entering) {
@@ -1930,7 +1937,8 @@ fn resolve_recipe_member<'a>(
         recipe_index,
     } = member;
     caches.search_exhausted = false;
-    match first_kind {
+    let mut sides_stopped = false;
+    let found: Result<_, CodecError> = match first_kind {
         ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace => {
             let Some(result) = parse_face_operand_with_index(
                 ctx,
@@ -1949,6 +1957,7 @@ fn resolve_recipe_member<'a>(
                 return Ok(None);
             };
             let mut operand = result?;
+            sides_stopped = operand.recipe_search_exhaustions != 0;
             let Ok(recipe_record_index) = i32::try_from(operand.recipe_record_index()) else {
                 return Ok(None);
             };
@@ -2056,7 +2065,9 @@ fn resolve_recipe_member<'a>(
             }))
         }
         ConstructionRecipeKind::Body => Ok(None),
-    }
+    };
+    // A search that stopped at its work limit found no answer, not an absent one.
+    Ok(found?.or_else(|| (caches.search_exhausted || sides_stopped).then_some(Finding::Exhausted)))
 }
 
 fn picked(
@@ -2065,7 +2076,7 @@ fn picked(
     kind: SketchDerivationEntityKind,
 ) -> Option<Finding<SourceEntity>> {
     match pick {
-        _ if exhausted => Some(Finding::Open),
+        _ if exhausted => Some(Finding::Exhausted),
         ResultPick::NoMatch => None,
         ResultPick::One(slot) => Some(Finding::Assumed(SourceEntity::new(kind, slot))),
         ResultPick::OfFirstOperand(slot) => Some(Finding::Assumed(SourceEntity {
@@ -2127,7 +2138,7 @@ fn pick_from_results<'a>(
         .vertices
         .get(topology, VertexBoundaryIndex::new);
     let budget = WorkBudget::new(MAX_RESULT_COMPARISONS);
-    match kind {
+    let pick = match kind {
         ResultPickKind::Face => {
             let own = first_operand(references).len();
             results.face((&faces, own), &boundaries.boundaries, traces, &budget)
@@ -2142,7 +2153,9 @@ fn pick_from_results<'a>(
             );
             results.edge(&faces, &edges, &boundaries.boundaries, traces, &budget)
         }
-    }
+    };
+    caches.search_exhausted |= budget.exhausted();
+    pick
 }
 
 fn named_slots<'a, I: Iterator<Item = &'a str>>(
@@ -2654,7 +2667,14 @@ mod tests {
     const COPY_SCOPE: u32 = 1450;
 
     fn projected_edge_archive(flag: u8) -> Vec<u8> {
-        projected_archive(flag, &[("7", 700)], &[NO_COMPONENT], [None; 2], |_| {})
+        projected_archive(
+            flag,
+            &[("7", 700)],
+            &[NO_COMPONENT],
+            [None; 2],
+            |_| {},
+            &[-1, -1],
+        )
     }
 
     /// A context GUID that names no component of a fixture.
@@ -2668,6 +2688,27 @@ mod tests {
         contexts: &[&str],
         locators: [Option<u32>; 2],
         append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
+        program: &[i32],
+    ) -> Vec<u8> {
+        recipe_archive(
+            "edge_recipe_data",
+            flag,
+            names,
+            contexts,
+            locators,
+            append,
+            program,
+        )
+    }
+
+    fn recipe_archive(
+        family: &str,
+        flag: u8,
+        names: &[(&str, u32)],
+        contexts: &[&str],
+        locators: [Option<u32>; 2],
+        append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
+        program: &[i32],
     ) -> Vec<u8> {
         use crate::test_support::{lp_utf16, push_reference_u64};
         use cadmpeg_test_support::bytes::push_lp;
@@ -2717,8 +2758,10 @@ mod tests {
             );
         }
         words(&mut recipe, &[0]);
-        push_lp(&mut recipe, "edge_recipe_data");
-        words(&mut recipe, &[u32::MAX; 2]);
+        push_lp(&mut recipe, family);
+        for word in program {
+            recipe.extend_from_slice(&word.to_le_bytes());
+        }
         records.append_unpaired(COMPANION, SELECTION + 3, &recipe);
         records.append_unpaired(COMPANION, SELECTION + 4, &[0; 10]);
 
@@ -2823,7 +2866,7 @@ mod tests {
             let header_index =
                 crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
             let mut recipes = crate::design::decode::parameters::decode_recipes(scan).unwrap();
-            recipes.retain(|recipe| recipe.kind == ConstructionRecipeKind::Edge);
+            recipes.retain(|recipe| recipe.kind != ConstructionRecipeKind::Body);
             let scope_histories =
                 crate::test_support::history::drafted_histories(histories.iter().map(|history| {
                     let body = history.states().iter().any(|state| state.state_id == 5);
@@ -2844,6 +2887,7 @@ mod tests {
                 resolved_sketch_source: None,
                 datum_source: None,
                 sibling_candidates: Vec::new(),
+                recipe_search_exhausted: false,
                 sibling_occurrence_records: Vec::new(),
                 assumed_source: None,
                 source_places: None,
@@ -2990,6 +3034,59 @@ mod tests {
         let archive = direct_pick_archive((TRACKED, 0), &named(NAMED.into(), &[]), located);
         let derivation = resolved_derivation(&archive, &[SKETCH], &[], None, None);
         assert_eq!(derivation.datum_source, None);
+    }
+
+    #[test]
+    fn a_sketch_source_search_that_stops_without_solved_results_is_marked() {
+        // No reference names an edge, so the two-clause search runs, and the
+        // trailing words of the program take it past its work limit.
+        let mut program = vec![-1, -1, 2, 0, -1, 1, -1];
+        program.extend_from_slice(&[1, -1, 2, 5, -1, 7, -1]);
+        program.extend_from_slice(&[0; 3000]);
+        let archive = projected_archive(
+            0,
+            &[("8", 800)],
+            &[NO_COMPONENT],
+            [None; 2],
+            |_| {},
+            &program,
+        );
+        let history =
+            body_state_with_inserted("f3d:Breps/BREP.body.smbh:asm-history#0", 5, vec![1]);
+
+        let derivation =
+            resolved_derivation(&archive, &[BODY_SCOPE, SKETCH], &[history], None, None);
+
+        assert!(derivation.resolved_source.is_none());
+        assert!(derivation.recipe_search_exhausted);
+    }
+
+    #[test]
+    fn a_face_source_search_that_stops_inside_a_side_clause_is_marked() {
+        // One face node whose side clauses take the side search past its work
+        // limit, so the member names no face.
+        let mut program = vec![0, -1, 1];
+        program.extend_from_slice(&[-1, -1, 2, 1, -1, 0, -1, 2, -1, 2, 5, -1, 7, -1]);
+        for _ in 0..950 {
+            program.extend_from_slice(&[1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 2, -1, 0, 0, -1]);
+        }
+        let archive = recipe_archive(
+            "face_recipe_data",
+            0,
+            &[("8", 800)],
+            &[NO_COMPONENT],
+            [None; 2],
+            |_| {},
+            &program,
+        );
+        let history =
+            body_state_with_inserted("f3d:Breps/BREP.body.smbh:asm-history#0", 5, vec![1]);
+
+        let derivation =
+            resolved_derivation(&archive, &[BODY_SCOPE, SKETCH], &[history], None, None);
+
+        assert!(derivation.resolved_source.is_none());
+        assert!(derivation.recipe_search_exhausted);
     }
 
     #[test]

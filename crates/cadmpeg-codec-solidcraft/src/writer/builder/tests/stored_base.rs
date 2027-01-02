@@ -642,6 +642,7 @@ fn distance_plate(lock_top: bool) -> Value {
             b: line("Sketch-2"),
             along: None,
             doubled: None,
+            sides: None,
             value: gap,
         },
     );

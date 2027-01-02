@@ -50,7 +50,7 @@ fn operation(
 ) -> Option<FeatureOperation> {
     let result = occurrence(&mirror.object, "instance")?;
     owners.get(&result)?;
-    let seed = joints::pick(container_path(&mirror.source, root, owners)?, String::new());
+    let seed = joints::pick(container_path(&mirror.source, root, owners)?, "");
     let seeds = Selection::new(
         Anchor::Current,
         Picks::Named(Members::new(vec![seed]).ok()?),

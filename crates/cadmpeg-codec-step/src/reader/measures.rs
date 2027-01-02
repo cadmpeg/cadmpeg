@@ -48,7 +48,10 @@ pub(super) fn canonical(
     unit: u64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<Scale, String>, CodecError> {
-    scale(exchange, unit, &mut BTreeSet::new(), ctx)
+    match ctx.run_part(|| scale(exchange, unit, &mut BTreeSet::new(), ctx))? {
+        Ok(result) => Ok(result),
+        Err(error) => Ok(Err(format!("#{unit} ({error})"))),
+    }
 }
 
 /// The factor and real-valued `[length, mass, angle, time]` exponents of a
@@ -80,10 +83,10 @@ pub(super) fn derived_unit_scale(
         return Ok(None);
     };
     let mut active = BTreeSet::from([unit]);
-    Ok(match derived_scale(exchange, elements, &mut active, ctx)? {
-        DerivedScale::Resolved(resolved) => Some(resolved),
-        DerivedScale::None | DerivedScale::Unreadable(_) => None,
-    })
+    match ctx.run_part(|| derived_scale(exchange, elements, &mut active, ctx))? {
+        Ok(DerivedScale::Resolved(resolved)) => Ok(Some(resolved)),
+        Ok(DerivedScale::None | DerivedScale::Unreadable(_)) | Err(_) => Ok(None),
+    }
 }
 
 fn scale(
@@ -292,6 +295,17 @@ pub(super) fn claim_unit(
     claims: &mut HashSet<u64>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
+    match ctx.run_part(|| claim_unit_walk(exchange, unit, claims, ctx))? {
+        Ok(()) | Err(_) => Ok(()),
+    }
+}
+
+fn claim_unit_walk(
+    exchange: &Exchange,
+    unit: u64,
+    claims: &mut HashSet<u64>,
+    ctx: &DecodeContext<'_>,
+) -> Result<(), CodecError> {
     let _depth = ctx.enter_nested("step_unit_claim_walk")?;
     if !claims.insert(unit) {
         return Ok(());
@@ -307,13 +321,40 @@ pub(super) fn claim_unit(
     );
     if let Some((_, base)) = conversion_factor(exchange, record) {
         claims.extend(conversion_record(record));
-        return claim_unit(exchange, base, claims, ctx);
+        return claim_unit_walk(exchange, base, claims, ctx);
     }
     for element in derived_elements(record).into_iter().flatten() {
         if let Some((base, _)) = derived_element(exchange, element) {
             claims.extend(element.reference());
-            claim_unit(exchange, base, claims, ctx)?;
+            claim_unit_walk(exchange, base, claims, ctx)?;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical, claim_unit};
+    use crate::parse::parse;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use std::collections::HashSet;
+
+    #[test]
+    fn unit_walks_recover_part_scoped_recursion_limit() {
+        let step = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\nENDSEC;\nEND-ISO-10303-21;\n";
+        let arena = DecodeArena::new();
+        let (parse_ctx, _) =
+            DecodeContext::from_root_bytes(step, &arena, &DecodePolicy::service()).unwrap();
+        let (exchange, _) = parse(step, &parse_ctx).unwrap();
+
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_recursion_depth = 0;
+        let (ctx, _) = DecodeContext::from_root_bytes(step, &arena, &policy).unwrap();
+        assert!(canonical(&exchange, 1, &ctx).unwrap().is_err());
+        assert!(ctx.resource_refusal().is_none());
+
+        let mut claims = HashSet::new();
+        claim_unit(&exchange, 1, &mut claims, &ctx).unwrap();
+        assert!(ctx.resource_refusal().is_none());
+    }
 }

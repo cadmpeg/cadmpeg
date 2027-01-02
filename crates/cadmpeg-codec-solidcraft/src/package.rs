@@ -7,12 +7,14 @@
 //! keyed to the document, `plugins/` the data of application plugins, and
 //! `provenance/` the signed save log.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_core::error::readable;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::report::loss::LossNote;
 use serde_json::Value;
@@ -225,16 +227,18 @@ impl<'a> Package<'a> {
             ));
         }
         let marker = if roles.contains_key(MARKER_MEMBER) {
-            match readable(archive.open(ctx, MARKER_MEMBER))? {
-                Some(view) => {
+            match ctx.run_part(|| archive.open(ctx, MARKER_MEMBER))? {
+                Ok(view) => {
                     let text = String::from_utf8_lossy(view.window()).into_owned();
-                    let value = std::str::from_utf8(view.window())
-                        .ok()
-                        .map(|text| ctx.parse_json_value(text, "SolidCraft container marker"))
-                        .transpose();
-                    Marker::of(&text, readable(value)?.flatten().as_ref())
+                    let value = match std::str::from_utf8(view.window()) {
+                        Ok(text) => ctx
+                            .run_part(|| ctx.parse_json_value(text, "SolidCraft container marker"))?
+                            .ok(),
+                        Err(_) => None,
+                    };
+                    Marker::of(&text, value.as_ref())
                 }
-                None => Marker::Unreadable,
+                Err(_) => Marker::Unreadable,
             }
         } else {
             Marker::Absent
@@ -275,7 +279,10 @@ impl<'a> Package<'a> {
         if !self.contains(name) {
             return Ok(None);
         }
-        readable(self.member(ctx, name))
+        match ctx.run_part(|| self.member(ctx, name))? {
+            Ok(view) => Ok(Some(view)),
+            Err(_) => Ok(None),
+        }
     }
 
     pub(crate) fn stored(&self, name: &str) -> Result<View<'a>, CodecError> {

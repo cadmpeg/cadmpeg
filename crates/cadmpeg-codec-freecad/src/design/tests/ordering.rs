@@ -160,13 +160,7 @@ fn owned_ordering(result: Result<(HashMap<&str, u64>, BTreeSet<String>), CodecEr
 }
 
 fn orderings(graph: &crate::persistence::Graph) -> (Ordering, Ordering) {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in &graph.properties {
-        properties_by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let properties_by_owner = crate::native::properties_by_owner(&graph.properties);
     let mut parent_by_member = HashMap::new();
     for body in graph
         .objects
@@ -398,13 +392,7 @@ fn design_object_ordering_is_linear_in_a_reverse_dependency_chain() {
         })
         .collect::<Vec<_>>();
     let graph = graph(&generated_document(&objects));
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in &graph.properties {
-        properties_by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let properties_by_owner = crate::native::properties_by_owner(&graph.properties);
     let (ordinals, in_cycle) = super::super::feature_ordinals(
         &graph.objects,
         &properties_by_owner,

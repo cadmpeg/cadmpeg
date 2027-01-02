@@ -925,3 +925,34 @@ fn cadir_to_qif_synthesis_without_native_records_succeeds() {
         Some("NeutralPart")
     );
 }
+
+#[test]
+fn a_name_holding_a_character_without_an_xml_form_is_written_without_it() {
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut root = cadmpeg_ir::products::ProductDefinition::root(
+        crate::ids::part(1),
+        cadmpeg_ir::ExternalDocument::default(),
+    );
+    root.source_name = Some("Neutral\u{1}Part".to_owned());
+    ir.model.product_definitions.push(root);
+    ir.finalize();
+
+    let plan = QifCodec
+        .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("qif:3.0")))
+        .expect("encode neutral ir");
+    let mut bytes = Vec::new();
+    let report = plan.write_to(&mut bytes).expect("write synthesized qif");
+    let redecoded = QifCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("redecode synthesized qif");
+    assert_eq!(
+        redecoded.ir().model.product_definitions[0]
+            .source_name
+            .as_deref(),
+        Some("NeutralPart")
+    );
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "text.characters-omitted"));
+}
