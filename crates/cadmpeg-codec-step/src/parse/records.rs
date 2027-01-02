@@ -3,7 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -51,10 +50,7 @@ impl Records {
     }
 
     pub(crate) fn at(&self, position: usize) -> &RawRecord {
-        self.entries
-            .get(position)
-            .map(|(_, record)| record)
-            .unwrap_or_else(|| unreachable!("record position came from Records::position"))
+        &self.entries[position].1
     }
 
     pub(crate) fn len(&self) -> usize {

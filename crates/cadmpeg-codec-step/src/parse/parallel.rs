@@ -116,7 +116,10 @@ fn parse_range(input: &[u8], range: &Range<usize>, ctx: &DecodeContext<'_>) -> O
     }
     let mut names = records.iter().map(|(id, _)| *id).collect::<Vec<_>>();
     names.sort_unstable();
-    if names.windows(2).any(|pair| pair[0] == pair[1]) {
+    if names.windows(2).any(|pair| match pair {
+        [left, right] => left == right,
+        _ => false,
+    }) {
         return None;
     }
     Some(RangeParse {

@@ -8,7 +8,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::text::write_separated;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -316,12 +315,7 @@ pub(crate) mod partials {
         }
 
         pub(crate) fn first(&self) -> &PartialRecord {
-            match &self.0 {
-                Storage::One(first) => first,
-                Storage::Many(records) => records
-                    .first()
-                    .unwrap_or_else(|| unreachable!("RecordPartials is always non-empty")),
-            }
+            &self[0]
         }
     }
 

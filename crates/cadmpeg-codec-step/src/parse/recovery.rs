@@ -742,7 +742,9 @@ fn unordered_attribute(entity: &str, index: usize, simple: bool) -> bool {
     };
     table
         .binary_search_by(|&(name, _)| name.cmp(entity))
-        .is_ok_and(|at| table[at].1 == index)
+        .ok()
+        .and_then(|at| table.get(at))
+        .is_some_and(|entry| entry.1 == index)
 }
 
 #[cfg(test)]

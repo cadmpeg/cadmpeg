@@ -1857,7 +1857,14 @@ fn decode_raw_row(
             limit: limits.max_aggregate_len,
         });
     }
-    let remaining_for_partials = cur.bytes.len().saturating_sub(cur.pos);
+    let remaining_for_partials =
+        cur.bytes
+            .len()
+            .checked_sub(cur.pos)
+            .ok_or_else(|| Part26Hdf5Error::InvalidValue {
+                entity_id,
+                detail: "cursor past end of dataset".to_owned(),
+            })?;
     let bounded_partials = bounded_len(u64::from(partial_count_u32), 8, remaining_for_partials)
         .ok_or_else(|| Part26Hdf5Error::InvalidValue {
             entity_id,
@@ -1881,7 +1888,14 @@ fn decode_raw_row(
         }
         let bitmap_len = arg_count.checked_add(7).map_or(0, |n| n / 8);
         let bitmap = cur.read_slice(bitmap_len, entity_id)?;
-        let remaining_for_args = cur.bytes.len().saturating_sub(cur.pos);
+        let remaining_for_args =
+            cur.bytes
+                .len()
+                .checked_sub(cur.pos)
+                .ok_or_else(|| Part26Hdf5Error::InvalidValue {
+                    entity_id,
+                    detail: "cursor past end of dataset".to_owned(),
+                })?;
         let bounded_args = bounded_len(u64::from(arg_count_u32), 1, remaining_for_args)
             .ok_or_else(|| Part26Hdf5Error::InvalidValue {
                 entity_id,
@@ -1940,7 +1954,12 @@ fn decode_raw_value(
                     limit: limits.max_aggregate_len,
                 });
             }
-            let remaining = cur.bytes.len().saturating_sub(cur.pos);
+            let remaining = cur.bytes.len().checked_sub(cur.pos).ok_or_else(|| {
+                Part26Hdf5Error::InvalidValue {
+                    entity_id,
+                    detail: "cursor past end of dataset".to_owned(),
+                }
+            })?;
             let bounded = bounded_len(u64::from(count_u32), 1, remaining).ok_or_else(|| {
                 Part26Hdf5Error::InvalidValue {
                     entity_id,

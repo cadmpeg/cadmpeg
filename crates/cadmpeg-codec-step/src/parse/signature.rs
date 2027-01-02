@@ -110,7 +110,10 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
             return Err("BER cursor exceeds input".into());
         }
         if self.indefinite {
-            Ok(self.input[self.at..].starts_with(&[0, 0]))
+            Ok(self
+                .input
+                .get(self.at..)
+                .is_some_and(|rest| rest.starts_with(&[0, 0])))
         } else {
             Ok(self.at == self.input.len())
         }
