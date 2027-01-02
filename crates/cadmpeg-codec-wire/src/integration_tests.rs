@@ -310,7 +310,7 @@ fn truncations_and_session_limits_never_panic() {
     }
 
     let mut strict = DecodeOptions::default();
-    strict.limits.max_input_bytes = 0;
+    strict.policy.limits.max_input_bytes = 0;
     let err = WireCodec
         .decode(&mut Cursor::new(&full), &strict)
         .expect_err("max_input_bytes=0 must refuse");
