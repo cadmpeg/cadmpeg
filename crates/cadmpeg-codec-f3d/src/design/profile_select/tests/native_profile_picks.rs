@@ -153,6 +153,7 @@ fn operands(
 fn section(ordinal: u32) -> DesignConstructionOperandGroup {
     let record = (ordinal + 1) * 100;
     let mut group = super::group();
+    group.record_index = record - 1;
     group.id = format!("{STREAM}:construction-group#{}", record - 1);
     group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
     group

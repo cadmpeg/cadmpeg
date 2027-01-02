@@ -96,7 +96,7 @@ fn envelope_bytes(byte: u8) -> Vec<u8> {
     reference(&mut bytes, 66);
     bytes.extend_from_slice(&2_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 2]);
-    bytes.extend(identity_qualified_path_bytes(*b"366", true));
+    bytes.extend(identity_qualified_path_bytes(*b"386", true));
     indexed_header(&mut bytes, *b"382", 66);
     bytes.extend_from_slice(&[0; 10]);
     bytes.push(byte);
