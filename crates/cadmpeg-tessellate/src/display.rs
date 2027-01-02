@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The options of a mesh that shows a body.
 
+use std::collections::BTreeSet;
+
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId};
@@ -150,6 +154,9 @@ fn grow_carrier(
     }
 }
 
+/// How deeply composite curves are followed into their segments.
+const MAX_COMPOSITE_NESTING: u8 = 16;
+
 /// Grows the bounds by the points of a conic over `range`, or by the whole
 /// conic where no range or a turn or more is stated.
 fn grow_conic(
@@ -178,9 +185,13 @@ fn grow_conic(
     }
 }
 
-fn grow_curve(
-    geometry: &SolvedCurveGeometry,
+/// `seen` holds the segments already followed, so each one counts once.
+fn grow_curve<'a>(
+    index: &ModelIndex<'a>,
+    geometry: &'a SolvedCurveGeometry,
     range: Option<[f64; 2]>,
+    nesting: u8,
+    seen: &mut BTreeSet<&'a CurveId>,
     grow: &mut dyn FnMut(Point3),
 ) {
     match geometry {
@@ -213,11 +224,44 @@ fn grow_curve(
         }
         SolvedCurveGeometry::Transformed(placed) => {
             let transform = placed.transform();
-            grow_curve(placed.basis(), range, &mut |point| {
+            grow_curve(index, placed.basis(), range, nesting, seen, &mut |point| {
                 if let Some(mapped) = transform.apply_point(point) {
                     grow(mapped.get());
                 }
             });
+        }
+        SolvedCurveGeometry::Parabola(_) | SolvedCurveGeometry::Hyperbola(_) => {
+            // Without a range the curve is unbounded.
+            let Some([start, end]) = range else {
+                return;
+            };
+            for step in 0..=8_u8 {
+                let parameter = start + (end - start) * f64::from(step) / 8.0;
+                if let Ok(point) = curve_point(EvaluationAdmission::Standard, geometry, parameter) {
+                    grow(point.get());
+                }
+            }
+        }
+        SolvedCurveGeometry::Polyline(polyline) => {
+            for point in polyline.points() {
+                grow(point.get());
+            }
+        }
+        SolvedCurveGeometry::Composite { segments, .. } => {
+            let Some(nesting) = nesting.checked_sub(1) else {
+                return;
+            };
+            for segment in segments.iter() {
+                if !seen.insert(&segment.curve) {
+                    continue;
+                }
+                let child = index
+                    .curves(segment.curve.as_str(), StandardIndex)
+                    .and_then(|curve| curve.geometry.solved());
+                if let Some(child) = child {
+                    grow_curve(index, child, None, nesting, seen, grow);
+                }
+            }
         }
         _ => {}
     }
@@ -272,7 +316,14 @@ fn grow_procedural(
         let mut points = Vec::new();
         if let Some(curve) = index.curves(directrix.as_str(), query) {
             if let Some(solved) = curve.geometry.solved() {
-                grow_curve(solved, None, &mut |point| points.push(point));
+                grow_curve(
+                    index,
+                    solved,
+                    None,
+                    MAX_COMPOSITE_NESTING,
+                    &mut BTreeSet::new(),
+                    &mut |point| points.push(point),
+                );
             }
         }
         points
@@ -367,7 +418,14 @@ pub fn display_options(index: &ModelIndex<'_>, body: &BodyId) -> Options {
                 .and_then(|curve| curve.geometry.solved());
             if let Some(curve) = curve {
                 let range = edge.carrier.param_range().map(FiniteVector::get);
-                grow_curve(curve, range, &mut grow);
+                grow_curve(
+                    index,
+                    curve,
+                    range,
+                    MAX_COMPOSITE_NESTING,
+                    &mut BTreeSet::new(),
+                    &mut grow,
+                );
             }
         }
         match index
