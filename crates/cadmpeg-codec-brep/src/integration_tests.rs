@@ -387,10 +387,15 @@ fn corrupt_payload_preserves_header_metadata_and_gives_up_part() {
 
 #[test]
 fn session_scoped_limit_propagates_out_of_brep_decode() {
-    let options = DecodeOptions::default().with_limits(cadmpeg_core::decode::ResourceLimits {
-        max_input_bytes: 0,
-        ..cadmpeg_core::decode::ResourceLimits::default()
-    });
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: cadmpeg_core::decode::ResourceLimits {
+                max_input_bytes: 0,
+                ..cadmpeg_core::decode::ResourceLimits::default()
+            },
+        },
+        ..DecodeOptions::default()
+    };
     let err = BrepCodec
         .decode(&mut Cursor::new(TEXT_V3_PLANAR_FACE), &options)
         .expect_err("Session-scoped limit must propagate");
@@ -403,10 +408,15 @@ fn session_scoped_limit_propagates_out_of_brep_decode() {
 
 #[test]
 fn part_scoped_recursion_limit_does_not_fuse_brep_decode() {
-    let options = DecodeOptions::default().with_limits(cadmpeg_core::decode::ResourceLimits {
-        max_recursion_depth: 0,
-        ..cadmpeg_core::decode::ResourceLimits::default()
-    });
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: cadmpeg_core::decode::ResourceLimits {
+                max_recursion_depth: 0,
+                ..cadmpeg_core::decode::ResourceLimits::default()
+            },
+        },
+        ..DecodeOptions::default()
+    };
     let decoded = BrepCodec
         .decode(&mut Cursor::new(TEXT_V3_PLANAR_FACE), &options)
         .expect("Part-scoped recursion limit degrades to undecoded part");
