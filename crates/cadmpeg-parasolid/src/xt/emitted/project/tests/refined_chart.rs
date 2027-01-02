@@ -248,6 +248,27 @@ fn a_chart_stays_when_its_refinement_leaves_a_stored_point_under_an_edge() {
 }
 
 #[test]
+fn an_off_support_chart_keeps_its_carrier_and_fit_tolerance() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for point in [0, 4, 8] {
+        let mut radii = [RADIUS; 9];
+        radii[point] += 2.0 * REFINED_CHORD_LIMIT_MM;
+        let mut brep = quarter_circle_charted_at(radii);
+        brep.edges.clear();
+        let stored = brep.curves[0].clone();
+        let construction = brep.procedural_curves[0].clone();
+
+        let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+
+        assert!(refined.is_empty(), "{point}");
+        assert_eq!(brep.curves[0], stored, "{point}");
+        assert_eq!(brep.procedural_curves[0], construction, "{point}");
+    }
+}
+
+#[test]
 fn a_refined_chart_states_its_distance_from_a_stored_point_under_an_edge() {
     let left = 0.5 * REFINED_CHORD_LIMIT_MM;
     let stated = refined_with_point_off(4, left, true);

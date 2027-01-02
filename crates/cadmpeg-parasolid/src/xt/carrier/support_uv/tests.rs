@@ -1554,6 +1554,7 @@ fn nurbs_continuation_seed_refines_past_loose_chordal_tolerance() {
     });
 }
 
+mod chart_points;
 mod completed_departure;
 mod equivalence;
 mod lane_work;

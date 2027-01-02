@@ -445,6 +445,15 @@ fn validated_serialized_values_lane_with_budget(
         .collect())
 }
 
+/// The distance from its chart point within which a lane that the decoder
+/// derives holds the point. A stated lane is admitted within the fit tolerance.
+fn chart_point_tolerance(geometry: &SurfaceGeometry, fit_tolerance: f64) -> f64 {
+    match geometry {
+        SurfaceGeometry::Solved(_) => fit_tolerance.min(LINEAR_RESOLUTION_MM),
+        SurfaceGeometry::Procedural { .. } => fit_tolerance,
+    }
+}
+
 fn support_uv_lane_matches_surface_with_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -892,6 +901,7 @@ fn unseeded_nurbs_surface_parameters_with_index_and_budget(
     fit_tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+    let fit_tolerance = fit_tolerance.min(LINEAR_RESOLUTION_MM);
     let coarse = if let Some(domain) = surface_parameter_domain_with_index(index, surface_id) {
         coarse_model_surface_parameters(index, surface_id, point, domain, geometry_budget)?
     } else {
@@ -1143,55 +1153,81 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
     } else {
         stored_lanes
     };
-    edit_support_lanes(ir, stored_lanes.iter().cloned(), |context, side, _| {
-        context.set_unmapped_pcurve(side, None);
-    });
-    loop {
-        let before = pending_support_lanes_requiring_completion(ir, pending);
-        if before == 0 || support_uv_budget_exhausted(support_budget) {
-            break;
-        }
-        blend_tracker.flush_geometry(geometry_budget);
-        blend_tracker.flush_coupled(coupled_geometry_budget);
-        let wave_work = before.checked_mul(lane_work.slice);
-        let wave_budgets = wave_work.map(|limit| {
-            (
-                geometry_budget.phase(limit),
-                coupled_geometry_budget.phase(limit),
-            )
-        });
-        let (geometry_budget, coupled_geometry_budget) = wave_budgets.as_ref().map_or(
-            (geometry_budget, coupled_geometry_budget),
-            |(direct, coupled)| (direct, coupled),
-        );
-        lane_geometry_exhausted |= complete_support_uv_wave(
-            ir,
-            SupportUvAttempts {
-                pending,
-                failed_attempts: &mut failed_attempts,
-                failed_coupled_attempts: &mut failed_coupled_attempts,
-                endpoint_witnesses,
-                raises,
-                blend_tracker: &mut blend_tracker,
-                lane_work: (lane_work, lane_work),
-                read_opposite_lane: !first_wave,
-                deferred: &mut deferred,
-            },
-            support_budget,
-            geometry_budget,
-            coupled_support_budget,
-            coupled_geometry_budget,
-        )?;
-        let remaining = pending_sides_requiring_completion(ir, pending);
-        let after = remaining.len();
-        let opposite_available = || {
-            !cadmpeg_core::decode::unique_keys(remaining.iter().map(|((id, _), _)| id)).is_empty()
+    let mut off_point_lanes =
+        if support_uv_budget_exhausted(support_budget) || geometry_budget.exhausted() {
+            Vec::new()
+        } else {
+            lanes_off_chart_points(ir, pending, (geometry_budget, lane_work.slice))?
         };
-        if (after >= before && (!first_wave || !(deferred || opposite_available())))
-            || support_uv_budget_exhausted(support_budget)
-        {
+    edit_support_lanes(
+        ir,
+        stored_lanes.iter().chain(&off_point_lanes).cloned(),
+        |context, side, _| {
+            context.set_unmapped_pcurve(side, None);
+        },
+    );
+    loop {
+        loop {
+            let before = pending_support_lanes_requiring_completion(ir, pending);
+            if before == 0 || support_uv_budget_exhausted(support_budget) {
+                break;
+            }
+            blend_tracker.flush_geometry(geometry_budget);
+            blend_tracker.flush_coupled(coupled_geometry_budget);
+            let wave_work = before.checked_mul(lane_work.slice);
+            let wave_budgets = wave_work.map(|limit| {
+                (
+                    geometry_budget.phase(limit),
+                    coupled_geometry_budget.phase(limit),
+                )
+            });
+            let (geometry_budget, coupled_geometry_budget) = wave_budgets.as_ref().map_or(
+                (geometry_budget, coupled_geometry_budget),
+                |(direct, coupled)| (direct, coupled),
+            );
+            lane_geometry_exhausted |= complete_support_uv_wave(
+                ir,
+                SupportUvAttempts {
+                    pending,
+                    failed_attempts: &mut failed_attempts,
+                    failed_coupled_attempts: &mut failed_coupled_attempts,
+                    endpoint_witnesses,
+                    raises,
+                    blend_tracker: &mut blend_tracker,
+                    lane_work: (lane_work, lane_work),
+                    read_opposite_lane: !first_wave,
+                    deferred: &mut deferred,
+                },
+                support_budget,
+                geometry_budget,
+                coupled_support_budget,
+                coupled_geometry_budget,
+            )?;
+            let remaining = pending_sides_requiring_completion(ir, pending);
+            let after = remaining.len();
+            let opposite_available = || {
+                !cadmpeg_core::decode::unique_keys(remaining.iter().map(|((id, _), _)| id))
+                    .is_empty()
+            };
+            if (after >= before && (!first_wave || !(deferred || opposite_available())))
+                || support_uv_budget_exhausted(support_budget)
+            {
+                break;
+            }
+            first_wave = false;
+        }
+        let restored = restore_lanes_off_chart_points(
+            ir,
+            (pending, raises),
+            std::mem::take(&mut off_point_lanes),
+            (geometry_budget, lane_work.slice),
+        )?;
+        if !restored {
             break;
         }
+        // A restored lane can carry the lane of the opposite support.
+        blend_tracker.geometry_dirty = true;
+        blend_tracker.coupled_dirty = true;
         first_wave = false;
     }
     restore_lanes_without_a_better_one(ir, (pending, raises), stored_lanes, geometry_budget)?;
@@ -1199,6 +1235,148 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
 }
 
 type StatedLane = (ProceduralCurveId, usize, PcurveGeometry);
+
+/// The largest distance of `pcurve` on `geometry` from a point of the chart
+/// `samples`. `None` where the work ends first or a point has no value.
+fn lane_chart_distance(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    (surface, geometry): (&SurfaceId, &SurfaceGeometry),
+    pcurve: &PcurveGeometry,
+    samples: &ChartSamples,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<f64>, cadmpeg_core::CodecError> {
+    let mut largest = 0.0_f64;
+    for (parameter, point) in samples.parameters().into_iter().zip(samples.points()) {
+        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::pcurve_uv(geometry_budget.ctx, pcurve, parameter),
+        )?)?
+        else {
+            return Ok(None);
+        };
+        let Some(actual) = decoded_surface_point_with_geometry_and_budget(
+            index,
+            surface,
+            geometry,
+            uv.u,
+            uv.v,
+            0,
+            geometry_budget,
+        )?
+        else {
+            return Ok(None);
+        };
+        largest = largest.max(Point3::distance(actual, point));
+    }
+    Ok(Some(largest))
+}
+
+/// The lanes on solved supports for which `selected` takes the side, and `holds`
+/// the distance of [`lane_chart_distance`] and the fit tolerance of the chart.
+/// Each check has `lane_work` work units of its own, so it takes nothing from
+/// the completion.
+fn solved_support_lanes(
+    ir: &CadIr,
+    pending: &[PendingExt11SupportUv],
+    (geometry_budget, lane_work): (&GeometryWorkBudget<'_>, usize),
+    selected: impl Fn((&ProceduralCurveId, usize)) -> bool,
+    holds: impl Fn(f64, f64) -> bool,
+) -> Result<Vec<StatedLane>, cadmpeg_core::CodecError> {
+    let mut lanes = Vec::new();
+    if pending.is_empty() {
+        return Ok(lanes);
+    }
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    for (procedural_id, samples, fit_tolerance, _) in pending {
+        if *fit_tolerance <= LINEAR_RESOLUTION_MM {
+            continue;
+        }
+        let Some(ProceduralCurveDefinition::Intersection { context, .. }) = index
+            .procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)
+            .map(cadmpeg_ir::geometry::ProceduralCurve::definition)
+        else {
+            continue;
+        };
+        for (side, support) in context.sides().iter().enumerate() {
+            let (Some(surface), Some(pcurve)) = (&support.surface, &support.pcurve) else {
+                continue;
+            };
+            if pcurve.parameter_range.is_some() || !selected((procedural_id, side)) {
+                continue;
+            }
+            let Some(geometry) = index
+                .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
+                .map(|surface| &surface.geometry)
+                .filter(|geometry| matches!(geometry, SurfaceGeometry::Solved(_)))
+            else {
+                continue;
+            };
+            let distance = lane_chart_distance(
+                &index,
+                (surface, geometry),
+                &pcurve.geometry,
+                samples,
+                &geometry_budget.phase(lane_work),
+            )?;
+            if distance.is_some_and(|distance| holds(distance, *fit_tolerance)) {
+                lanes.push((procedural_id.clone(), side, pcurve.geometry.clone()));
+            }
+        }
+    }
+    Ok(lanes)
+}
+
+/// The admitted lanes on solved supports that leave a chart point by more than
+/// the linear resolution and stay within the fit tolerance. The completion looks
+/// for a lane that holds the points. A lane beyond the fit tolerance was not
+/// admitted against the chart, so the completion leaves it as it is.
+fn lanes_off_chart_points(
+    ir: &CadIr,
+    pending: &[PendingExt11SupportUv],
+    work: (&GeometryWorkBudget<'_>, usize),
+) -> Result<Vec<StatedLane>, cadmpeg_core::CodecError> {
+    solved_support_lanes(
+        ir,
+        pending,
+        work,
+        |_| true,
+        |distance, fit_tolerance| distance > LINEAR_RESOLUTION_MM && distance <= fit_tolerance,
+    )
+}
+
+/// Puts the lanes `stored` of [`lanes_off_chart_points`] back where the
+/// completion found no lane that holds the chart points. Returns whether it put
+/// one back.
+fn restore_lanes_off_chart_points(
+    ir: &mut CadIr,
+    (pending, raises): (&[PendingExt11SupportUv], &CompletionLedger),
+    mut stored: Vec<StatedLane>,
+    work: (&GeometryWorkBudget<'_>, usize),
+) -> Result<bool, cadmpeg_core::CodecError> {
+    if stored.is_empty() {
+        return Ok(false);
+    }
+    let sides: BTreeSet<(&ProceduralCurveId, usize)> =
+        stored.iter().map(|(id, side, _)| (id, *side)).collect();
+    let better: BTreeSet<(ProceduralCurveId, usize)> = solved_support_lanes(
+        ir,
+        pending,
+        work,
+        |side| sides.contains(&side),
+        |distance, _| distance <= LINEAR_RESOLUTION_MM,
+    )?
+    .into_iter()
+    .map(|(id, side, _)| (id, side))
+    .collect();
+    stored.retain(|(id, side, _)| !better.contains(&(id.clone(), *side)));
+    for (procedural_id, side, _) in &stored {
+        raises.forget_chart_completed(procedural_id, *side);
+    }
+    let restored = !stored.is_empty();
+    edit_support_lanes(ir, stored, |context, side, lane| {
+        context.set_unmapped_pcurve(side, Some(lane));
+    });
+    Ok(restored)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChartCheck {
@@ -3029,10 +3207,13 @@ fn attempt_support_uv_lane(
     };
     let effective_fit_tolerance =
         blend_spine_cache_fit_tolerance_with_index(model_index, surface_id, *fit_tolerance);
-    let solve_tolerances: Vec<f64> = if *fit_tolerance < effective_fit_tolerance {
-        vec![*fit_tolerance, effective_fit_tolerance]
+    let point_tolerance = chart_point_tolerance(&surface.geometry, *fit_tolerance);
+    let effective_point_tolerance =
+        chart_point_tolerance(&surface.geometry, effective_fit_tolerance);
+    let solve_tolerances: Vec<f64> = if point_tolerance < effective_point_tolerance {
+        vec![point_tolerance, effective_point_tolerance]
     } else {
-        vec![effective_fit_tolerance]
+        vec![effective_point_tolerance]
     };
     let mut serialized_contact_seeds = BlendContactSeedCache::default();
     let mut contact_seeds = BlendContactSeedCache::default();
@@ -3356,7 +3537,7 @@ fn attempt_support_uv_lane(
             off_edge_boundaries,
         }))
     };
-    let uv = if let Some(lane) = stored_lane(*fit_tolerance)? {
+    let uv = if let Some(lane) = stored_lane(point_tolerance)? {
         Ok(lane)
     } else {
         let solved = match solve_lane(&solve_tolerances)? {
@@ -3381,7 +3562,7 @@ fn attempt_support_uv_lane(
             lane => lane,
         };
         let stored = if solve_tolerances.len() > 1 {
-            stored_lane(effective_fit_tolerance)?
+            stored_lane(effective_point_tolerance)?
         } else {
             None
         };
@@ -3461,7 +3642,11 @@ fn solved_lane_solution(
         if off_edge_boundaries.last() == points.len().checked_sub(1).as_ref() {
             certified_ends[1] = None;
         }
-        certified_lane_ends_reproduce_chart(certified_ends, points, effective_fit_tolerance)
+        certified_lane_ends_reproduce_chart(
+            certified_ends,
+            points,
+            chart_point_tolerance(&surface.geometry, effective_fit_tolerance),
+        )
     } else {
         let mut reproduces = true;
         for (sample_index, (sample_uv, point)) in uv.iter().zip(points).enumerate() {
@@ -3484,7 +3669,8 @@ fn solved_lane_solution(
             if sample_index + 1 == points.len() {
                 endpoint_values[1] = Some(actual);
             }
-            if Point3::distance(actual, *point) > effective_fit_tolerance
+            if Point3::distance(actual, *point)
+                > chart_point_tolerance(&surface.geometry, effective_fit_tolerance)
                 && !off_edge_boundaries.contains(&sample_index)
             {
                 reproduces = false;
