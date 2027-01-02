@@ -21,7 +21,7 @@ use cadmpeg_ir::eval::canal::{
     canal_parameters, curve_follow, distance_hessian, plane_row, section_rates, section_turn,
     surface_follow, Rows, SectionRates,
 };
-use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{curve_foot_plain, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -349,7 +349,7 @@ fn nearest_parameter(
         curve.shape,
         crate::canonical::curve::CurveShape::Conic { .. }
     );
-    let foot = curve_foot(&search, point, seed, |t| {
+    let foot = curve_foot_plain(&search, point, seed, |t| {
         if is_conic {
             eval.charge(1)?;
         }

@@ -231,6 +231,87 @@ fn typed_profile_selection_reads_region_holes_before_exterior() {
     );
 }
 
+/// A typed chain with the region groups `lists`.
+fn listed_chain(lists: &[u8]) -> Vec<u8> {
+    let mut bytes = chain(false);
+    let at = |tag: &[u8; 7]| bytes.windows(7).rposition(|window| window == tag).unwrap();
+    let (identity, paired) = (at(b"\x03\x00\x00\x00297"), at(b"\x03\x00\x00\x00275"));
+    let lists_at =
+        identity + crate::layout::typed_reference_profile_identity_record::REGION_GROUP_COUNT;
+    bytes.splice(lists_at..paired, lists.iter().copied());
+    bytes
+}
+
+/// The stored groups, each as the loops of its first region and of its further
+/// regions. A loop is its exterior flag and its curves.
+type Loops<'a> = &'a [(u8, &'a [u64])];
+
+fn region_lists(groups: &[(Loops<'_>, &[Loops<'_>])]) -> Vec<u8> {
+    fn count(out: &mut Vec<u8>, len: usize) {
+        out.extend_from_slice(&u32::try_from(len).unwrap().to_le_bytes());
+    }
+    fn region(out: &mut Vec<u8>, loops: Loops<'_>) {
+        count(out, loops.len());
+        for (exterior, curves) in loops {
+            count(out, curves.len());
+            for curve in *curves {
+                entry(out, *curve);
+            }
+            out.push(*exterior);
+        }
+    }
+    let mut out = Vec::new();
+    count(&mut out, groups.len());
+    for (first, further) in groups {
+        region(&mut out, first);
+        count(&mut out, further.len());
+        for loops in *further {
+            region(&mut out, loops);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_group_without_a_first_region_selects_each_of_its_further_regions() {
+    const OUTLINE: Loops<'_> = &[(1, &[11, 12, 13])];
+    const DISC: Loops<'_> = &[(1, &[14])];
+    const RING: Loops<'_> = &[(1, &[15]), (0, &[14])];
+    const NONE: Loops<'_> = &[];
+    let read = |groups: &[(Loops<'_>, &[Loops<'_>])]| parse(&listed_chain(&region_lists(groups)));
+    for (groups, expected) in [
+        (
+            &[(OUTLINE, &[RING, DISC][..]), (NONE, &[DISC, RING][..])][..],
+            &[
+                (None, 11_u64, 2_usize),
+                (Some(0_u32), 14, 0),
+                (Some(1), 15, 0),
+            ][..],
+        ),
+        (
+            &[(NONE, &[DISC][..]), (NONE, &[RING][..]), (OUTLINE, &[][..])][..],
+            &[(Some(0), 14, 0), (Some(0), 15, 0), (None, 11, 0)][..],
+        ),
+    ] {
+        let selection = read(groups).unwrap();
+        let found = selection
+            .groups
+            .iter()
+            .map(|group| {
+                let first = group.region[0].entries[0].primary_id;
+                (group.lone_ordinal, first, group.further.len())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(found, expected);
+        assert!(!selection.compact_references());
+        let mut moved = selection.clone();
+        moved.groups.last_mut().unwrap().lone_ordinal = Some(7);
+        assert!(!moved.valid_layout());
+    }
+    assert!(read(&[(NONE, &[])]).is_none());
+    assert!(read(&[(OUTLINE, &[NONE])]).is_none());
+}
+
 fn compact_chain() -> Vec<u8> {
     fn reference(out: &mut Vec<u8>, target: u32) {
         out.push(1);

@@ -222,6 +222,12 @@ impl<'a> ModelObjectTable<'a> {
             .filter(|_| index < self.ids_end)
     }
 
+    /// Each object ID and the place that [`Self::index_by_oid`] gives for it.
+    pub(crate) fn object_ids(&self) -> impl Iterator<Item = (u32, usize)> + '_ {
+        let objects = self.objects.objects_by_id();
+        objects.filter(|(_, index)| *index < self.ids_end)
+    }
+
     pub(crate) fn index_by_oid(&self, oid: u32) -> Option<usize> {
         self.objects
             .index_by_oid(oid)
@@ -260,6 +266,12 @@ impl<'a> ExpressionObjectTable<'a> {
         let mut at = 0;
         read_saves(bytes, &mut at)?;
         bytes.get(at..)
+    }
+
+    /// The object ID and the name of each expression that has both.
+    pub(crate) fn names(&self) -> impl Iterator<Item = (u32, &'a str)> + '_ {
+        let objects = self.0.objects_by_id();
+        objects.filter_map(|(oid, index)| Some((oid, self.expression_name(index)?)))
     }
 
     /// Reads the ASCII name (`04 <len> <name> 00`) of an expression object.

@@ -1161,18 +1161,39 @@ pub(super) fn parse_profile_region_groups(
     if count == 0 {
         return Ok(None);
     }
-    let mut groups = ctx.alloc_filled(
-        count,
-        DesignProfileRegionGroup::default(),
-        "F3D profile region groups",
-    )?;
-    for group in &mut groups {
-        group.region = field!(parse_profile_region(ctx, &mut view, entry_kinds)?);
+    let mut groups = Vec::new();
+    for _ in 0..count {
+        let mut after_count = view;
+        let is_lone = after_count.u32_le() == Some(0);
+        let first = if is_lone {
+            view = after_count;
+            Vec::new()
+        } else {
+            field!(parse_profile_region(ctx, &mut view, entry_kinds)?)
+        };
         let count = field!(view.u32_le());
         let count = field!(view.counted(u64::from(count), MIN_PROFILE_REGION_BYTES)).get();
-        group.further = ctx.alloc_filled(count, Vec::new(), "F3D profile regions")?;
-        for region in &mut group.further {
+        let mut further = ctx.alloc_filled(count, Vec::new(), "F3D profile regions")?;
+        for region in &mut further {
             *region = field!(parse_profile_region(ctx, &mut view, entry_kinds)?);
+        }
+        if !is_lone {
+            groups.push(DesignProfileRegionGroup {
+                region: first,
+                further,
+                ..DesignProfileRegionGroup::default()
+            });
+            continue;
+        }
+        if further.is_empty() {
+            return Ok(None);
+        }
+        for (ordinal, region) in (0_u32..).zip(further) {
+            groups.push(DesignProfileRegionGroup {
+                region,
+                lone_ordinal: Some(ordinal),
+                ..DesignProfileRegionGroup::default()
+            });
         }
     }
     Ok((view.remaining() == 0).then_some(groups))
@@ -1561,6 +1582,7 @@ fn region_groups(selection: &DesignSketchProfileRegionSelection) -> Vec<DesignPr
         .map(|selected| DesignProfileRegionGroup {
             region: region(&selected.own),
             further: selected.atomic.iter().map(|rings| region(rings)).collect(),
+            ..DesignProfileRegionGroup::default()
         })
         .collect()
 }
