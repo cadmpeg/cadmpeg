@@ -930,7 +930,7 @@ fn locus_position(locus: &Locus, entities: &[SolvedEntity]) -> Mapping<Point2> {
         .find(|entity| entity.id == locus.entity)
         .ok_or("the sketch point's entity is missing")?;
     if matches!(entity.geometry, SolvedGeometry::Arc { .. })
-        && matches!(locus.kind, Some(CurvePoint::Start) | Some(CurvePoint::End))
+        && matches!(locus.kind, Some(CurvePoint::Start | CurvePoint::End))
     {
         let [start, end] = entity
             .geometry
@@ -1116,7 +1116,7 @@ fn constraint_row(
     };
     let entity = |key: &str| -> Mapping<SketchEntityId> {
         let locus = locus(key)?;
-        if locus.kind != None {
+        if locus.kind.is_some() {
             return Err("an endpoint constraint needs explicit loci".into());
         }
         Ok(locus.entity)
@@ -1138,7 +1138,7 @@ fn constraint_row(
             }
             return Ok((first, Some(Aligned::Origin)));
         }
-        if first.kind != None {
+        if first.kind.is_some() {
             return Err("an endpoint constraint needs explicit loci".into());
         }
         Ok((first, None))
@@ -1309,7 +1309,7 @@ fn constraint_row(
                     (second, first)
                 };
                 locus_position(&point, entities)?;
-                if line.kind != None || !is_line(&line.entity, entities) {
+                if line.kind.is_some() || !is_line(&line.entity, entities) {
                     return Err("a midpoint carrier must be a line".into());
                 }
                 relations.push(SolvedRelation {
@@ -1450,7 +1450,7 @@ fn constraint_row(
                     };
                     if axis.is_none() {
                         for operand in [&first, &second] {
-                            if operand.kind == None
+                            if operand.kind.is_none()
                                 && (parameter(constraint, "halfSpace0").is_ok()
                                     || parameter(constraint, "halfSpace1").is_ok())
                                 && entities.iter().any(|e| {

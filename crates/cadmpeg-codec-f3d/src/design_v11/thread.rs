@@ -181,13 +181,11 @@ fn detail(
         unread.join(" or "),
     );
     if let Some(HelixHand::Elsewhere(other)) = helices {
-        let turns = match other {
-            Hand::Right => "right",
-            Hand::Left => "left",
-        };
-        text.push_str(&format!(
-            "; no helical face turns about the axis of its faces, and the fitting ones elsewhere are {turns}-handed"
-        ));
+        text.push_str("; no helical face turns about the axis of its faces, and the fitting ones elsewhere are ");
+        text.push_str(match other {
+            Hand::Right => "right-handed",
+            Hand::Left => "left-handed",
+        });
     }
     source.assume(F3dLossCode::ThreadDetailNative, text);
     hand
