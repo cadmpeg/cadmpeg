@@ -3,14 +3,16 @@
 
 pub(crate) const TERMINATOR: u16 = 1;
 pub(crate) const ASSEMBLY: u16 = 10;
-pub(crate) const INSTANCE: u16 = 11;
+/// An instance, `INSTANCE`.
+pub const INSTANCE: u16 = 11;
 /// A body, `BODY`.
 pub const BODY: u16 = 12;
 /// A shell, `SHELL`.
 pub const SHELL: u16 = 13;
 /// A face, `FACE`.
 pub const FACE: u16 = 14;
-pub(crate) const LOOP: u16 = 15;
+/// A loop, `LOOP`.
+pub const LOOP: u16 = 15;
 /// An edge, `EDGE`.
 pub const EDGE: u16 = 16;
 /// A fin, one use of an edge by a loop, `FIN`.
@@ -78,6 +80,10 @@ pub(crate) const UNICODE_VALUES: u16 = 98;
 pub(crate) const FIELD_NAMES: u16 = 99;
 pub(crate) const TRANSFORM: u16 = 100;
 pub(crate) const MEMBER_OF_GROUP: u16 = 91;
+/// A procedural surface of a named form, `PE_SURF`.
+pub const PE_SURF: u16 = 120;
+/// A procedural curve of a named form, `PE_CURVE`.
+pub const PE_CURVE: u16 = 130;
 /// A B-spline surface, `B_SURFACE`.
 pub const B_SURFACE: u16 = 124;
 pub(crate) const SURFACE_DATA: u16 = 125;
@@ -160,7 +166,7 @@ pub fn name(kind: u16) -> Option<&'static str> {
         TRANSFORM => "TRANSFORM",
         101 => "WORLD",
         102 => "KEY",
-        120 => "PE_SURF",
+        PE_SURF => "PE_SURF",
         121 => "INT_PE_DATA",
         122 => "EXT_PE_DATA",
         B_SURFACE => "B_SURFACE",
@@ -168,7 +174,7 @@ pub fn name(kind: u16) -> Option<&'static str> {
         NURBS_SURF => "NURBS_SURF",
         KNOT_MULT => "KNOT_MULT",
         KNOT_SET => "KNOT_SET",
-        130 => "PE_CURVE",
+        PE_CURVE => "PE_CURVE",
         TRIMMED_CURVE => "TRIMMED_CURVE",
         B_CURVE => "B_CURVE",
         CURVE_DATA => "CURVE_DATA",

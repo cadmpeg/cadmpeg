@@ -947,7 +947,7 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.thread_values, |held| {
             span.contains(&held.at)
         })
-        .copied()
+        .cloned()
     }
 
     /// The fixed face of the last object of the flat pattern `name`. A lane writes one object of it
@@ -969,6 +969,16 @@ impl ExactProfiles {
             .map(|(_, edge)| edge.as_ref())
             .collect::<Option<Vec<_>>>()?;
         (!edges.is_empty()).then_some(edges)
+    }
+
+    /// The hem edge chains that start in `span` of the lane `lane`, in stream order.
+    pub(crate) fn hem_chains(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, crate::carchive::references::Named)] {
+        let chains = self.slice(lane, |walk| &walk.hem_chains);
+        in_span(chains, span, |(start, _), at| *start < at)
     }
 
     pub(crate) fn thread(

@@ -4,7 +4,7 @@
 
 use crate::test_support::mesh_design_fixture::{
     f3d_with_mesh_bodies, f3d_with_mesh_bodies_and_inline_mesh, f3d_with_textured_mesh, BodyScene,
-    BodyScope, MeshBodyCase,
+    BodyScope, FaceGroupPrologue, MeshBodyCase,
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
 
@@ -250,7 +250,7 @@ fn a_mesh_import_keeps_the_mesh_of_a_body_that_a_face_group_scope_names() {
         ..MeshBodyCase::imported(size)
     };
     let grouped = |size, before| MeshBodyCase {
-        face_groups: true,
+        face_groups: Some(FaceGroupPrologue::TenZeros),
         ..earlier(size, before)
     };
     let reduced = MeshBodyCase {
@@ -260,6 +260,10 @@ fn a_mesh_import_keeps_the_mesh_of_a_body_that_a_face_group_scope_names() {
     for cases in [
         &[grouped(2.0, 3.0)][..],
         &[reduced][..],
+        &[MeshBodyCase {
+            face_groups: Some(FaceGroupPrologue::Marked),
+            ..grouped(2.0, 3.0)
+        }][..],
         &[
             MeshBodyCase::imported(2.0),
             grouped(3.0, 4.0),

@@ -50,11 +50,20 @@ fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperati
     }))
 }
 
+/// The solved plane of `scope` in the component of its inputs.
 pub(super) fn work_plane(
     scope: &DesignParameterScope,
     tolerances: &Tolerances,
 ) -> Option<PlaneValue> {
     Frame::from(scope.work_plane_transform()?).plane(tolerances)
+}
+
+/// The solved plane of `scope` in the component that owns it.
+pub(super) fn component_plane(
+    scope: &DesignParameterScope,
+    tolerances: &Tolerances,
+) -> Option<PlaneValue> {
+    Frame::from(scope.work_plane_component_transform()?).plane(tolerances)
 }
 
 pub(super) fn joint_origin(
@@ -177,7 +186,7 @@ fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static 
     })())
 }
 
-fn offset_parent_witness(
+pub(super) fn offset_parent_witness(
     plane: &PlaneValue,
     distance: f64,
 ) -> Option<cadmpeg_ir::design::selection::Witness> {
@@ -251,19 +260,27 @@ fn offset_recipe_parent_record(source: &Source<'_>) -> Option<u32> {
     source
         .read
         .sole_type(&stream, path)
-        .is_some_and(cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe)
+        .is_some_and(
+            cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe_of_any_version,
+        )
         .then_some(path)
 }
 
 fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<OrderedSelection> {
     use cadmpeg_ir::design::selection::PickTarget;
     let value = offset_value(source, distance)?;
-    let witness =
-        offset_parent_witness(&work_plane(source.scope, &source.read.tolerances)?, value)?;
-    let mut pick = match offset_recipe_parent_record(source) {
-        Some(record) => read::named(PickTarget::Native { within: None }, record),
-        None => Picked::new(PickTarget::Native { within: None }),
+    let tolerances = &source.read.tolerances;
+    let (plane, mut pick) = match offset_recipe_parent_record(source) {
+        Some(record) => (
+            work_plane(source.scope, tolerances)?,
+            read::named(PickTarget::Native { within: None }, record),
+        ),
+        None => (
+            component_plane(source.scope, tolerances)?,
+            Picked::new(PickTarget::Native { within: None }),
+        ),
     };
+    let witness = offset_parent_witness(&plane, value)?;
     pick.witness = Some(witness);
     source.mark(
         "value.element.value.inputs.0.reference.value.picks.value.0.witness",
@@ -330,7 +347,7 @@ pub(super) fn selected_plane(
     if !source.read.precedes_if_ordered(&id, source.feature) {
         return None;
     }
-    let frame = work_plane(plane, &source.read.tolerances)?;
+    let frame = component_plane(plane, &source.read.tolerances)?;
     let mut pick = source.read.datum(plane)?;
     if plane.product_owner != source.scope.product_owner {
         pick.context = source.read.datum_context(plane, source.component);
@@ -1227,7 +1244,7 @@ fn lacks_edge_list(source: &Source<'_>) -> bool {
 
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
-    let resolved = work_plane(scope, &source.read.tolerances);
+    let resolved = component_plane(scope, &source.read.tolerances);
     if resolved.is_none() {
         scope.work_plane_construction()?;
         source.unstated("the stored frame of the plane");

@@ -1220,6 +1220,66 @@ fn a_given_up_container_part_names_the_partition_of_its_configuration() {
 }
 
 #[test]
+fn a_partition_without_content_is_given_up_beside_the_bodies_of_a_component() {
+    let mut records = crate::test_support::parasolid::entity51(1, 10, 0, &[]);
+    records.extend([0; 8]);
+    let partition = |body: &[u8]| parasolid_with_body("partition body", "SCH_SW_33103_11000", body);
+    let mut source = outer_header();
+    source.extend(make_block(
+        0x20,
+        "Contents/Config-0-Partition",
+        &partition(&records),
+    ));
+    source.extend(make_block(
+        0x20,
+        "Attachments/Config-0_caBodyPartition_00000000000000a1",
+        &partition(&triangle_body()),
+    ));
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
+    let mut scan = container::scan(&ctx, root).unwrap();
+    let scan = super::super::ScannedPart::Owned(&mut scan);
+    let changed = scan
+        .sections()
+        .filter(|section| {
+            section
+                .name()
+                .is_some_and(|name| container::component_body_section(name).is_some())
+        })
+        .map(container::Section::site_key)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(changed.len(), 1);
+    let placed = crate::assembly::ComponentSites {
+        changed: Some(changed),
+        ..Default::default()
+    };
+    let classification = crate::dialect::classify_layers(&scan).unwrap();
+    let streams = super::super::active_body_streams(&scan);
+    assert_eq!(streams.len(), 1);
+
+    let mut given_up = Vec::new();
+    let (decoded, _) = super::super::try_decode_brep(
+        &ctx,
+        &scan,
+        &streams,
+        &placed,
+        &classification,
+        &mut Vec::new(),
+        &mut given_up,
+    )
+    .unwrap()
+    .expect("the bodies of the component");
+
+    assert_eq!(decoded.brep.bodies.len(), 1);
+    assert_eq!(given_up.len(), 1);
+    assert_eq!(
+        decoded.given_up_partitions,
+        std::collections::BTreeSet::from([0])
+    );
+}
+
+#[test]
 fn a_given_up_active_partition_states_no_body_of_the_active_configuration() {
     let a = mint::<cadmpeg_ir::ids::BodyId>("test:model:body#a");
     let b = mint::<cadmpeg_ir::ids::BodyId>("test:model:body#b");

@@ -837,7 +837,8 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             if !has_work {
                 continue;
             }
-            let key = key_of(body_id, &instance.placement);
+            let transform = instance.placement.or_from_origins();
+            let key = key_of(body_id, &transform);
             if let std::collections::hash_map::Entry::Vacant(entry) = seen_keys.entry(key) {
                 let items =
                     selection_for_body.needed_faces.len() + selection_for_body.needed_edges.len();
@@ -851,7 +852,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                     )
                 })?;
                 entry.insert(unique_keys.len());
-                unique_keys.push((key, instance.placement));
+                unique_keys.push((key, transform));
             }
         }
 
@@ -899,7 +900,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
 
         for instance in &enumerated {
             let body_id = instance.body.as_str();
-            let key = key_of(body_id, &instance.placement);
+            let key = key_of(body_id, &instance.placement.or_from_origins());
             let Some(&index) = seen_keys.get(&key) else {
                 continue;
             };
@@ -910,6 +911,8 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                     .iter()
                     .map(|id| id.as_str().to_owned())
                     .collect(),
+                unstated_placement: (instance.placement.unstated())
+                    .map(|occurrence| occurrence.as_str().to_owned()),
             };
             let mut bodies = template.body_out.clone();
             for row in &mut bodies {

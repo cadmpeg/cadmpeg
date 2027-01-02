@@ -1738,18 +1738,20 @@ fn a_chart_point_searches_the_blend_grid_once_for_all_its_seeds() {
             let budget = || GeometryWorkBudget::from_context(ctx, usize::MAX);
             let samples = || WorkBudget::new(usize::MAX);
             let (done, work) = work_charged(|| {
-                complete_support_uv_with_budget_and_endpoint_witnesses(
-                    &mut ir.clone(),
-                    &pending,
-                    (&samples(), &budget()),
-                    (&samples(), &budget()),
-                    SupportUvCompletionScope {
-                        raises: &CompletionLedger::default(),
-                        endpoint_witnesses: &mut std::collections::BTreeMap::new(),
-                        lane_work: SupportUvLaneWork::default(),
-                        workers: 1,
-                    },
-                )
+                let geometry = budget();
+                geometry.with_workers(1, || {
+                    complete_support_uv_with_budget_and_endpoint_witnesses(
+                        &mut ir.clone(),
+                        &pending,
+                        (&samples(), &geometry),
+                        (&samples(), &budget()),
+                        SupportUvCompletionScope {
+                            raises: &CompletionLedger::default(),
+                            endpoint_witnesses: &mut std::collections::BTreeMap::new(),
+                            lane_work: SupportUvLaneWork::default(),
+                        },
+                    )
+                })
             });
             done.unwrap();
             work

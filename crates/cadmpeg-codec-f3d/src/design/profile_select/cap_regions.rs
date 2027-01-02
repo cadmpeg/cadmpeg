@@ -59,7 +59,7 @@ use cadmpeg_ir::numeric::planar::{
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::region_outline::without_shared;
-use super::ResolvedProfileSelection;
+use super::{linked_transition_state, ResolvedProfileSelection};
 use crate::design::geometry::elliptical_arcs::EllipticalArcs;
 use crate::design::geometry::{
     atomic_regions_with, atomic_sketch_regions, boundary_use_carrier, boundary_use_samples,
@@ -70,8 +70,8 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::{sole_owners, KeyedRows, Several};
 use cadmpeg_f3d_native::history_records::states::unique_history_state;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCone, AsmHistoricalCurveAxis,
-    AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
+    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCone,
+    AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
     AsmHistoricalTransition, AsmHistory,
 };
@@ -1764,17 +1764,23 @@ fn polyline_slack(points: &[Point2]) -> f64 {
 
 struct Step<'a> {
     histories: &'a [AsmHistory],
+    history: &'a AsmHistory,
+    state: &'a AsmDeltaState,
     after: std::sync::Arc<AsmHistoricalTopology>,
     transition: &'a AsmHistoricalTransition,
 }
 
 impl<'a> Step<'a> {
+    /// The transition into the state `state_id`, which starts at the state
+    /// `previous` or after states that change nothing since.
     fn of(histories: &'a [AsmHistory], (state_id, previous): (i64, i64)) -> Option<Self> {
-        let (history, state) = unique_history_state(histories, state_id)?;
+        let (history, state) = linked_transition_state(histories, state_id, previous)?;
         let after = history.topology(state)?;
         let transition = state.transition.as_ref()?;
-        (transition.previous_state_id == Some(previous)).then_some(Self {
+        Some(Self {
             histories,
+            history,
+            state,
             after,
             transition,
         })
@@ -1786,6 +1792,22 @@ impl<'a> Step<'a> {
         history.topology(state)
     }
 
+    /// The topologies before and after the transition, with the boxes of their
+    /// faces and edges.
+    fn pair_with_envelopes(
+        &self,
+    ) -> Option<(
+        std::sync::Arc<AsmHistoricalTopology>,
+        std::sync::Arc<AsmHistoricalTopology>,
+    )> {
+        let previous = self.transition.previous_state_id?;
+        let (history, before) = unique_history_state(self.histories, previous)?;
+        if !std::ptr::eq(history, self.history) {
+            return None;
+        }
+        history.topology_pair_with_envelopes(before, self.state)
+    }
+
     fn changed_planes_with_gaps(
         &self,
         before: &AsmHistoricalTopology,
@@ -1795,22 +1817,6 @@ impl<'a> Step<'a> {
         let faces = &self.transition.topology.faces;
         changed_planes_with_gaps(sketch, (before, &self.after), faces, tolerance)
     }
-}
-
-fn unique_state_pair_with_envelopes(
-    histories: &[AsmHistory],
-    before_state_id: i64,
-    after_state_id: i64,
-) -> Option<(
-    std::sync::Arc<AsmHistoricalTopology>,
-    std::sync::Arc<AsmHistoricalTopology>,
-)> {
-    let (before_history, before_state) = unique_history_state(histories, before_state_id)?;
-    let (after_history, after_state) = unique_history_state(histories, after_state_id)?;
-    if !std::ptr::eq(before_history, after_history) {
-        return None;
-    }
-    after_history.topology_pair_with_envelopes(before_state, after_state)
 }
 
 struct CoedgesByEdge<'a> {

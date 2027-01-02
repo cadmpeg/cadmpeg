@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod component_bodies;
 mod document_links;
 mod flexible;
 mod flexible_shape;

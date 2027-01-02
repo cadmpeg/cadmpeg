@@ -51,9 +51,16 @@ pub(crate) struct Plan {
     pub(crate) unresolved: usize,
     pub(crate) unresolved_details: Vec<super::UnresolvedAppearanceBinding>,
     pub(crate) assumed: Vec<super::AssumedFaceTarget>,
+    /// The features whose colour no face can take: the scope has none of their faces, or each
+    /// stores a colour.
+    pub(crate) settled_sources: BTreeSet<FeatureSourceId>,
+    /// The colours that are taken from a display state that the stream does not state as shown.
+    pub(crate) assumed_states: Vec<String>,
+    /// The texture images that faces lack, which have the colour below the image.
+    pub(crate) images: Vec<String>,
 }
 
-fn named_configuration<'a>(
+pub(super) fn named_configuration<'a>(
     configurations: &'a [Configuration],
     key: &str,
 ) -> Option<&'a Configuration> {
@@ -122,7 +129,7 @@ pub(super) fn selected_bodies(
         .map(|bodies| bodies.iter().cloned().collect()))
 }
 
-fn faces_of_bodies(geometry: &Topology, bodies: &BTreeSet<BodyId>) -> BTreeSet<FaceId> {
+pub(super) fn faces_of_bodies(geometry: &Topology, bodies: &BTreeSet<BodyId>) -> BTreeSet<FaceId> {
     geometry
         .faces_of_bodies(|body| bodies.contains(body))
         .map(|face| face.id.clone())
@@ -344,7 +351,7 @@ fn appearance_face(
     }
 }
 
-fn bump_unresolved(plan: &mut Plan, by: usize) {
+pub(super) fn bump_unresolved(plan: &mut Plan, by: usize) {
     if let Some(next) = plan.unresolved.checked_add(by) {
         plan.unresolved = next;
     } else {
@@ -371,13 +378,73 @@ fn unresolved_face_scope(
         });
 }
 
-#[derive(Clone)]
-struct FeatureFaces {
-    resolved: BTreeSet<FaceId>,
-    uncertain: BTreeSet<FaceId>,
+#[derive(Clone, Default)]
+pub(super) struct FeatureFaces {
+    pub(super) resolved: BTreeSet<FaceId>,
+    pub(super) uncertain: BTreeSet<FaceId>,
 }
 
-fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<FeatureFaces> {
+/// The faces that the feature made and those that its object can name. `None` where the feature made
+/// no face, or where it or its object is not unique.
+pub(super) fn feature_faces(
+    inputs: &Inputs<'_>,
+    source: u32,
+    timestamp: u32,
+) -> Option<FeatureFaces> {
+    let object = feature_object(inputs, source)?;
+    let faces: BTreeSet<_> = inputs
+        .faces
+        .iter()
+        .filter(|identity| {
+            identity.values.get(1) == Some(&source) && identity.values.get(2) == Some(&timestamp)
+        })
+        .map(|identity| identity.target.clone())
+        .collect();
+    (!faces.is_empty()).then(|| FeatureFaces {
+        uncertain: object.other_faces(inputs, &faces),
+        resolved: faces,
+    })
+}
+
+/// The faces that the object of a feature without a face of its own can name. `None` where the
+/// feature or its object is not unique.
+pub(super) fn faces_of_others(inputs: &Inputs<'_>, source: u32) -> Option<FeatureFaces> {
+    let resolved = BTreeSet::new();
+    let uncertain = feature_object(inputs, source)?.other_faces(inputs, &resolved);
+    Some(FeatureFaces {
+        resolved,
+        uncertain,
+    })
+}
+
+/// The producers and timestamps of the faces that the one object of a feature names.
+struct FeatureObject {
+    uncertain_sources: BTreeSet<(u32, u32)>,
+    unsupported_path: bool,
+}
+
+impl FeatureObject {
+    fn other_faces(&self, inputs: &Inputs<'_>, faces: &BTreeSet<FaceId>) -> BTreeSet<FaceId> {
+        inputs
+            .faces
+            .iter()
+            .filter(|identity| {
+                !faces.contains(&identity.target)
+                    && (self.unsupported_path
+                        || identity
+                            .values
+                            .get(1)
+                            .zip(identity.values.get(2))
+                            .is_some_and(|(source, timestamp)| {
+                                self.uncertain_sources.contains(&(*source, *timestamp))
+                            }))
+            })
+            .map(|identity| identity.target.clone())
+            .collect()
+    }
+}
+
+fn feature_object(inputs: &Inputs<'_>, source: u32) -> Option<FeatureObject> {
     let candidates = inputs
         .histories
         .iter()
@@ -399,14 +466,6 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
     let [object] = objects.as_slice() else {
         return None;
     };
-    let faces: BTreeSet<_> = inputs
-        .faces
-        .iter()
-        .filter(|identity| {
-            identity.values.get(1) == Some(&source) && identity.values.get(2) == Some(&timestamp)
-        })
-        .map(|identity| identity.target.clone())
-        .collect();
     let mut uncertain_sources = BTreeSet::new();
     let mut unsupported_path = false;
     for class in crate::tessellation::class_intervals(object)
@@ -438,31 +497,34 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
         }
         unsupported_path |= paths == 0;
     }
-    let uncertain = inputs
-        .faces
-        .iter()
-        .filter(|identity| {
-            !faces.contains(&identity.target)
-                && (unsupported_path
-                    || identity
-                        .values
-                        .get(1)
-                        .zip(identity.values.get(2))
-                        .is_some_and(|(source, timestamp)| {
-                            uncertain_sources.contains(&(*source, *timestamp))
-                        }))
-        })
-        .map(|identity| identity.target.clone())
-        .collect();
-    (!faces.is_empty()).then_some(FeatureFaces {
-        resolved: faces,
-        uncertain,
+    Some(FeatureObject {
+        uncertain_sources,
+        unsupported_path,
+    })
+}
+
+pub(super) fn sections<'a>(scan: &'a ContainerScan<'_>) -> impl Iterator<Item = Section<'a>> {
+    scan.sections().filter(|section| {
+        matches!(
+            section.name(),
+            Some("ThirdPtyStore/VisualStates" | "ThirdPtyStore/VisualStates__ZLB")
+        )
     })
 }
 
 pub(crate) fn resolve(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
+    inputs: Inputs<'_>,
+) -> Result<Plan, CodecError> {
+    super::component_colours::resolve(ctx, scan, inputs)
+}
+
+/// The colours that a search for appearance records finds in `sections`, for the streams that
+/// [`super::component_colours`] does not read.
+pub(super) fn search(
+    ctx: &DecodeContext<'_>,
+    sections: &[Section<'_>],
     inputs: Inputs<'_>,
 ) -> Result<Plan, CodecError> {
     let mut plan = Plan::default();
@@ -472,12 +534,7 @@ pub(crate) fn resolve(
         .filter_map(|identity| Some((*identity.values.get(1)?, *identity.values.get(2)?)))
         .collect();
     let mut feature_cache = BTreeMap::<(u32, u32), Option<FeatureFaces>>::new();
-    for section in scan.sections().filter(|section| {
-        matches!(
-            section.name(),
-            Some("ThirdPtyStore/VisualStates" | "ThirdPtyStore/VisualStates__ZLB")
-        )
-    }) {
+    for &section in sections {
         let bytes = section.payload();
         let classes = crate::tessellation::class_intervals(bytes);
         let Some(bodies) = selected_bodies(ctx, bytes, &inputs.read.configurations)? else {
@@ -587,6 +644,7 @@ pub(crate) fn resolve(
                                 plan.assumed.push(super::AssumedFaceTarget {
                                     owner_class: class.name.clone(),
                                     identity,
+                                    reason: super::NO_STORED_COLOUR,
                                     source_offset: at,
                                     packed_hex: definition.packed_hex.clone(),
                                 });
@@ -705,7 +763,7 @@ pub(crate) fn resolve(
                             Some(faces.resolved)
                         })
                     }
-                    Layer::Face => None,
+                    Layer::Face | Layer::Thread => None,
                 };
                 if let Some(targets) = targets {
                     for target in targets.intersection(&scope) {

@@ -462,6 +462,31 @@ fn detect_bytes(bytes: &[u8]) -> Confidence {
 }
 
 #[test]
+fn a_drawing_counts_the_constituents_of_a_stream_where_none_reads() {
+    let bytes = build_cfb(
+        [0; 16],
+        &[
+            ("STEP_DATA", SAMPLE_DRAWING_STEP.as_bytes()),
+            ("CONSTITUENTS", &framed_be16("no reference")),
+        ],
+        &[],
+    );
+    let result = AlibreCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap();
+    let unread = crate::loss::AlibreLossCode::DrawingStreamUnread.kind();
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == unread)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn ad_drw_with_step_prop_version_and_constituents_inspects_and_decodes_cleanly() {
     let version = version_stream("/work/bracket_drw", DRW_GUID, 3);
     let props = sample_drawing_prop_data();

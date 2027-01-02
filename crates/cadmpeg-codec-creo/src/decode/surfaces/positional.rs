@@ -826,10 +826,7 @@ fn admit_ruled_arc_z_rail(
 ) -> Result<CurveId, cadmpeg_core::CodecError> {
     let surface_id = record.surface_id;
     let body_offset = record.body_offset;
-    let curve_id = crate::identity::compose_checked::<CurveId>(
-        &crate::identity::VISIBGEOM_RULED_RAIL,
-        format_args!("{surface_id}:{rail_index}"),
-    )?;
+    let curve_id = crate::identity::ruled_rail(surface_id, rail_index)?;
     let geometry = ruled_rail_geometry(rail, range)?;
     let parameter_range =
         cadmpeg_ir::scalar::IncreasingParameterInterval::new(range).ok_or_else(|| {

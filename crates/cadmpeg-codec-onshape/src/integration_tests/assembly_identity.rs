@@ -45,6 +45,27 @@ fn default_configuration_and_pinned_microversion_share_one_product() {
     assert_eq!(parts(&model), 1);
 }
 #[test]
+fn a_mirrored_occurrence_keeps_its_stored_matrix() {
+    let mut mirrored = definition();
+    mirrored["rootAssembly"]["occurrences"][1]["transform"] =
+        json!([-1.0, 0.0, 0.0, 0.01, 0.0, 1.0, 0.0, 0.02, 0.0, 0.0, 1.0, 0.03, 0.0, 0.0, 0.0, 1.0]);
+    let (model, _) = read(mirrored);
+    let mirror = [
+        [-1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 20.0],
+        [0.0, 0.0, 1.0, 30.0],
+    ];
+    assert!(model
+        .ir
+        .model
+        .occurrences
+        .iter()
+        .any(|occurrence| occurrence
+            .transform
+            .is_some_and(|transform| transform.affine_rows() == mirror)));
+}
+
+#[test]
 fn assembly_decode_keeps_the_nested_source_layers() {
     let (model, _) = read(definition());
     assert!(model

@@ -480,7 +480,7 @@ fn parse_legacy_doc_header(
 }
 
 fn read_fixed_utf16(
-    _ctx: &DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     offset: Option<usize>,
     room: usize,
@@ -494,7 +494,7 @@ fn read_fixed_utf16(
     let Some(slice) = bytes.get(start..end) else {
         return Ok(String::new());
     };
-    cadmpeg_core::decode::utf16le_lossy_text(slice, room / 2, true)
+    ctx.utf16le_kept_text(slice, room / 2, true)
 }
 
 /// Name table decoded from type 55 records.
@@ -1051,7 +1051,7 @@ fn parse_name_list(
                 return Ok(());
             }
             retain_name_entry(ctx, len)?;
-            let text = cadmpeg_core::decode::utf16le_lossy_text(text_bytes, len / 2, false)?;
+            let text = ctx.utf16le_kept_text(text_bytes, len / 2, false)?;
             if text.len() > len {
                 ctx.retain_bytes(u64_from_index(text.len().abs_diff(len)), "vwx.name-entry")?;
             }
@@ -1116,7 +1116,7 @@ fn parse_name_list(
                 return Ok(());
             }
             retain_name_entry(ctx, len)?;
-            let text = cadmpeg_core::decode::utf16le_lossy_text(text_bytes, len / 2, false)?;
+            let text = ctx.utf16le_kept_text(text_bytes, len / 2, false)?;
             if text.len() > len {
                 ctx.retain_bytes(u64_from_index(text.len().abs_diff(len)), "vwx.name-entry")?;
             }
@@ -1351,7 +1351,7 @@ fn parse_layer(
             let Some(text_bytes) = cursor.take(len) else {
                 break;
             };
-            *slot = cadmpeg_core::decode::utf16le_lossy_text(text_bytes, len / 2, false)?;
+            *slot = ctx.utf16le_kept_text(text_bytes, len / 2, false)?;
         }
         let [first, second, third] = texts;
         (first, second, third, false)
