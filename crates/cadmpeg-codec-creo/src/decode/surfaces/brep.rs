@@ -2,6 +2,7 @@
 //! Native B-rep transfer and FC05 cap-pair cylinders.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::points_agree_within;
@@ -1063,8 +1064,12 @@ fn retain_body_topology(
             unowned_faces,
         )
     });
-    let mut kept_components = Vec::with_capacity(admitted_components.len());
-    let mut kept_specs = Vec::with_capacity(body_components.len());
+    let mut kept_components = Vec::new();
+    // discarded-value: best-effort preallocation; pushes below preserve behavior
+    let _ = kept_components.try_reserve_exact(admitted_components.len());
+    let mut kept_specs = Vec::new();
+    // discarded-value: best-effort preallocation; pushes below preserve behavior
+    let _ = kept_specs.try_reserve_exact(body_components.len());
     for (component, spec) in admitted_components
         .iter()
         .copied()
@@ -2290,7 +2295,10 @@ fn ordered_sampled_chart_face_loops<'a>(
     loops: &[&'a crate::topology::Loop],
     boundary: &FaceBoundary<'_>,
 ) -> Result<Option<Vec<&'a crate::topology::Loop>>, cadmpeg_core::CodecError> {
-    let mut polygons = Vec::with_capacity(loops.len());
+    let mut polygons = Vec::new();
+    polygons
+        .try_reserve_exact(loops.len())
+        .map_err(|_| cadmpeg_core::CodecError::malformed("brep loop polygon allocation failed"))?;
     for lp in loops {
         let polygon = match sampled_chart_loop_polygon(ctx, lp, boundary)? {
             Some(polygon) => Some(polygon),
@@ -2699,7 +2707,9 @@ fn proved_chord_arc_loop(
         })
         .collect::<Option<Vec<_>>>()?;
     let line_point = world_uv[line_index][0];
-    let mut inscribed = Vec::with_capacity(circle_points.len().checked_add(1)?);
+    let inscribed_cap = circle_points.len().checked_add(1)?;
+    let mut inscribed = Vec::new();
+    inscribed.try_reserve_exact(inscribed_cap).ok()?;
     if circle_index == 0 {
         inscribed.extend(circle_points);
         inscribed.push(line_point);
@@ -2723,7 +2733,9 @@ fn proved_chord_arc_loop(
             Some([uv.u, uv.v])
         })
         .collect::<Option<Vec<_>>>()?;
-    let mut circumscribed = Vec::with_capacity(tangent_points.len().checked_add(2)?);
+    let circumscribed_cap = tangent_points.len().checked_add(2)?;
+    let mut circumscribed = Vec::new();
+    circumscribed.try_reserve_exact(circumscribed_cap).ok()?;
     circumscribed.push(arc_start);
     circumscribed.extend(tangent_points);
     circumscribed.push(arc_end);
@@ -2907,7 +2919,10 @@ fn disjoint_native_parameter_regions<'a>(
     if loops.len() < 2 {
         return Ok(None);
     }
-    let mut polygons = Vec::with_capacity(loops.len());
+    let mut polygons = Vec::new();
+    polygons
+        .try_reserve_exact(loops.len())
+        .map_err(|_| cadmpeg_core::CodecError::malformed("brep loop polygon allocation failed"))?;
     for lp in loops {
         let polygon = match native_parameter_loop_polygon(ctx, lp, boundary)? {
             Some(stored) if stored.polygon.len() == 2 && stored.conservative.is_none() => {

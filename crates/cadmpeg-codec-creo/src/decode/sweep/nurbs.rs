@@ -2,6 +2,7 @@
 //! B-spline basis, interpolation, extruded NURBS helpers, and tabulated-cylinder directrices.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use super::super::holes::placement::ExtrusionSpan;
 use super::super::sketch::intersect::{section_point_in_model, section_xyz_in_model};
@@ -500,7 +501,8 @@ fn rational_arc_u_profile(u_bounds: [f64; 2]) -> Option<RationalArcProfile> {
         .checked_mul(2)
         .and_then(|count| count.checked_add(1))?;
     let u_knot_count = u_count.checked_add(3)?;
-    let mut u_knots = Vec::with_capacity(u_knot_count);
+    let mut u_knots = Vec::new();
+    u_knots.try_reserve_exact(u_knot_count).ok()?;
     u_knots.extend([u0, u0, u0]);
     for segment in 1..segments {
         let segment_f64 = f64::from(u16::try_from(segment).ok()?);
@@ -510,7 +512,8 @@ fn rational_arc_u_profile(u_bounds: [f64; 2]) -> Option<RationalArcProfile> {
     }
     u_knots.extend([u1, u1, u1]);
 
-    let mut u_profile = Vec::with_capacity(u_count);
+    let mut u_profile = Vec::new();
+    u_profile.try_reserve_exact(u_count).ok()?;
     for segment in 0..segments {
         let segment_f64 = f64::from(u16::try_from(segment).ok()?);
         let start_angle = u0 + segment_f64 * delta;
@@ -555,8 +558,14 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     {
         return Ok(None);
     }
-    let mut radials = Vec::with_capacity(station_count);
-    let mut perp_vectors = Vec::with_capacity(station_count);
+    let mut radials = Vec::new();
+    if radials.try_reserve_exact(station_count).is_err() {
+        return Ok(None);
+    }
+    let mut perp_vectors = Vec::new();
+    if perp_vectors.try_reserve_exact(station_count).is_err() {
+        return Ok(None);
+    }
     for index in 0..station_count {
         let radial = sub(carrier.pnt_points[index], carrier.ctr_points[index]);
         let Some(t_hat) = normalize(carrier.tan_points[index]) else {
@@ -607,10 +616,19 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     }
     let v_count = c_controls.len();
 
-    let mut pole_rows = Vec::with_capacity(u_count);
-    let mut weight_rows = Vec::with_capacity(u_count);
+    let mut pole_rows = Vec::new();
+    if pole_rows.try_reserve_exact(u_count).is_err() {
+        return Ok(None);
+    }
+    let mut weight_rows = Vec::new();
+    if weight_rows.try_reserve_exact(u_count).is_err() {
+        return Ok(None);
+    }
     for (weight, coeff_r, coeff_b) in u_profile {
-        let mut row = Vec::with_capacity(v_count);
+        let mut row = Vec::new();
+        if row.try_reserve_exact(v_count).is_err() {
+            return Ok(None);
+        }
         for index in 0..v_count {
             let point = add(
                 c_controls[index],
@@ -710,7 +728,8 @@ fn normalized_hermite_knots(
     if !span.is_finite() || span <= 0.0 {
         return None;
     }
-    let mut knots = Vec::with_capacity(spline.params.len());
+    let mut knots = Vec::new();
+    knots.try_reserve_exact(spline.params.len()).ok()?;
     for (index, &value) in spline.params.iter().enumerate() {
         let u = if index == 0 {
             0.0
@@ -737,8 +756,10 @@ fn hermite_bezier_poles_and_knots(
     }
     let pole_capacity = segments.checked_mul(3)?.checked_add(1)?;
     let knot_capacity = segments.checked_mul(3)?.checked_add(5)?;
-    let mut poles = Vec::with_capacity(pole_capacity);
-    let mut knots = Vec::with_capacity(knot_capacity);
+    let mut poles = Vec::new();
+    poles.try_reserve_exact(pole_capacity).ok()?;
+    let mut knots = Vec::new();
+    knots.try_reserve_exact(knot_capacity).ok()?;
     knots.extend([stations[0], stations[0], stations[0], stations[0]]);
     for seg in 0..segments {
         let next_seg = seg.checked_add(1)?;
@@ -804,10 +825,13 @@ pub(in crate::decode) fn legacy_revolved_spline_nurbs_surface(
         return Ok(None);
     };
     let v_count = v_poles.len();
-    let mut pole_rows = Vec::with_capacity(u_count);
-    let mut weight_rows = Vec::with_capacity(u_count);
+    let mut pole_rows = Vec::new();
+    pole_rows.try_reserve_exact(u_count).ok()?;
+    let mut weight_rows = Vec::new();
+    weight_rows.try_reserve_exact(u_count).ok()?;
     for (weight, cos_u, sin_u) in u_profile {
-        let mut row = Vec::with_capacity(v_count);
+        let mut row = Vec::new();
+        row.try_reserve_exact(v_count).ok()?;
         for pole in &v_poles {
             let local = [
                 pole[0] * cos_u - pole[1] * sin_u,
@@ -845,7 +869,8 @@ pub(in crate::decode) fn legacy_tabulated_cylinder_nurbs_surface(
     }
     let stations = normalized_hermite_knots(directrix)?;
     let (poles, u_knots) = hermite_bezier_poles_and_knots(directrix, &stations)?;
-    let mut pole_rows = Vec::with_capacity(poles.len());
+    let mut pole_rows = Vec::new();
+    pole_rows.try_reserve_exact(poles.len()).ok()?;
     for pole in poles {
         let start = transform_frame_point(frame, [pole[0], pole[1], pole[2] + v0])?;
         let end = transform_frame_point(frame, [pole[0], pole[1], pole[2] + v1])?;
@@ -875,7 +900,8 @@ pub(in crate::decode) fn legacy_ruled_spline_nurbs_surface(
     let mut merged = normalized_hermite_knots(first)?;
     merged.extend(normalized_hermite_knots(second)?);
     merged.sort_by(f64::total_cmp);
-    let mut stations = Vec::with_capacity(merged.len());
+    let mut stations = Vec::new();
+    stations.try_reserve_exact(merged.len()).ok()?;
     for knot in merged {
         if stations
             .last()
@@ -894,7 +920,8 @@ pub(in crate::decode) fn legacy_ruled_spline_nurbs_surface(
     if poles_1.len() != poles_2.len() {
         return None;
     }
-    let mut pole_rows = Vec::with_capacity(poles_1.len());
+    let mut pole_rows = Vec::new();
+    pole_rows.try_reserve_exact(poles_1.len()).ok()?;
     for (p1, p2) in poles_1.into_iter().zip(poles_2) {
         let blend = |v: f64| std::array::from_fn(|c| (1.0 - v) * p1[c] + v * p2[c]);
         let start = transform_frame_point(frame, blend(v0))?;

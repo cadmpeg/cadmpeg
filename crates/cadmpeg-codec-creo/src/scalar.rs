@@ -2,6 +2,7 @@
 //! PSB scalar forms with context-independent IEEE-754 mappings.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub(crate) mod sheet_frames;
 pub(crate) mod sweep;
@@ -3304,7 +3305,8 @@ pub(crate) fn decode_spline_frame_scalar_slots_prefix(
     count: usize,
 ) -> Option<(Vec<f64>, usize)> {
     let mut view = View::over_retained(body);
-    let mut values = Vec::with_capacity(count.min(body.len()));
+    let mut values = Vec::new();
+    values.try_reserve_exact(count.min(body.len())).ok()?;
     while values.len() < count {
         let cursor = view.read_len();
         let head = view.u8()?;
@@ -3316,7 +3318,8 @@ pub(crate) fn decode_spline_frame_scalar_slots_prefix(
                 if next > count {
                     return None;
                 }
-                values.resize(next, previous);
+                values.try_reserve(repeat).ok()?;
+                values.extend((0..repeat).map(|_| previous));
             }
             0x00 => {
                 if let Some((value, end)) = decode_old_constant_override(body, cursor) {
