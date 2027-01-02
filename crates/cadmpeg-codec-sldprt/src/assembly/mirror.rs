@@ -31,7 +31,6 @@ use crate::carchive::rules::frame::stored_frame;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 use crate::stored::millimetres;
-use cadmpeg_core::mfc_string::text_range;
 
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
@@ -106,20 +105,8 @@ fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)>
 /// declaration ends at `at`: a name tag, the name, a zero u32, a flag u32,
 /// and the identifier. The third value is the end of the identifier.
 fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
-    let text = text_range(bytes, at.checked_add(2)?)?;
-    let after = text.end;
-    let raw = bytes.get(text)?;
-    let chunks = raw.chunks_exact(2);
-    if !chunks.remainder().is_empty() {
-        return None;
-    }
-    let mut view = View::over_retained(raw);
-    let units: Vec<u16> = (0..chunks.len())
-        .map(|_| view.u16_le())
-        .collect::<Option<_>>()?;
-    if char::decode_utf16(units.iter().copied()).any(|unit| unit.is_err()) {
-        return None;
-    }
+    let (text, after) = crate::framed_string::text_at(bytes, at.checked_add(2)?)?;
+    let units = text.encode_utf16().collect();
     if View::u32_le_at(bytes, after)? != 0 {
         return None;
     }

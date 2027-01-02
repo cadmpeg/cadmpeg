@@ -597,44 +597,37 @@ impl<'a> Nodes<'a> {
             .collect::<Vec<Option<PlaneFrame>>>();
         let mut fallback = HashSet::new();
         let mut unbound = self.unbound();
-        let mut children = HashMap::<usize, Vec<usize>>::new();
-        let mut frontier = Vec::new();
-        let mut frame_map = HashMap::<usize, PlaneFrame>::new();
-        for (index, frame) in frames.iter().enumerate() {
-            if let Some(frame) = *frame {
-                frontier.push(index);
-                frame_map.insert(index, frame);
-            } else if let Some((_, Some(Reference::Node(reference)))) = self.0[index].offset {
-                children.entry(reference).or_default().push(index);
-            }
-        }
-        let mut newly_placed = frontier.clone();
+        let mut frame_map = frames
+            .iter()
+            .enumerate()
+            .filter_map(|(index, frame)| Some((index, (*frame)?)))
+            .collect::<HashMap<usize, PlaneFrame>>();
+        let mut newly_placed = (0..frames.len())
+            .filter(|index| frames[*index].is_some())
+            .collect::<Vec<_>>();
         // it, so the binding does not depend on the listing order. A plane that
         // no chain places, as one that is offset from a face, counts by its own
         // stored frame. It can be the source once the chains grow no more.
         let mut chains_end = false;
         loop {
+            let parents = self.parents();
             let nodes = &mut self.0;
-            while let Some(index) = frontier.pop() {
-                let Some(source) = frames[index] else {
-                    continue;
-                };
-                for child in children.remove(&index).into_iter().flatten() {
-                    let node = &mut nodes[child];
-                    let Some(stated) = node.offset.as_ref().map(|(stated, _)| *stated) else {
-                        continue;
-                    };
+            place_chains(
+                &mut frames,
+                |index| parents[index],
+                |index, source| {
+                    let node = &mut nodes[index];
+                    let stated = node.offset.as_ref()?.0;
                     let sided = node.side((source.0, source.1), stated, &mut report);
                     if let Some((distance, _)) = &mut node.offset {
                         *distance = sided;
                     }
                     let frame = offset_frame(source, sided, node.axes());
-                    frames[child] = Some(frame);
-                    frame_map.insert(child, frame);
-                    newly_placed.push(child);
-                    frontier.push(child);
-                }
-            }
+                    frame_map.insert(index, frame);
+                    newly_placed.push(index);
+                    Some(frame)
+                },
+            );
             let mut candidates = HashMap::<usize, Vec<usize>>::new();
             for index in newly_placed.drain(..) {
                 candidates
@@ -661,10 +654,6 @@ impl<'a> Nodes<'a> {
                 self.0[plane.index].offset = Some((distance, Some(Reference::Node(reference))));
                 if same_scalar(distance.get(), 0.0) {
                     aliases.insert(plane.index, reference);
-                }
-                children.entry(reference).or_default().push(plane.index);
-                if frame_map.contains_key(&reference) {
-                    frontier.push(reference);
                 }
                 false
             });
@@ -701,14 +690,7 @@ impl<'a> Nodes<'a> {
                 frame
             };
         }
-        let parents: Vec<Option<usize>> = self
-            .0
-            .iter()
-            .map(|node| match node.offset {
-                Some((_, Some(Reference::Node(reference)))) => Some(reference),
-                _ => None,
-            })
-            .collect();
+        let parents = self.parents();
         let nodes = &mut self.0;
         place_chains(
             &mut frames,
@@ -791,6 +773,15 @@ impl<'a> Nodes<'a> {
     }
 
     /// one: the frame of the source plane, or an own frame apart from it.
+    /// The node that each node is offset from, where it is offset from a node.
+    fn parents(&self) -> Vec<Option<usize>> {
+        let parent = |node: &Node| match node.offset {
+            Some((_, Some(Reference::Node(reference)))) => Some(reference),
+            _ => None,
+        };
+        self.0.iter().map(parent).collect()
+    }
+
     fn unbound(&self) -> Vec<UnboundPlane> {
         self.0
             .iter()
