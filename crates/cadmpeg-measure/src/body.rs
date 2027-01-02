@@ -5,10 +5,11 @@
 mod volume;
 
 use crate::FastMap;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Loop, Sense, Shell};
@@ -33,6 +34,8 @@ use crate::tolerance::{model_tolerance, TANGENT_WITNESS_ANGLE};
 use crate::value::{
     measured, BoxKind, BoxValue, Candidate, Errors, Method, Quantity, Scalar, Unavailable, Unit,
 };
+
+type FastSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
 const LISTED_OPEN_EDGES: usize = 16;
 
@@ -627,11 +630,13 @@ fn can_be_degenerate(curves: &FastMap<&str, &Curve>, edge: &Edge) -> bool {
         || curves
             .get(curve.as_str())
             .and_then(|curve| curve.geometry.solved())
-            .is_some_and(|geometry| geometry.single_point().is_some())
+            .is_some_and(|geometry| {
+                matches!(geometry.unplaced(), SolvedCurveGeometry::Degenerate(_))
+            })
 }
 
-/// The shells of `shells` that topology alone shows to be open, in their order:
-/// an edge that cannot be degenerate is used more often in one sense than in
+/// The shells of `shells` that topology alone shows to be open, each once, in
+/// the order of their first mention: an edge that cannot be degenerate is used more often in one sense than in
 /// the other. The measurement reports each of them as open, and can find more.
 #[must_use]
 pub fn open_shells<'ir>(
@@ -660,8 +665,11 @@ pub fn open_shells<'ir>(
         .iter()
         .map(|curve| (curve.id.as_str(), curve))
         .collect();
+    let records: FastSet<&ShellId> = geometry.shells.iter().map(|shell| &shell.id).collect();
+    let mut asked = FastSet::default();
     shells
         .into_iter()
+        .filter(|&shell| records.contains(shell) && asked.insert(shell))
         .filter(|shell| {
             // The uses in the forward sense less those in the reversed sense.
             let mut balance: FastMap<&str, isize> = crate::fast_map();

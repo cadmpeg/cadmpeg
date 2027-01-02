@@ -669,3 +669,24 @@ fn only_an_edge_that_cannot_collapse_proves_a_shell_open() {
         Vec::<&ShellId>::new()
     );
 }
+
+#[test]
+fn a_shell_named_twice_is_answered_once() {
+    let ir = opened(opened(region_of(&[MAIN, CAVITY]), 1), 0);
+    let shells: Vec<ShellId> = ir.geometry.regions[0].stated_shells().cloned().collect();
+    assert_eq!(
+        cadmpeg_measure::open_shells(&ir, [&shells[1], &shells[0], &shells[1]]),
+        vec![&shells[1], &shells[0]]
+    );
+}
+
+#[test]
+fn a_shell_without_a_record_is_not_called_open() {
+    let mut ir = opened(region_of(&[MAIN, CAVITY]), 1);
+    let shells: Vec<ShellId> = ir.geometry.regions[0].stated_shells().cloned().collect();
+    ir.geometry.shells.retain(|shell| shell.id != shells[1]);
+    assert_eq!(
+        cadmpeg_measure::open_shells(&ir, &shells),
+        Vec::<&ShellId>::new()
+    );
+}
