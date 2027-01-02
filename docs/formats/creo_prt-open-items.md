@@ -248,17 +248,17 @@ that stores the same real in text form and in binary form shows it.
 
 ### GS-06. Prototype-adjacent `tab_cyl` parameters
 
-**Question.** What does each parameter in a prototype-adjacent `tab_cyl` instance row control?
+**Question.** What does each parameter control in a `tab_cyl` instance row whose directrix is not a four-point cubic?
 
-**Known.** `creo_prt.md` §3.2 defines the complete type-19, degree-three, four-control-point knot production and the separate interpolation-point parameter production. The knot production fixes the directrix domain `[0, 1]`. It does not establish the roles of other instance parameters.
+**Known.** `creo_prt.md` §3.2 defines the complete row with a control-point directrix: its chart intervals, box corners, `local_sys`, and type-19, degree-three curve. It also defines the separate interpolation-point parameter production. A row with an interpolated `curve(spline)` directrix (`type = 12`) opens with the same ten envelope scalars. The roles of its later fields are not established. The four-point reader takes only `flip = 1`.
 
-**Need.** Establish the remaining instance parameter roles and their ownership before deriving a surface chart or placement.
+**Need.** Establish the remaining instance parameter roles and their ownership before deriving a surface chart or placement from a row with another directrix. Save a four-point row with a reversed directrix and compare its chart with the incident pcurves.
 
 ### GS-07. Ambiguous `tab_cyl` placement
 
 **Question.** How does a replay-bound `tab_cyl` select its placement when its axis span matches neither directrix-coordinate range uniquely?
 
-**Known.** `creo_prt.md` §3.2 "A repeated `tab_cyl` cubic-curve replay has this structure:" defines the repeated cubic replay, the unique axis-span placement cases, and the paired short second-coordinate form. A span mismatch caused by the unpaired reading of a paired short token is not a placement ambiguity.
+**Known.** A complete row with a control-point directrix states its `local_sys` and needs no selection rule. This item covers a replay whose row has the `00 0c 9a` frame. `creo_prt.md` §3.2 "A repeated `tab_cyl` cubic-curve replay has this structure:" defines the repeated cubic replay, the unique axis-span placement cases, and the paired short second-coordinate form. A span mismatch caused by the unpaired reading of a paired short token is not a placement ambiguity.
 
 **Need.** Establish whether each remaining span mismatch has a scalar cause before a selection rule is defined, and place the surface in model space only through a unique chart.
 
@@ -555,7 +555,8 @@ from bounded source fields and independent carrier or vertex constraints.
 `0x2a` side row outside the `tab_cyl` and `ruled_srf` line/arc forms?
 
 **Known.** A linear-extrusion `tab_cyl` row stores a directrix frame with marker
-`00 0c 9a`. A positional or first labelled `ruled_srf` row stores a twelve-slot
+`00 0c 9a`. A `0x2c` row can instead store a `local_sys` and a four-point
+cubic directrix, which `creo_prt.md` §3.2 defines. A positional or first labelled `ruled_srf` row stores a twelve-slot
 `local_sys`, a finite `height`, and two rail records. A rail is an
 `arc_z` (`type = 15`) or a `line`; at least one is an `arc_z`. A line stores
 `id`, `gen_info`, signed `flip`, and two endpoints. The ruled chart joins equal

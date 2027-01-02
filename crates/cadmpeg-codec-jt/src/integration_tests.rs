@@ -476,3 +476,108 @@ fn oversized_arithmetic_packet_emits_arithmetic_lane_bounded_loss() {
     ));
     assert!(has_loss(&decoded, JtLossCode::GeometryShapeLodUndecoded));
 }
+
+#[test]
+fn unreadable_toc_returns_header_metadata_and_given_up_part() {
+    use cadmpeg_ir::unknown::part::Cause;
+
+    let mut out_of_bounds = minimal_jt9_document(&[], ByteOrder::Little);
+    out_of_bounds[85..89].copy_from_slice(&9999u32.to_le_bytes());
+
+    let mut zero_count = minimal_jt9_document(&[], ByteOrder::Little);
+    let toc_off =
+        usize::try_from(u32::from_le_bytes(zero_count[85..89].try_into().unwrap())).unwrap();
+    zero_count[toc_off..toc_off + 4].copy_from_slice(&0u32.to_le_bytes());
+
+    for doc in [out_of_bounds, zero_count] {
+        let decoded = JtCodec
+            .decode(&mut Cursor::new(&doc), &DecodeOptions::default())
+            .expect("unreadable TOC must degrade to header metadata + given-up part");
+        let meta = decoded.ir().source.as_ref().expect("source metadata");
+        assert_eq!(
+            meta.attributes.get("jt_version").map(String::as_str),
+            Some("9.5")
+        );
+        assert_eq!(
+            meta.attributes.get("byte_order").map(String::as_str),
+            Some("little-endian")
+        );
+        assert!(decoded
+            .ir()
+            .native
+            .namespace_any("jt")
+            .and_then(|ns| ns.arenas().get("unknowns"))
+            .is_some_and(|arena| !arena.is_empty()));
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .any(|note| note.code == Cause::Unreadable.kind()));
+
+        let summary = JtCodec
+            .inspect(&mut Cursor::new(&doc), &InspectOptions::default())
+            .expect("inspect must survive unreadable TOC");
+        assert!(summary.entries.is_empty());
+        assert!(summary
+            .losses
+            .iter()
+            .any(|note| note.code == Cause::Unreadable.kind()));
+    }
+}
+
+#[test]
+fn decompress_part_limit_gives_up_segment_without_aborting_file() {
+    use cadmpeg_core::decode::{DecodePolicy, ResourceLimits};
+    use cadmpeg_ir::unknown::part::Cause;
+
+    let bytes = rich_jt9_mesh_document();
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_decompressed_bytes_per_expand: 8,
+                ..ResourceLimits::default()
+            },
+            ..DecodePolicy::default()
+        },
+        ..DecodeOptions::default()
+    };
+    let decoded = JtCodec
+        .decode(&mut Cursor::new(&bytes), &options)
+        .expect("part-scoped expand limit must not abort file");
+    assert!(decoded
+        .ir()
+        .native
+        .namespace_any("jt")
+        .and_then(|ns| ns.arenas().get("unknowns"))
+        .is_some_and(|arena| !arena.is_empty()));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|note| note.code == Cause::Undecoded.kind()));
+}
+
+#[test]
+fn session_limit_zero_still_refuses_jt_decode() {
+    use cadmpeg_core::decode::{DecodePolicy, LimitScope, ResourceLimits};
+
+    let bytes = minimal_jt9_document(&[], ByteOrder::Little);
+    let options = DecodeOptions {
+        policy: DecodePolicy {
+            limits: ResourceLimits {
+                max_entities: 0,
+                ..ResourceLimits::default()
+            },
+            ..DecodePolicy::default()
+        },
+        ..DecodeOptions::default()
+    };
+    let err = JtCodec
+        .decode(&mut Cursor::new(&bytes), &options)
+        .expect_err("zero max_entities must refuse");
+    assert!(matches!(
+        err,
+        cadmpeg_ir::DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+            if limit.scope == LimitScope::Session
+    ));
+}

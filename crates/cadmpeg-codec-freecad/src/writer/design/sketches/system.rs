@@ -7,6 +7,8 @@
 //! rank test here is the same test its solver applies: the rank of the
 //! constraint Jacobian at the solved geometry.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 /// The relative finite-difference step used to probe a constraint Jacobian.
 const JACOBIAN_STEP: f64 = 1e-6;
 
@@ -371,7 +373,10 @@ impl System {
         {
             return Err(Refusal::Unsatisfied);
         }
-        let mut rows = vec![vec![0.0; self.parameters.len()]; residual.len()];
+        let mut rows: Vec<Vec<f64>> = residual
+            .iter()
+            .map(|_| self.parameters.iter().map(|_| 0.0).collect())
+            .collect();
         let mut probe = self.parameters.clone();
         for index in 0..probe.len() {
             let step = JACOBIAN_STEP * (1.0 + probe[index].abs());

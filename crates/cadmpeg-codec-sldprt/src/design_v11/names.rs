@@ -19,7 +19,8 @@
 //! and index read from the class: a side swept from a sketch entity, a start
 //! or end cap with its region as index, a fillet or chamfer face with its
 //! ordinal as index, a feature-scoped set that names no role; every other
-//! class is a role whose meaning is not established, `Other("sldprt:<class>")`. The producer id and
+//! class is a role whose meaning is not established, `Other("sldprt:<class>")`, and four of them have
+//! one integer, which is the index. The producer id and
 //! time stamp are allocations and stay in the native name. The sketch-entity
 //! id supplies the side index when no sketch generator resolves, as stored.
 //! Class 83 faces with equal local identifiers and different remaining fields
@@ -63,6 +64,11 @@ pub(in crate::design_v11) mod class {
     /// `moThinOffsetSurfIdRep_c`: the face of a thin wall offset from that of a
     /// sketch entity, whose one field is the entity's id.
     pub(in crate::design_v11) const THIN_OFFSET: u32 = 78;
+    /// `moSimpleSurfIdRep_c`, `moDraftSurfIdRep_c` and `moFaceBlendSurfIdRep_c`: one field tells the
+    /// faces of the feature apart.
+    pub(super) const SIMPLE: u32 = 77;
+    pub(super) const DRAFT: u32 = 70;
+    pub(super) const FACE_BLEND: u32 = 71;
     pub(super) const SURFACE: u32 = 36;
 }
 
@@ -587,11 +593,17 @@ fn face_name(
             index: Some(ordinal),
         },
         (class::SURFACE, []) => generated(None, None),
-        _ => generated(
-            CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &code.to_string())
-                .map(GenerationRole::Other),
-            None,
-        ),
+        _ => {
+            let index = match (code, fields) {
+                (
+                    class::SIMPLE | class::DRAFT | class::FACE_BLEND | class::THIN_OFFSET,
+                    &[word],
+                ) => Some(word),
+                _ => None,
+            };
+            let role = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &code.to_string());
+            generated(role.map(GenerationRole::Other), index)
+        }
     }
 }
 
@@ -821,6 +833,25 @@ mod tests {
             assert_eq!(role.as_str(), format!("sldprt:{code}"));
             assert_eq!(Some(*from), names.face(&of, |_| true));
         }
+    }
+
+    #[test]
+    fn the_faces_of_an_imported_body_have_names_of_their_own() {
+        let feature = mint("sldprt:model:feature#import");
+        let named = |code, fields: &[u32]| face_name(&feature, code, fields, None);
+        assert!(matches!(
+            named(77, &[43]),
+            TopoName::Generated {
+                role: Some(GenerationRole::Other(_)),
+                index: Some(43),
+                generator: None,
+                ..
+            }
+        ));
+        for code in [70, 71, 77, 78] {
+            assert_ne!(named(code, &[43]), named(code, &[50]));
+        }
+        assert_eq!(named(49, &[1, 2]), named(49, &[1, 3]));
     }
 
     #[test]

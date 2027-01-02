@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The display resolvers on small assemblies.
 
+mod marked_colours;
 mod parameters;
 
 use cadmpeg_core::serde_erase::json;
@@ -1902,7 +1903,7 @@ fn a_deep_chain_of_components_walks_on_a_small_stack() {
     let walk = move || {
         let mut deepest = None;
         placed_instances(&document, &mut |visited| {
-            if let Visited::Placed(placed) = visited {
+            if let Visited::Placed(placed) = visited.or_as_held() {
                 deepest = Some((placed.chain.len(), placed.placement.or_from_origins()));
             }
         })

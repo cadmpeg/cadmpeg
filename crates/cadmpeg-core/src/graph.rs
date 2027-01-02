@@ -49,7 +49,9 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
     count: usize,
     mut targets: impl FnMut(usize) -> T,
 ) -> Cycles<usize> {
-    let mut order: Vec<usize> = std::iter::repeat_n(0, count).collect();
+    let mut order: Vec<usize> = Vec::new();
+    drop(order.try_reserve_exact(count));
+    order.extend((0..count).map(|_| 0_usize));
     let mut to_cycle = Vec::new();
     let mut reached = 0;
     let mut incomplete = Vec::new();
@@ -105,7 +107,10 @@ pub fn cycles<T: IntoIterator<Item = usize>>(
                 if cyclic {
                     let mut set = incomplete.split_off(below);
                     set.sort_unstable();
-                    to_cycle.resize(count, false);
+                    if let Some(need) = count.checked_sub(to_cycle.len()) {
+                        drop(to_cycle.try_reserve_exact(need));
+                        to_cycle.extend((0..need).map(|_| false));
+                    }
                     for &member in &set {
                         order[member] = COMPLETE;
                         to_cycle[member] = true;
@@ -172,7 +177,8 @@ pub fn dependency_order<T: IntoIterator<Item = usize>, P: Ord>(
     mut place: impl FnMut(usize) -> P,
 ) -> Vec<usize> {
     let mut readers: Vec<Vec<usize>> = Vec::new();
-    readers.resize_with(count, Vec::new);
+    drop(readers.try_reserve_exact(count));
+    readers.extend((0..count).map(|_| Vec::new()));
     let mut waiting = Vec::new();
     let mut ready = BinaryHeap::new();
     for node in 0..count {

@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cached parameter-space curve (pcurve) block decoding, patch layouts, and cache entry points.
 
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::core::{located_curve, CurveBlock, StrideOffsets};
@@ -155,7 +162,8 @@ fn located_pcurve_block(toks: &[Token], marker_pos: usize) -> Option<CurveBlock<
     }
     located_curve(toks, marker_pos, |cur, header| {
         let poles = if header.marker.rational() {
-            let mut points = Vec::with_capacity(header.pole_count);
+            let mut points = Vec::new();
+            points.try_reserve_exact(header.pole_count).ok()?;
             for _ in 0..header.pole_count {
                 points.push(WeightedPole2 {
                     point: take_point(cur)?,
@@ -164,7 +172,8 @@ fn located_pcurve_block(toks: &[Token], marker_pos: usize) -> Option<CurveBlock<
             }
             PcurveNurbsPoles::Rational { points }
         } else {
-            let mut points = Vec::with_capacity(header.pole_count);
+            let mut points = Vec::new();
+            points.try_reserve_exact(header.pole_count).ok()?;
             for _ in 0..header.pole_count {
                 points.push(take_point(cur)?);
             }

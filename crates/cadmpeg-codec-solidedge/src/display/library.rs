@@ -2,6 +2,8 @@
 //! Strict sequential parser for `Display/Styles/Library<n>` and
 //! `Display/Styles/DefaultStyles` (`docs/formats/solidedge.md` §16.2).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{utf16le_checked, View};
 use cadmpeg_ir::topology::Color;
@@ -108,11 +110,13 @@ fn parse_record(
     let head = bytes
         .get(start..end)
         .ok_or_else(|| format!("short style header at {start}/{}", bytes.len()))?;
-    if head[hdr::MAGIC..HDR_MAGIC_END] != hdr::MAGIC_VALUE || !matches!(head[hdr::FORM], 1 | 2) {
+    let (Some(&version), Some(&form @ (1 | 2))) = (head.get(hdr::VERSION), head.get(hdr::FORM))
+    else {
+        return Err(format!("invalid style record header at {start}"));
+    };
+    if head.get(hdr::MAGIC..HDR_MAGIC_END) != Some(&hdr::MAGIC_VALUE) {
         return Err(format!("invalid style record header at {start}"));
     }
-    let version = head[hdr::VERSION];
-    let form = head[hdr::FORM];
     let five = read_u32(bytes, field_at(start, hdr::TAG)?)?;
     if five != hdr::TAG_VALUE {
         return Err(format!("unexpected style record tag {five} at {start}"));
@@ -228,7 +232,7 @@ fn parse_record(
         other => return Err(format!("unknown style record kind {other} at {start}")),
     }
 
-    while p < bytes.len() && bytes[p] != RECORD_END {
+    while bytes.get(p).is_some_and(|&byte| byte != RECORD_END) {
         p = skip_counted_block(bytes, p)?;
     }
     if bytes.get(p) != Some(&RECORD_END) {
@@ -378,5 +382,17 @@ mod tests {
         assert!(error.is_none(), "unexpected parse error: {error:?}");
         assert_eq!(records.len(), 1);
         assert_eq!(bad_utf16, 1);
+    }
+
+    #[test]
+    fn truncated_and_bogus_name_lengths_stop_without_panicking() {
+        let mut bytes = synthetic_face_style(7, "A", [1.0, 0.0, 0.0, 1.0], 0.0);
+        for end in 0..bytes.len() {
+            let (_, _, _) = parse_library(&bytes[..end]);
+        }
+        bytes[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+        let (records, error, _) = parse_library(&bytes);
+        assert!(records.is_empty());
+        assert!(error.is_some());
     }
 }

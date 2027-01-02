@@ -16,9 +16,9 @@ use std::io::Cursor;
 fn decode_float_packed_stream_transfers_an_inline_a8_surface_with_native_topology() {
     let stream = a8_inline_surface_stream_with_native_vertex_chain();
     let graph = crate::test_support::test_b5::parsed_graph(&stream);
-    assert!(graph.complete);
-    assert_eq!(graph.faces.len(), 1);
-    assert_eq!(graph.loops.len(), 1);
+    assert!(graph.topology.complete);
+    assert_eq!(graph.topology.faces.len(), 1);
+    assert_eq!(graph.topology.loops.len(), 1);
     assert_eq!(graph.pcurves.len(), 3);
     assert_eq!(graph.edges.len(), 3);
     crate::test_support::test_b5::assert_native_vertex_chain(

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bound concatenated text streams and keep their reference tables disjoint.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use super::{is_ws, Record, Token};
 use crate::kernel_header::KernelFamily;
@@ -18,27 +25,28 @@ pub(super) fn next_header(bytes: &[u8], start: usize, table_complete: bool) -> O
         if tail.is_empty() {
             return None;
         }
-        if !table_complete && !tail[0].is_ascii_digit() {
+        if !table_complete && !tail.first().is_some_and(u8::is_ascii_digit) {
             return None;
         }
         let end = tail
             .iter()
             .position(|byte| *byte == b'\n')
             .unwrap_or(tail.len());
-        let line = &tail[..end];
+        let line = tail.get(..end)?;
 
         let mut words = line
             .split(|byte| is_ws(*byte))
             .filter(|word| !word.is_empty());
         let fields: [Option<&[u8]>; 4] = std::array::from_fn(|_| words.next());
-        if fields[0].is_some_and(|word| {
+        let [first_field, ..] = fields;
+        if first_field.is_some_and(|word| {
             KernelFamily::BOTH
                 .iter()
                 .any(|family| word == family.end_record().as_bytes())
         }) {
             return None;
         }
-        if fields[0].is_some_and(|word| word.len() >= 3)
+        if first_field.is_some_and(|word| word.len() >= 3)
             && fields.iter().all(|field| {
                 field.is_some_and(|word| {
                     !word.is_empty()
@@ -98,8 +106,15 @@ pub(super) fn rebase(records: &mut [Record], segments: &[Range<usize>]) -> Resul
     let total_definitions = definition_count(records);
     let mut definition_base = 0_usize;
     for segment in segments {
-        let definition_len = definition_count(&records[segment.clone()]);
-        for record in &mut records[segment.clone()] {
+        let definition_len = definition_count(
+            records
+                .get(segment.clone())
+                .ok_or_else(|| CodecError::malformed("SAT segment range is out of bounds"))?,
+        );
+        let segment_records = records
+            .get_mut(segment.clone())
+            .ok_or_else(|| CodecError::malformed("SAT segment range is out of bounds"))?;
+        for record in segment_records {
             record.tokens.with_mut(|tokens| -> Result<(), CodecError> {
                 for index in 0..tokens.len() {
                     let next1 = index.checked_add(1);
@@ -131,7 +146,7 @@ pub(super) fn rebase(records: &mut [Record], segments: &[Range<usize>]) -> Resul
                             })?;
                         }
                     }
-                    if let Token::Ref(value) = &mut tokens[index] {
+                    if let Some(Token::Ref(value)) = tokens.get_mut(index) {
                         *value =
                             scoped_reference(*value, segment.start, segment.len(), total_records)
                                 .ok_or_else(|| {

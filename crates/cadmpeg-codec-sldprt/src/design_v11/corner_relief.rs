@@ -10,7 +10,7 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::sheet_metal::{
     CornerRelief as Relief, CornerReliefCentre, SheetMetalKind,
 };
@@ -91,10 +91,10 @@ fn bend(features: &[Feature], at: usize, bend: &str) -> Option<SetSelection> {
     let mut picked = Picked::new(PickTarget::Native {
         within: Some(NativeOwner::Feature(maker.id.clone())),
     });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(bend.to_owned())?),
-    });
+    picked.native = Some(NativeName::text(
+        cadmpeg_ir::codec_id!("sldprt"),
+        NonBlankString::new(bend.to_owned())?,
+    ));
     Some(SetSelection {
         at: Anchor::Input,
         picks: Picks::Named(Members::new(vec![picked]).ok()?),

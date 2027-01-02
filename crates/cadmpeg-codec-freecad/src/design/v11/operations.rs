@@ -36,7 +36,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NameKind;
-use cadmpeg_ir::design::ops::shared::{Limit, LinearLayout, LinearRun, Span};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HelixTaper, HoleDraft, Revolve,
@@ -69,6 +69,7 @@ use crate::design::datum::ReadElement;
 use crate::design::feature::ReadFeature;
 use crate::design::operand::{
     ReadBoolean, ReadLinePick, ReadLink, ReadPath, ReadProfile, ReadSelection, ReadTarget,
+    ReadTermination,
 };
 use crate::design::operation::ReadOperation;
 use crate::design::stored::StoredParameter;
@@ -136,13 +137,23 @@ fn name_pick(object: &str, part: Option<&str>) -> Option<Picked> {
     crate::facts::native_pick(None, &name)
 }
 
-fn geometry_limit<Q>(
-    selection: &ReadSelection,
-    offset: Option<Length>,
+/// The limit where `termination` ends. The amount and the offset from an end
+/// plane are dimensions of the operation.
+fn termination_limit<A, Q>(
+    termination: &ReadTermination<A>,
     offset_name: &str,
     stating: &Stating<'_>,
+    amount: impl FnOnce(&A) -> Limit<Q>,
     on_plane: impl FnOnce(Construction<kinds::Plane>, Length, &str) -> Construction<kinds::Plane>,
 ) -> Limit<Q> {
+    let (selection, offset) = match termination {
+        ReadTermination::Blind(value) => return amount(value),
+        ReadTermination::ThroughAll => return Limit::ThroughAll,
+        ReadTermination::ToFirst => return Limit::Next,
+        ReadTermination::ToLast => return Limit::Last,
+        ReadTermination::ToFace { selection, offset } => (selection, *offset),
+        ReadTermination::ToShape { selection } => (selection, None),
+    };
     let offset = offset.filter(|value| value.get() != 0.0);
     match stating.end_plane(selection) {
         Some(plane) => Limit::ToPlane(match offset {
@@ -226,17 +237,6 @@ pub(super) fn index<'a>(
     }
     result
 }
-/// One or two linear runs. A second run repeats the first run (`seed_only`
-/// false), which is how both `PartDesign` patterns and Draft arrays state it.
-pub(super) fn linear_layout(first: LinearRun, second: Option<LinearRun>) -> LinearLayout {
-    let seed_only = second.as_ref().map(|_| Dimension::Literal(false));
-    LinearLayout {
-        second,
-        seed_only,
-        ..LinearLayout::new(first)
-    }
-}
-
 pub(super) fn dimension<T>(
     feature: &FeatureId,
     parameters: &Parameters<'_>,

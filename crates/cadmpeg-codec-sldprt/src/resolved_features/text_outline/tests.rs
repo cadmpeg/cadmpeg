@@ -41,6 +41,7 @@ fn text(outline: GlyphOutline, characters: Vec<WalkedCharacter>) -> WalkedText {
         position: [0.0; 3],
         format: None,
         on_path: true,
+        path: None,
     }
 }
 
