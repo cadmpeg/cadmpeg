@@ -8,6 +8,7 @@ use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
 
 /// Threshold used by the published `AutoCAD` Arbitrary Axis Algorithm (`1 / 64`).
