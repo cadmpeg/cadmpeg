@@ -636,9 +636,9 @@ fn swept_bspline_pad(kind: SweepKind, shear: [f64; 2], height: f64, reversed: bo
                 trailing_flags: Vec::new(),
             });
             let (interval, bounds) = if reversed {
-                ([-3.0, 0.0], [-7.0, -3.0])
+                ([-3.0, 0.0], None)
             } else {
-                ([0.0, 3.0], [3.0, 7.0])
+                ([0.0, 3.0], Some([3.0, 7.0]))
             };
             (
                 ProceduralSurfaceDefinition::Extrusion(
@@ -651,9 +651,9 @@ fn swept_bspline_pad(kind: SweepKind, shear: [f64; 2], height: f64, reversed: bo
                     )
                     .unwrap(),
                 ),
-                Some(
-                    RecordBounds::try_from([Some(bounds[0]), Some(bounds[1]), None, None]).unwrap(),
-                ),
+                bounds.map(|[start, end]| {
+                    RecordBounds::try_from([Some(start), Some(end), None, None]).unwrap()
+                }),
             )
         }
     };
@@ -779,7 +779,7 @@ fn swept_chart_matches_model_evaluator_and_clears_for_offsets() {
         (SweepKind::NeutralExtrusion, false, [0.25, 1.5, 2.75]),
         (SweepKind::LinearSweep, false, [0.25, 1.5, 2.75]),
         (SweepKind::MappedExtrusion, false, [3.2, 5.0, 6.8]),
-        (SweepKind::MappedExtrusion, true, [-6.8, -5.0, -3.2]),
+        (SweepKind::MappedExtrusion, true, [-2.8, -1.5, -0.2]),
     ] {
         let ir = swept_bspline_pad(kind, [0.4, -0.2], 5.0, reversed);
         let owners = Owners::new(&ir);
