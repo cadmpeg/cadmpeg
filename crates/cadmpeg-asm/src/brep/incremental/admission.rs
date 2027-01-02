@@ -113,6 +113,12 @@ impl SlotAdmissionTracker {
         self.slots.len()
     }
 
+    /// Whether `slot` is currently a live resolved slot.
+    #[must_use]
+    pub fn holds(&self, slot: i64) -> bool {
+        self.slots.get(slot).is_some()
+    }
+
     /// Whether the active table currently has no live slots (and no unread slots).
     #[must_use]
     pub fn is_empty(&self) -> bool {
