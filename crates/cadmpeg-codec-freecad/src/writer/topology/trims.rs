@@ -5,6 +5,8 @@
 //! face without them has no area there. It also needs a seam edge where a
 //! boundary goes around the surface, and an edge without length at a pole.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::{index_from_u32, ResourceLimit};
@@ -96,7 +98,7 @@ impl Trim {
             }
             .joined()?;
             let runs = joined.knots.iter().zip(&joined.multiplicities);
-            let knots = runs.flat_map(|(knot, count)| std::iter::repeat_n(*knot, *count));
+            let knots = runs.flat_map(|(knot, count)| std::iter::repeat(*knot).take(*count));
             let scaled = |&(row, factor): &(usize, f64)| given[row].map(|lane| lane * factor);
             let poles: Vec<_> = joined.poles.iter().map(scaled).collect();
             let rational = poles.iter().any(|pole| pole[3] != 1.0);
@@ -446,7 +448,7 @@ impl Shapes<'_, '_, '_, '_> {
     /// of the surface, with an edge along each pole between two of them.
     fn lap(&mut self, face: &str, chart: &Chart<'_>, uses: Vec<Use>) -> Lap {
         let mut walk = LoopWalk::on(chart.surface);
-        let mut placed: Vec<Use> = Vec::with_capacity(uses.len());
+        let mut placed: Vec<Use> = Vec::new();
         let mut first = None;
         let mut last: Option<(usize, [[f64; 2]; 2], bool)> = None;
         let at_pole = |shapes: &mut Self,
