@@ -509,11 +509,20 @@ impl Curve {
                     start: other_start,
                     end: other_end,
                 },
-            ) => Met::at([
-                line_crossing(*start, *end, *other_start, *other_end, EPS_PARALLEL_SINE)
-                    .map(FinitePoint2::get),
-                None,
-            ]),
+            ) => {
+                let along = |ends: [Point2; 2], [from, to]: [Point2; 2]| {
+                    ends.iter().all(|end| off_line(*end, from, to) <= near.cut)
+                };
+                // Lines that run along each other meet at no point; their ends cut them.
+                let same = along([*start, *end], [*other_start, *other_end])
+                    || along([*other_start, *other_end], [*start, *end]);
+                let crossing = (!same)
+                    .then(|| {
+                        line_crossing(*start, *end, *other_start, *other_end, EPS_PARALLEL_SINE)
+                    })
+                    .flatten();
+                Met::at([crossing.map(FinitePoint2::get), None])
+            }
             (
                 Self::Line { start, end },
                 Self::Arc { center, radius, .. } | Self::Circle { center, radius },
@@ -718,6 +727,15 @@ fn polar(center: Point2, radius: f64, angle: f64) -> Point2 {
 
 fn distance(left: Point2, right: Point2) -> f64 {
     (left.u - right.u).portable_hypot(left.v - right.v)
+}
+
+/// The distance of `point` from the line through `start` and `end`.
+fn off_line(point: Point2, start: Point2, end: Point2) -> f64 {
+    let (along, to) = (
+        [end.u - start.u, end.v - start.v],
+        [point.u - start.u, point.v - start.v],
+    );
+    (to[0] * along[1] - to[1] * along[0]).abs() / along[0].portable_hypot(along[1])
 }
 
 fn on_circle(point: Point2, center: Point2, radius: f64, near: Nearness) -> Option<()> {

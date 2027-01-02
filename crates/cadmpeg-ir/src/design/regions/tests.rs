@@ -704,6 +704,26 @@ fn collinear_overlapping_lines_cut_each_other_at_the_ends_of_the_overlap() {
     assert_cuts(arrangement.cuts(1).expect("cuts"), &[0.5]);
 }
 
+/// A line that lies on another one within the cut tolerance, at a small angle to it, has no
+/// crossing with it: the two meet along their length, and only the end of the overlap cuts.
+#[test]
+fn lines_that_run_along_each_other_at_a_small_angle_cut_only_at_their_ends() {
+    const OFF: f64 = 1.0e-9;
+    let entities = vec![
+        line("long", (-30.0, 0.0), (220.0, 0.0)),
+        line("short", (0.0, OFF), (220.0, -OFF)),
+        line("left", (-30.0, 0.0), (-30.0, 100.0)),
+        line("inner", (0.0, OFF), (0.0, 100.0)),
+        line("right", (220.0, 0.0), (220.0, 100.0)),
+        line("top", (220.0, 100.0), (-30.0, 100.0)),
+    ];
+    let arrangement = arrange(&entities);
+    assert_cuts(arrangement.cuts(0).expect("cuts"), &[30.0 / 250.0]);
+    assert_cuts(arrangement.cuts(1).expect("cuts"), &[]);
+    let faces = arrangement.faces().expect("faces");
+    assert_eq!(faces.faces().len(), 2);
+}
+
 #[test]
 fn a_line_and_an_arc_cut_a_sector_into_fragments() {
     let entities = vec![
