@@ -85,12 +85,8 @@ pub(super) fn load_query_input(
             Ok(QueryInput::Native(Box::new(document)))
         }
         None => {
-            let peeked = peek_source(inputs, path, decode).map_err(|error| match error
-                .downcast_ref::<ResolveSourceError>(
-            ) {
-                Some(unresolved) => crate::loader::detection_failure(unresolved),
-                None => error,
-            })?;
+            let peeked =
+                peek_source(inputs, path, decode).map_err(|error| map_peek_error(path, error))?;
             if matches!(peeked.source, ResolvedSource::Cadir) {
                 return Ok(QueryInput::Json(
                     read_input(path).map_err(ApplicationError::from)?,
@@ -116,11 +112,17 @@ pub(super) fn is_json_artifact(
 ) -> Result<bool, ApplicationError> {
     match peek_source(inputs, path, decode) {
         Ok(peeked) => Ok(matches!(peeked.source, ResolvedSource::Cadir)),
-        Err(error) => Err(match error.downcast_ref::<ResolveSourceError>() {
-            Some(unresolved) => crate::loader::detection_failure(unresolved),
-            None => error,
-        }
-        .into()),
+        Err(error) => Err(map_peek_error(path, error)),
+    }
+}
+
+fn map_peek_error(path: &Path, error: anyhow::Error) -> ApplicationError {
+    match error.downcast::<ResolveSourceError>() {
+        Ok(unresolved) => crate::loader::detection_refusal(path, unresolved),
+        Err(error) => match error.downcast::<cadmpeg_core::CodecError>() {
+            Ok(codec) => ApplicationError::from_detection_codec_failure(path, codec),
+            Err(error) => ApplicationError::from(error),
+        },
     }
 }
 
@@ -322,5 +324,56 @@ mod tests {
             .filter(|row| row.0 == "design")
             .map(|row| row.2)
             .sum()
+    }
+
+    #[cfg(all(feature = "fcstd", feature = "f3d"))]
+    #[test]
+    fn ambiguous_input_is_a_typed_refusal_in_load_query_input_and_is_json_artifact() {
+        use crate::application::refusal::RefusalCode;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("markerless.zip");
+        std::fs::write(&path, b"PK\x03\x04 markerless").unwrap();
+        let catalog = InputCatalog::with_builtins();
+
+        let err = match load_query_input(&catalog, &path, &QueryDecodeArgs::DESKTOP) {
+            Ok(_) => panic!("ambiguous zip must fail"),
+            Err(err) => err,
+        };
+        assert_eq!(err.exit_code(), 2);
+        assert_eq!(
+            err.refusal().expect("typed refusal").code(),
+            RefusalCode::AmbiguousInput
+        );
+
+        let err = is_json_artifact(&catalog, &path, &QueryDecodeArgs::DESKTOP)
+            .expect_err("ambiguous zip must fail");
+        assert_eq!(err.exit_code(), 2);
+        assert_eq!(
+            err.refusal().expect("typed refusal").code(),
+            RefusalCode::AmbiguousInput
+        );
+    }
+
+    #[test]
+    fn unrecognized_input_is_a_typed_refusal_in_load_query_input() {
+        use crate::application::refusal::RefusalCode;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("garbage.bin");
+        std::fs::write(&path, b"not a CAD file").unwrap();
+        let err = match load_query_input(
+            &InputCatalog::with_builtins(),
+            &path,
+            &QueryDecodeArgs::DESKTOP,
+        ) {
+            Ok(_) => panic!("unrecognized bytes must fail"),
+            Err(err) => err,
+        };
+        assert_eq!(err.exit_code(), 2);
+        assert_eq!(
+            err.refusal().expect("typed refusal").code(),
+            RefusalCode::UnrecognizedInput
+        );
     }
 }

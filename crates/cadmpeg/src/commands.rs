@@ -214,14 +214,17 @@ pub(crate) fn inspect(
             Err(InspectError::Io(error)) => {
                 return Err(inspect_io_error(path, limits.max_input_bytes, error).into());
             }
-            Err(InspectError::Detection(error)) => return Err(error.into()),
-            Err(InspectError::Unresolved(cadmpeg_registry::ResolveSourceError::Codec(error))) => {
-                return Err(error.into())
+            Err(InspectError::Detection(error))
+            | Err(InspectError::Unresolved(cadmpeg_registry::ResolveSourceError::Codec(error))) => {
+                return Err(ApplicationError::from_detection_codec_failure(path, error));
             }
             Err(InspectError::Unresolved(error)) => {
-                return Err(loader::detection_failure(&error).into());
+                return Err(loader::detection_refusal(path, error));
             }
-            Err(InspectError::Cadir | InspectError::Unrecognized) => {
+            Err(InspectError::Cadir) => {
+                return Err(inspect_cadir(inputs, path).into());
+            }
+            Err(InspectError::Unrecognized) => {
                 return Err(inspect_unrecognized(inputs, path).into());
             }
             Err(InspectError::Codec {
@@ -310,14 +313,27 @@ pub(crate) fn inspect(
     )
 }
 
-fn inspect_unrecognized(inputs: &InputCatalog, path: &Path) -> anyhow::Error {
-    anyhow!(
+fn inspect_unrecognized_message(inputs: &InputCatalog, path: &Path) -> String {
+    format!(
         "no codec recognized {}; inspect reads native CAD files, not CADIR documents; \
          supported formats: {}; `cadmpeg formats` lists their extensions; use \
          --input-format to override detection",
         path.display(),
         loader::supported_formats(inputs, false)
     )
+}
+
+fn inspect_cadir(inputs: &InputCatalog, path: &Path) -> ConversionRefusal {
+    ConversionRefusal::UnsupportedInputFormat {
+        format: cadmpeg_ir::format_id!("cadir"),
+        message: inspect_unrecognized_message(inputs, path),
+    }
+}
+
+fn inspect_unrecognized(inputs: &InputCatalog, path: &Path) -> ConversionRefusal {
+    ConversionRefusal::UnrecognizedInput {
+        message: inspect_unrecognized_message(inputs, path),
+    }
 }
 
 fn inspect_io_error(path: &Path, max_input_bytes: u64, error: io::Error) -> anyhow::Error {
