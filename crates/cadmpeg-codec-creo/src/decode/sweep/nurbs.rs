@@ -826,12 +826,18 @@ pub(in crate::decode) fn legacy_revolved_spline_nurbs_surface(
     };
     let v_count = v_poles.len();
     let mut pole_rows = Vec::new();
-    pole_rows.try_reserve_exact(u_count).ok()?;
+    if pole_rows.try_reserve_exact(u_count).is_err() {
+        return Ok(None);
+    }
     let mut weight_rows = Vec::new();
-    weight_rows.try_reserve_exact(u_count).ok()?;
+    if weight_rows.try_reserve_exact(u_count).is_err() {
+        return Ok(None);
+    }
     for (weight, cos_u, sin_u) in u_profile {
         let mut row = Vec::new();
-        row.try_reserve_exact(v_count).ok()?;
+        if row.try_reserve_exact(v_count).is_err() {
+            return Ok(None);
+        }
         for pole in &v_poles {
             let local = [
                 pole[0] * cos_u - pole[1] * sin_u,
