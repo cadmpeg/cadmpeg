@@ -1047,7 +1047,13 @@ mod tests {
             )
             .unwrap();
             let lanes = [lane_of(payload.clone())];
-            let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+            let read = super::fitted(
+                &ctx,
+                std::slice::from_ref(&history),
+                &lanes,
+                &crate::resolved_features::stream_votes::StreamVotes::default(),
+            )
+            .unwrap();
             assert!(!read.contains_key("coil"), "{dimensions:?} produced a fit");
         }
     }
@@ -1072,7 +1078,13 @@ mod tests {
             )
             .unwrap();
             let lanes = [lane_of(payload.clone())];
-            let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+            let read = super::fitted(
+                &ctx,
+                std::slice::from_ref(&history),
+                &lanes,
+                &crate::resolved_features::stream_votes::StreamVotes::default(),
+            )
+            .unwrap();
             let radius = read.get("coil").map(|fit| fit.radius.get());
             assert_eq!(
                 radius.is_some_and(|radius| (radius - 10.0).abs() < 1.0e-2),
@@ -1093,7 +1105,13 @@ mod tests {
         )
         .unwrap();
         let lanes = [lane_of(payload.clone()), lane_of(payload.clone())];
-        let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+        let read = super::fitted(
+            &ctx,
+            std::slice::from_ref(&history),
+            &lanes,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        )
+        .unwrap();
         let radius = read.get("coil").map(|fit| fit.radius.get());
         assert!(
             radius.is_some_and(|radius| (radius - 10.0).abs() < 1.0e-2),
@@ -1116,7 +1134,13 @@ mod tests {
         )
         .unwrap();
         let lanes = [lane_of(first.clone()), lane_of(second)];
-        let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+        let read = super::fitted(
+            &ctx,
+            std::slice::from_ref(&history),
+            &lanes,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        )
+        .unwrap();
         assert!(read.contains_key("coil"));
     }
 

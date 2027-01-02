@@ -168,7 +168,7 @@ pub(crate) fn revolution_operation_of(
         let code = feature_operation_code(lane, name, class, form_padding)?;
         revolution_operation(class, code)
     });
-    votes.decided(&readings).copied()
+    votes.decided(&readings).cloned()
 }
 
 pub(crate) fn sweep_joins(
