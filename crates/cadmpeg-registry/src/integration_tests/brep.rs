@@ -13,7 +13,9 @@ use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{CadIr, DecodeOptions};
-use cadmpeg_test_support::product_state::{self, documents, Extent, StatedProduct};
+use cadmpeg_test_support::product_state::{
+    self, assert_marks_named, documents, partly_stated, Extent, StatedProduct,
+};
 
 use crate::{build_encoder, DetectionOutcome, Format, InputCatalog};
 
@@ -180,12 +182,14 @@ fn corners(boxes: &[Extent]) -> BTreeSet<[i64; 3]> {
     corners.collect()
 }
 
+/// Whether a file can show each instance that `stated` states.
+fn placed(stated: &StatedProduct) -> bool {
+    let mut current = stated.current.iter();
+    current.all(|held| held.visible && held.placement.is_some())
+}
+
 #[test]
 fn a_file_shows_the_product_that_the_document_states() {
-    let placed = |stated: &StatedProduct| {
-        let mut current = stated.current.iter();
-        current.all(|held| held.visible && held.placement.is_some())
-    };
     for stated in documents().into_iter().filter(placed) {
         assert_eq!(
             written_corners(&stated.ir),
@@ -193,6 +197,26 @@ fn a_file_shows_the_product_that_the_document_states() {
             "{}",
             stated.name
         );
+    }
+}
+
+/// A marked record leaves values open and keeps what it states
+/// (`cadir-v11.md` §3.4), so the file shows what the document without the
+/// marks shows.
+#[test]
+fn a_document_with_marked_records_shows_what_they_state_with_a_loss_for_each() {
+    for (stated, marked) in partly_stated() {
+        if !placed(&stated) {
+            continue;
+        }
+        let at = format!("{}: {marked:?}", stated.name);
+        let expected = corners(&product_state::extents(&stated.current));
+        assert_eq!(written_corners(&stated.ir), expected, "{at}");
+        let losses = |ir: &CadIr| {
+            let plan = build_encoder(Format::Brep).plan(EncodeInput::new(ir, None));
+            plan.expect("plan").report().losses.clone()
+        };
+        assert_marks_named(&stated.ir, losses, &at);
     }
 }
 

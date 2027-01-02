@@ -37,6 +37,16 @@ impl<'ir> Unsettled<'ir> {
     }
 }
 
+impl Unsettled<'_> {
+    /// Whether the record is marked, and not missing or its own ancestor.
+    pub(super) const fn is_mark(self) -> bool {
+        match self {
+            Self::Scope(_) | Self::Configuration(_) | Self::Arrangement(_) => true,
+            Self::UnknownConfiguration(_) | Self::ConfigurationCycle(_) => false,
+        }
+    }
+}
+
 impl From<Unsettled<'_>> for EditError {
     fn from(reason: Unsettled<'_>) -> Self {
         match reason {
@@ -69,19 +79,15 @@ pub enum Standing<'ir, T> {
     Settled(T),
     /// The value of the current state is not known.
     Open {
-        /// The value that resolves without the statements that are left out.
-        /// A configuration states nothing where it or an ancestor is marked
-        /// or not held, or where its ancestors form a cycle. Then, and where
-        /// the scope or an arrangement that the scope or the configuration
-        /// puts in force is marked, no arrangement that these two put in
-        /// force states anything. An arrangement that the instance uses, or
-        /// that an arrangement above names for it, states its values also
-        /// where it is marked.
+        /// The value that the records state, level by level (§5.11,
+        /// Resolution): a marked record gives what it states, as one that is
+        /// stated in full does, and the next level what it leaves out.
         ///
-        /// A [colour](crate::queries::DisplayQueries::color) differs in one
-        /// case: an arrangement that the scope or the configuration puts in
-        /// force states its colours, also where it or another one of these is
-        /// marked.
+        /// A configuration that the document does not hold, or whose
+        /// ancestors do not end, is no level. Neither it nor its scope then
+        /// puts an arrangement in force. A
+        /// [colour](crate::queries::DisplayQueries::color) has no held value
+        /// there.
         held: T,
         /// The record that leaves it open.
         reason: Unsettled<'ir>,

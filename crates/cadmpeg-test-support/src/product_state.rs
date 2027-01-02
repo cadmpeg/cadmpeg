@@ -25,7 +25,7 @@ use cadmpeg_ir::CadIr;
 use crate::ids::mint;
 
 pub use documents::documents;
-pub use marked::{marked_arrangements, MarkedArrangement};
+pub use marked::{assert_marks_named, marked_arrangements, partly_stated, MarkedArrangement};
 pub use pairs::{pairs, Pair};
 
 /// A document, and the product it states.

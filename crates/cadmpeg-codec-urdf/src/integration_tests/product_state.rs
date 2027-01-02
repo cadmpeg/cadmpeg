@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::CadIr;
-use cadmpeg_test_support::product_state::{self, documents, Extent};
+use cadmpeg_test_support::product_state::{
+    self, assert_marks_named, documents, partly_stated, Extent,
+};
 
 use crate::UrdfCodec;
 
@@ -198,4 +200,24 @@ fn a_component_without_a_placement_stands_at_the_origin_of_its_owner_with_a_loss
     };
     assert_eq!(extents, [short, short, tall]);
     assert!(codes.contains(&"placement.assumed".to_owned()));
+}
+
+/// A marked record leaves values open and keeps what it states
+/// (`cadir-v11.md` §3.4), so the model shows what the document without the
+/// marks shows.
+#[test]
+fn a_document_with_marked_records_shows_what_they_state_with_a_loss_for_each() {
+    for (stated, marked) in partly_stated() {
+        if stated.name == UNSTATED {
+            continue;
+        }
+        let at = format!("{}: {marked:?}", stated.name);
+        let (extents, _) = written(&stated.ir);
+        assert_eq!(extents, product_state::extents(&stated.current), "{at}");
+        let losses = |ir: &CadIr| {
+            let plan = Encoder::plan(&UrdfCodec, EncodeInput::new(ir, None)).expect("plan");
+            plan.report().losses.clone()
+        };
+        assert_marks_named(&stated.ir, losses, &at);
+    }
 }

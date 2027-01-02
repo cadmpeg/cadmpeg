@@ -4,7 +4,7 @@
 
 #![cfg(test)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::ResourceLimits;
@@ -29,7 +29,7 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::model::translate;
 use cadmpeg_test_support::product_state::{
     arrangement, body, configuration, definition, documents, mark, marked_arrangements, occurrence,
-    occurrence_path, ordered, pairs, shown, Instance, State, StatedProduct,
+    occurrence_path, ordered, pairs, partly_stated, shown, Instance, State, StatedProduct,
 };
 
 /// An instance as the resolvers state it.
@@ -315,7 +315,8 @@ fn inside<'ir>(held: &CurrentDefinition<'ir>) -> Vec<CurrentOccurrence<'ir>> {
     held.occurrences.iter().rev().copied().collect()
 }
 
-fn walked(ir: &CadIr) -> Vec<Seen> {
+/// What a walk of `ir` meets, with the records that leave some of it open.
+fn walked(ir: &CadIr) -> (Vec<Seen>, BTreeSet<&str>) {
     let products = ir.current_products();
     let root = products
         .tops
@@ -329,9 +330,11 @@ fn walked(ir: &CadIr) -> Vec<Seen> {
         .map(|child| (Vec::new(), identity, true, child))
         .collect();
     let mut seen = Vec::new();
+    let mut open = BTreeSet::new();
     while let Some((mut path, above, shown, held)) = pending.pop() {
         path.push(held.stored.id.clone());
-        let held = settled(held.state);
+        open.extend(held.state.reason().map(Unsettled::record));
+        let held = held.state.or_as_held();
         let placement = match (above, held.placement) {
             (Some(above), Placement::At(at)) => Some(composed(&[above, at])),
             _ => None,
@@ -347,7 +350,8 @@ fn walked(ir: &CadIr) -> Vec<Seen> {
                         .into_iter()
                         .map(|child| (path.clone(), placement, visible, child)),
                 );
-                (None, settled(entry.bodies).to_vec())
+                open.extend(entry.bodies.reason().map(Unsettled::record));
+                (None, entry.bodies.or_as_held().to_vec())
             }
             Shows::Unheld | Shows::Cyclic => panic!("{path:?} shows a definition"),
         };
@@ -360,22 +364,26 @@ fn walked(ir: &CadIr) -> Vec<Seen> {
             bodies,
         });
     }
-    seen
+    (seen, open)
 }
 
 #[test]
 fn a_walk_of_the_current_products_meets_the_product_the_document_states() {
     for stated in documents() {
-        let expected = visited(&stated.current);
+        let expected = (visited(&stated.current), BTreeSet::new());
         assert_eq!(walked(&stated.ir), expected, "{}", stated.name);
     }
 }
 
-#[test]
-fn the_placed_instances_are_the_product_the_document_states() {
-    for stated in documents() {
-        let mut seen = Vec::new();
-        let instances = placed_instances(&stated.ir, &mut |visited| match settled(visited) {
+/// The instances of `stated` that are in the product, as
+/// [`placed_instances`] lists them, with the records that leave some of them
+/// open.
+fn placed(stated: &StatedProduct) -> (Vec<Seen>, BTreeSet<&str>) {
+    let mut seen = Vec::new();
+    let mut open = BTreeSet::new();
+    let bodies = placed_instances(&stated.ir, &mut |visited| {
+        open.extend(visited.reason().map(Unsettled::record));
+        match visited.or_as_held() {
             Visited::Placed(placed) if placed.chain.is_empty() => {}
             Visited::Placed(placed) => seen.push(Seen {
                 path: placed.chain.iter().map(|id| (*id).clone()).collect(),
@@ -394,20 +402,66 @@ fn the_placed_instances_are_the_product_the_document_states() {
                 let stated = of_document.find(|instance| ids(instance) == path);
                 assert_eq!(stated.expect("an instance").absence, Some(absence));
             }
-        })
-        .expect("the instances resolve");
-        let instances: Vec<_> = instances.into_iter().map(settled).collect();
-        for held in &mut seen {
-            let own = instances
-                .iter()
-                .filter(|instance| instance.chain.iter().copied().eq(held.path.iter()));
-            held.bodies = own.map(|instance| instance.body.clone()).collect();
         }
-        let mut expected = visited(&stated.current);
-        expected.retain(|instance| instance.absence.is_none());
-        assert_eq!(seen, expected, "{}", stated.name);
-        let shown: usize = expected.iter().map(|instance| instance.bodies.len()).sum();
-        assert_eq!(instances.len(), shown, "{}", stated.name);
+    })
+    .expect("the instances resolve");
+    for instance in bodies {
+        open.extend(instance.reason().map(Unsettled::record));
+        let instance = instance.or_as_held();
+        let mut holders = seen.iter_mut();
+        let holder = holders.find(|held| instance.chain.iter().copied().eq(held.path.iter()));
+        let holder = holder.expect("the instance of a body");
+        holder.bodies.push(instance.body.clone());
+    }
+    (seen, open)
+}
+
+fn in_the_product(stated: &StatedProduct) -> Vec<Seen> {
+    let mut expected = visited(&stated.current);
+    expected.retain(|instance| instance.absence.is_none());
+    expected
+}
+
+#[test]
+fn the_placed_instances_are_the_product_the_document_states() {
+    for stated in documents() {
+        let expected = (in_the_product(&stated), BTreeSet::new());
+        assert_eq!(placed(&stated), expected, "{}", stated.name);
+    }
+}
+
+/// A marked record leaves values open and keeps what it states (§3.4, §5.11),
+/// so the product as the records hold it is the one that the document without
+/// the marks shows.
+#[test]
+fn a_document_with_marked_records_holds_the_product_that_they_state() {
+    let root = definition("root");
+    for (stated, marked) in partly_stated() {
+        let at = format!("{}: {marked:?}", stated.name);
+        assert_eq!(errors(&stated.ir), Vec::<String>::new(), "{at}");
+        let (walk, open) = walked(&stated.ir);
+        assert_eq!(walk, visited(&stated.current), "{at}");
+        assert!(open.iter().all(|id| marked.contains(*id)), "{at}: {open:?}");
+        let (instances, left) = placed(&stated);
+        assert_eq!(instances, in_the_product(&stated), "{at}");
+        assert_eq!(left, open, "{at}");
+        for instance in &stated.current {
+            let ids = ids(instance);
+            let ids: Vec<_> = ids.iter().collect();
+            let named = stated.ir.current_instance(&ids).expect("an instance");
+            let reason = named.shown.reason();
+            assert!(reason.is_some() || !marked.contains(root.as_str()), "{at}");
+            let steps = named.shown.or_as_held().placements;
+            let steps = steps.iter().map(|placement| match placement {
+                Placement::At(at) => Some(*at),
+                Placement::Unstated => None,
+            });
+            let steps: Option<Vec<_>> = steps.collect();
+            let placement = steps.map(|steps| composed(&steps));
+            assert_eq!(placement, instance.placement, "{at}");
+            let refused = stated.ir.effective_transform(&instance.occurrence_path());
+            assert_eq!(refused.err(), reason.map(EditError::from), "{at}");
+        }
     }
 }
 
@@ -472,9 +526,9 @@ fn path(keys: &[&str]) -> Vec<OccurrenceId> {
     keys.iter().map(|key| occurrence(key)).collect()
 }
 
-/// `arm-2` selects the marked configuration. What it states for the parts of
-/// `arm` is not known, and without it they stand as those of `arm-1` do, which
-/// the document settles (§5.11).
+/// `arm-2` selects the marked configuration, which suppresses `arm.short`. What
+/// else it states for the parts of `arm` is not known. The document settles
+/// those of `arm-1` (§5.11).
 #[test]
 fn a_marked_configuration_leaves_open_what_resolves_through_it_alone() {
     let mut stated = stated_product("two instances in two configurations");
@@ -489,7 +543,7 @@ fn a_marked_configuration_leaves_open_what_resolves_through_it_alone() {
             (path(&["arm-1", "arm.short"]), true, None),
             (path(&["arm-1", "arm.tall"]), true, None),
             (path(&["arm-2"]), true, None),
-            (path(&["arm-2", "arm.short"]), true, open),
+            (path(&["arm-2", "arm.short"]), false, open),
             (path(&["arm-2", "arm.tall"]), true, open),
         ]
     );
@@ -535,6 +589,32 @@ fn a_marked_arrangement_leaves_open_what_is_inside_each_instance_it_is_in_force_
             assert_eq!(ir.effective_transform(&steps).err(), refused, "{at}");
             let resolved = ir.resolved_occurrences(&steps, None);
             assert_eq!(resolved.err(), refused, "{at}");
+        }
+    }
+}
+
+/// `spread` places `rig.short` at x = 30 mm, and `arm.tall` inside `arm-1` at
+/// 70 mm. Beside it, `quiet` hides `rig.short` in every instance of `rig`.
+#[test]
+fn a_marked_arrangement_states_its_values_beside_the_others_in_force() {
+    for held in marked_arrangements() {
+        let products = held.ir.current_products();
+        for rig in ["rig-1", "rig-2", "rig-3"].map(occurrence) {
+            let at = format!("{}: {rig}", held.name);
+            let spread = held.open.contains(&rig);
+            let quiet = held.name == "another one replaces it";
+            let (short, arm, tall) = ("rig.short", "arm-1", "arm.tall");
+            let [short, arm, tall] = [short, arm, tall].map(occurrence);
+            for (path, x, visible) in [
+                (vec![&rig, &short], [0.0, 30.0], quiet.then_some(false)),
+                (vec![&rig, &arm, &tall], [40.0, 70.0], None),
+            ] {
+                let state = products.at(&path).expect("an instance").state.or_as_held();
+                let x = x[usize::from(spread)];
+                let placement = Placement::At(translate(x, 0.0, 0.0));
+                assert_eq!(state.placement, placement, "{at}");
+                assert_eq!(state.visible, visible, "{at}");
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The colour that a marked arrangement leaves open (§5.11, Unstated values).
+//! What a marked record leaves open, and the value that it states (§5.11,
+//! Unstated values).
 
 use super::*;
 use crate::design::configuration::{
@@ -7,7 +8,7 @@ use crate::design::configuration::{
 };
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::ids::ArrangementId;
-use crate::queries::{DisplayQueries, EditError, Standing, Unsettled};
+use crate::queries::{DisplayQueries, EditError, Placement, Standing, Unsettled};
 use crate::topology::Unstated;
 
 const BOUND: f64 = 0.2;
@@ -56,6 +57,10 @@ fn mark(document: &mut CadIr, key: u32) {
     held(document, key).unstated = Some(Unstated::Members);
 }
 
+fn record(key: &str) -> String {
+    format!("test:effective:{key}")
+}
+
 /// Binds the colour [`BOUND`] to `target`.
 fn bind(
     document: &mut CadIr,
@@ -100,12 +105,65 @@ fn named_above(document: &mut CadIr, key: u32) {
     root.active_arrangements.insert(id("arrangement", 1));
 }
 
-/// The ways in which an arrangement of the inner definition comes into force.
-const WAYS: [fn(&mut CadIr, u32); 3] = [uses, named_above, in_scope];
+fn in_configuration(document: &mut CadIr, key: u32) {
+    let named = &mut document.design.configurations[1].active_arrangements;
+    named.insert(id("arrangement", key));
+}
 
-/// The colour of a face of the cube at its instance, and the arrangement that
+fn in_parent_configuration(document: &mut CadIr, key: u32) {
+    let configurations = &mut document.design.configurations;
+    configurations[1].parent = Some(configuration(22));
+    let named = &mut configurations[2].active_arrangements;
+    named.insert(id("arrangement", key));
+}
+
+/// Puts an arrangement of the inner definition in force.
+type Way = fn(&mut CadIr, u32);
+
+/// The ways in which an arrangement of the inner definition comes into force.
+const WAYS: [Way; 5] = [
+    uses,
+    named_above,
+    in_scope,
+    in_configuration,
+    in_parent_configuration,
+];
+
+fn mark_scope(document: &mut CadIr) {
+    document.design.scopes[1].unstated = Some(Unstated::Members);
+}
+
+fn mark_configuration(document: &mut CadIr) {
+    document.design.configurations[1].unstated = Some(Unstated::Members);
+}
+
+fn mark_parent_configuration(document: &mut CadIr) {
+    document.design.configurations[2].unstated = Some(Unstated::Members);
+}
+
+/// A way of [`WAYS`], what marks a record beside the arrangement there, and the
+/// id of that record.
+type MarkedWay = (Way, fn(&mut CadIr), &'static str);
+
+const MARKED: [MarkedWay; 5] = [
+    (in_scope, mark_scope, "product-definition#2"),
+    (in_configuration, mark_scope, "product-definition#2"),
+    (in_configuration, mark_configuration, "configuration#21"),
+    (
+        in_parent_configuration,
+        mark_configuration,
+        "configuration#21",
+    ),
+    (
+        in_parent_configuration,
+        mark_parent_configuration,
+        "configuration#22",
+    ),
+];
+
+/// The colour of a face of the cube at its instance, and the record that
 /// leaves it open.
-fn shown(document: &CadIr) -> (Option<Color>, Option<ArrangementId>) {
+fn shown(document: &CadIr) -> (Option<Color>, Option<String>) {
     let target = InstanceTarget {
         entity: AppearanceTarget::Face(document.geometry.faces[0].id.clone()),
         path: Some(path(&[1, 2])),
@@ -119,17 +177,11 @@ fn shown(document: &CadIr) -> (Option<Color>, Option<ArrangementId>) {
             assert_eq!(refused.unwrap(), color);
             (color, None)
         }
-        Standing::Open {
-            held,
-            reason: Unsettled::Arrangement(marked),
-        } => {
-            assert_eq!(
-                refused,
-                Err(EditError::Unstated(marked.as_str().to_owned()))
-            );
-            (held, Some(marked.clone()))
+        Standing::Open { held, reason } => {
+            let marked = reason.record().to_owned();
+            assert_eq!(refused, Err(EditError::Unstated(marked.clone())));
+            (held, Some(marked))
         }
-        Standing::Open { reason, .. } => panic!("open by {reason:?}"),
     }
 }
 
@@ -198,7 +250,7 @@ fn a_marked_arrangement_states_its_colour_in_the_order_of_precedence() {
                 let expected = Some(color(expected));
                 assert_eq!(shown(&document), (expected, None), "{case}");
                 mark(&mut document, 5);
-                let marked = Some(id("arrangement", 5));
+                let marked = Some(record("arrangement#5"));
                 assert_eq!(shown(&document), (expected, marked), "{case}");
             }
         }
@@ -212,7 +264,7 @@ fn a_marked_arrangement_that_states_no_colour_leaves_the_others() {
         held(&mut document, 5).appearances.clear();
         put_in_force(&mut document, 5);
         mark(&mut document, 5);
-        let marked = Some(id("arrangement", 5));
+        let marked = Some(record("arrangement#5"));
         assert_eq!(shown(&document), (None, marked.clone()));
         bind_occurrence(&mut document, 2, None);
         assert_eq!(shown(&document), (Some(color(BOUND)), marked));
@@ -227,7 +279,7 @@ fn a_held_colour_keeps_the_arrangement_of_another_kind_beside_the_marked_one() {
         mark(&mut document, 5);
         put_in_force(&mut document, 5);
         in_scope(&mut document, 7);
-        let marked = Some(id("arrangement", 5));
+        let marked = Some(record("arrangement#5"));
         assert_eq!(shown(&document), (Some(color(0.7)), marked));
     }
 }
@@ -240,7 +292,7 @@ fn what_a_marked_arrangement_replaces_states_no_held_colour() {
         in_scope(&mut document, 7);
         put_in_force(&mut document, 5);
         mark(&mut document, 5);
-        let marked = Some(id("arrangement", 5));
+        let marked = Some(record("arrangement#5"));
         assert_eq!(shown(&document), (None, marked));
     }
 }
@@ -251,7 +303,7 @@ fn a_held_colour_follows_the_choice_of_a_marked_arrangement() {
     named_above(&mut document, 5);
     assert_eq!(shown(&document), (Some(color(0.5)), None));
     mark(&mut document, 1);
-    let marked = Some(id("arrangement", 1));
+    let marked = Some(record("arrangement#1"));
     assert_eq!(shown(&document), (Some(color(0.5)), marked));
 }
 
@@ -293,9 +345,93 @@ fn a_held_colour_reads_a_binding_that_names_the_current_state() {
         }),
     };
     let [current, other] = [21, 22].map(|active| binding(2, bound(active), 1));
-    let marked = Some(id("arrangement", 5));
+    let marked = Some(record("arrangement#5"));
     document.model.appearance_bindings.push(current);
     assert_eq!(shown(&document), (Some(color(BOUND)), marked.clone()));
     document.model.appearance_bindings = vec![other];
     assert_eq!(shown(&document), (None, marked));
+}
+
+/// The colour and the placement that an arrangement states hold also where the
+/// scope or the configuration that puts it in force is marked, or the scope
+/// beside that configuration.
+#[test]
+fn a_marked_scope_or_configuration_states_the_arrangements_it_names() {
+    use AppearancePrecedence::{Nearest, Outer};
+    for (way, (put_in_force, mark, marked)) in MARKED.into_iter().enumerate() {
+        for (precedence, expected) in [(Outer, 0.5), (Nearest, BOUND)] {
+            let mut document = document(&[5]);
+            document.geometry.faces[0].color = Some(color(BOUND));
+            let entry = held(&mut document, 5);
+            entry.overrides = moves_occurrence_2(7.0, None);
+            let shown_by = entry.appearances[0].appearance.as_mut().unwrap();
+            shown_by.precedence = precedence;
+            put_in_force(&mut document, 5);
+            let case = format!("way {way}, {precedence:?}");
+            let expected = Some(color(expected));
+            assert_eq!(shown(&document), (expected, None), "{case}");
+            assert_eq!(placed(&document), (7.0, None), "{case}");
+            mark(&mut document);
+            let marked = Some(record(marked));
+            assert_eq!(shown(&document), (expected, marked.clone()), "{case}");
+            assert_eq!(placed(&document), (7.0, marked), "{case}");
+        }
+    }
+}
+
+/// The y of occurrence 2 inside occurrence 1, and the record that leaves it
+/// open.
+fn placed(document: &CadIr) -> (f64, Option<String>) {
+    let path = [occurrence(1), occurrence(2)];
+    let named = document.current_instance(&[&path[0], &path[1]]).unwrap();
+    let reason = named
+        .shown
+        .reason()
+        .map(|reason| reason.record().to_owned());
+    let placements = named.shown.or_as_held().placements;
+    let Some(Placement::At(at)) = placements.last() else {
+        panic!("a placement")
+    };
+    (translation(*at)[1], reason)
+}
+
+/// A configuration that the document does not hold, or that is its own
+/// ancestor, is damage and no mark: what it and its scope put in force is not
+/// known. An arrangement that the occurrence uses does not depend on it.
+#[test]
+fn a_configuration_that_does_not_resolve_states_no_held_value() {
+    type Damage = (fn(&mut CadIr), fn(&ConfigurationId) -> Unsettled<'_>, u32);
+    let damages: [Damage; 3] = [
+        (
+            |document| document.design.scopes[1].active_configuration = Some(configuration(99)),
+            |id| Unsettled::UnknownConfiguration(id),
+            99,
+        ),
+        (
+            |document| document.design.configurations[1].parent = Some(configuration(99)),
+            |id| Unsettled::UnknownConfiguration(id),
+            99,
+        ),
+        (
+            |document| document.design.configurations[1].parent = Some(configuration(21)),
+            |id| Unsettled::ConfigurationCycle(id),
+            21,
+        ),
+    ];
+    for (damage, reason, named) in damages {
+        let cases: [(Way, f64); 2] = [(in_scope, 1.0), (uses, 7.0)];
+        for (put_in_force, expected) in cases {
+            let mut document = document(&[5]);
+            held(&mut document, 5).overrides = moves_occurrence_2(7.0, None);
+            *configured(&mut document, 21) = moves_occurrence_2(9.0, None);
+            put_in_force(&mut document, 5);
+            damage(&mut document);
+            let named = configuration(named);
+            let path = [occurrence(1), occurrence(2)];
+            let instance = document.current_instance(&[&path[0], &path[1]]).unwrap();
+            assert_eq!(instance.shown.reason(), Some(reason(&named)));
+            let (y, _) = placed(&document);
+            assert!((y - expected).abs() < f64::EPSILON, "{named}: {y}");
+        }
+    }
 }

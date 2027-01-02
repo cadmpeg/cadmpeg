@@ -67,85 +67,108 @@ impl Design {
         &'a self,
         configuration: &'e ConfigurationId,
     ) -> Result<Vec<&'a DesignConfiguration>, Unsettled<'e>> {
-        let held = |id: &ConfigurationId| {
-            self.configurations
-                .iter()
-                .find(|candidate| &candidate.id == id)
-        };
-        let chain = held(configuration)
-            .ok_or(Unsettled::UnknownConfiguration(configuration))?
-            .chain(held);
-        if let Some(marked) = chain.marked() {
-            return Err(Unsettled::Configuration(&marked.id));
-        }
-        match chain.end {
-            ChainEnd::Base => Ok(chain.levels),
-            ChainEnd::Cycle(id) => Err(Unsettled::ConfigurationCycle(id)),
-            ChainEnd::Missing(id) => Err(Unsettled::UnknownConfiguration(id)),
+        let stated = self.stated_chain(Some(configuration));
+        match stated.open_by.first() {
+            Some(reason) => Err(*reason),
+            None => Ok(stated.chain),
         }
     }
 
-    /// The arrangements in force of `scope` in `configuration`: those of
-    /// `used`, which an instance uses by its own statement or by that of an
-    /// arrangement above, and then those that the configuration and the scope
-    /// put in force and that none of `used` replaces (§5.11).
+    /// The arrangements in force of `scope` in `configuration`, as
+    /// [`Design::in_force`] lists them.
     ///
     /// # Errors
     ///
     /// As [`Design::configuration_chain`]. Returns [`Unsettled::Scope`] for a
-    /// marked scope, and [`Unsettled::Arrangement`] where one of those that
-    /// the configuration and the scope put in force is marked. A caller reads
-    /// the mark of `used` itself ([`marked_arrangement`]).
+    /// marked scope, and [`Unsettled::Arrangement`] where one of the
+    /// arrangements is marked.
     pub(crate) fn arrangements_in_force<'a: 'e, 'e>(
         &'a self,
         scope: &ProductDefinitionId,
         configuration: Option<&'e ConfigurationId>,
         used: &[&'a Arrangement],
     ) -> Result<Vec<&'a Arrangement>, Unsettled<'e>> {
-        let in_force = self.arrangements_named(scope, configuration, used)?;
-        match marked_arrangement(&in_force[used.len()..]) {
-            Some(marked) => Err(marked),
-            None => Ok(in_force),
+        let in_force = self.in_force(scope, configuration, used);
+        match in_force.open_by.first() {
+            Some(reason) => Err(*reason),
+            None => Ok(in_force.arrangements),
         }
     }
 
-    /// The list of [`Design::arrangements_in_force`], with each marked
-    /// arrangement in it.
-    ///
-    /// # Errors
-    ///
-    /// As [`Design::configuration_chain`], and [`Unsettled::Scope`] for a
-    /// marked scope.
-    pub(super) fn arrangements_named<'a: 'e, 'e>(
+    /// What `configuration` and `scope` put in force, with the arrangements
+    /// `used`, which an instance uses by its own statement or by that of an
+    /// arrangement above. None of the arrangements that the two name is in
+    /// force where one of `used` replaces it (§5.11).
+    pub(super) fn in_force<'a: 'e, 'e>(
         &'a self,
         scope: &ProductDefinitionId,
         configuration: Option<&'e ConfigurationId>,
         used: &[&'a Arrangement],
-    ) -> Result<Vec<&'a Arrangement>, Unsettled<'e>> {
-        let chain = match configuration {
-            Some(configuration) => self.configuration_chain(configuration)?,
-            None => Vec::new(),
-        };
+    ) -> InForce<'a, 'e> {
+        let mut in_force = self.stated_chain(configuration);
         let base = self.design_scope(scope);
-        if let Some(marked) = base.filter(|record| record.unstated.is_some()) {
-            return Err(Unsettled::Scope(&marked.definition));
+        let marked = base.filter(|record| record.unstated.is_some());
+        let marked = marked.map(|record| Unsettled::Scope(&record.definition));
+        let mut named = Vec::new();
+        if in_force.open_by.iter().all(|reason| reason.is_mark()) {
+            let chain = in_force.chain.iter().copied();
+            named = active_arrangements(chain, base.map(|held| &held.active_arrangements), |id| {
+                let mut arrangements = self.arrangements.iter();
+                arrangements.find(|candidate| &candidate.id == id)
+            });
+            named.retain(|arrangement| !replaced(used, arrangement));
         }
-        let base = base.map(|record| &record.active_arrangements);
-        let mut active = active_arrangements(chain, base, |id| {
-            self.arrangements
+        let arrangements = named.iter().chain(used);
+        let open = arrangements.filter(|arrangement| arrangement.unstated.is_some());
+        let open = open.map(|arrangement| Unsettled::Arrangement(&arrangement.id));
+        in_force.open_by.extend(marked.into_iter().chain(open));
+        in_force.arrangements = [used, &named].concat();
+        in_force
+    }
+
+    /// What `configuration` and its ancestors put in force without their
+    /// scope: no arrangement.
+    pub(super) fn stated_chain<'a: 'e, 'e>(
+        &'a self,
+        configuration: Option<&'e ConfigurationId>,
+    ) -> InForce<'a, 'e> {
+        let mut stated = InForce::default();
+        let Some(configuration) = configuration else {
+            return stated;
+        };
+        let held = |id: &ConfigurationId| {
+            self.configurations
                 .iter()
                 .find(|candidate| &candidate.id == id)
-        });
-        active.retain(|arrangement| !replaced(used, arrangement));
-        Ok([used, &active].concat())
+        };
+        let Some(own) = held(configuration) else {
+            stated.open_by = vec![Unsettled::UnknownConfiguration(configuration)];
+            return stated;
+        };
+        let chain = own.chain(held);
+        let marked = chain.marked();
+        (stated.open_by).extend(marked.map(|marked| Unsettled::Configuration(&marked.id)));
+        match chain.end {
+            ChainEnd::Base => stated.chain = chain.levels,
+            ChainEnd::Cycle(id) => stated.open_by.push(Unsettled::ConfigurationCycle(id)),
+            ChainEnd::Missing(id) => stated.open_by.push(Unsettled::UnknownConfiguration(id)),
+        }
+        stated
     }
 }
 
-/// The first of `arrangements` that is marked.
-pub(super) fn marked_arrangement<'a>(arrangements: &[&'a Arrangement]) -> Option<Unsettled<'a>> {
-    let mut arrangements = arrangements.iter();
-    let marked = arrangements.find(|arrangement| arrangement.unstated.is_some())?;
-    Some(Unsettled::Arrangement(&marked.id))
+/// What a configuration and its scope put in force, as the records state it
+/// (§5.11, Resolution). A marked record states what it holds, as one that is
+/// stated in full does. A configuration whose chain does not resolve states
+/// nothing, and neither it nor its scope then names an arrangement.
+#[derive(Default)]
+pub(super) struct InForce<'a, 'e> {
+    /// The configuration and its ancestors, nearest first.
+    pub(super) chain: Vec<&'a DesignConfiguration>,
+    /// The arrangements, those that the instance uses first.
+    pub(super) arrangements: Vec<&'a Arrangement>,
+    /// What leaves open the values that resolve through these records.
+    pub(super) open_by: Vec<Unsettled<'e>>,
 }
 
 pub(crate) struct ParameterRecords<'a> {

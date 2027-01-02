@@ -334,9 +334,9 @@ impl<'a> Reach<'a> {
 
     /// As [`Reach::new`], where a marked arrangement selects what it states, as
     /// one that is stated in full does.
-    pub(crate) fn applying_marked(states: &'a States, ir: &'a CadIr) -> Self {
+    pub(crate) fn past_arrangements(states: &'a States, ir: &'a CadIr) -> Self {
         Self {
-            resolver: PathResolver::applying_marked(ir),
+            resolver: PathResolver::past_arrangements(ir),
             ..Self::new(states, ir)
         }
     }
