@@ -986,6 +986,43 @@ fn gk7_first_inner_orientation(
     Ok((value, error))
 }
 
+fn sweep_inner_orientation<const N: usize>(
+    eval: &Eval<'_, '_>,
+    chart: &crate::canonical::surface::procedural::ProceduralChart<'_>,
+    coord: f64,
+    [from, to]: [f64; 2],
+    integrand: impl Fn(&Partials) -> [f64; N],
+) -> Measure<Option<([f64; N], [f64; N])>> {
+    if chart.sweep.is_none() {
+        return Ok(None);
+    }
+    let length = to - from;
+    let mid = from.midpoint(to);
+    if !length.is_finite() || !mid.is_finite() {
+        return Ok(None);
+    }
+    if length == 0.0 {
+        return Ok((coord.is_finite()
+            && chart.clamps[0].is_none_or(|[low, high]| (low..=high).contains(&coord)))
+        .then_some(([0.0; N], [0.0; N])));
+    }
+    let Some(partials) = chart.swept(eval, coord, mid)? else {
+        return Ok(None);
+    };
+    let values = integrand(&partials);
+    let mut out = [0.0; N];
+    let mut err = [0.0; N];
+    for k in 0..N {
+        let term = values[k] * length;
+        if !term.is_finite() {
+            return Ok(None);
+        }
+        out[k] = term;
+        err[k] = 16.0 * f64::EPSILON * term.abs();
+    }
+    Ok(Some((out, err)))
+}
+
 impl FluxFrame<'_, '_> {
     fn is_orientation_only(&self) -> bool {
         self.active == ORIENTATION_COMPONENTS
@@ -1057,6 +1094,16 @@ impl FluxFrame<'_, '_> {
         isoline: impl FnOnce(&Column<'_, '_>, (&[f64], f64)) -> Measure<([f64; N], [f64; N])>,
     ) -> Measure<([f64; N], [f64; N])> {
         if !along_u {
+            if orientation_only {
+                if let Chart::Procedural(chart) = self.chart {
+                    if let Some(exact) =
+                        sweep_inner_orientation(eval, chart, coord, interval, &integrand)?
+                    {
+                        eval.charge(1)?;
+                        return Ok(exact);
+                    }
+                }
+            }
             if let Some(exact) =
                 analytic_inner_polynomial(self.chart, coord, interval, orientation_only, integrand)
             {

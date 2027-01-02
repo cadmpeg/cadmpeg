@@ -28,7 +28,7 @@ use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
-use crate::math::{Point2, Point3};
+use crate::math::{Point2, Point3, Vector3};
 use crate::numeric::minimum;
 use crate::topology::{Edge, Face};
 use crate::CadIr;
@@ -2667,15 +2667,17 @@ pub use certified::{certified_polyline, Refusal};
 
 use linear_sweep::LinearSweep;
 
-/// The exact directrix `D` of the extrusion or linear sweep `procedural`, in
-/// the surface parameter `u` of the model evaluator, so that the surface is
-/// `D(u) + v·direction`. `None` where the construction has no such spline.
+/// The exact directrix `D` and sweep direction of the extrusion or linear
+/// sweep `procedural`, in the surface parameter `u` of the model evaluator, so
+/// that the surface is `D(u) + v·direction`. `None` where the construction has
+/// no such spline.
 #[must_use]
 pub fn linear_sweep_directrix<'ir>(
     index: &ModelIndex<'ir>,
     procedural: &'ir crate::geometry::ProceduralSurface,
-) -> Option<crate::geometry::nurbs::NurbsCurve> {
-    LinearSweep::of(index, procedural)?.exact_directrix()
+) -> Option<(crate::geometry::nurbs::NurbsCurve, Vector3)> {
+    let sweep = LinearSweep::of(index, procedural)?;
+    Some((sweep.exact_directrix()?, sweep.direction))
 }
 
 struct Grid {

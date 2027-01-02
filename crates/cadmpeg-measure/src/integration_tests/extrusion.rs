@@ -474,3 +474,467 @@ fn a_clamped_quadratic_bspline_pad_matches_closed_form_volume_area_and_moments()
         );
     }
 }
+
+#[derive(Clone, Copy)]
+enum SweepKind {
+    NeutralExtrusion,
+    LinearSweep,
+    MappedExtrusion,
+}
+
+fn swept_bspline_pad(kind: SweepKind, shear: [f64; 2], height: f64, reversed: bool) -> CadIr {
+    use cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction;
+
+    let [sx, sy] = shear;
+    let dx = -sx * height;
+    let dy = -sy * height;
+    let (u0, u1) = match kind {
+        SweepKind::MappedExtrusion => (3.0, 7.0),
+        SweepKind::NeutralExtrusion | SweepKind::LinearSweep => (0.0, 3.0),
+    };
+    let (pu0, pu1) = if reversed { (u1, u0) } else { (u0, u1) };
+    let mut builder = Builder::new();
+    let v_low = builder.vertex([-10.0, -10.0, 0.0]);
+    let v_high = builder.vertex([-10.0 + dx, -10.0 + dy, height]);
+    let seam = builder.line(&v_low, &v_high);
+    let side_surface = builder.plane([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let bottom_edge = EdgeId::mint("test:model:edge#bspline-bottom").unwrap();
+    let top_edge = EdgeId::mint("test:model:edge#bspline-top").unwrap();
+    let side_face = builder.face(
+        &side_surface,
+        if reversed {
+            Sense::Forward
+        } else {
+            Sense::Reversed
+        },
+        &[vec![
+            (top_edge.clone(), Sense::Reversed),
+            (seam.clone(), Sense::Reversed),
+            (bottom_edge.clone(), Sense::Forward),
+            (seam, Sense::Forward),
+        ]],
+        false,
+    );
+    let u_len = pu1 - pu0;
+    let u_dir = if reversed { -1.0 } else { 1.0 };
+    builder.line_pcurve(
+        &side_face,
+        [0, 0],
+        [pu0, -height],
+        [u_dir, 0.0],
+        [u_len.abs(), 0.0],
+    );
+    builder.line_pcurve(&side_face, [0, 1], [pu0, 0.0], [0.0, -1.0], [height, 0.0]);
+    builder.line_pcurve(
+        &side_face,
+        [0, 2],
+        [pu0, 0.0],
+        [u_dir, 0.0],
+        [0.0, u_len.abs()],
+    );
+    builder.line_pcurve(&side_face, [0, 3], [pu1, 0.0], [0.0, -1.0], [0.0, height]);
+
+    let floor = builder.plane([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    builder.face(
+        &floor,
+        Sense::Reversed,
+        &[vec![(bottom_edge.clone(), Sense::Reversed)]],
+        true,
+    );
+    let roof = builder.plane([dx, dy, height], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    builder.face(
+        &roof,
+        Sense::Forward,
+        &[vec![(top_edge.clone(), Sense::Forward)]],
+        true,
+    );
+    let mut ir = builder.finish(BodyKind::Solid);
+
+    let bottom_curve = CurveId::mint("test:model:curve#bspline-bottom").unwrap();
+    let top_curve = CurveId::mint("test:model:curve#bspline-top").unwrap();
+    let directrix = CurveId::mint("test:model:curve#bspline-directrix").unwrap();
+    let construction =
+        ProceduralSurfaceId::mint("test:model:surface-construction#bspline-sweep").unwrap();
+    let shifted_bspline = |ox: f64, oy: f64, oz: f64| {
+        let knots = vec![0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0];
+        let poles = [
+            [-10.0, -10.0],
+            [10.0, -10.0],
+            [10.0, 10.0],
+            [-10.0, 10.0],
+            [-10.0, -10.0],
+        ]
+        .into_iter()
+        .map(|[x, y]| Point3::new(x + ox, y + oy, oz))
+        .collect();
+        SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(
+                2,
+                knots,
+                NurbsPoles3::from_lanes(poles, None).unwrap(),
+                false,
+            )
+            .unwrap(),
+        )
+    };
+    for (id, shift) in [
+        (bottom_curve.clone(), [0.0, 0.0, 0.0]),
+        (top_curve.clone(), [dx, dy, height]),
+        (directrix.clone(), [0.0, 0.0, 0.0]),
+    ] {
+        ir.geometry.curves.push(Curve::new(
+            id,
+            CurveGeometry::Solved(shifted_bspline(shift[0], shift[1], shift[2])),
+        ));
+    }
+    ir.geometry.edges.push(Edge {
+        ends: Some(EdgeEnds::new(v_low.clone(), v_low)),
+        tolerance: Some(PositiveLength::new(1.0e-7).unwrap()),
+        ..Edge::new(
+            bottom_edge,
+            EdgeCarrier::new(Some(bottom_curve), Some([0.0, 3.0])).unwrap(),
+        )
+    });
+    ir.geometry.edges.push(Edge {
+        ends: Some(EdgeEnds::new(v_high.clone(), v_high)),
+        tolerance: Some(PositiveLength::new(1.0e-7).unwrap()),
+        ..Edge::new(
+            top_edge,
+            EdgeCarrier::new(Some(top_curve), Some([0.0, 3.0])).unwrap(),
+        )
+    });
+    let direction = Vector3::new(sx, sy, -1.0);
+    let (definition, bounds) = match kind {
+        SweepKind::NeutralExtrusion => (
+            ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+                directrix,
+                None,
+                FiniteVector3::new(direction).unwrap(),
+                None,
+                None,
+            )),
+            None,
+        ),
+        SweepKind::LinearSweep => (
+            ProceduralSurfaceDefinition::LinearSweep(
+                LinearSweepSurfaceConstruction::try_new(directrix, direction).unwrap(),
+            ),
+            None,
+        ),
+        SweepKind::MappedExtrusion => {
+            let form = reversed.then(|| RevisionSurfaceForm {
+                revision: PositiveI64::new(1).unwrap(),
+                support_bounds: [None; 4],
+                reference_endpoints: [None; 2],
+                second_endpoints: [None; 2],
+                flags: vec![true],
+                cache: RevisionCacheForm::Parameterization(
+                    RevisionSurfaceParameterization::default(),
+                ),
+                discontinuities: Default::default(),
+                tail_flag: false,
+                trailing_flags: Vec::new(),
+            });
+            let (interval, bounds) = if reversed {
+                ([-3.0, 0.0], [-7.0, -3.0])
+            } else {
+                ([0.0, 3.0], [3.0, 7.0])
+            };
+            (
+                ProceduralSurfaceDefinition::Extrusion(
+                    ExtrusionSurfaceConstruction::try_new(
+                        directrix,
+                        Some(interval),
+                        direction,
+                        Some(Point3::new(0.0, 0.0, 0.0)),
+                        CacheContract::from_form(form),
+                    )
+                    .unwrap(),
+                ),
+                Some(
+                    RecordBounds::try_from([Some(bounds[0]), Some(bounds[1]), None, None]).unwrap(),
+                ),
+            )
+        }
+    };
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        definition,
+        bounds,
+    ));
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|item| item.id == side_surface)
+        .unwrap()
+        .geometry = SurfaceGeometry::Procedural {
+        construction,
+        cache: None,
+    };
+    ir.finalize();
+    ir
+}
+
+#[test]
+fn swept_oblique_bspline_solids_match_closed_form_volume_centroid_and_inertia() {
+    let height = 5.0;
+    let profile_area = 950.0 / 3.0;
+    let expected_volume = height * profile_area;
+    let i_uu = 16_644_500.0 / 399.0 / height;
+    let i_ww = i_uu;
+    let i_uw = 180_750.0 / 19.0 / height;
+    let v_h2_12 = 59_375.0 / 18.0;
+
+    for (kind, shear, reversed) in [
+        (SweepKind::NeutralExtrusion, [0.4, -0.2], false),
+        (SweepKind::LinearSweep, [0.4, -0.2], false),
+        (SweepKind::MappedExtrusion, [0.4, -0.2], false),
+    ] {
+        let [sx, sy] = shear;
+        let ir = swept_bspline_pad(kind, shear, height, reversed);
+        let report = measure(&ir, &Selection::default());
+        let [body] = report.bodies().as_slice() else {
+            panic!("one body");
+        };
+        assert_eq!(*body.orientation().consistent(), Some(true));
+        assert!(*body.shells()[0].closed());
+
+        let volume = body.volume().as_ref().expect("volume");
+        assert_measured(volume, expected_volume, expected_volume);
+
+        let expected_centroid = [
+            -4.0 / 19.0 - sx * height / 2.0,
+            -4.0 / 19.0 - sy * height / 2.0,
+            height / 2.0,
+        ];
+        let centroid = body
+            .centroid()
+            .as_ref()
+            .expect("centroid")
+            .measured()
+            .expect("measured centroid");
+        let point = centroid.value().value.get();
+        for (actual, expected) in [point.x, point.y, point.z]
+            .into_iter()
+            .zip(expected_centroid)
+        {
+            assert!(
+                (actual - expected).abs() <= centroid.numeric_error().get() + 1.0e-8,
+                "centroid {actual} vs {expected}"
+            );
+        }
+
+        let expected_moments = [
+            height * i_uu + sx * sx * v_h2_12,
+            height * i_ww + sy * sy * v_h2_12,
+            v_h2_12,
+            height * i_uw + sx * sy * v_h2_12,
+            -sy * v_h2_12,
+            -sx * v_h2_12,
+        ];
+        let moments = body
+            .second_moments()
+            .as_ref()
+            .expect("second moments")
+            .measured()
+            .expect("measured second moments");
+        for (actual, expected) in moments
+            .value()
+            .value
+            .entries()
+            .into_iter()
+            .zip(expected_moments)
+        {
+            assert!(
+                (actual - expected).abs() <= moments.numeric_error().get() + 1.0e-5,
+                "moment {actual} vs {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn swept_chart_matches_model_evaluator_and_clears_for_offsets() {
+    use crate::budget::PassAllowance;
+    use crate::cached_values::Placement;
+    use crate::canonical::surface::Chart;
+    use crate::canonical::Carrier;
+    use crate::context::Eval;
+    use crate::owners::Owners;
+    use crate::test_support::builders::service_context;
+    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::Surface;
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::scalar::Length;
+
+    let placement_transform = Transform::affine([
+        [-2.0, 0.3, 0.0, 10.0],
+        [0.0, 1.5, -0.2, -4.0],
+        [0.1, 0.0, 2.0, 3.0],
+    ])
+    .unwrap();
+    let placement = Placement::of(placement_transform).unwrap();
+
+    for (kind, reversed, samples) in [
+        (SweepKind::NeutralExtrusion, false, [0.25, 1.5, 2.75]),
+        (SweepKind::LinearSweep, false, [0.25, 1.5, 2.75]),
+        (SweepKind::MappedExtrusion, false, [3.2, 5.0, 6.8]),
+        (SweepKind::MappedExtrusion, true, [-6.8, -5.0, -3.2]),
+    ] {
+        let ir = swept_bspline_pad(kind, [0.4, -0.2], 5.0, reversed);
+        let owners = Owners::new(&ir);
+        let side_surface = owners
+            .surface(ir.geometry.faces[0].surface.as_str())
+            .unwrap();
+        let carrier = Carrier::resolve_in(&owners, side_surface, placement).unwrap();
+        let Chart::Procedural(chart) = carrier.chart().unwrap() else {
+            panic!("procedural chart");
+        };
+        assert!(chart.sweep.is_some(), "expected resolved sweep evaluator");
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 24);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+        for u in samples {
+            for v in [-4.5, -1.25, 0.0] {
+                let got = chart.partials(&eval, u, v).unwrap();
+                let expected = eval
+                    .work
+                    .evaluate(&ctx, |admission| {
+                        cadmpeg_ir::eval::model_surface_partials_by_id(
+                            admission,
+                            &owners.index,
+                            chart.surface,
+                            u,
+                            v,
+                        )
+                    })
+                    .unwrap();
+                let expected = placement.partials(expected.point, expected.du, expected.dv);
+                assert!(got.point.distance(expected.point) <= 1.0e-12);
+                assert!((got.du - expected.du).norm() <= 1.0e-12);
+                assert!((got.dv - expected.dv).norm() <= 1.0e-12);
+            }
+        }
+        if let Some([low, high]) = chart.clamps[0] {
+            let outside = low - 1.0;
+            assert!(chart.swept(&eval, outside, -1.0).unwrap().is_none());
+            assert!(chart.swept(&eval, high + 1.0, -1.0).unwrap().is_none());
+        }
+    }
+
+    let mut ir = swept_bspline_pad(SweepKind::NeutralExtrusion, [0.4, -0.2], 5.0, false);
+    let support_surface = ir.geometry.faces[0].surface.clone();
+    let offset_surface = SurfaceId::mint("test:model:surface#offset-sweep").unwrap();
+    let offset_construction =
+        ProceduralSurfaceId::mint("test:model:surface-construction#offset-sweep").unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        offset_construction.clone(),
+        ProceduralSurfaceDefinition::Offset(
+            OffsetSurfaceConstruction::try_new(
+                support_surface,
+                Length::new(2.0).unwrap(),
+                false,
+                None,
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        offset_surface.clone(),
+        SurfaceGeometry::Procedural {
+            construction: offset_construction,
+            cache: None,
+        },
+    ));
+    ir.finalize();
+    let owners = Owners::new(&ir);
+    let surface = owners.surface(offset_surface.as_str()).unwrap();
+    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
+    let Chart::Procedural(chart) = carrier.chart().unwrap() else {
+        panic!("procedural offset chart");
+    };
+    assert!(
+        chart.sweep.is_none(),
+        "offset of a sweep must not reuse the un-offset sweep evaluator"
+    );
+}
+
+#[test]
+fn sweep_orientation_charges_one_eval_along_v_while_moments_use_quadrature() {
+    use crate::boundary::piece::Piece;
+    use crate::boundary::{LoopKind, ResolvedLoop};
+    use crate::budget::PassAllowance;
+    use crate::cached_values::Placement;
+    use crate::canonical::Carrier;
+    use crate::context::Eval;
+    use crate::flux::{FluxFrame, MEASURE_COMPONENTS, ORIENTATION_COMPONENTS};
+    use crate::owners::Owners;
+    use crate::test_support::builders::service_context;
+
+    let ir = swept_bspline_pad(SweepKind::NeutralExtrusion, [0.4, -0.2], 5.0, false);
+    let owners = Owners::new(&ir);
+    let surface = owners
+        .surface(ir.geometry.faces[0].surface.as_str())
+        .unwrap();
+    let carrier = Carrier::resolve_in(&owners, surface, Placement::identity()).unwrap();
+    let chart = carrier.chart().unwrap();
+    let corners = [[0.2, -4.0], [2.8, -4.0], [2.8, -0.5], [0.2, -0.5]];
+    let resolved = ResolvedLoop {
+        kind: LoopKind::Ring,
+        pieces: (0..4)
+            .map(|i| {
+                Piece::segment(
+                    corners[i],
+                    corners[(i + 1) % 4],
+                    Point3::new(0.0, 0.0, 0.0),
+                    false,
+                )
+            })
+            .collect(),
+        net_shift: [0, 0],
+        max_gap: 0.0,
+        off_surface: 0.0,
+        deviations: Vec::new(),
+        directed: true,
+        pcurve_order: Vec::new(),
+    };
+    let run = |active: [bool; 16]| {
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 24);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+        let frame = FluxFrame {
+            chart: &chart,
+            origin: Point3::new(0.0, 0.0, 0.0),
+            scale: 20.0,
+            reach: 20.0,
+            active,
+            exact_orientation: true,
+        };
+        let flux = frame.loop_flux(&eval, &resolved, -4.0, None).unwrap();
+        (flux, pass.used())
+    };
+    let (orient, orient_used) = run(ORIENTATION_COMPONENTS);
+    let (full, full_used) = run(MEASURE_COMPONENTS);
+    assert!(
+        orient_used * 5 < full_used,
+        "expected orientation shortcut to charge far less work than moment quadrature: {orient_used} vs {full_used}"
+    );
+    assert!((orient.volume() - full.volume()).abs() <= 1.0e-11 * full.volume().abs().max(1.0));
+    for axis in 0..3 {
+        assert!(
+            (orient.closure()[axis] - full.closure()[axis]).abs()
+                <= 1.0e-11 * full.closure()[axis].abs().max(1.0)
+        );
+    }
+}

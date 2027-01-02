@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use super::curve::CurveChart;
 use super::surface::canal::{CanalChart, CanalSupport, SupportChart};
-use super::surface::procedural::ProceduralChart;
+use super::surface::procedural::{ProceduralChart, Sweep};
 use super::surface::Chart;
 use super::{Carrier, Shape};
 use crate::cached_values::Placement;
@@ -189,7 +189,10 @@ impl<'ir> Carrier<'ir> {
                     });
                 }
             }
-            Chart::Procedural(procedural) => procedural.surface = &surface.id,
+            Chart::Procedural(procedural) => {
+                procedural.surface = &surface.id;
+                procedural.sweep = None;
+            }
             _ => return Ok(None),
         }
         carrier.surface = surface;
@@ -274,7 +277,7 @@ impl<'ir> Carrier<'ir> {
         procedural: Option<&'ir ProceduralSurface>,
         body: Placement,
     ) -> Option<(&'static str, ProceduralChart<'ir>)> {
-        let chart = |periods, seeds, seed_counts, clamps, linear_v| ProceduralChart {
+        let chart = |periods, seeds, seed_counts, clamps, linear_v, sweep| ProceduralChart {
             surface: &surface.id,
             placement: body,
             periods,
@@ -282,6 +285,11 @@ impl<'ir> Carrier<'ir> {
             seed_counts,
             clamps,
             linear_v,
+            sweep,
+        };
+        let resolved_sweep = || {
+            let (directrix, direction) = linear_sweep_directrix(&owners.index, procedural?)?;
+            Sweep::new(directrix, direction, body).map(std::sync::Arc::new)
         };
         match definition? {
             ProceduralSurfaceDefinition::LinearSweep(sweep) => {
@@ -294,6 +302,7 @@ impl<'ir> Carrier<'ir> {
                         [DIRECTRIX_SEED_COUNT, 0],
                         [clamp, None],
                         true,
+                        resolved_sweep(),
                     ),
                 ))
             }
@@ -312,6 +321,7 @@ impl<'ir> Carrier<'ir> {
                         [DIRECTRIX_SEED_COUNT, 0],
                         [clamp, None],
                         true,
+                        resolved_sweep(),
                     ),
                 ))
             }
@@ -325,7 +335,7 @@ impl<'ir> Carrier<'ir> {
                 if cached && procedural.cache_fit_tolerance().is_some() {
                     return None;
                 }
-                let moved = linear_sweep_directrix(&owners.index, procedural)?;
+                let (moved, direction) = linear_sweep_directrix(&owners.index, procedural)?;
                 let [mut low, mut high] = nurbs_curve_parameter_domain(&moved)?.endpoints();
                 let stated = procedural.directrix_carrier_interval().or_else(|| {
                     extrusion
@@ -339,6 +349,7 @@ impl<'ir> Carrier<'ir> {
                 if low >= high {
                     return None;
                 }
+                let sweep = Sweep::new(moved, direction, body).map(std::sync::Arc::new);
                 Some((
                     "extrusion",
                     chart(
@@ -347,6 +358,7 @@ impl<'ir> Carrier<'ir> {
                         [DIRECTRIX_SEED_COUNT, 0],
                         [Some([low, high]), None],
                         true,
+                        sweep,
                     ),
                 ))
             }
@@ -361,6 +373,7 @@ impl<'ir> Carrier<'ir> {
                         [REVOLUTION_ANGLE_SEED_COUNT, DIRECTRIX_SEED_COUNT],
                         [None, clamp],
                         false,
+                        None,
                     ),
                 ))
             }
