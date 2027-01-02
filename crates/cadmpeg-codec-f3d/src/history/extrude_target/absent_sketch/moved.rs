@@ -6,7 +6,7 @@ use super::{frame, holds_the_stored_loops, is_solid, Inputs, Region, Shown, Step
 use crate::design::decode::operands::sketch_profiles::SketchlessProfile;
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
-use crate::design::profile_select::cap_regions::outline::is_wall;
+use crate::design::profile_select::cap_regions::outline::{is_wall, level_height};
 use crate::design::profile_select::cap_regions::HistoricalTopologyIndex;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -92,7 +92,8 @@ impl Inputs<'_> {
     }
 
     /// The one face across `normal` that `these` has and `those` lacks, where
-    /// each other face that `these` has alone is a wall along `normal`. A face
+    /// each other face that `these` has alone is a wall along `normal`. The end at
+    /// a target can lean within the linear tolerance over the face. A face
     /// that takes the place of one in the same plane does not count.
     fn sole_level(
         &self,
@@ -101,14 +102,16 @@ impl Inputs<'_> {
     ) -> Option<Level> {
         let index = HistoricalTopologyIndex::new(these);
         let made = self.faces_alone((these, &index), those);
-        let mut across = [1.0, -1.0].into_iter().flat_map(|outward| {
-            self.parallel_faces(these, &index, &made, normal, outward)
-                .into_iter()
-                .map(move |(face, height)| (face, height, outward))
+        let mut across = made.iter().filter_map(|face| {
+            Some((
+                *face,
+                level_height(&index, *face, normal, self.linear_tolerance)?,
+            ))
         });
-        let (Some((face, height, outward)), None) = (across.next(), across.next()) else {
+        let (Some((face, height)), None) = (across.next(), across.next()) else {
             return None;
         };
+        let outward = these.outward_normal(face)?.dot(normal);
         let walls = made.iter().filter(|made| **made != face);
         if !walls.copied().all(|wall| is_wall(&index, wall, normal)) {
             return None;

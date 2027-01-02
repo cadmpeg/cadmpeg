@@ -171,6 +171,22 @@ pub(crate) fn wall_runs_along(
     }
 }
 
+/// The height along `direction` of `face`, where it lies in one plane across
+/// `direction` within `tolerance`. Its own plane can lean a little.
+pub(crate) fn level_height(
+    index: &HistoricalTopologyIndex<'_>,
+    face: i64,
+    direction: Vector3,
+    tolerance: f64,
+) -> Option<f64> {
+    let (_, normal) = plane(index, face)?;
+    if !parallel_vectors(normal, direction) {
+        return None;
+    }
+    let [low, high] = heights_along(index, face, direction)?;
+    (high - low <= tolerance).then_some(f64::midpoint(low, high))
+}
+
 /// Whether `face` is a plane or a circular cylinder along `direction`.
 pub(crate) fn is_wall(index: &HistoricalTopologyIndex<'_>, face: i64, direction: Vector3) -> bool {
     Across::of(index, face, direction, Point3::new(0.0, 0.0, 0.0)).is_some()

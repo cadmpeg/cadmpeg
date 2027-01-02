@@ -45,9 +45,16 @@ const UNBOUNDED: i64 = 900;
 /// The axis of a face that is tipped by an eighth turn about the x axis.
 const TIPPED: usize = 3;
 
+/// The axis of a face that leans by more than the angular tolerance and stays
+/// level within the linear tolerance.
+const LEANING: usize = 4;
+
 fn unit(axis: usize) -> Vector3 {
     if axis == TIPPED {
         return Vector3::new(0.0, -FRAC_1_SQRT_2, FRAC_1_SQRT_2);
+    }
+    if axis == LEANING {
+        return Vector3::new(0.0, -2.0e-7, 1.0).unit().unwrap();
     }
     let mut parts = [0.0; 3];
     parts[axis] = 1.0;
@@ -689,6 +696,30 @@ fn an_extrude_to_a_target_starts_at_the_face_that_it_moves() {
         let read = one(case(reversed, TravelStart::Offset(1.0)), before, after).unwrap();
         assert!((read.profile.origin.z - (plane - 1.0)).abs() < 1e-9);
         assert!(one(case(!reversed, TravelStart::ProfilePlane), before, after).is_none());
+    }
+}
+
+/// A target can lean by less than the linear tolerance over the face.
+#[test]
+fn a_moved_face_can_end_at_a_target_that_leans_a_little() {
+    let low = floored(50, 5);
+    let target = TravelEnd::Faces {
+        group: "target".to_owned(),
+        offset: None,
+    };
+    for (axis, is_read) in [(2, true), (LEANING, true), (TIPPED, false)] {
+        let mut high = floored(51, 7);
+        high.last_mut().unwrap().1 = axis;
+        let case = Case {
+            operation: Join,
+            ..Case::through(target.clone(), false, &[4])
+        };
+        let read = one(case, &low, &high);
+        assert_eq!(read.is_some(), is_read, "{axis}");
+        if let Some(read) = read {
+            let region = rectangle([2.0, 5.0], [2.0, 5.0]);
+            assert_eq!(corners(&read), (5.0, vec![vec![region]]));
+        }
     }
 }
 
