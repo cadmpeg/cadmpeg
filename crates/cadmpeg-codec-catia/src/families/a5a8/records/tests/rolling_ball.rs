@@ -186,3 +186,55 @@ fn a5_rolling_curve_from_record_in_sources_decodes_spanning_records() {
     )
     .is_none());
 }
+
+#[test]
+fn construction_rail_projection_requires_an_anchor_and_bounded_motion() {
+    use cadmpeg_ir::scalar::FiniteReal;
+    let shift = |a: f64, b: f64| {
+        let values = [
+            a,
+            0.,
+            0.,
+            0.,
+            b,
+            0.,
+            0.,
+            0.,
+            0.,
+            std::f64::consts::FRAC_PI_2,
+        ]
+        .map(|v| FiniteReal::new(v).expect("finite"));
+        super::super::project_rolling_ball_rails(values, 1.).map(|(_, shift)| shift)
+    };
+    for (a, b) in [(1., 1.0005), (1.0005, 1.)] {
+        let actual = shift(a, b).expect("one anchored rail");
+        assert!((actual - 0.0005).abs() < 1.0e-12);
+    }
+    assert!(shift(1.0005, 1.0005).is_none());
+    assert!(shift(1., 1.0011).is_none());
+}
+
+#[test]
+fn wide_marker_is_local_to_the_owned_jet() {
+    use crate::wire::records::consolidated_records;
+    for (marker, expected) in [
+        ([8, 4, 64], true),
+        ([8, 6, 65], true),
+        ([8, 4, 63], false),
+        ([8, 2, 64], false),
+    ] {
+        let mut bytes = crate::test_support::test_a5a8::a5_freeform_curve_stream_with_count(70);
+        assert_eq!(bytes[15], 0x0c);
+        bytes.splice(15..16, marker);
+        let length = u32::try_from(bytes.len() - 8).expect("fixture length");
+        bytes[3..7].copy_from_slice(&length.to_le_bytes());
+        assert!(super::super::a5_freeform_curves(&bytes).is_empty());
+        let records = consolidated_records(&bytes);
+        assert_eq!(
+            super::super::a5_owned_rolling_curves(&bytes, &records)
+                .next()
+                .is_some(),
+            expected
+        );
+    }
+}

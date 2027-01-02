@@ -209,7 +209,11 @@ impl ChartSplineHead {
             view.skip(2)?;
             return Some(Self::U32);
         }
-        let form = view.u8()?;
+        // The two-byte head has the same counted span and trailing lanes as 3a.
+        let form = match view.u8()? {
+            0x38 if view.u8()? == 0x01 => 0x3a,
+            form => form,
+        };
         if !matches!(form, 0x16 | 0x1a | 0x1e | 0x3a | 0x3e | 0x7a | 0x7e) {
             return None;
         }

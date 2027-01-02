@@ -209,6 +209,9 @@ pub(super) fn append_with_wires(
             .get(&(source, body))
             .cloned()
             .unwrap_or_else(|| BTreeSet::from([body]));
+        let alternates = patches
+            .extract_if(.., |p| p.recovery.full_rolling_retry)
+            .collect::<Vec<_>>();
         let mut edge_spans = BTreeMap::<usize, f64>::new();
         for patch in patches.iter() {
             for side in &patch.sides {
@@ -227,7 +230,8 @@ pub(super) fn append_with_wires(
         };
         patches.sort_by_key(|patch| (collapsed(patch), patch.priority));
         let mut reconciliations = BTreeMap::new();
-        let selected = compatible_patches(patches, &mut reconciliations);
+        let mut selected = compatible_patches(patches, &mut reconciliations);
+        recover_rolling_neighbors(patches, &mut selected, alternates, &mut reconciliations);
         for &index in &selected {
             let gap = patches[index].recovery.endpoint_vertex_shift;
             if gap > 0.0 {
@@ -611,6 +615,104 @@ fn has_trim_witnesses(
         })
 }
 
+fn recover_rolling_neighbors(
+    patches: &mut Vec<Patch>,
+    selected: &mut BTreeSet<usize>,
+    mut alternates: Vec<Patch>,
+    reconciliations: &mut BTreeMap<usize, Reconciliation>,
+) {
+    if alternates.is_empty() {
+        return;
+    }
+    let mut faces = BTreeSet::new();
+    let mut live = AdmittedEdges::new();
+    let mut vertices = BTreeMap::new();
+    for &i in selected.iter() {
+        let p = &patches[i];
+        faces.insert(p.face);
+        for (j, s) in p.sides.iter().enumerate() {
+            insert_unique(&mut live, s.edge, (i, j));
+            for (id, pt) in s.vertices {
+                vertices.entry(id).or_insert(pt);
+            }
+        }
+    }
+    // Establish the best witnessed boundaries first. A newly admitted
+    // neighbor may supply the missing trim of a smaller patch.
+    alternates.sort_by_key(|p| {
+        std::cmp::Reverse(
+            p.sides
+                .iter()
+                .filter(|s| live.get(&s.edge).is_some_and(Option::is_some))
+                .count(),
+        )
+    });
+    for mut alt in alternates {
+        if faces.contains(&alt.face) {
+            continue;
+        }
+        let mut gap = 0.0_f64;
+        let mut shared = BTreeSet::new();
+        let mut replacements = Vec::new();
+        let valid = alt.sides.iter_mut().all(|s| {
+            if let Some(peer) = live.get(&s.edge) {
+                let Some((i, j)) = *peer else {
+                    return false;
+                };
+                let prior = &patches[i].sides[j];
+                let discrepancy = edge_discrepancy(prior, s);
+                gap = gap.max(discrepancy);
+                if let Some(projected) = edge_alignment::reproject(prior, s, &alt.surface) {
+                    *s = projected;
+                } else if let Some((projected, restricted)) =
+                    edge_alignment::recover_mapped(prior, s, &alt.surface, &patches[i].surface)
+                {
+                    if let Some(other) = restricted {
+                        replacements.push((i, j, other, discrepancy));
+                    }
+                    *s = projected;
+                } else if let Some(projected) =
+                    edge_alignment::reproject(s, prior, &patches[i].surface)
+                {
+                    replacements.push((i, j, projected, discrepancy));
+                } else {
+                    return false;
+                }
+                if !shared.insert(s.edge) {
+                    return false;
+                }
+            }
+            (edge_alignment::fits_surface(s, &alt.surface)
+                || (live.contains_key(&s.edge)
+                    && s.lift_error_mm > GAP_MM
+                    && s.inferred_accuracy
+                        .is_some_and(|a| s.lift_error_mm <= a.bound_mm + GAP_MM)))
+                && s.vertices
+                    .iter()
+                    .all(|(v, p)| vertices.get(v).is_some_and(|q| p.distance(*q) <= GAP_MM))
+        });
+        if !valid || shared.len() < 2 {
+            continue;
+        }
+        if !preserves_holes(patches, &replacements) {
+            continue;
+        }
+        for (i, j, other, discrepancy) in replacements {
+            let record = reconciliations.entry(i).or_default();
+            record.replaced_edge = Some(record.replaced_edge.unwrap_or_default().max(discrepancy));
+            patches[i].sides[j] = other;
+        }
+        let i = patches.len();
+        for (j, s) in alt.sides.iter().enumerate() {
+            insert_unique(&mut live, s.edge, (i, j));
+        }
+        selected.insert(i);
+        faces.insert(alt.face);
+        reconciliations.entry(i).or_default().retry = Some(gap);
+        patches.push(alt);
+    }
+}
+
 fn compatible_patches(
     patches: &mut Vec<Patch>,
     reconciliations: &mut BTreeMap<usize, Reconciliation>,
@@ -977,7 +1079,21 @@ fn retry_shared_boundary(
                 if matches_edge(prior, side).is_none() {
                     if edge_alignment::align(prior, side, &retry.surface).is_none() {
                         max_gap_mm = max_gap_mm.max(edge_discrepancy(prior, side));
-                        matches_edge_within(prior, side, MAX_SHARED_EDGE_SEED_GAP_MM)?;
+                        if matches_edge_within(prior, side, MAX_SHARED_EDGE_SEED_GAP_MM).is_none() {
+                            if !matches!(
+                                retry.surface,
+                                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(_)
+                            ) || !prior.vertices.iter().all(|(id, p)| {
+                                side.vertices
+                                    .iter()
+                                    .any(|(v, q)| id == v && p.distance(*q) <= GAP_MM)
+                            }) {
+                                return None;
+                            }
+                            *side = edge_alignment::reproject(prior, side, &retry.surface)?;
+                            modified = true;
+                            continue;
+                        }
                         if let Some(projected) =
                             edge_alignment::reproject_corroborated(prior, side, &retry.surface)
                         {
@@ -1025,8 +1141,16 @@ fn retry_shared_boundary(
     if !trimmed_face::holes_are_contained(&retry) {
         return None;
     }
+    preserves_holes(admitted, &changes).then_some(BoundaryRetry {
+        patch: retry,
+        record,
+        changes,
+    })
+}
+
+fn preserves_holes(admitted: &[Patch], changes: &[(usize, usize, Use, f64)]) -> bool {
     let mut affected = BTreeMap::new();
-    for (face, edge, side, _) in &changes {
+    for (face, edge, side, _) in changes {
         if !admitted[*face].inner_starts.is_empty() {
             let prior = affected
                 .entry(*face)
@@ -1034,14 +1158,7 @@ fn retry_shared_boundary(
             prior.sides[*edge] = side.clone();
         }
     }
-    affected
-        .values()
-        .all(trimmed_face::holes_are_contained)
-        .then_some(BoundaryRetry {
-            patch: retry,
-            record,
-            changes,
-        })
+    affected.values().all(trimmed_face::holes_are_contained)
 }
 
 struct ComponentPlacement {

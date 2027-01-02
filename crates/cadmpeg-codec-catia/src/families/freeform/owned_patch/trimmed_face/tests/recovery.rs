@@ -168,6 +168,7 @@ fn spline_trims_share_the_lifted_edges_clamped_chart() {
         for trim in &mut face.outer.trims {
             trim.mapped_range = Some([0.0, 1.0]);
             trim.inferred_accuracy = native_bound.map(|bound_mm| InferredEdgeAccuracy {
+                stations: [None; 2],
                 source: 1,
                 bound_mm,
             });

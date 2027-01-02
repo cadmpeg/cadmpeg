@@ -158,6 +158,15 @@ fn consolidated_edge_nodes_require_canonical_headers_and_terminal_controls() {
     };
     assert_eq!(wide_node.header_token, 0x4004);
 
+    let mut owned = bytes.clone();
+    *owned.last_mut().expect("edge terminal") = 0x19;
+    assert!(crate::families::b2::records::b2_edge_nodes(&owned).is_empty());
+    let records = crate::wire::records::consolidated_records(&owned);
+    let edge = crate::families::b2::records::owned_edge_nodes(&owned, &records)
+        .next()
+        .expect("owned backward terminal");
+    assert_eq!(edge.terminal_value, 6);
+
     let mut invalid_terminal = bytes;
     *invalid_terminal.last_mut().expect("edge terminal") = 0x03;
     assert!(crate::families::b2::records::b2_edge_nodes(&invalid_terminal).is_empty());

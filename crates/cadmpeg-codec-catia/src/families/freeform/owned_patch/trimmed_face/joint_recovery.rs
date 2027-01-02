@@ -599,7 +599,7 @@ pub(super) fn planar_split(
     pair
 }
 
-pub(super) fn cylinder_join(
+pub(super) fn paired_station_join(
     sides: [&Trim; 2],
     stations: [Option<f64>; 2],
     world: impl Fn([f64; 2]) -> Option<Point3>,

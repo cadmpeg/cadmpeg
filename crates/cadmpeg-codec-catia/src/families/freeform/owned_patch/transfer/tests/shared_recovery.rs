@@ -216,3 +216,25 @@ fn recovered_vertex_moves_the_shared_curve_only_when_both_faces_accept_it() {
         assert!(curve_point(&side.curve, 0.).expect("start").y.abs() < 1e-12);
     }
 }
+
+#[test]
+fn full_chart_retry_respects_live_edges_and_traversal() {
+    let make = || box_patches(Point3::new(0., 0., 0.), Point3::new(1., 1., 1.), 0, 10);
+    for (reverse, expected) in [(false, 6), (true, 5)] {
+        let mut patches = make();
+        patches[5].recovery.full_rolling_retry = true;
+        if reverse {
+            patches[5].sides[0].forward = !patches[5].sides[0].forward;
+        }
+        let (ir, _) = transfer_with_notes(patches);
+        assert_eq!(ir.geometry.faces.len(), expected);
+        assert_pcurve_uses_follow_their_coedges(&ir);
+    }
+    let mut patches = make();
+    let mut duplicate = patches[5].clone();
+    duplicate.face = 100;
+    duplicate.recovery.full_rolling_retry = true;
+    patches.push(duplicate);
+    let (ir, _) = transfer_with_notes(patches);
+    assert_eq!(ir.geometry.faces.len(), 6);
+}

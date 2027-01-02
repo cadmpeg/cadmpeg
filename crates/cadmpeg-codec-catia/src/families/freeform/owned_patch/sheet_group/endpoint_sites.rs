@@ -7,7 +7,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
 use super::super::{curve_point, midpoint_of_ends, Patch, GAP_MM};
-use super::face_passes::{keep_agreeing_point, one_point, ANCHOR_AGREEMENT_MM};
+use super::face_passes::{keep_agreeing_point, one_point, KnownVertices, ANCHOR_AGREEMENT_MM};
 
 // resource-cap: MAX_ENDPOINT_GAP_MM = N
 const MAX_ENDPOINT_GAP_MM: f64 = 0.005;
@@ -322,15 +322,128 @@ impl EndpointSites {
         corners
     }
 
+    /// A split along a shared carrier can be stated on just one chart.
+    /// With three incident faces, use the shared edge only if it uniquely
+    /// identifies the station and the other lifts disagree beyond model tolerance.
+    pub(super) fn split_sites(&self, known: &mut KnownVertices) {
+        for (&(body, id), sites) in &self.by_vertex {
+            if sites.iter().any(|s| s.primary) {
+                continue;
+            }
+            let point = match sites.as_slice() {
+                [a, b]
+                    if a.face == b.face
+                        && a.edge != b.edge
+                        && a.point.distance(b.point) <= SAME_STATION_MM =>
+                {
+                    Some(a.point)
+                }
+                _ if incident_corners(sites, 3) => {
+                    one_point(shared_stations(sites).map(|s| s.point), ANCHOR_AGREEMENT_MM).filter(
+                        |p| {
+                            sites
+                                .iter()
+                                .any(|a| a.point.distance(*p) > COINCIDENCE_TOLERANCE)
+                        },
+                    )
+                }
+                _ => None,
+            };
+            if let Some(pt) = point {
+                known.entry(body).or_default().insert(id, pt);
+            }
+        }
+    }
+
+    /// Retry missing faces with the native stations before fitting changed
+    /// the ends. A witness seeds projection onto both incident trims.
+    pub(super) fn native_sites(&self) -> KnownVertices {
+        let mut out = KnownVertices::new();
+        for (&(body, id), sites) in &self.by_vertex {
+            // Bound the pairwise search to ordinary corners and split edges.
+            if sites.len() > 8 {
+                continue;
+            }
+            let point = primary_witness(sites)
+                .or_else(|| one_point(shared_stations(sites).map(|s| s.point), GAP_MM))
+                .or_else(|| midpoint_of_ends(&sites.iter().map(|s| s.point).collect::<Vec<_>>()));
+            if let Some(point) = point {
+                out.entry(body).or_default().insert(id, point);
+            }
+        }
+        out
+    }
+
     pub(super) fn resolve(self, patches: &mut [Patch]) {
         let circles = self.circle_corners(patches);
         let transverse = self.transverse_corners(patches);
+        let nurbs = patches
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p.surface,
+                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(_)
+                )
+            })
+            .map(|p| p.face)
+            .collect::<BTreeSet<_>>();
+        let mut ends = BTreeMap::<_, Vec<_>>::new();
+        for patch in patches.iter() {
+            for side in &patch.sides {
+                for ((id, _), t) in side
+                    .vertices
+                    .into_iter()
+                    .zip(side.curve.full_knot_endpoints())
+                {
+                    if self
+                        .by_vertex
+                        .get(&(patch.body, id))
+                        .is_none_or(|sites| sites.len() != 4)
+                    {
+                        continue;
+                    }
+                    if let Some(pt) = curve_point(&side.curve, t) {
+                        ends.entry((patch.body, id)).or_default().push(pt);
+                    }
+                }
+            }
+        }
+        let mut disputed_for_pair = BTreeSet::new();
         let mut corners = BTreeMap::new();
         let mut anchors = BTreeMap::new();
         let mut affine_anchors = BTreeMap::<_, (Point3, Vec<Point3>)>::new();
         let mut boundary_anchors = BTreeMap::<_, (Point3, Vec<Point3>)>::new();
         for (key, sites) in self.by_vertex {
-            if let Some(point) = corroborate(&sites) {
+            let strong = one_point(
+                shared_stations(&sites)
+                    .filter(|a| {
+                        a.primary && sites.iter().any(|b| b.primary && same_edge_station(a, b))
+                    })
+                    .map(|s| s.point),
+                ANCHOR_AGREEMENT_MM,
+            );
+            let dual = primary_witness(&sites);
+            let paired = (|| {
+                if sites.len() != 4
+                    || !sites.iter().all(|s| nurbs.contains(&s.face))
+                    || !incident_corners(&sites, 2)
+                {
+                    return None;
+                }
+                let mut all = sites.iter().map(|s| s.point).collect::<Vec<_>>();
+                if !all.iter().any(|p| p.distance(all[0]) > GAP_MM) {
+                    return None;
+                }
+                let base = midpoint_of_ends(&all)?;
+                all.extend(ends.get(&key)?);
+                Some(midpoint_of_ends(&all).unwrap_or(base))
+            })();
+            if let Some(point) = strong.or(paired).or(dual) {
+                if paired.is_some() && dual.is_none() {
+                    disputed_for_pair.insert(key);
+                }
+                corners.insert(key, point);
+            } else if let Some(point) = corroborate(&sites) {
                 anchors.insert(key, point);
             } else if let Some(point) = paired_station(&sites)
                 .or_else(|| circles.get(&key).copied().flatten())
@@ -350,7 +463,7 @@ impl EndpointSites {
                 for (&(vertex, point), parameter) in side.vertices.iter().zip(parameters) {
                     let key = (patch.body, vertex);
                     if let Some(corner) = corners.get(&key) {
-                        if transverse.contains_key(&key) {
+                        if transverse.contains_key(&key) || disputed_for_pair.contains(&key) {
                             disputed.insert(key);
                         }
                         let gap = corner.distance(point);
@@ -430,6 +543,37 @@ impl EndpointSites {
             }
         }
     }
+}
+
+/// Each incident face contributes exactly one corner, on distinct edges.
+fn incident_corners(sites: &[Site], count: usize) -> bool {
+    if Some(sites.len()) != count.checked_mul(2) {
+        return false;
+    }
+    let mut corners = BTreeMap::<_, BTreeSet<_>>::new();
+    for site in sites {
+        corners.entry(site.face).or_default().insert(site.edge);
+    }
+    corners.len() == count && corners.values().all(|edges| edges.len() == 2)
+}
+
+fn same_edge_station(a: &Site, b: &Site) -> bool {
+    a.face != b.face && a.edge == b.edge && a.point.distance(b.point) <= ANCHOR_AGREEMENT_MM
+}
+
+fn shared_stations(sites: &[Site]) -> impl Iterator<Item = &Site> {
+    sites
+        .iter()
+        .filter(|a| sites.iter().any(|b| same_edge_station(a, b)))
+}
+
+fn primary_witness(sites: &[Site]) -> Option<Point3> {
+    one_point(
+        shared_stations(sites)
+            .filter(|s| s.primary)
+            .map(|s| s.point),
+        ANCHOR_AGREEMENT_MM,
+    )
 }
 
 /// Two primary stations on distinct edges agree at the corner. A second
@@ -552,6 +696,54 @@ fn fit_affine_vertex(point: Point3, ends: &[Point3]) -> Option<Point3> {
 mod tests {
     use super::super::super::SheetBoundaryRecovery;
     use super::*;
+
+    #[test]
+    fn a_primary_witness_needs_the_same_edge_on_another_face() {
+        let origin = Point3::new(0., 0., 0.);
+        let primary = Site {
+            face: 1,
+            edge: 5,
+            point: origin,
+            primary: true,
+            affine: false,
+        };
+        let other = Site {
+            face: 2,
+            primary: false,
+            ..primary
+        };
+        assert_eq!(primary_witness(&[primary, other]), Some(origin));
+        assert_eq!(primary_witness(&[primary, primary]), None);
+        assert_eq!(primary_witness(&[primary, Site { edge: 6, ..other }]), None);
+        assert_eq!(
+            primary_witness(&[
+                primary,
+                Site {
+                    point: Point3::new(GAP_MM, 0., 0.),
+                    ..other
+                }
+            ]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_split_needs_distinct_edges_and_must_respect_a_primary_station() {
+        let point = Point3::new(1., 0., 0.);
+        for (edge, primary, expected) in
+            [(6, false, Some(point)), (5, false, None), (6, true, None)]
+        {
+            let mut sites = EndpointSites::default();
+            sites.record((0, 1), 2, (3, 5, point, false, false));
+            sites.record((0, 1), 2, (3, edge, point, primary, false));
+            let mut known = KnownVertices::new();
+            sites.split_sites(&mut known);
+            assert_eq!(
+                known.get(&(0, 1)).and_then(|v| v.get(&3)).copied(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn a_paired_station_needs_two_edges_and_an_independent_face() {

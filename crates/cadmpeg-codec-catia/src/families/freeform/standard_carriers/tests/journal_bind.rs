@@ -678,6 +678,9 @@ fn wrapper_classes_validate_good_and_report_damaged_on_journal_route() {
     good_frames.push(b2_frame(0x37, 5, &b37_87_good));
     let mut bad_frames = b37_87_frames;
     bad_frames.push(b2_frame(0x37, 5, &b37_87_bad));
+    let mut wrapped = good_frames.clone();
+    wrapped[1] = b2_frame(0x37, 5, &[0]);
+    check("0x37 0x87 wrapped first support", wrapped, 7, false);
     check("0x37 0x87 good", good_frames, 7, false);
     check("0x37 0x87 bad", bad_frames, 7, true);
 

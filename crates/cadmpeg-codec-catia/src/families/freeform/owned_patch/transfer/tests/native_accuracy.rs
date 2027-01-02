@@ -29,6 +29,7 @@ fn offset_occurrence(accuracy: Option<f64>) -> Vec<Patch> {
     }
     patch.sides[3].inferred_accuracy =
         accuracy.map(|bound_mm| super::super::super::InferredEdgeAccuracy {
+            stations: [None; 2],
             source: 17,
             bound_mm,
         });

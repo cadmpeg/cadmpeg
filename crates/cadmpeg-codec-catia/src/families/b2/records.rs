@@ -692,6 +692,7 @@ fn edge_nodes<'a>(
                 && matches!(
                     (terminal.encoding, terminal.value),
                     (AllocationReferenceEncoding::Selector2, 4 | 6)
+                        | (AllocationReferenceEncoding::BackwardDistance, 6)
                 ));
         terminal_allowed.then_some(B2EdgeNode {
             pos: frame.pos,

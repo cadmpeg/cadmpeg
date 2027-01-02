@@ -41,7 +41,19 @@ impl<'p> Component<'p> {
                     let Some(on_curve) = curve_point(&side.curve, parameter) else {
                         return Ok(None);
                     };
-                    let gap = representative.distance(on_curve);
+                    let mut gap = representative.distance(on_curve);
+                    // A native parameter map may separate the surface endpoint from
+                    // the space curve. Record both distances to the same vertex.
+                    if side.lift_error_mm > GAP_MM && side.inferred_accuracy.is_some() {
+                        let Some(lifted) = super::super::edge_alignment::lifted_endpoint(
+                            side,
+                            &patch.surface,
+                            parameter,
+                        ) else {
+                            return Ok(None);
+                        };
+                        gap = gap.max(representative.distance(lifted));
+                    }
                     vertex_gaps
                         .entry(vertex)
                         .and_modify(|old| *old = old.max(gap))

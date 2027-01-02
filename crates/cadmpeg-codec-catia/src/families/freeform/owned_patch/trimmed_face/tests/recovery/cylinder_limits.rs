@@ -202,7 +202,7 @@ fn cylinder_stations_must_share_a_vertex_within_the_edge_tolerance() {
             ..face.outer.trims[0].clone()
         };
         let join = |u, stations| {
-            joint_recovery::cylinder_join([&line(0.), &line(u)], stations, |uv| {
+            joint_recovery::paired_station_join([&line(0.), &line(u)], stations, |uv| {
                 face.carrier.evaluate(clamp_chart(&face.carrier, uv)?)
             })
         };

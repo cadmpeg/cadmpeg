@@ -1153,6 +1153,7 @@ where
             let map = resolve_map()?;
             let bound_mm = lookup.mapped_fit_tolerance(map, p)?;
             Some(InferredEdgeAccuracy {
+                stations: [None; 2],
                 source: (self.physical)(self.records[map].byte_offset())?,
                 bound_mm,
             })
@@ -1816,6 +1817,20 @@ impl DecodedFace<'_> {
         // Use the native transverse limits before a recovered join.
         patch.priority = RECOVERED_JOIN_PRIORITY.checked_sub(1)?;
         Some(patch)
+    }
+
+    /// Fit the complete native chart for projecting independently established shell edges.
+    pub(super) fn full_rolling_surface(&self) -> Option<SolvedSurfaceGeometry> {
+        if !matches!(
+            self.carrier,
+            Carrier::RollingBall(..) | Carrier::OwnedRollingBall { .. }
+        ) {
+            return None;
+        }
+        let bounds = self.carrier.bounds()?;
+        let a = self.carrier.point([bounds[0][0], bounds[1][0]]);
+        let b = self.carrier.point([bounds[0][1], bounds[1][1]]);
+        self.carrier.solved([[a[0], b[0]], [a[1], b[1]]])
     }
 
     /// Leave projection room at a displaced trim without extrapolating
@@ -2800,6 +2815,18 @@ fn fit_ring(
             return Some([u, v]);
         }
         let uv = [u, v];
+        // A pcurve can turn back across the last rail between two in-domain stations.
+        // Clip only during recovery. The resulting pcurve must pass the lift check below.
+        if recover
+            && matches!(
+                carrier,
+                Carrier::OwnedRollingBall { .. } | Carrier::RollingBall(..)
+            )
+            && (u < lo - CHART_SLACK || u > hi + CHART_SLACK)
+            && (u - u.clamp(lo, hi)).abs() <= cadmpeg_ir::units::COINCIDENCE_TOLERANCE
+        {
+            return clamp_chart(carrier, [u.clamp(lo, hi), v]);
+        }
         clamp_chart(carrier, uv).or_else(|| {
             (context.transverse_recovery == TransverseRecovery::Clamp)
                 .then(|| recover_rolling_chart(carrier, uv))?
@@ -2873,7 +2900,7 @@ fn fit_ring(
                     && trims[j].primary_stations[usize::from(!topological[j])].is_some()
                 {
                     if let Some(pair) =
-                        joint_recovery::cylinder_join([&trims[i], &trims[j]], stations, site)
+                        joint_recovery::paired_station_join([&trims[i], &trims[j]], stations, site)
                     {
                         let gap =
                             site(trims[i].uv(pair[0])?)?.distance(site(trims[j].uv(pair[1])?)?);
@@ -2989,24 +3016,55 @@ fn fit_ring(
                             site,
                         )
                     });
-                candidate.or_else(|| {
-                    if !recover {
-                        return None;
-                    }
-                    let sides = [&trims[i], &trims[j]];
-                    let pair = match carrier {
-                        Carrier::Cylinder(_) => {
-                            joint_recovery::cylinder_join(sides, stations, site)?
+                candidate
+                    .or_else(|| {
+                        // When both sides split the same pcurve, a unique station inside
+                        // its native map also locates the join on the second occurrence.
+                        if trims[i].source == trims[j].source && !trims[i].pcurve.is_line() {
+                            let valid = |t: &Trim, s: Option<f64>| {
+                                s.filter(|u| {
+                                    t.mapped_range.is_some_and(|r| (r[0]..=r[1]).contains(u))
+                                })
+                            };
+                            let ([Some(t), None] | [None, Some(t)]) =
+                                [valid(&trims[i], stations[0]), valid(&trims[j], stations[1])]
+                            else {
+                                return None;
+                            };
+                            if [i, j]
+                                .iter()
+                                .all(|&k| (trims[k].range[0]..=trims[k].range[1]).contains(&t))
+                            {
+                                return Some([t, t]);
+                            }
                         }
-                        Carrier::Plane(_) => joint_recovery::planar_split(sides, stations, site)?,
-                        _ => return None,
-                    };
-                    let a = site(trims[i].uv(pair[0])?)?;
-                    let b = site(trims[j].uv(pair[1])?)?;
-                    endpoint_vertex_shift = endpoint_vertex_shift.max(a.distance(b) * 0.5);
-                    paired_vertices.insert(trims[i].vertices[usize::from(topological[i])]);
-                    Some(pair)
-                })
+                        None
+                    })
+                    .or_else(|| {
+                        if !recover {
+                            return None;
+                        }
+                        let sides = [&trims[i], &trims[j]];
+                        let pair = match carrier {
+                            Carrier::Cylinder(_)
+                            | Carrier::OwnedRollingBall { .. }
+                            | Carrier::RollingBall(..)
+                            | Carrier::Tensor(..)
+                            | Carrier::CachedTensor(..)
+                            | Carrier::OffsetTensor(..) => {
+                                joint_recovery::paired_station_join(sides, stations, site)?
+                            }
+                            Carrier::Plane(_) => {
+                                joint_recovery::planar_split(sides, stations, site)?
+                            }
+                            _ => return None,
+                        };
+                        let a = site(trims[i].uv(pair[0])?)?;
+                        let b = site(trims[j].uv(pair[1])?)?;
+                        endpoint_vertex_shift = endpoint_vertex_shift.max(a.distance(b) * 0.5);
+                        paired_vertices.insert(trims[i].vertices[usize::from(topological[i])]);
+                        Some(pair)
+                    })
             })
             .collect::<Option<Vec<_>>>()?
     };

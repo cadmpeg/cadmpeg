@@ -1227,7 +1227,7 @@ With `u32le` integers, a byte after the knots selects the multiplicities: `01` f
 
 A `u32le`-headed class-`21` pcurve (`A_21` and `B_21`) stores `<support_ref> 00 00 <axis> <poles:f64le[2*pole_count]> 01 00 <span_count:u32le> <leading:u32le> 00 00 <last_span:f64le> <scale:f64le=1> <shift:f64le=0> 00 fe ff`. The active range starts after `leading` knot intervals and has `span_count` intervals.
 
-A compact class-`21` pcurve stores `<support_ref> <form:u8> [span_count:compact] [scalar:f64le] <last_span:f64le> <axis> <poles:f64le[2*pole_count]> [trailing:compact] [terminal:compact]`. The bits of the form select the optional fields. Forms with bit `04` (`16`, `1e`, `3e`, and `7e`) have one active span and store no span count. Forms `1a`, `3a`, and `7a` store it. Form `16` stores one positive scalar before the span length. Forms with bit `20` (`3a`, `3e`, `7a`, and `7e`) store the count of trailing spans after the poles. Forms with bit `40` (`7a` and `7e`) store a terminal control after that count. `last_span` is the length of the last active span. The leading, active, and trailing spans fill the knot intervals. The active range is the parameter range of the pcurve, and the NURBS keeps all knots and poles. The terminal control is `1` in the ordinary form. A form with a leading or trailing span can have terminal control `2`. Its role remains unassigned; see PT-01.
+A compact class-`21` pcurve stores `<support_ref> <form:u8> [span_count:compact] [scalar:f64le] <last_span:f64le> <axis> <poles:f64le[2*pole_count]> [trailing:compact] [terminal:compact]`. The bits of the form select the optional fields. Forms with bit `04` (`16`, `1e`, `3e`, and `7e`) have one active span and store no span count. Forms `1a`, `3a`, and `7a` store it. The two-byte head `38 01` has the same fields as `3a`. Form `16` stores one positive scalar before the span length. Forms with bit `20` (`3a`, `3e`, `7a`, and `7e`) store the count of trailing spans after the poles. Forms with bit `40` (`7a` and `7e`) store a terminal control after that count. `last_span` is the length of the last active span. The leading, active, and trailing spans fill the knot intervals. The active range is the parameter range of the pcurve, and the NURBS keeps all knots and poles. The terminal control is `1` in the ordinary form. A form with a leading or trailing span can have terminal control `2`. Its role remains unassigned; see PT-01.
 
 Form `0e` stores one cubic span with explicit limits: `<support_ref> 0e <span:f64le> <upper:f64le> <lower:f64le> 0d 09 0e <lower:f64le> <upper:f64le> <poles:f64le[8]>`. The limits repeat exactly, with `lower < upper` and `span = upper - lower`. They are the end knots, each with multiplicity four.
 
@@ -1635,11 +1635,13 @@ The first byte `80+n` of a B-family class-`37`, class-`38`, or class-`3b` record
 
 A five-reference B-family class-`37` rolling-ball construction has payload `85 <allocation_ref[5]> 11 05 <radius:f64le> <middle0:u8> <middle1:u8> <zero:f64le> 01 05`. The radius is positive and the zero lane is exact zero. In the backward-distance form the middle controls are `03 05`. The five references select, in order, an `A:32` rolling-ball carrier, two support records of class `B:30` or `B:2e`, and two class-`20` A- or B-family support pcurves in the same contiguous logical record source. The two pcurves correspond by index to the two supports. The sheet-group allocation form admits `01`, `03`, or `05` in the first middle control and `03` or `05` in the second. This sheet form also admits terminal `01 09` when the middle controls are `01 03`; the other admitted middle-control pairs require terminal `01 05`.
 
+In a sheet-owned compact `A:32` jet, the array marker can be `08 04 n` or `08 06 n` for a one-byte count `n >= 64`. The knot and jet arrays still use the repeated site count. When reconstructing rails at the construction radius, at least one rail must agree to 0.000002 mm at each station. Neither may move more than 0.001 mm. Report the largest displacement.
+
 The seven-reference B-family class-`37` rolling-ball construction has payload
 `87 <allocation_ref[7]> 11 0d <controls:u8[3]> <zero:bytes[8]> 01 05`.
 Each control is `03` or `05`. The first reference selects an extended
 `A:32` carrier. The remaining references select B-family classes
-`(2e|38)`, `(27|30)`, `(18|20)`, `(18|20)`, `(2e|37|38)`, and `(18|20)`,
+`(2e|37|38)`, `(27|30)`, `(18|20)`, `(18|20)`, `(2e|37|38)`, and `(18|20)`,
 in that order. The complete terminal exhausts the payload.
 
 An eight-reference B-family class-`37` construction payload is `88 <allocation_ref[8]> <tail:14B>`. Its complete tail is:
@@ -1814,6 +1816,23 @@ The readings must first agree within the 0.005 mm search limit. Each
 parameter curve must lift to the shared curve within 0.001 mm at the
 check points. Both faces must retain their holes. The decoder reports
 `topology.shared-boundary-reconciled` when it replaces a shared edge.
+
+When a rolling-ball trim ends outside the fitted window, retry on the
+complete native chart. Process faces with the most established edges
+first. Require at least two such edges, opposite traversal on each
+shared edge and agreement with the existing body vertices within
+0.001 mm. A class-`25` parameter map can state a separate fit accuracy.
+For that occurrence only, check the lifted parameter curve against the
+space curve within the map accuracy plus 0.001 mm and report the
+measured discrepancy as `geometry.parameter-map-accuracy-inferred`.
+A neighboring chart can shorten the space curve only at a station
+located on it within 0.001 mm. Keep the shared vertex and record its
+actual distances to the space curve and surface endpoints.
+
+Two non-linear trims split from the same pcurve can share a station
+when exactly one reading lies inside its native map and that parameter
+lies on both trims. A primary station can also be confirmed by the
+same edge on another face in the body.
 
 A meridian within the chart rounding allowance can bound a spherical
 great circle. For a triangular cap with a reflected circle, the two
@@ -2055,7 +2074,7 @@ Its first control can differ from `0d`, and its remaining controls can differ fr
 - `b5 03 5d` (vertex identity): payload `81 incidence_ref <terminal_control>` binds the vertex to one class `05` incidence roster. `terminal_control` is `00` or `04` and exhausts the payload. Both forms encode the same vertex-to-roster relation and retain distinct raw bytes. The record object id is the vertex identity. The reference selects the roster; edge boundaries determine endpoint side. Source-preserving serialization emits the retained terminal byte. Native serialization requires retained terminal provenance.
 - `b5 03 05` (vertex incidence roster): payload `<0x80 + count> incidence_ref{count}` names vertex-incidence members in stored order. A class-`06` member supplies curve-parameter stations.
 - `b5 03 06` (parameter incidence): payload `<0x80 + count> curve_ref{count} <0x80 + count> (<local_parameter:f64le> <arc_number:compact-u32>){count}`. Each finite local parameter and compact arc number form one `CATCrvParam` station, index-aligned with its curve reference. On a class-`20` or class-`21` pcurve, the arc rule of the pcurve gives the curve parameter of the station. On another pcurve, the local parameter is the curve parameter. A station orders by arc number first and local parameter within one arc. A local scalar can decrease when its arc number increases. Repeated references resolve only when both the local parameter and arc number agree; conflicting pairs leave the station unassigned. References to typed pcurves evaluate their selected stations and lift through the pcurve support to the vertex locus.
-- `b2/b3/b4 03 5e` (width-coded edge node): after the B-family payload length is one canonical `compact_int` header token whose encoded width equals the width declared by the record lead. The payload is `curve_ref start_vertex_ref end_vertex_ref start_parameter_ref end_parameter_ref <terminal>`, with all five references encoded by `allocation_ref`. The terminal is one single-byte `allocation_ref` with value/form pairs `(0,backward_distance)`, `(0,selector2)`, `(8,backward_distance)`, `(8,selector2)`, `(9,backward_distance)`, `(10,backward_distance)`, or `(10,selector2)`, encoded respectively as `01`, `02`, `21`, `22`, `25`, `29`, or `2a`. It is retained as its raw byte and decoded value/form, and exhausts the payload. The second and third references are native vertex identities in the compact allocation namespace. The terminal reference is not one of the five payload references.
+- `b2/b3/b4 03 5e` (width-coded edge node): after the B-family payload length is one canonical `compact_int` header token whose encoded width equals the width declared by the record lead. The payload is `curve_ref start_vertex_ref end_vertex_ref start_parameter_ref end_parameter_ref <terminal>`, with all five references encoded by `allocation_ref`. The terminal is one single-byte `allocation_ref` with value/form pairs `(0,backward_distance)`, `(0,selector2)`, `(8,backward_distance)`, `(8,selector2)`, `(9,backward_distance)`, `(10,backward_distance)`, or `(10,selector2)`, encoded respectively as `01`, `02`, `21`, `22`, `25`, `29`, or `2a`. It is retained as its raw byte and decoded value/form, and exhausts the payload. The second and third references are native vertex identities in the compact allocation namespace. The terminal reference is not one of the five payload references. Sheet-owned records also admit `19` (backward distance six) and selector2 values four and six.
 - An `a8 03 34` surface with an unresolved pole data remains an identity-bearing surface node. Its object id participates in face, loop, and pcurve references and its payload is retained byte-exactly; unresolved carrier geometry does not erase those topology references.
 - `b5 03 27/28/29/2a/2b/2d` analytic surfaces: plane origin+unit chart basis, cylinder origin+unit frame+radius+angular gauge, cone reference origin+orthonormal frame+radial-plane angle+slant chart, sphere center+radius-scaled frame, torus center+orthonormal frame+major/minor radii, and revolution profile reference+axis origin+direction+angular gauge. The profile reference uses the same positional-byte token forms as loop members; the axis fields immediately follow its variable-width token.
 
