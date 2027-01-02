@@ -292,6 +292,21 @@ fn occurrence_swap_reports_signed_deltas_and_aggregate_alone_is_incomparable() {
         ref other => panic!("expected signed delta -60 mm, got {other:?}"),
     }
 
+    // A marked scope leaves the placements of its occurrences open (CADIR v11
+    // §5.11), so they differ from no declared value.
+    let mut open = build(80.0, 20.0, false, true);
+    let root = open.model.product_definitions[0].id.clone();
+    open.scope_entry(&root).unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    let res = run(&open);
+    for id in [
+        "test:model:declared_measure#occ1",
+        "test:model:declared_measure#occ2",
+    ] {
+        let entry = res.iter().find(|c| c.source_property == id).unwrap();
+        assert_eq!(entry.result, super::ComparisonResult::Incomparable);
+        assert_eq!(entry.gap_code, Some("declared.per-path-unavailable"));
+    }
+
     // Without per-path data, aggregate-only assembly marks per-path comparison unavailable.
     let aggregate_only = run(&build(80.0, 20.0, false, false));
     assert!(aggregate_only.iter().any(|c| {
