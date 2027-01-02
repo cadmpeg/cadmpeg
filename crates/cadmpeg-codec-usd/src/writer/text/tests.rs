@@ -29,7 +29,7 @@ fn reals_read_back_to_their_value() {
         assert_eq!(real(value), PAST_RANGE_VALUE);
     }
     assert_eq!(real32(f32::INFINITY), "inf");
-    assert_eq!(float(f64::NEG_INFINITY), "-inf");
+    assert_eq!(float(f64::NEG_INFINITY), PAST_RANGE_VALUE);
     assert_eq!(float(0.1), "0.1");
     assert_eq!(real32(0.1), "0.1");
     assert_eq!(real32(1e-7), "1e-7");

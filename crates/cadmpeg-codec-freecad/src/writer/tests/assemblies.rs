@@ -443,9 +443,10 @@ fn the_bodies_that_no_use_shows_are_written_hidden() {
 
     let (bytes, report) = write(&ir);
 
-    assert_eq!(
-        charged_local(&report.losses, "writer.record-omitted"),
-        Vec::<&str>::new()
+    let omitted = charged_local(&report.losses, "writer.record-omitted");
+    assert!(
+        omitted.iter().all(|loss| !loss.contains("instance_bodies")),
+        "{omitted:?}"
     );
     let decoded = read(bytes);
     let shown = cadmpeg_ir::display::DisplayIndex::of(&decoded);

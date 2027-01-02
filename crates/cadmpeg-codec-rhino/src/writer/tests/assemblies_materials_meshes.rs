@@ -1297,22 +1297,17 @@ fn assert_expansion_is_valid(ir: &CadIr) {
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
-/// The colour of each occurrence that places a definition holding no
-/// occurrence, and whether it is shown, in the order of its colours.
-fn inner_looks(ir: &CadIr) -> Vec<(Option<Color>, bool)> {
+/// The colour of each decoded body and whether it is shown, the hidden ones
+/// first. The decoder places one body for each use of a part.
+fn body_looks(ir: &CadIr) -> Vec<(Option<Color>, bool)> {
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let mut looks = ir
-        .model
-        .occurrences
+        .geometry
+        .bodies
         .iter()
-        .filter(|occurrence| {
-            ir.model.product_definitions.iter().any(|definition| {
-                definition.id == occurrence.prototype && definition.occurrences.is_empty()
-            })
-        })
-        .map(|occurrence| {
-            let shown = occurrence.visible != Some(false) && display.is_shown(&occurrence.id);
-            (display.color(&occurrence.id), shown)
+        .map(|body| {
+            let shown = body.visible != Some(false) && display.is_shown(&body.id);
+            (display.color(&body.id), shown)
         })
         .collect::<Vec<_>>();
     looks.sort_by_key(|(_, shown)| *shown);
@@ -1363,7 +1358,7 @@ fn a_use_that_only_hides_a_part_is_written_with_the_part_hidden() {
 
     let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
 
-    let shown = inner_looks(decoded.ir())
+    let shown = body_looks(decoded.ir())
         .into_iter()
         .map(|(_, shown)| shown)
         .collect::<Vec<_>>();
@@ -1393,7 +1388,7 @@ fn a_colour_of_an_inner_occurrence_holds_on_each_of_its_copies() {
 
         let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
 
-        let colors = inner_looks(decoded.ir())
+        let colors = body_looks(decoded.ir())
             .into_iter()
             .map(|(color, _)| color)
             .collect::<Vec<_>>();
@@ -1421,11 +1416,14 @@ fn a_moved_part_leaves_the_bodies_of_the_subassembly_in_one_definition() {
         base_color: Some(color),
         ..Appearance::new(appearance.clone())
     });
-    ir.model.appearance_bindings.push(AppearanceBinding::new(
-        AppearanceBindingId::mint("cadir:model:binding#unit").expect("id"),
-        AppearanceTarget::Definition(key_definition("unit")),
-        appearance,
-    ));
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        precedence: Some(AppearancePrecedence::Outer),
+        ..AppearanceBinding::new(
+            AppearanceBindingId::mint("cadir:model:binding#unit").expect("id"),
+            AppearanceTarget::Definition(key_definition("unit")),
+            appearance,
+        )
+    });
     ir.finalize();
     assert_expansion_is_valid(&ir);
     let before = corners(&ir);
