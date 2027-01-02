@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(super) mod chain;
+pub(super) mod coupling;
 mod primitive;
 
 use std::cell::LazyCell;
@@ -143,12 +144,12 @@ fn report_physics_drops(out: &mut Vec<String>, path: &str, items: &[(&str, bool,
 }
 
 /// Whether `type_name` is a physics prim that the decoder does not transfer
-/// into its own record, such as a collision group or a `MuJoCo` tendon.
+/// into its own record, such as a collision group or an unsupported joint.
 pub(super) fn is_unread_physics_type(type_name: Option<&str>) -> bool {
     let Some(name) = type_name else {
         return false;
     };
-    matches!(name, "PhysicsCollisionGroup" | "MjcTendon")
+    name == "PhysicsCollisionGroup"
         || ((name.starts_with("Physics") || name.starts_with("PhysxPhysics"))
             && name.ends_with("Joint"))
 }
@@ -195,6 +196,10 @@ impl super::Builder<'_, '_, '_, '_> {
             }
             if let Some(kind) = prim.type_name().and_then(JointType::of) {
                 self.collect_joint(prim, kind);
+                continue;
+            }
+            if coupling::is_tendon_type(prim.type_name()) {
+                self.pending_tendons.push(prim.path.clone());
                 continue;
             }
             if self.chains.link(prim) || super::role(prim.type_name()) == super::Role::Consumed {
@@ -847,6 +852,7 @@ impl super::Builder<'_, '_, '_, '_> {
             }
             let joint_id = id;
             admitted.insert(joint_id.clone());
+            self.admitted_joints.insert(path.clone());
             self.admit("usd_joint")?;
             if let Some(prim) = self.stage.find(&path) {
                 self.articulation_joint(prim, bodies, feature.as_ref())?;
@@ -854,6 +860,7 @@ impl super::Builder<'_, '_, '_, '_> {
             let target = feature.map(|feature| {
                 self.joint_paths.insert(path.clone(), feature.clone());
                 self.joint_features.insert(joint_id, feature.clone());
+                self.joint_bodies.insert(feature.clone(), bodies.clone());
                 SolverTarget::Joint { joint: feature }
             });
             if target.is_some() {

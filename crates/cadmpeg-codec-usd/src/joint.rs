@@ -54,6 +54,18 @@ pub(crate) const fn instance(freedom: DriveAxis) -> &'static str {
     }
 }
 
+pub(crate) fn drive_axis(name: &str) -> Option<DriveAxis> {
+    Some(match name {
+        "transX" => DriveAxis::Translation { axis: FrameAxis::X },
+        "transY" => DriveAxis::Translation { axis: FrameAxis::Y },
+        "transZ" => DriveAxis::Translation { axis: FrameAxis::Z },
+        "rotX" => DriveAxis::Rotation { axis: FrameAxis::X },
+        "rotY" => DriveAxis::Rotation { axis: FrameAxis::Y },
+        "rotZ" => DriveAxis::Rotation { axis: FrameAxis::Z },
+        _ => return None,
+    })
+}
+
 pub(crate) fn alignment(axis: FrameAxis) -> Transform {
     const O: FiniteReal = FiniteReal::ZERO;
     const I: FiniteReal = FiniteReal::ONE;
@@ -314,4 +326,30 @@ pub(crate) fn from_source(
     };
     let [first, second] = sides;
     Some(Joint::new([connector(first), connector(second)], kind))
+}
+
+pub(crate) fn linear_coupling(
+    sides: [Side; 2],
+    joints: [FeatureId; 2],
+    axes: [DriveAxis; 2],
+    ratio: FiniteReal,
+    offset: FiniteReal,
+) -> Option<Joint> {
+    let picks = joints
+        .into_iter()
+        .map(|feature| Picked::new(PickTarget::Feature(feature)))
+        .collect();
+    let selection = Selection::named(Anchor::Current, picks).ok()?;
+    let [first, second] = sides;
+    Some(Joint::new(
+        [connector(first), connector(second)],
+        JointKind::Coupling {
+            coupling: Coupling::Linear {
+                axes,
+                ratio,
+                offset,
+            },
+            joints: Some(selection),
+        },
+    ))
 }
