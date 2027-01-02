@@ -1594,6 +1594,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                         | SketchGeometryDefinition::Arc { .. }
                         | SketchGeometryDefinition::Circle { .. }
                         | SketchGeometryDefinition::Ellipse { .. }
+                        | SketchGeometryDefinition::Parabola { .. }
                         | SketchGeometryDefinition::Nurbs { .. }
                 )
         });

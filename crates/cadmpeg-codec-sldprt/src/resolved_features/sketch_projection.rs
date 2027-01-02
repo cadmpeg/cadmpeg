@@ -684,7 +684,9 @@ fn join_line_ends_to_curves(entities: &mut [SketchEntity]) {
     for entity in entities.iter() {
         if !matches!(
             entity.geometry.definition(),
-            SketchGeometryDefinition::Arc { .. } | SketchGeometryDefinition::Ellipse { .. }
+            SketchGeometryDefinition::Arc { .. }
+                | SketchGeometryDefinition::Ellipse { .. }
+                | SketchGeometryDefinition::Parabola { .. }
         ) {
             continue;
         }

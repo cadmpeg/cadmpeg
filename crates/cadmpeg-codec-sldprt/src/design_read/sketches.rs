@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector2};
 
 use super::relations::ArrayKind;
@@ -410,6 +410,13 @@ pub(crate) enum SketchGeometryDefinition<P = Point2, L = Length, M = EllipseRadi
         radii: M,
         bounds: Option<[Angle; 2]>,
     },
+    /// The part of a parabola between two distances from its axis, which count from the vertex,
+    /// positive on the left of the direction to the focus.
+    Parabola {
+        vertex: P,
+        focus: P,
+        bounds: [FiniteReal; 2],
+    },
     Nurbs {
         curve: PcurveNurbs,
     },
@@ -480,6 +487,24 @@ impl SketchGeometry {
                     .ok_or("sketch ellipse major_radius must be at least minor_radius")?,
                 bounds,
             },
+            Definition::Parabola {
+                vertex,
+                focus,
+                bounds,
+            } => {
+                if bounds[0].get() >= bounds[1].get() {
+                    return Err("the bounds of a sketch parabola must ascend");
+                }
+                let parabola = Self(Definition::Parabola {
+                    vertex,
+                    focus,
+                    bounds,
+                });
+                if parabola.planar_curve().is_none() {
+                    return Err("the focus of a sketch parabola must lie off its vertex");
+                }
+                return Ok(parabola);
+            }
             Definition::Nurbs { curve } => Definition::Nurbs { curve },
             Definition::Native { native_kind } => Definition::Native { native_kind },
         }))
@@ -524,6 +549,20 @@ impl SketchGeometry {
                     major: UnitVector2::new([cos, sin])?,
                     radii: [radii.major(), radii.minor()],
                     range: *bounds,
+                }
+            }
+            Definition::Parabola {
+                vertex,
+                focus,
+                bounds,
+            } => {
+                let along = [focus.u - vertex.u, focus.v - vertex.v];
+                let focal = along[0].portable_hypot(along[1]);
+                PlanarCurve::Parabola {
+                    vertex: *vertex,
+                    axis: UnitVector2::new(along.map(|part| part / focal))?,
+                    focal: PositiveLength::new(focal)?,
+                    range: Some(*bounds),
                 }
             }
             Definition::Nurbs { curve } => PlanarCurve::Nurbs(curve.clone()),
@@ -603,6 +642,15 @@ impl TryFrom<SketchGeometryDefinition> for SketchGeometry {
                     major_radius: length(radii.major_radius)?,
                     minor_radius: length(radii.minor_radius)?,
                 },
+                bounds,
+            },
+            Definition::Parabola {
+                vertex,
+                focus,
+                bounds,
+            } => Definition::Parabola {
+                vertex: point(vertex)?,
+                focus: point(focus)?,
                 bounds,
             },
             Definition::Nurbs { curve } => Definition::Nurbs { curve },

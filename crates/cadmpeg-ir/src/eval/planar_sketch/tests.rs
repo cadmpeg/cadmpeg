@@ -329,3 +329,22 @@ fn a_point_between_the_ends_of_a_span_lies_on_a_two_span_spline() {
     assert!(spline.passes_through(Point2::new(5.0, 0.0), 1.0e-5));
     assert!(!spline.passes_through(Point2::new(5.0, 1.0), 1.0e-5));
 }
+
+#[test]
+fn a_bounded_parabola_passes_through_its_points_and_not_beyond_its_ends() {
+    let parabola = |range: Option<[f64; 2]>| PlanarCurve::Parabola {
+        vertex: at(1.0, 2.0),
+        axis: direction(FRAC_PI_2),
+        focal: length(2.5),
+        range: range.map(|range| range.map(|end| FiniteReal::new(end).unwrap())),
+    };
+    let bounded = parabola(Some([-5.0, 10.0]));
+    for parameter in [-5.0, 0.0, 3.0, 10.0] {
+        let point = bounded.conic_point(parameter).unwrap();
+        assert!(bounded.passes_through(point.get(), EPS_ON));
+    }
+    let beyond = bounded.conic_point(-6.0).unwrap();
+    assert!(!bounded.passes_through(beyond.get(), EPS_ON));
+    assert!(!bounded.passes_through(Point2::new(1.0, 3.0), EPS_ON));
+    assert!(parabola(None).parabola_spline().is_none());
+}

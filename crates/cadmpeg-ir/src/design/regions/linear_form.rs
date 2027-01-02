@@ -161,8 +161,8 @@ impl LinearForm {
 
     /// The least and the greatest value on `curve`. The poles of a spline
     /// bound its values, which can have a smaller range. `None` for an
-    /// unbounded or a spatial curve, a parabola, a hyperbola, and a spline
-    /// with a negative weight.
+    /// unbounded or a spatial curve, a hyperbola, and a spline with a negative
+    /// weight.
     pub fn range(self, curve: &PlanarCurve) -> Option<[f64; 2]> {
         match curve {
             PlanarCurve::Point(point) => self.hull([point.get()]),
@@ -188,8 +188,10 @@ impl LinearForm {
                     .all(|pole| poles.weight_at(pole).is_none_or(|weight| weight > 0.0))
                     .then(|| self.hull(poles.points().into_iter().map(FinitePoint2::get)))?
             }
+            PlanarCurve::Parabola { .. } => {
+                self.range(&PlanarCurve::Nurbs(curve.parabola_spline()?))
+            }
             PlanarCurve::InfiniteLine { .. }
-            | PlanarCurve::Parabola { .. }
             | PlanarCurve::Hyperbola { .. }
             | PlanarCurve::Spatial(_) => None,
         }

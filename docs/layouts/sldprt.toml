@@ -14360,6 +14360,107 @@ source = "spec"
 anchor = "a little-endian u32 record identifier: 92 bytes for a line"
 
 [[record]]
+name = "sketch_parabola_record"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs"
+kind = "byte"
+section = "Sketch objects"
+anchor = "124 for a parabola"
+size = 124
+endianness = "little"
+note = "A curve record that names its focus and its vertex in place of a curve type."
+
+[[record.field]]
+name = "head"
+offset = 0
+type = "bytes[64]"
+source = "spec"
+anchor = "Every record opens with a 64-byte head"
+
+[[record.field]]
+name = "start"
+offset = 64
+type = "u16"
+source = "spec"
+anchor = "the endpoint indices stand at +64 and +66"
+
+[[record.field]]
+name = "end"
+offset = 66
+type = "u16"
+source = "spec"
+anchor = "the endpoint indices stand at +64 and +66"
+
+[[record.field]]
+name = "word"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "two little-endian u16 endpoint indices at +64, a little-endian u32"
+
+[[record.field]]
+name = "minus_one"
+offset = 72
+type = "f64"
+source = "spec"
+anchor = "little-endian f64 `-1` at +72"
+
+[[record.field]]
+name = "focus"
+offset = 80
+type = "u32"
+source = "spec"
+anchor = "two little-endian u32 point indices, those of its focus and its vertex, two i32 `-2`, two f64 and u16 `1`"
+
+[[record.field]]
+name = "vertex"
+offset = 84
+type = "u32"
+source = "spec"
+anchor = "two little-endian u32 point indices, those of its focus and its vertex, two i32 `-2`, two f64 and u16 `1`"
+
+[[record.field]]
+name = "minus_two"
+offset = 88
+type = "i32[2]"
+source = "spec"
+anchor = "two little-endian u32 point indices, those of its focus and its vertex, two i32 `-2`, two f64 and u16 `1`"
+
+[[record.field]]
+name = "values"
+offset = 96
+type = "f64[2]"
+source = "spec"
+anchor = "two little-endian u32 point indices, those of its focus and its vertex, two i32 `-2`, two f64 and u16 `1`"
+
+[[record.field]]
+name = "one"
+offset = 112
+type = "u16"
+source = "spec"
+anchor = "two little-endian u32 point indices, those of its focus and its vertex, two i32 `-2`, two f64 and u16 `1`"
+
+[[record.field]]
+name = "tail_word"
+offset = 114
+type = "u16"
+source = "spec"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+
+[[record.field]]
+name = "trailer"
+offset = 116
+type = "u32"
+source = "spec"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+
+[[record.field]]
+name = "record_id"
+offset = 120
+type = "u32"
+source = "spec"
+anchor = "All four end with a little-endian u16, a little-endian u32 and a little-endian u32 record identifier"
+
+[[record]]
 name = "sketch_arc_record"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/sketch_lists.rs"
 kind = "byte"
