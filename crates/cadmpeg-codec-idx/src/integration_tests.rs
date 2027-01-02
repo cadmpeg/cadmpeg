@@ -555,13 +555,11 @@ fn survives_truncation_missing_header_and_propagates_session_limit() {
 
     let len = minimal.len();
     for cut in [0, 1, 16, len / 2, len - 1] {
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = IdxCodec.inspect(
+        drop(IdxCodec.inspect(
             &mut Cursor::new(&minimal[..cut]),
             &InspectOptions::default(),
-        );
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = IdxCodec.decode(&mut Cursor::new(&minimal[..cut]), &DecodeOptions::default());
+        ));
+        drop(IdxCodec.decode(&mut Cursor::new(&minimal[..cut]), &DecodeOptions::default()));
     }
 
     let mut session_opts = DecodeOptions::default();

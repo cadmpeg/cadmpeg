@@ -538,16 +538,14 @@ fn isolates_part_limit_on_zip_manifest_and_survives_truncation() {
 
     let len = zip_bytes.len();
     for cut in [0, 1, 16, len / 2, len - 1] {
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = KompasCodec.inspect(
+        drop(KompasCodec.inspect(
             &mut std::io::Cursor::new(&zip_bytes[..cut]),
             &InspectOptions::default(),
-        );
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = KompasCodec.decode(
+        ));
+        drop(KompasCodec.decode(
             &mut std::io::Cursor::new(&zip_bytes[..cut]),
             &DecodeOptions::default(),
-        );
+        ));
     }
 
     let mut session_opts = DecodeOptions::default();

@@ -96,16 +96,14 @@ fn survives_truncation_invalid_attrs_and_propagates_session_limit() {
 
     let len = sample.len();
     for cut in [0, 1, 16, len / 2, len - 1] {
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = MjcfCodec.inspect(
+        drop(MjcfCodec.inspect(
             &mut std::io::Cursor::new(&sample[..cut]),
             &InspectOptions::default(),
-        );
-        // discarded-value: panic-freedom sweep over truncated prefixes
-        let _ = MjcfCodec.decode(
+        ));
+        drop(MjcfCodec.decode(
             &mut std::io::Cursor::new(&sample[..cut]),
             &DecodeOptions::default(),
-        );
+        ));
     }
 
     let mut session_opts = DecodeOptions::default();
