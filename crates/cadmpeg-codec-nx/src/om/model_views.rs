@@ -7,7 +7,9 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::math::Vector3;
 
-use super::field_forms::{read_link, read_list, read_string, FieldString, Link, NO_OBJECT};
+use super::field_forms::{
+    read_byte, read_link, read_list, read_string, FieldString, Link, NO_OBJECT,
+};
 use super::model_objects::{parse_matrix, read_om_scalar, read_saves, ModelObjectTable};
 use super::number_token::{read_index, read_number, read_short};
 use super::TypeDefinition;
@@ -299,9 +301,7 @@ impl<'a> Fields<'a> {
     }
 
     fn byte(&mut self) -> Option<u8> {
-        let byte = *self.bytes.get(self.at)?;
-        self.at = self.at.checked_add(1)?;
-        Some(byte)
+        self.read(read_byte)
     }
 
     fn link(&mut self) -> Option<Link> {

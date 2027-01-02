@@ -12,7 +12,7 @@ use super::number_token::read_index;
 /// The byte of a held-object field that holds none.
 pub(super) const NO_OBJECT: u8 = 0;
 
-fn read_byte(bytes: &[u8], at: &mut usize) -> Option<u8> {
+pub(super) fn read_byte(bytes: &[u8], at: &mut usize) -> Option<u8> {
     take_at(bytes, at, 1)?.first().copied()
 }
 
