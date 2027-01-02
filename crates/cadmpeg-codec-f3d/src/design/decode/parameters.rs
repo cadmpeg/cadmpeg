@@ -2239,11 +2239,11 @@ pub(crate) fn decode_parameter_companions(
             }
         };
         let Some(header) = headers.get(&(scope, companion_index)) else {
-            unread.push(&format!("record {companion_index} of {stream_name}"));
+            unread.push(format!("record {companion_index} of {stream_name}"));
             continue;
         };
         let Some(entry) = entry else {
-            unread.push(&format!("record {companion_index} of {stream_name}"));
+            unread.push(format!("record {companion_index} of {stream_name}"));
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
@@ -2252,17 +2252,17 @@ pub(crate) fn decode_parameter_companions(
             .and_then(|at| bytes.get(at..))
             .and_then(parse_parameter_companion)
         else {
-            unread.push(&format!("record {companion_index} of {stream_name}"));
+            unread.push(format!("record {companion_index} of {stream_name}"));
             continue;
         };
         if parsed.record_index != companion_index
             || parsed.owner_record_index != owner.record_index()
         {
-            unread.push(&format!("record {companion_index} of {stream_name}"));
+            unread.push(format!("record {companion_index} of {stream_name}"));
             continue;
         }
         let Some(companion) = parsed.into_record(stream_name, header.byte_offset) else {
-            unread.push(&format!("record {companion_index} of {stream_name}"));
+            unread.push(format!("record {companion_index} of {stream_name}"));
             continue;
         };
 

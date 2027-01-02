@@ -223,7 +223,7 @@ pub(crate) fn decode(
             for entity in meta.entities_for_guid(GROUP_TYPE) {
                 assumed
                     .unregistered
-                    .push(&format!("record {entity} of {}", entry.name));
+                    .push(format!("record {entity} of {}", entry.name));
             }
             continue;
         };
@@ -261,7 +261,7 @@ pub(crate) fn decode(
                 Err(Rollback::Unfit) => {
                     assumed
                         .refused
-                        .push(&format!("record {entity} of {}", bulk_entry.name));
+                        .push(format!("record {entity} of {}", bulk_entry.name));
                     continue;
                 }
                 Err(Rollback::Failed(None)) => continue,

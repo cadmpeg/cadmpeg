@@ -194,7 +194,7 @@ fn skipped_loss(records: &[SkippedMotion], code: F3dLossCode, what: &str) -> Opt
     let named = records.iter().fold(
         cadmpeg_core::text::NamedCount::default(),
         |mut acc, record| {
-            acc.push(&format!("{}#{}", record.stream, record.record_index));
+            acc.push(format!("{}#{}", record.stream, record.record_index));
             acc
         },
     );

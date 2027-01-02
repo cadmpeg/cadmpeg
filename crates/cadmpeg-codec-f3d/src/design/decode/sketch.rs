@@ -421,7 +421,7 @@ fn decode_sketch_visibilities_with_frames(
     let mut unread = std::collections::BTreeMap::<u32, NamedCount>::new();
     for frame in others {
         let version = unread.entry(frame.design_type.version).or_default();
-        version.push(&frame.entity_id.to_string());
+        version.push(frame.entity_id.to_string());
     }
     for (version, records) in unread {
         losses.push(F3dLossCode::SketchContainerUndecoded.note(format!(

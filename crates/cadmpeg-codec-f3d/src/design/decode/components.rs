@@ -1934,7 +1934,7 @@ fn stream_records(
     let mut names = NamedCount::default();
     for (scope, components) in components {
         for record in of(components) {
-            names.push(&record_name(scope, *record));
+            names.push(record_name(scope, *record));
         }
     }
     names
@@ -2009,7 +2009,7 @@ pub(crate) fn ambiguous_cluster_roots_loss(
         let mut seen = std::collections::BTreeSet::new();
         for root in stream.roots.values() {
             if !seen.insert(root.root_entity) {
-                records.push(&record_name(scope, root.root_entity));
+                records.push(record_name(scope, root.root_entity));
             }
         }
     }

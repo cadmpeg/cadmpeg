@@ -320,7 +320,7 @@ pub(crate) fn decode(
                     let Some(frame) = by_entity.get(entity).copied() else {
                         result
                             .unparsed
-                            .push(&format!("record {entity} of {bulk_name}"));
+                            .push(format!("record {entity} of {bulk_name}"));
                         continue;
                     };
                     let fields = root
@@ -332,7 +332,7 @@ pub(crate) fn decode(
                     let Some(fields) = fields else {
                         result
                             .unparsed
-                            .push(&format!("record {entity} of {bulk_name}"));
+                            .push(format!("record {entity} of {bulk_name}"));
                         continue;
                     };
                     let second_body_nodes = local_targets(root, fields.second)

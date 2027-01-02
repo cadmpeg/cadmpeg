@@ -668,7 +668,7 @@ pub(crate) fn bind(
                 || partial.contains(record)
         })
     {
-        native.push(&appearances.set[record].name());
+        native.push(appearances.set[record].name());
     }
 
     let body_ids = |bodies: BTreeSet<&BodyId>| {
@@ -682,7 +682,7 @@ pub(crate) fn bind(
     let record_names = |records: &BTreeSet<usize>| {
         let mut names = NamedCount::default();
         for record in records {
-            names.push(&appearances.set[*record].name());
+            names.push(appearances.set[*record].name());
         }
         names
     };

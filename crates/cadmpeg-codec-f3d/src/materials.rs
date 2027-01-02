@@ -1207,7 +1207,7 @@ pub(crate) fn bind_with_body_bindings(
             if appearance_body(stream, body_map, &body_index, entity)?
                 .is_some_and(|body| snapshot_bodies.contains(&body))
             {
-                snapshot_owners.push(&format!(
+                snapshot_owners.push(format!(
                     "{} entity {entity}",
                     cadmpeg_f3d_native::ids::native_scope(&stream.stream)
                 ));
@@ -1317,7 +1317,7 @@ pub(crate) fn bind_with_body_bindings(
             .filter(|entity| matches!(body_map.get(entity), Some(None)))
             .collect::<BTreeSet<_>>();
         for entity in entities {
-            doubled.push(&format!(
+            doubled.push(format!(
                 "{} entity {entity}",
                 cadmpeg_f3d_native::ids::native_scope(&stream.stream)
             ));

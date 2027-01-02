@@ -99,14 +99,14 @@ fn attach_roots(
     let mut unbound = NamedCount::default();
     if rows.len() > 1 {
         for row in &rows {
-            unbound.push(&name(row));
+            unbound.push(name(row));
         }
         return Ok(unbound);
     }
     for row in rows {
         match root_document(documents, &row.table_id) {
             Some(index) => documents[index].set_active_row(row)?,
-            None => unbound.push(&name(&row)),
+            None => unbound.push(name(&row)),
         }
     }
     Ok(unbound)

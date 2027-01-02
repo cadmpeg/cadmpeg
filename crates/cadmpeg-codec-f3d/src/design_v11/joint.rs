@@ -672,10 +672,10 @@ pub(super) fn project(
                     losses,
                 ) {
                     Ok(operation) => feature.definition.operation = operation,
-                    Err(reason) => unprojected.push(&format!("{} ({reason})", feature.id)),
+                    Err(reason) => unprojected.push(format!("{} ({reason})", feature.id)),
                 }
             } else if feature.native_ref.is_some() {
-                unprojected.push(&format!("{} (no joint record binds its scope)", feature.id));
+                unprojected.push(format!("{} (no joint record binds its scope)", feature.id));
             }
             continue;
         };
@@ -709,7 +709,7 @@ pub(super) fn project(
         let operation = match site.operation(joint) {
             Ok(operation) => operation,
             Err(reason) => {
-                unprojected.push(&format!("{} ({reason})", feature.id));
+                unprojected.push(format!("{} ({reason})", feature.id));
                 continue;
             }
         };
@@ -717,7 +717,7 @@ pub(super) fn project(
             .context_owner
             .is_some_and(|component| inputs.places.placement(component, owner).is_err())
         {
-            unplaced_owners.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+            unplaced_owners.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if source.group && site.assumes_an_origin(joint) {
             unplaced_origins.push(feature.id.as_str());
@@ -729,7 +729,7 @@ pub(super) fn project(
                 .filter(|name| name.as_str().starts_with(UNRESOLVED_MEMBER_OPTION))
                 .count();
             if members > 0 {
-                unresolved_members.push(&format!("{} ({members} members)", feature.id));
+                unresolved_members.push(format!("{} ({members} members)", feature.id));
             }
         }
         if cleared {
@@ -738,26 +738,26 @@ pub(super) fn project(
         }
         if matches!(&operation, FeatureOperation::Joint(design) if !design.connectors.iter().all(framed))
         {
-            unframed.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+            unframed.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if matches!((&joint.form, &operation),
             (JointForm::Motion(stated), FeatureOperation::Joint(design))
                 if offset(stated, true) != offset(stated, false)
                     && inputs.opposed(design).is_none())
         {
-            assumed_senses.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed_senses.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if let (JointForm::Motion(stated), FeatureOperation::Joint(design)) =
             (&joint.form, &operation)
         {
             if has_a_dependent_range(stated, design) {
-                dependent_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+                dependent_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
             }
             if has_a_range_by_sense(stated, design) && inputs.opposed(design).is_none() {
-                unsigned_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+                unsigned_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
             }
             if has_a_range_beside_z_turns(stated, design) && inputs.opposed(design) == Some(true) {
-                opposed_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+                opposed_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
             }
         }
         let rigid = matches!(
@@ -778,7 +778,7 @@ pub(super) fn project(
             )
         );
         if ball && lanes.iter().flatten().any(DesignJointLimitLanes::is_set) {
-            native_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+            native_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         let opposed = matches!(
             &operation,
@@ -791,23 +791,23 @@ pub(super) fn project(
                 .motion
                 .is_some_and(|motion| leaves_a_range_unread(motion, &operation))
         {
-            unread_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+            unread_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if assumed_range || source.motion.is_some_and(has_two_maxima) {
-            assumed_ranges.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if source.motion.is_some_and(is_driven) {
-            driven.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+            driven.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         let (locked, unlit) = source.locked_and_unlit();
         if locked || unlit {
-            native_states.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+            native_states.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if unlit && matches!(&operation, FeatureOperation::RigidGroup(_)) {
-            assumed_bulbs.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed_bulbs.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if rigid && source.ambiguous {
-            assumed.push(&format!("{} (assembly joint {})", feature.id, joint.id));
+            assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         match source.rigid {
             Some(RigidAsBuilt::JointAssumed) => rigid_joints.push(feature.id.as_str()),

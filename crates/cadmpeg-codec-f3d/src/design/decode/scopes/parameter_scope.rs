@@ -701,7 +701,7 @@ fn records_without_scope(
 fn unread_records_loss(family: &str, records: &BTreeSet<u32>, stream: &str) -> Option<LossNote> {
     let mut named = NamedCount::default();
     for record in records {
-        named.push(&record.to_string());
+        named.push(record.to_string());
     }
     let code = if family == "Position" {
         crate::loss::F3dLossCode::PositionEnvelopeUnparsed

@@ -1493,7 +1493,7 @@ fn place_contained_poses_in_members_cached(
             for carrier in
                 superseded_carriers(&reference.owned_poses, &current.owned_poses, at_root)
             {
-                superseded.push(&carrier_name(&reference.id, carrier));
+                superseded.push(carrier_name(&reference.id, carrier));
             }
             current
         })
@@ -1740,7 +1740,7 @@ fn place_contained_poses_in_members_cached(
                     .map_err(|_| CodecError::malformed("F3Z contained source pose overflow"))?;
                 bound_nested.insert((reference.id.as_str(), ordinal));
                 if is_assumed_present(reference, pose) {
-                    assumed_present.push(&carrier_name(&reference.id, pose.carrier_record_index));
+                    assumed_present.push(carrier_name(&reference.id, pose.carrier_record_index));
                 }
                 qualified_constraints = true;
                 inner_targets.insert(target);
@@ -1848,7 +1848,7 @@ fn place_contained_poses_in_members_cached(
     {
         for (ordinal, pose) in reference.nested_contained_poses.iter().enumerate() {
             if pose.superseded {
-                superseded_paths.push(&carrier_name(&reference.id, pose.carrier_record_index));
+                superseded_paths.push(carrier_name(&reference.id, pose.carrier_record_index));
             } else if !bound_nested.contains(&(reference.id.as_str(), ordinal)) {
                 unbound.push(carrier_name(&reference.id, pose.carrier_record_index));
             }
@@ -1864,7 +1864,7 @@ fn place_contained_poses_in_members_cached(
             if !bound_owned.contains(&(reference.id.as_str(), ordinal)) {
                 own_counts
                     .unbound
-                    .push(&carrier_name(&reference.id, pose.carrier_record_index));
+                    .push(carrier_name(&reference.id, pose.carrier_record_index));
             }
         }
     }
