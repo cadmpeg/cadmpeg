@@ -3,6 +3,7 @@
 use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::options::{BodyForm, BooleanOp};
 use cadmpeg_ir::design::selection::{Picks, SelectionRule};
@@ -750,7 +751,7 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
             chain: None,
             partial: false,
             name: "Sweep1".to_owned(),
-            section: None,
+            section: crate::carchive::reader::WalkedSweepSection::Unread,
             path,
             options: options.map(|(diameter_m, thin)| WalkedSweepOptions {
                 thin,
@@ -1320,6 +1321,48 @@ fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
             Picks::Unread => panic!("the edges are read"),
         };
         assert_eq!(read, picked);
+    }
+}
+
+#[test]
+fn a_scanned_edge_that_a_chamfer_does_not_take_orders_no_feature() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Chamfer Name="Chamfer1" id="44"><Dimension Name="D1">2mm</Dimension></Chamfer><Feature Name="Later" id="50"/></Keywords>"#,
+        &[
+            ("moICE_c", "Boss", 42),
+            ("Chamfer_c", "Chamfer1", 44),
+            ("moICE_c", "Later", 50),
+        ],
+    );
+    let list = |producer, side| vec![74, producer, 7, 0, side];
+    let edge = |producer| vec![list(producer, 1), list(producer, 2)];
+    for listed in [true, false] {
+        let mut native = crate::test_support::native::sldprt_native(&ir);
+        let record = native.feature_histories[0].features[1].id.clone();
+        let names = native.feature_input_lanes[0].names.clone();
+        let mut lane = super::super::dressup::lane("0", &record, &[(edge(50), None)]);
+        lane.names = names;
+        let name = lane.names.iter().find(|name| name.value == "Chamfer1");
+        let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+        let mut exact = ExactProfiles::default();
+        if listed {
+            let lists = [vec![Some(WalkedEntity::Edge(edge(42)))], vec![], vec![]];
+            let lists = lists.into_iter().map(|members| WalkedList { at, members });
+            walk_of(&mut exact, &lane.id).fillet_lists = lists.collect();
+        }
+        native.feature_input_lanes = vec![lane];
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let [boss, chamfer, later] =
+            ["Boss", "Chamfer1", "Later"].map(|name| &timeline_feature(&timeline, name).id);
+        let orders = |feature: &FeatureId| {
+            let pair = (feature.clone(), chamfer.clone());
+            typed.named.contains(&pair)
+        };
+        assert_eq!((orders(boss), orders(later)), (listed, !listed));
     }
 }
 

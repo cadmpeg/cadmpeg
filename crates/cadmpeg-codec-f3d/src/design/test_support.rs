@@ -383,6 +383,16 @@ pub(crate) fn timeline_of(
     )
 }
 
+/// The order records of a design without a Design body map.
+pub(crate) fn order_of(
+    timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
+) -> cadmpeg_f3d_native::records::feature::derived_base::OrderRecords<'_> {
+    cadmpeg_f3d_native::records::feature::derived_base::OrderRecords {
+        timelines,
+        bodies: &[],
+    }
+}
+
 pub(crate) fn synthetic_feature_timelines(
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
 ) -> Vec<cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline> {

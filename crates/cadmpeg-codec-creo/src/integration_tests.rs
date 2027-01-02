@@ -11,6 +11,7 @@ mod datum_steps;
 mod general_tolerance;
 mod hole_places;
 mod metadata;
+mod mirror_steps;
 mod pmi;
 mod pmi_notes;
 mod revolved_rows;
@@ -18,6 +19,7 @@ mod row_owners;
 mod ruled_surfaces;
 mod sketch_arc_sense;
 mod step_names;
+mod sweep_steps;
 
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::visible_surface;

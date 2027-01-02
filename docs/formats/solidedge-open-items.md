@@ -452,7 +452,7 @@ that control the origin within the plane and the undirected x axis.
 
 **Question.** Which absent profile member identifiers state an empty entry, what do the spline fields outside the poles and knots state, what does the `f64` at offset 34 of a 63-byte arc state, and does the start angle of an elliptical arc follow the rule of its end angle?
 
-**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. Section 5.2 states the layouts of a `CLSID_JArc2d` object of 51, 55 and 63 bytes. The `f64` at offset 34 of the 63-byte object is zero in the records seen; another value is assumed not to change the arc, with `sketch.arc-field-assumed`. Section 5.2 states the fields of an `Elliptical Arc Object` and `CLSID_JEllipArc2d`; its start angle is read with the rule of its end angle, and the four bytes after the end angle are not read. Section 5.1 states the second member table (the current member list) and the trailing third list of detached dimensions. Bytes 34 through 50 of 55-byte `CLSID_JCircle2d` records are not read. Role word `0x80000016` marks construction geometry and `0x80000018` marks a construction centerline. Role words `0x00000000` to `0x00000004` and `0x8000003C`, and `CLSID_JPoint2d` flag `0x80000019` versus `0x80000001`, remain unverified. When a line paired with first-table sentinel `0xFFFFFFFE` or `0xFFFFFFFF` lacks role word `0x80000016` or `0x80000018`, its construction or boundary role is inferred from endpoint connectivity with `sketch.current-member-assumed`. An absent serial of the second or third table in the free list is read as a deleted member with `sketch.deleted-member-assumed`.
+**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. The `u32` at offset 10 is `1` or `2`, and it is `1` in the embedded spline of a topology proxy (§5.5). This word and the `u32` flag word at offset 14 can differ between an embedded spline and its sketch spline, so they are no part of the curve. Their meaning is not known. The bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. Section 5.2 states the layouts of a `CLSID_JArc2d` object of 51, 55 and 63 bytes. The `f64` at offset 34 of the 63-byte object is zero in the records seen; another value is assumed not to change the arc, with `sketch.arc-field-assumed`. Section 5.2 states the fields of an `Elliptical Arc Object` and `CLSID_JEllipArc2d`; its start angle is read with the rule of its end angle, and the four bytes after the end angle are not read. Section 5.1 states the second member table (the current member list) and the trailing third list of detached dimensions. Bytes 34 through 50 of 55-byte `CLSID_JCircle2d` records are not read. Role word `0x80000016` marks construction geometry and `0x80000018` marks a construction centerline. Role words `0x00000000` to `0x00000004` and `0x8000003C`, and `CLSID_JPoint2d` flag `0x80000019` versus `0x80000001`, remain unverified. When a line paired with first-table sentinel `0xFFFFFFFE` or `0xFFFFFFFF` lacks role word `0x80000016` or `0x80000018`, its construction or boundary role is inferred from endpoint connectivity with `sketch.current-member-assumed`. An absent serial of the second or third table in the free list is read as a deleted member with `sketch.deleted-member-assumed`.
 
 **Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save a sketch with a line that joins both ends of an elliptical arc, and a copy with the arc in the opposite direction. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Save an arc in a version that writes the 63-byte object, with variants of its radius, its ends and its relations, until the `f64` at offset 34 is not zero. Reopen each save and compare the member list, the spline bytes, the arc bytes and the STEP region.
 
@@ -803,7 +803,7 @@ relations use the proxy operands that section 5.5 does not read, and how are
 relation records, which point of a spline or an elliptical arc does a point
 number name, which point does it name on the embedded arc or circle of a topology proxy, can a proxy own the point of a
 shorter point-on-curve record, and what does the value `4` of an orientation
-record state?
+record state? Which linked curve kind does a link record store for a spline?
 
 **Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
 `CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
@@ -838,16 +838,23 @@ relations carry `0x02 vv 42 02`, `0x02 vv 43 02`, `0x04 vv 41 06`,
 `0x04 vv 48 00` (reference planes), `0x04 vv 49 02` (profile curves), `0x06 vv C0 02` (coordinate systems and
 profile points), and `0x0e vv 20 00` headers. `CLSID_JOffsetCns2d` records whose
 source entries are all `CLSID_JMTopologyProxy` objects carrying one unique
-embedded 2D line, circle, or arc marker under headers `0x02 vv 42 02`,
+embedded 2D line, circle, arc or spline marker under headers `0x02 vv 42 02`,
 `0x02 vv 43 02`, `0x02 vv 47 02`, `0x04 vv 49 02`, `0x04 vv 41 06` or one of the
 further headers of section 5.5 resolve to derived sketch
 entities (`Project` at zero offset or `Offset` at one uniform non-zero distance, on
 either side) when geometrically confirmed; mixed or conflicting records stay unread.
+Records whose source entries are all `CLSID_JExtRefObject` objects, with source
+kind `1` and the distance zero, resolve to `Project` without this confirmation,
+with `sketch.external-projection-unchecked` (section 5.5).
 Section 5.5 states the three record lengths, and the `LinkCns` and
 `CLSID_JLinkCns2d` records, which link one projected curve to one sketch curve.
 A sketch curve with other ends than its projected curve states the shared line
-or circle with `sketch.projection-ends-differ`. The embedded marker of an
-elliptical arc or a spline is not known, and the value `4` at offset 26 of a
+or circle with `sketch.projection-ends-differ`. A sketch spline states the
+projection only when its poles and knots are those of the embedded spline; a
+trimmed spline has other knots and stays unread. The linked curve kind of a
+spline is not known, and the decoder assumes it with
+`sketch.projected-operand-assumed` when both curves are splines. The embedded
+marker of an elliptical arc is not known, and the value `4` at offset 26 of a
 30-byte link has no stated meaning. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
 coordinate-system proxies (`0x02 vv 43 02`, selector `0x1`, header at offset
 `16` or `20` with duplicated source slots near its end
@@ -868,8 +875,8 @@ resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
 `20`, naming a `CLSID_JProfileSet` after the tag and duplicated
 `CLSID_JProfile` typed slots near the end, with a unique embedded 2D point
 marker) resolve to `Operand::Model` with a point witness in the sketch plane.
-Section 5.5 also states the proxies that hold one embedded 2D line, circle or
-arc, and how `CLSID_JPointOn2d`, `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d`,
+Section 5.5 also states the proxies that hold one embedded 2D line, circle, arc
+or spline, and how `CLSID_JPointOn2d`, `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d`,
 `CLSID_JAlignVt2d`, `CLSID_JParallel2d`, `CLSID_JPerpendicular2d`,
 `CLSID_JTangent2d`, `CLSID_JDim` and the axis of `CLSID_JSymmetric2d` use that
 curve. The
@@ -883,12 +890,14 @@ a circle with a selected point in `CLSID_JDim`, and as the curve whose selected
 point has a distance from a sketch line in a `CLSID_JDim` without a reference
 line. These
 uses are assumptions with `sketch.projected-operand-assumed`. These proxy
-operands stay unread: a proxy with an embedded spline; a proxy without exactly
-one embedded marker; an embedded curve as the arc of `CLSID_JFilletCns2d`; a
-reference plane in `CLSID_JEqual2d` or as a mirrored operand; a drawn end of a
-reference plane in `CLSID_JDim`; and a relation without a
-sketch curve. The meaning of the selector `0x100` on an arc in `CLSID_JDim` is
-not known. Relations
+operands stay unread: an embedded spline, except for a keypoint at one of its
+ends or on the spline and a tangent at an end that the two curves share; a proxy
+without exactly one embedded marker; an embedded curve as the arc of
+`CLSID_JFilletCns2d`; a reference plane in `CLSID_JEqual2d` or as a mirrored
+operand; a drawn end of a reference plane in `CLSID_JDim`; and a relation
+without a sketch curve. DR-4524 holds the selector `0x100` on an arc or a circle. A
+`CLSID_JKeyPoint2d` that joins this selector to a point of a proxy, or that has
+it on a proxy, stays unread. Relations
 with a null (`0`) operand also stay unread. A shorter relation record uses the
 embedded curve of a proxy operand by the same rules. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
@@ -899,7 +908,8 @@ ellipse, two lines and a mirror axis. Save one variant per change: attach a
 line end to a spline interior point; attach a line end to a circle quadrant
 point; rotate the sketch coordinate system and place a horizontal constraint;
 place a collinear constraint on a model edge, a concentric constraint on a
-circular model edge, and a point constraint on a spline model edge; place a
+circular model edge, and a point constraint on a spline model edge; project a
+spline model edge, then trim the sketch spline and link another one; place a
 chamfer constraint between two lines; fix the centre of a hole, the end of a
 spline and the end of an elliptical arc. Compare the changed selector words,
 reference direction vectors, proxy headers and operand identifiers. In an
@@ -908,6 +918,30 @@ a spline and of an elliptical arc, and make a line horizontal by each available
 command. Compare the point numbers and the value at offset 14. Extend the
 neutral IR if a selected model-edge keypoint must be stated apart from the
 witness of its pick.
+
+### DR-6416. Stored geometry of an external sketch source
+
+**Question.** Which geometry does a `CLSID_JExtRefObject` store when it is the
+source of a projected sketch curve, in which coordinates, and where does it state
+the document and the occurrence of the source?
+
+**Known.** A `CLSID_JOffsetCns2d` record with source kind `1` and the distance
+zero names the object as the source of a line, a circle or an arc of the sketch
+(§5.5). The `u32` at offset 16 of the object names a `CLSID_JReverseSite`
+object. The older form of the link names a `CLSID_JInterPartNode` object with
+the `u32` at offset 20. The object holds no embedded 2D line, circle or arc
+marker of §5.5. An object of this class that limits a key-point extent holds one
+point record and three texts for the source document and two occurrences (§6.2).
+The decoder states the sketch curve as a projection and charges
+`sketch.external-projection-unchecked`. It does not read the geometry or the
+texts of the object.
+
+**Need.** In an assembly, edit one part in place and include a straight edge of
+another part in a sketch. Save variants with a circular edge, an arc edge and an
+edge trimmed after the inclusion, and with the other part moved by a known
+distance. Compare the bytes after the link fields with the edge in the
+coordinates of the sketch, of each part and of the assembly, and compare the
+texts at the end of the object with the document and occurrence names.
 
 ### DR-5922. Fifth byte of a topology proxy tag in older saves
 
@@ -936,8 +970,12 @@ edge, in the older version. Compare the five tag bytes and the embedded curves.
 ### DR-4524. Sketch dimension angle sectors and remaining dimension kinds
 
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
-dimension of kind `3`, what do linear
-orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
+dimension of kind `3`, what does a nonzero reference word mean in such a
+dimension with one operand, does its axis bit apply at the count offsets `140`,
+`136`, `120` and `104`, what do linear
+orientation bits `0x05` equal to `0x05` in byte 11 mean, does the keypoint
+selector `0x100` on an arc or a circle always name an extreme point, which field
+tells the side of that point, what does `0x100` select on a spline, does byte 15 state
 the driving state of a diameter in kind `5` and without a trailing value, and how should
 concentric radial differences, and hole diameters that no hole step states, be
 represented in the neutral IR?
@@ -946,6 +984,13 @@ represented in the neutral IR?
 for kinds `1`, `2`, `3`, `4` and `5`. Kind `3` stores the displayed angle in
 radians, which can equal the minor, supplementary or reflex angle between the
 two lines; byte 11 varies across those cases without a settled bit assignment.
+With one operand, the angle is between a sketch line and a sketch axis, and bit
+`0x04` of byte 11 selects the axis: set for y, clear for x (section 5.5). This
+is settled at the count offsets `144`, `124`, `112`, `100`, `92` and `88` with a
+zero reference word. The bits `0x08`, `0x10` and `0x20` of byte 11 differ
+between records with one operand, and no sector rule for them is known. With a
+nonzero reference word, the value agrees with neither axis. That dimension stays
+unread, as does each dimension with one operand at the other count offsets.
 Kinds `4` and `5` on `CLSID_JHole2d` (99 bytes) store the hole radius at offset
 66 of the hole object as the header value, and twice that radius in the trailing
 value block. The bore diameter of the hole step states this size, and the
@@ -958,15 +1003,24 @@ such a diameter. Concentric radial-difference dimensions (offset 12 equal to `1`
 IR representation and stays unread. DR-6415 holds kind `9`. Bit `0x01` of byte
 15 tells whether the header value of a diameter is the radius. This agrees with the trailing value of kind
 `4`, where few records have the bit clear. It is inferred for kind `5` and for
-records without a trailing value (`parameters.diameter-assumed`). A
+records without a trailing value (`parameters.diameter-assumed`). The keypoint
+selector `0x100` occurs on an arc in a vertical dimension whose value is the
+distance to the height of the arc centre, and in a `CLSID_JKeyPoint2d` object
+whose other point is at the centre x plus or minus the radius. The decoder reads
+it as an extreme point of the arc or the circle with
+`sketch.extreme-point-assumed` (section 5.5). A shared point at an extreme point in
+the y direction and a horizontal dimension to such a point have not been seen. A
 named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
 identifier, and the decoder binds matching sketch dimension constraints to
 those parameters.
 
 **Need.** Save a base sketch with two intersecting lines and one circle. Save
 one variant for each angular sector placement (minor, supplementary and reflex)
-without moving the lines. Save a copy with a hole diameter dimension and a
+without moving the lines. Save the same variants for the angle between one line
+and each sketch axis. Save a copy with a hole diameter dimension and a
 diagonal linear dimension whose orientation bits are `0x05`. Save a copy with a
+line start on each of the four quadrants of a circle, and one with a horizontal and
+a vertical dimension to a quadrant. Save a copy with a
 radius and a diameter display of the circle in kind `5`. Compare the header
 bytes, operand entries and trailing value block.
 
@@ -1190,8 +1244,8 @@ Compare the operand lists, values and resulting sheet surfaces.
 
 ### DR-5496. State and selectors of shorter sketch dimensions
 
-**Question.** Which field states the measured points of a sketch dimension with
-22-byte operands? When does a record with the count at offset 112 use the point
+**Question.** Does the point index `2` of a sketch dimension with 22-byte operands
+name a line midpoint and an arc end? When does a record with the count at offset 112 use the point
 index at entry offset 18, and when the keypoint selector at entry offset 26?
 Does the word eight bytes after the last operand name a reference line in a
 dimension of kind `1` between two sketch curves with the count at offset 144,
@@ -1203,9 +1257,11 @@ at offset 88 for 22-byte operands. Each operand starts with a `u32` curve
 identifier. The measured `f64` is 16 bytes after the last operand. In the
 records with the count at 92 or 88, bit `0x01` at header offset 15 is read as
 the driving state with `sketch.dimension-driving-assumed`. A 30-byte operand
-stores the keypoint selector at entry offset 26. A 22-byte operand stores no selector,
-so only whole curves read: the length or extent of one line, one arc or circle,
-and the distance between two parallel lines. For the count at offset 112, the
+stores the keypoint selector at entry offset 26. A 22-byte operand stores a
+point index at entry offset 18 with the meaning of the index at the count offset
+112. The indices `0` and `1` occur in this form, on lines and hole positions. The
+decoder reads index `2` only when the saved geometry gives the value, with
+`sketch.dimension-points-assumed`. For the count at offset 112, the
 decoder tries the point indices first and uses the selectors only if the indices
 do not give the stored value. If both give it at different points, the decoder
 charges `sketch.dimension-points-assumed`. With a projected curve as an operand,
@@ -1216,9 +1272,10 @@ a dimension of kind `1` between two sketch curves with the count at 144, 124 or
 100, the decoder uses the word only if no other rule gives the stored value,
 with `sketch.dimension-reference-assumed`.
 
-**Need.** Save a sketch with a two-point linear dimension in the 22-byte form.
-Change only the selected point and compare the full record with an unchanged
-second save. Do the same for a record with the count at offset 112. Save a
+**Need.** Save a sketch with a linear dimension to a line midpoint and one to an
+arc end in the 22-byte form. Save a two-point linear dimension
+with the count at offset 112, change only the selected point and compare the full
+record with an unchanged second save. Save a
 point-to-line dimension between two sketch lines with the count at offset 100,
 and one with the count at offset 144. Save one driving and one
 driven diameter dimension with the count at offset 92, and the same pair with

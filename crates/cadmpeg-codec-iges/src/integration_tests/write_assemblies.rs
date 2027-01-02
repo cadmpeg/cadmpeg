@@ -137,17 +137,11 @@ fn two_levels_three_uses_and_a_mirror_keep_world_places_and_volumes() {
         .unwrap();
     close(transformed.get().x, -13.);
     close(transformed.get().y, 22.);
-    let mirror = read
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .filter_map(|body| body.transform)
-        .find(|transform| transform.orientation().is_some_and(|d| d < 0.))
-        .unwrap();
-    let origin = mirror.apply_point(Point3::new(0., 0., 0.)).unwrap();
-    close(origin.get().x, -30.);
-    close(origin.get().y, 40.);
+    // The geometry of the mirrored body states its place.
+    let geometry = &read.ir().geometry;
+    assert!(geometry.bodies.iter().all(|body| body.transform.is_none()));
+    let corner = Point3::new(-30., 40., 0.);
+    assert!((geometry.points.iter()).any(|point| point.position().get().distance(corner) < 1.0e-8));
     let measures = measured("assembly bodies", read.ir()).unwrap();
     assert_eq!(measures.bodies().len(), 2);
     for body in measures.bodies() {

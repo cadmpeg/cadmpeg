@@ -163,7 +163,7 @@ fn bind_in_blobs(
     bind_datum_face_history(
         std::slice::from_mut(&mut operand),
         &scopes,
-        &[timeline(order)],
+        crate::design::test_support::order_of(&[timeline(order)]),
         &recipes,
         &[history],
         &HistoryDraft::default(),
@@ -302,14 +302,14 @@ fn a_datum_face_recipe_resolves_in_an_earlier_history_when_another_body_is_more_
     bind_datum_face_history(
         std::slice::from_mut(&mut op),
         &scopes,
-        &[crate::design::test_support::timeline_with(
+        crate::design::test_support::order_of(&[crate::design::test_support::timeline_with(
             STREAM,
             0,
             1,
             0,
             1,
             &[100, 150, 200],
-        )],
+        )]),
         &recipes,
         &[first, second],
         &scope_histories,

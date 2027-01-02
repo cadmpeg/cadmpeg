@@ -96,7 +96,7 @@ pub(crate) fn rows(
                 scopes: &records.design_parameter_scopes,
                 operations: crate::design::features::operations(
                     &records.design_parameter_scopes,
-                    &records.design_feature_timelines,
+                    records.order_records(),
                 ),
                 document: Some(&prefix),
             },

@@ -60,6 +60,7 @@ mod ownership;
 mod patterns;
 mod poles;
 mod relations;
+mod text;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 const OWNER: &str = "f3d:model:feature#sketch:20";

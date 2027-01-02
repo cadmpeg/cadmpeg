@@ -81,6 +81,20 @@ Parsed by:
 | 4 | 4 | `second_one` | `u32` | little | spec | little-endian u32 `1`, u32 `1` · value `1` |
 | 8 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` · value `4294967295` |
 
+## `hole_wizard_record_end_sentinel`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
+
+The end of a Hole Wizard record after its f64, in place of u32 `1` and eight zero bytes. Zero bytes up to the next object or the end of the stream follow it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `zeros` | `bytes[16]` | little | spec | sixteen zero bytes |
+| 16 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff` after its f64 · value `4294967295` |
+
 ## `feature_input_shifted_scalar_trailer`
 
 Spec §2 · layout: byte offsets · size: 35 B
@@ -4085,6 +4099,61 @@ Parsed by:
 | 2 | 4 | `user_field_width` | `u32` | big | spec | u32 BE zero user-field width at `+2` · value `0` |
 | 6 | 2 | `first_node_type` | `u16` | big | spec | u16 BE BODY type `12` at `+6` · value `12` |
 
+## `visual_states_lead`
+
+Spec §8 · layout: byte offsets · size: 8 B
+
+The archive map of the stream counts from 1, and its first object follows.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `version` | `u32` | little | spec | the `swVersion` of the last save as u32 LE at `+0` |
+| 4 | 4 | `word` | `u32` | little | spec | an opaque u32 LE at `+4` |
+
+## `visual_component_face_end`
+
+Spec §8 · layout: byte offsets · size: 2 B
+
+Stands before the table of entries of a moCompFace_c, and can be absent. The first entry shows where the table starts. Without an entry, the object of the next component or the u32 0 that ends the components follows the count 0.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `zero` | `bytes[2]` | little | spec | two zero bytes at `+0` · value `[0, 0]` |
+
+## `visual_component_body_end`
+
+Spec §8 · layout: byte offsets · size: 12 B
+
+Follows the counted identifiers of a moCompSolidBody_c or moCompSurfaceBody_c.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `words` | `bytes[12]` | little | spec | three opaque u32 LE at `+0` |
+
+## `visual_component_entries_lead`
+
+Spec §8 · layout: byte offsets · size: 12 B
+
+The first entry continues with its two archive pointers.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `count` | `u32` | little | spec | the u32 LE count of entries at `+0` |
+| 4 | 4 | `state_key` | `u32` | little | spec | the u32 LE key of a display state at `+4` |
+| 8 | 4 | `attributes` | `u32` | little | spec | u32 LE `2` at `+8` · value `2` |
+
 ## `visual_component_body_prefix`
 
 Spec §8 · layout: byte offsets · size: 17 B
@@ -4100,6 +4169,23 @@ Parsed by:
 | 2 | 7 | `zero_padding` | `bytes[7]` | little | spec | seven zero bytes at `+2..+8` · value `[0, 0, 0, 0, 0, 0, 0]` |
 | 9 | 4 | `identity` | `u32` | little | spec | at `+9` and `+13` |
 | 13 | 4 | `identity_copy` | `u32` | little | spec | at `+9` and `+13` |
+
+## `visual_component_named_bodies`
+
+Spec §8 · layout: byte offsets · size: 17 B
+
+Relative to the body of the component object.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/appearance/component_colours.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `class_token` | `u16` | little | spec | the u16 LE class token at `+0` |
+| 2 | 3 | `zero_padding` | `bytes[3]` | little | spec | three zero bytes at `+2` · value `[0, 0, 0]` |
+| 5 | 4 | `kind` | `u32` | little | spec | a u32 LE kind at `+5` |
+| 9 | 4 | `body` | `u32` | little | spec | the body u32 LE at `+9` |
+| 13 | 4 | `earlier_body` | `u32` | little | spec | an earlier body u32 LE at `+13` |
 
 ## `named_padding_header`
 
@@ -6502,21 +6588,20 @@ Parsed by:
 
 ## `sheet_metal_convert_parameters_head`
 
-Spec §Extrusion feature objects · layout: byte offsets · size: 121 B
+Spec §Extrusion feature objects · layout: byte offsets · size: 103 B
 
-The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to the class of its fixed face.
+The head of the parameters of a Convert to Sheet Metal, from the end of the `moCompSheetmetalFeat_c` declaration to its list of object references.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/conversions.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 111 | 8 | `thickness` | `f64` | little | spec | Metres. |
-| 119 | 2 | `fixed_face_class` | `bytes[2]` | little | spec | The first two bytes of the class: a class token, or the start of the `moSingleFaceRef_w` declaration where the stream first writes it. |
+| 101 | 2 | `bend_reference_count` | `u16` | little | spec | at +101, a u16 count of object references |
 
 Unstated regions:
 
-- `0..111` (111 B): The specification states no field of the parameters before the thickness.
+- `0..101` (101 B): The component of the feature (93 bytes) and eight bytes whose role the specification does not state.
 
 ## `context_form_a_tail`
 
@@ -6748,7 +6833,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `flag` | `u32` | little | spec | a little-endian u32 (`0` or `1`), a `moSingleFaceRef_w` object and its in-context support |
+| 0 | 4 | `flag` | `u32` | little | spec | a little-endian u32 (from `0` to `9`), a `moSingleFaceRef_w` object and its in-context support |
 
 ## `fillet_entry_tail_before_10000`
 
@@ -7600,9 +7685,17 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 28 | `zero_lead` | `bytes[28]` | little | spec | 28 zero bytes, the thread method |
+| 0 | 8 | `zero_lead` | `bytes[8]` | little | spec | and are zero elsewhere |
+| 8 | 4 | `lead_first` | `u32` | little | spec | their roles are open (EV-21) |
+| 12 | 4 | `zero_12` | `bytes[4]` | little | spec | and are zero elsewhere |
+| 16 | 4 | `lead_second` | `u32` | little | spec | their roles are open (EV-21) |
+| 20 | 8 | `zero_20` | `bytes[8]` | little | spec | and are zero elsewhere |
 | 28 | 4 | `method` | `u32` | little | spec | Method `0` cuts the profile out of the body, and method `1` adds the profile to the body |
-| 32 | 42 | `zero_tail` | `bytes[42]` | little | spec | and 42 zero bytes |
+| 32 | 4 | `end_reference` | `u32` | little | spec | The flag at +32 is `1` where the thread ends at a face or an edge |
+| 36 | 4 | `zero_36` | `bytes[4]` | little | spec | and are zero elsewhere |
+| 40 | 4 | `tail_first` | `u32` | little | spec | their roles are open (EV-21) |
+| 44 | 4 | `tail_second` | `u32` | little | spec | their roles are open (EV-21) |
+| 48 | 26 | `zero_tail` | `bytes[26]` | little | spec | and are zero elsewhere |
 
 ## `loft_group_member_tail`
 

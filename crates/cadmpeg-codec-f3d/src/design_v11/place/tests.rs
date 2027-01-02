@@ -217,7 +217,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &mut features,
         &containers,
         &items,
-        &records,
+        (&records, &Items::default()),
         &places,
         &spanned,
     );
@@ -236,7 +236,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
             &mut features,
             &containers,
             &items,
-            &records,
+            (&records, &Items::default()),
             &places,
             &spanned
         )
@@ -254,7 +254,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
             &mut features,
             &containers,
             &items,
-            &records,
+            (&records, &Items::default()),
             &places,
             &spanned
         )
@@ -276,7 +276,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
             &mut initial.clone(),
             &containers,
             &items,
-            &records,
+            (&records, &Items::default()),
             &places,
             &spanned,
         );
@@ -298,7 +298,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &mut features,
         &containers,
         &items,
-        &records,
+        (&records, &Items::default()),
         &places,
         &spanned
     )
@@ -310,7 +310,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &mut features,
         &containers,
         &items,
-        &records,
+        (&records, &Items::default()),
         &places,
         &spanned
     )
@@ -341,7 +341,7 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         &mut features,
         &containers,
         &items,
-        &records,
+        (&records, &Items::default()),
         &ambiguous,
         &spanned
     )
@@ -540,7 +540,12 @@ fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
 /// A step of a component-mirror item that places `result`, the copy of `seed`
 /// with the axis signs `turn` moved to x = `at` cm, across the plane x = 5 cm
 /// that record 41 selects.
-fn mirror_step(seed: Option<&str>, result: &str, turn: [f64; 3], at: f64) -> DesignParameterScope {
+pub(in crate::design_v11) fn mirror_step(
+    seed: Option<&str>,
+    result: &str,
+    turn: [f64; 3],
+    at: f64,
+) -> DesignParameterScope {
     use cadmpeg_f3d_native::records::feature::assembly_features::{
         DesignComponentMirrorPlane, DesignComponentMirrorStep, DesignDerivedInstanceConstruction,
         DesignDerivedInstancePlacement, DesignDerivedInstanceReference,
@@ -1041,7 +1046,7 @@ fn reparent_pass_two_does_not_override_pass_one_ambiguity() {
         &mut features,
         &containers,
         &items,
-        &records,
+        (&records, &Items::default()),
         &places,
         &spanned,
     );

@@ -32,6 +32,7 @@ use super::{
     SYNCH_EDGE_REACH, SYNCH_EDGE_VALUES, SYNCH_EDGE_VALUES_AT, SYNCH_GROUP_HANDLE,
     SYNCH_GROUP_REACH, SYNCH_GROUP_VALUES, SYNCH_GROUP_VALUES_AT, V,
 };
+use crate::carchive::start_blocks::BLOCK_ANCHOR;
 
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
@@ -696,6 +697,8 @@ fn sketchextref_silhouette(
         && (1..=16).contains(&reader.pu32(at)?)
         && (1..=8).contains(&reader.pu32(at_off(at, 20, "silh vertex")?)?)
     {
+        let end = reader.pu32(at_off(at, 20, "silh vertex")?)?;
+        reader.note_silhouette(at, Some(end));
         reader.skip(4);
         let first = vec![V::from(reader.f64()?), V::from(reader.f64()?)];
         reader.skip(4);
@@ -760,6 +763,7 @@ fn sketchextref_silhouette(
         ])));
     }
     if eclass == Some("moCompSilhEdge_c") && (1..=16).contains(&reader.pu32(at)?) {
+        reader.note_silhouette(at, None);
         reader.skip(4);
         let first = vec![V::from(reader.f64()?), V::from(reader.f64()?)];
         // The low bytes of the block's first field, and of the context component's tag, can be
@@ -868,6 +872,34 @@ fn sketchextref_silhouette(
     Ok(None)
 }
 
+/// The identifier and the point of the end point reference whose handle block with two i32
+/// `-12345` stands at `block`: u32 `1`, u32 `0`, the identifier, twelve zero bytes, the run,
+/// u32 `0`, the version, eight zero bytes, the point (three f64), the fraction along the edge
+/// (an f64) and u32 `0`. The last two bytes of that u32 open the extrusion's block.
+fn end_point_two_sentinels(reader: &Reader<'_>, block: usize) -> Option<(usize, usize)> {
+    const RUN: usize = 8;
+    const POINT: usize = 24;
+    let id_at = block.checked_add(8)?;
+    let run_at = block.checked_add(END_POINT_RUN_AT)?;
+    let zero_at = run_at.checked_add(RUN)?;
+    let version_at = zero_at.checked_add(4)?;
+    let point_at = version_at.checked_add(12)?;
+    let fraction_at = point_at.checked_add(POINT)?;
+    let end = fraction_at.checked_add(12)?;
+    (reader.eq(block, &[1, 0, 0, 0, 0, 0, 0, 0])
+        && reader.zeros(id_at.checked_add(4)?, 12)
+        && reader.eq(run_at, &M12345[..RUN])
+        && reader.zeros(zero_at, 4)
+        && isver(reader, version_at)
+        && reader.zeros(version_at.checked_add(4)?, 8)
+        && reader
+            .pf64(fraction_at)
+            .is_ok_and(|fraction| (0.0..=1.0).contains(&fraction))
+        && reader.zeros(end.checked_sub(4)?, 4)
+        && reader.eq(end, &BLOCK_ANCHOR))
+    .then_some((id_at, point_at))
+}
+
 fn sketchextref_end_point_and_block(
     reader: &mut Reader<'_>,
     entry: &Ptr,
@@ -930,6 +962,24 @@ fn sketchextref_end_point_and_block(
             V::from(id),
             V::from(version),
         ])));
+    }
+    if me == "moEndPointRef_w" && zeros_ >= 2 {
+        if let Some((id_at, point_at)) = at
+            .checked_add(zeros_)
+            .and_then(|block| end_point_two_sentinels(reader, block))
+        {
+            let id = reader.pu32(id_at)?;
+            reader.p = point_at;
+            let pt = f64s(reader, 3)?;
+            let fr = reader.f64()?;
+            reader.expect_zeros(4, "end point u32 0")?;
+            return Ok(Some(V::List(vec![
+                V::from(entry.clone()),
+                pt,
+                V::from(fr),
+                V::from(id),
+            ])));
+        }
     }
     if reader.st.sk.byref()
         && reader.zeros(at, 62)

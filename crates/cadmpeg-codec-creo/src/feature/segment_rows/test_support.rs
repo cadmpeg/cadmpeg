@@ -2,11 +2,7 @@
 //! Fixture edits rebuild identity admission before the rows become readable.
 
 use super::{SegmentRow, SegmentRows};
-use crate::feature::definitions::{
-    FeatureBoundedCurveSegment, FeatureCenteredLineSegment, FeatureCircleSegment,
-    FeatureConicSegment, FeatureOpaqueSegment, FeaturePointSegment, FeatureReferenceLineSegment,
-    FeatureSegment,
-};
+use crate::feature::definitions::{FeatureCircleSegment, FeatureOpaqueSegment, FeatureSegment};
 
 impl SegmentRows {
     fn replace_family(
@@ -46,10 +42,5 @@ macro_rules! family_edits {
 family_edits! {
     edit_ordinary, ordinary, Ordinary, FeatureSegment;
     edit_circles, circles, Circle, FeatureCircleSegment;
-    edit_points, points, Point, FeaturePointSegment;
-    edit_centered_lines, centered_lines, CenteredLine, FeatureCenteredLineSegment;
-    edit_reference_lines, reference_lines, ReferenceLine, FeatureReferenceLineSegment;
-    edit_bounded_curves, bounded_curves, BoundedCurve, FeatureBoundedCurveSegment;
-    edit_conics, conics, Conic, FeatureConicSegment;
     edit_opaque, opaque, Opaque, FeatureOpaqueSegment;
 }

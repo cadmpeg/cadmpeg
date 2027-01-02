@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::decode::feature_record::FeatureRecord;
+use crate::decode::operation::ChamferSize;
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -25,6 +26,14 @@ fn length(value: f64) -> Option<PositiveLength> {
 
 /// Settles a blend 7 after a feature 4, with an earlier edge and size.
 fn settled(scan: &ContainerScan<'_>, chamfer: bool) -> (Vec<FeatureRecord>, Vec<LossNote>) {
+    settled_in(scan, &CadIr::empty(), chamfer)
+}
+
+fn settled_in(
+    scan: &ContainerScan<'_>,
+    ir: &CadIr,
+    chamfer: bool,
+) -> (Vec<FeatureRecord>, Vec<LossNote>) {
     let edges = Edges::Current {
         entities: vec![EdgeId::mint("creo:visibgeom:edge#99").expect("edge")],
         native: "creo:allfeatur:edgs_affected#7:99".to_owned(),
@@ -32,7 +41,8 @@ fn settled(scan: &ContainerScan<'_>, chamfer: bool) -> (Vec<FeatureRecord>, Vec<
     let operation = if chamfer {
         Operation::Chamfer(Chamfer {
             edges,
-            distance: length(99.0),
+            size: length(99.0).map(ChamferSize::Distance),
+            reference: Faces::Unread,
         })
     } else {
         Operation::Round(Round {
@@ -43,14 +53,20 @@ fn settled(scan: &ContainerScan<'_>, chamfer: bool) -> (Vec<FeatureRecord>, Vec<
     let mut carriers = SourceUnitCarriers::new(None);
     carriers.admit_feature(FeatureRecord::new(feature(4), Operation::StoredGeometry));
     carriers.admit_feature(FeatureRecord::new(feature(7), operation));
-    let losses = settle(scan, &mut carriers);
+    let losses = settle(scan, ir, &mut carriers).expect("settle");
     (carriers.features().to_vec(), losses)
 }
 
 fn parts(records: &[FeatureRecord]) -> (&Edges, Option<PositiveLength>) {
     match &records.last().expect("blend").operation {
         Operation::Round(round) => (&round.edges, round.radius),
-        Operation::Chamfer(chamfer) => (&chamfer.edges, chamfer.distance),
+        Operation::Chamfer(chamfer) => (
+            &chamfer.edges,
+            chamfer.size.map(|size| match size {
+                ChamferSize::Distance(distance) => distance,
+                size => panic!("one distance: {size:?}"),
+            }),
+        ),
         _ => panic!("blend"),
     }
 }
@@ -170,6 +186,8 @@ fn a_conflicting_stored_size_clears_the_measured_size_before_coverage() {
     use crate::coverage as key;
     let mut scan = blend_scan(Some(12), BOUNDARIES);
     sized(true, true, &mut scan);
+    let third = scan.features.dimensions[0];
+    scan.features.dimensions.push(third);
     let (records, losses) = settled(&scan, true);
     assert_eq!(parts(&records), (&named(12), None));
     assert_eq!(
@@ -210,6 +228,222 @@ fn a_stored_chamfer_distance_charges_its_scheme_assumption() {
     assert_eq!(
         codes(&losses),
         [CreoLossCode::FeatureChamferDistanceAssumed.kind()]
+    );
+}
+
+/// Face 10 is z = 0, face 11 is x = 0, and the edge 12 between them runs
+/// along y. The chamfer face 30 cuts 1 off face 10 and 2 off face 11.
+fn cut_edge(faces: &[u32]) -> (ContainerScan<'static>, CadIr) {
+    use crate::test_support::{model_surface, plane_geometry, surface_row};
+    let mut scan = blend_scan(Some(12), BOUNDARIES);
+    let mut ir = CadIr::empty();
+    for (id, owner, origin, normal) in [
+        (10, 4, [0.0; 3], [0.0, 0.0, 1.0]),
+        (11, 4, [0.0; 3], [1.0, 0.0, 0.0]),
+        (
+            30,
+            7,
+            [1.0, 5.0, 0.0],
+            [0.8_f64.sqrt(), 0.0, 0.2_f64.sqrt()],
+        ),
+    ] {
+        let kind = crate::surface::SurfaceKind::Plane;
+        scan.surfaces.rows.push(surface_row(id, kind, owner, 0));
+        if faces.contains(&id) {
+            let plane = plane_geometry(origin, normal, [0.0, 1.0, 0.0]);
+            ir.geometry.surfaces.push(model_surface(id, plane));
+        }
+    }
+    (scan, ir)
+}
+
+fn stored(scan: &mut ContainerScan<'_>, values: [(u32, f64); 2]) {
+    scan.features.dimensions = values
+        .map(|(dim_type, value)| dimensions::ModelDimension {
+            offset: 0,
+            dim_type,
+            feature_id: Some(7),
+            value: Some(value),
+        })
+        .to_vec();
+}
+
+fn reference(records: &[FeatureRecord]) -> (&Faces, bool) {
+    match &records.last().expect("chamfer").operation {
+        Operation::Chamfer(chamfer) => (&chamfer.reference, chamfer.size.is_some()),
+        _ => panic!("chamfer"),
+    }
+}
+
+#[test]
+fn the_finished_planes_name_the_face_of_the_first_chamfer_value() {
+    let on = |face| Faces::Input {
+        entities: vec![(feature(4), face)],
+    };
+    let steep = 2.0_f64.atan().to_degrees();
+    for (values, face) in [
+        ([(9, 1.0), (9, 2.0)], 10),
+        ([(9, 2.0), (9, 1.0)], 11),
+        ([(9, 1.0), (21, steep)], 10),
+        ([(9, 2.0), (21, 90.0 - steep)], 11),
+    ] {
+        let (mut scan, ir) = cut_edge(&[10, 11, 30]);
+        stored(&mut scan, values);
+        let (records, losses) = settled_in(&scan, &ir, true);
+        assert_eq!(reference(&records), (&on(face), true), "{values:?}");
+        assert_eq!(
+            codes(&losses),
+            [CreoLossCode::FeatureChamferReferenceInferred.kind()]
+        );
+        assert_eq!(losses[0].entity.as_deref(), Some("creo:model:feature#7"));
+    }
+}
+
+#[test]
+fn the_boundary_comparison_names_the_faces_of_a_labelled_first_edge() {
+    let (mut scan, ir) = cut_edge(&[10, 11, 30]);
+    stored(&mut scan, [(9, 2.0), (9, 1.0)]);
+    scan.curves.topology_rows.clear();
+    scan.curves
+        .nonvisible_prototypes
+        .push(crate::curve::CurvePrototype {
+            id: 12,
+            type_byte: 0,
+            feature_id: Some(4),
+            directions: None,
+            offset: 0,
+        });
+    let on_eleven = Faces::Input {
+        entities: vec![(feature(4), 11)],
+    };
+    let (records, _) = settled_in(&scan, &ir, true);
+    assert_eq!(reference(&records), (&on_eleven, true));
+
+    // The row of the edge names another face than the comparison.
+    scan.curves.nonvisible_prototypes.clear();
+    scan.curves
+        .topology_rows
+        .push(crate::test_support::curve_topology_row(12, 4, [10, 15]));
+    let (records, losses) = settled_in(&scan, &ir, true);
+    assert_eq!(reference(&records), (&Faces::Unread, true));
+    assert_eq!(
+        codes(&losses),
+        [CreoLossCode::FeatureChamferReferenceUnread.kind()]
+    );
+}
+
+#[test]
+fn an_unread_plane_keeps_the_chamfer_values_without_a_face() {
+    for faces in [[10, 11].as_slice(), &[10, 30], &[]] {
+        let (mut scan, ir) = cut_edge(faces);
+        stored(&mut scan, [(9, 1.0), (9, 2.0)]);
+        let (records, losses) = settled_in(&scan, &ir, true);
+        assert_eq!(reference(&records), (&Faces::Unread, true));
+        assert_eq!(
+            codes(&losses),
+            [CreoLossCode::FeatureChamferReferenceUnread.kind()]
+        );
+        assert_eq!(losses[0].entity.as_deref(), Some("creo:model:feature#7"));
+    }
+}
+
+#[test]
+fn a_face_on_both_sides_of_the_chamfered_edges_is_no_reference() {
+    use crate::test_support::{model_surface, plane_geometry, surface_row};
+    let (mut scan, mut ir) = cut_edge(&[10, 11, 30]);
+    stored(&mut scan, [(9, 1.0), (9, 2.0)]);
+    // Edge 14 lies between face 15, x = 20, and face 10, with 2 off face 10.
+    let kind = crate::surface::SurfaceKind::Plane;
+    for (id, owner, origin, normal) in [
+        (15, 4, [20.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        (
+            31,
+            7,
+            [18.0, 0.0, 0.0],
+            [0.2_f64.sqrt(), 0.0, -0.8_f64.sqrt()],
+        ),
+    ] {
+        scan.surfaces.rows.push(surface_row(id, kind, owner, 0));
+        let plane = plane_geometry(origin, normal, [0.0, 1.0, 0.0]);
+        ir.geometry.surfaces.push(model_surface(id, plane));
+    }
+    scan.curves
+        .topology_rows
+        .push(crate::test_support::curve_topology_row(14, 4, [15, 10]));
+    let edges = Edges::Input {
+        entities: vec![(feature(4), 12), (feature(4), 14)],
+    };
+    let size = dimensions::chamfer_size(&scan.features.dimensions, 7);
+    let carriers = SourceUnitCarriers::new(None);
+    let side = |edges| {
+        let planes = std::collections::BTreeMap::new();
+        chamfer::Finished {
+            scan: &scan,
+            ir: &ir,
+            carriers: &carriers,
+            local_planes: &planes,
+        }
+        .reference_side(7, edges, &ReplacedEdges::new(), size)
+    };
+    assert_eq!(side(&edges), ReferenceSide::Unread);
+    let only = Edges::Input {
+        entities: vec![(feature(4), 14)],
+    };
+    assert_eq!(
+        side(&only),
+        ReferenceSide::Faces(Faces::Input {
+            entities: vec![(feature(4), 15)]
+        })
+    );
+}
+
+#[test]
+fn an_edge_that_the_chamfer_does_not_cut_keeps_the_values_without_a_face() {
+    use crate::test_support::{curve_topology_row, model_surface, plane_geometry, surface_row};
+    // Against face 10, the plane y = 0 meets the chamfer across its run, x = 1
+    // meets it on its rim, and x = -4 meets it at another setback.
+    for (origin, normal, u_axis) in [
+        ([0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+        ([1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([-4.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    ] {
+        let (mut scan, mut ir) = cut_edge(&[10, 11, 30]);
+        let kind = crate::surface::SurfaceKind::Plane;
+        scan.surfaces.rows.push(surface_row(15, kind, 4, 0));
+        let plane = plane_geometry(origin, normal, u_axis);
+        ir.geometry.surfaces.push(model_surface(15, plane));
+        scan.curves
+            .topology_rows
+            .push(curve_topology_row(14, 4, [10, 15]));
+        stored(&mut scan, [(9, 1.0), (9, 2.0)]);
+        let size = dimensions::chamfer_size(&scan.features.dimensions, 7);
+        let side = chamfer::Finished {
+            scan: &scan,
+            ir: &ir,
+            carriers: &SourceUnitCarriers::new(None),
+            local_planes: &std::collections::BTreeMap::new(),
+        }
+        .reference_side(
+            7,
+            &Edges::Input {
+                entities: vec![(feature(4), 12), (feature(4), 14)],
+            },
+            &ReplacedEdges::new(),
+            size,
+        );
+        assert_eq!(side, ReferenceSide::Unread, "{origin:?}");
+    }
+}
+
+#[test]
+fn finished_planes_that_contradict_both_chamfer_values_withhold_the_size() {
+    let (mut scan, ir) = cut_edge(&[10, 11, 30]);
+    stored(&mut scan, [(9, 1.0), (9, 3.0)]);
+    let (records, losses) = settled_in(&scan, &ir, true);
+    assert_eq!(reference(&records), (&Faces::Unread, false));
+    assert_eq!(
+        codes(&losses),
+        [CreoLossCode::FeatureBlendSizeUnresolved.kind()]
     );
 }
 

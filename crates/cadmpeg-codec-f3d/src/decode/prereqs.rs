@@ -12,6 +12,7 @@ use crate::design::decode::parameters::UnparsedParameterRecords;
 use crate::loss::named_records::NamedRecords;
 use crate::xref::XrefTable;
 use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::{
     bodies::{DesignBodyBinding, DesignBodyMember},
     decal::DesignRecordHeader,
@@ -118,6 +119,14 @@ impl ProductPrereqs {
 
     pub(super) fn feature_timelines(&self) -> Option<&[DesignFeatureTimeline]> {
         self.design_feature_timelines.as_deref().ok()
+    }
+
+    /// A design without readable timelines has none.
+    pub(super) fn order_records(&self) -> OrderRecords<'_> {
+        OrderRecords {
+            timelines: self.feature_timelines().unwrap_or_default(),
+            bodies: &self.design_body_bindings,
+        }
     }
 
     pub(super) fn record_headers(&self) -> Vec<DesignRecordHeader> {
