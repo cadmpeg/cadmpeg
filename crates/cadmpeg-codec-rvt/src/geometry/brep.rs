@@ -3,7 +3,7 @@
 //! topology, surfaces, 3D line carriers, and parameter-space pcurves.
 
 use cadmpeg_ir::tessellation::fan_indices;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::analytic::LineCurve;
@@ -777,6 +777,14 @@ pub(crate) fn emit_geometry_solid(
         }
     }
     let labels = disjoint_set::labels(kept_indices.len(), uses);
+    // A shell is closed where each of its edges is used twice.
+    let open: BTreeSet<usize> = edges
+        .iter()
+        .filter(|edge| !SenseUses::twice(edge.coedges.len()))
+        .flat_map(|edge| &edge.coedges)
+        .filter_map(|&ce_idx| loop_face_slot.get(draft_coedges[ce_idx].owner_loop.as_str()))
+        .map(|&slot| labels[slot])
+        .collect();
     let mut comp_shell_id: BTreeMap<usize, cadmpeg_ir::ids::ShellId> = BTreeMap::new();
     let mut shell_ids_out: Vec<cadmpeg_ir::ids::ShellId> = Vec::new();
     for (slot, &p_idx) in kept_indices.iter().enumerate() {
@@ -847,14 +855,6 @@ pub(crate) fn emit_geometry_solid(
         kept_faces += 1;
     }
 
-    // A shell is closed where each of its edges is used twice.
-    let open: BTreeSet<usize> = edges
-        .iter()
-        .filter(|edge| !SenseUses::twice(edge.coedges.len()))
-        .flat_map(|edge| &edge.coedges)
-        .filter_map(|&ce_idx| loop_face_slot.get(draft_coedges[ce_idx].owner_loop.as_str()))
-        .map(|&slot| labels[slot])
-        .collect();
     let body_kind = match comp_shell_id.len().checked_sub(open.len()) {
         Some(closed) if intact => kind_of_closed_parts(closed, comp_shell_id.len()),
         _ => BodyKind::Sheet,

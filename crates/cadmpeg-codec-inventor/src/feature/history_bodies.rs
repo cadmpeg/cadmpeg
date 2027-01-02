@@ -28,7 +28,7 @@ use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::edge_balance::SenseUses;
-use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
+use cadmpeg_ir::topology::{BodyKind, EdgeCarrier};
 use cadmpeg_ir::UnknownRecord;
 
 use super::history_states::{

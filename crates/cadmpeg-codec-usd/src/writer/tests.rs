@@ -601,7 +601,7 @@ fn a_free_composite_curve_is_written_as_its_pieces() {
     .unwrap();
     whole.geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(
         cadmpeg_ir::geometry::SolvedCurveGeometry::Transformed(
-            cadmpeg_ir::geometry::PlacedCurve::try_new(composite, away).unwrap(),
+            cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(composite), away).unwrap(),
         ),
     );
     let (text, report) = encode(&ir);

@@ -12,6 +12,7 @@ use crate::kernel::parse_carrier;
 use crate::test_support::history_carrier::{
     carrier_bytes, carrier_bytes_with_name, framed_carrier, CURRENT_BODY_KEY, SPHERE_BODY_KEY,
 };
+use cadmpeg_ir::topology::Sense;
 
 fn feature(native: &str) -> Node {
     Node {
