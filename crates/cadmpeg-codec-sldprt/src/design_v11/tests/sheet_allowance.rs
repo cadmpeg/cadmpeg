@@ -66,6 +66,7 @@ fn a_held_k_factor_outside_the_sheet_states_no_allowance() {
                 &native.feature_histories,
                 &crate::resolved_features::datums::Datums::default(),
                 &native.feature_input_lanes,
+                &crate::resolved_features::stream_votes::StreamVotes::default(),
             )
             .expect("the history reads"),
             parameters: crate::history::parameters::project_parameters(
