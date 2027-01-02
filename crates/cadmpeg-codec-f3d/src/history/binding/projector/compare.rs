@@ -67,8 +67,8 @@ fn compare_states(
             format!("{place} binding={}", binding.geometry_unchanged)
         });
     }
-    let binding = serde_json::to_value(binding).expect("binding transition");
-    let engine = serde_json::to_value(engine).expect("engine transition");
+    let binding = cadmpeg_core::serde_erase::json::to_value(binding).expect("binding transition");
+    let engine = cadmpeg_core::serde_erase::json::to_value(engine).expect("engine transition");
     let keys = |value: &Value, other: &Value| {
         value
             .as_object()
