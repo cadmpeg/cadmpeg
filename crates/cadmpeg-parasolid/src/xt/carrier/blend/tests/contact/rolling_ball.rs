@@ -960,6 +960,62 @@ fn a_blend_whose_spine_leaves_its_locus_recenters_the_ball_on_analytic_supports(
 }
 
 #[test]
+fn a_ball_within_the_fit_tolerance_of_its_spine_keeps_the_spine_center() {
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::{legacy_cache::LegacyCache, ProceduralCurve};
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
+
+    crate::test_support::with_decode_context(|geometry_ctx| {
+        let (mut ir, surface) = two_plane_blend(Vector3::new(0.0, 0.0, 1.0));
+        let spine = CurveId::mint("test:model:entity#synthetic:spine").expect("identity grammar");
+        let curve = ir
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|curve| curve.id == spine)
+            .unwrap();
+        curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(2.01, 2.01, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        ));
+        ir.geometry
+            .add_procedural_curve(
+                &spine,
+                ProceduralCurve::new(
+                    ProceduralCurveId::mint("test:model:entity#synthetic:spine-construction")
+                        .expect("identity grammar"),
+                    ProceduralCurveDefinition::Intersection {
+                        context: IntcurveSupportContext::try_new(
+                            [IntcurveSupportSide::new(), IntcurveSupportSide::new()],
+                            [0.0, 10.0],
+                            [Vec::new(), Vec::new(), Vec::new()],
+                        )
+                        .unwrap(),
+                        asm: None,
+                        cache: Some(LegacyCache::try_new(0.05).unwrap()),
+                    },
+                ),
+            )
+            .unwrap();
+        for (v, expected) in [
+            (0.0, Point3::new(2.01, 0.01, 3.0)),
+            (1.0, Point3::new(0.01, 2.01, 3.0)),
+        ] {
+            let point = blend_surface_point(geometry_ctx, &ir, &surface, 3.0, v)
+                .expect("evaluation stays within session limits")
+                .expect("analytic supports evaluate the blend");
+            assert!(
+                Point3::distance(point, expected) <= 1.0e-5,
+                "{v}: {point:?}"
+            );
+        }
+    });
+}
+
+#[test]
 fn a_cached_blend_frame_charges_no_work() {
     use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 
