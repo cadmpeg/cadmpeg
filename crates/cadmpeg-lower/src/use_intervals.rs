@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 use cadmpeg_core::decode::ResourceLimit;
 
@@ -42,36 +43,58 @@ use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Sense};
 /// The pcurve uses of a model and the intervals over which they reach the
 /// ends of their edges.
 pub struct UseIntervals<'a, 'ctx, 'arena> {
+    model: Arc<UseModel<'a>>,
+    admission: EvaluationAdmission<'ctx, 'arena>,
+}
+
+/// What [`UseIntervals`] reads of a model. Threads with their own admission
+/// share one.
+pub struct UseModel<'a> {
     index: ModelIndex<'a>,
     loop_surfaces: HashMap<&'a LoopId, &'a SurfaceId, FastBuildHasher>,
-    admission: EvaluationAdmission<'ctx, 'arena>,
     resolution: f64,
 }
 
-impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
+impl<'a> UseModel<'a> {
     /// The uses of `ir`. `resolution` is the least distance within which an
     /// interval end reaches a vertex.
+    #[must_use]
+    pub fn new(ir: &'a CadIr, resolution: f64) -> Self {
+        Self {
+            index: ModelIndex::new_model_only(ir),
+            loop_surfaces: surfaces_of_loops(&ir.geometry.faces, &ir.geometry.loops),
+            resolution,
+        }
+    }
+}
+
+impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
+    /// The uses of `ir`, as [`UseModel::new`] reads them.
     pub fn new(
         ir: &'a CadIr,
         admission: EvaluationAdmission<'ctx, 'arena>,
         resolution: f64,
     ) -> Self {
-        let loop_surfaces = surfaces_of_loops(&ir.geometry.faces, &ir.geometry.loops);
-        Self {
-            index: ModelIndex::new_model_only(ir),
-            loop_surfaces,
-            admission,
-            resolution,
-        }
+        Self::of(Arc::new(UseModel::new(ir, resolution)), admission)
+    }
+
+    /// The uses of `model`, evaluated under `admission`.
+    #[must_use]
+    pub fn of(model: Arc<UseModel<'a>>, admission: EvaluationAdmission<'ctx, 'arena>) -> Self {
+        Self { model, admission }
     }
 
     /// The pcurves that `coedge` states on its face, with their places in its
     /// uses. More than one run one after the other along the edge.
     pub fn face_pcurves(&self, coedge: &Coedge) -> Vec<(usize, &'a Pcurve)> {
-        let face = self.loop_surfaces.get(&coedge.owner_loop).copied();
+        let face = self.model.loop_surfaces.get(&coedge.owner_loop).copied();
         let mut on_face = Vec::with_capacity(coedge.pcurves.len());
         for (place, use_) in coedge.pcurves.iter().enumerate() {
-            if let Some(pcurve) = self.index.pcurves(use_.pcurve.as_str(), StandardIndex) {
+            if let Some(pcurve) = self
+                .model
+                .index
+                .pcurves(use_.pcurve.as_str(), StandardIndex)
+            {
                 if stated_support(pcurve).is_none_or(|on| face == Some(on)) {
                     on_face.push((place, pcurve));
                 }
@@ -121,7 +144,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         pcurve: &Pcurve,
         interval: [f64; 2],
     ) -> Result<Option<DirectedParameterRange>, ResourceLimit> {
-        let face = self.loop_surfaces.get(&coedge.owner_loop).copied();
+        let face = self.model.loop_surfaces.get(&coedge.owner_loop).copied();
         let Some([low, high]) = ascending(interval)
             .filter(|_| stated_support(pcurve).is_none_or(|on| face == Some(on)))
         else {
@@ -132,8 +155,8 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
     }
 
     fn face_surface(&self, coedge: &Coedge) -> Option<&'a Surface> {
-        let surface = self.loop_surfaces.get(&coedge.owner_loop)?;
-        self.index.surfaces(surface.as_str(), StandardIndex)
+        let surface = self.model.loop_surfaces.get(&coedge.owner_loop)?;
+        self.model.index.surfaces(surface.as_str(), StandardIndex)
     }
 
     fn allowance(&self, edge: &Edge, vertices: [Option<f64>; 2]) -> f64 {
@@ -141,7 +164,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
             .map(cadmpeg_ir::scalar::PositiveLength::get)
             .into_iter()
             .chain(vertices.into_iter().flatten())
-            .fold(self.resolution, f64::max)
+            .fold(self.model.resolution, f64::max)
     }
 
     /// The ascending interval over which `pcurve`, used by `coedge` with no
@@ -157,7 +180,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         pcurve: &Pcurve,
     ) -> Result<Option<[f64; 2]>, ResourceLimit> {
         let (Some(edge), Some(surface)) = (
-            self.index.edges(coedge.edge.as_str(), StandardIndex),
+            self.model.index.edges(coedge.edge.as_str(), StandardIndex),
             self.face_surface(coedge),
         ) else {
             return Ok(None);
@@ -285,7 +308,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         chain: &[(&Pcurve, [f64; 2])],
     ) -> Result<Option<Sense>, ResourceLimit> {
         let (Some(edge), Some(surface), Some((head, [first, _])), Some((tail, [_, last]))) = (
-            self.index.edges(coedge.edge.as_str(), StandardIndex),
+            self.model.index.edges(coedge.edge.as_str(), StandardIndex),
             self.face_surface(coedge),
             chain.first(),
             chain.last(),
@@ -349,7 +372,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         interval: [f64; 2],
     ) -> Result<Option<EndMisses>, ResourceLimit> {
         let (Some(edge), Some(surface)) = (
-            self.index.edges(coedge.edge.as_str(), StandardIndex),
+            self.model.index.edges(coedge.edge.as_str(), StandardIndex),
             self.face_surface(coedge),
         ) else {
             return Ok(None);
@@ -375,7 +398,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
     fn edge_point(&self, edge: &Edge, fraction: f64) -> Result<Option<Point3>, ResourceLimit> {
         let Some(curve) = edge
             .curve()
-            .and_then(|curve| self.index.curves(curve.as_str(), StandardIndex))
+            .and_then(|curve| self.model.index.curves(curve.as_str(), StandardIndex))
         else {
             return Ok(None);
         };
@@ -398,7 +421,7 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
     }
 
     fn vertex(&self, id: &VertexId) -> Option<(Point3, Option<f64>)> {
-        self.index.vertex_position(id.as_str()).copied()
+        self.model.index.vertex_position(id.as_str()).copied()
     }
 
     fn surface_point(
