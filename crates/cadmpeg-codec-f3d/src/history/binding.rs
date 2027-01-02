@@ -27,6 +27,8 @@ use std::time::Duration;
 
 mod dense;
 mod indexed;
+#[cfg(test)]
+mod projector;
 pub(crate) mod transition_geometry;
 use crate::small_list::SmallList;
 use dense::{CompactSet, DenseId, MarkSet, PartId, SlotId, SlotInterner};
