@@ -508,6 +508,48 @@ fn decode_binds_adjacent_entity53_color_to_disc14_face() {
 }
 
 #[test]
+fn a_display_face_takes_the_colour_of_an_assumed_display_state_with_a_loss() {
+    use crate::test_support::visual_states::{Shown, VisualStates};
+    let mut display = Vec::new();
+    display_class(&mut display, "uoTempFaceTessData_c");
+    display.extend(1_u32.to_le_bytes());
+    display.extend(1_u32.to_le_bytes());
+    display.extend(display_table(0.0));
+    display.extend(framed_surface_reference("moFromSktEntSurfIdRep_c", 36, 1));
+    let red = [Shown::Rgb([255, 0, 0]); 2];
+    let states = [(1, "A"), (2, "B")];
+    for (stream, assumed) in [
+        (VisualStates::single().feature(36, 10, &red[..1]), 0),
+        (VisualStates::new(&[], &states).feature(36, 10, &red), 1),
+    ] {
+        let mut source = outer_header();
+        source.extend(make_block(0x41, "Contents/DisplayLists", &display));
+        source.extend(make_block(
+            0x42,
+            "ThirdPtyStore/VisualStates",
+            &stream.bytes(),
+        ));
+        let scan = crate::test_support::container::scan(&source);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::service();
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&source, &arena, &policy).unwrap();
+        let section = scan
+            .sections()
+            .find(|section| section.name() == Some("Contents/DisplayLists"))
+            .unwrap();
+        let faces = crate::tessellation::section_display_faces(&ctx, section).unwrap();
+        let features = super::feature_assignments(&ctx, &scan, &[]).unwrap();
+        let eligible = [crate::brep::feature_source::FeatureSourceId::try_from(36).unwrap()];
+        let resolved =
+            super::resolve_display_appearances(&ctx, &features, section, &faces, &eligible.into())
+                .unwrap();
+        assert_eq!(resolved.by_face.len(), 1);
+        assert_eq!(resolved.assumed_states.len(), assumed);
+    }
+}
+
+#[test]
 fn conflicting_feature_appearances_are_retained_as_unresolved_evidence() {
     use std::collections::BTreeSet;
     let faces = vec![vec![("moFromSktEntSurfIdRep_c", 36, 1)]];

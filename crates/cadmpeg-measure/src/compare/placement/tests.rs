@@ -16,7 +16,7 @@ use crate::compare::instances::world_instances;
 use crate::compare::PlacementClass;
 
 fn class(ir: &CadIr) -> PlacementClass {
-    super::class(ir, world_instances(ir).as_ref())
+    super::class(ir, world_instances(ir).as_ref().map(|world| &world.placed))
 }
 
 fn definition(ir: &CadIr) -> ProductDefinition {
