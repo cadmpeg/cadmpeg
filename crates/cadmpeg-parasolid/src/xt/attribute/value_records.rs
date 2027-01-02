@@ -10,6 +10,7 @@ use crate::records::node_type::{
     UNICODE_VALUES, VECTOR_VALUES,
 };
 use crate::records::{DataType, PrimaryRecords};
+use crate::xmt::past_escape;
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::printable::PrintableString;
@@ -144,11 +145,9 @@ struct ValueRecordHeader {
 }
 
 fn value_record_header_at(bytes: &[u8], offset: usize, tag: u8) -> Option<ValueRecordHeader> {
-    let mut at = offset.checked_add(2)?;
-    (bytes.get(offset..at) == Some(&[0, tag])).then_some(())?;
-    if bytes.get(at) == Some(&0xff) {
-        at = at.checked_add(1)?;
-    }
+    let tag_end = offset.checked_add(2)?;
+    (bytes.get(offset..tag_end) == Some(&[0, tag])).then_some(())?;
+    let mut at = past_escape(bytes, tag_end)?;
     let count = cadmpeg_core::decode::index_from_u32(View::u32_be_at(bytes, at)?);
     (count != 0).then_some(())?;
     at = at.checked_add(4)?;

@@ -19,6 +19,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_lower::joined_knots::knot_runs;
 
 use crate::analytic::charts::CylinderChart;
 use crate::boundary_roles;
@@ -1132,12 +1133,7 @@ where
                         if full != range {
                             extended_spline_range = Some(full);
                         }
-                        let mut distinct = Vec::new();
-                        for &k in nurbs.knots() {
-                            if distinct.last().copied() != Some(k) {
-                                distinct.push(k);
-                            }
-                        }
+                        let (distinct, _) = knot_runs(native_knots.as_slice());
                         extrapolation_sites = distinct
                             .iter()
                             .position(|&k| super::near(k, range[0]))

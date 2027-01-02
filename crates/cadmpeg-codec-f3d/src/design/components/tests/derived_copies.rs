@@ -2,8 +2,8 @@
 //! Occurrence copies that a `DerivedInstance` scope lists without a placement.
 
 use super::{
-    derived_construction, nested_fixture, BTreeSet, DesignDerivedInstanceConstruction,
-    DesignParameterScope, STREAM,
+    carrier, derived_construction, identity_matrix, nested_fixture, placed, BTreeSet,
+    DesignDerivedInstanceConstruction, DesignParameterScope, DOCUMENT_ROOT, STREAM,
 };
 
 fn derived_scope(
@@ -71,6 +71,69 @@ fn an_empty_source_placement_run_suppresses_the_nested_copy() {
             );
         }
     }
+}
+
+#[test]
+fn a_step_in_a_component_that_is_placed_twice_names_its_one_occurrence() {
+    use crate::design::components::{paths::LocalOccurrencePaths, placed::Sources};
+    let (mut carriers, components) = nested_fixture();
+    let mut second = carrier(
+        400,
+        "00000000-0000-4000-8000-000000000004",
+        placed(2, identity_matrix()),
+        DOCUMENT_ROOT,
+    );
+    second.component_record_index = 100;
+    carriers.push(second);
+    let bodies = BTreeSet::new();
+    let projection = super::super::project_local_components(&super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &carriers,
+        paths: &[],
+        components: &components,
+        body_bindings: &[],
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    })
+    .unwrap();
+    let copies = projection
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .is_some_and(|id| id.as_str() == carriers[1].id)
+        })
+        .map(|occurrence| occurrence.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(copies.len(), 2);
+    let mut scopes = [derived_scope(
+        600,
+        derived_construction(&carriers[1], 601, 600, crate::xref::IDENTITY_ROWS),
+    )];
+    let timeline = scopes.iter().map(|scope| scope.id.clone()).collect();
+    let losses = crate::design::components::placed::read(
+        &mut scopes,
+        &timeline,
+        &Sources {
+            references: &[],
+            paths: &LocalOccurrencePaths::new(
+                &carriers,
+                &[],
+                &projection.definitions,
+                &projection.occurrences,
+                &[],
+            ),
+            carriers: &carriers,
+            occurrences: &projection.occurrences,
+        },
+    );
+    assert!(losses.is_empty());
+    let placed = scopes[0].placed_occurrences.as_ref().unwrap();
+    assert!(placed.complete());
+    assert_eq!(placed.occurrences, copies[..1]);
 }
 
 #[test]

@@ -145,6 +145,42 @@ pub(crate) fn declared(member: View<'_>) -> Option<Declared> {
         })
 }
 
+/// The signature or XML version of a member that declares a generation other
+/// than the known ones.
+pub(crate) fn unknown_declaration(member: View<'_>) -> Option<(Form, &str)> {
+    let window = member.window();
+    let digits = |text: &[u8]| text.len() == 4 && text.iter().all(u8::is_ascii_digit);
+    if let Some(leading) = window.get(..SIGNATURE_LEN) {
+        if leading.strip_prefix(BINARY_PREFIX).is_some_and(digits) {
+            return std::str::from_utf8(leading)
+                .ok()
+                .map(|text| (Form::Binary, text));
+        }
+    }
+    let version = xml::declared_version(window).filter(|version| digits(version))?;
+    std::str::from_utf8(version)
+        .ok()
+        .map(|text| (Form::Xml, text))
+}
+
+/// Refuses a structure in which an occurrence places no stored definition.
+fn check_occurrences(definitions: &[Definition]) -> Result<(), CodecError> {
+    let count = definitions.len();
+    for (index, definition) in definitions.iter().enumerate() {
+        if let Some(occurrence) = definition
+            .occurrences
+            .iter()
+            .find(|occurrence| occurrence.definition >= count)
+        {
+            return Err(CodecError::malformed(format_args!(
+                "definition {index} places definition {} of {count}",
+                occurrence.definition
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The role a definition plays in the product tree (§3.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionRole {

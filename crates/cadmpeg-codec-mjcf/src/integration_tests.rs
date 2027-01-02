@@ -9,6 +9,8 @@ use cadmpeg_test_support::detection::confidence;
 
 use crate::MjcfCodec;
 
+mod product_state;
+
 const MODEL: &[u8] =
     b"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<!-- a <robot> -->\n<mujoco model=\"arm\">\
     <worldbody><body><joint/><geom/><geom/></body></worldbody></mujoco>";

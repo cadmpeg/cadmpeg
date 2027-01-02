@@ -2,6 +2,7 @@ use super::{
     bitmap, chamfer, config, contact, ctx, endspec, favhandle, feature, idrep, macrofeature,
     refdim, refs, sheetmetal, sketch, RuleFn,
 };
+use crate::carchive::display_states;
 use crate::carchive::reader::{Reader, Res, V};
 
 pub(crate) fn rule(class: &str) -> Option<RuleFn> {
@@ -109,6 +110,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moCompAtomBody_c" => |r| feature::compatom(r),
         "moCompBodyFeature_c" => |r| feature::compfeature(r),
         "moCompFeature_c" => |r| feature::compfeature(r),
+        "moCompHolder_c" => |r| display_states::holder(r),
         "moCompLoop_c" => |r| feature::compedge(r),
         "moCompEntGroup_c" => |r| feature::compentgroup(r),
         "moCompProfile_c" => |r| sketch::compprofile(r),
@@ -362,7 +364,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moMoldShutOffSrfData_c" => |r| feature::owner_objects(r),
         "moldLoopLink_c" => |r| feature::loop_link(r),
         "moHemEdgeChainData_c" => |r| feature::single_object(r),
-        "moHemEdgeChain_c" => |r| sketch::oblist(r),
+        "moHemEdgeChain_c" => |r| sheetmetal::hem_chain(r),
         "moHemEdgeChainElement_c" => |r| feature::single_object(r),
         "moHistoryCompItemData_c" => |r| feature::histitem(r),
         "moHistoryFeatItemData_c" => |r| feature::histitem(r),
@@ -405,7 +407,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moMirrorCompFeatData_c" => |r| feature::mirrorcompdata(r),
         "moMirrorCompFeat_c" => |r| feature::mirrorcomp(r),
         "moMirrorPattern_c" => |r| feature::pattern::featpattern(r),
-        "moMirrorSolid_c" => |r| feature::mirrorsolid(r),
+        "moMirrorSolid_c" => |r| feature::mirror_solid::mirrorsolid(r),
         "moMirrorStock_c" => |r| feature::mirror_stock::mirrorstock(r),
         "moMoldSrfBodyFolder_c" => |r| feature::moldfolder(r),
         "moMomentUnits_c" => |r| config::unit(r),
@@ -586,7 +588,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSurfaceRef_w" => |r| sketch::sketchextref(r),
         "moSweepCut_c" => |r| feature::extrusion(r, "moExtrusion_c"),
         "moSweepSideSurfIdRep_c" => |r| idrep::rep(r),
-        "moSweepThread_c" => |r| feature::sweepthread(r),
+        "moSweepThread_c" => |r| feature::thread::sweepthread(r),
         "moSweep_c" => |r| feature::extrusion(r, "moExtrusion_c"),
         "moTempAxisRef_w" => |r| sketch::tempaxis(r),
         "moTrimRefSurface_c" | "moUnTrimRefSurf_c" => |r| feature::framedfeature(r),
@@ -709,6 +711,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDirectionLight_c" => |r| config::light(r, "moDirectionLight_c"),
         "moView_c" => |r| config::view(r, "moView_c"),
         "moAnnotationView_c" => |r| config::view(r, "moAnnotationView_c"),
+        "visStateKeyData_c" => |r| display_states::key_data(r),
+        "visStateVisualPropertiesAttribute_c" => |r| display_states::colour_attribute(r),
+        "visStateVisualStateAttribute_c" => |r| display_states::state_attribute(r),
         _ => return None,
     })
 }

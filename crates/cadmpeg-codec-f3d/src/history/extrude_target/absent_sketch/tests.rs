@@ -13,6 +13,8 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation,
 };
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignFeatureKind};
 use cadmpeg_f3d_native::records::topology::entity_selection::{
@@ -228,7 +230,11 @@ struct Case {
     /// Another end than an undrafted distance, along the normal or against it.
     through: Option<(TravelEnd, bool)>,
     groups: Vec<DesignProfileRegionGroup>,
+    cached_faces: Option<usize>,
     is_foreign: bool,
+    is_turned: bool,
+    /// The stored place of the component at the pick.
+    place: Option<[[f64; 4]; 4]>,
 }
 
 impl Case {
@@ -240,7 +246,10 @@ impl Case {
             length,
             through: None,
             groups: rings(loops),
+            cached_faces: None,
             is_foreign: false,
+            is_turned: false,
+            place: None,
         }
     }
 
@@ -292,6 +301,8 @@ impl Case {
             owner_text: "77".to_owned(),
             normal: Vector3::new(0.0, 0.0, 1.0),
             groups: self.groups.clone(),
+            cached_faces: self.cached_faces,
+            is_turned: self.is_turned,
         }
     }
 }
@@ -338,11 +349,23 @@ fn read_all(cases: &[Case], before: &[Face], after: &[Face]) -> Vec<CapProfile> 
         .iter()
         .zip(&scopes)
         .map(|(case, scope)| {
-            extrusion(
+            let mut made = extrusion(
                 scope,
                 ProfileRef::Planar(PlanarProfileRef::Native("group".to_owned())),
                 case.travel(),
-            )
+            );
+            made.profile_places = case.place.map(|rows| {
+                let place = || DesignOccurrencePlace {
+                    keys: Vec::new(),
+                    placement: rows.try_into().unwrap(),
+                };
+                DesignProfilePlaces {
+                    group_record_index: 5,
+                    own: place(),
+                    source: place(),
+                }
+            });
+            made
         })
         .collect::<Vec<_>>();
     let selections = cases
@@ -514,8 +537,8 @@ fn a_join_that_runs_onto_the_body_shows_its_profile_at_its_start() {
     }
 }
 
-#[test]
-fn a_floor_that_is_open_at_a_side_shows_no_profile() {
+/// A block with a pocket from its top to the height 5 that is open at a side.
+fn notched() -> Vec<Face> {
     let before = block(10, [0, 9], [0, 9], [0, 9]);
     let mut after = vec![
         before[1].clone(),
@@ -555,7 +578,115 @@ fn a_floor_that_is_open_at_a_side_shows_no_profile() {
     ));
     after.extend(walls(40, [2, 5], [0, 3], [5, 9], false).into_iter().skip(1));
     after.push((50, 2, true, vec![flat([2, 5], [0, 3], 5)]));
-    assert!(one(Case::new(Cut, -4.0, &[4]), &before, &after).is_none());
+    after
+}
+
+#[test]
+fn a_floor_that_is_open_at_a_side_shows_no_profile() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    assert!(one(Case::new(Cut, -4.0, &[4]), &before, &notched()).is_none());
+}
+
+/// A Cut of one lost face.
+fn cached_cut(length: f64) -> Case {
+    Case {
+        groups: Vec::new(),
+        cached_faces: Some(1),
+        ..Case::new(Cut, length, &[])
+    }
+}
+
+#[test]
+fn an_open_floor_shows_the_profile_of_a_lost_face() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    for (length, plane) in [(-4.0, 9.0), (-6.0, 11.0)] {
+        let read = one(cached_cut(length), &before, &notched()).unwrap();
+        assert_eq!(
+            corners(&read),
+            (plane, vec![vec![rectangle([2.0, 5.0], [0.0, 3.0])]])
+        );
+        let message = read.loss().message;
+        assert!(message.contains("can reach farther"), "{message}");
+        assert!(!message.contains("turn the component"), "{message}");
+    }
+    assert!(one(cached_cut(-3.0), &before, &notched()).is_none());
+    assert!(one(cached_cut(4.0), &before, &notched()).is_none());
+}
+
+#[test]
+fn an_open_floor_needs_every_change_of_the_step() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let mut with_post = before.clone();
+    with_post.extend(block(70, [20, 22], [0, 3], [6, 8]));
+    assert!(one(cached_cut(-4.0), &with_post, &notched()).is_none());
+
+    let mut level = notched();
+    level.extend(block(70, [20, 22], [0, 3], [6, 8]));
+    assert!(one(cached_cut(-4.0), &with_post, &level).is_some());
+}
+
+#[test]
+fn the_side_of_a_pocket_is_no_floor() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let mut after = before.clone();
+    let mouth = vec![[2, 0, 3], [5, 0, 3], [5, 0, 6], [2, 0, 6]];
+    let mut front = before[0].clone();
+    front.0 = 20;
+    front.3.push(mouth);
+    after[0] = front;
+    after.extend(walls(40, [2, 5], [0, 3], [3, 6], false).into_iter().skip(1));
+    after.push((50, 2, true, vec![flat([2, 5], [0, 3], 3)]));
+    after.push((51, 2, false, vec![flat([2, 5], [0, 3], 6)]));
+    assert!(one(cached_cut(-3.0), &before, &after).is_none());
+}
+
+#[test]
+fn a_floor_does_not_replace_a_stored_place_that_turns_the_normal() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let tipped = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let spun = [
+        [0.0, -1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (rows, holds) in [(tipped, false), (spun, true)] {
+        let case = Case {
+            place: Some(rows),
+            ..cached_cut(-4.0)
+        };
+        assert_eq!(one(case, &before, &notched()).is_some(), holds);
+    }
+}
+
+#[test]
+fn the_floor_of_a_cut_gives_the_normal_of_a_turned_component() {
+    let turned = |case: Case| Case {
+        is_turned: true,
+        ..case
+    };
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    for (after, region) in [
+        (notched(), rectangle([2.0, 5.0], [0.0, 3.0])),
+        (pocketed(5), rectangle([2.0, 5.0], [2.0, 5.0])),
+    ] {
+        let read = one(turned(cached_cut(-4.0)), &before, &after).unwrap();
+        assert_eq!(corners(&read), (9.0, vec![vec![region]]));
+        assert!(read.loss().message.contains("turn the component"));
+        let stored = turned(Case::new(Cut, -4.0, &[4]));
+        assert!(one(stored, &before, &after).is_none());
+    }
+    let body = block(10, [1, 5], [2, 4], [3, 9]);
+    let made = Case {
+        cached_faces: Some(1),
+        ..turned(Case::new(NewBody, 6.0, &[]))
+    };
+    assert!(one(made, &[], &body).is_none());
 }
 
 #[test]
@@ -635,6 +766,37 @@ fn the_holes_of_a_cut_through_the_body_show_its_profile() {
     assert!(one(through(two), &before, &pierced(&holes[..1])).is_none());
     assert!(one(through(rings(&[4])), &before, &pierced(&holes)).is_none());
     assert!(one(through(rings(&[5])), &before, &pierced(&holes[..1])).is_none());
+}
+
+#[test]
+fn lost_faces_with_cached_geometry_take_the_profile_that_the_result_shows() {
+    let cached = |case: Case, faces: usize| Case {
+        groups: Vec::new(),
+        cached_faces: Some(faces),
+        ..case
+    };
+    let body = block(10, [1, 5], [2, 4], [3, 9]);
+    let read = one(cached(Case::new(NewBody, 6.0, &[]), 1), &[], &body).unwrap();
+    assert_eq!(
+        corners(&read),
+        (3.0, vec![vec![rectangle([1.0, 5.0], [2.0, 4.0])]])
+    );
+    assert!(read
+        .loss()
+        .message
+        .contains("lost the faces of its profile"));
+    assert!(one(cached(Case::new(NewBody, 5.0, &[]), 1), &[], &body).is_none());
+
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    assert!(one(cached(Case::new(Cut, -4.0, &[]), 1), &before, &pocketed(5)).is_some());
+    let after = pierced(&[([2, 5], [2, 5]), ([6, 8], [1, 3])]);
+    let through = |faces| {
+        let case = cached(Case::through(TravelEnd::ThroughAll, true, &[]), faces);
+        one(case, &before, &after).map(|read| corners(&read).1.len())
+    };
+    assert_eq!(through(3), Some(2));
+    assert_eq!(through(2), Some(2));
+    assert_eq!(through(1), None);
 }
 
 #[test]
@@ -839,6 +1001,11 @@ fn the_growth_of_an_end_face_shows_the_profile_between_two_bodies() {
     let mut parts = Case::new(Join, 3.0, &[4]);
     parts.groups[0].further = vec![rings(&[4]).remove(0).region];
     assert!(one(parts, &posts(), &after).is_none());
+    let cached = Case {
+        cached_faces: Some(1),
+        ..Case::new(Join, 3.0, &[])
+    };
+    assert!(one(cached, &posts(), &after).is_none());
 }
 
 #[test]

@@ -1818,3 +1818,48 @@ mod selections;
 mod sketch_constructs;
 mod sketch_points;
 pub(crate) mod sketch_writer;
+
+#[test]
+fn a_sketch_curve_with_no_mark_states_that_it_bounds_a_profile() {
+    let document = json!({
+        "format": "solidcraft/87",
+        "name": "Marks",
+        "units": "mm",
+        "features": [{
+            "id": 1,
+            "name": "Sketch",
+            "suppressed": false,
+            "type": "sketch",
+            "plane": {"type": "origin", "name": "XZ"},
+            "sketch": {
+                "points": [
+                    {"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                    {"id": "p1", "pos": [0.0, 0.0], "fixed": false},
+                    {"id": "p2", "pos": [40.0, 0.0], "fixed": false},
+                    {"id": "p3", "pos": [40.0, -30.0], "fixed": false}
+                ],
+                "curves": [
+                    {"id": "l1", "type": "line", "a": 1, "b": 2},
+                    {"id": "l2", "type": "line", "a": 2, "b": 3, "centerline": true}
+                ],
+                "constraints": []
+            }
+        }]
+    });
+    let result = SolidcraftCodec
+        .decode(
+            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let entities =
+        cadmpeg_core::serde_erase::json::to_value(&result.ir().design.sketch_entities).unwrap();
+    let stated: Vec<_> = entities
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entity| entity.to_string().contains("\"line\""))
+        .map(|entity| entity["construction"].as_bool())
+        .collect();
+    assert_eq!(stated, [Some(false), Some(true)], "{entities}");
+}

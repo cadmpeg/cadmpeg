@@ -509,8 +509,8 @@ fn intersection_chart_scan_does_not_admit_nested_counted_candidates() {
     nested[24..28].copy_from_slice(&2u32.to_be_bytes());
     put_f64(&mut nested, 28, 0.000_01);
     put_f64(&mut nested, 36, 0.001);
-    put_f64(&mut nested, 44, -31_415_800_000_000.0);
-    put_f64(&mut nested, 52, -31_415_800_000_000.0);
+    put_f64(&mut nested, 44, crate::records::fields::NULL_REAL);
+    put_f64(&mut nested, 52, crate::records::fields::NULL_REAL);
     put_vec3(&mut nested, 60, [0.0, 0.0, 0.0]);
     put_vec3(&mut nested, 84, [0.01, 0.0, 0.0]);
 
@@ -525,8 +525,8 @@ fn intersection_chart_scan_does_not_admit_nested_counted_candidates() {
         .copy_from_slice(&(u32::try_from(count).expect("fixture value fits u32")).to_be_bytes());
     put_f64(&mut outer, 28, 0.000_01);
     put_f64(&mut outer, 36, 0.001);
-    put_f64(&mut outer, 44, -31_415_800_000_000.0);
-    put_f64(&mut outer, 52, -31_415_800_000_000.0);
+    put_f64(&mut outer, 44, crate::records::fields::NULL_REAL);
+    put_f64(&mut outer, 52, crate::records::fields::NULL_REAL);
     outer[60..60 + nested.len()].copy_from_slice(&nested);
 
     let records =

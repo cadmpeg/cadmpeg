@@ -44,16 +44,27 @@ impl StateTaggedValue {
         }
     }
 
+    /// The number that the token states (`siemens_nx.md` §3.4), as the 32-bit
+    /// word of its two's complement.
     pub(crate) fn value(self) -> u32 {
         match self.0 {
             TokenBytes::Short([marker, a, b]) => {
-                (u32::from(marker & 0x1f) << 16) | (u32::from(a) << 8) | u32::from(b)
+                // `b0..bf` state the numbers from -2^20.
+                let high = if marker < 0xb0 {
+                    u32::from(marker & 0x0f)
+                } else {
+                    u32::from(marker) | 0xfff0
+                };
+                (high << 16) | (u32::from(a) << 8) | u32::from(b)
             }
             TokenBytes::Medium([marker, a, b, c]) => {
-                (u32::from(marker & 0x1f) << 24)
-                    | (u32::from(a) << 16)
-                    | (u32::from(b) << 8)
-                    | u32::from(c)
+                // `d0..df` state the numbers from -2^28.
+                let high = if marker < 0xd0 {
+                    marker & 0x0f
+                } else {
+                    marker | 0xf0
+                };
+                (u32::from(high) << 24) | (u32::from(a) << 16) | (u32::from(b) << 8) | u32::from(c)
             }
             TokenBytes::Wide([_, a, b, c, d]) => {
                 (u32::from(a) << 24) | (u32::from(b) << 16) | (u32::from(c) << 8) | u32::from(d)
@@ -107,8 +118,10 @@ mod tests {
     #[test]
     fn tagged_wire_preserves_width_marker_and_value() {
         for json in [
-            r#"{"value_marker":191,"value":2097151,"raw_value":"bfffff"}"#,
-            r#"{"value_marker":223,"value":536870911,"raw_value":"dfffffff"}"#,
+            r#"{"value_marker":175,"value":1048575,"raw_value":"afffff"}"#,
+            r#"{"value_marker":176,"value":4293918721,"raw_value":"b00001"}"#,
+            r#"{"value_marker":191,"value":4294967295,"raw_value":"bfffff"}"#,
+            r#"{"value_marker":223,"value":4294967295,"raw_value":"dfffffff"}"#,
             r#"{"value_marker":224,"value":4294967295,"raw_value":"e0ffffffff"}"#,
             r#"{"value_marker":255,"value":4294967295,"raw_value":"ffffffffff"}"#,
         ] {
@@ -130,6 +143,10 @@ mod tests {
             (
                 r#"{"value_marker":160,"value":0,"raw_value":"a0000000"}"#,
                 "raw_value",
+            ),
+            (
+                r#"{"value_marker":176,"value":1048577,"raw_value":"b00001"}"#,
+                "value",
             ),
             (
                 r#"{"value_marker":225,"value":0,"raw_value":"e100000000"}"#,

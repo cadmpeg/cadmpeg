@@ -11,7 +11,7 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
@@ -171,7 +171,7 @@ impl B2ParameterPointPayload {
     pub(crate) fn matches_control(&self, control: u8) -> bool {
         self.line(control).is_some_and(|line| match line {
             LineRecord::Directed { direction, .. } => {
-                (direction[0].hypot(direction[1]) - 1.0).abs() <= EPS_PARAMETER_LINE
+                Vector3::new(direction[0], direction[1], 0.0).is_unit_within(EPS_PARAMETER_LINE)
             }
             LineRecord::Constant { .. } | LineRecord::Axial { .. } => true,
         })

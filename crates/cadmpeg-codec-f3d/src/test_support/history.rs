@@ -635,6 +635,31 @@ pub(crate) fn history_scope(
     scope
 }
 
+/// The component whose bodies the context GUID `context` selects in `blob`.
+pub(crate) fn component_context(
+    stream: &str,
+    context: &str,
+    blob: &str,
+) -> cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace {
+    cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace {
+        id: format!("{stream}:component-naming-space#{blob}"),
+        byte_offset: 0,
+        component_record_index: 50,
+        context_uuid: context.to_owned().try_into().unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+        body_context: Some(
+            cadmpeg_f3d_native::records::recipes::DesignComponentBodyContext {
+                definition_record_index: 51,
+                uuid: context.to_owned().try_into().unwrap(),
+                uuid_offset: 0,
+                blob_names: vec![blob.to_owned()],
+            },
+        ),
+    }
+}
+
 /// An edge operand of the scope with record index 10 without a recipe program.
 pub(crate) fn edge_operand(
     stream: &str,
@@ -1097,5 +1122,5 @@ pub(crate) fn drafted_histories(
 pub(crate) fn settled_histories(
     bindings: impl IntoIterator<Item = (String, String)>,
 ) -> ScopeHistories {
-    drafted_histories(bindings).settle(&[])
+    drafted_histories(bindings).settle(&[]).0
 }

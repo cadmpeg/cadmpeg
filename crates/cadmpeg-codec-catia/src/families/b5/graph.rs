@@ -27,6 +27,7 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength, PositiveReal
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
+use cadmpeg_lower::joined_knots::knot_runs;
 
 /// Bodies that class-`5b` groups own.
 pub(in crate::families) mod body_groups;
@@ -4692,12 +4693,15 @@ fn rational_arc_pcurve(inputs: RationalArcPcurveInputs<'_>) -> Option<B5Pcurve> 
         .iter()
         .map(|pole| PositiveReal::new(pole.weight.get()))
         .collect::<Option<Vec<_>>>()?;
-    let mut distinct_knots = Vec::new();
-    let mut multiplicities = Vec::new();
-    for run in knots.chunk_by(|left, right| left == right) {
-        distinct_knots.push(FiniteReal::new(*run.first()?)?);
-        multiplicities.push(u32::try_from(run.len()).ok()?);
-    }
+    let (distinct, runs) = knot_runs(&knots);
+    let distinct_knots = distinct
+        .into_iter()
+        .map(FiniteReal::new)
+        .collect::<Option<_>>()?;
+    let multiplicities = runs
+        .into_iter()
+        .map(|run| u32::try_from(run).ok())
+        .collect::<Option<_>>()?;
     Some(B5Pcurve {
         object_id: record.object_id,
         surface,

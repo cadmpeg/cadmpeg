@@ -22,7 +22,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::loss::AlibreLossCode;
 use crate::part21::{Part21, Value};
 use crate::references::framed_text;
 
@@ -76,6 +78,8 @@ pub(crate) struct StepDocumentProperties {
     pub(crate) source_name: Option<String>,
     pub(crate) description: Option<String>,
     pub(crate) part_number: Option<String>,
+    /// Properties whose records disagree.
+    pub(crate) disagreeing: BTreeSet<&'static str>,
 }
 
 /// Document provenance metadata projected from `PROP_DATA`.
@@ -311,22 +315,58 @@ fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
     Some(entries)
 }
 
-pub(crate) fn unique_profile_pair<'a>(
+fn profile_pair_values<'a>(
     part: &'a Part21,
-    class: &str,
-    name: &str,
-) -> Option<&'a Value> {
-    let mut found = part
-        .instances
+    class: &'a str,
+    name: &'a str,
+) -> impl Iterator<Item = &'a Value> {
+    part.instances
         .values()
         .filter(|instance| instance.name == "PROFILE")
         .filter_map(|profile| profile.arg(0).and_then(Value::refs))
         .flatten()
-        .filter_map(|id| part.of(id, class))
-        .filter(|pair| pair.arg(0).and_then(Value::as_str) == Some(name))
-        .filter_map(|pair| pair.arg(1));
+        .filter_map(move |id| part.of(id, class))
+        .filter(move |pair| pair.arg(0).and_then(Value::as_str) == Some(name))
+        .filter_map(|pair| pair.arg(1))
+}
+
+pub(crate) fn unique_profile_pair<'a>(
+    part: &'a Part21,
+    class: &'a str,
+    name: &'a str,
+) -> Option<&'a Value> {
+    let mut found = profile_pair_values(part, class, name);
     let first = found.next()?;
     found.all(|other| other == first).then_some(first)
+}
+
+/// The first stated text of a document property. A later record that differs
+/// adds `property` to `disagreeing`.
+pub(crate) fn first_profile_text(
+    part: &Part21,
+    name: &str,
+    property: &'static str,
+    disagreeing: &mut BTreeSet<&'static str>,
+) -> Option<String> {
+    let mut found = profile_pair_values(part, "STRINGVALUEPAIR", name)
+        .filter_map(Value::as_str)
+        .filter(|text| !text.is_empty());
+    let first = found.next()?;
+    if found.any(|other| other != first) {
+        disagreeing.insert(property);
+    }
+    Some(first.to_owned())
+}
+
+/// The loss for properties whose records disagree.
+pub(crate) fn disagreement_loss(disagreeing: &BTreeSet<&'static str>) -> Option<LossNote> {
+    (!disagreeing.is_empty()).then(|| {
+        let properties: Vec<&str> = disagreeing.iter().copied().collect();
+        AlibreLossCode::MetadataRecordsDisagree.note(format!(
+            "the records disagree on {}; the first stated value was kept",
+            properties.join(", ")
+        ))
+    })
 }
 
 fn unique_hatch_pattern_description(part: &Part21) -> Option<&str> {
@@ -374,18 +414,14 @@ pub(crate) fn step_document_properties(part: &Part21) -> StepDocumentProperties 
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
         .map(str::to_owned);
-    let description = unique_profile_pair(part, "STRINGVALUEPAIR", "description")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned);
-    let part_number = unique_profile_pair(part, "STRINGVALUEPAIR", "number")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned);
+    let mut disagreeing = BTreeSet::new();
+    let description = first_profile_text(part, "description", "description", &mut disagreeing);
+    let part_number = first_profile_text(part, "number", "part_number", &mut disagreeing);
     StepDocumentProperties {
         source_name,
         description,
         part_number,
+        disagreeing,
     }
 }
 
@@ -559,6 +595,27 @@ mod tests {
         let policy = DecodePolicy::service();
         let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
         crate::part21::parse(&ctx, text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn disagreeing_profile_records_keep_the_first_value_and_name_the_property() {
+        let part = parse_step(
+            "DATA;
+#1=PROFILE((#2,#3,#4,#5));
+#2=STRINGVALUEPAIR('number','PN-42');
+#3=STRINGVALUEPAIR('number','PN-43');
+#4=STRINGVALUEPAIR('description','Bracket');
+#5=STRINGVALUEPAIR('description','Bracket');
+ENDSEC;",
+        );
+        let identity = step_document_properties(&part);
+        assert_eq!(identity.part_number.as_deref(), Some("PN-42"));
+        assert_eq!(identity.description.as_deref(), Some("Bracket"));
+        assert_eq!(identity.disagreeing, BTreeSet::from(["part_number"]));
+        assert_eq!(
+            disagreement_loss(&identity.disagreeing).map(|loss| loss.code),
+            Some(AlibreLossCode::MetadataRecordsDisagree.kind())
+        );
     }
 
     fn sample_step() -> Part21 {

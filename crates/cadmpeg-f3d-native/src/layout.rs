@@ -2101,7 +2101,7 @@ pub(crate) mod split_body_scope_prefix {
 /// Spec §3.1. Record length 5 B.
 ///
 /// ```text
-/// Offsets start at the end of the parameter-scope prologue. A nullable local record reference follows this control.
+/// Offsets start at the end of the parameter-scope prologue. The entries and the tool group follow this control.
 /// ```
 pub(crate) mod split_body_extension {
     /// Record length in bytes. Spec §3.1.

@@ -11,7 +11,7 @@ use super::offset::{
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
 };
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
-use crate::xt::emitted::replay_solves::ReplaySolves;
+use crate::xt::emitted::replay_solves::{lease_workers, ReplaySolves};
 #[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
@@ -39,7 +39,7 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
-use cadmpeg_ir::topology::owners::loops_from_faces;
+use cadmpeg_ir::topology::owners::surfaces_of_loops;
 use cadmpeg_ir::transform::Turn;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
@@ -5757,14 +5757,7 @@ fn reverse_lanes(
             });
         }
     }
-    let faces: HashMap<_, _, FastBuildHasher> = ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| uses.contains_key(&face.surface))
-        .map(|face| (&face.id, &face.surface))
-        .collect();
-    let loops = loops_from_faces(&faces, &ir.geometry.loops);
+    let loops = surfaces_of_loops(&ir.geometry.faces, &ir.geometry.loops);
     for coedge in &ir.geometry.coedges {
         if let Some((_, used)) = loops
             .get(&coedge.owner_loop)
@@ -5867,7 +5860,7 @@ pub fn state_blend_supports_in_rail_order(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
-) -> Result<RailOrders, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<RailOrders, cadmpeg_core::CodecError> {
     state_blend_supports_in_rail_order_with_solves(ctx, ir, completed, None)
 }
 
@@ -5914,7 +5907,7 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
     ir: &mut cadmpeg_ir::document::CadIr,
     surface_start: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+) -> Result<(), cadmpeg_core::CodecError> {
     state_solved_blend_supports_in_rail_order_with_solves(
         ctx,
         ir,
@@ -5930,7 +5923,7 @@ pub(crate) fn state_solved_blend_supports_in_rail_order_with_solves(
     surface_start: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
     solves: Option<&ReplaySolves>,
-) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+) -> Result<(), cadmpeg_core::CodecError> {
     if !ir
         .geometry
         .surfaces
@@ -5993,14 +5986,10 @@ pub(crate) fn state_solved_blend_supports_in_rail_order_with_solves(
             .collect();
         let total_pairs: usize = pending.iter().map(|(_, blends)| blends.len()).sum();
         let max_workers = cadmpeg_core::parallelism();
-        let permit =
-            (pending.len() >= 2 && max_workers > 1 && total_pairs <= geometry_budget.remaining())
-                .then(|| solves.map(|shared| shared.fit_workers(max_workers)))
-                .flatten();
-        let workers = permit
-            .as_ref()
-            .map_or(max_workers, cadmpeg_core::parallelism::WorkerLease::count)
-            .max(1);
+        let (permit, workers) = lease_workers(
+            solves.filter(|_| pending.len() >= 2 && total_pairs <= geometry_budget.remaining()),
+            max_workers,
+        );
         let mut offsets = BTreeSet::new();
         if pending.len() >= 2 && workers > 1 && total_pairs <= geometry_budget.remaining() {
             let results = ctx.try_map_ordered_with(
@@ -6141,7 +6130,7 @@ pub fn state_blend_supports_in_rail_order_with_solves(
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
     solves: Option<&ReplaySolves>,
-) -> Result<RailOrders, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<RailOrders, cadmpeg_core::CodecError> {
     let reordered = 'reordered: {
         type Lookup<K, V> =
             std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
@@ -6159,19 +6148,15 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         if proc_surfaces.is_empty() {
             break 'reordered BTreeMap::new();
         }
-        let (settled, surface_points) = rail_inputs::surface_corner_points(ir, |surface| {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let (settled, surface_points) = rail_inputs::surface_corner_points(ir, &index, |surface| {
             proc_surfaces.contains(surface.as_str())
         });
         if surface_points.is_empty() {
             break 'reordered BTreeMap::new();
         }
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let max_workers = cadmpeg_core::parallelism();
-        let warm_workers = solves.map_or(max_workers, |shared| {
-            let permit = shared.fit_workers(max_workers);
-            permit.count()
-        });
-        if warm_workers > 1 {
+        if lease_workers(solves, max_workers).1 > 1 {
             index.warm_procedural();
         }
         let mut candidates = Vec::new();

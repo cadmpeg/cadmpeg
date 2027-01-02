@@ -1103,6 +1103,15 @@ impl<'a> Structure<'a, '_> {
             );
         }
         let trusted_world = if local.is_some() { world } else { None };
+        for row in [Some(instance), occurrence].into_iter().flatten() {
+            if let Err(reason) = super::boolean_field(row, "suppressed") {
+                self.report.push_coded(
+                    native,
+                    OnshapeLossCode::AssemblyRecordUnsupported,
+                    format!("{reason}; suppression remains unstated"),
+                );
+            }
+        }
         let own_suppression = instance.get("suppressed").and_then(Value::as_bool);
         let occurrence_suppression = occurrence
             .and_then(|row| row.get("suppressed"))
