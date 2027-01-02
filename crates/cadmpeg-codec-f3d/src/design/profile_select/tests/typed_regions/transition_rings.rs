@@ -1086,10 +1086,14 @@ fn a_ring_with_a_lost_curve_takes_the_region_whose_material_a_cut_removes() {
 /// The Cut of `MIDDLE_PART` beside air over the left part, whose outer side
 /// is `left`.
 fn cut_beside_air(form: Form, left: &[Segment], members: &[Member]) -> Bound {
+    cut_beside_air_at(DIVIDED, form, left, members)
+}
+
+fn cut_beside_air_at(divider: Segment, form: Form, left: &[Segment], members: &[Member]) -> Bound {
     let mut rectangle = RECTANGLE[..3].to_vec();
     rectangle.extend(left);
     let mut segments = rectangle.clone();
-    segments.extend([DIVIDED, SECOND]);
+    segments.extend([divider, SECOND]);
     bind_with_work(
         &ProfileGeometryWork::new(),
         form,
@@ -1126,6 +1130,39 @@ fn a_part_over_air_is_left_out_when_the_rings_omit_an_older_side_of_it() {
                 &bound.profile,
                 ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
             ));
+        }
+    }
+}
+
+/// The divider runs down, so its ring gives the area to the middle part. No side
+/// counts for the pick of the part over air. Where the rings name its outer side,
+/// a lost curve can have divided the part.
+#[test]
+fn a_part_over_air_with_a_later_side_is_assumed_to_be_out_of_the_profile() {
+    const LATER: u64 = LOST + 6;
+    let (_, start, end) = RECTANGLE[3];
+    let divider = (DIVIDER, (8.0, 10.0), (8.0, 0.0));
+    let mut named = MIDDLE_PART.to_vec();
+    named.push((LEFT, [1, 1]));
+    for form in [Form::Counted, Form::Group] {
+        for (left, members, assumed) in [
+            (LATER, &MIDDLE_PART[..], true),
+            (MARKED, &MIDDLE_PART, true),
+            (LEFT, &named, false),
+        ] {
+            let bound = cut_beside_air_at(divider, form, &[(left, start, end)], members);
+            let regions = match &bound.profile {
+                ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) => {
+                    regions.as_slice().len()
+                }
+                _ => 0,
+            };
+            assert_eq!(regions, usize::from(assumed), "{left}");
+            assert_eq!(
+                bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+                assumed,
+                "{left}"
+            );
         }
     }
 }

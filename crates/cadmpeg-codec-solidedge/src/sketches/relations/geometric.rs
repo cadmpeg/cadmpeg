@@ -23,8 +23,8 @@ use super::dimensions::SavedGeometry;
 use super::operands::{self, Form};
 use super::origin_proxy;
 use super::{
-    constraint_id, constraint_id_indexed, point_number_selector, MemberOutcome, PointKind,
-    RelationCtx, SEL_CENTER, SEL_END, SEL_POINT, SEL_START, UNDECIDED,
+    constraint_id, constraint_id_indexed, meets_curve, point_number_selector, MemberOutcome,
+    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_POINT, SEL_START, UNDECIDED,
 };
 use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, symmetric_2d};
 use crate::proxy::PROXY_CLASS;
@@ -44,6 +44,8 @@ pub(super) const COLINEAR_CLASS: &str = "CLSID_JColinear2d";
 pub(super) const FIX_CLASS: &str = "CLSID_JFix2d";
 pub(super) const SYMMETRIC_CLASS: &str = "CLSID_JSymmetric2d";
 pub(super) const FILLET_CLASS: &str = "CLSID_JFilletCns2d";
+/// The older name of [`FILLET_CLASS`] (§5.5).
+pub(super) const FILLET_OLDER_CLASS: &str = "FilletCns";
 pub(super) const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
 pub(super) const LINK_CLASS: &str = "LinkCns";
 pub(super) const LINK_2D_CLASS: &str = "CLSID_JLinkCns2d";
@@ -60,6 +62,9 @@ const FIX_SEL_WHOLE: u32 = 0x4000;
 /// `CLSID_JOffsetCns2d` (§5.5).
 const OFFSET_FORMS: [(usize, usize); 3] = [(42, 40), (40, 40), (36, 36)];
 const OFFSET_ENTRY_LEN: usize = offset_cns_2d_entry::LEN;
+
+/// Why a relation disagrees that puts a hole position on a line.
+pub(super) const HOLE_OFF_LINE: &str = "the saved hole centre is not on the line";
 
 const EPS_DIST_MM: f64 = 1e-4;
 pub(super) const EPS_TAN_MM: f64 = 1e-2;
@@ -83,7 +88,7 @@ pub(super) fn project_member(
         COLINEAR_CLASS => project_pair(rctx, class, object, PairKind::Collinear)?,
         FIX_CLASS => project_fix(rctx, object)?,
         SYMMETRIC_CLASS => project_symmetric(rctx, object)?,
-        FILLET_CLASS => project_fillet(rctx, object)?,
+        FILLET_CLASS | FILLET_OLDER_CLASS => project_fillet(rctx, object)?,
         OFFSET_CLASS => project_offset(rctx, object)?,
         LINK_CLASS | LINK_2D_CLASS => projection::project_link(rctx, object)?,
         _ => return Ok(None),
@@ -117,6 +122,17 @@ fn is_circular_or_elliptic(curve: &PlanarCurve) -> bool {
 
 fn is_curve(curve: &PlanarCurve) -> bool {
     EntityClass::from(curve).suits_curve()
+}
+
+/// The centre of the hole position `member` of the sketch.
+pub(super) fn hole_center(rctx: &RelationCtx<'_, '_>, member: u32) -> Option<(f64, f64)> {
+    match rctx.sketch.curves.get(&member)? {
+        (_, PlanarCurve::Point(center)) if !rctx.sketch.points.contains(&member) => {
+            let center = center.get();
+            Some((center.u, center.v))
+        }
+        _ => None,
+    }
 }
 
 /// Whether the saved curves have `relation` within its tolerance or within
@@ -334,6 +350,33 @@ fn project_pair(
             rctx.missing_operand_reason(&[first, second]),
         ));
     };
+    if form == Form::Full && matches!(kind, PairKind::Perpendicular) {
+        let on_line = if is_line(cb) {
+            hole_center(rctx, first).map(|center| (center, id_a, id_b, cb))
+        } else if is_line(ca) {
+            hole_center(rctx, second).map(|center| (center, id_b, id_a, ca))
+        } else {
+            None
+        };
+        if let Some((center, hole, line_id, line)) = on_line {
+            let relation = SketchRelation::Coincident {
+                a: Operand::Entity(hole.clone()),
+                b: Operand::Entity(line_id.clone()),
+            };
+            return match meets_curve(Some(center), line) {
+                Some(true) => {
+                    rctx.emit(
+                        constraint_id(rctx.source_profile, object.id),
+                        "project Solid Edge sketch hole on a line",
+                        relation,
+                    )?;
+                    Ok(MemberOutcome::Emitted)
+                }
+                Some(false) => Ok(MemberOutcome::Disagrees(HOLE_OFF_LINE)),
+                None => Ok(MemberOutcome::Unread(UNDECIDED)),
+            };
+        }
+    }
     let a = Operand::Entity(id_a.clone());
     let b = Operand::Entity(id_b.clone());
     let relation = match kind {

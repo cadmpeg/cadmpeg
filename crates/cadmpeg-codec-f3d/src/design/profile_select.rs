@@ -64,7 +64,7 @@ use cadmpeg_f3d_native::records::{
 };
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cap_regions::material::ChangedRegions;
+use cap_regions::material::{ChangedRegions, Undecided};
 use picked_loops::{
     loops_of_curves, loops_using, member_run, only_loop, picked_curve, sole_loop, ProfileLoop,
 };
@@ -607,7 +607,7 @@ struct ChangedMaterial {
 fn changed_material_profile(
     scope: &DesignParameterScope,
     sketch: Option<&crate::design::sketches::Sketch>,
-    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    (travel, undecided): (&crate::design::extrude_travel::ExtrudeTravel, Undecided),
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
     curves: &SketchCurveIndex<'_>,
@@ -626,8 +626,8 @@ fn changed_material_profile(
     };
     let scoped = resolution.scoped(histories);
     let names = ring_names::RingNames::of_extrude(scope, sketch, selection, scoped, curves);
-    let shown =
-        cap_regions::material::changed_regions(sketch, scoped, states, travel, names.as_ref())?;
+    let rings = (names.as_ref(), undecided);
+    let shown = cap_regions::material::changed_regions(sketch, scoped, states, travel, rings)?;
     if let Some(mut shown) = shown {
         let operand = scope
             .extrude_profile()
@@ -672,6 +672,41 @@ fn changed_material_profile(
         }));
     }
     Ok(None)
+}
+
+/// Whether the changed material states the profile against its stored rings. It
+/// does not when the Sketch is in another component than the Extrude.
+fn states_profile(changed: &ChangedMaterial, is_placed: bool) -> bool {
+    !changed.contradicts_rings || !is_placed
+}
+
+/// The loss of a profile that the changed material shows.
+fn changed_material_loss(
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
+    changed: &ChangedMaterial,
+    undecided: Undecided,
+) -> cadmpeg_ir::report::loss::LossNote {
+    let rings = if changed.contradicts_rings {
+        "the stored rings contradict them or cannot be compared with them, and a new body shows its whole profile"
+    } else {
+        outline_edits_text(changed.shown.edits)
+    };
+    let ChangedRegions {
+        ruled_out, taken, ..
+    } = changed.shown;
+    let others = if undecided == Undecided::Assumed {
+        format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings name a side of each with the area on the side of the region, and {ruled_out} are assumed to be no part of it; its stored rings do not decide each of them")
+    } else if taken > 0 {
+        format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings run around more than half of each, and {ruled_out} are not")
+    } else if ruled_out == 0 {
+        "over every other region of its Sketch the step leaves material or air in its reach"
+            .to_owned()
+    } else {
+        format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
+    };
+    crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed
+        .note(format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; {others}; {rings} (DR-4294)."))
+        .with_entity(feature_id.as_str())
 }
 
 /// What the loss of a profile that the changed material shows says about its
@@ -1473,7 +1508,7 @@ const PLANAR_READINGS: [PlanarReading; 12] = [
 
 /// What follows the stored readings, in order. Each entry acts only where the
 /// profile as the earlier ones left it calls for it.
-const UNRESOLVED_READINGS: [UnresolvedReading; 16] = [
+const UNRESOLVED_READINGS: [UnresolvedReading; 17] = [
     |st| {
         set_aside_unstated_regions(st);
         Ok(())
@@ -1496,6 +1531,7 @@ const UNRESOLVED_READINGS: [UnresolvedReading; 16] = [
     read_stale_rings,
     read_construction_rings,
     read_stored_loops,
+    read_assumed_material,
     read_crossing_loop,
     divide_whole_loops,
     |st| {
@@ -1560,7 +1596,7 @@ fn keeps_native_pick(profile: &ProfileRef, picks_text: bool) -> bool {
 fn material_reading(
     scope: &DesignParameterScope,
     planar_source: Option<&crate::design::sketches::Sketch>,
-    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    (travel, undecided): (&crate::design::extrude_travel::ExtrudeTravel, Undecided),
     curve_resolution: &SketchCurveSelectionResolution<'_>,
     resolution: ExtrudeProfileResolution<'_>,
     curves: &SketchCurveIndex<'_>,
@@ -1569,7 +1605,7 @@ fn material_reading(
         changed_material_profile(
             scope,
             planar_source.or_else(|| absent_curves::stored_sketch(scope, curve_resolution, curves)),
-            travel,
+            (travel, undecided),
             curve_resolution,
             &resolution,
             curves,
@@ -2776,7 +2812,7 @@ fn measure_unresolved(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
         material_reading(
             scope,
             planar_source,
-            travel,
+            (travel, Undecided::Refused),
             curve_resolution,
             resolution,
             curves(),
@@ -2952,71 +2988,62 @@ fn read_edited_rings(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     Ok(())
 }
 
+/// Takes the profile of the changed material when it states one.
+fn take_changed_material(
+    st: &mut Binding<'_, '_, '_>,
+    shown: Option<(ChangedMaterial, crate::design::geometry::ReadingAssumptions)>,
+    undecided: Undecided,
+) {
+    let placed = st.profile_places.is_some();
+    let Some((changed, assumptions)) = shown.filter(|(changed, _)| states_profile(changed, placed))
+    else {
+        return;
+    };
+    let selected = ProfileRef::Planar(changed.shown.profile.clone());
+    if unstated_regions(&selected, st.planar_source, st.resolution) {
+        return;
+    }
+    st.resolution.profile_work.assume(assumptions);
+    st.losses
+        .push(changed_material_loss(st.feature_id, &changed, undecided));
+    *st.profile = selected;
+    *st.inferred = true;
+}
+
+/// The material of the step, read for a pick that is still native.
+fn shown_material(
+    st: &Binding<'_, '_, '_>,
+    undecided: Undecided,
+) -> Result<Option<(ChangedMaterial, crate::design::geometry::ReadingAssumptions)>, CodecError> {
+    let held = st.curves;
+    material_reading(
+        st.scope,
+        st.planar_source,
+        (st.travel, undecided),
+        st.curve_resolution,
+        st.resolution,
+        held.get(),
+    )
+}
+
 /// The material that the step changes.
 fn read_changed_material(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
-    let scope = st.scope;
-    let feature_id = st.feature_id;
-    let profile = &mut *st.profile;
-    let inferred = &mut *st.inferred;
-    let losses = &mut *st.losses;
-    let travel = st.travel;
-    let profile_places = st.profile_places;
-    let curve_resolution = st.curve_resolution;
-    let resolution = st.resolution;
-    let picks_text = picks_text_of(st.scope);
-    let cut = travel.operation == DesignExtrudeOperation::Cut;
-    let planar_source = st.planar_source;
-    let held = st.curves;
-    let curves = || held.get();
-    let stays_native = |profile: &ProfileRef| keeps_native_pick(profile, picks_text);
-    let unstated = |profile: &ProfileRef| unstated_regions(profile, planar_source, resolution);
-    let material = || {
-        material_reading(
-            scope,
-            planar_source,
-            travel,
-            curve_resolution,
-            resolution,
-            curves(),
-        )
-    };
-    if stays_native(profile) {
-        let shown = if cut { st.cut_away.take() } else { material()? };
-        let shown = shown
-                .filter(|(changed, _)| !changed.contradicts_rings || profile_places.is_none())
-                .map(|(changed, assumptions)| {
-                    let rings = if changed.contradicts_rings {
-                        "the stored rings contradict them or cannot be compared with them, and a new body shows its whole profile"
-                    } else {
-                        outline_edits_text(changed.shown.edits)
-                    };
-                    let ChangedRegions {
-                        profile,
-                        ruled_out,
-                        taken,
-                        ..
-                    } = changed.shown;
-                    let profile = ProfileRef::Planar(profile);
-                    (profile, (taken, ruled_out), assumptions, rings)
-                });
-        if let Some((selected, (taken, ruled_out), assumptions, rings)) =
-            shown.filter(|(shown, ..)| !unstated(shown))
-        {
-            resolution.profile_work.assume(assumptions);
-            *profile = selected;
-            *inferred = true;
-            let others = if taken > 0 {
-                format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings run around more than half of each, and {ruled_out} are not")
-            } else if ruled_out == 0 {
-                "over every other region of its Sketch the step leaves material or air in its reach"
-                    .to_owned()
-            } else {
-                format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
-            };
-            losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
-                    format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; {others}; {rings} (DR-4294).")
-                ).with_entity(feature_id.as_str()));
-        }
+    if keeps_native_pick(st.profile, picks_text_of(st.scope)) {
+        let shown = if st.travel.operation == DesignExtrudeOperation::Cut {
+            st.cut_away.take()
+        } else {
+            shown_material(st, Undecided::Refused)?
+        };
+        take_changed_material(st, shown, Undecided::Refused);
+    }
+    Ok(())
+}
+
+/// The changed material, where the stored rings do not decide every region.
+fn read_assumed_material(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
+    if keeps_native_pick(st.profile, picks_text_of(st.scope)) {
+        let shown = shown_material(st, Undecided::Assumed)?;
+        take_changed_material(st, shown, Undecided::Assumed);
     }
     Ok(())
 }
