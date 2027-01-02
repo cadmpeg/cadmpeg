@@ -138,8 +138,9 @@ pub fn tolerant_edge_cube() -> CadIr {
 
     let mut ir = crate::examples::unit_cube().expect("the unit cube");
     let ends = [Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)];
-    let supports = [0, 2].map(|face| ir.geometry.surfaces[face].id.clone());
-    let pcurves = [0, 2].map(|face| {
+    // The bottom and front planes, which meet in the first edge.
+    let supports = [1, 2].map(|face| ir.geometry.surfaces[face].id.clone());
+    let pcurves = [1, 2].map(|face| {
         let [start, end] = ends.map(|point| {
             crate::eval::analytic_surface_parameters(&ir.geometry.surfaces[face].geometry, point)
                 .expect("plane parameters")
