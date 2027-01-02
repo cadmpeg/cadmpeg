@@ -1373,3 +1373,93 @@ fn read_shape_use_rejects_zero_and_out_of_range_offsets() {
     };
     assert_eq!(read_shape_use(&mut end, &small_rows).expect("end"), None);
 }
+
+#[test]
+fn plain_decimal_fast_path_is_bit_equal_and_falls_back_cleanly() {
+    use crate::record_source::{parse_plain_decimal, RecordSource, TextLexer};
+
+    let fast_cases = [
+        "0",
+        "-0",
+        "0.000000000000000",
+        "0.00000000000000000",
+        "-0.00000000000000000",
+        "1.000000000000000",
+        "1.00000000000000000",
+        "-1.00000000000000000",
+        "0.000000100000000",
+        "0.00000000000000022",
+        "-0.00000000000000022",
+        "0.199999999999989",
+        "0.200000000000003",
+        "123456789012345",
+        "123456789012345.00000000000000000",
+        "10.050000000000000",
+        "0.0000000000000000000001",
+        "1.00000000000000000000000000",
+        "000010.000000000000000",
+        "0.",
+        "-0.",
+        ".5",
+        "-.5",
+    ];
+    for text in fast_cases {
+        let expected: f64 = text.parse().expect("valid reference float");
+        let (actual, len) = parse_plain_decimal(text.as_bytes())
+            .unwrap_or_else(|| panic!("expected fast path for {text:?}"));
+        assert_eq!(len, text.len(), "consumed length for {text:?}");
+        assert_eq!(
+            actual.to_bits(),
+            expected.to_bits(),
+            "bit mismatch for {text:?}: {actual:?} vs {expected:?}"
+        );
+
+        let with_tail = format!("{text}\trest");
+        let mut lexer = TextLexer::new(&with_tail);
+        let read = lexer.real("value").expect("lexer real").get();
+        assert_eq!(
+            read.to_bits(),
+            expected.to_bits(),
+            "lexer mismatch for {text:?}"
+        );
+        assert!(!lexer.is_empty());
+    }
+
+    let fallback_cases = [
+        "",
+        ".",
+        "-.",
+        "+1.0",
+        "1.2e3",
+        "1.2E-3",
+        "inf",
+        "-inf",
+        "nan",
+        "1.2.3",
+        "-29.99999999999965183",
+        "1234567890123456",
+        "10000000000000000.0",
+        "0.00000000000000000000001",
+        "1.5\u{00a0}",
+    ];
+    for text in fallback_cases {
+        assert_eq!(
+            parse_plain_decimal(text.as_bytes()),
+            None,
+            "expected fallback for {text:?}"
+        );
+    }
+
+    let mut lexer = TextLexer::new("-29.99999999999965183 0.00000000000000000");
+    assert_eq!(
+        lexer.real("a").expect("fallback finite").get().to_bits(),
+        "-29.99999999999965183"
+            .parse::<f64>()
+            .expect("valid reference float")
+            .to_bits()
+    );
+    assert_eq!(
+        lexer.real("b").expect("fast zero").get().to_bits(),
+        0.0_f64.to_bits()
+    );
+}
