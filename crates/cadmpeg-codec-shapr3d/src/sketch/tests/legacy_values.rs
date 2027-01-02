@@ -4,8 +4,8 @@
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
 
 use super::{
-    controller_row, decode_tables, decode_tables_with_page_size, CONSTRAINTS_SQL, CONTROLLERS_SQL,
-    CPP_SQL, CTRL_SQL, ELEMENTS_SQL,
+    controller_row, decode_tables, decode_tables_with_page_size, CONSTR_SQL, CPP_SQL, CS_SQL,
+    CTRL_SQL,
 };
 use crate::loss::Shapr3dLossCode;
 use crate::test_support::{Field, TableData};
@@ -162,13 +162,13 @@ fn unreadable_is_broken_flags_are_reported_as_unbroken() {
     let decoded = decode_tables(&[
         TableData {
             name: "SketchControllers",
-            sql: CONTROLLERS_SQL,
+            sql: CTRL_SQL,
             without_rowid: false,
             rows: vec![controller_row(1, Field::Int(100), "S", 0, 0.01)],
         },
         TableData {
-            name: "SketchElements",
-            sql: ELEMENTS_SQL,
+            name: "ConstructionSketches",
+            sql: CS_SQL,
             without_rowid: false,
             rows: vec![(
                 1,
@@ -191,7 +191,7 @@ fn unreadable_is_broken_flags_are_reported_as_unbroken() {
         },
         TableData {
             name: "Constraints",
-            sql: CONSTRAINTS_SQL,
+            sql: CONSTR_SQL,
             without_rowid: false,
             rows: vec![(
                 1,

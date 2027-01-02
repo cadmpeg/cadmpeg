@@ -28,7 +28,9 @@ use super::{
     allowance, code_of, governing_rule, governing_rule_id, millimetres, option_key,
     METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION, METHOD_NEUTRAL_FACTOR,
 };
-use crate::extents::{named_of_class, nonnegative_mm, positive_length, slot, FeatureSlots};
+use crate::extents::{
+    named_of_class, nonnegative_length, nonnegative_mm, positive_length, slot, FeatureSlots,
+};
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,

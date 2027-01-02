@@ -176,9 +176,9 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
-        let export = plan_brep_file(&ctx, EncodeInput::new(&ir)).expect("export");
+        let export = plan_brep_file(&ctx, EncodeInput::new(&ir, None)).expect("export");
         assert!(export.losses.iter().any(|note| {
-            FreecadLossCode::WriterRecordOmitted.matches(note)
+            note.code == FreecadLossCode::WriterRecordOmitted.kind()
                 && note.message.contains(body_id.as_str())
         }));
     }

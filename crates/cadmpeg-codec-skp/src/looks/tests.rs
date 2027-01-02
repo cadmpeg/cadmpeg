@@ -1153,16 +1153,24 @@ fn skips_tag_only_materials_and_suppresses_neutral_bound_losses() {
 
 #[test]
 fn unreadable_pbr_base_color_factor_is_reported() {
-    let mut model = SkpModel::default();
-    let mut mat = Material::default();
-    mat.entity_id = 42;
-    mat.name = "BadColor".to_owned();
+    let mut b = ModelBuilder::new(SkpFamily::Vff, "25.0.1");
+    let mat_idx = b.add_material(
+        42,
+        "BadColor",
+        Rgba {
+            r: 120,
+            g: 120,
+            b: 120,
+            a: 255,
+        },
+    );
+    let mut model = b.build();
+    let mat = &mut model.materials[mat_idx.index()];
     mat.pbr = Some(PbrProperties::default());
     mat.xml = Some(
         r#"<materialDocument><mat:material name="BadColor" workflow="1"><mat:pbrMR><mat:baseColorFactor>999999999999</mat:baseColorFactor></mat:pbrMR></mat:material></materialDocument>"#
             .to_owned(),
     );
-    model.materials.push(mat);
 
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();

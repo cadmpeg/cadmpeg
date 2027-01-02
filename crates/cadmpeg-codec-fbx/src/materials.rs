@@ -153,19 +153,25 @@ pub(crate) fn extract_material(
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
 
+    let base_color = vec3("BaseColor").or_else(|| vec3("base_color"));
+    let diffuse_color = vec3("DiffuseColor").or_else(|| vec3("Diffuse"));
+    let ambient_color = vec3("AmbientColor").or_else(|| vec3("Ambient"));
+    let specular_color = vec3("SpecularColor").or_else(|| vec3("Specular"));
+    let emissive_color = vec3("EmissiveColor")
+        .or_else(|| vec3("Emissive"))
+        .or_else(|| vec3("emissive_color"));
+
     FbxMaterial {
         fbx_id,
         name,
         shading_model,
-        base_color: vec3("BaseColor").or_else(|| vec3("base_color")),
-        diffuse_color: vec3("DiffuseColor").or_else(|| vec3("Diffuse")),
+        base_color,
+        diffuse_color,
         diffuse_factor: scalar("DiffuseFactor"),
-        ambient_color: vec3("AmbientColor").or_else(|| vec3("Ambient")),
-        specular_color: vec3("SpecularColor").or_else(|| vec3("Specular")),
+        ambient_color,
+        specular_color,
         specular_factor: scalar("SpecularFactor"),
-        emissive_color: vec3("EmissiveColor")
-            .or_else(|| vec3("Emissive"))
-            .or_else(|| vec3("emissive_color")),
+        emissive_color,
         emissive_factor: scalar("EmissiveFactor"),
         shininess: scalar("ShininessExponent").or_else(|| scalar("Shininess")),
         reflection_factor: scalar("ReflectionFactor"),

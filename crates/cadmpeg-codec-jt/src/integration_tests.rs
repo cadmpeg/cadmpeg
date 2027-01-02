@@ -487,7 +487,7 @@ fn missing_child_and_duplicate_lsg_object_ids_are_reported() {
     push_element(&mut lsg, GROUP_NODE_TYPE, 1, 7, &first);
     push_element(&mut lsg, GROUP_NODE_TYPE, 1, 7, &second);
     push_end_marker(&mut lsg);
-    encode_property_table(&mut lsg, &[], &[]);
+    lsg.extend_from_slice(&encode_property_table(&[]));
 
     let doc = build_jt_document(
         "Version 9.5 JT",
