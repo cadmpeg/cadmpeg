@@ -20,6 +20,7 @@ pub mod placed_bodies;
 pub mod point_uses;
 pub mod record_edits;
 pub mod revolved_trace;
+pub mod solved_carriers;
 pub mod solved_form_pcurves;
 pub mod subset_lowering;
 pub mod use_intervals;

@@ -7,12 +7,13 @@ use super::body_closures::stable_ref;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalFaceSample,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology, HistoricalFaceSurface,
+    AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
+    AsmHistoricalEdge, AsmHistoricalFaceSample, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalRow,
+    AsmHistoricalTopology, HistoricalFaceSurface,
 };
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::{AsmHistoricalEntityKind, DesignBodyLink};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -719,8 +720,8 @@ pub(super) fn body_design_links(
 
 pub(super) fn last_body_design_links(
     groups: &[crate::brep::BodyLinkGroup],
-) -> Vec<cadmpeg_f3d_native::history_records::AsmHistoricalBodyDesignLink> {
-    let mut last = BTreeMap::<i64, &crate::brep::BodyLinkGroup>::new();
+) -> Vec<AsmHistoricalBodyDesignLink> {
+    let mut by_body = BTreeMap::<i64, Vec<&crate::brep::BodyLinkGroup>>::new();
     for group in groups {
         let cadmpeg_ir::attributes::AttributeTarget::Body(body) = &group.link.target else {
             continue;
@@ -728,23 +729,30 @@ pub(super) fn last_body_design_links(
         let Some(body) = stable_ref(body.as_str()) else {
             continue;
         };
-        last.entry(body)
-            .and_modify(|previous| {
-                if group.link.ordinal > previous.link.ordinal {
-                    *previous = group;
-                }
-            })
-            .or_insert(group);
+        by_body.entry(body).or_default().push(group);
     }
-    last.into_iter()
-        .map(
-            |(body, group)| cadmpeg_f3d_native::history_records::AsmHistoricalBodyDesignLink {
+    by_body
+        .into_iter()
+        .filter_map(|(body, mut groups)| {
+            groups.sort_by_key(|group| group.link.ordinal);
+            let ordinal = groups.last()?.link.ordinal;
+            let at = groups.partition_point(|group| group.link.ordinal < ordinal);
+            let last = *groups.get(at)?;
+            groups.truncate(at);
+            Some(AsmHistoricalBodyDesignLink {
                 body,
-                design_id: group.link.design_id.as_str().to_owned(),
-                design_reference: group.link.design_reference,
-                length_assumed: !group.states_length,
-            },
-        )
+                design_id: last.link.design_id.as_str().to_owned(),
+                design_reference: last.link.design_reference,
+                length_assumed: !last.states_length,
+                earlier: groups
+                    .into_iter()
+                    .map(|group| DesignBodyLink {
+                        design_id: group.link.design_id.as_str().to_owned(),
+                        design_reference: group.link.design_reference,
+                    })
+                    .collect(),
+            })
+        })
         .collect()
 }
 

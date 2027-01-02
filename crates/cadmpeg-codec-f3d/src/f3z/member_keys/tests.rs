@@ -248,7 +248,7 @@ fn root_parameter_scope_rescopes_member_scoped_placed_occurrences() {
     );
 
     let instance_scopes = BTreeMap::from([(placing_id, "f3d:occ-0".to_owned())]);
-    let keys = super::MemberKeys::new(&ir.model, &instance_scopes);
+    let keys = super::MemberKeys::new(&ir.model, &instance_scopes, &BTreeMap::new());
     keys.apply(
         &ctx,
         token,

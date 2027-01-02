@@ -28,6 +28,7 @@ struct Index<'a> {
     placements: FastMap<(&'a str, u64), usize>,
     sketches: FastMap<&'a SketchId, usize>,
     points: FastMap<&'a str, usize>,
+    point_records: FastMap<(&'a str, u32), usize>,
     entity_scopes: EntityScopes,
 }
 
@@ -58,6 +59,14 @@ impl<'a> Index<'a> {
                 Some((entity.native_ref.as_deref()?, position))
             })
             .chain(planar)
+            .collect::<FastMap<_, _>>();
+        let point_records = native
+            .sketch_points
+            .iter()
+            .filter_map(|point| {
+                let position = *points.get(point.id.as_str())?;
+                Some(((native_stream(&point.id)?, point.record_index), position))
+            })
             .collect();
         let placements = native
             .design_sketch_placements
@@ -82,6 +91,7 @@ impl<'a> Index<'a> {
             placements,
             sketches,
             points,
+            point_records,
             entity_scopes: EntityScopes::new(&native.design_parameter_scopes),
         }
     }
@@ -227,11 +237,14 @@ pub(super) fn read(
             .hole_construction()
             .filter(|hole| hole.placed_by_sketch_points())
         {
-            consumed.extend(
-                hole.locations
-                    .iter()
-                    .filter_map(|location| index.carried(stream, location.vertex_input.as_ref()?)),
-            );
+            consumed.extend(hole.locations.iter().filter_map(|location| {
+                index
+                    .carried(stream, location.vertex_input.as_ref()?)
+                    .or_else(|| {
+                        let record = location.vertex_record?;
+                        index.point_records.get(&(stream, record)).copied()
+                    })
+            }));
         }
         if let Some([unfold]) = scope
             .refold_operation()

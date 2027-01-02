@@ -668,7 +668,7 @@ fn design_projection_gaps(
     let authored_scopes = readable(
         crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
             &native.design_parameter_scopes,
-            &native.design_feature_timelines,
+            native.order_records(),
         ),
     )?;
     let unplaced_linked_scopes = authored_scopes
@@ -1263,10 +1263,7 @@ fn report_design_projection_gaps(
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss
     };
     let positioned = if native.design_parameter_scopes.iter().any(is_emboss) {
-        crate::design::features::scope_ids(
-            &native.design_parameter_scopes,
-            &native.design_feature_timelines,
-        )
+        crate::design::features::scope_ids(&native.design_parameter_scopes, native.order_records())
     } else {
         std::collections::HashSet::new()
     };
@@ -1618,13 +1615,13 @@ fn store_bodyless_design(
     mut design: design_intent::DesignNative,
     native: &mut F3dNative,
     sketches: &crate::design::sketches::Sketches,
-    ir: &mut CadIr,
+    ir: &CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(ScopeHistories, Vec<crate::design::parameters::Parameter>), CodecError> {
     let tails = std::mem::take(&mut design.body_history_tails);
     let parameters = std::mem::take(&mut design.parameters);
     let scope_histories = std::mem::take(&mut design.scope_histories);
-    let made = std::mem::take(&mut design.made);
+    let outputs = std::mem::take(&mut design.outputs);
     design.store(native);
     attach_design(
         scan,
@@ -1633,7 +1630,7 @@ fn store_bodyless_design(
             sketches,
             parameters: &parameters,
             scope_histories: &scope_histories,
-            made: &made,
+            outputs: &outputs,
             history_owners: &std::collections::HashMap::new(),
         },
         ir,
@@ -1650,12 +1647,35 @@ pub(crate) fn attach_design(
     scan: &ContainerScan<'_>,
     native: &mut F3dNative,
     inputs: &crate::history::owners::AttachInputs<'_>,
-    ir: &mut CadIr,
+    ir: &CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    crate::history::owners::attach(scan, native, inputs, ir, losses)?;
-    crate::design::configurations::configure(native, inputs.made);
+    let owners = crate::history::owners::decide(scan, native, inputs, ir, losses)?;
+    publish(native, inputs.outputs, owners);
+    crate::design::configurations::configure(native, &inputs.outputs.made);
     Ok(())
+}
+
+/// States on each scope the bodies that it makes and the component that owns
+/// it.
+fn publish(
+    native: &mut F3dNative,
+    outputs: &crate::design::made::ScopeOutputs,
+    mut owners: std::collections::HashMap<String, crate::history::owners::ScopeOwner>,
+) {
+    for scope in &mut native.design_parameter_scopes {
+        let crate::history::owners::ScopeOwner { owner, kept } =
+            owners.remove(&scope.id).unwrap_or_default();
+        let (mut bodies, unbound) = outputs.made.of(&scope.id).published();
+        if let Some(kept) = kept {
+            bodies.retain(|body| kept.contains(body));
+        }
+        scope.output_bodies = bodies;
+        scope.unbound_outputs = unbound;
+        scope.history_inferred = outputs.inferred.contains(&scope.id);
+        scope.inserted_body_kind = outputs.inserted_kinds.get(&scope.id).copied();
+        scope.product_owner = owner;
+    }
 }
 
 enum DesignState {
@@ -2223,14 +2243,13 @@ impl<'a> F3dDecodeSession<'a> {
         &mut self,
         prereqs: &prereqs::ProductPrereqs,
     ) -> Result<(), CodecError> {
-        let Ok(timelines) = &prereqs.design_feature_timelines else {
+        if prereqs.feature_timelines().is_none() {
             return Ok(());
-        };
+        }
         match design_intent::decode_scope_images(
             self.ctx,
             self.scan,
             prereqs,
-            timelines,
             &self.ir.model.assets,
         ) {
             Ok(design_intent::ProjectedImages {
@@ -2299,7 +2318,6 @@ impl<'a> F3dDecodeSession<'a> {
                 self.ctx,
                 self.scan,
                 prereqs,
-                prereqs.feature_timelines().unwrap_or_default(),
                 &model.assets,
             );
         }
@@ -2720,7 +2738,7 @@ impl<'a> F3dDecodeSession<'a> {
         }
         let mut component_inserts = crate::design::components::ComponentInserts::decide(
             &prereqs.design_parameter_scopes,
-            prereqs.feature_timelines().unwrap_or_default(),
+            prereqs.order_records(),
             prereqs
                 .xref_table()
                 .map(|table| table.references.as_slice())
@@ -2859,7 +2877,7 @@ impl<'a> F3dDecodeSession<'a> {
                     let tails = std::mem::take(&mut design.body_history_tails);
                     self.scope_histories = std::mem::take(&mut design.scope_histories);
                     self.parameters = std::mem::take(&mut design.parameters);
-                    let made = std::mem::take(&mut design.made);
+                    let outputs = std::mem::take(&mut design.outputs);
                     let roots_unbound = std::mem::take(&mut design.configuration_roots_unbound);
                     design.store(&mut self.native);
                     attach_design(
@@ -2869,10 +2887,10 @@ impl<'a> F3dDecodeSession<'a> {
                             sketches: &self.sketches,
                             parameters: &self.parameters,
                             scope_histories: &self.scope_histories,
-                            made: &made,
+                            outputs: &outputs,
                             history_owners: &self.history_owners,
                         },
-                        &mut self.ir,
+                        &self.ir,
                         &mut self.report.losses,
                     )?;
                     report_unresolved_configuration_rules(
@@ -2914,7 +2932,7 @@ impl<'a> F3dDecodeSession<'a> {
                             *design,
                             &mut self.native,
                             &self.sketches,
-                            &mut self.ir,
+                            &self.ir,
                             &mut self.report.losses,
                         )?;
                         report_unresolved_configuration_rules(
@@ -3129,6 +3147,11 @@ impl<'a> F3dDecodeSession<'a> {
                         records.lost_references =
                             crate::design::decode::operands::lost_references::LostReferences::read(
                                 scan,
+                            )?;
+                        records.failed_steps =
+                            crate::design::decode::operands::failed_steps::FailedSteps::read(
+                                scan,
+                                &records.design_parameter_scopes,
                             )?;
                     }
                     records
@@ -4969,13 +4992,18 @@ fn file_definition(
             .iter()
             .filter(|definition| !definition.is_root())
             .map(|definition| &definition.id)
-            .filter(|definition| !placed.contains(definition))
+            .filter(|definition| held.contains(definition) && !placed.contains(definition))
             .filter(own)
             .collect();
     }
     let mut top = top.into_iter();
     match (top.next(), top.next()) {
         (Some(definition), None) => Some(definition.clone()),
+        (None, _) => model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root())
+            .map(|definition| definition.id.clone()),
         _ => None,
     }
 }
@@ -5101,9 +5129,7 @@ fn derived_only_annotations(
 ) -> Result<cadmpeg_ir::Annotations, cadmpeg_core::CodecError> {
     let mut annotations = AnnotationBuilder::new();
     for record in brep.unwrap_or_default() {
-        for field in &record.derived_fields {
-            annotations.derived(&record.id, field)?;
-        }
+        record.mark(&mut annotations)?;
     }
     if native
         .sketch_curve_identities

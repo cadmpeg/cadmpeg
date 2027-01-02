@@ -471,7 +471,7 @@ pub(crate) fn property_kind(type_name: &str, sub: &[String]) -> Kind {
         {
             return Kind::Text
         }
-        (Some("Enumeration"), ["String"]) => return Kind::Text,
+        (Some("Enumeration"), [STRING_TAG]) => return Kind::Text,
         (_, ["Label" | "Label2"])
             if matches!(link_form(type_name), Some(LinkForm::Link | LinkForm::XLink)) =>
         {

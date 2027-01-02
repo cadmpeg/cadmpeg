@@ -3,6 +3,7 @@
 use crate::native::frame::FiniteFrame;
 use crate::native::{parse_finite, PropertyRecord};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector3;
@@ -107,8 +108,8 @@ fn placement_value_components(
         let unit = Vector3::from(unit);
         let (x, y, z) = (unit.x, unit.y, unit.z);
         let half_angle = angle.get() / 2.0;
-        let scale = half_angle.sin();
-        let components = [x * scale, y * scale, z * scale, half_angle.cos()];
+        let (scale, real) = half_angle.portable_sin_cos();
+        let components = [x * scale, y * scale, z * scale, real];
         let [Some(q0), Some(q1), Some(q2), Some(q3)] = components.map(FiniteReal::new) else {
             return Err(PlacementIssue::Rotation);
         };

@@ -26,6 +26,7 @@ use cadmpeg_lower::parameter_line::ParameterLine;
 
 use crate::native::FULL_TURN_RAD;
 
+use super::traced::traced;
 use super::{axes_text, spline_text, unsupported, Shapes, Source, EPS_VERTEX, MAX_ARCS};
 
 const EPS_ANGLE: f64 = 1.0e-9;
@@ -185,7 +186,7 @@ impl Trim {
                 if Vector3::new(rate.u, rate.v, 0.0).is_unit_within(EPS_UNIT_SPEED) =>
             {
                 format!(
-                    "1 {} {} {} {}\n",
+                    "1 {:?} {:?} {:?} {:?}\n",
                     rate.u.mul_add(-self.range[0], start.u),
                     rate.v.mul_add(-self.range[0], start.v),
                     rate.u,
@@ -389,21 +390,28 @@ impl Shapes<'_, '_, '_, '_> {
         ) else {
             return Ok(None);
         };
+        let Some(solved) = curve.geometry.solved() else {
+            return Ok(None);
+        };
+        let tolerance = edge.tolerance.unwrap_or(ir.tolerances.linear).get();
+        let by_trace = || -> Result<Option<Trim>, ResourceLimit> {
+            // The tolerance of an edge can cover a gap to the surface, which is no
+            // room for its image.
+            let gap = ir.tolerances.linear.get() / 2.0;
+            let image = traced(*admission, form, solved, range, [gap, tolerance])?;
+            Ok(image.and_then(|image| Trim::stated(&image, range, range)))
+        };
         let Some(CurveImage {
             pcurve: PcurveGeometry::Line(line),
             ..
-        }) = curve
-            .geometry
-            .solved()
-            .and_then(|curve| form.image(curve, range[0]))
+        }) = form.image(solved, range[0])
         else {
-            return Ok(None);
+            return by_trace();
         };
         let image = ParameterLine::of(&line, range, range[0]);
         let [start, end] = image.ends(Sense::Forward);
         let within_poles = !matches!(form.profile, RevolvedProfile::Circular { offset: 0.0, .. })
             || start.v.abs().max(end.v.abs()) <= FRAC_PI_2 + EPS_ANGLE;
-        let tolerance = edge.tolerance.unwrap_or(ir.tolerances.linear).get();
         let follows = within_poles
             && image.follows(
                 *admission,
@@ -412,7 +420,10 @@ impl Shapes<'_, '_, '_, '_> {
                 &curve.geometry,
                 tolerance,
             )?;
-        Ok(follows.then(|| Trim::line(range, start.into(), end.into())))
+        if follows {
+            return Ok(Some(Trim::line(range, start.into(), end.into())));
+        }
+        by_trace()
     }
 
     fn pole_use(&mut self, face: &str, vertex: usize, from: [f64; 2], to: [f64; 2]) -> Use {
@@ -421,7 +432,7 @@ impl Shapes<'_, '_, '_, '_> {
         Use {
             edge: self.add_edge(
                 &format!("{face}:pole:{}", self.records.len()),
-                format!("Ed\n{tolerance} 1 1 1\n"),
+                format!("Ed\n{tolerance:?} 1 1 1\n"),
                 [vertex; 2],
             ),
             sense: Sense::Forward,
@@ -508,7 +519,7 @@ impl Shapes<'_, '_, '_, '_> {
                 let along = to.vector_from(from).scale(length.recip());
                 (
                     format!(
-                        "1 {} {} {} {} {} {}\n",
+                        "1 {:?} {:?} {:?} {:?} {:?} {:?}\n",
                         from.x, from.y, from.z, along.x, along.y, along.z
                     ),
                     [0.0, length],
@@ -518,7 +529,10 @@ impl Shapes<'_, '_, '_, '_> {
                 let center = form.origin + radial.scale(offset);
                 let axis = radial.cross(form.z);
                 (
-                    format!("2 {} {radius}\n", axes_text(center, [axis, radial, form.z])),
+                    format!(
+                        "2 {} {radius:?}\n",
+                        axes_text(center, [axis, radial, form.z])
+                    ),
                     [low.0, high.0],
                 )
             }
@@ -529,7 +543,7 @@ impl Shapes<'_, '_, '_, '_> {
         let edge = self.add_edge(
             &format!("{face}:seam:{}", self.records.len()),
             format!(
-                "Ed\n{tolerance} 1 1 0\n1 {} 0 {} {}\n",
+                "Ed\n{tolerance:?} 1 1 0\n1 {} 0 {:?} {:?}\n",
                 self.curves.len(),
                 range[0],
                 range[1]
@@ -680,8 +694,8 @@ impl Shapes<'_, '_, '_, '_> {
             let [from, to] = pair[0].trim.range;
             let first = self.curve2ds.len() + 1;
             let text = match curves.len() {
-                1 => format!("2 {first} {surface} 0 {from} {to}\n"),
-                _ => format!("3 {first} {} CN {surface} 0 {from} {to}\n", first + 1),
+                1 => format!("2 {first} {surface} 0 {from:?} {to:?}\n"),
+                _ => format!("3 {first} {} CN {surface} 0 {from:?} {to:?}\n", first + 1),
             };
             self.curve2ds.append(&mut curves);
             self.records[pair[0].edge].data.push_str(&text);

@@ -383,6 +383,55 @@ pub(crate) fn one_body_update_smbh() -> Vec<u8> {
     smbh
 }
 
+/// Two bodies whose first one holds no region in the earlier state.
+pub(crate) fn emptied_body_smbh() -> Vec<u8> {
+    let scale = DesignScale {
+        states: 1,
+        bodies: 2,
+        faces_per_body: 1,
+        updates_per_state: 0,
+    };
+    let body = scale.body_base(0);
+    let next = scale.body_base(1);
+    let face = next + BODY_HEADER_RECORDS;
+    let mut edge = edge_record(
+        face + FIRST_VERTEX,
+        face + FIRST_VERTEX + 1,
+        ARCHIVED_EDGE_END,
+    );
+    edge.pop();
+    let active = i64::try_from(scale.active_records()).unwrap();
+    let mut empty = Vec::new();
+    t_ident(&mut empty, "body");
+    t_ref(&mut empty, -1);
+    t_long(&mut empty, 1000);
+    for _ in 0..4 {
+        t_ref(&mut empty, -1);
+    }
+    let insert = |new| EntityChange::Insert { new };
+    let mut filled = (active..)
+        .zip([face + FIRST_EDGE, body])
+        .map(|(old, new)| EntityChange::Update { old, new })
+        .collect::<Vec<_>>();
+    filled.extend((body + 1..next).map(insert));
+    let mut smbh = scale.active_smbh();
+    HistoryPartition {
+        states: vec![
+            vec![BulletinBoard {
+                number: 2,
+                changes: filled,
+            }],
+            vec![BulletinBoard {
+                number: 1,
+                changes: (1..=body).chain(next..active).map(insert).collect(),
+            }],
+        ],
+        snapshot: vec![edge, empty],
+    }
+    .append_to(&mut smbh);
+    smbh
+}
+
 pub(crate) fn unnumber_head(smbh: &mut [u8]) {
     fn values(smbh: &[u8], name: &[u8]) -> usize {
         smbh.windows(name.len())

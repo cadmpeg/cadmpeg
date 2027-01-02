@@ -7830,6 +7830,18 @@
           },
           "kind": "fields"
         },
+        "alibre:brep:entity#125": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#127": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:brep:entity#13": {
           "fields": {
             "geometry.value.normal": "derived",
@@ -7840,6 +7852,18 @@
         "alibre:brep:entity#133": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#145": {
+          "fields": {
+            "geometry": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#148": {
+          "fields": {
+            "geometry": "derived"
           },
           "kind": "fields"
         },
