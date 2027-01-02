@@ -132,7 +132,9 @@ impl DecodeResult {
             crate::give_up::References::default(),
             &mut releases,
         )?;
+        let mut removed_annotations = Vec::new();
         for (id, released) in releases {
+            removed_annotations.extend(released.dropped.iter().cloned());
             let Some(&index) = owner.get(&id) else {
                 continue;
             };
@@ -148,6 +150,15 @@ impl DecodeResult {
             charge.changed |= !released.marked.is_empty() || !stated.is_empty();
             charge.marked.extend(released.marked);
             charge.stated.extend(stated);
+        }
+        if !removed_annotations.is_empty() {
+            let mut dropped = std::collections::HashSet::with_hasher(
+                crate::identity_hash::FastBuildHasher::default(),
+            );
+            dropped.extend(removed_annotations.iter().map(String::as_str));
+            self.source_fidelity
+                .annotations
+                .remove_records_batch(&dropped);
         }
         if let Some(before) = before {
             let after = record_ids(&self.ir);
@@ -199,5 +210,89 @@ fn reach(
             charge.changed = true;
             frontier.push(record.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{ContentDigest, DecodeBody, DecodeResult, Decoded, Strictness};
+    use crate::annotations::AnnotationBuilder;
+    use crate::attributes::{AttributeTarget, SourceAttribute};
+    use crate::hash::digest::Sha256Digest;
+    use crate::ids::{AttributeId, Identity, PointId};
+    use crate::math::Point3;
+    use crate::report::decode::DecodeTransfer;
+    use crate::scalar::FinitePoint3;
+    use crate::topology::Point;
+    use crate::unknown::part::{Cause, GivenUpRecord};
+    use crate::{CadIr, Exactness, SourceFidelity};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+    #[test]
+    fn name_dropped_records_prunes_annotations_of_released_records() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+
+        let dropped_pt = PointId::mint("test:model:point#1").unwrap();
+        let kept_pt = PointId::mint("test:model:point#2").unwrap();
+        let dropped_attr = AttributeId::mint("test:model:attribute#1").unwrap();
+        let pos = FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+
+        let mut ir = CadIr::empty();
+        ir.geometry
+            .points
+            .push(Point::new(dropped_pt.clone(), pos, None));
+        ir.geometry
+            .points
+            .push(Point::new(kept_pt.clone(), pos, None));
+        ir.model.attributes.push(SourceAttribute::new(
+            dropped_attr.clone(),
+            AttributeTarget::Point(dropped_pt.clone()).into(),
+            "Property".into(),
+        ));
+
+        let mut builder = AnnotationBuilder::new();
+        for id in [dropped_pt.as_str(), dropped_attr.as_str(), kept_pt.as_str()] {
+            builder
+                .annotate(id, "test:stream", 0_u64, "record", Exactness::Derived)
+                .unwrap();
+        }
+        let mut body = DecodeBody::new(DecodeTransfer::at(DecodeDepth::Design, true));
+        body.losses.push(
+            GivenUpRecord::new(
+                Identity::new(dropped_pt.as_str()).unwrap(),
+                Cause::Unreadable,
+                format_args!("synthetic give-up"),
+            )
+            .loss(),
+        );
+        let source_fidelity =
+            SourceFidelity::with_annotations(builder.build(), Sha256Digest::digest(b"test"));
+
+        let result = DecodeResult::from_decoded(
+            &ctx,
+            Decoded {
+                ir,
+                body,
+                source_fidelity,
+            },
+            crate::format_id!("test"),
+            &Strictness::default(),
+            ContentDigest::Omit,
+        )
+        .unwrap();
+
+        assert_eq!(result.ir().geometry.points.len(), 1);
+        assert_eq!(result.ir().geometry.points[0].id, kept_pt);
+        assert!(result.ir().model.attributes.is_empty());
+
+        let annotations = &result.source_fidelity().annotations;
+        assert!(!annotations.provenance.contains_key(dropped_pt.as_str()));
+        assert!(!annotations.exactness().contains_key(dropped_pt.as_str()));
+        assert!(!annotations.provenance.contains_key(dropped_attr.as_str()));
+        assert!(!annotations.exactness().contains_key(dropped_attr.as_str()));
+        assert!(annotations.provenance.contains_key(kept_pt.as_str()));
+        assert!(annotations.exactness().contains_key(kept_pt.as_str()));
     }
 }
