@@ -165,8 +165,8 @@ mod tests {
             full.extend_from_slice(&[0x07, 0xff, b'a']);
             for len in 0..=full.len() {
                 if let Some(header) = crate::kernel_header::BinaryHeader::parse(&full[..len]) {
-                    let _ = header.record_stream_start(&full[..len]);
-                    let _ = header.solved_record_limit(&full[..len]);
+                    assert_eq!(header.record_stream_start(&full[..len]), None);
+                    assert_eq!(header.solved_record_limit(&full[..len]), None);
                 }
                 let _ = crate::asm_header::has_asm_magic(&full[..len]);
                 let _ = crate::asm_header::record_count(&full[..len]);
