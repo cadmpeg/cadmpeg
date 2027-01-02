@@ -762,6 +762,32 @@ fn a_cut_that_starts_in_the_body_shows_its_profile_at_its_start() {
     );
 }
 
+#[test]
+fn the_start_of_a_cut_shows_no_profile_without_every_change_of_the_step() {
+    let body = block(10, [0, 9], [0, 9], [0, 9]);
+    for case in [Case::new(Cut, 3.0, &[4]), cached_cut(3.0)] {
+        assert!(one(case, &body, &pocketed(5)).is_none());
+    }
+
+    // The second lost face lies below another body, which its Cut passes.
+    let whole = block(90, [20, 29], [0, 9], [6, 9]);
+    let mut holed = whole.clone();
+    holed[4].3.push(flat([22, 25], [2, 5], 6));
+    holed[5].3.push(flat([22, 25], [2, 5], 9));
+    holed.extend(walls(100, [22, 25], [2, 5], [6, 9], false));
+    let read = |other: &[Face]| {
+        let two = Case {
+            cached_faces: Some(2),
+            ..cached_cut(4.0)
+        };
+        let before = [body.clone(), whole.clone()].concat();
+        let after = [pocketed(5), other.to_vec()].concat();
+        one(two, &before, &after).is_some()
+    };
+    assert!(read(&whole));
+    assert!(!read(&holed));
+}
+
 /// A Join of one lost face.
 fn cached_join(length: f64) -> Case {
     Case {

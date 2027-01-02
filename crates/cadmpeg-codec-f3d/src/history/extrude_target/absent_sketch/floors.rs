@@ -178,6 +178,21 @@ impl Inputs<'_> {
             .collect()
     }
 
+    /// Whether each point that `step` makes or removes lies over the regions of
+    /// `shown`, between the `ends` of the travel from the profile plane.
+    pub(super) fn is_whole_cut(&self, shown: &Shown, step: &Step, ends: [f64; 2]) -> bool {
+        let origin = shown.frame.origin.get().vector_from(super::ORIGIN);
+        let plane = origin.dot(shown.frame.normal.get());
+        let swept = Swept {
+            frame: shown.frame,
+            regions: &shown.regions,
+            heights: ends.map(|end| plane + end),
+            tolerance: self.linear_tolerance,
+        };
+        self.changes_points_in(&swept, &step.after, &step.before)
+            && self.changes_points_in(&swept, &step.before, &step.after)
+    }
+
     /// Whether `swept` holds each point of `these` that `those` lacks.
     pub(super) fn changes_points_in(
         &self,

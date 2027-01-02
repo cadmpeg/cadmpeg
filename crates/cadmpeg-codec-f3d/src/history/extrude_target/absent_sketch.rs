@@ -392,11 +392,13 @@ impl Inputs<'_> {
         let mut shown = ends.iter().map(show).collect::<Vec<_>>();
         if travel.operation == DesignExtrudeOperation::Cut && shown.iter().all(Vec::is_empty) {
             // A Cut that starts in the body makes a face in its start plane.
-            shown.push(show(&End {
+            let mut at_start = show(&End {
                 outward: ahead,
                 beyond: -ahead,
                 from_profile: start,
-            }));
+            });
+            at_start.retain(|shown| self.is_whole_cut(shown, step, [end, start]));
+            shown.push(at_start);
         }
         if travel.operation == DesignExtrudeOperation::NewBody && shown.iter().any(Vec::is_empty) {
             return None;
