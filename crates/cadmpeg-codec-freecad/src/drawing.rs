@@ -15,7 +15,7 @@ use crate::native::{
     property_bool_word, stored_property, DrawingRecord, LinkTarget, ObjectRecord, PropertyBody,
     PropertyRecord, TechDrawKind, ValueRecord,
 };
-use crate::property_type::{link_form, property_type};
+use crate::property_type::{link_form, property_type, StoredKind, BOOL_TAG, STRING_TAG};
 
 pub(crate) fn transfer(
     objects: &[ObjectRecord],
@@ -164,14 +164,21 @@ fn admit(owner: &str, property: &PropertyRecord) -> Result<(), String> {
     if !carries {
         return Err(format!("{name} has the runtime type {type_name}"));
     }
-    let Some(tag) = property_type(type_name).and_then(|known| known.root) else {
+    let Some(spec) = property_type(type_name) else {
         return Ok(());
     };
-    let allowed: &[&str] = match tag {
-        "Bool" | "String" => &["value"],
-        "Float" => &["value", "min", "max", "step"],
-        "PropertyVector" => &["valueX", "valueY", "valueZ"],
-        "StringList" => &["count"],
+    let Some(tag) = spec.root else {
+        return Ok(());
+    };
+    let allowed: &[&str] = match spec.value {
+        StoredKind::Boolean | StoredKind::Text | StoredKind::PersistentObject
+            if tag == BOOL_TAG || tag == STRING_TAG =>
+        {
+            &["value"]
+        }
+        StoredKind::Number | StoredKind::Quantity(_) => &["value", "min", "max", "step"],
+        StoredKind::Vector => &["valueX", "valueY", "valueZ"],
+        StoredKind::StringList => &["count"],
         _ => return Ok(()),
     };
     let Some((value, items)) = property.values().split_first() else {
@@ -191,19 +198,19 @@ fn admit(owner: &str, property: &PropertyRecord) -> Result<(), String> {
     };
     let real = |text: &String| crate::native::parse_finite(text).and_then(FiniteReal::new);
     let stated = value.attributes.get("value");
-    let reads = match tag {
-        "StringList" => {
+    let reads = match spec.value {
+        StoredKind::StringList => {
             let count = value.attributes.get("count");
             count.and_then(|count| count.parse().ok()) == Some(items.len())
-                && items.iter().all(|item| leaf(item, "String", &["value"]))
+                && items.iter().all(|item| leaf(item, STRING_TAG, &["value"]))
         }
         _ if !items.is_empty() => false,
-        "Bool" => stated.is_some_and(|text| property_bool_word(text).is_some()),
-        "Float" => {
+        StoredKind::Boolean => stated.is_some_and(|text| property_bool_word(text).is_some()),
+        StoredKind::Number | StoredKind::Quantity(_) => {
             value.attributes.values().all(|text| real(text).is_some())
                 && (name != "Scale" || stated.and_then(real).is_some_and(|scale| scale.get() > 0.0))
         }
-        "PropertyVector" => vector_value(value).is_some_and(|vector| {
+        StoredKind::Vector => vector_value(value).is_some_and(|vector| {
             name != "Direction" || NonzeroVector::from_finite(vector).is_some()
         }),
         _ => true,

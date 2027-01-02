@@ -97,6 +97,7 @@ The codec never fetches remote schemas or external documents. Missing schema dep
 - `qif/results.external-item-mismatch`: cross-file `ExternalItem` pointing to an incompatible characteristic kind (such as a diameter measurement bound to a position characteristic item).
 - `qif/document.signature-not-verified`: structurally present `<Signature>` not cryptographically verified by the codec, or invalidated after editing covered bytes.
 - `qif/document.shared-qpid-conflict`: multiple documents sharing a `QPId` with differing content (originals are retained without overwriting or duplicating observations).
+- `qif/text.characters-omitted`: a written text holds characters that XML 1.0 has no form for; the document omits them.
 
 ### 6.2 Device substitution and statistical exclusions
 

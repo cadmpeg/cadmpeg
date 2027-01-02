@@ -19,7 +19,7 @@ use crate::views::{self, ViewpointRecord};
 pub(crate) use crate::xml_util::{
     attr_non_empty, attr_xsi_type, increment_u64, normalize_associated_target, parse_bool_flag,
     parse_line_color, parse_line_width, parse_surface_color, parse_urn_reference, trimmed_text,
-    ColorParse, MaterialTargetRef, RgbaColor,
+    ColorParse, MaterialTargetRef, RgbaColor, WidthParse,
 };
 
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];

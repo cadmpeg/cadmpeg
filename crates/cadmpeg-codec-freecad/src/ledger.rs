@@ -8,9 +8,9 @@ use crate::native::element_map::ElementMapRecord;
 use crate::native::EntryFacts;
 use crate::native::LogicalClassification;
 use crate::native::LogicalSpan;
-use crate::native::PropertyFamily;
 use crate::native::PropertyRecord;
 use crate::native::StringTableRecord;
+use crate::property_type::PropertyFamily;
 use cadmpeg_core::CodecError;
 use std::collections::HashSet;
 

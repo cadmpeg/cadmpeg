@@ -18,6 +18,8 @@ mod container_summaries;
 #[cfg(all(feature = "inventor", feature = "sldprt", feature = "solidedge"))]
 mod inventor_companion;
 
+mod decode_first;
+
 mod repro;
 
 #[cfg(feature = "brep")]

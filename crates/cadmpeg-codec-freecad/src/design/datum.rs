@@ -44,6 +44,7 @@ pub(super) fn read(kind: &str, properties: &[&PropertyRecord]) -> Option<ReadDat
         z_axis,
         length: length("Length"),
         width: length("Width"),
-        resize_mode: super::integer_property(properties, "ResizeMode"),
+        resize_mode: crate::enumeration::Enumeration::named(properties, "ResizeMode")
+            .and_then(|mode| u64::try_from(mode.index?).ok()),
     })
 }

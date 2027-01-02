@@ -5,6 +5,7 @@ use crate::test_support::tessellation::open_top_mesh;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_test_support::ids::mint;
 use std::collections::HashSet;
 

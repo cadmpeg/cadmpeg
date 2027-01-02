@@ -24,6 +24,8 @@ use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 use cadmpeg_lower::joined_knots::{knot_runs, Direction};
 use cadmpeg_lower::parameter_line::ParameterLine;
 
+use crate::native::FULL_TURN_RAD;
+
 use super::traced::traced;
 use super::{axes_text, spline_text, unsupported, Shapes, Source, EPS_VERTEX, MAX_ARCS};
 
@@ -461,7 +463,7 @@ impl Shapes<'_, '_, '_, '_> {
                 let upper = before[0][1] < before[1][1];
                 let (direction, mut amount) =
                     pole_travel(before[1][0], to[0], upper, chart.reversed);
-                if amount < EPS_ANGLE || TAU - amount < EPS_ANGLE {
+                if amount < FULL_TURN_RAD || TAU - amount < FULL_TURN_RAD {
                     amount = if edge == next { TAU } else { 0.0 };
                 }
                 to[0] = direction.mul_add(amount, before[1][0]);

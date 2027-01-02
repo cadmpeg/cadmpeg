@@ -34,7 +34,7 @@ fn entry_reference_index_preserves_order_and_deduplicates_property_markers() {
                 owner: "fcstd:native:object#Owner".into(),
                 name: name.into(),
                 type_name: "App::PropertyFileIncluded".into(),
-                family: crate::native::PropertyFamily::File,
+                family: crate::property_type::PropertyFamily::File,
                 status: None,
                 body: crate::native::PropertyBody::Persisted {
                     values: Vec::new(),

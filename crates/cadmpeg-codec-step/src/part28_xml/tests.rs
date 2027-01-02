@@ -474,3 +474,33 @@ fn supports_href_entity_references() {
         "default"
     );
 }
+
+#[test]
+fn text_without_an_xml_form_is_refused() {
+    let options = StepWriteOptions {
+        author: "first\u{1}last".to_owned(),
+        ..StepWriteOptions::default()
+    };
+    let written = write_part28_xml(
+        &two_occurrence_assembly_ir(),
+        &Part28XmlProfile::ap242_ed3(),
+        &options,
+    );
+    assert!(matches!(written, Err(Part28XmlError::Codec { .. })));
+}
+
+#[test]
+fn header_text_is_written_as_text_and_not_as_part21_escapes() {
+    let options = StepWriteOptions {
+        author: "Zo\u{eb}'s \\ desk".to_owned(),
+        ..StepWriteOptions::default()
+    };
+    let written = write_part28_xml(
+        &two_occurrence_assembly_ir(),
+        &Part28XmlProfile::ap242_ed3(),
+        &options,
+    )
+    .expect("write Part 28 XML");
+    let text = String::from_utf8(written).expect("XML is UTF-8");
+    assert!(text.contains("<author>Zo\u{eb}'s \\ desk</author>"));
+}
