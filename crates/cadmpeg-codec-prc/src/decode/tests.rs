@@ -114,3 +114,98 @@ fn each_attached_file_is_named_and_not_decoded() {
     assert!(named[0].message.contains("`part.stp` (CAD file)"));
     assert!(decoded.ir().model.assets.is_empty());
 }
+
+#[test]
+fn corrupt_optional_section_keeps_valid_header_and_other_sections() {
+    let mut bytes = build_minimal_prc(8137, 8137, "Survives");
+    // Corrupt the compressed payload of the last section (ModelFileData) by flipping its final byte.
+    if let Some(last) = bytes.last_mut() {
+        *last ^= 0xFF;
+    }
+    let decoded = PrcCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("corrupt section must degrade instead of aborting");
+    let source = decoded.ir().source.as_ref().expect("source meta");
+    assert_eq!(
+        source
+            .attributes
+            .get("prc.authoring_version")
+            .map(String::as_str),
+        Some("8137")
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|note| PrcLossCode::SectionUnreadable.matches(note)));
+}
+
+#[test]
+fn truncated_prc_and_pdf_inputs_never_panic() {
+    let prc = build_minimal_prc(8137, 8137, "Trunc");
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    pdf.extend(stream(3, &prc, "/Type /3D /Subtype /PRC"));
+    pdf.extend_from_slice(b"%%EOF\n");
+    for sample in [&prc[..], &pdf[..]] {
+        let len = sample.len();
+        for cut in [0, 1, 16, len / 2, len.saturating_sub(1)] {
+            let slice = &sample[..cut.min(len)];
+            // discarded-value: verifying truncated inputs return cleanly without panicking
+            let _ = PrcCodec.inspect(
+                &mut std::io::Cursor::new(slice),
+                &cadmpeg_core::decode::InspectOptions::default(),
+            );
+            // discarded-value: verifying truncated inputs return cleanly without panicking
+            let _ = PrcCodec.decode(&mut std::io::Cursor::new(slice), &DecodeOptions::default());
+        }
+    }
+}
+
+#[test]
+fn part_scoped_expand_refusal_keeps_session_alive_and_records_given_up() {
+    let prc = build_minimal_prc(8137, 8137, "PartCap");
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 0;
+    let options = DecodeOptions {
+        policy,
+        ..DecodeOptions::default()
+    };
+    let decoded = PrcCodec
+        .decode(&mut std::io::Cursor::new(&prc), &options)
+        .expect("zero per-expand cap must not abort the PRC file");
+    assert_eq!(
+        decoded
+            .ir()
+            .source
+            .as_ref()
+            .and_then(|s| s.attributes.get("prc.authoring_version"))
+            .map(String::as_str),
+        Some("8137")
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|note| PrcLossCode::SectionUnreadable.matches(note)));
+}
+
+#[test]
+fn pdf_with_one_corrupt_and_one_valid_prc_stream_keeps_valid_stream() {
+    let good = prc_of_unit(10.0);
+    let mut bad = good.clone();
+    bad[0] = b'X';
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    pdf.extend(stream(3, &bad, "/Type /3D /Subtype /PRC"));
+    pdf.extend(stream(4, &good, "/Type /3D /Subtype /PRC"));
+    pdf.extend_from_slice(b"%%EOF\n");
+    let decoded = decode(pdf);
+    assert_eq!(
+        decoded
+            .ir()
+            .source
+            .as_ref()
+            .and_then(|s| s.attributes.get("prc.pdf_stream_count"))
+            .map(String::as_str),
+        Some("1")
+    );
+}
