@@ -85,14 +85,12 @@ fn selection(record: u32, group: u32, curves: &[u64]) -> DesignProfileCurveSelec
         identity_record_offset: 500,
         identity_end_offset: 0,
         lost_reference_records: Vec::new(),
-        groups: vec![DesignProfileRegionGroup {
-            region: vec![DesignProfileCurveLoop {
-                outer: true,
-                entries: entries.collect(),
-            }],
-            further: Vec::new(),
-        }],
+        groups: vec![DesignProfileRegionGroup::default()],
     };
+    selection.groups[0].region = vec![DesignProfileCurveLoop {
+        outer: true,
+        entries: entries.collect(),
+    }];
     selection.identity_end_offset = selection.lists_end().unwrap();
     selection
 }
