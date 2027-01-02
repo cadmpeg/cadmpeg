@@ -181,6 +181,7 @@ impl RewriteIdentities for Arc<InlineTSplineSubtransform> {
                 .rewrite_identities(ctx, map)
                 .map(Arc::new);
         }
+        let _depth = ctx.enter_nested("typed rewrite record")?;
         map.finish()?;
         Ok(self)
     }
