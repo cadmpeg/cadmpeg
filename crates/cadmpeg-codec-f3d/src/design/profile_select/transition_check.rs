@@ -360,6 +360,23 @@ fn stored_rings(
     }
 }
 
+/// Whether each stored exterior ring of the Extrude names a curve that bounds
+/// regions of `sketch`.
+pub(super) fn holds_each_exterior(
+    scope: &DesignParameterScope,
+    sketch: &Sketch,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let operand = scope
+        .extrude_profile()
+        .filter(|operand| operand.planar_region_selection().is_some());
+    let stored = stored_rings(scope, operand, sketch, selection, resolution)?;
+    Ok(stored.is_some_and(|stored| {
+        !stored.exteriors.is_empty() && stored.exteriors.iter().all(|ring| !ring.is_empty())
+    }))
+}
+
 pub(super) fn profile_groups<'a>(
     scope: &'a DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'a>,
@@ -1754,6 +1771,30 @@ fn polygons(
         rings.push(polygon);
     }
     Ok(Some(rings))
+}
+
+/// Whether `left` and `right` take the same part of `sketch`.
+pub(super) fn same_regions(
+    left: &PlanarProfileRef,
+    right: &PlanarProfileRef,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    if left == right {
+        return Ok(true);
+    }
+    let (Some(left), Some(right)) = (given_regions(left), given_regions(right)) else {
+        return Ok(false);
+    };
+    if !same_area(&left, &right, sketch, resolution) {
+        return Ok(false);
+    }
+    for region in &right {
+        if covers(&left, region, sketch, resolution)? != Some(true) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Whether `left` and `right` have the same area. A boundary that is off by

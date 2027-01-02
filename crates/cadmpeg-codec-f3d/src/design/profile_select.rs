@@ -677,6 +677,53 @@ fn changed_material_profile(
     Ok(None)
 }
 
+/// Whether the material that the stored step of `scope` changes shows that
+/// `profile` is the whole profile. The material decides every region of the
+/// Sketch and changes the area of `profile`. A new body shows each picked part.
+/// A Join or a Cut can change nothing over a part whose ring lost every curve.
+fn changed_material_shows_whole(
+    profile: &crate::design::profiles::ProfileRef,
+    scope: &DesignParameterScope,
+    sketch: Option<&crate::design::sketches::Sketch>,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+    curves: &SketchCurveIndex<'_>,
+) -> Result<bool, CodecError> {
+    let (crate::design::profiles::ProfileRef::Planar(stated), Some(sketch)) = (profile, sketch)
+    else {
+        return Ok(false);
+    };
+    let work = resolution.profile_work.with_isolated_flags();
+    let isolated = ExtrudeProfileResolution {
+        profile_work: &work,
+        ..*resolution
+    };
+    let changed = changed_material_profile(
+        scope,
+        Some(sketch),
+        (travel, Undecided::Refused),
+        selection,
+        &isolated,
+        curves,
+    )?;
+    let Some(changed) = changed.filter(|changed| {
+        !changed.contradicts_rings
+            && !changed.shown.uses_names()
+            && changed.shown.edits == transition_check::OutlineEdits::default()
+    }) else {
+        return Ok(false);
+    };
+    let histories = histories_of_scope(isolated.scope_histories.of(&scope.id), isolated.histories);
+    let scoped = isolated.scoped(histories);
+    if travel.operation != DesignExtrudeOperation::NewBody
+        && !transition_check::holds_each_exterior(scope, sketch, selection, scoped)?
+    {
+        return Ok(false);
+    }
+    transition_check::same_regions(stated, &changed.shown.profile, sketch, scoped)
+}
+
 /// The regions that the stored step of a Cut or a Join changes, for stored rings
 /// that name curves that `sketch` does not hold. `None` when the step does not
 /// explain its whole change by these regions, or when the rings pick a part that
@@ -1364,6 +1411,7 @@ fn bind_one_extrude_profile_selection_indexed(
         let mut transition_refused = false;
         let mut refused_regions = None;
         let mut transition_loss = None;
+        let mut shown_beside_open_rings = false;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
                 let unresolved_profile_group = scope
@@ -2092,6 +2140,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             Checked::Agrees => Some(merged),
                             Checked::Assumed(assumed) => {
                                 *inferred = true;
+                                shown_beside_open_rings = true;
                                 transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
                                     "Feature {feature_id} takes its profile from the regions that its stored transition shows, without a region that fills a stored hole, and from its stored rings that close; no stored ring contradicts this profile, and not every stored ring closes with its stored pieces.{lost}"
                                 )).with_entity(feature_id.as_str()));
@@ -2406,6 +2455,20 @@ fn bind_one_extrude_profile_selection_indexed(
             });
             Ok::<_, CodecError>(shown?.map(|shown| (shown, assumptions)))
         };
+        if shown_beside_open_rings
+            && transition_loss.is_some()
+            && changed_material_shows_whole(
+                profile,
+                scope,
+                planar_source,
+                travel,
+                curve_resolution,
+                &resolution,
+                curves(),
+            )?
+        {
+            transition_loss = None;
+        }
         // The faces that a Cut leaves beside the picked area can name the same
         // curves, so a cap of the state after it does not outrank the material.
         // Material that decides with the names of the rings bars no cap.

@@ -649,8 +649,13 @@ fn an_edge_with_an_identity_of_its_own_keeps_the_two_faces_that_bound_it() {
 }
 
 /// A reference from byte 0 on to a component of class `component`, with the copy `class` of the
-/// `points`, each of three f64, that an entity of another document has.
-fn read_copy(component: &str, class: &str, points: &[[f64; 3]]) -> Option<WalkedProjection> {
+/// `points`, each of three f64, that an entity of another document has. `instance` names the
+/// component of the other document; the assembly itself has none.
+fn read_copy_of(
+    component: &str,
+    instance: Option<&str>,
+    (class, points): (&str, &[[f64; 3]]),
+) -> Option<WalkedProjection> {
     const COPY: usize = 64;
     const POINT: usize = 24;
     let mut bytes = vec![0; COPY];
@@ -680,7 +685,13 @@ fn read_copy(component: &str, class: &str, points: &[[f64; 3]]) -> Option<Walked
             reader.trace.extend(starts);
         }
         reader.ends.insert(4, end);
-        for (at, own, instance) in [(8, false, "Frame-1"), (20, true, "Plate-1")] {
+        if instance.is_none() {
+            reader.open.push(("moContextUnitComponent_c".into(), 8));
+            reader.note_unit_context("Default");
+            reader.open.pop();
+        }
+        let target = instance.map(|instance| (8, false, instance));
+        for (at, own, instance) in target.into_iter().chain([(20, true, "Plate-1")]) {
             reader.contexts.push(WalkedContext {
                 at,
                 own,
@@ -704,6 +715,29 @@ fn read_copy(component: &str, class: &str, points: &[[f64; 3]]) -> Option<Walked
         reader.note_projection(4, &pointer);
         reader.projections.pop()
     })
+}
+
+fn read_copy(component: &str, class: &str, points: &[[f64; 3]]) -> Option<WalkedProjection> {
+    read_copy_of(component, Some("Frame-1"), (class, points))
+}
+
+#[test]
+fn a_reference_without_an_instance_names_an_entity_of_the_assembly() {
+    let line = ("moLineBackedUpData_c", &[[0.0; 3], [0.01, 0.0, 0.0]][..]);
+    let projection = read_copy_of(SKETCH_ENTITY_CLASS, None, line).expect("a projection");
+    assert_eq!(projection.entity, None);
+    let foreign = projection.foreign.expect("an entity of the assembly");
+    assert_eq!(foreign.lists, [[7, 3]]);
+    let ForeignEntity { target, own } = &foreign.place;
+    assert_eq!(
+        target.as_deref(),
+        Some(&ComponentPath {
+            assembly: "Rig.SLDASM".to_owned(),
+            instances: Vec::new(),
+            configuration: Some("Default".to_owned()),
+        })
+    );
+    assert_eq!(own.as_ref().unwrap().instances, ["Plate-1"]);
 }
 
 #[test]
@@ -835,6 +869,29 @@ fn the_place_of_a_silhouette_follows_its_first_word() {
         }
         assert_eq!(reader.silhouette_place(&(1..bytes.len())), None);
     });
+}
+
+/// A walk that lost its place reads any bytes as a declaration. Its stop names the position only.
+#[test]
+fn a_declaration_without_a_class_name_stops_the_walk_without_its_bytes() {
+    let ctx = service_decode_context();
+    let read = |schema: u16, length: u16, name: &[u8]| {
+        let mut bytes = u16::MAX.to_le_bytes().to_vec();
+        bytes.extend(schema.to_le_bytes());
+        bytes.extend(length.to_le_bytes());
+        bytes.extend_from_slice(name);
+        bytes.extend([0; 16]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        reader.declared_class(0).map(|class| (class, reader.p))
+    };
+    assert_eq!(read(1, 6, b"moPart"), Ok(("moPart".into(), 12)));
+    let nameless = || Err(Stop::Bad("no class name at 0".into()));
+    assert_eq!(read(1, 6, b"mo\0art"), nameless());
+    assert_eq!(read(1, 6, b"3dPart"), nameless());
+    assert_eq!(read(1, 0, b""), nameless());
+    assert_eq!(read(1, 64, &[b'a'; 64]), nameless());
+    assert_eq!(read(u16::MAX, 6, b"moPart"), nameless());
+    assert_eq!(read(1, 60, b"moPart"), Err(Stop::End(0)));
 }
 
 /// A handle that names an entity of a block instance holds a number of 0 or more after its slot,
