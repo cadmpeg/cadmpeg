@@ -44,6 +44,7 @@ use cadmpeg_ir::Exactness;
 
 use super::combine_tools::{self, Inserted};
 use super::joint::{NamedPlace, Places};
+use super::outside_faces::OutsideFace;
 use super::records::Records;
 use super::unresolved_reason;
 use super::{selections, sketch};
@@ -74,7 +75,7 @@ use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope,
 };
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
-    DesignExtrudeLimitFace, DesignOccurrencePlace,
+    DesignExtrudeLimitFace, DesignExtrudeOutsideTarget, DesignOccurrencePlace,
 };
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::hole::{DesignHoleFaceSelection, StartFaceEvidence};
@@ -1797,6 +1798,23 @@ impl<'a> Read<'a> {
             .extrude_limit_faces()
             .iter()
             .find(|limit| limit.group_record_index == group.record_index)
+    }
+
+    /// The face of an inserted design that `target` names, with its context for
+    /// an Extrude in the root component of the document.
+    pub(super) fn outside_face(
+        &self,
+        scope: &DesignParameterScope,
+        target: &DesignExtrudeOutsideTarget,
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<(PickContext, OutsideFace<'a>)> {
+        let root = self.scope.definition;
+        if component.is_some_and(|component| component != root) {
+            return None;
+        }
+        let inserted = self.scope.inserted?;
+        let found = inserted.outside_face(scope, target, root, &self.tolerances)?;
+        Some((self.context(found.occurrence, component)?, found))
     }
 
     pub(super) fn limit_reach(

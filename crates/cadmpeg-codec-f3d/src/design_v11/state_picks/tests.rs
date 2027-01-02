@@ -1919,6 +1919,7 @@ mod other_stream_body;
 mod paged_bits;
 mod pattern_edge_source;
 mod point_limits;
+mod rolled_back_target;
 mod sketch_derivation_candidates;
 mod surface_extend_tail;
 mod sweep_path;
