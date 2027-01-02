@@ -61,7 +61,7 @@ use self::poles::Poles;
 use super::parameters::OwnerPlace;
 use super::timeline;
 use crate::design::features::Feature as Stored;
-use crate::design::parameters::Parameter;
+use crate::design::parameters::{Parameter, Value as StoredValue};
 use crate::design::sketches;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -537,6 +537,13 @@ impl<'a> Records<'a> {
 
     fn stored_quantity(&self, parameter: &ParameterId) -> Option<Quantity> {
         Some(self.parameters.get(parameter)?.quantity()?.0)
+    }
+
+    fn stored_text(&self, parameter: &ParameterId) -> Option<&'a str> {
+        match &self.parameters.get(parameter)?.value {
+            StoredValue::Text(text) => Some(text),
+            StoredValue::Number { .. } => None,
+        }
     }
 
     fn stored_value(&self, parameter: &ParameterId, quantity: Quantity) -> Option<FiniteReal> {

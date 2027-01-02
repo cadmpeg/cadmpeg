@@ -76,6 +76,13 @@ pub(crate) enum PlanePart {
     ProfileList(Vec<u32>),
     Arc(f64, f64, f64),
     Line,
+    /// An object that stands for an element of another document.
+    ExternalSource,
+    /// An offset record at distance zero from a projected `source` to `result`.
+    Projection {
+        source: u32,
+        result: u32,
+    },
     RawPlane(Vec<u8>),
     RawProxy(Vec<u8>),
 }
@@ -152,6 +159,14 @@ pub(crate) fn driven_planes_document(parts: &[(u32, PlanePart)]) -> Vec<u8> {
                 put_reals(&mut body, 10, &[0.0, 0.0, 0.008, 0.0]);
                 (8, body)
             }
+            PlanePart::ExternalSource => (10, vec![0; 64 - 8]),
+            PlanePart::Projection { source, result } => {
+                let mut body = vec![0; 54 - 8];
+                put_words(&mut body, 8, &[1]);
+                put_words(&mut body, 32, &[1]);
+                put_words(&mut body, 40, &[*source, *result]);
+                (9, body)
+            }
             PlanePart::RawPlane(body) => {
                 listed.push(*id);
                 (0, body.clone())
@@ -194,6 +209,8 @@ pub(crate) fn driven_planes_document(parts: &[(u32, PlanePart)]) -> Vec<u8> {
         "CLSID_JProfile2d",
         "CLSID_JArc2d",
         "CLSID_JLine2d",
+        "CLSID_JOffsetCns2d",
+        "CLSID_JExtRefObject",
     ];
     document(&[
         ("PSMclustertable", super::cluster_table(&[0])),

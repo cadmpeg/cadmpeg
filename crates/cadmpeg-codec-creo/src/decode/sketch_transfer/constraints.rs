@@ -14,9 +14,6 @@ use super::super::feature_history::dimensions::{
 };
 #[cfg(test)]
 use super::super::sketch::coordinates::resolved_section_coordinates;
-use super::super::sketch::coordinates::{
-    saved_section_coordinate_witnesses, section_linear_distance_coordinate,
-};
 use super::super::sketch::equations_coordinate::{
     approximately_equal, section_equation_function_six_distance_rows,
     section_equation_point_on_line_constraint_rows, section_equation_radius_dimensions,
@@ -1060,9 +1057,10 @@ pub(in super::super) fn section_equation_unsigned_distance_constraints(
                 {
                     if linear_binding_contradicts(equation.value, [first, 0.0], [second, 0.0], None)
                     {
-                        losses.push(CreoLossCode::SectionDimensionBindingContradiction.note(
-                            "Section distance parameter of a solver equation disagrees with solved operand distance; the equation is retained without the parameter.",
-                        ).with_entity(sketch.as_str()));
+                        losses.push(CreoLossCode::SectionDimensionBindingContradiction.note(format!(
+                            "Sketch {sketch}: the distance parameter of solver equation {} disagrees with the solved operand distance; the equation is retained without the parameter.",
+                            equation.equation_id
+                        )).with_entity(sketch.as_str()));
                         return Ok(None);
                     }
                 }
@@ -1473,11 +1471,12 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
 
     let known_entities = section_entity_external_ids(definition);
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
-    let saved_coordinate_witnesses =
-        saved_section_coordinate_witnesses(definition, &ambiguous_point_ids);
     let incidences = relation_incidences(definition);
     let mut constraints = Vec::new();
     for (relation_index, relation) in relations.rows.iter().enumerate() {
+        if relation.is_terminal() {
+            continue;
+        }
         let mut coordinate_refusal = None;
         let candidate = (|| {
             Some({
@@ -1485,7 +1484,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                 let dimension = match definition
                     .dimensions
                     .as_ref()
-                    .zip(relation.dimension_ordinal())
+                    .zip(relation.stored_dimension_ordinal())
                 {
                     Some((dimensions, ordinal)) => crate::capture_refusal(
                         &mut coordinate_refusal,
@@ -1586,6 +1585,9 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             return Some(orientation);
                         }
                     }
+                    if relation.states_equality() {
+                        return None;
+                    }
                     if dimension.unit() != crate::feature::definitions::DimensionUnit::Millimeters {
                         return None;
                     }
@@ -1628,20 +1630,17 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             ));
                         }
                     }
-                    if relation.relation_type != 0 || !matches!(relation.sign, -1..=1) {
+                    if relation.relation_type != 0 || !matches!(relation.sign, -1 | 1) {
                         return None;
                     }
                     if let Some(vectors) = relation.operand_vectors {
                         if section_linear_distance_vectors(vectors) {
                             if let [Some(first_id), Some(second_id), _, _] = vectors[0] {
-                                let coordinate = section_linear_distance_coordinate(
-                                    definition,
-                                    &segments,
-                                    [first_id, second_id],
-                                    resolved_coordinates,
-                                    &saved_coordinate_witnesses,
-                                    &ambiguous_point_ids,
-                                );
+                                let coordinate = section_difference_axis(vectors[1]).filter(|_| {
+                                    ![first_id, second_id]
+                                        .iter()
+                                        .any(|point| ambiguous_point_ids.contains(point))
+                                });
                                 let measured = cadmpeg_core::decode::exactly_one(
                                     segments.iter().filter(|segment| {
                                         segment.point_ids() == [first_id, second_id]
@@ -1746,7 +1745,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                 if (distance_contradicts || typed.is_none())
                     && unique_relation_id
                     && relation.relation_type == 0
-                    && matches!(relation.sign, -1..=1)
+                    && matches!(relation.sign, -1 | 1)
                 {
                     if let Some((dimension, parameter)) = dimension.as_ref() {
                         let linear = dimension.unit()
@@ -1800,15 +1799,17 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                         *parameter = None;
                     }
                     losses.push(
-                        CreoLossCode::SectionDimensionBindingContradiction.note(
-                            "Section distance parameter disagrees with solved operand distance; relation retains native operands without the parameter.",
-                        ).with_entity(sketch.as_str()),
+                        CreoLossCode::SectionDimensionBindingContradiction.note(format!(
+                            "Sketch {sketch}: the distance parameter of relation {} disagrees with the solved operand distance; the relation retains native operands without the parameter.",
+                            relation.relation_id
+                        )).with_entity(sketch.as_str()),
                     );
                 } else if radius_contradicts {
                     losses.push(
-                        CreoLossCode::SectionDimensionBindingContradiction.note(
-                            "Section radius parameter disagrees with the stored radius of its arc; the radial constraint keeps its selected dimension parameter.",
-                        ).with_entity(sketch.as_str()),
+                        CreoLossCode::SectionDimensionBindingContradiction.note(format!(
+                            "Sketch {sketch}: the radius parameter of relation {} disagrees with the stored radius of its arc; the radial constraint keeps its selected dimension parameter.",
+                            relation.relation_id
+                        )).with_entity(sketch.as_str()),
                     );
                 }
                 let id = if unique_relation_id {
@@ -1840,12 +1841,20 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
     Ok(constraints)
 }
 
+/// The axis on which a type-zero relation states the difference of two points.
+pub(in super::super) fn section_difference_axis(
+    selectors: [Option<u32>; 4],
+) -> Option<SectionAxis> {
+    match selectors {
+        [Some(0), Some(0), Some(0), Some(0)] => Some(SectionAxis::U),
+        [Some(1), Some(1), Some(0), Some(1)] => Some(SectionAxis::V),
+        _ => None,
+    }
+}
+
 pub(in super::super) fn section_linear_distance_vectors(vectors: [[Option<u32>; 4]; 3]) -> bool {
     vectors[0][2..] == [None, Some(1)]
-        && matches!(
-            vectors[1],
-            [Some(0), Some(0), Some(0), Some(0)] | [Some(1), Some(1), Some(0), Some(1)]
-        )
+        && section_difference_axis(vectors[1]).is_some()
         && vectors[2] == [Some(15), Some(16), Some(15), Some(1)]
 }
 
@@ -1946,7 +1955,7 @@ mod tests {
             .collect(),
         });
         definition.relations = Some(FeatureRelationTable {
-            declared_count: 3,
+            declared_count: 1,
             entity_ref: None,
             rows_end: None,
             offset: 0,
@@ -2174,7 +2183,7 @@ mod tests {
         let definition = crate::feature::definitions::FeatureDefinition {
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
-                declared_count: 3,
+                declared_count: 1,
                 entity_ref: None,
                 rows: vec![relation.clone()],
                 skamps: None,
@@ -2255,7 +2264,7 @@ mod binding_tests {
         let mut definition = crate::feature::definitions::FeatureDefinition {
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
-                declared_count: 5,
+                declared_count: 3,
                 entity_ref: None,
                 rows: vec![relation],
                 skamps: None,

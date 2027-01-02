@@ -12,7 +12,9 @@ use super::{
 use crate::design::extrude_travel::{LimitGroups, Sides, StoredEnd, StoredExtent, StoredSides};
 use crate::design::profile_select::face_profile_sets::side_is_stated;
 use crate::design_v11::body::Source;
-use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeStart};
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
+};
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const EPS_TRAVEL_MM: f64 = 1e-6;
@@ -350,6 +352,32 @@ pub(super) fn profile_plane(
         read.face_plane(scope, read.group(scope, DesignOperandRole::PROFILE)?)
             .map(|plane| point_and_normal(&plane))
     })
+}
+
+/// Whether the travel of a one-sided Extrude from a planar profile face to the
+/// parallel target plane of `group` runs along (`1`) or against (`-1`) the
+/// outward normal of the target. The places of the two planes give it where the
+/// target and the plane at `offset` from it lie on one side of the profile.
+pub(super) fn turn_from_profile_face(
+    group: &Group,
+    offset: f64,
+    source: &Source<'_>,
+) -> Option<f64> {
+    let (read, scope) = (source.read, source.scope);
+    let prologue = scope.extrude_prologue()?;
+    if prologue.start() != DesignExtrudeStart::ProfilePlane
+        || prologue.extent() != Some(DesignExtrudeExtent::OneSidedToFace)
+    {
+        return None;
+    }
+    let (target, outward) = limit_plane(group, source)?;
+    let profile = read.face_plane(scope, read.group(scope, DesignOperandRole::PROFILE)?)?;
+    let (origin, normal) = point_and_normal(&profile);
+    crate::design::face_resolve::parallel_vectors(outward, normal, EPS_PARALLEL)?;
+    let bare = target.vector_from(origin).dot(outward);
+    let moved = bare + offset;
+    let one_side = bare.min(moved) > EPS_TRAVEL_MM || bare.max(moved) < -EPS_TRAVEL_MM;
+    one_side.then(|| bare.signum())
 }
 
 pub(super) fn facing(

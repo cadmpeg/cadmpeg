@@ -82,11 +82,11 @@ impl Inputs<'_> {
             }
         }
         let walls = holes.into_iter().flatten().collect::<BTreeSet<_>>();
-        if walls != made || !has_the_stored_pieces(&rings, &selection.groups) {
+        if walls != made || !has_the_stored_pieces(&rings, selection) {
             return None;
         }
         let regions = rings.into_iter().map(|ring| vec![ring]).collect::<Vec<_>>();
-        holds_the_stored_loops(&regions, &selection.groups, true).then_some(Shown {
+        holds_the_stored_loops(&regions, selection, true).then_some(Shown {
             frame,
             regions,
             met: false,

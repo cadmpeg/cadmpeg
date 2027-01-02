@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read counted region selections that name an ellipse as rings of whole curves.
 
+use super::stored_rings::{Entry, Loop};
 use super::{
     resolved_sketch_profile_regions, sketch_profile_member_entity_indexed,
     DesignSketchProfileOperand,
@@ -82,6 +83,39 @@ pub(super) fn whole_curve_regions(
         }
     }
     (names_ellipse && !regions.is_empty()).then_some(regions)
+}
+
+/// The region of `loops`, when one of them names an ellipse and every entry is a
+/// whole curve. `curve` gives the curve of an entry. `None` when the curves of a
+/// loop do not close it, and for a second exterior loop.
+pub(super) fn region_of_whole_curves<'a>(
+    loops: &[Loop],
+    curve: impl Fn(&Entry) -> Option<&'a SketchEntity>,
+    tolerance: f64,
+) -> Option<SketchProfileRegion> {
+    let mut names_ellipse = false;
+    let mut exterior = None;
+    let mut holes = Vec::new();
+    for stored in loops {
+        let members = stored
+            .entries
+            .iter()
+            .map(|entry| {
+                curve(entry).filter(|curve| entry.piece == WHOLE_CURVE && !curve.construction)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        names_ellipse |= members.iter().any(|curve| is_ellipse(curve));
+        let ring = closed_ring(&members, tolerance)?;
+        if stored.outer {
+            if exterior.replace(ring).is_some() {
+                return None;
+            }
+        } else {
+            holes.push(ring);
+        }
+    }
+    let exterior = exterior.filter(|_| names_ellipse)?;
+    SketchProfileRegion::trimmed(exterior, holes).ok()
 }
 
 fn is_ellipse(entity: &SketchEntity) -> bool {

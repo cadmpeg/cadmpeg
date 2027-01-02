@@ -368,6 +368,13 @@ pub struct F3dNative {
 }
 
 impl F3dNative {
+    pub fn order_records(&self) -> crate::records::feature::derived_base::OrderRecords<'_> {
+        crate::records::feature::derived_base::OrderRecords {
+            timelines: &self.design_feature_timelines,
+            bodies: &self.design_body_bindings,
+        }
+    }
+
     fn entity_record_header_count(&self) -> usize {
         let mut parameter_records = std::collections::HashSet::new();
         let mut note = |id: &str, record_index: u32| {

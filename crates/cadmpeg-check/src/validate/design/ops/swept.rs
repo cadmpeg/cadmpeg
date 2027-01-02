@@ -294,13 +294,6 @@ fn check_controls(
 }
 
 fn check_path_extent(site: Site<'_, '_>, extent: &PathExtent, findings: &mut Vec<Finding>) {
-    for fraction in [&extent.along, &extent.against].into_iter().flatten() {
-        site.bound(findings, |values| {
-            let value = values.get(fraction)?.get();
-            (!(0.0..=1.0).contains(&value))
-                .then(|| format!("PathExtent fraction {value} lies outside [0, 1]"))
-        });
-    }
     if let (Some(along), Some(against)) = (&extent.along, &extent.against) {
         site.bound(findings, |values| {
             (values.get(along)?.get() + values.get(against)?.get() <= 0.0)

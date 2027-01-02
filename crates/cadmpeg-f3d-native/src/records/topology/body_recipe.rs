@@ -43,6 +43,10 @@ pub struct DesignBodyRecipeOperand {
     references: Vec<DesignBodyRecipeReference>,
     /// Body construction recipe contained by this operand record.
     pub recipe_id: String,
+    /// The Design links that the recipe stores before its last one, in source
+    /// order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_links: Vec<DesignBodyLink>,
     /// Unique input-state face selected by this operand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_face_slot: Option<i64>,
@@ -56,6 +60,10 @@ pub struct DesignBodyRecipeOperand {
     /// face clauses name two bodies of the input state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disputed_body_slot: Option<i64>,
+    /// The BREP stream whose history holds the resolved face and body, without
+    /// its `BREP.` prefix, where the scope's history is another one or is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_brep_source: Option<String>,
     /// The body that a `Combine` tool of another component selects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_body: Option<DesignComponentBody>,
@@ -165,10 +173,12 @@ impl DesignBodyRecipeOperand {
             }),
             references: draft.references,
             recipe_id: draft.recipe_id,
+            earlier_links: Vec::new(),
             resolved_face_slot: draft.resolved_face_slot,
             resolved_body_state_id: draft.resolved_body_state_id,
             resolved_body_slot: draft.resolved_body_slot,
             disputed_body_slot: None,
+            resolved_brep_source: None,
             component_body: None,
             resolved_body_face_slots: draft.resolved_body_face_slots,
             next_record_index: draft.next_record_index,
@@ -272,10 +282,12 @@ impl Serialize for DesignBodyRecipeOperand {
             nested_record_index: self.nested_record_index(),
             nested_record_index_offset: self.nested_record_index_offset(),
             recipe_id: &self.recipe_id,
+            earlier_links: &self.earlier_links,
             resolved_face_slot: self.resolved_face_slot,
             resolved_body_state_id: self.resolved_body_state_id,
             resolved_body_slot: self.resolved_body_slot,
             disputed_body_slot: self.disputed_body_slot,
+            resolved_brep_source: self.resolved_brep_source.as_deref(),
             component_body: self.component_body.as_ref(),
             resolved_body_face_slots: &self.resolved_body_face_slots,
             next_record_index: self.next_record_index(),
@@ -354,6 +366,10 @@ crate::wire_forms::wire_forms! {
         nested_record_index_offset: u64,
         /// Body construction recipe contained by this operand record.
         recipe_id: String => &'a str,
+        /// The Design links that the recipe stores before its last one, in
+        /// source order.
+        #[serde(default, skip_serializing_if = "<[DesignBodyLink]>::is_empty")]
+        earlier_links: Vec<DesignBodyLink> => &'a [DesignBodyLink],
         /// Unique input-state face selected by this operand.
         #[serde(default, deserialize_with = "deserialize_resolved_face_slot", skip_serializing_if = "Option::is_none")]
         resolved_face_slot: Option<i64>,
@@ -367,6 +383,10 @@ crate::wire_forms::wire_forms! {
         /// face clauses name two bodies of the input state.
         #[serde(default, deserialize_with = "deserialize_disputed_body_slot", skip_serializing_if = "Option::is_none")]
         disputed_body_slot: Option<i64>,
+        /// The BREP stream whose history holds the resolved face and body, without
+        /// its `BREP.` prefix, where the scope's history is another one or is not known.
+        #[serde(default, deserialize_with = "deserialize_resolved_brep_source", skip_serializing_if = "Option::is_none")]
+        resolved_brep_source: Option<String> => Option<&'a str>,
         /// The body that a `Combine` tool of another component selects.
         #[serde(default, deserialize_with = "deserialize_component_body", skip_serializing_if = "Option::is_none")]
         component_body: Option<DesignComponentBody> => Option<&'a DesignComponentBody>,
@@ -410,10 +430,22 @@ impl TryFrom<DesignBodyRecipeOperandWire> for DesignBodyRecipeOperand {
             next_record_index: wire.next_record_index,
             next_byte_offset: wire.next_byte_offset,
         })?;
+        operand.earlier_links = wire.earlier_links;
         operand.disputed_body_slot = wire.disputed_body_slot;
+        operand.resolved_brep_source = wire.resolved_brep_source;
         operand.component_body = wire.component_body;
         Ok(operand)
     }
+}
+
+/// One Design link of a body: a Design entity and the Design reference in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignBodyLink {
+    /// The Design entity.
+    pub design_id: String,
+    /// The Design reference.
+    pub design_reference: i64,
 }
 
 /// A body slot in the ASM history of another component.
@@ -429,6 +461,10 @@ pub struct DesignComponentBody {
     /// names none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub named_by_node: bool,
+    /// The Design links of the recipe name the body together, and the last one
+    /// names none alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named_by_chain: bool,
 }
 
 /// Construction-operand group record and member position.
@@ -569,6 +605,12 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_resolved_body_slot, i64, "resolved_body_slot");
 
 cadmpeg_core::named_optional_field!(deserialize_disputed_body_slot, i64, "disputed_body_slot");
+
+cadmpeg_core::named_optional_field!(
+    deserialize_resolved_brep_source,
+    String,
+    "resolved_brep_source"
+);
 
 cadmpeg_core::named_optional_field!(
     deserialize_component_body,

@@ -559,6 +559,7 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
                 curves: &[],
                 entities: &[],
                 placements,
+                lost: &crate::design::decode::operands::lost_references::LostReferences::default(),
             },
             &mut losses,
         );

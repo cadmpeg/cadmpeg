@@ -5,8 +5,8 @@
 
 use super::{
     face_cap, face_is_unchanged, oriented_loops, outlines_agree, parallel_plane, parallel_vectors,
-    regions_where, sample_regions, trimmed_selection, unique_state_pair_with_envelopes, Agreement,
-    Cap, HistoricalTopologyIndex, NetOutline, ParallelPlane, PlaneFrame, Sampled, Step,
+    regions_where, sample_regions, trimmed_selection, Agreement, Cap, HistoricalTopologyIndex,
+    NetOutline, ParallelPlane, PlaneFrame, Sampled, Step,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::atomic_sketch_regions;
@@ -614,9 +614,7 @@ pub(in crate::design::profile_select) fn candidate(
     {
         return Ok(None);
     }
-    let Some((before, after)) =
-        unique_state_pair_with_envelopes(resolution.histories, states.1, states.0)
-    else {
+    let Some((before, after)) = step.pair_with_envelopes() else {
         return Ok(None);
     };
     let before = &*before;
