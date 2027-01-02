@@ -75,7 +75,7 @@ mod tests {
         for start in [4u64, 5] {
             let end = start + 11;
             let json = format!(
-                r#"{{"id":"group","section_link":"section","ordinal":0,"selector":"0102","rows":[{{"timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","schema_id":0,"raw_schema_id":"00","state_ordinal":0,"raw_state_ordinal":"00","source_offset":{start},"end_offset":{end}}}],"source_entry":"om","source_offset":0,"end_offset":{end}}}"#
+                r#"{{"id":"group","section_link":"section","ordinal":0,"selector":"0102","rows":[{{"timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","schema_id":0,"raw_schema_id":"01","state_ordinal":0,"raw_state_ordinal":"01","closing_number":18,"raw_closing_number":"13","source_offset":{start},"end_offset":{end}}}],"source_entry":"om","source_offset":0,"end_offset":{end}}}"#
             );
             let group: OmOperationStateJournalGroup = serde_json::from_str(&json).unwrap();
             assert_eq!(json::to_string(&group).unwrap(), json);

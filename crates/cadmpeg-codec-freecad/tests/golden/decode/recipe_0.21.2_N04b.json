@@ -2129,7 +2129,17 @@
     "content_digest": "<elided: digest over tolerantly compared geometry>",
     "decode_digest": "f331c741bab30d717db448ef5c4749be85e09d2d5309687d5688b86ab78b99c8",
     "file_digests": {},
-    "retained_records": {},
+    "retained_records": {
+      "fcstd:file:archive-framing#0": {
+        "bytes": {
+          "data": "UEsDBBQAAAAIAMh4XF2c7iCq3gsAAFVnAAAMAAAARG9jdW1lbnQueG1sUEsDBBQAAAAIAMh4XF0O6u3cRgIAAGESAAANAAAAUGFydFNoYXBlLmJycFBLAwQUAAAACADIeFxdvxcOf6MBAACqDwAADgAAAFBhcnRTaGFwZTEuYnJwUEsDBBQAAAAIAMh4XF3lyMrkQwIAAFATAAAOAAAAUGFydFNoYXBlMi5icnBQSwMEFAAAAAgAyHhcXZYITfpNAgAALxQAAA4AAABQYXJ0U2hhcGUzLmJycFBLAQIUAxQAAAAIAMh4XF2c7iCq3gsAAFVnAAAMAAAAAAAAAAAAAAC0gQAAAABEb2N1bWVudC54bWxQSwECFAMUAAAACADIeFxdDurt3EYCAABhEgAADQAAAAAAAAAAAAAAtIEIDAAAUGFydFNoYXBlLmJycFBLAQIUAxQAAAAIAMh4XF2/Fw5/owEAAKoPAAAOAAAAAAAAAAAAAAC0gXkOAABQYXJ0U2hhcGUxLmJycFBLAQIUAxQAAAAIAMh4XF3lyMrkQwIAAFATAAAOAAAAAAAAAAAAAAC0gUgQAABQYXJ0U2hhcGUyLmJycFBLAQIUAxQAAAAIAMh4XF2WCE36TQIAAC8UAAAOAAAAAAAAAAAAAAC0gbcSAABQYXJ0U2hhcGUzLmJycFBLBQYAAAAABQAFACkBAAAwFQAAEABGcmVlQ0FEIERvY3VtZW50",
+          "kind": "inline"
+        },
+        "offset": 0,
+        "stream": "archive-framing",
+        "untyped": []
+      }
+    },
     "unrepresented": []
   }
 }

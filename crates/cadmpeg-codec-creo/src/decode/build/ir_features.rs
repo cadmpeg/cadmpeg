@@ -25,6 +25,7 @@ use super::super::feature_history::draft::{
     datum_plane_operation, schema_operation, unbounded_feature_plane_operation,
 };
 use super::super::feature_history::link::link_feature_sketch_history;
+use super::super::feature_history::mirror_copies::state_mirror_copies;
 use super::super::feature_history::named::{named_operation_with, named_or_referenced_operation};
 use super::super::feature_history::outputs::{
     feature_display_name, feature_parameters, has_rejected_state, operation_reference_name,
@@ -258,6 +259,7 @@ pub(super) fn emit_model_features(
         refresh_outputs_from(&output_index, source_carriers, &positions, refreshed)?;
         refreshed = source_carriers.features().len();
     }
+    state_mirror_copies(scan, source_carriers);
     charge_differing_names(scan, source_carriers)?;
     Ok(geometry_generator_feature_count)
 }

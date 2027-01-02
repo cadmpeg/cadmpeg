@@ -23,6 +23,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth};
 use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::report::strictness::{code_name, Strictness};
 use cadmpeg_ir::DecodeOptions;
+use cadmpeg_measure::reason::CaveatCode;
 use cadmpeg_measure::report::MeasureReport;
 use cadmpeg_measure::{MeasureError, MeasureInput, MeasureOptions, Measurer, WorkProfile};
 use cadmpeg_registry::{ForcedInput, InputCatalog};
@@ -159,6 +160,11 @@ pub(crate) fn measure(
             &selection,
             geometry_transferred,
         )?;
+        for caveat in report.caveats() {
+            if caveat.code() == CaveatCode::InstanceUnsettled {
+                eprintln!("warning: {}", caveat.message());
+            }
+        }
         for loss in report.losses() {
             eprintln!(
                 "{}: {}: {}",

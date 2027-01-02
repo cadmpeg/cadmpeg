@@ -235,7 +235,7 @@ impl CadIr {
         let active = self.active_configuration_of(&record.scope).ok()?;
         let arrangements = self
             .design
-            .arrangements_in_force(&record.scope, active)
+            .arrangements_in_force(&record.scope, active, &[])
             .ok()?;
         let chain = self.chain_of(active)?;
         let mut levels = vec![entries];

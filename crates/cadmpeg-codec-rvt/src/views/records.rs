@@ -5,6 +5,7 @@
 use crate::model::ElementSummary;
 use crate::reader::ObjectGraph;
 use crate::value::FieldValue;
+use cadmpeg_ir::math::Vector3;
 
 use super::{ViewClassHandler, ViewsData};
 
@@ -414,13 +415,13 @@ fn parse_grid_line(graph: &ObjectGraph) -> Option<GridGeometry> {
     let c0 = super::helpers::vec2(&corners[0])?;
     let c1 = super::helpers::vec2(&corners[1])?;
     let axes = [x_vec, y_vec];
-    let is_unit = |len: f64| (len - 1.0).abs() <= AXIS_TOLERANCE;
+    let is_unit = |x, y| Vector3::new(x, y, 0.0).is_unit_within(AXIS_TOLERANCE);
     let level_idx = axes
         .iter()
-        .position(|a| a[2].abs() <= AXIS_TOLERANCE && is_unit(libm::hypot(a[0], a[1])))?;
+        .position(|a| a[2].abs() <= AXIS_TOLERANCE && is_unit(a[0], a[1]))?;
     let up_idx = 1 - level_idx;
     if libm::hypot(axes[up_idx][0], axes[up_idx][1]) > AXIS_TOLERANCE
-        || !is_unit(axes[up_idx][2].abs())
+        || !is_unit(axes[up_idx][2], 0.0)
     {
         return None;
     }
@@ -459,14 +460,16 @@ fn parse_grid_arc(graph: &ObjectGraph) -> Option<GridGeometry> {
     }
     let low = super::helpers::vec2(&corners[0])?;
     let high = super::helpers::vec2(&corners[1])?;
-    let is_unit = |len: f64| (len - 1.0).abs() <= AXIS_TOLERANCE;
-    let is_level = |a: [f64; 3]| a[2].abs() <= AXIS_TOLERANCE && is_unit(libm::hypot(a[0], a[1]));
+    let is_level = |a: [f64; 3]| {
+        a[2].abs() <= AXIS_TOLERANCE && Vector3::new(a[0], a[1], 0.0).is_unit_within(AXIS_TOLERANCE)
+    };
     let sweep = high[0] - low[0];
     if !is_level(x_vec)
         || !is_level(y_vec)
         || (x_vec[0] * y_vec[0] + x_vec[1] * y_vec[1]).abs() > AXIS_TOLERANCE
         || libm::hypot(z_vec[0], z_vec[1]) > AXIS_TOLERANCE
-        || !is_unit(z_vec[2])
+        || z_vec[2] < 0.0
+        || !Vector3::new(0.0, 0.0, z_vec[2]).is_unit_within(AXIS_TOLERANCE)
         || sweep <= 0.0
         || sweep >= std::f64::consts::TAU
         || !radius_ft.is_finite()

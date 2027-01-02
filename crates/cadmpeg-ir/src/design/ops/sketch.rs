@@ -1020,6 +1020,14 @@ pub struct TextContent {
         deserialize_with = "deserialize_angle"
     )]
     pub angle: Option<Dimension<Angle>>,
+    /// The mirror of the letters, applied in place after the alignment and
+    /// before the rotation.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_mirror"
+    )]
+    pub mirror: Option<TextMirror>,
     /// The horizontal alignment against the box `horizontal_box` names.
     #[serde(
         default,
@@ -1069,6 +1077,23 @@ pub struct TextContent {
         deserialize_with = "deserialize_filled"
     )]
     pub filled: Option<Dimension<bool>>,
+}
+
+/// The mirror of a text's letters. It moves neither the text's anchor nor its
+/// layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum TextMirror {
+    /// Left and right exchange: about the line perpendicular to the baseline
+    /// through the middle of the ink's extent along the text direction.
+    Horizontal,
+    /// Top and bottom exchange: about the line parallel to the baseline,
+    /// halfway between the baseline and the cap height.
+    Vertical,
+    /// Both mirrors, a half turn in place.
+    Both,
 }
 
 /// The alignment of a text against a box.
@@ -1909,6 +1934,7 @@ cadmpeg_core::named_optional_field!(deserialize_inscribed<T>, T, "inscribed");
 cadmpeg_core::named_optional_field!(deserialize_layout<T>, T, "layout");
 cadmpeg_core::named_optional_field!(deserialize_link<T>, T, "link");
 cadmpeg_core::named_optional_field!(deserialize_magnitude<T>, T, "magnitude");
+cadmpeg_core::named_optional_field!(deserialize_mirror<T>, T, "mirror");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native<T>, T, "native");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");

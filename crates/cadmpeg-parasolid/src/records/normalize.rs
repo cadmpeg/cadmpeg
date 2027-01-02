@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::insert_unique;
+use cadmpeg_lower::joined_knots::knot_runs;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -686,28 +687,12 @@ fn compress_knots(knots: &[f64], expected_len: usize) -> Option<(Vec<f64>, Vec<u
     if knots.len() != expected_len || knots.is_empty() {
         return None;
     }
-    let mut distinct = Vec::new();
-    let mut mult = Vec::new();
-    let mut prev: Option<f64> = None;
-    for &k in knots {
-        if !k.is_finite() {
-            return None;
-        }
-        if let Some(p) = prev {
-            if k < p {
-                return None;
-            }
-            if k == p {
-                let last: &mut u16 = mult.last_mut()?;
-                *last = last.checked_add(1)?;
-                continue;
-            }
-        }
-        distinct.push(k);
-        mult.push(1_u16);
-        prev = Some(k);
+    if knots.iter().any(|knot| !knot.is_finite()) || knots.windows(2).any(|at| at[1] < at[0]) {
+        return None;
     }
-    Some((distinct, mult))
+    let (distinct, runs) = knot_runs(knots);
+    let mult = runs.into_iter().map(|run| u16::try_from(run).ok());
+    Some((distinct, mult.collect::<Option<_>>()?))
 }
 
 fn extract_cp_surface(

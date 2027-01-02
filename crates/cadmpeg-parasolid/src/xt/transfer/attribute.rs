@@ -289,6 +289,16 @@ pub fn attach_attributes(
             }
             let rows = field_rows(class_name, class, &instance.fields)?;
             let xmt = u32::from(instance.xmt);
+            if class_name == SYSTEM_COLOUR
+                && system_colour(&instance.fields).is_some_and(|(_, refused)| refused)
+            {
+                unresolved.push((
+                    stream.ordinal,
+                    AttributeUnresolved::ColourAlphaRefused {
+                        instance_offset: instance.offset,
+                    },
+                ));
+            }
             for (position, target) in targets.iter().enumerate() {
                 apply_system_attribute(ir, &positions, class_name, &instance.fields, target);
                 for row in &rows {
@@ -517,7 +527,7 @@ pub(crate) fn apply_system_attribute(
 ) {
     match class {
         SYSTEM_COLOUR => {
-            let Some(color) = system_colour(fields) else {
+            let Some((color, _)) = system_colour(fields) else {
                 return;
             };
             match target {
@@ -580,7 +590,8 @@ pub(crate) fn apply_system_attribute(
     }
 }
 
-fn system_colour(fields: &[AttributeFieldValue]) -> Option<Color> {
+/// The colour, and whether its alpha is refused.
+fn system_colour(fields: &[AttributeFieldValue]) -> Option<(Color, bool)> {
     let mut components = [0.0_f64; 4];
     let mut count = 0_usize;
     for field in fields {
@@ -599,11 +610,11 @@ fn system_colour(fields: &[AttributeFieldValue]) -> Option<Color> {
         _ => return None,
     };
     let [red, green, blue, alpha] = components;
-    Color::new(
+    Color::with_alpha_or_opaque(
         colour_component(red)?,
         colour_component(green)?,
         colour_component(blue)?,
-        colour_component(alpha)?,
+        alpha,
     )
 }
 

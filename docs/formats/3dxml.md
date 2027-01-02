@@ -13,6 +13,8 @@ A Dassault Systèmes 3DXML / 3DEXPERIENCE exchange file uses one of four contain
 
 Archive member lookup for `Manifest.xml`, `3dxc.xml`, `3DXCManifest.xml`, and the `<Root>` target is case-insensitive on ASCII names when an exact match is absent. ZIP package classification explicitly avoids colliding with rival ZIP containers carrying `manifest.xml` or XML descriptors (`DWF`/`DWFx`, `PVZ`, `SCDOC`, `F3D`, `FCStd`, and generic ZIP archives).
 
+`3dxml/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Package manifests (`Manifest.xml`, `3dxc.xml`, `3DXCManifest.xml`)
 
 `Manifest.xml` is a UTF-8 XML document rooted at `<Manifest>` (optionally declaring `xsi:noNamespaceSchemaLocation="Manifest.xsd"` or a `http://www.3ds.com/xsd/3DXC` namespace). In `.3dxc` exchange packages, a root-level `3dxc.xml`, `3DXCManifest.xml`, or `*.3dxc.xml` member may alternatively serve as the package manifest or inline package root (`<Package_3dxc>`, `<Model_3dxc>`, `<Exchange_3dxc>`, `<Briefcase_3dxc>`, or `<CAT3DXC>`).

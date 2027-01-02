@@ -146,6 +146,16 @@ fn has_companion_corroboration(path: &str) -> bool {
         || has_presentation_path_marker(path)
 }
 
+/// A model file name that the search of a reference stream gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReferenceModel {
+    pub(crate) name: String,
+    /// Present if the bytes of the name allow another start or end. Each count
+    /// inside the name gives a shorter name: the number of first characters that
+    /// it leaves out.
+    pub(crate) doubt: Option<Vec<usize>>,
+}
+
 pub(crate) struct InventorContainer<'a> {
     pub(crate) snapshot: CompoundSnapshot<'a>,
     pub(crate) rse: RseInventory<'a>,
@@ -153,8 +163,11 @@ pub(crate) struct InventorContainer<'a> {
     pub(crate) protein: ProteinState<'a>,
     pub(crate) ufrx: UfrxState<'a>,
     /// The model file names that the reference streams of a drawing or a
-    /// presentation state, each once.
-    pub(crate) reference_models: Vec<String>,
+    /// presentation give. A name occurs once with each doubt and once without.
+    pub(crate) reference_models: Vec<ReferenceModel>,
+    /// A reference stream holds a model file extension whose name the search
+    /// does not give.
+    pub(crate) unread_reference_name: bool,
     pub(crate) streams: StreamLedger<'a>,
 }
 
@@ -187,6 +200,7 @@ impl<'a> InventorContainer<'a> {
             protein,
             ufrx,
             reference_models: Vec::new(),
+            unread_reference_name: false,
             streams,
         };
         if matches!(
@@ -289,6 +303,7 @@ impl<'a> InventorContainer<'a> {
     /// `ModelReferences` and `References` streams).
     fn read_reference_models(&mut self, ctx: &DecodeContext<'a>) -> Result<(), CodecError> {
         let mut seen = BTreeSet::new();
+        let unread = &mut self.unread_reference_name;
         for entry in self.snapshot.entries() {
             let CompoundEntry::Stream(stream) = entry else {
                 continue;
@@ -298,22 +313,28 @@ impl<'a> InventorContainer<'a> {
             {
                 continue;
             }
-            let names = self.streams.read(
+            let models = self.streams.read(
                 ctx,
                 &self.snapshot,
                 stream,
                 stream_part(stream, "compound-stream"),
                 |view| {
-                    let mut names = Vec::new();
-                    for name in model_filenames(view.window()) {
-                        if seen.insert(name.to_ascii_lowercase()) {
-                            names.push(ctx.retain_text(&name, "retain Inventor reference name")?);
+                    let mut models = Vec::new();
+                    for model in model_filenames(view.window()) {
+                        let Some(model) = model else {
+                            *unread = true;
+                            continue;
+                        };
+                        if seen.insert((model.name.to_ascii_lowercase(), model.doubt.clone())) {
+                            let name =
+                                ctx.retain_text(&model.name, "retain Inventor reference name")?;
+                            models.push(ReferenceModel { name, ..model });
                         }
                     }
-                    Ok(names)
+                    Ok(models)
                 },
             )?;
-            self.reference_models.extend(names.into_iter().flatten());
+            self.reference_models.extend(models.into_iter().flatten());
         }
         Ok(())
     }
@@ -360,45 +381,87 @@ fn is_valid_path_char(ch: char) -> bool {
 }
 
 /// The model file names in the UTF-16LE text of `bytes` at each alignment,
-/// then those in its ASCII text.
-fn model_filenames(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
-    let ascii = |byte: &u8| Some(char::from(*byte)).filter(|ch| is_valid_path_char(*ch));
-    let unit = move |[low, high]: &[u8; 2]| ascii(low).filter(|_| *high == 0);
+/// then those in its ASCII text. `None` is an extension whose name is not given.
+fn model_filenames(bytes: &[u8]) -> impl Iterator<Item = Option<ReferenceModel>> + '_ {
     [0_usize, 1]
         .into_iter()
         .flat_map(move |alignment| {
             let (pairs, _) = bytes.get(alignment..).unwrap_or(&[]).as_chunks::<2>();
-            pairs
-                .split(move |pair| unit(pair).is_none())
-                .filter_map(move |run| model_filename(run, unit))
+            names_in(pairs, |[low, high]| (*high == 0).then_some(*low))
         })
-        .chain(
-            bytes
-                .split(move |byte| ascii(byte).is_none())
-                .filter_map(move |run| model_filename(run, ascii)),
-        )
+        .chain(names_in(bytes, |byte| Some(*byte)))
 }
 
-/// The text of `run` without outer spaces, if it is a model file name.
-fn model_filename<T>(run: &[T], read: impl Fn(&T) -> Option<char>) -> Option<String> {
-    let inner = |item: &T| read(item).is_some_and(|ch| ch != ' ');
-    let start = run.iter().position(inner)?;
-    let last = run.iter().rposition(inner)?;
-    let (stem, extension) = run.get(start..=last)?.split_last_chunk::<4>()?;
-    let extension = extension.iter().filter_map(&read).collect::<String>();
-    if stem.is_empty()
-        || ![".ipt", ".iam", ".ipn", ".idw"]
-            .iter()
-            .any(|known| extension.eq_ignore_ascii_case(known))
-    {
-        return None;
-    }
-    Some(
-        stem.iter()
-            .filter_map(read)
-            .chain(extension.chars())
-            .collect(),
-    )
+/// The model file names in the runs of path characters in `units`. `latin` reads
+/// a unit below 256. A name has no doubt if no path can hold the units beside
+/// its run and no character of it counts the rest of the run.
+fn names_in<'a, T>(
+    units: &'a [T],
+    latin: impl Fn(&T) -> Option<u8> + Copy + 'a,
+) -> impl Iterator<Item = Option<ReferenceModel>> + 'a {
+    let read = move |unit: &T| {
+        latin(unit)
+            .map(char::from)
+            .filter(|ch| is_valid_path_char(*ch))
+    };
+    let fits_path =
+        move |unit: &T| latin(unit).is_none_or(|byte| byte >= b' ' && !b"\"*<>?|".contains(&byte));
+    let mut before = None;
+    units
+        .split_inclusive(move |unit| read(unit).is_none())
+        .filter_map(move |piece| {
+            let after = piece.last().filter(|unit| read(unit).is_none());
+            let cut_before = std::mem::replace(&mut before, after).is_some_and(fits_path);
+            if !piece.iter().any(|unit| latin(unit) == Some(b'.')) {
+                return None;
+            }
+            let text: String = piece.iter().filter_map(read).collect();
+            let name = text.trim_matches(' ');
+            let (mut is_name, mut unread) = (false, false);
+            for (start, _) in name.match_indices('.') {
+                let extension = name.get(start..).and_then(|rest| rest.split_at_checked(4));
+                let Some((extension, next)) = extension else {
+                    continue;
+                };
+                if is_model_extension(extension) && (start > 0 || cut_before) {
+                    is_name = next.is_empty() && start > 0;
+                    let number = next.strip_prefix(':').unwrap_or_default();
+                    let label = number.starts_with(|ch: char| ch.is_ascii_digit());
+                    unread |= !is_name && !label;
+                }
+            }
+            let model = is_name.then(|| {
+                let spaces = text.bytes().rev().take_while(|byte| *byte == b' ');
+                let nul = after.and_then(latin).filter(|byte| *byte == 0);
+                let tail = spaces.chain(nul).count();
+                let mut shorter: Vec<_> = name
+                    .bytes()
+                    .enumerate()
+                    .filter_map(|(index, count)| {
+                        let (_, rest) = name.split_at_checked(index.checked_add(1)?)?;
+                        let extra = usize::from(count).checked_sub(rest.len())?;
+                        let reading = rest.trim_start();
+                        (extra <= tail && reading.len() > 4)
+                            .then(|| name.len().checked_sub(reading.len()))?
+                    })
+                    .collect();
+                shorter.dedup();
+                let doubtful = cut_before || after.is_some_and(fits_path) || !shorter.is_empty();
+                ReferenceModel {
+                    name: name.to_owned(),
+                    doubt: doubtful.then_some(shorter),
+                }
+            });
+            Some([unread.then_some(None), model.map(Some)])
+        })
+        .flatten()
+        .flatten()
+}
+
+fn is_model_extension(text: &str) -> bool {
+    [".ipt", ".iam", ".ipn", ".idw"]
+        .iter()
+        .any(|known| text.eq_ignore_ascii_case(known))
 }
 
 pub(crate) fn deviation_losses(
