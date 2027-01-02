@@ -469,7 +469,7 @@ fn truncations_and_session_limits_behave_safely() {
     }
 
     let mut strict = DecodeOptions::default();
-    strict.limits.max_input_bytes = 0;
+    strict.policy.limits.max_input_bytes = 0;
     let err = QifCodec
         .decode(&mut Cursor::new(full), &strict)
         .expect_err("max_input_bytes=0 must refuse");

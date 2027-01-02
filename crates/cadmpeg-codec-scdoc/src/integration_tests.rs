@@ -319,7 +319,7 @@ fn truncations_and_part_limit_refusals_isolate_cleanly() {
 
     // Tight per-expand limit isolates the XML member instead of aborting the whole archive.
     let mut part_opts = decode_options(DecodeDepth::Design);
-    part_opts.limits.max_decompressed_bytes_per_expand = 1;
+    part_opts.policy.limits.max_decompressed_bytes_per_expand = 1;
     let part_res = ScdocCodec.decode(&mut Cursor::new(&full), &part_opts);
     assert!(
         part_res.is_ok()
@@ -330,7 +330,7 @@ fn truncations_and_part_limit_refusals_isolate_cleanly() {
     );
 
     let mut session_opts = decode_options(DecodeDepth::Design);
-    session_opts.limits.max_input_bytes = 0;
+    session_opts.policy.limits.max_input_bytes = 0;
     let err = ScdocCodec
         .decode(&mut Cursor::new(&full), &session_opts)
         .expect_err("max_input_bytes=0 must refuse");

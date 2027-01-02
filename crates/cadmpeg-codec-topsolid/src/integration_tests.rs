@@ -598,7 +598,7 @@ fn truncations_and_limit_scopes_behave_safely() {
     }
 
     let mut session_opts = DecodeOptions::default();
-    session_opts.limits.max_input_bytes = 0;
+    session_opts.policy.limits.max_input_bytes = 0;
     let err = TopSolidCodec
         .decode(&mut Cursor::new(&full), &session_opts)
         .expect_err("max_input_bytes=0 must refuse");
