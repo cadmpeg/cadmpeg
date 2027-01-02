@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ASCON KOMPAS-3D L0 CADIR v11 decode: metadata projection, external
 //! assembly/drawing references, drawing sheet stubs, and explicit typed losses.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::text::file_name;
 use std::collections::BTreeMap;
@@ -457,7 +464,7 @@ fn emit_drawings(
     if sheets.is_empty() {
         return Ok(());
     }
-    let mut sheet_refs = Vec::with_capacity(sheets.len());
+    let mut sheet_refs = Vec::new();
     for (idx, name) in sheets.iter().enumerate() {
         ctx.charge_entities(1, "admit KOMPAS drawing sheet")?;
         let id = DrawingId::compose(
@@ -468,11 +475,9 @@ fn emit_drawings(
         drawing.name = Some(name.clone());
         drawing.unstated = Some(Unstated::Members);
         ir.model.drawings.push(drawing);
-        let number = idx
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("KOMPAS drawing sheet index overflow"))?;
+        let number = idx.checked_add(1);
         sheet_refs.push(SetSheet {
-            number: NonBlankString::new(number.to_string()),
+            number: number.and_then(|n| NonBlankString::new(n.to_string())),
             ..SetSheet::new(id)
         });
     }

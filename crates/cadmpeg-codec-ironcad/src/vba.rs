@@ -2,6 +2,8 @@
 //! The VBA project of a scene (`ironcad.md` §1.8).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::text::hex_bytes;
 use std::collections::BTreeMap;
@@ -446,7 +448,7 @@ fn decrypt(stored: &str, key: u8) -> Option<Vec<u8>> {
     }
     let mut plain_before = key;
     let mut stored_before = [version, stored_key];
-    let mut plain = Vec::with_capacity(payload.len());
+    let mut plain = Vec::new();
     for &byte in payload {
         // wrapping-exception: MS-OVBA §2.4.3.3 adds the two key bytes modulo 2^8
         plain_before = byte ^ stored_before[0].wrapping_add(plain_before);
@@ -542,7 +544,7 @@ fn inflate_chunk(container: &[u8]) -> Option<Vec<u8>> {
     {
         return None;
     }
-    let mut out = Vec::with_capacity(CHUNK);
+    let mut out = Vec::new();
     while !cursor.is_empty() {
         let flags = cursor.u8()?;
         for bit in 0_u32..8 {

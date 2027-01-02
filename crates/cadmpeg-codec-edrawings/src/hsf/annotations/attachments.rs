@@ -10,6 +10,8 @@
 //! `annotation.markups-dropped` loss.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::text::file_name;
@@ -131,7 +133,7 @@ pub(crate) fn apply_package_extras<'a>(
     let mut dropped = Vec::new();
     let mut next_preview = 0_usize;
     for name in preview_names {
-        match archive.open(ctx, name) {
+        match ctx.run_part(|| archive.open(ctx, name))? {
             Ok(view) => {
                 match push_asset(ctx, ir, &mut next_preview, "preview", name, view.window())? {
                     PushOutcome::Stored(_) => {}
@@ -145,7 +147,6 @@ pub(crate) fn apply_package_extras<'a>(
                     }
                 }
             }
-            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => dropped.push(format!("package preview {name} unreadable ({error})")),
         }
     }
@@ -160,8 +161,7 @@ pub(crate) fn apply_package_extras<'a>(
             }
             None
         }
-        Some(xml_entry) => match archive.open(ctx, &xml_entry.name) {
-            Err(error) if error.is_fatal() => return Err(error),
+        Some(xml_entry) => match ctx.run_part(|| archive.open(ctx, &xml_entry.name))? {
             Err(error) => {
                 dropped.push(format!(
                     "the attachment manifest could not be read ({error})"
@@ -203,8 +203,8 @@ pub(crate) fn apply_package_extras<'a>(
     };
     if let Some(decls) = decls {
         let nested = if let Some(zip_entry) = archive.entry(ATTACHMENTS_ZIP) {
-            match archive.open(ctx, &zip_entry.name) {
-                Ok(view) => match ArchiveSnapshot::new(ctx, view) {
+            match ctx.run_part(|| archive.open(ctx, &zip_entry.name))? {
+                Ok(view) => match ctx.run_part(|| ArchiveSnapshot::new(ctx, view))? {
                     Ok(snapshot) => {
                         losses.extend(snapshot.recovery_note().map(|note| {
                             EdrawingsLossCode::ContainerDirectoryRecovered
@@ -212,13 +212,11 @@ pub(crate) fn apply_package_extras<'a>(
                         }));
                         Some(snapshot)
                     }
-                    Err(error) if error.is_fatal() => return Err(error),
                     Err(error) => {
                         dropped.push(format!("archive unreadable ({error})"));
                         None
                     }
                 },
-                Err(error) if error.is_fatal() => return Err(error),
                 Err(error) => {
                     dropped.push(format!("archive unreadable ({error})"));
                     None
@@ -285,9 +283,8 @@ pub(crate) fn apply_package_extras<'a>(
                     }
                 };
                 let size = entry.uncompressed_size;
-                let view = match nested_zip.open(ctx, &entry.name) {
+                let view = match ctx.run_part(|| nested_zip.open(ctx, &entry.name))? {
                     Ok(view) => view,
-                    Err(error) if error.is_fatal() => return Err(error),
                     Err(error) => {
                         record_decl_metadata(
                             ir,
@@ -349,7 +346,7 @@ pub(crate) fn apply_package_extras<'a>(
                 match lookup {
                     Lookup::Found(preview_entry) => {
                         matched_previews.insert(preview_entry.name.as_str());
-                        match archive.open(ctx, &preview_entry.name) {
+                        match ctx.run_part(|| archive.open(ctx, &preview_entry.name))? {
                             Ok(view) => {
                                 match push_asset(
                                     ctx,
@@ -371,7 +368,6 @@ pub(crate) fn apply_package_extras<'a>(
                                     }
                                 }
                             }
-                            Err(error) if error.is_fatal() => return Err(error),
                             Err(error) => {
                                 dropped.push(format!(
                                     "attachment {index} preview unreadable ({error})"
@@ -515,9 +511,8 @@ fn parse_attachments_xml(
     ctx: &DecodeContext<'_>,
     xml: &str,
 ) -> Result<Result<Vec<AttachmentDecl>, String>, CodecError> {
-    let document = match ctx.parse_xml(xml, "eDrawings attachments.xml") {
+    let document = match ctx.run_part(|| ctx.parse_xml(xml, "eDrawings attachments.xml"))? {
         Ok(document) => document,
-        Err(error) if error.is_fatal() => return Err(error),
         Err(error) => return Ok(Err(error.to_string())),
     };
     let root = document.root_element();

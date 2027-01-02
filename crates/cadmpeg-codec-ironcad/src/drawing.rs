@@ -2,6 +2,8 @@
 //! `IronCAD` 2D drawing (`.icd`) container inspection and metadata decode.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -317,16 +319,20 @@ fn collect_ascii_runs(bytes: &[u8], out: &mut Vec<String>) {
             }
         } else if let Some(begin) = start.take() {
             if idx.checked_sub(begin).is_some_and(|len| len >= 4) {
-                if let Ok(text) = std::str::from_utf8(&bytes[begin..idx]) {
-                    out.push(text.to_owned());
+                if let Some(slice) = bytes.get(begin..idx) {
+                    if let Ok(text) = std::str::from_utf8(slice) {
+                        out.push(text.to_owned());
+                    }
                 }
             }
         }
     }
     if let Some(begin) = start {
         if bytes.len().checked_sub(begin).is_some_and(|len| len >= 4) {
-            if let Ok(text) = std::str::from_utf8(&bytes[begin..]) {
-                out.push(text.to_owned());
+            if let Some(slice) = bytes.get(begin..) {
+                if let Ok(text) = std::str::from_utf8(slice) {
+                    out.push(text.to_owned());
+                }
             }
         }
     }
@@ -360,7 +366,7 @@ fn collect_utf16le_runs(bytes: &[u8], out: &mut Vec<String>) {
 fn extract_ics_references(text: &str, scan: &mut DrawingScan) {
     let lower = text.to_ascii_lowercase();
     let mut search = 0_usize;
-    while let Some(pos) = lower[search..].find(".ics") {
+    while let Some(pos) = lower.get(search..).and_then(|tail| tail.find(".ics")) {
         let Some(ext_start) = search.checked_add(pos) else {
             break;
         };
@@ -372,19 +378,21 @@ fn extract_ics_references(text: &str, scan: &mut DrawingScan) {
             .get(ext_end)
             .is_none_or(|b| !b.is_ascii_alphanumeric() && *b != b'_' && *b != b'-');
         if boundary_ok {
-            let prefix = &text[..ext_start];
-            let start = prefix
-                .rfind(|ch: char| {
-                    matches!(
-                        ch,
-                        '"' | '\'' | '<' | '>' | '|' | ';' | ',' | '?' | '*' | '\t'
-                    )
-                })
-                .map_or(0, |idx| idx.checked_add(1).unwrap_or(prefix.len()));
-            let candidate = text[start..ext_end].trim();
-            let candidate = trim_leading_label(candidate);
-            if is_plausible_ics_path(candidate) {
-                scan.push_scene(candidate);
+            if let Some(prefix) = text.get(..ext_start) {
+                let start = prefix
+                    .rfind(|ch: char| {
+                        matches!(
+                            ch,
+                            '"' | '\'' | '<' | '>' | '|' | ';' | ',' | '?' | '*' | '\t'
+                        )
+                    })
+                    .map_or(0, |idx| idx.checked_add(1).unwrap_or(prefix.len()));
+                if let Some(candidate) = text.get(start..ext_end) {
+                    let candidate = trim_leading_label(candidate.trim());
+                    if is_plausible_ics_path(candidate) {
+                        scan.push_scene(candidate);
+                    }
+                }
             }
         }
         search = ext_end;
@@ -457,7 +465,8 @@ fn is_named_view(text: &str) -> bool {
 fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let head = text.get(..prefix.len())?;
     head.eq_ignore_ascii_case(prefix)
-        .then(|| &text[prefix.len()..])
+        .then(|| text.get(prefix.len()..))
+        .flatten()
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
@@ -541,7 +550,7 @@ fn emit_drawings(
     if sheets.is_empty() {
         return Ok(());
     }
-    let mut sheet_refs = Vec::with_capacity(sheets.len());
+    let mut sheet_refs = Vec::new();
     for (idx, name) in sheets.iter().enumerate() {
         ctx.charge_entities(1, "admit IronCAD drawing sheet")?;
         let id = drawing_id("sheet", idx);

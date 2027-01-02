@@ -2,6 +2,8 @@
 //! Bounded helpers for inspecting embedded ACIS SAT and binary SAB payloads.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::text::{hex_byte, hex_number};
 
@@ -81,7 +83,10 @@ pub(crate) fn decode_hex_prefix(
         if out.len() >= max_bytes {
             break;
         }
-        out.push(hex_byte([pair[0], pair[1]]).ok_or(HexError::InvalidDigit)?);
+        let [high, low] = *pair else {
+            break;
+        };
+        out.push(hex_byte([high, low]).ok_or(HexError::InvalidDigit)?);
     }
     if total > max_bytes && out.len() == max_bytes {
         return Ok(total);

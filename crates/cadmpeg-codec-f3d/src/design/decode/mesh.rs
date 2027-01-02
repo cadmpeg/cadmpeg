@@ -6,6 +6,7 @@
 //! optional texture resources, and Scene state ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod frames;
 
@@ -1114,7 +1115,10 @@ fn read_guid_keyed_table<T>(
     else {
         return Ok(None);
     };
-    let mut entries = Vec::with_capacity(count);
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::malformed("mesh resource table allocation failed"))?;
     let mut keys = HashSet::with_capacity(count);
     for ordinal in 0..count {
         let Some((resource_guid, end)) = lp_ascii_strict(record, *at, 36..=36) else {

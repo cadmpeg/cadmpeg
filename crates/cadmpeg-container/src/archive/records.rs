@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records of a ZIP, each read from its first byte.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::ops::{Deref, Range};
 
@@ -119,7 +120,7 @@ pub(crate) struct MemberExtent {
 impl CentralHeader {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, *b"PK\x01\x02", central_header::LEN)?;
-        let member = MemberHeader::read(&record[2..], central_header::LEN)?;
+        let member = MemberHeader::read(record.get(2..)?, central_header::LEN)?;
         let comment_length = View::u16_le_at(record, central_header::COMMENT_LENGTH)?;
         let record_len = member.extra_end.checked_add(usize::from(comment_length))?;
         Some(Self {

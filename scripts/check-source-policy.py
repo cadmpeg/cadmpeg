@@ -3107,6 +3107,8 @@ def check_source(
 
 
 ARITHMETIC_BOUNDARIES_PATH = "docs/arithmetic-boundaries.toml"
+ALLOCATION_BOUNDARIES_PATH = "docs/allocation-boundaries.toml"
+INDEXING_BOUNDARIES_PATH = "docs/indexing-boundaries.toml"
 UNCHECKED_INTEGER_METHOD_HINT = re.compile(
     r"\b(?:pow|next_power_of_two|next_multiple_of|div_euclid|rem_euclid|div_ceil)\b"
 )
@@ -3213,7 +3215,13 @@ def _split_top_level_tokens(words: list[str], pairs: dict[int, int], start: int,
     return items
 
 
-def _enables_arithmetic_side_effects(words: list[str], pairs: dict[int, int], start: int, end: int) -> bool:
+def _enables_clippy_lint(
+    words: list[str],
+    pairs: dict[int, int],
+    start: int,
+    end: int,
+    lint_name: str,
+) -> bool:
     for item_start, item_end in _split_top_level_tokens(words, pairs, start, end):
         if item_end - item_start < 4 or words[item_start + 1] != "(" or (item_start + 1) not in pairs:
             continue
@@ -3224,20 +3232,20 @@ def _enables_arithmetic_side_effects(words: list[str], pairs: dict[int, int], st
         directive = words[item_start]
         if directive in {"warn", "deny", "forbid"}:
             for lint_start, lint_end in _split_top_level_tokens(words, pairs, arg_open + 1, arg_close):
-                if words[lint_start:lint_end] == ["clippy", "::", "arithmetic_side_effects"]:
+                if words[lint_start:lint_end] == ["clippy", "::", lint_name]:
                     return True
         elif directive == "cfg_attr":
             parts = _split_top_level_tokens(words, pairs, arg_open + 1, arg_close)
             if len(parts) >= 2 and words[parts[0][0]:parts[0][1]] == ["not", "(", "test", ")"]:
-                if any(_enables_arithmetic_side_effects(words, pairs, sub_start, sub_end)
+                if any(_enables_clippy_lint(words, pairs, sub_start, sub_end, lint_name)
                        for sub_start, sub_end in parts[1:]):
                     return True
     return False
 
 
-def has_arithmetic_side_effects_attr(code: str) -> bool:
-    """True when a top-level inner attribute enables `clippy::arithmetic_side_effects` in production."""
-    if "arithmetic_side_effects" not in code or "#" not in code:
+def has_clippy_lint_attr(code: str, lint_name: str) -> bool:
+    """True when a top-level inner attribute enables `clippy::<lint_name>` in production."""
+    if lint_name not in code or "#" not in code:
         return False
     cursor = 0
     while match := ANY_ATTRIBUTE.search(code, cursor):
@@ -3253,34 +3261,34 @@ def has_arithmetic_side_effects_attr(code: str) -> bool:
         inner = code[start + 1:start + 2] == "!" or (
             code[start + 1:start + 2].isspace() and attr_body.lstrip()[1:].lstrip().startswith("!")
         )
-        if not inner or "arithmetic_side_effects" not in attr_body:
+        if not inner or lint_name not in attr_body:
             continue
         tokens, pairs, _ = evaluation_tokens(attr_body)
         words = [token[0] for token in tokens]
         opening = 2
         if words[opening:opening + 1] != ["["] or opening not in pairs:
             continue
-        if _enables_arithmetic_side_effects(words, pairs, opening + 1, pairs[opening]):
+        if _enables_clippy_lint(words, pairs, opening + 1, pairs[opening], lint_name):
             return True
     return False
 
 
-def _load_arithmetic_boundaries() -> tuple[list[tuple[str, Path]], list[Finding]]:
-    """Validate `docs/arithmetic-boundaries.toml` and return `(crate, module_path)` pairs."""
-    manifest = ROOT / ARITHMETIC_BOUNDARIES_PATH
+def _load_boundary_manifest(rule_id: str, manifest_path: str) -> tuple[list[tuple[str, Path]], list[Finding]]:
+    """Validate a boundary ratchet TOML manifest and return `(crate, module_path)` pairs."""
+    manifest = ROOT / manifest_path
     if not manifest.is_file():
         return [], []
     text = manifest.read_text(encoding="utf-8", errors="replace")
     findings: list[Finding] = []
 
     def report(line: int, message: str) -> None:
-        findings.append(Finding("arithmetic_boundaries", ARITHMETIC_BOUNDARIES_PATH, line, message))
+        findings.append(Finding(rule_id, manifest_path, line, message))
 
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         match = re.search(r"at line (\d+)", str(exc))
-        report(int(match[1]) if match else 1, f"Invalid TOML in {ARITHMETIC_BOUNDARIES_PATH}: {exc}.")
+        report(int(match[1]) if match else 1, f"Invalid TOML in {manifest_path}: {exc}.")
         return [], findings
 
     require_all = data.get("require_all_crates")
@@ -3294,7 +3302,7 @@ def _load_arithmetic_boundaries() -> tuple[list[tuple[str, Path]], list[Finding]
         for prev, curr in zip(crate_keys, crate_keys[1:]):
             if curr < prev:
                 report(_toml_line(text, f"[{curr}]"),
-                       f"Crate tables in {ARITHMETIC_BOUNDARIES_PATH} must be sorted; `{curr}` appears after `{prev}`.")
+                       f"Crate tables in {manifest_path} must be sorted; `{curr}` appears after `{prev}`.")
                 break
 
     listed_modules: list[tuple[str, Path]] = []
@@ -3360,28 +3368,73 @@ def _load_arithmetic_boundaries() -> tuple[list[tuple[str, Path]], list[Finding]
     if require_all:
         production_crates = set(crates) - {"cadmpeg-test-support"}
         for missing in sorted(production_crates - seen_crates):
-            report(1, f"Workspace crate `{missing}` is missing from {ARITHMETIC_BOUNDARIES_PATH}; add `modules` or `exempt`.")
+            report(1, f"Workspace crate `{missing}` is missing from {manifest_path}; add `modules` or `exempt`.")
 
     return listed_modules, findings
 
 
-def scan_arithmetic_boundaries(sources: dict[Path, str]) -> list[Finding]:
-    """Validate `docs/arithmetic-boundaries.toml` and module lint attributes."""
-    listed_modules, findings = _load_arithmetic_boundaries()
+def _load_arithmetic_boundaries() -> tuple[list[tuple[str, Path]], list[Finding]]:
+    """Validate `docs/arithmetic-boundaries.toml` and return `(crate, module_path)` pairs."""
+    return _load_boundary_manifest("arithmetic_boundaries", ARITHMETIC_BOUNDARIES_PATH)
+
+
+def scan_boundary_manifest(
+    sources: dict[Path, str],
+    *,
+    rule_id: str,
+    manifest_path: str,
+    lint_name: str,
+    label: str,
+) -> list[Finding]:
+    """Validate a boundary ratchet TOML manifest and module lint attributes."""
+    listed_modules, findings = _load_boundary_manifest(rule_id, manifest_path)
     for _, module_path in listed_modules:
         source = sources.get(module_path)
         if source is None:
             source = module_path.read_text(encoding="utf-8", errors="replace")
         code, _ = production_source(source)
-        if not has_arithmetic_side_effects_attr(code):
+        if not has_clippy_lint_attr(code, lint_name):
             findings.append(Finding(
-                "arithmetic_boundaries",
+                rule_id,
                 relative_path(module_path),
                 1,
-                "Enforced arithmetic boundary module must enable `clippy::arithmetic_side_effects` in production "
-                "with a top-level `#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]`, `#![warn(...)]`, or `#![deny(...)]` attribute.",
+                f"Enforced {label} module must enable `clippy::{lint_name}` in production "
+                f"with a top-level `#![cfg_attr(not(test), deny(clippy::{lint_name}))]`, `#![warn(...)]`, or `#![deny(...)]` attribute.",
             ))
     return findings
+
+
+def scan_arithmetic_boundaries(sources: dict[Path, str]) -> list[Finding]:
+    """Validate `docs/arithmetic-boundaries.toml` and module lint attributes."""
+    return scan_boundary_manifest(
+        sources,
+        rule_id="arithmetic_boundaries",
+        manifest_path=ARITHMETIC_BOUNDARIES_PATH,
+        lint_name="arithmetic_side_effects",
+        label="arithmetic boundary",
+    )
+
+
+def scan_allocation_boundaries(sources: dict[Path, str]) -> list[Finding]:
+    """Validate `docs/allocation-boundaries.toml` and module lint attributes."""
+    return scan_boundary_manifest(
+        sources,
+        rule_id="allocation_boundaries",
+        manifest_path=ALLOCATION_BOUNDARIES_PATH,
+        lint_name="disallowed_methods",
+        label="allocation boundary",
+    )
+
+
+def scan_indexing_boundaries(sources: dict[Path, str]) -> list[Finding]:
+    """Validate `docs/indexing-boundaries.toml` and module lint attributes."""
+    return scan_boundary_manifest(
+        sources,
+        rule_id="indexing_boundaries",
+        manifest_path=INDEXING_BOUNDARIES_PATH,
+        lint_name="indexing_slicing",
+        label="indexing boundary",
+    )
 
 
 def _strip_outer_parens(expr: str) -> str:
@@ -3509,6 +3562,8 @@ SOURCE_SCANS = {
     "json_writes": lambda sources: scan_json_writes(sources),
     "codec_dependency": lambda sources: scan_codec_dependency(),
     "arithmetic_boundaries": lambda sources: scan_arithmetic_boundaries(sources),
+    "allocation_boundaries": lambda sources: scan_allocation_boundaries(sources),
+    "indexing_boundaries": lambda sources: scan_indexing_boundaries(sources),
     "unchecked_integer_method": lambda sources: scan_unchecked_integer_methods(sources),
 }
 _TASK_SOURCES: dict[Path, str] = {}

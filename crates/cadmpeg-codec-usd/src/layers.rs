@@ -4,6 +4,8 @@
 //! (spec §8.4).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::text::split_path;
 use std::collections::BTreeMap;
@@ -64,8 +66,8 @@ impl<'a> Layers<'a> {
         }
     }
 
-    pub(crate) fn root(&self) -> &Layer {
-        &self.all[0].layer
+    pub(crate) fn root(&self) -> Option<&Layer> {
+        self.all.first().map(|loaded| &loaded.layer)
     }
 
     pub(crate) fn texture(
@@ -248,9 +250,8 @@ fn open<'a>(
     asset: &str,
 ) -> Result<Result<Named<'a>, String>, CodecError> {
     if let Some((index, package, name)) = member(packages, from, asset) {
-        let view = match package.snapshot.open(ctx, &name) {
+        let view = match ctx.run_part(|| package.snapshot.open(ctx, &name))? {
             Ok(view) => view,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => return Ok(Err(error.to_string())),
         };
         return Ok(Ok(Named {
@@ -282,14 +283,23 @@ pub(crate) fn load<'a>(
     let mut packages: Vec<Package<'a>> = Vec::new();
     let mut by_id: BTreeMap<String, usize> = BTreeMap::new();
     if let Some(root_id) = ctx.root_companion_id() {
-        layers.all[0].id = Some(root_id.clone());
+        if let Some(first) = layers.all.first_mut() {
+            first.id = Some(root_id.clone());
+        }
         by_id.insert(root_id, 0);
     }
     if let Some(package) = package {
-        layers.all[0].member = Some((0, package.root_name.clone()));
-        let root_id = member_id(&layers.all[0], &package.root_name);
-        layers.all[0].id.get_or_insert_with(|| root_id.clone());
-        by_id.insert(root_id, 0);
+        let root_id = if let Some(first) = layers.all.first_mut() {
+            first.member = Some((0, package.root_name.clone()));
+            let id = member_id(first, &package.root_name);
+            first.id.get_or_insert_with(|| id.clone());
+            Some(id)
+        } else {
+            None
+        };
+        if let Some(root_id) = root_id {
+            by_id.insert(root_id, 0);
+        }
         packages.push(package);
     }
     let mut assets = Vec::new();
@@ -329,9 +339,10 @@ pub(crate) fn load<'a>(
                 resolved.insert(asset, *index);
                 continue;
             }
-            let mut source = match crate::usdz::source::source(ctx, named.view, Some(&asset)) {
+            let mut source = match ctx
+                .run_part(|| crate::usdz::source::source(ctx, named.view, Some(&asset)))?
+            {
                 Ok(source) => source,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
                     layers.unavailable.insert(asset, error.to_string());
                     continue;
@@ -343,9 +354,10 @@ pub(crate) fn load<'a>(
                 (None, Some((_, name))) => name.clone(),
                 (None, None) => asset.clone(),
             };
-            let layer = match crate::usdz::source::parse(ctx, &mut source, Some(stream)) {
+            let layer = match ctx
+                .run_part(|| crate::usdz::source::parse(ctx, &mut source, Some(stream)))?
+            {
                 Ok(layer) => layer,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
                     layers.unavailable.insert(asset, error.to_string());
                     continue;

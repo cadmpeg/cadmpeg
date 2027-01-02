@@ -487,7 +487,8 @@ pub(crate) fn build<'a>(
     builder.ir.finalize();
     let layer_keys: BTreeSet<&str> = layers
         .root()
-        .metadata
+        .map(|root| root.metadata.as_slice())
+        .unwrap_or_default()
         .iter()
         .map(|item| item.key.as_str())
         .filter(|key| !LAYER_KEYS_READ.contains(key))
@@ -1526,7 +1527,10 @@ impl Builder<'_, '_, '_, '_> {
                         package,
                         name: member,
                         ..
-                    } => match package.snapshot.open(self.ctx, &member) {
+                    } => match self
+                        .ctx
+                        .run_part(|| package.snapshot.open(self.ctx, &member))?
+                    {
                         Ok(view) => Asset::embed(
                             self.ctx,
                             "retain USD texture image",
@@ -1535,7 +1539,6 @@ impl Builder<'_, '_, '_, '_> {
                             media_type,
                             view.window(),
                         )?,
-                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                         Err(error) => {
                             self.tallies.given_up.push(GivenUpRecord::new(
                                 &asset,

@@ -113,12 +113,18 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     };
     let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c")
         && marker_at.is_some_and(|at| r.eq(at, &header::MARKER_VALUE));
+    let around = r.last_class().is_some_and(|c| &*c == "moLoopRef_c")
+        && marker_at.is_some_and(|at| r.eq(at, &header::MARKER_VALUE));
     let [mut from, _] = r.hop_marks();
     let result = ref_inner(r, &mut from);
     if edge && result.is_ok() {
         let marker = marker_at.ok_or_else(|| bad("edge ref marker offset"))?;
         let entries = marker_count(r.b, marker).ok_or_else(|| bad("edge ref count"))?;
         r.note_edge_ref(marker, entries, from);
+    }
+    if let (true, true, Some(marker)) = (around, result.is_ok(), marker_at) {
+        let entries = marker_count(r.b, marker).ok_or_else(|| bad("loop ref count"))?;
+        r.note_loop_ref(marker, entries, from);
     }
     if pushed {
         r.end_face_ref(result.is_ok());

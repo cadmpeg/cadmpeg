@@ -2,6 +2,8 @@
 //! The `Image Data` stream (`ironcad.md` §1.6).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -107,7 +109,7 @@ pub(crate) fn project(
             return Ok(Ok(()));
         }
         let mut total_bytes = 0_u64;
-        let mut bmp_sizes = Vec::with_capacity(images.len());
+        let mut bmp_sizes = Vec::new();
         for image in &images {
             let Some(size) = bmp_size(image.width, image.height) else {
                 return Ok(Err("an image bitmap size overflows".to_owned()));
@@ -254,15 +256,28 @@ fn encode_bmp24(
         .ok_or_else(|| CodecError::Malformed("image source stride overflows".into()))?;
 
     let mut out = ctx.alloc_filled(total_size, 0_u8, "IronCAD image bitmap")?;
-    out[0..2].copy_from_slice(b"BM");
-    out[2..6].copy_from_slice(&file_size_u32.to_le_bytes());
-    out[10..14].copy_from_slice(&u32::try_from(BMP_HEADER_LEN).unwrap_or(54).to_le_bytes());
-    out[14..18].copy_from_slice(&40_u32.to_le_bytes());
-    out[18..22].copy_from_slice(&width_i32.to_le_bytes());
-    out[22..26].copy_from_slice(&height_i32.to_le_bytes());
-    out[26..28].copy_from_slice(&1_u16.to_le_bytes());
-    out[28..30].copy_from_slice(&24_u16.to_le_bytes());
-    out[34..38].copy_from_slice(&image_size_u32.to_le_bytes());
+    let write_field = |buf: &mut [u8], start: usize, src: &[u8]| -> Result<(), CodecError> {
+        let end = start
+            .checked_add(src.len())
+            .ok_or_else(|| CodecError::Malformed("image bitmap header offset overflows".into()))?;
+        buf.get_mut(start..end)
+            .ok_or_else(|| CodecError::Malformed("image bitmap buffer shorter than header".into()))?
+            .copy_from_slice(src);
+        Ok(())
+    };
+    write_field(&mut out, 0, b"BM")?;
+    write_field(&mut out, 2, &file_size_u32.to_le_bytes())?;
+    write_field(
+        &mut out,
+        10,
+        &u32::try_from(BMP_HEADER_LEN).unwrap_or(54).to_le_bytes(),
+    )?;
+    write_field(&mut out, 14, &40_u32.to_le_bytes())?;
+    write_field(&mut out, 18, &width_i32.to_le_bytes())?;
+    write_field(&mut out, 22, &height_i32.to_le_bytes())?;
+    write_field(&mut out, 26, &1_u16.to_le_bytes())?;
+    write_field(&mut out, 28, &24_u16.to_le_bytes())?;
+    write_field(&mut out, 34, &image_size_u32.to_le_bytes())?;
 
     let dst_rows = out
         .get_mut(BMP_HEADER_LEN..)
@@ -275,9 +290,11 @@ fn encode_bmp24(
         .take(height_usize)
     {
         for (spx, dpx) in src.chunks_exact(3).zip(dst.chunks_exact_mut(3)) {
-            dpx[0] = spx[2];
-            dpx[1] = spx[1];
-            dpx[2] = spx[0];
+            if let ([r, g, b], [db, dg, dr]) = (spx, dpx) {
+                *db = *b;
+                *dg = *g;
+                *dr = *r;
+            }
         }
     }
     Ok(out)

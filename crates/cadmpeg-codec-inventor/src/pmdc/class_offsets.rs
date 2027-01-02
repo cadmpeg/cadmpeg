@@ -8,6 +8,7 @@
 //! [`LAYOUTS`] have the grammar of segment major version 15. Section 12 of
 //! `docs/formats/inventor.md` states the positions.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::hex_array;
@@ -448,7 +449,7 @@ pub(crate) fn retained_ranges(
     }
     let layout = layout_of(type_id, version)?;
     let words = positions(layout, payload.len())?;
-    let mut ranges = Vec::with_capacity(words.len().checked_add(1)?);
+    let mut ranges = Vec::new();
     let mut start = 0_usize;
     for position in words {
         let value = View::u32_le_at(payload, position)?;
@@ -478,7 +479,7 @@ pub(crate) fn without_class_offsets<'a>(
     let Some(ranges) = retained_ranges(type_id, version, payload.window()) else {
         return Ok(None);
     };
-    let mut pieces = Vec::with_capacity(ranges.len());
+    let mut pieces = Vec::new();
     for (start, end) in ranges {
         let piece = payload
             .child(

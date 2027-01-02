@@ -22,7 +22,7 @@ use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendPosition, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, NormalSide, RadiusSide,
     SheetMetalKind, SheetMetalRule,
@@ -817,10 +817,10 @@ fn edge_pick(
     let mut picked = Picked::new(PickTarget::Native {
         within: Some(NativeOwner::Feature(feature.clone())),
     });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(name)?),
-    });
+    picked.native = Some(NativeName::text(
+        cadmpeg_ir::codec_id!("sldprt"),
+        NonBlankString::new(name)?,
+    ));
     picked.witness = Some(Witness {
         point: Some(point3(sheet::midpoint(start, end))?),
         direction: UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2])),

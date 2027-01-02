@@ -152,17 +152,10 @@ impl Sampler<'_, '_> {
     }
 
     fn vertex_point(&self, vertex: &cadmpeg_ir::ids::VertexId) -> Result<Point3, Refusal> {
-        let vertex = self
-            .index
-            .vertices(vertex.as_str(), StandardIndex)
-            .ok_or_else(|| Refusal::new(format!("the vertex {vertex} is not in the model")))?;
-        let point = self
-            .index
-            .points(vertex.point.as_str(), StandardIndex)
-            .ok_or_else(|| {
-                Refusal::new(format!("the point {} is not in the model", vertex.point))
-            })?;
-        Ok(point.position().get())
+        self.index
+            .vertex_position(vertex.as_str())
+            .map(|&(point, _)| point)
+            .ok_or_else(|| Refusal::new(format!("the model has no point for the vertex {vertex}")))
     }
 
     fn edge_reach(&self, edge: &Edge, vertex: &cadmpeg_ir::ids::VertexId) -> f64 {

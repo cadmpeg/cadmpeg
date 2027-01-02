@@ -16,7 +16,6 @@ use cadmpeg_core::text::file_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
-use cadmpeg_core::error::readable;
 use cadmpeg_core::text::{named_entries, NamedCount, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -34,7 +33,8 @@ use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 
 use crate::container::{
-    AlibreContainer, CONSTITUENTS_STREAM, PROPERTIES_STREAM, STEP_STREAM, VERSION_STREAM,
+    readable_part, AlibreContainer, CONSTITUENTS_STREAM, PROPERTIES_STREAM, STEP_STREAM,
+    VERSION_STREAM,
 };
 use crate::dialect::classify_drawing;
 use crate::loss::AlibreLossCode;
@@ -370,18 +370,18 @@ pub(crate) fn inspect_notes(
     ctx: &DecodeContext<'_>,
     container: &AlibreContainer<'_>,
 ) -> Result<Vec<String>, CodecError> {
-    let step_meta = match readable(container.optional_stream(ctx, STEP_STREAM))? {
-        Some(Some(stream)) => match crate::part21::parse(ctx, stream.window()) {
+    let step_meta = match readable_part(ctx, || container.optional_stream(ctx, STEP_STREAM))? {
+        Some(Some(stream)) => match ctx.run_part(|| crate::part21::parse(ctx, stream.window()))? {
             Ok(part) => Some(extract_step_meta(&part)?),
-            Err(CodecError::Malformed(_)) => None,
-            Err(error) => return Err(error),
+            Err(_) => None,
         },
         _ => None,
     };
-    let constituents = match readable(container.optional_stream(ctx, CONSTITUENTS_STREAM))? {
-        Some(Some(stream)) => Some(references::constituents(stream).records),
-        _ => None,
-    };
+    let constituents =
+        match readable_part(ctx, || container.optional_stream(ctx, CONSTITUENTS_STREAM))? {
+            Some(Some(stream)) => Some(references::constituents(stream).records),
+            _ => None,
+        };
     let referenced = collect_referenced_models(
         constituents.as_deref(),
         step_meta.as_ref().map_or(&[], |m| m.references.as_slice()),
@@ -436,21 +436,21 @@ pub(crate) fn decode_drawing<'a>(
         });
     }
 
-    let own_version = readable(container.optional_stream(ctx, VERSION_STREAM))?
+    let own_version = readable_part(ctx, || container.optional_stream(ctx, VERSION_STREAM))?
         .flatten()
         .and_then(references::version);
     let version_carried = own_version
         .as_ref()
         .is_some_and(|record| record.is_carried_version(references::DRAWING_KIND));
 
-    let prop_read = readable(container.optional_stream(ctx, PROPERTIES_STREAM))?
+    let prop_read = readable_part(ctx, || container.optional_stream(ctx, PROPERTIES_STREAM))?
         .flatten()
         .and_then(properties::read_drawing);
     let prop_carried = prop_read.as_ref().is_some_and(|read| read.carried);
 
     let mut step_carried = false;
-    let step_meta = match container.optional_stream(ctx, STEP_STREAM)? {
-        Some(stream) => match crate::part21::parse(ctx, stream.window()) {
+    let step_meta = match readable_part(ctx, || container.optional_stream(ctx, STEP_STREAM))? {
+        Some(Some(stream)) => match ctx.run_part(|| crate::part21::parse(ctx, stream.window()))? {
             Ok(part) => {
                 step_carried = true;
                 if let Some(message) = part.unread.message() {
@@ -463,18 +463,21 @@ pub(crate) fn decode_drawing<'a>(
                 losses.extend(properties::disagreement_loss(&meta.disagreeing));
                 Some(meta)
             }
-            Err(CodecError::Malformed(reason)) => {
+            Err(error) => {
+                let reason = match &error {
+                    CodecError::Malformed(reason) => reason.clone(),
+                    other => other.to_string(),
+                };
                 losses.push(AlibreLossCode::DrawingStreamUnread.note(format!(
                     "the STEP_DATA stream of the drawing could not be parsed: {reason}"
                 )));
                 None
             }
-            Err(error) => return Err(error),
         },
-        None => None,
+        _ => None,
     };
 
-    let constituents = readable(container.optional_stream(ctx, CONSTITUENTS_STREAM))?
+    let constituents = readable_part(ctx, || container.optional_stream(ctx, CONSTITUENTS_STREAM))?
         .flatten()
         .map(references::constituents);
     losses.extend(
@@ -742,7 +745,7 @@ pub(crate) fn decode_drawing<'a>(
     .into_iter()
     .filter_map(|(stream, carried)| carried.then_some(stream))
     .collect();
-    if let Some(note) = container.undecoded_streams_loss(ctx, &carried) {
+    if let Some(note) = container.undecoded_streams_loss(ctx, &carried)? {
         losses.push(note);
     }
 

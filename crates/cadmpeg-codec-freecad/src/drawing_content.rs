@@ -75,10 +75,7 @@ fn template(
             Ok(opened) => opened,
             Err(error) => {
                 if stored.is_none() {
-                    if let Some(property) = property(properties, owner, "PageResult")
-                        .or(property(properties, owner, "Template"))
-                        .filter(|property| property.type_name == "App::PropertyFileIncluded")
-                    {
+                    if let Some(property) = template_file(properties, owner) {
                         losses.push(
                             FreecadLossCode::DrawingSheetNotTransferred.note(property.id.clone()),
                         );
@@ -125,6 +122,13 @@ fn template(
     Ok(())
 }
 
+/// The file-included property that holds a template SVG: `PageResult`, else `Template`.
+fn template_file<'a>(properties: &Properties<'a>, owner: &str) -> Option<&'a PropertyRecord> {
+    property(properties, owner, "PageResult")
+        .or(property(properties, owner, "Template"))
+        .filter(|property| property.type_name == "App::PropertyFileIncluded")
+}
+
 /// The one open of a template SVG: a file-included `PageResult` or `Template`, then its side entry.
 fn open_template_svg<'bytes>(
     ctx: &DecodeContext<'_>,
@@ -132,9 +136,7 @@ fn open_template_svg<'bytes>(
     properties: &Properties<'_>,
     entries: &BTreeMap<String, View<'bytes>>,
 ) -> Result<(String, XmlDocument<'bytes>), CodecError> {
-    let result = property(properties, owner, "PageResult")
-        .or(property(properties, owner, "Template"))
-        .filter(|property| property.type_name == "App::PropertyFileIncluded")
+    let result = template_file(properties, owner)
         .ok_or_else(|| CodecError::malformed("no SVG PageResult"))?;
     let id = result.id.clone();
     let [name] = result.side_entries() else {

@@ -149,6 +149,26 @@ pub fn child_element_ignore_ascii_case<'a, 'input>(
         .find(|node| node.is_element() && node.tag_name().name().eq_ignore_ascii_case(name))
 }
 
+/// `value` as [`push_xml`] writes it. A character that is left out leaves a mark
+/// that [`remove_omission_marks`] removes from the finished document.
+#[must_use]
+pub fn escaped_xml(value: &str, place: XmlPlace) -> String {
+    let mut output = String::with_capacity(value.len());
+    if push_xml(&mut output, value, place) {
+        output.push('\0');
+    }
+    output
+}
+
+/// Removes every character for which [`has_no_form`] holds from `document`, the
+/// marks of [`escaped_xml`] among them, and reports whether there was one.
+#[must_use]
+pub fn remove_omission_marks(document: &mut String) -> bool {
+    let length = document.len();
+    document.retain(|character| !has_no_form(character));
+    document.len() != length
+}
+
 #[cfg(test)]
 mod tests {
     use super::{local_name, root_tag};

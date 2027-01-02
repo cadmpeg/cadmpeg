@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validated UTF-16 text borrowed from a counted source field.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::decode::utf16le_units;
 use std::fmt::Write;
@@ -58,23 +65,25 @@ impl<'a> Utf16View<'a> {
         }
         let tail = raw.get(byte_offset..)?;
         for chunk in tail.chunks_exact(2) {
-            if chunk[1] == 0 && chunk[0] < 0x80 {
-                if REJECT_CONTROL && char::from(chunk[0]).is_control() {
-                    return None;
-                }
-                ascii_units = ascii_units.checked_add(1)?;
-            } else {
-                let mut utf8_len = ascii_units;
-                let tail_start = ascii_units.checked_mul(2)?;
-                for character in char::decode_utf16(utf16le_units(raw.get(tail_start..)?)) {
-                    let ch = character.ok()?;
-                    if REJECT_CONTROL && ch.is_control() {
+            if let &[lo, 0] = chunk {
+                if lo < 0x80 {
+                    if REJECT_CONTROL && char::from(lo).is_control() {
                         return None;
                     }
-                    utf8_len = utf8_len.checked_add(ch.len_utf8())?;
+                    ascii_units = ascii_units.checked_add(1)?;
+                    continue;
                 }
-                return Some(Self { raw, utf8_len });
             }
+            let mut utf8_len = ascii_units;
+            let tail_start = ascii_units.checked_mul(2)?;
+            for character in char::decode_utf16(utf16le_units(raw.get(tail_start..)?)) {
+                let ch = character.ok()?;
+                if REJECT_CONTROL && ch.is_control() {
+                    return None;
+                }
+                utf8_len = utf8_len.checked_add(ch.len_utf8())?;
+            }
+            return Some(Self { raw, utf8_len });
         }
         Some(Self {
             raw,
@@ -86,7 +95,9 @@ impl<'a> Utf16View<'a> {
         let mut out = String::with_capacity(self.utf8_len);
         if self.utf8_len.checked_mul(2) == Some(self.raw.len()) {
             for chunk in self.raw.chunks_exact(2) {
-                out.push(char::from(chunk[0]));
+                if let &[lo, _] = chunk {
+                    out.push(char::from(lo));
+                }
             }
             return out;
         }

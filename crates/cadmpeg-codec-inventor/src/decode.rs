@@ -4292,8 +4292,13 @@ fn collect_companion_referenced_models(
             assumed.push(if numbers.is_empty() {
                 format!("\"{name}\"")
             } else {
+                let characters = if shorter == &[1] {
+                    "character"
+                } else {
+                    "characters"
+                };
                 let numbers = numbers.join(" or ");
-                format!("\"{name}\" (or without its first {numbers} characters)")
+                format!("\"{name}\" (or without its first {numbers} {characters})")
             });
         }
     }

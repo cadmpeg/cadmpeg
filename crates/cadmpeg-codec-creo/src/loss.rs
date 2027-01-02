@@ -44,6 +44,8 @@ pub(crate) enum CreoLossCode {
     DimensionTableUnread => ("feature.dimension-table-unread", Warning, FeatureHistoryRetained),
     SurfaceContourChainUnresolved => ("geometry.surface-contour-chain-unresolved", Warning, GeometryNotTransferred),
     TabulatedCylinderReplayUnresolved => ("geometry.tabulated-cylinder-replay-unresolved", Warning, GeometryNotTransferred),
+    /// A complete `tab_cyl` row states a chart or corners that its surface does not have.
+    TabulatedCylinderRowUnverified => ("geometry.tabulated-cylinder-row-unverified", Warning, GeometryNotTransferred),
     ConstructionPlaneUnread => ("geometry.construction-plane-unread", Warning, RecordNotTyped),
     ConstructionPlaneEnvelopeAssumed => ("geometry.construction-plane-envelope-assumed", Warning, DecodeDiagnostic),
     ReferenceConicPrefixUnresolved => ("reference.conic-prefix-unresolved", Warning, RecordNotTyped),
@@ -403,6 +405,7 @@ mod tests {
                 "feature.dimension-table-unread",
                 "geometry.surface-contour-chain-unresolved",
                 "geometry.tabulated-cylinder-replay-unresolved",
+                "geometry.tabulated-cylinder-row-unverified",
                 "geometry.construction-plane-unread",
                 "geometry.construction-plane-envelope-assumed",
                 "reference.conic-prefix-unresolved",

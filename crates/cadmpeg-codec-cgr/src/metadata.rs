@@ -2,6 +2,8 @@
 //! `CATPropertySets` summary metadata and `CATPreview` JPEG thumbnail parsing.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};

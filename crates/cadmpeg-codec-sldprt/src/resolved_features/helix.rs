@@ -1,5 +1,6 @@
 //! Helix polyline fitting.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::parasolid::control_vertices::construction_curve;
 use crate::resolved_features::sweeps::paths::same_point;
@@ -434,7 +435,7 @@ fn refine_cone(
     let steps = [1.0, 1.0, radius, radius, radius].map(|scale| scale * CONE_STEP);
     for _ in 0..CONE_ITERATIONS {
         let (residuals, _, _) = evaluate(x)?;
-        let mut columns = Vec::with_capacity(5);
+        let mut columns = Vec::new();
         for (at, step) in steps.iter().enumerate() {
             let mut forward = x;
             forward[at] += step;

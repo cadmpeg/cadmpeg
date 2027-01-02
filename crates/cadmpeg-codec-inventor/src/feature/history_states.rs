@@ -8,6 +8,7 @@
 //! live naming attributes list it.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -414,11 +415,13 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
         previous = Some(ordinal);
         scanned.push(IndexedState {
             state_id: views[ordinal].state_id,
-            body_keys: live
-                .bodies
-                .iter()
-                .flat_map(|(&key, &count)| std::iter::repeat_n(key, count))
-                .collect(),
+            body_keys: {
+                let mut keys = Vec::new();
+                for (&key, &count) in &live.bodies {
+                    keys.extend((0..count).map(|_| key));
+                }
+                keys
+            },
         });
     });
     if bounded {
@@ -433,7 +436,7 @@ pub(crate) fn index_chain(chain: &Chain<'_>, schema: u32, limit: usize) -> Readi
     for &source in live.sources.keys() {
         latest.insert(source, last);
     }
-    let mut first = HashMap::with_capacity(latest.len());
+    let mut first = HashMap::new();
     for (source, visit) in latest {
         let Some(ordinal) = last
             .checked_sub(visit)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded ISO 32000 PDF lexer, object parser, and PDF text string decoder.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_core::text::hex_value;
@@ -610,14 +611,18 @@ pub(crate) fn parse_f64_ascii(bytes: &[u8]) -> Option<f64> {
 pub(crate) fn decode_pdf_text_string(raw: &[u8]) -> String {
     let decoded = if let Some(rest) = raw.strip_prefix(&[0xfe, 0xff]) {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|p| (u16::from(p[0]) << 8) | u16::from(p[1]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[b0, b1]| (u16::from(b0) << 8) | u16::from(b1))
             .collect();
         String::from_utf16_lossy(&units)
     } else if let Some(rest) = raw.strip_prefix(&[0xff, 0xfe]) {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|p| u16::from(p[0]) | (u16::from(p[1]) << 8))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[b0, b1]| u16::from(b0) | (u16::from(b1) << 8))
             .collect();
         String::from_utf16_lossy(&units)
     } else if let Some(rest) = raw.strip_prefix(&[0xef, 0xbb, 0xbf]) {

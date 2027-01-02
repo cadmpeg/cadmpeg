@@ -611,8 +611,9 @@ fn header_token_table(
 /// `stream` names the source ZIP entry for provenance. Ids are minted as
 /// `<format>:brep:entity#<record-index>`, unique across the `RecordTable`.
 /// [`DecodePurpose::History`] retains bounded edge curve caches and exact
-/// cacheless helix constructions for historical measurements. Free-form surface
-/// shapes remain unmaterialized.
+/// cacheless helix constructions for historical measurements, and the solved
+/// shape that a free-form surface stores. A free-form surface without one has an
+/// unknown shape.
 pub fn decode_with_purpose(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Direct standard-face carrier decoding through the consolidated allocation journal.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::text::hex_number;
 use std::collections::{HashMap, HashSet};
@@ -99,7 +100,7 @@ pub(in crate::families) fn recover_missing_plane_normals(
 ) -> HashMap<u32, PlaneSurface> {
     let mut all_bounds_min = [f64::INFINITY; 3];
     let mut all_bounds_max = [f64::NEG_INFINITY; 3];
-    let mut parsed_bounds = Vec::with_capacity(surface_records.len());
+    let mut parsed_bounds = Vec::new();
     for record in surface_records {
         let bounds = standard_face_bounds(brep, record);
         if let Some(b) = bounds {
@@ -3143,7 +3144,9 @@ fn decode_u32_jet_pcurve_payload(
         }
         _ => return None,
     }
-    let mut knots = Vec::with_capacity(nknots);
+    let knot_cap = view.counted(u64_from_index(nknots), 8)?.get();
+    let mut knots = Vec::new();
+    knots.try_reserve_exact(knot_cap).ok()?;
     for _ in 0..nknots {
         knots.push(cadmpeg_ir::scalar::FiniteReal::new(view.f64_le()?)?);
     }
@@ -3155,14 +3158,20 @@ fn decode_u32_jet_pcurve_payload(
         return None;
     }
     let _lane_flag = view.u16_le()?;
-    let mut lanes = [
-        Vec::with_capacity(nknots),
-        Vec::with_capacity(nknots),
-        Vec::with_capacity(nknots),
-        Vec::with_capacity(nknots),
-        Vec::with_capacity(nknots),
-        Vec::with_capacity(nknots),
-    ];
+    let lane_cap = view.counted(u64_from_index(nknots), 48)?.get();
+    let mut l0 = Vec::new();
+    l0.try_reserve_exact(lane_cap).ok()?;
+    let mut l1 = Vec::new();
+    l1.try_reserve_exact(lane_cap).ok()?;
+    let mut l2 = Vec::new();
+    l2.try_reserve_exact(lane_cap).ok()?;
+    let mut l3 = Vec::new();
+    l3.try_reserve_exact(lane_cap).ok()?;
+    let mut l4 = Vec::new();
+    l4.try_reserve_exact(lane_cap).ok()?;
+    let mut l5 = Vec::new();
+    l5.try_reserve_exact(lane_cap).ok()?;
+    let mut lanes = [l0, l1, l2, l3, l4, l5];
     for lane in &mut lanes[..4] {
         for _ in 0..nknots {
             lane.push(cadmpeg_ir::scalar::FiniteReal::new(view.f64_le()?)?);
@@ -3370,7 +3379,9 @@ fn u32_rolling_ball_sites(
         }
         _ => return None,
     }
-    let mut knots = Vec::with_capacity(count);
+    let knot_cap = view.counted(u64_from_index(count), 8)?.get();
+    let mut knots = Vec::new();
+    knots.try_reserve_exact(knot_cap).ok()?;
     for _ in 0..count {
         knots.push(cadmpeg_ir::scalar::FiniteReal::new(view.f64_le()?)?);
     }
@@ -3382,7 +3393,9 @@ fn u32_rolling_ball_sites(
             }
         }
         0x00 => {
-            let mut multiplicities = Vec::with_capacity(count);
+            let mult_cap = view.counted(u64_from_index(count), 4)?.get();
+            let mut multiplicities = Vec::new();
+            multiplicities.try_reserve_exact(mult_cap).ok()?;
             for _ in 0..count {
                 multiplicities.push(view.u32_le()?);
             }
@@ -3402,7 +3415,8 @@ fn u32_rolling_ball_sites(
         return None;
     }
     let mut read_block = || -> Option<Vec<[cadmpeg_ir::scalar::FiniteReal; 10]>> {
-        let mut rows = Vec::with_capacity(count);
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(count).ok()?;
         for _ in 0..count {
             let mut row = [cadmpeg_ir::scalar::FiniteReal::ZERO; 10];
             for slot in &mut row {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed field values of status-framed node instances.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::indexing_slicing))]
 
 use super::{positive, DataType, SchemaPlan};
 use crate::xmt::NonNullXmt;
@@ -249,7 +250,8 @@ pub(super) fn read_status_instance(
     };
     let identity_at = view.position();
     let xmt = NonNullXmt::try_from(positive(view)?.checked_add(1)?).ok()?;
-    let mut fields = Vec::with_capacity(plan.fields.len());
+    let mut fields = Vec::new();
+    fields.try_reserve_exact(plan.fields.len()).ok()?;
     for field in &plan.fields {
         let start = view.position();
         let count = if !field.transmit {
