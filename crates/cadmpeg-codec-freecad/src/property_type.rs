@@ -126,6 +126,9 @@ fn dimension(name: &str) -> Option<Quantity> {
         "DynamicViscosity" => Quantity::of(-1, 1, 0, -1),
         "SpecificEnergy" => Quantity::of(2, 0, 0, -2),
         "DissipationRate" => Quantity::of(2, 0, 0, -3),
+        "HeatFlux" => Quantity::of(0, 1, 0, -3),
+        "Stiffness" => Quantity::of(0, 1, 0, -2),
+        "StiffnessDensity" => Quantity::of(-2, 1, 0, -2),
         _ => return None,
     })
 }

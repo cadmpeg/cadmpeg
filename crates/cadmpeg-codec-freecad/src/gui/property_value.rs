@@ -180,7 +180,7 @@ pub(super) fn validate_gui_property(
                 )));
             }
             if has_nested_gui_elements(root) {
-                return Err(gui_nested_value_error(property_name, "BoolList"));
+                return Err(gui_nested_value_error(property_name, expected_tag));
             }
         }
         StoredKind::StringList => validate_gui_string_list(root, property_name)?,
