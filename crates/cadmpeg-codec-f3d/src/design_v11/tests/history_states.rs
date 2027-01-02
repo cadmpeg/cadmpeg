@@ -215,6 +215,14 @@ fn a_scope_whose_states_the_walk_does_not_reach_charges_a_loss() {
         "{}",
         later.message
     );
+    let names = (10..30).map(|item| format!("b{item}")).collect::<Vec<_>>();
+    let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+    let [later] = codes("", false, &[ordered("0", &["a"]), ordered("1", &names)])
+        .try_into()
+        .unwrap();
+    for name in names {
+        assert!(later.message.contains(name), "{name}: {}", later.message);
+    }
     assert!(codes("", false, &[ordered("0", &["a"])]).is_empty());
     assert!(codes("", true, &[ordered("0", &[])]).is_empty());
 }

@@ -32,8 +32,8 @@ use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
 };
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
-use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
+use cadmpeg_f3d_native::records::feature::derived_base::OrderRecords;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace;
@@ -51,7 +51,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) withdrawn: &'a Withdrawn,
     pub(crate) naming_spaces: &'a [DesignComponentNamingSpace],
     pub(crate) scopes: &'a [DesignParameterScope],
-    pub(crate) timelines: &'a [DesignFeatureTimeline],
+    pub(crate) order: OrderRecords<'a>,
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
@@ -119,7 +119,7 @@ fn selected_slot(operand: &DesignFaceOperand) -> Option<i64> {
     }
 }
 
-fn clear(operand: &mut DesignFaceOperand) {
+pub(super) fn clear(operand: &mut DesignFaceOperand) {
     operand.resolved_face_slots.clear();
     operand.resolved_active_face = None;
 }
@@ -154,7 +154,7 @@ pub(crate) fn bind(
     if inputs.places.is_empty() {
         return Ok(found);
     }
-    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
+    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.order);
     for extrusion in extrusions {
         for (group, limit) in inputs
             .start(extrusion)
@@ -218,7 +218,7 @@ pub(crate) fn confirm(
     if confirmed.is_empty() {
         return Ok(confirmed);
     }
-    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
+    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.order);
     for extrusion in extrusions {
         // The cap of one side can lie in the plane of the end of the other.
         let TravelSides::One(TravelEnd::Faces { .. }) = &extrusion.travel.sides else {

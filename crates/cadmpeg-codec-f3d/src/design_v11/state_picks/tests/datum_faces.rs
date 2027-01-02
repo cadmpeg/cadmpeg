@@ -3,10 +3,12 @@
 
 use super::*;
 use crate::design::scope_histories::ScopeHistories;
-use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, PlaneValue};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Sense;
@@ -109,22 +111,35 @@ fn settle_states(
     inputs: &serde_json::Value,
     [faces, later]: [Vec<(i64, SolvedSurfaceGeometry)>; 2],
     recipes: &[&[i64]],
-    mut losses: Vec<LossNote>,
+    losses: Vec<LossNote>,
 ) -> (Vec<Option<i64>>, Vec<LossNote>) {
-    let base = feature(
-        "f3d:model:feature#base",
-        None,
-        FeatureOperation::unresolved(OperationFamily::Extrude),
-    );
     let scope = scope_at(DesignFeatureKind::WorkPlane, SCOPE);
-    let operation = json::from_value(cadmpeg_core::json!({
+    let operation = cadmpeg_core::json!({
         "kind": "datum", "value": {
             "element": {"kind": element, "value": {
                 "inputs": inputs, "after": [], "resolved_in": {}, "resolved": resolved
             }}, "native_options": {}, "source_settings": {}
         }
-    }))
-    .unwrap();
+    });
+    let (slots, losses, _) = settle_scope(scope, operation, [faces, later], recipes, losses);
+    (slots, losses)
+}
+
+/// [`settle_states`] for the datum `operation` of `scope`, and the datum after
+/// it.
+fn settle_scope(
+    scope: DesignParameterScope,
+    operation: serde_json::Value,
+    [faces, later]: [Vec<(i64, SolvedSurfaceGeometry)>; 2],
+    recipes: &[&[i64]],
+    mut losses: Vec<LossNote>,
+) -> (Vec<Option<i64>>, Vec<LossNote>, DatumElement) {
+    let base = feature(
+        "f3d:model:feature#base",
+        None,
+        FeatureOperation::unresolved(OperationFamily::Extrude),
+    );
+    let operation = json::from_value(operation).unwrap();
     let datum = feature("f3d:model:feature#datum", Some(&scope.id), operation);
     let base_id = base.id.clone();
     let datum_id = datum.id.clone();
@@ -191,7 +206,7 @@ fn settle_states(
             .all(|mark| mark.exactness == Exactness::Derived));
         assert_eq!(marks.len(), members.as_slice().len());
     }
-    (slots, losses)
+    (slots, losses, datum.element.clone())
 }
 
 fn plane_x(x: f64) -> serde_json::Value {
@@ -418,4 +433,81 @@ fn an_axis_of_a_face_selects_the_cylinder_about_it() {
     let (slots, losses) = settle("axis", &axis_z(5.0, 9.0), &axis_of(), faces(), &[&[1]]);
     assert_eq!(slots, [Some(1)]);
     assert_code(&losses, F3dLossCode::FeatureDatumReferencedFaceAssumed);
+}
+
+/// f3d.md: the inputs of a `WorkPlane` are in the component of its placement
+/// matrix, and the plane entity is in the component of the `WorkPlane`.
+#[test]
+fn a_plane_finds_the_faces_of_another_component_and_keeps_its_own_frame() {
+    let frame = |x: f64| {
+        SketchPlacementMatrix::try_from([
+            [0.0, 0.0, 1.0, x],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+        .unwrap()
+    };
+    let place = |input: serde_json::Value, recipes: &[&[i64]], losses| {
+        let mut scope = scope_at(DesignFeatureKind::WorkPlane, SCOPE);
+        scope.with_work_plane_transform(frame(0.5));
+        scope
+            .work_plane_frame_mut()
+            .unwrap()
+            .work_plane_component_transform = Some(frame(0.7));
+        let operation = cadmpeg_core::json!({
+            "kind": "datum", "value": {
+                "element": {"kind": "plane", "value": {
+                    "inputs": [input], "after": [], "resolved_in": {}, "resolved": plane_x(7.0)
+                }}, "native_options": {}, "source_settings": {}
+            }
+        });
+        let faces = vec![
+            plane(1, [2.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            plane(2, [8.0, 5.0, 0.0], [1.0, 0.0, 0.0]),
+        ];
+        let settled = settle_scope(scope, operation, [faces, Vec::new()], recipes, losses);
+        let (slots, losses, DatumElement::Plane(plane)) = settled else {
+            panic!("expected a plane")
+        };
+        let own: PlaneValue = json::from_value(plane_x(7.0)).unwrap();
+        assert_eq!(plane.resolved, Some(own));
+        (slots, losses, plane)
+    };
+
+    let midway = input("midway", &[101, 102], serde_json::Value::Null);
+    let (slots, losses, _) = place(midway, &[&[1], &[2]], Vec::new());
+    assert_eq!(slots, [Some(1), Some(2)]);
+    assert!(losses.is_empty(), "{losses:?}");
+
+    // The parent lies 2 mm behind the plane, and no face lies there.
+    let along = cadmpeg_core::json!({"kind": "length", "value": {
+        "kind": "parameter", "value": "f3d:model:parameter#d1"
+    }});
+    let mut offset = input("offset", &[101], along);
+    offset["reference"]["value"]["picks"]["value"][0]["witness"] = cadmpeg_core::json!({
+        "curves": [], "surface": {
+            "kind": "plane",
+            "origin": {"x": 3.0, "y": 0.0, "z": 0.0},
+            "normal": {"x": 1.0, "y": 0.0, "z": 0.0},
+            "u_axis": {"x": 0.0, "y": 1.0, "z": 0.0}
+        }
+    });
+    let inferred = F3dLossCode::WorkPlaneOffsetParentInferred
+        .note("assumed")
+        .about("f3d:model:feature#datum");
+    let (slots, losses, plane) = place(offset, &[&[1]], vec![inferred]);
+    assert_eq!(slots, [None]);
+    assert_code(&losses, F3dLossCode::WorkPlaneOffsetParentInferred);
+    let Some(InputReference::Picks(selection)) = &plane.inputs[0].reference else {
+        panic!("expected picks")
+    };
+    let Picks::Named(members) = &selection.picks else {
+        panic!("expected named picks")
+    };
+    let witness = members.as_slice()[0].witness.as_ref().unwrap();
+    let Some(InlineSurface::Plane(parent)) = &witness.surface else {
+        panic!("expected a plane")
+    };
+    assert!((parent.origin().get().x - 5.0).abs() < 1.0e-12);
 }

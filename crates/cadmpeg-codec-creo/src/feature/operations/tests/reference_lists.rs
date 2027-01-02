@@ -163,6 +163,31 @@ fn an_entry_without_a_feature_holds_its_place_in_the_list() {
 }
 
 #[test]
+fn only_a_reserved_entry_has_reserved_search_keys() {
+    let reserved = |keys: &[u8]| {
+        let entry = b"\xf5\x90\x11\x62\x00\x00\xf5\x90\x11\xf5\x90\x11\x40";
+        [entry.as_slice(), keys].concat()
+    };
+    let read = |second: &[u8]| {
+        let payload = list(3, 0x2d, &[EXTRUDE, second, HOLE]);
+        let keys = lists::entries(&payload, 7)
+            .into_iter()
+            .map(|entry| entry.keys)
+            .collect::<Vec<_>>();
+        (keys, lists::incomplete(&payload), names(&payload).len())
+    };
+    for marked in [b"\xf8\x01\xf5\x90\x11".as_slice(), b"\xf5\x90\x11"] {
+        assert_eq!(read(&reserved(marked)), (vec![Vec::new(); 3], 0, 2));
+    }
+    assert_eq!(
+        read(&reserved(b"\xf8\x02\x14\xf5\x90\x11")),
+        (vec![Vec::new(), vec![0x14], Vec::new()], 0, 2)
+    );
+    let plain = [SKETCH, b"\xf8\x01\xf5\x90\x11"].concat();
+    assert_eq!(read(&plain), (Vec::new(), 1, 2));
+}
+
+#[test]
 fn search_keys_are_no_entries() {
     let keys = b"\xf8\x04\x8e\xf0\x8e\xf1\x8e\xf2\x8e\xf3\xf1\xf7\x2d";
     let curve = b"\x8e\xf0\x3e\x8e\xecSketch 1\0\x8e\xf0\x8e\xf0\x08";
@@ -174,10 +199,14 @@ fn search_keys_are_no_entries() {
     assert_eq!(
         lists::entries(&payload, 7)
             .iter()
-            .map(|entry| (entry.entity, entry.kind))
+            .map(|entry| (entry.entity, entry.kind, entry.keys.as_slice()))
             .collect::<Vec<_>>(),
-        [(0x14, 5), (0x0ef0, 62)]
+        [
+            (0x14, 5, [0x0ef0, 0x0ef1, 0x0ef2, 0x0ef3].as_slice()),
+            (0x0ef0, 62, [].as_slice())
+        ]
     );
+    assert_eq!(lists::entries(&three(0x2d), 7)[1].keys, [0x17, 0x18]);
 }
 
 #[test]

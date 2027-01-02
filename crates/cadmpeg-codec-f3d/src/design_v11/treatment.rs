@@ -201,9 +201,11 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
         None => {
             let rounds = treatment_sets::rounds(stored, source);
             assume_weights(&rounds, source);
+            assume_superseded_groups(&rounds, source);
             let count = rounds.len();
             let mut sets = Vec::new();
-            for (index, round) in rounds.into_iter().enumerate() {
+            let chains = tangent_chains(stored, &rounds, source);
+            for (index, (round, chain)) in rounds.into_iter().zip(chains).enumerate() {
                 let prefix = if count == 1 {
                     String::new()
                 } else {
@@ -212,7 +214,13 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
                         None => format!("set{index}:"),
                     }
                 };
-                sets.push(edge_set(&round, &prefix, &mut native_options, source));
+                sets.push(edge_set(
+                    &round,
+                    chain,
+                    &prefix,
+                    &mut native_options,
+                    source,
+                ));
             }
             sets
         }
@@ -256,6 +264,30 @@ fn lost_groups(source: &mut Source<'_>) {
             F3dLossCode::FeatureEdgeGroupMembersLost,
             format!(
                 "Fillet group {ordinal} selects no edge: every member is a lost edge reference"
+            ),
+        );
+    }
+}
+
+/// Charges the groups with members that no set of `rounds` treats.
+fn assume_superseded_groups(rounds: &[Round<'_>], source: &mut Source<'_>) {
+    let treated = |group: &DesignConstructionOperandGroup| {
+        rounds
+            .iter()
+            .filter_map(|round| round.group)
+            .any(|held| held.record_index == group.record_index)
+    };
+    let superseded = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| !group.members().is_empty() && !treated(group))
+        .count();
+    if superseded > 0 {
+        source.assume(
+            F3dLossCode::FeatureFilletGroupUnlistedAssumed,
+            format_args!(
+                "{superseded} groups of the reference table are superseded picks: the set list does not name them"
             ),
         );
     }
@@ -350,14 +382,53 @@ fn full_round(source: &mut Source<'_>) -> Option<FilletSet> {
     })
 }
 
+/// The tangent chain of each round that has an edge group.
+fn tangent_chains(
+    stored: &DesignFilletScope,
+    rounds: &[Round<'_>],
+    source: &mut Source<'_>,
+) -> Vec<Option<bool>> {
+    let listed = |group: &Group| {
+        let mut sets = stored.sets.iter().flat_map(|list| &list.sets);
+        sets.find(|set| set.group_record_index == group.record_index)
+    };
+    let (mut earlier, mut absent) = (false, false);
+    let chains = rounds
+        .iter()
+        .map(|round| {
+            let group = round.group?;
+            let set = round.stored.or_else(|| listed(group));
+            let flag = set.and_then(|set| set.tangent_chain);
+            if set.is_none_or(|set| set.curvature_continuity.is_none()) {
+                earlier |= flag.is_some();
+                absent |= flag.is_none();
+            }
+            Some(flag.unwrap_or(false))
+        })
+        .collect();
+    if earlier {
+        source.assume(
+            F3dLossCode::FeatureFilletTangentChainAssumed,
+            "the flag byte of a set below type version 10 is read as its tangent chain (DR-390)",
+        );
+    }
+    if absent {
+        source.assume(
+            F3dLossCode::FeatureFilletTangentChainAssumed,
+            "a set stores no tangent-chain flag: the edges of its group are read as every edge that it rounds, and its propagation as off (DR-390)",
+        );
+    }
+    chains
+}
+
 fn edge_set(
     round: &Round<'_>,
+    chain: Option<bool>,
     prefix: &str,
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> FilletSet {
     let curvature = round.stored.and_then(|set| set.curvature_continuity);
-    let chain = curvature.and(round.stored.and_then(|set| set.tangent_chain));
     let two_offsets = matches!(round.law, Law::Offsets { .. });
     if let Some(stored) = curvature.filter(|_| two_offsets) {
         source.assume(
@@ -578,6 +649,15 @@ fn assume_bevels<'a>(stored: &DesignChamferScope, sets: &[BevelSet<'a>], source:
             "one size is the size of face groups and of a group whose role is not the edge role, which is read as the edge group",
         );
     }
+    if sets
+        .iter()
+        .any(|set| set.group.is_some() && set.chain.is_none())
+    {
+        source.assume(
+            F3dLossCode::ChamferTangentChainAssumed,
+            "no tangent-chain flag is read for a group: its edges, or the edges of its faces, are read as every edge that its set bevels, and its propagation as off (DR-460)",
+        );
+    }
     for set in stored.sets.iter().flat_map(|list| &list.sets) {
         let not_faces = |group: &&DesignConstructionOperandGroup| {
             set.group_record_index.is_none()
@@ -636,7 +716,7 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         entry_count,
         unlisted: _,
     } = set;
-    let edges = edges(group, chain, source);
+    let edges = edges(group, Some(chain.unwrap_or(false)), source);
     let size = match bevel {
         Bevel::Distance(distance) => distance.length(source).map(ChamferSize::Distance),
         Bevel::Distances(distances) => {

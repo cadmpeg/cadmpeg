@@ -38,8 +38,8 @@ fn weights_that_no_short_set_names_follow_the_order_of_the_sets_with_a_loss() {
     assert!(stated.complete(), "{:?}", stated.losses);
     let held = fillet(&stated);
     let sections = held.sets.iter().map(section).collect::<Vec<_>>();
-    assert_eq!(names(sections[0].0), [101]);
-    assert_eq!(names(sections[1].0), [111]);
+    assert_eq!(seeds(sections[0].0), [101]);
+    assert_eq!(seeds(sections[1].0), [111]);
     assert_eq!(sections[0].1.size, Some(radius(2.0)));
     assert_eq!(sections[1].1.size, Some(radius(3.0)));
     let weight = |section: &FilletSection| match &section.weight {
@@ -56,6 +56,65 @@ fn weights_that_no_short_set_names_follow_the_order_of_the_sets_with_a_loss() {
         .sets
         .iter()
         .all(|set| section(set).1.weight.is_none()));
+}
+
+fn propagation(set: &FilletSet) -> Option<&Propagation> {
+    let Picks::Rule { terms, .. } = &section(set).0.picks else {
+        panic!("expected a rule")
+    };
+    terms[0].propagation.as_ref()
+}
+
+#[test]
+fn a_set_below_the_current_form_states_its_edges_with_an_assumed_chain() {
+    let code = F3dLossCode::FeatureFilletTangentChainAssumed;
+    let short = short_sets(&[]);
+    assert!(short.noted(code));
+    let sets = &fillet(&short).sets;
+    assert_eq!(sets.len(), 2);
+    assert!(sets
+        .iter()
+        .all(|set| propagation(set) == Some(&Propagation::Off)));
+
+    let bare = Document::new([scope(DesignFeatureKind::Fillet)])
+        .groups([group(0, 100, &[101, 102], EDGES)])
+        .stated();
+    assert!(bare.noted(code));
+    let [set] = fillet(&bare).sets.as_slice() else {
+        panic!("one set")
+    };
+    assert_eq!(propagation(set), Some(&Propagation::Off));
+    assert_eq!(seeds(section(set).0), [101, 102]);
+}
+
+#[test]
+fn a_stored_chain_flag_is_stated_and_assumed_below_the_current_form() {
+    let code = F3dLossCode::FeatureFilletTangentChainAssumed;
+    for (is_current, is_weighted) in [(true, true), (false, true), (false, false)] {
+        for chain in [false, true] {
+            let mut set = constant_set(200, 100, 20);
+            set["tangent_chain"] = chain.into();
+            let fields = set.as_object_mut().unwrap();
+            if !is_current {
+                fields.remove("curvature_continuity");
+            }
+            if !is_weighted {
+                fields.remove("tangency_weight_owner_record_index");
+            }
+            let stated = Document::new([fillet_scope(cadmpeg_core::json!({
+                "form": "compact", "rolling_ball_corner": true, "sets": [set]
+            }))])
+            .groups([group(0, 100, &[101], EDGES)])
+            .owners([(20, 0.2), (30, 0.9)])
+            .stated();
+            let [set] = fillet(&stated).sets.as_slice() else {
+                panic!("one set")
+            };
+            let is_connected = matches!(propagation(set), Some(Propagation::Connected { .. }));
+            assert_eq!(is_connected, chain);
+            assert_eq!(stated.noted(code), !is_current);
+        }
+    }
 }
 
 fn variable_set(positions: [f64; 2]) -> Stated {

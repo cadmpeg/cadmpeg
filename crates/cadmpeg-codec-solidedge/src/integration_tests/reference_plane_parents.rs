@@ -473,6 +473,16 @@ fn three_points_in_another_order_do_not_give_the_stored_plane() {
 
 #[test]
 fn a_plane_normal_to_an_arc_points_away_from_it_at_each_end() {
+    assert_normal_to_arc(false);
+}
+
+#[test]
+fn a_plane_normal_to_a_projected_arc_points_away_from_it_at_each_end() {
+    assert_normal_to_arc(true);
+}
+
+/// The arc is free, or a projection of an element of another document.
+fn assert_normal_to_arc(projected: bool) {
     for (end, point, normal, x_axis, ratio) in [
         (14.0, [0.008, 0.0, 0.07], BACK, [-1.0, 0.0, 0.0], 0.0),
         (
@@ -488,11 +498,12 @@ fn a_plane_normal_to_an_arc_points_away_from_it_at_each_end() {
             normal: Z,
             x_axis: X,
         };
-        let parts = [
+        let members = if projected { vec![32, 33] } else { vec![32] };
+        let mut parts = vec![
             (10, PlanePart::Double(13.0)),
             (11, PlanePart::Double(end)),
             (30, PlanePart::Profile(frame, 31)),
-            (31, PlanePart::ProfileList(vec![32])),
+            (31, PlanePart::ProfileList(members)),
             (32, PlanePart::Arc(0.008, 0.0, PI / 2.0)),
             (
                 20,
@@ -509,8 +520,22 @@ fn a_plane_normal_to_an_arc_points_away_from_it_at_each_end() {
                 ),
             ),
         ];
+        if projected {
+            parts.push((
+                33,
+                PlanePart::Projection {
+                    source: 40,
+                    result: 32,
+                },
+            ));
+            parts.push((40, PlanePart::ExternalSource));
+        }
         let decoded = decode_plane(&parts, 20);
         decoded.assert_follows();
+        assert_eq!(
+            decoded.charges(SolidEdgeLossCode::SketchExternalProjectionUnchecked),
+            projected
+        );
         let [on, across, origin] = decoded.plane.inputs.as_slice() else {
             panic!("expected three inputs")
         };

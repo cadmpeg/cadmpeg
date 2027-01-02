@@ -5,17 +5,25 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::{expanded_section_for, section_region, ContainerScan};
-use crate::decode::operation::{Chamfer, Edges, Operation, Round};
+use crate::decode::analytic::planes::placed_planes;
+use crate::decode::operation::{Chamfer, Edges, Faces, Operation, Round};
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::feature::dimensions::{self, RoundDimensionRadius};
+use crate::feature::contours::ReplacedEdges;
+use crate::feature::dimensions::{self, ChamferDimensionSize, RoundDimensionRadius};
 use crate::identity::numbered_identity;
 use crate::loss::CreoLossCode;
 
 use super::names::FEATURE;
+
+mod chamfer;
+
+use chamfer::ReferenceSide;
 
 type Order = BTreeMap<FeatureId, usize>;
 
@@ -52,7 +60,7 @@ fn input_edges(
     Some(Edges::Input { entities })
 }
 
-type EdgeSources = (Option<Vec<u32>>, Option<Vec<u32>>);
+type EdgeSources = (Option<Vec<u32>>, Option<ReplacedEdges>);
 
 fn stored_edges(scan: &ContainerScan<'_>, feature: u32) -> Option<EdgeSources> {
     let rows = scan
@@ -80,8 +88,9 @@ fn stored_edges(scan: &ContainerScan<'_>, feature: u32) -> Option<EdgeSources> {
 
 pub(in crate::decode::build) fn settle(
     scan: &ContainerScan<'_>,
+    ir: &CadIr,
     carriers: &mut SourceUnitCarriers,
-) -> Vec<LossNote> {
+) -> Result<Vec<LossNote>, CodecError> {
     let mut losses = Vec::new();
     let order = carriers
         .features()
@@ -89,7 +98,8 @@ pub(in crate::decode::build) fn settle(
         .enumerate()
         .map(|(index, record)| (record.id.clone(), index))
         .collect::<Order>();
-    for record in carriers.features_mut() {
+    let mut pairs = Vec::new();
+    for (index, record) in carriers.features_mut().iter_mut().enumerate() {
         let Some(id) = numbered_identity(record.id.as_str(), FEATURE) else {
             continue;
         };
@@ -104,25 +114,94 @@ pub(in crate::decode::build) fn settle(
                     losses.push(unresolved_size(&record.id));
                 }
             }
-            Operation::Chamfer(Chamfer { edges, distance }) => {
+            Operation::Chamfer(Chamfer { edges, size, .. }) => {
                 settle_edges(scan, &order, &record.id, &mut losses, id, edges);
                 match dimensions::chamfer_size(&scan.features.dimensions, id) {
-                    RoundDimensionRadius::Ambiguous => *distance = None,
-                    RoundDimensionRadius::Constant(_) if distance.is_some() => {
+                    ChamferDimensionSize::Ambiguous => *size = None,
+                    ChamferDimensionSize::Constant(_) if size.is_some() => {
                         losses.push(CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
                             "Chamfer {} reads its equal stored distances as setbacks on both faces; the dimension scheme is unread", record.id
                         )).with_entity(record.id.as_str()));
                     }
-                    RoundDimensionRadius::Constant(_) | RoundDimensionRadius::NotPresent => {}
+                    ChamferDimensionSize::Distances(..)
+                    | ChamferDimensionSize::DistanceAngle(..) => pairs.push(index),
+                    ChamferDimensionSize::Constant(_) | ChamferDimensionSize::NotPresent => {}
                 }
-                if distance.is_none() {
+                if size.is_none() {
                     losses.push(unresolved_size(&record.id));
                 }
             }
             _ => {}
         }
     }
-    losses
+    settle_references(scan, ir, carriers, &pairs, &mut losses)?;
+    Ok(losses)
+}
+
+/// Finds the side of the first stored value of each two-value chamfer.
+fn settle_references(
+    scan: &ContainerScan<'_>,
+    ir: &CadIr,
+    carriers: &mut SourceUnitCarriers,
+    pairs: &[usize],
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let local_planes = placed_planes(scan)?;
+    for index in pairs {
+        let Some(record) = carriers.features().get(*index) else {
+            continue;
+        };
+        let (Operation::Chamfer(chamfer), Some(id)) = (
+            &record.operation,
+            numbered_identity(record.id.as_str(), FEATURE),
+        ) else {
+            continue;
+        };
+        if chamfer.size.is_none() {
+            continue;
+        }
+        let stored = dimensions::chamfer_size(&scan.features.dimensions, id);
+        let boundaries = stored_edges(scan, id)
+            .and_then(|(_, boundaries)| boundaries)
+            .unwrap_or_default();
+        let side = chamfer::Finished {
+            scan,
+            ir,
+            carriers,
+            local_planes: &local_planes,
+        }
+        .reference_side(id, &chamfer.edges, &boundaries, stored);
+        let Some(record) = carriers.features_mut().get_mut(*index) else {
+            continue;
+        };
+        let Operation::Chamfer(chamfer) = &mut record.operation else {
+            continue;
+        };
+        let holder = &record.id;
+        let note = match side {
+            ReferenceSide::Faces(faces) => {
+                chamfer.reference = faces;
+                CreoLossCode::FeatureChamferReferenceInferred.note(format!(
+                    "Chamfer {holder} assumes that its first stored distance lies on the faces where the finished planes have the stored values; no stored field names the side"
+                ))
+            }
+            ReferenceSide::Unread => {
+                chamfer.reference = Faces::Unread;
+                CreoLossCode::FeatureChamferReferenceUnread.note(format!(
+                    "Chamfer {holder} keeps its two stored values in stored order; the faces that carry the first value are unread"
+                ))
+            }
+            ReferenceSide::Contradicted => {
+                chamfer.size = None;
+                unresolved_size(holder)
+            }
+        };
+        losses.push(note.with_entity(holder.as_str()));
+    }
+    Ok(())
 }
 
 fn unresolved_size(feature: &FeatureId) -> LossNote {
@@ -152,7 +231,7 @@ fn settle_edges(
     let ids = match (stored, boundaries) {
         (Some(stored), boundaries) => {
             if boundaries
-                .is_some_and(|boundaries| stored.iter().any(|edge| !boundaries.contains(edge)))
+                .is_some_and(|boundaries| stored.iter().any(|edge| !boundaries.contains_key(edge)))
             {
                 losses.push(CreoLossCode::FeatureBlendEdgesConflict.note(format!(
                     "Blend {holder} stored edge_refs {stored:?} contradict its before/after face boundaries; the stored input references take precedence"
@@ -160,7 +239,7 @@ fn settle_edges(
             }
             stored
         }
-        (None, Some(boundaries)) if !boundaries.is_empty() => boundaries,
+        (None, Some(boundaries)) if !boundaries.is_empty() => boundaries.into_keys().collect(),
         _ => {
             *edges = Edges::Unread;
             losses.push(CreoLossCode::FeatureBlendEdgesUnresolved.note(format!(

@@ -112,13 +112,47 @@ pub(crate) fn synthetic_cacheless_cyl_spl_sur_smbh() -> Vec<u8> {
     synthetic_cyl_spl_sur_with_cache_smbh(false)
 }
 
+/// An extrusion along z of the circle about z with a radius of 0.5 cm, in four
+/// rational arcs.
+pub(crate) fn synthetic_circular_cyl_spl_sur_smbh() -> Vec<u8> {
+    let mut circle = b"\x0d\x05nurbs".to_vec();
+    push_tagged_i64(&mut circle, 0x04, 2);
+    push_tagged_i64(&mut circle, 0x15, 0);
+    push_tagged_i64(&mut circle, 0x04, 5);
+    for knot in [0.0, 1.0, 2.0, 3.0, 4.0] {
+        t_dbl(&mut circle, knot);
+        push_tagged_i64(&mut circle, 0x04, 2);
+    }
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    for ([x, y], weight) in [
+        ([0.5, 0.0], 1.0),
+        ([0.5, 0.5], half),
+        ([0.0, 0.5], 1.0),
+        ([-0.5, 0.5], half),
+        ([-0.5, 0.0], 1.0),
+        ([-0.5, -0.5], half),
+        ([0.0, -0.5], 1.0),
+        ([0.5, -0.5], half),
+        ([0.5, 0.0], 1.0),
+    ] {
+        for value in [x, y, 0.0, weight] {
+            t_dbl(&mut circle, value);
+        }
+    }
+    cyl_spl_sur_smbh(&circle, true)
+}
+
 fn synthetic_cyl_spl_sur_with_cache_smbh(include_cache: bool) -> Vec<u8> {
+    cyl_spl_sur_smbh(&generated_curve_block(), include_cache)
+}
+
+fn cyl_spl_sur_smbh(directrix: &[u8], include_cache: bool) -> Vec<u8> {
     mixed_smbh_with_spline_surface("cyl_spl_sur", |surface| {
         t_dbl(surface, 0.25);
         t_dbl(surface, 0.75);
         t_vec(surface, [0.0, 0.0, 2.0]);
         t_pos(surface, [4.0, 5.0, 6.0]);
-        surface.extend_from_slice(&generated_curve_block());
+        surface.extend_from_slice(directrix);
         if include_cache {
             surface.extend_from_slice(&generated_surface_block());
             t_dbl(surface, 0.002);

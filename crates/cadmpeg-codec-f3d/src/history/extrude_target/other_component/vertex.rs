@@ -46,7 +46,7 @@ pub(crate) fn bind(
     if names.is_empty() {
         return Ok(found);
     }
-    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
+    let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.order);
     for extrusion in extrusions {
         let ends = match &extrusion.travel.sides {
             TravelSides::One(end) => [Some((end, None)), None],

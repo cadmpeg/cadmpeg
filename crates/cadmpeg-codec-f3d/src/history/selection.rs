@@ -2774,7 +2774,7 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
                 crate::loss::F3dLossCode::HistoricalEdgeContinuityAssumedSharp.note(format!(
                     "Chamfer face member {} keeps {undetermined} loop edge(s) of its face with the assumption that the edge is sharp, because the preceding topology does not give the continuity of the two faces at the edge.",
                     operand.id
-                )),
+                )).about(&face.id),
             );
         }
         if let (Some(named), Some(boundary)) = (changed_face, boundaries.first()) {
@@ -2783,7 +2783,7 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
                     crate::loss::F3dLossCode::HistoricalEdgeFaceMemberChangedFaceAssumed.note(format!(
                         "Face member {} selects the loop edges of preceding face {}, with the assumption that the member names the one face that the transition changes among the {named} faces that its first recipe reference names.",
                         operand.id, boundary.face_slot
-                    )),
+                    )).about(&face.id),
                 );
             }
         }

@@ -54,6 +54,7 @@ fn variable_table_withholds_duplicate_coordinate_identities() {
 
 mod order_tables;
 mod segment_tables;
+mod stated_rows;
 mod trim_tables;
 
 #[test]
@@ -111,12 +112,7 @@ fn positional_dimension_decodes_0x12_as_half_pi_for_radians_only() {
 fn positional_relation_rows_decode_packed_solver_ids() {
     // relation_id = 16384 (c0 40 00), used = 1, operand = 0, sign = f6, dimension_id = f6, type = 2
     let payload = [0xc0, 0x40, 0x00, 0x01, 0x00, 0xf6, 0xf6, 0x02, 0xe2];
-    let (rows, _) = super::positional_relation_rows(
-        &payload,
-        0,
-        payload.len(),
-        super::RelationBodyRows::Count(1),
-    );
+    let (rows, _) = super::positional_relation_rows(&payload, 0, payload.len(), 1);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].relation_id, 16_384);
     assert_eq!(rows[0].dimension_id, None);
@@ -391,12 +387,7 @@ fn positional_relation_rows_keep_two_byte_e2_id_and_operand() {
         0x80, 0xe2, 0x01, 0x81, 0x90, 0xf6, 0xf6, 0x02, 0xe2, // row 2
         0x03, 0x01, 0x00, 0xf6, 0xf6, 0x02, 0xe2, // row 3
     ];
-    let (rows, _) = super::positional_relation_rows(
-        &payload,
-        0,
-        payload.len(),
-        super::RelationBodyRows::Count(3),
-    );
+    let (rows, _) = super::positional_relation_rows(&payload, 0, payload.len(), 3);
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[1].relation_id, 226);
     assert_eq!(rows[1].operands, [0x81, 0x90]);

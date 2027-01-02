@@ -317,6 +317,26 @@ fn a_vertex_off_its_face_surface_states_its_distance_from_the_pcurve_images() {
 }
 
 #[test]
+fn a_derived_fit_tolerance_leaves_its_pcurve_measured_and_a_derived_geometry_does_not() {
+    for (field, measured) in [("metadata.form.fit_tolerance", true), ("geometry", false)] {
+        let (mut ir, annotations) =
+            cube_with_face_pcurves(Point3::new(0.0, 0.0, -0.03), Vector3::new(0.0, 0.0, 1.0));
+        let mut builder = AnnotationBuilder::resume(annotations);
+        for pcurve in &ir.geometry.pcurves {
+            builder.derived(&pcurve.id, field).unwrap();
+        }
+        let losses = widen(&mut ir, &mut builder.build(), &DecodePolicy::default());
+        assert_eq!(losses.len(), usize::from(measured), "{field}");
+        let stated = vertex_tolerance(&ir.geometry, 0);
+        assert_eq!(
+            stated.is_some_and(|stated| (stated - 0.03).abs() <= 1.0e-15),
+            measured,
+            "{field}: {stated:?}"
+        );
+    }
+}
+
+#[test]
 fn a_vertex_on_its_face_surface_keeps_its_tolerance_against_the_pcurve_images() {
     let (mut ir, mut annotations) =
         cube_with_face_pcurves(Point3::new(0.0, 0.0, -0.03), Vector3::new(1.0, 0.0, 0.0));
