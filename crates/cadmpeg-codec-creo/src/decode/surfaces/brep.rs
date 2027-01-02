@@ -1065,11 +1065,7 @@ fn retain_body_topology(
         )
     });
     let mut kept_components = Vec::new();
-    // discarded-value: best-effort preallocation; pushes below preserve behavior
-    let _ = kept_components.try_reserve_exact(admitted_components.len());
     let mut kept_specs = Vec::new();
-    // discarded-value: best-effort preallocation; pushes below preserve behavior
-    let _ = kept_specs.try_reserve_exact(body_components.len());
     for (component, spec) in admitted_components
         .iter()
         .copied()
