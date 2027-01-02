@@ -100,8 +100,6 @@ pub(in crate::families) fn recover_missing_plane_normals(
     let mut all_bounds_min = [f64::INFINITY; 3];
     let mut all_bounds_max = [f64::NEG_INFINITY; 3];
     let mut parsed_bounds = Vec::new();
-    // discarded-value: best-effort preallocation; pushes below preserve behavior
-    let _ = parsed_bounds.try_reserve_exact(surface_records.len());
     for record in surface_records {
         let bounds = standard_face_bounds(brep, record);
         if let Some(b) = bounds {

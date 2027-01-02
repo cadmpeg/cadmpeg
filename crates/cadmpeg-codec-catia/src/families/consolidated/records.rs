@@ -1168,8 +1168,6 @@ fn counted_owner_endpoint_cycles(
     nodes: &HashMap<usize, B2EdgeNode>,
 ) -> CountedOwnerEndpointResolution {
     let mut scopes = Vec::new();
-    // discarded-value: best-effort preallocation; pushes below preserve behavior
-    let _ = scopes.try_reserve_exact(records.len());
     let mut scope = 0usize;
     let places = RecordPlaces::new(records);
     for (index, record) in records.iter().enumerate() {
@@ -1784,13 +1782,7 @@ fn unique_agreeing_nurbs_pair(
             offset: FiniteReal::ZERO,
         })
         .collect::<Vec<_>>();
-    let mut s0 = Vec::new();
-    // discarded-value: best-effort preallocation; pushes below preserve behavior
-    let _ = s0.try_reserve_exact(bindings.len());
-    let mut s1 = Vec::new();
-    // discarded-value: best-effort preallocation; pushes below preserve behavior
-    let _ = s1.try_reserve_exact(bindings.len());
-    let mut starts = [s0, s1];
+    let mut starts = [Vec::new(), Vec::new()];
     for (side, pcurve) in block.pcurves.iter().enumerate() {
         let [u, v] = pcurve.sites[0].point.get();
         for surface in surfaces {
