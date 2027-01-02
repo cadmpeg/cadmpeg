@@ -59,6 +59,7 @@ pub(crate) const MIN_CURVE_EXTENT: f64 = 1e-9;
 const CONFORMAL_AXIS_TOL: f64 = 1e-6;
 
 /// Millimeters per inch (exact international inch).
+#[cfg(test)]
 pub(crate) const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 
 /// Millimeters per XPS/CSS 96-DPI device-independent pixel.
