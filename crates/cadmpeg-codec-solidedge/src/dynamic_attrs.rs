@@ -19,7 +19,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::physics::{PhysicsTarget, KG_PER_M3_TO_KG_PER_MM3};
 use cadmpeg_ir::references::InstanceTarget;
-use cadmpeg_ir::report::LossNote;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveReal};
 use cadmpeg_ir::CadIr;
 

@@ -271,7 +271,7 @@ fn run_with_losses(
     cfb_bytes: &[u8],
     design_bodies: &[BodyId],
     ir: &mut CadIr,
-    losses: &mut Vec<cadmpeg_ir::report::LossNote>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<String> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();

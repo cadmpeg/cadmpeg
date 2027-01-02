@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Threads that the body holds as helical geometry (`moSweepThread_c`).
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;

@@ -6,7 +6,7 @@
 //! tree, a solid body derived from it. A `boolean_result` becomes a combine
 //! feature; a Boolean tree has no derived body.
 
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_check::draft::CommitSession;
 use cadmpeg_core::collections::insert_agreeing;

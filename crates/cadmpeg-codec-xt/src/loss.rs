@@ -392,6 +392,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::CarrierSurfaceProfileUnresolved { .. }
         | XtLoss::CarrierReferenceNull { .. }
         | XtLoss::CarrierSweepUnread { .. }
+        | XtLoss::CarrierRecordUnread { .. }
         | XtLoss::CarrierPolylineNotTransferred { .. } => Code::GeometryCarrierNotTransferred,
         XtLoss::BodyResolutionInvalid { .. } => Code::BodyResolutionInvalid,
         XtLoss::BodyResolutionUnread { .. } => Code::BodyResolutionUnread,

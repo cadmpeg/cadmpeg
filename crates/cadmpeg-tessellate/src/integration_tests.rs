@@ -1385,7 +1385,7 @@ fn the_display_chord_grows_with_a_polyline_a_composite_and_a_parabola() {
     let polyline = SolvedCurveGeometry::Polyline(
         PolylineCurve::new(
             PolylineSamples::Unparameterized {
-                points: square.to_vec(),
+                points: square.to_vec().try_into().unwrap(),
             },
             0.1,
         )
