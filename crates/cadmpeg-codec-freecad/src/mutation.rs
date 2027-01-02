@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked semantic mutations of retained persistence records.
 
+use crate::native::sole_named_property;
 #[cfg(test)]
 use crate::native::EntryRecord;
-use crate::native::{native_id, ObjectRecord, PropertyFamily, PropertyRecord};
+use crate::native::{native_id, ObjectRecord, PropertyRecord};
+use crate::property_type::PropertyFamily;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
@@ -55,7 +57,7 @@ pub(crate) fn set_value_attribute(
                 property_id
             )));
         }
-        if matches!(attribute, "file" | "File") {
+        if crate::persistence::names_side_entry(&property.type_name, attribute) {
             return Err(CodecError::NotImplemented(format!(
                 "editing FCStd property {property_id} changes its link or side-entry graph"
             )));
@@ -123,19 +125,14 @@ fn mutate_property(
     };
     let namespace = ir.native.own_mut(token);
     let mut properties = namespace.arena_as::<PropertyRecord>("properties")?;
-    let mut named = properties
+    let owned = properties
         .iter_mut()
-        .filter(|property| property.owner == owner_id && property.name == property_name);
-    let property = named.next().ok_or_else(|| {
+        .filter(|property| property.owner == owner_id);
+    let property = sole_named_property(&owner_id, owned, property_name)?.ok_or_else(|| {
         CodecError::malformed(format_args!(
             "missing FCStd property {owner_id}.{property_name}"
         ))
     })?;
-    if named.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "ambiguous FCStd property {owner_id}.{property_name}"
-        )));
-    }
     let changed = mutation(property)?;
     let recompute =
         changed && matches!(owner, FcstdPropertyOwner::Object(_)) && requires_recompute(property);

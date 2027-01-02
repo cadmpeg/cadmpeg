@@ -347,8 +347,12 @@ fn sketch_lines(
     let v_axis = frame.normal.cross(frame.u_axis);
     let geometry = required!(crate::native::property(owned, "Geometry"));
     let xml = ctx.parse_xml(geometry.xml.text(), "FreeCAD XML tree")?;
-    let records =
-        super::direct_counted_records(xml.tree(), "GeometryList", "Geometry", &geometry.id)?;
+    let records = super::direct_counted_records(
+        xml.tree(),
+        crate::property_type::GEOMETRY_LIST_TAG,
+        "Geometry",
+        &geometry.id,
+    )?;
     let place = |point: Point2| {
         frame
             .origin

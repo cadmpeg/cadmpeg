@@ -99,7 +99,8 @@ fn endpoint_derivatives(points: &[[f64; 3]], parameters: &[f64]) -> Option<[[f64
 }
 
 fn chord_parameters(points: &[[f64; 3]]) -> Option<Vec<f64>> {
-    let mut parameters = Vec::with_capacity(points.len());
+    let mut parameters = Vec::new();
+    parameters.try_reserve_exact(points.len()).ok()?;
     let mut total = 0.0;
     parameters.push(0.0);
     for pair in points.windows(2) {
@@ -244,7 +245,10 @@ pub(super) fn carrier(
         agrees_within_scaled(first, second, EPS_INTERPOLATED_SAMPLE, chart_scale)
             || within_accuracy(first, second)
     };
-    let mut points = Vec::with_capacity(record.samples.len());
+    let mut points = Vec::new();
+    if points.try_reserve_exact(record.samples.len()).is_err() {
+        return Ok(None);
+    }
     for sample in &record.samples {
         let mut images = [None; 2];
         for (side, surface) in surfaces.into_iter().enumerate() {

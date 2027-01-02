@@ -179,3 +179,25 @@ fn a_refused_size_names_the_stored_value() {
     assert_eq!(messages.len(), 1);
     assert!(messages[0].contains("line size -3 "), "{}", messages[0]);
 }
+
+#[test]
+fn a_size_that_is_no_number_keeps_the_color_and_is_reported() {
+    let decoded = decode(with_gui(
+        GUI_MODEL,
+        &[
+            NO_LINE_ARRAY,
+            (
+                r#"<Float value="2.5000000000000000"/>"#,
+                r#"<Float value="abc"/>"#,
+            ),
+        ],
+    ));
+    let appearance = edge_appearance(&decoded);
+    assert!(appearance.base_color.is_some());
+    assert_eq!(line_width(appearance), None);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "appearance.primitive-size-not-transferred"));
+}

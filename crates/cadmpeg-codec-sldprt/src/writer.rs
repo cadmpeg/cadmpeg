@@ -2,6 +2,7 @@
 //! Semantic SLDPRT writer for analytic B-reps.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use crate::metadata::{
     BOUNDING_ENVELOPE_CLASS, DEFAULT_REFERENCE_PLANE_CLASS, DOCUMENT_METADATA_SECTION,
@@ -1951,7 +1952,6 @@ fn patch_retained_swobjects_metadata(
     let mut written = BTreeMap::<String, Vec<String>>::new();
     let mut payloads = HashMap::new();
     if !attributes.is_empty() {
-        payloads.reserve(sections.len());
         for (name, payload) in sections.iter_mut() {
             payloads.entry(name.as_str()).or_insert(payload);
         }
@@ -2054,7 +2054,7 @@ fn patch_retained_record(
                 .map(|v| v.get())
                 .chain([ir_radius.get()]);
             let source_values = center.into_iter().chain(upper).chain(lower).chain([radius]);
-            let mut bytes = Vec::with_capacity(80);
+            let mut bytes = Vec::new();
             for ((value, current), original) in source_values.zip(ir_values).zip(resident) {
                 let value = if original * NATIVE_TO_IR == current {
                     original
@@ -2119,7 +2119,7 @@ fn patch_retained_metadata_reals(
             "invalid retained metadata real fields".into(),
         ));
     }
-    let mut writes = Vec::with_capacity(values.len());
+    let mut writes = Vec::new();
     for (index, (&value, &current)) in values.iter().zip(current).enumerate() {
         let offset = index
             .checked_mul(8)
@@ -2208,11 +2208,10 @@ fn active_configuration_patched(
         .find(|attribute| attribute.name() == "swConfigurationName")
         .ok_or("the model record names no active configuration")?;
     let range = document.source_range(attribute.range());
-    let capacity = text
-        .len()
-        .checked_add(name.len())
-        .ok_or("active configuration XML output capacity overflow")?;
-    let mut output = String::with_capacity(capacity);
+    if text.len().checked_add(name.len()).is_none() {
+        return Err("active configuration XML output capacity overflow");
+    }
+    let mut output = String::new();
     output.push_str(&text[..range.start]);
     output.push_str("swConfigurationName=\"");
     let dropped = push_xml(&mut output, name, XmlPlace::Attribute);
@@ -2343,10 +2342,16 @@ fn resolved_feature_payload(
         std::slice::from_mut(&mut expected_lane),
         beside,
         linear,
+        crate::resolved_features::relation_records::NO_DIMENSION,
     )?;
     if crate::resolved_features::assembly::is_supplemental_config_lane(lane) {
         lanes::take_owners(&mut expected_lane, lane);
-        crate::resolved_features::bindings::rebind_lane(histories, &mut expected_lane, linear)?;
+        crate::resolved_features::bindings::rebind_lane(
+            histories,
+            &mut expected_lane,
+            linear,
+            crate::resolved_features::relation_records::NO_DIMENSION,
+        )?;
     }
     if let Some(difference) = lanes::derived_difference(lane, &expected_lane) {
         return Err(edited(difference));
@@ -2916,10 +2921,12 @@ fn display_list_table(
         .flat_map(|run| run.to_le_bytes())
         .collect::<Vec<_>>();
     descriptor(out, 4, 8, 2, mesh.strip_lengths().len(), &strips)?;
-    let position_bytes = mesh.vertex_count().checked_mul(12).ok_or_else(|| {
-        CodecError::Malformed("tessellation position buffer size overflow".into())
-    })?;
-    let mut positions = Vec::with_capacity(position_bytes);
+    if mesh.vertex_count().checked_mul(12).is_none() {
+        return Err(CodecError::Malformed(
+            "tessellation position buffer size overflow".into(),
+        ));
+    }
+    let mut positions = Vec::new();
     for point in mesh.vertices() {
         for value in [point.x, point.y, point.z] {
             positions.extend_from_slice(
@@ -2928,11 +2935,12 @@ fn display_list_table(
         }
     }
     descriptor(out, 12, 100, 2, mesh.vertex_count(), &positions)?;
-    let normal_bytes =
-        mesh.vertex_normals().len().checked_mul(12).ok_or_else(|| {
-            CodecError::Malformed("tessellation normal buffer size overflow".into())
-        })?;
-    let mut normals = Vec::with_capacity(normal_bytes);
+    if mesh.vertex_normals().len().checked_mul(12).is_none() {
+        return Err(CodecError::Malformed(
+            "tessellation normal buffer size overflow".into(),
+        ));
+    }
+    let mut normals = Vec::new();
     for normal in mesh.vertex_normals() {
         for value in [normal.x, normal.y, normal.z] {
             normals.extend_from_slice(&tessellation_f32(value, "normal")?.to_le_bytes());
@@ -3069,10 +3077,12 @@ fn sequential_tessellation(
         }
         let item_size = usize::try_from(channel.item_size())
             .map_err(|_| CodecError::Malformed("tessellation channel item size overflow".into()))?;
-        let data_bytes = indices.len().checked_mul(item_size).ok_or_else(|| {
-            CodecError::Malformed("tessellation channel data size overflow".into())
-        })?;
-        let mut data = Vec::with_capacity(data_bytes);
+        if indices.len().checked_mul(item_size).is_none() {
+            return Err(CodecError::Malformed(
+                "tessellation channel data size overflow".into(),
+            ));
+        }
+        let mut data = Vec::new();
         for &index in &indices {
             let start = index.checked_mul(item_size).ok_or_else(|| {
                 CodecError::Malformed("tessellation channel offset overflow".into())
@@ -3137,7 +3147,7 @@ fn sequential_tessellation(
 fn strip_rows<V: Clone>(
     vertices: &[V],
 ) -> Result<Option<cadmpeg_ir::tessellation::Strips<V>>, CodecError> {
-    let mut strips = Vec::with_capacity(vertices.chunks(3).len());
+    let mut strips = Vec::new();
     for corners in vertices.chunks(3) {
         strips.push(
             cadmpeg_ir::tessellation::Strip::new(corners.to_vec()).ok_or_else(|| {

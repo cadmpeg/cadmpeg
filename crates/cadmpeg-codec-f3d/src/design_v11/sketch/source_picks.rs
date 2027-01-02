@@ -305,6 +305,7 @@ mod tests {
             resolved_sketch_source: None,
             datum_source: None,
             sibling_candidates: Vec::new(),
+            recipe_search_exhausted: false,
             sibling_occurrence_records: Vec::new(),
             assumed_source: assumed.then(|| SketchDerivationAssumedSource {
                 source: face,

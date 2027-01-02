@@ -3,6 +3,8 @@
 //! Revit `Formats/Latest`, `Global/*`, and `Partitions/*` streams.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::borrow::Cow;
 use std::io::Read;
@@ -103,7 +105,7 @@ pub(crate) fn strip_pages_ctx<'a>(
         .map_err(|_| CodecError::Malformed("page interstitial buffer allocation failed".into()))?;
     for unit in stored.chunks(PAGE_UNIT_LEN) {
         let keep = unit.len().min(PAGE_DATA_LEN);
-        out.extend_from_slice(&unit[..keep]);
+        out.extend_from_slice(unit.get(..keep).unwrap_or(unit));
     }
     Ok(Cow::Owned(out))
 }
@@ -196,8 +198,13 @@ pub(crate) fn inflate_member(
         if let Some(ctx) = ctx {
             ctx.admit_optional(u64_from_index(n), 0, "inflate Revit gzip member")?;
         }
-        hasher.update(&chunk[..n]);
-        out.extend_from_slice(&chunk[..n]);
+        let Some(slice) = chunk.get(..n) else {
+            return Ok(Err(MemberError::InflateFailed(
+                "deflate read length exceeds chunk buffer".into(),
+            )));
+        };
+        hasher.update(slice);
+        out.extend_from_slice(slice);
         debug_assert_eq!(out.len(), next_len);
     }
 
@@ -307,7 +314,8 @@ fn find_gzip_magic(data: &[u8]) -> Option<usize> {
         if end > data.len() {
             break;
         }
-        let rel = memchr::memchr(GZIP_MAGIC[0], data.get(i..)?)?;
+        let [first_magic, _, _] = GZIP_MAGIC;
+        let rel = memchr::memchr(first_magic, data.get(i..)?)?;
         let at = i.checked_add(rel)?;
         if has_gzip_at(data, at) {
             return Some(at);

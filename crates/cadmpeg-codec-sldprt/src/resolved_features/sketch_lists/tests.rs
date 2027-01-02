@@ -616,6 +616,52 @@ fn a_listed_line_between_points_at_one_place_is_a_degenerate_line() {
     assert_eq!(losses[0].code, SldprtLossCode::SketchLineDegenerate.kind());
 }
 
+#[test]
+fn an_arc_whose_points_coincide_is_charged_as_degenerate() {
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::{finalize_unread_marker_entities, HeldMarkerGeometry};
+    use cadmpeg_test_support::ids::mint;
+
+    let mut payload = vec![0; 7];
+    header(&mut payload, 3);
+    let points = [(); 3].map(|()| point(&mut payload, 0.01, 0.02));
+    payload.extend_from_slice(&0_u32.to_le_bytes());
+    let arc = curve(&mut payload, 1, 2, 1, Some(0));
+    let circle = curve(&mut payload, 1, 1, 1, Some(0));
+    for (offset, endpoints) in [(arc, Some([points[1], points[2]])), (circle, None)] {
+        let Some(Ok(entity)) = read(&payload, offset, &millimetres) else {
+            panic!("the arc record gives an entity");
+        };
+        assert_eq!(entity.endpoints, endpoints);
+        assert_eq!(entity.center, Some(points[0]));
+        let mut entities = vec![crate::design_read::sketches::SketchEntity::new(
+            mint("synthetic:test:id#arc"),
+            mint("synthetic:test:id#sketch"),
+            entity.geometry,
+        )];
+        let mut losses = Vec::new();
+        finalize_unread_marker_entities(&mut entities, HeldMarkerGeometry::default(), &mut losses);
+        let codes = losses.iter().map(|loss| loss.code.clone());
+        let degenerate = SldprtLossCode::SketchArcDegenerate.kind();
+        assert_eq!(codes.collect::<Vec<_>>(), vec![degenerate]);
+    }
+}
+
+#[test]
+fn the_radii_at_the_ends_of_an_arc_agree_within_the_linear_resolution() {
+    for (excess, arc_read) in [(5.0e-9, true), (2.0e-8, false)] {
+        let mut payload = vec![0; 7];
+        header(&mut payload, 3);
+        point(&mut payload, 0.0, 0.0);
+        point(&mut payload, 0.01, 0.0);
+        point(&mut payload, 0.0, 0.01 + excess);
+        payload.extend_from_slice(&0_u32.to_le_bytes());
+        let arc = curve(&mut payload, 1, 2, 1, Some(0));
+        let read = read(&payload, arc, &millimetres);
+        assert_eq!(matches!(read, Some(Ok(_))), arc_read);
+    }
+}
+
 /// A point record of mask `12 00` keeps its place in the point array although
 /// its marker has no coordinates.
 #[test]

@@ -6,10 +6,15 @@
 //! record in `AcDb:AcDbObjects` into [`DwgDatabase`].
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
-use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{
+    index_from_u32, u64_from_index, ArenaClass, DecodeContext, View, WorkBudget,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::bits::{BitError, BitReader};
 use crate::checksum::crc16_dwg;
@@ -65,6 +70,7 @@ pub(crate) fn read_database(
     opened: &OpenedDocument,
     work: &WorkBudget,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<DatabaseRead, CodecError> {
     let version = opened.header.version;
     let codepage = opened.header.codepage;
@@ -72,14 +78,18 @@ pub(crate) fn read_database(
     let mut handle_crc_mismatches = 0_usize;
 
     // 1. AcDb:Template (MEASUREMENT fallback for drawing units).
-    if let Some(tpl) = read_logical_section(ctx, root, opened, "AcDb:Template", work, losses)? {
+    if let Some(tpl) =
+        read_logical_section(ctx, root, opened, "AcDb:Template", work, losses, given_up)?
+    {
         if let Some(meas) = parse_template_measurement(tpl.window(), version) {
             db.header.measurement = Some(meas);
         }
     }
 
     // 2. AcDb:Classes.
-    if let Some(cls_view) = read_logical_section(ctx, root, opened, "AcDb:Classes", work, losses)? {
+    if let Some(cls_view) =
+        read_logical_section(ctx, root, opened, "AcDb:Classes", work, losses, given_up)?
+    {
         match parse_classes(
             cls_view.window(),
             version,
@@ -104,7 +114,9 @@ pub(crate) fn read_database(
     }
 
     // 3. AcDb:Header.
-    if let Some(hdr_view) = read_logical_section(ctx, root, opened, "AcDb:Header", work, losses)? {
+    if let Some(hdr_view) =
+        read_logical_section(ctx, root, opened, "AcDb:Header", work, losses, given_up)?
+    {
         match parse_header(
             hdr_view.window(),
             version,
@@ -126,7 +138,9 @@ pub(crate) fn read_database(
     // 4. AcDb:Handles (with R13–R2000 second-header fallback if missing/empty).
     let mut handle_map = Vec::new();
     let mut loaded_handles = false;
-    if let Some(hdl_view) = read_logical_section(ctx, root, opened, "AcDb:Handles", work, losses)? {
+    if let Some(hdl_view) =
+        read_logical_section(ctx, root, opened, "AcDb:Handles", work, losses, given_up)?
+    {
         match parse_handle_map(ctx, hdl_view.window(), version, codepage, work) {
             Ok((entries, mismatches)) => {
                 handle_crc_mismatches = mismatches;
@@ -169,9 +183,15 @@ pub(crate) fn read_database(
     // 5. AcDb:AcDbObjects.
     let mut objects_loaded = false;
     if loaded_handles {
-        if let Some(obj_view) =
-            read_logical_section(ctx, root, opened, "AcDb:AcDbObjects", work, losses)?
-        {
+        if let Some(obj_view) = read_logical_section(
+            ctx,
+            root,
+            opened,
+            "AcDb:AcDbObjects",
+            work,
+            losses,
+            given_up,
+        )? {
             objects_loaded = true;
             let obj_bytes = obj_view.window();
             let mut seen_offsets =
@@ -207,33 +227,61 @@ pub(crate) fn read_database(
                     continue;
                 }
 
-                let Ok(mut rec) = frame_object_record(
-                    ctx,
-                    obj_bytes,
-                    offset_usize,
-                    version,
-                    codepage,
-                    &db.classes,
-                    &db.class_index,
-                ) else {
-                    db.malformed_records = db
-                        .malformed_records
-                        .checked_add(1)
-                        .ok_or_else(|| CodecError::Malformed("malformed count overflow".into()))?;
-                    let placeholder = ObjectRecord {
-                        key: ObjectKey::Handle(map_handle),
-                        handle: map_handle,
-                        type_code: 0,
-                        is_entity: false,
-                        common: CommonData::Object(Box::new(CommonObjectData {
+                let framed = ctx.run_part(|| {
+                    Ok(frame_object_record(
+                        ctx,
+                        obj_bytes,
+                        offset_usize,
+                        version,
+                        codepage,
+                        &db.classes,
+                        &db.class_index,
+                    ))
+                })?;
+                let mut rec = match framed {
+                    Ok(Ok(rec)) => rec,
+                    Ok(Err(_)) => {
+                        db.malformed_records =
+                            db.malformed_records.checked_add(1).ok_or_else(|| {
+                                CodecError::Malformed("malformed count overflow".into())
+                            })?;
+                        let placeholder = ObjectRecord {
+                            key: ObjectKey::Handle(map_handle),
                             handle: map_handle,
-                            ..CommonObjectData::default()
-                        })),
-                        payload: ObjectPayload::Malformed,
-                        unconsumed_bits: 0,
-                    };
-                    db.push_object(ctx, placeholder)?;
-                    continue;
+                            type_code: 0,
+                            is_entity: false,
+                            common: CommonData::Object(Box::new(CommonObjectData {
+                                handle: map_handle,
+                                ..CommonObjectData::default()
+                            })),
+                            payload: ObjectPayload::Malformed,
+                            unconsumed_bits: 0,
+                        };
+                        db.push_object(ctx, placeholder)?;
+                        continue;
+                    }
+                    Err(error) => {
+                        let snippet_end = offset_usize
+                            .checked_add(64)
+                            .unwrap_or(obj_bytes.len())
+                            .min(obj_bytes.len());
+                        let snippet = obj_bytes.get(offset_usize..snippet_end).unwrap_or(&[]);
+                        let part = Part::at(
+                            "dwg",
+                            "object-record",
+                            u64_from_index(offset_usize),
+                            snippet,
+                            [ArenaClass::Model],
+                        )
+                        .named(format!("handle-0x{map_handle:x}"))
+                        .digest_only();
+                        given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                        db.malformed_records =
+                            db.malformed_records.checked_add(1).ok_or_else(|| {
+                                CodecError::Malformed("malformed count overflow".into())
+                            })?;
+                        continue;
+                    }
                 };
 
                 let type_code = rec.type_code;
@@ -243,8 +291,8 @@ pub(crate) fn read_database(
                 let (payload, unconsumed_bits) = if let Some(parser) =
                     dispatch::lookup(type_code, &rec.type_name)
                 {
-                    match parser(&mut rec) {
-                        Ok(parsed) => {
+                    match ctx.run_part(|| Ok(parser(&mut rec)))? {
+                        Ok(Ok(parsed)) => {
                             let cons = rec.finish();
                             let rem = if cons.is_clean() {
                                 0
@@ -269,7 +317,29 @@ pub(crate) fn read_database(
                             };
                             (parsed, rem)
                         }
-                        Err(_) => {
+                        Ok(Err(_)) => {
+                            db.malformed_records =
+                                db.malformed_records.checked_add(1).ok_or_else(|| {
+                                    CodecError::Malformed("malformed count overflow".into())
+                                })?;
+                            (ObjectPayload::Malformed, 0)
+                        }
+                        Err(error) => {
+                            let snippet_end = offset_usize
+                                .checked_add(64)
+                                .unwrap_or(obj_bytes.len())
+                                .min(obj_bytes.len());
+                            let snippet = obj_bytes.get(offset_usize..snippet_end).unwrap_or(&[]);
+                            let part = Part::at(
+                                "dwg",
+                                "object-record",
+                                u64_from_index(offset_usize),
+                                snippet,
+                                [ArenaClass::Model],
+                            )
+                            .named(format!("handle-0x{map_handle:x}"))
+                            .digest_only();
+                            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
                             db.malformed_records =
                                 db.malformed_records.checked_add(1).ok_or_else(|| {
                                     CodecError::Malformed("malformed count overflow".into())
@@ -439,7 +509,7 @@ fn parse_classes(
         return Err(BitError::InvalidLength);
     }
 
-    let mut classes = Vec::with_capacity(count.min(256));
+    let mut classes = Vec::new();
     for _ in 0..count {
         let number = r.read_bs()?;
         let proxy_flags = r.read_bs()?;

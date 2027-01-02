@@ -5,6 +5,7 @@
 //! measures, and the presentation that depicts it. Every other object is one
 //! presentation.
 
+use crate::property_type::{FLOAT_TAG, INTEGER_TAG, STRING_TAG};
 use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU32;
 
@@ -356,7 +357,7 @@ impl Reader<'_, '_> {
         }
 
         let arbitrary = bool_property(owned, "Arbitrary");
-        let format = self.facts.peek("FormatSpec", "String");
+        let format = self.facts.peek("FormatSpec", STRING_TAG);
         let mut number = None;
         let mut text = None;
         if arbitrary == Some(true) {
@@ -551,7 +552,7 @@ impl Reader<'_, '_> {
     }
 
     fn position(&self) -> Option<FiniteVector<2>> {
-        let coordinate = |name| crate::native::parse_finite(self.facts.peek(name, "Float")?);
+        let coordinate = |name| crate::native::parse_finite(self.facts.peek(name, FLOAT_TAG)?);
         FiniteVector::new([coordinate("X")?, coordinate("Y")?])
     }
 
@@ -602,8 +603,8 @@ impl Reader<'_, '_> {
         if !framed {
             return None;
         }
-        let x = self.facts.peek("OriginX", "Float");
-        let y = self.facts.peek("OriginY", "Float");
+        let x = self.facts.peek("OriginX", FLOAT_TAG);
+        let y = self.facts.peek("OriginY", FLOAT_TAG);
         let tip = x.zip(y).and_then(|(x, y)| {
             FiniteVector::new([
                 crate::native::parse_finite(x)?,
@@ -797,7 +798,7 @@ impl Reader<'_, '_> {
             return None;
         }
         if self.record.kind == AnnotationRuntimeType::DrawViewDimExtent {
-            let along = match self.facts.peek("DirExtent", "Integer") {
+            let along = match self.facts.peek("DirExtent", INTEGER_TAG) {
                 Some("0") => MeasuredAlong::SheetX,
                 Some("1") => MeasuredAlong::SheetY,
                 _ => return None,
@@ -947,9 +948,7 @@ impl Reader<'_, '_> {
                 }
                 targets.extend(elements.into_iter().map(|name| PmiTarget::ViewElement {
                     view: view.clone(),
-                    element: Some(ViewElementRef::Native(crate::facts::native_name_from(
-                        cadmpeg_ir::design::names::NativeNameValue::Text(name),
-                    ))),
+                    element: Some(ViewElementRef::Native(crate::facts::native_text_name(name))),
                 }));
             }
         }

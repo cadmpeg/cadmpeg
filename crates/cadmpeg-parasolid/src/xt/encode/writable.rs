@@ -988,7 +988,7 @@ struct EdgeIntervals<'a> {
 }
 
 struct EdgeIntervalIndex<'a> {
-    linear_tolerance: f64,
+    linear_tolerance: cadmpeg_ir::scalar::PositiveLength,
     edges: BTreeMap<&'a CurveId, Vec<&'a Edge>>,
     vertices: BTreeMap<&'a VertexId, (Point3, Option<f64>)>,
 }
@@ -1058,7 +1058,7 @@ impl<'a> EdgeIntervalIndex<'a> {
             })
             .collect();
         Self {
-            linear_tolerance: ir.tolerances.linear.get(),
+            linear_tolerance: ir.tolerances.linear,
             edges,
             vertices,
         }

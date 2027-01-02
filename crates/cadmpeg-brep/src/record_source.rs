@@ -2,6 +2,7 @@
 //! The two forms of a shape set as sources of one sequence of values.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::fmt::Display;
 
@@ -242,6 +243,28 @@ impl<'a> TextLexer<'a> {
         let (token, rest) = self.rest.split_at(len);
         self.rest = rest.trim_ascii_start();
         Some(token)
+    }
+
+    pub(super) fn take_root_terminator(&mut self) -> bool {
+        if self.peek() == Some("0") {
+            self.rest = match self
+                .rest
+                .as_bytes()
+                .iter()
+                .position(u8::is_ascii_whitespace)
+            {
+                Some(len) => self.rest.get(len..).unwrap_or("").trim_ascii_start(),
+                None => "",
+            };
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn skip_nul_padding(&mut self) {
+        self.rest = self
+            .rest
+            .trim_start_matches(|ch: char| ch == '\0' || ch.is_ascii_whitespace());
     }
 
     fn peek(&self) -> Option<&'a str> {
