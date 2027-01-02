@@ -82,7 +82,9 @@ pub(crate) fn probe_binary(bytes: &[u8]) -> Option<u32> {
 /// unrelated text formats (XML, STEP, USDA, OBJ, VDA-FS, DXF, JSON, `OpenSCAD`).
 fn probe_ascii(bytes: &[u8]) -> bool {
     let window_len = bytes.len().min(MAX_DETECT_SCAN_BYTES);
-    let mut window = bytes.get(..window_len)?;
+    let Some(mut window) = bytes.get(..window_len) else {
+        return false;
+    };
     if let Some(stripped) = window.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         window = stripped;
     }
