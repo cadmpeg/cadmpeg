@@ -572,10 +572,8 @@ impl ArchiveInventory {
                 if let Ok(Some(head)) = ctx.run_part(|| {
                     container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)
                 })? {
-                    if let Some(head) = head {
-                        if geometry::probe_acis_sab(&head).valid_magic {
-                            inc_count(&mut inv.sab_valid_magic_count, "ACIS valid-magic")?;
-                        }
+                    if geometry::probe_acis_sab(&head).valid_magic {
+                        inc_count(&mut inv.sab_valid_magic_count, "ACIS valid-magic")?;
                     }
                 }
             } else if container::is_geometry_xb(&entry.name) {
@@ -589,17 +587,15 @@ impl ArchiveInventory {
                 if let Ok(Some(head)) = ctx.run_part(|| {
                     container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)
                 })? {
-                    if let Some(head) = head {
-                        let probe = geometry::probe_parasolid_xb(&head);
-                        if probe.valid_magic {
-                            inc_count(&mut inv.xb_valid_magic_count, "Parasolid valid-magic")?;
-                        }
-                        if inv.xb_modeller_version.is_none() {
-                            inv.xb_modeller_version = probe.modeller_version;
-                        }
-                        if inv.xb_schema_token.is_none() {
-                            inv.xb_schema_token = probe.schema_token;
-                        }
+                    let probe = geometry::probe_parasolid_xb(&head);
+                    if probe.valid_magic {
+                        inc_count(&mut inv.xb_valid_magic_count, "Parasolid valid-magic")?;
+                    }
+                    if inv.xb_modeller_version.is_none() {
+                        inv.xb_modeller_version = probe.modeller_version;
+                    }
+                    if inv.xb_schema_token.is_none() {
+                        inv.xb_schema_token = probe.schema_token;
                     }
                 }
             } else if container::is_discovery_member(&entry.name) {

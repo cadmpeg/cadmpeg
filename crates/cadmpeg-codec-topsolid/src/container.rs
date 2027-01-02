@@ -610,10 +610,9 @@ fn open_v6_cfb<'a>(
                     )
                     .named(&path)
                     .digest_only();
-                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error.clone())?);
-                    losses.push(TopSolidLossCode::MetadataUnreadable.note(format!(
-                        "TopSolid 6 CFB stream `{path}` could not be read: {error}"
-                    )));
+                    let note = format!("TopSolid 6 CFB stream `{path}` could not be read: {error}");
+                    given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                    losses.push(TopSolidLossCode::MetadataUnreadable.note(note));
                     None
                 }
             }

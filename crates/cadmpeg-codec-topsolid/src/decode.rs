@@ -292,11 +292,9 @@ fn analyze_v7_zip(
                 )
                 .named(&entry.name)
                 .digest_only();
-                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error.clone())?);
-                losses.push(code.note(format!(
-                    "ZIP member `{}` could not be expanded: {error}",
-                    entry.name
-                )));
+                let note = format!("ZIP member `{}` could not be expanded: {error}", entry.name);
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(code.note(note));
                 continue;
             }
         };
