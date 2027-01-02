@@ -401,9 +401,6 @@ impl Shapes<'_, '_, '_, '_> {
         let Some((image, _)) = ParameterLine::on_revolved(&form, solved, range, range[0]) else {
             return by_trace();
         };
-        else {
-            return by_trace();
-        };
         let [start, end] = image.ends(Sense::Forward);
         let follows = image.follows(
             *admission,
