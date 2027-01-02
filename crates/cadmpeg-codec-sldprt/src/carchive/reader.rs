@@ -25,7 +25,6 @@ use super::layered_map::LayeredMap;
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
 use crate::declaration::{declaration_at, declaration_head};
-use crate::layout::mfc_new_class_header as header;
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
 use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
@@ -509,6 +508,8 @@ pub(crate) struct WalkedText {
     pub(crate) position: [f64; 3],
     pub(crate) format: Option<WalkedCharFormat>,
     pub(crate) on_path: bool,
+    /// The one sketch curve that the text runs along.
+    pub(crate) path: Option<WalkedEntity>,
 }
 
 /// A `utCharFormat_c` object the walk read (§2.3).
@@ -785,6 +786,8 @@ pub(crate) enum WalkedEntity {
     Surface(u32),
     Face(Vec<u32>),
     Edge(Vec<Vec<u32>>),
+    /// A loop: its face, and the faces across its edges in their order around it.
+    Loop(Vec<WalkedFaceHop>),
     Identity(Box<WalkedFaceHop>),
     Beside(Vec<WalkedFaceHop>),
     /// A curve of the sketch whose feature has the number `sketch`: the class of its handle, and
@@ -1263,7 +1266,10 @@ impl WalkedEntity {
     }
 }
 
+const LOOP_CLASS: &str = "moCompLoop_c";
+
 const ENTITY_CLASSES: &[&str] = &[
+    LOOP_CLASS,
     PLANE_CLASS,
     "moCompRefAxis_c",
     "moCompFace_c",
@@ -1603,6 +1609,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     edge_identities: Vec<(usize, WalkedFaceHop)>,
     edge_sides: Vec<(usize, Vec<WalkedFaceHop>)>,
+    /// The face of each loop that a reference names, and the faces around it in order.
+    loop_refs: Vec<(usize, Vec<WalkedFaceHop>)>,
     /// The edges with a reference that has no list, such as an identity of the edge itself, each
     /// with the lists of the two faces that bound it.
     pub(crate) unlisted_edges: Vec<(WalkedEntity, [Vec<u32>; 2])>,
@@ -1622,6 +1630,9 @@ pub(crate) struct Reader<'b> {
     member_next: Option<usize>,
     pub(crate) thread_values: Vec<ThreadValues>,
     pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// Where each `moThinSpec_c` body read that holds the dimension display of its cap ends
+    /// starts, in stream order.
+    pub(crate) wall_caps: Vec<usize>,
     /// The motions of the moves and copies of bodies read, in stream order.
     pub(crate) body_moves: Vec<WalkedBodyMove>,
     /// Where each `moRevEndSpec_c` body read starts, and its end condition, in stream order.
@@ -1691,9 +1702,13 @@ pub(crate) struct Reader<'b> {
     fr_ids: LayeredMap<usize, (u32, u32)>,
     active_face_refs: Vec<(usize, usize, Vec<Arc<WalkedFaceHop>>)>,
     strings: LayeredMap<usize, String>,
+    /// The strings that the objects of the earlier stream hold, by map index.
+    earlier_strings: Arc<std::collections::BTreeMap<u32, String>>,
     component_paths: LayeredMap<usize, Arc<ComponentPath>>,
     external_features: LayeredMap<usize, [Option<String>; 2]>,
     pub(crate) contexts: Vec<WalkedContext>,
+    /// Each `moContextUnitComponent_c`, by its place, with the configuration that it names.
+    unit_contexts: Vec<(usize, Option<String>)>,
     /// Where the seven values of each temporary axis start.
     axes: Vec<usize>,
     /// Where the place of each silhouette on its face starts.
@@ -1880,7 +1895,7 @@ macro_rules! snapshot_fields {
 }
 
 snapshot_fields! {
-    fixed: [b, ctx, depth_stopped, passed_indices, stop_site, stop_open, stop_chamfer],
+    fixed: [b, ctx, earlier_strings, depth_stopped, passed_indices, stop_site, stop_open, stop_chamfer],
     copy: [
         p: usize,
         counter: u32,
@@ -1948,6 +1963,7 @@ snapshot_fields! {
         edge_refs,
         edge_identities,
         edge_sides,
+        loop_refs,
         unlisted_edges,
         threads,
         flat_faces,
@@ -1956,6 +1972,7 @@ snapshot_fields! {
         lines,
         thread_values,
         thin_walls,
+        wall_caps,
         body_moves,
         turn_ends,
         turn_faces,
@@ -1987,6 +2004,7 @@ snapshot_fields! {
         starts,
         start_types,
         contexts,
+        unit_contexts,
         axes,
         silhouettes,
         block_entities,
@@ -2056,6 +2074,7 @@ impl<'b> Reader<'b> {
             edge_refs: Vec::new(),
             edge_identities: Vec::new(),
             edge_sides: Vec::new(),
+            loop_refs: Vec::new(),
             unlisted_edges: Vec::new(),
             threads: Vec::new(),
             flat_faces: Vec::new(),
@@ -2066,6 +2085,7 @@ impl<'b> Reader<'b> {
             member_next: None,
             thread_values: Vec::new(),
             thin_walls: Vec::new(),
+            wall_caps: Vec::new(),
             body_moves: Vec::new(),
             turn_ends: Vec::new(),
             turn_faces: Vec::new(),
@@ -2111,10 +2131,12 @@ impl<'b> Reader<'b> {
             scoped_face_refs: LayeredMap::default(),
             id_reps: LayeredMap::default(),
             strings: LayeredMap::default(),
+            earlier_strings: Arc::default(),
             component_paths: LayeredMap::default(),
             external_features: LayeredMap::default(),
             start_types: Vec::new(),
             contexts: Vec::new(),
+            unit_contexts: Vec::new(),
             axes: Vec::new(),
             silhouettes: Vec::new(),
             block_entities: Vec::new(),
@@ -2238,6 +2260,7 @@ impl<'b> Reader<'b> {
         let mut reader = Self::new(self.ctx, self.b, self.p, HashMap::new(), 0, self.ver);
         reader.restore(self.snapshot());
         reader.positions.clone_from(&self.positions);
+        reader.earlier_strings = Arc::clone(&self.earlier_strings);
         reader
     }
 
@@ -2870,19 +2893,15 @@ impl<'b> Reader<'b> {
         text_range(self.b, self.p).ok_or(Stop::End(self.p))
     }
 
-    /// The class that the declaration at `at` names, leaving the reader at the object's body. The
-    /// name is taken as written: a name of no known class stops the walk where it opens.
+    /// The class that the declaration at `at` names, leaving the reader at the object's body. Bytes
+    /// that are no class name stop the walk at the declaration, and the stop states where they stand
+    /// instead of repeating them.
     pub(crate) fn declared_class(&mut self, at: usize) -> Res<Arc<str>> {
-        let (_, name) = declaration_head(self.b, at).ok_or(Stop::End(at))?;
-        self.p = at
-            .checked_add(header::LEN)
-            .and_then(|start| start.checked_add(name.len()))
-            .ok_or(Stop::End(at))?;
-        Ok(name
-            .iter()
-            .map(|&byte| char::from(byte))
-            .collect::<String>()
-            .into())
+        declaration_head(self.b, at).ok_or(Stop::End(at))?;
+        let declaration =
+            declaration_at(self.b, at).ok_or_else(|| bad(format!("no class name at {at}")))?;
+        self.p = declaration.body().ok_or(Stop::End(at))?;
+        Ok(declaration.name.into())
     }
 
     pub(crate) fn ptr(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
@@ -3206,6 +3225,11 @@ impl<'b> Reader<'b> {
             return faces
                 .or_else(own)
                 .or_else(|| beside().map(WalkedEntity::Beside));
+        }
+        if class == LOOP_CLASS {
+            return only_in(&self.loop_refs, &(at..self.p))
+                .cloned()
+                .map(WalkedEntity::Loop);
         }
         let mut hops = self.hop_reads[first..].iter().map(|(_, hop)| &**hop);
         if class == "moCompFace_c" {
@@ -3666,6 +3690,15 @@ impl<'b> Reader<'b> {
         }
     }
 
+    /// The one sketch curve that the references in `span` name.
+    pub(crate) fn sketch_curve_in(&self, span: &std::ops::Range<usize>) -> Option<WalkedEntity> {
+        let objects = self.trace.iter().rev();
+        let objects = objects.take_while(|object| object.at >= span.start);
+        let objects = objects.filter(|object| object.at < span.end);
+        let named = objects.filter_map(|object| self.sketch_references.get(&object.at));
+        crate::sole::sole(named).cloned()
+    }
+
     /// Keep what the reference `pointer` at `reference_at` names, for the sketch record whose
     /// `sgExtEnt_c` is being read.
     pub(crate) fn note_projection(&mut self, reference_at: usize, pointer: &Ptr) {
@@ -3760,7 +3793,18 @@ impl<'b> Reader<'b> {
                 .find(|context| span.contains(&context.at) && context.own == own)
                 .map(|context| context.path.clone())
         };
-        let target = Some(place(false)?);
+        let own = place(true);
+        let target = place(false).or_else(|| {
+            // A component that names a configuration alone is the assembly itself.
+            let mut units = self.unit_contexts.iter();
+            let (_, configuration) = units.find(|(at, _)| span.contains(at))?;
+            Some(Arc::new(ComponentPath {
+                assembly: own.as_deref()?.assembly.clone(),
+                instances: Vec::new(),
+                configuration: configuration.clone(),
+            }))
+        });
+        let target = Some(target?);
         let component = self.trace.iter().rev();
         let component = component
             .take_while(|object| object.at >= reference.at)
@@ -3778,10 +3822,7 @@ impl<'b> Reader<'b> {
         Some(ForeignVertex {
             class: component.class.to_string(),
             lists,
-            place: ForeignEntity {
-                target,
-                own: place(true),
-            },
+            place: ForeignEntity { target, own },
         })
     }
 
@@ -4199,9 +4240,25 @@ impl<'b> Reader<'b> {
                 value: V::Str(text),
                 ..
             } => Some(text.clone()),
-            Ptr::Ref { index, .. } => self.strings.get(self.positions.get(index)?).cloned(),
+            Ptr::Ref { index, .. } => match self.positions.get(index) {
+                Some(at) => self.strings.get(at).cloned(),
+                None => self.earlier_strings.get(index).cloned(),
+            },
             _ => None,
         }
+    }
+
+    /// Take `strings` as what the objects of the earlier stream hold.
+    pub(crate) fn carry_strings(&mut self, strings: &std::collections::BTreeMap<u32, String>) {
+        self.earlier_strings = Arc::new(strings.clone());
+    }
+
+    /// The strings that the objects of the stream hold, by map index.
+    pub(crate) fn strings_by_index(&self) -> std::collections::BTreeMap<u32, String> {
+        let positions = self.positions.iter();
+        positions
+            .filter_map(|(index, at)| Some((*index, self.strings.get(at)?.clone())))
+            .collect()
     }
 
     pub(crate) fn note_component_path(&mut self, path: Arc<ComponentPath>) {
@@ -4237,6 +4294,15 @@ impl<'b> Reader<'b> {
     pub(crate) fn note_context(&mut self, own: bool, path: Arc<ComponentPath>) {
         if let Some(&(_, at)) = self.open.last() {
             self.contexts.push(WalkedContext { at, own, path });
+        }
+    }
+
+    /// Keep that the object being read names `configuration` of its document and no component.
+    pub(crate) fn note_unit_context(&mut self, configuration: &str) {
+        if let Some(&(_, at)) = self.open.last() {
+            let named = !configuration.trim().is_empty();
+            let configuration = named.then(|| configuration.to_owned());
+            self.unit_contexts.push((at, configuration));
         }
     }
 
@@ -4286,6 +4352,16 @@ impl<'b> Reader<'b> {
         {
             let hops = hops.iter().map(|(_, hop)| (**hop).clone()).collect();
             self.edge_sides.push((marker, hops));
+        }
+    }
+
+    /// Keep the faces of the loop reference at `marker`, where every one of its `entries` was read
+    /// since the identity hop `from`.
+    pub(crate) fn note_loop_ref(&mut self, marker: usize, entries: u32, from: usize) {
+        let hops = self.hop_reads.get(from..).unwrap_or_default();
+        if hops.len() > 1 && usize::try_from(entries).ok() == Some(hops.len()) {
+            let hops = hops.iter().map(|(_, hop)| (**hop).clone()).collect();
+            self.loop_refs.push((marker, hops));
         }
     }
 

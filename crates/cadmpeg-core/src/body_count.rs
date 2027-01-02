@@ -35,7 +35,9 @@ pub fn no_body_before(effects: impl IntoIterator<Item = BodyEffect>) -> bool {
 /// cannot decrease its count. Unknown effects in that suffix prevent the proof.
 #[must_use]
 pub fn single_body_before(steps: &[BodyEffect], final_count: Option<usize>) -> Vec<bool> {
-    let mut backward = vec![None; steps.len()];
+    let mut backward = Vec::new();
+    drop(backward.try_reserve_exact(steps.len()));
+    backward.extend((0..steps.len()).map(|_| None));
     let mut end = final_count;
     for (i, effect) in steps.iter().enumerate().rev() {
         end = match effect {

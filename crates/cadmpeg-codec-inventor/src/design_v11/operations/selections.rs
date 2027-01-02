@@ -57,12 +57,10 @@ pub(in crate::design_v11) fn datum_feature(
 
 pub(in crate::design_v11) fn named(text: &str, within: Option<NativeOwner>) -> Projected<Picked> {
     let mut pick = Picked::new(PickTarget::Native { within });
-    pick.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("inventor"),
-        value: NativeNameValue::Text(
-            NonBlankString::new(text).ok_or("a native selection is blank")?,
-        ),
-    });
+    pick.native = Some(NativeName::text(
+        cadmpeg_ir::codec_id!("inventor"),
+        NonBlankString::new(text).ok_or("a native selection is blank")?,
+    ));
     Ok(pick)
 }
 

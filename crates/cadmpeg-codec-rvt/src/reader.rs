@@ -8,6 +8,8 @@
 //! cleanly through FIFO object registration.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -408,7 +410,7 @@ pub(crate) fn decode_graph(
             fields,
         });
 
-        for ptr in &cursor.pending[pending_start..] {
+        for ptr in cursor.pending.get(pending_start..).unwrap_or(&[]) {
             let target = if ptr.token == u32::MAX {
                 let Some(next_idx) = objects.len().checked_add(queue.len()) else {
                     return Ok(Err(ReadError::BudgetExceeded(
@@ -683,7 +685,10 @@ impl Cursor<'_, '_> {
                 "missing ES schema `{guid_text}`"
             ))));
         };
-        let mut pairs: Vec<(Arc<str>, FieldValue)> = Vec::with_capacity(schema.fields.len());
+        let mut pairs: Vec<(Arc<str>, FieldValue)> = Vec::new();
+        pairs.try_reserve_exact(schema.fields.len()).map_err(|_| {
+            CodecError::Malformed("ES entity field buffer allocation failed".into())
+        })?;
         for ef in &schema.fields {
             let (base, mut modifier, refs) = match ef.type_name.as_str() {
                 "bool" => (1_u8, 0_u8, Vec::new()),
@@ -763,10 +768,25 @@ impl Cursor<'_, '_> {
                 "inheritance chain exceeds depth limit".into(),
             )));
         }
-        let mut values: Vec<FieldValue> = vec![FieldValue::Null; plan.sorted_keys.len()];
-        let mut seen: Option<Vec<bool>> = plan
-            .has_duplicate_key
-            .then(|| vec![false; plan.sorted_keys.len()]);
+        let mut values: Vec<FieldValue> = Vec::new();
+        if values.try_reserve_exact(plan.sorted_keys.len()).is_err() {
+            return Ok(Err(ReadError::BudgetExceeded(
+                "object field buffer allocation failed".into(),
+            )));
+        }
+        values.extend((0..plan.sorted_keys.len()).map(|_| FieldValue::Null));
+        let mut seen: Option<Vec<bool>> = if plan.has_duplicate_key {
+            let mut flags = Vec::new();
+            if flags.try_reserve_exact(plan.sorted_keys.len()).is_err() {
+                return Ok(Err(ReadError::BudgetExceeded(
+                    "object duplicate-key tracker allocation failed".into(),
+                )));
+            }
+            flags.extend((0..plan.sorted_keys.len()).map(|_| false));
+            Some(flags)
+        } else {
+            None
+        };
 
         for (step_idx, step) in plan.steps.iter().enumerate() {
             let Some(cls) = self.schema.class(step.class_tag) else {
@@ -812,7 +832,11 @@ impl Cursor<'_, '_> {
                     }
                 }
             };
-            let slot = plan.step_slots[step_idx];
+            let Some(&slot) = plan.step_slots.get(step_idx) else {
+                return Ok(Err(ReadError::Malformed(
+                    "plan step slot out of bounds".into(),
+                )));
+            };
             if let Some(flags) = seen.as_mut() {
                 if flags.get(slot).copied().unwrap_or(false) {
                     return Ok(Err(ReadError::Malformed(format!(
@@ -958,13 +982,13 @@ impl Cursor<'_, '_> {
                 let Ok(count_usize) = usize::try_from(count) else {
                     return Ok(Err(ReadError::Malformed("container count overflow".into())));
                 };
-                let mut items = Vec::with_capacity(count_usize.min(1024));
+                let mut items = Vec::new();
                 let Some(next_depth) = depth.checked_add(1) else {
                     return Ok(Err(ReadError::BudgetExceeded(
                         "object recursion depth overflow".into(),
                     )));
                 };
-                for _ in 0..count {
+                for _ in 0..count_usize {
                     match self.read_field(field, elem_mod, None, next_depth)? {
                         Ok(v) => items.push(v),
                         Err(e) => return Ok(Err(e)),
@@ -975,7 +999,10 @@ impl Cursor<'_, '_> {
             0 => match field.base {
                 1 => {
                     let b = match self.take(1) {
-                        Ok(v) => v[0],
+                        Ok(v) => match v.first().copied() {
+                            Some(b) => b,
+                            None => return Ok(Err(ReadError::Truncated("truncated bool".into()))),
+                        },
                         Err(e) => return Ok(Err(e)),
                     };
                     if b > 1 {
@@ -984,7 +1011,10 @@ impl Cursor<'_, '_> {
                     Ok(Ok(FieldValue::Bool(b != 0)))
                 }
                 2 => match self.take(1) {
-                    Ok(v) => Ok(Ok(FieldValue::Char(v[0]))),
+                    Ok(v) => match v.first().copied() {
+                        Some(b) => Ok(Ok(FieldValue::Char(b))),
+                        None => Ok(Err(ReadError::Truncated("truncated char".into()))),
+                    },
                     Err(e) => Ok(Err(e)),
                 },
                 3 => Ok(self.i16_le().map(FieldValue::I16)),
@@ -1026,7 +1056,12 @@ impl Cursor<'_, '_> {
                             "object recursion depth overflow".into(),
                         )));
                     };
-                    match self.read_class(field.references[0].tag, next_depth)? {
+                    let Some(first_ref) = field.references.first() else {
+                        return Ok(Err(ReadError::Malformed(
+                            "inline object requires exactly one class reference".into(),
+                        )));
+                    };
+                    match self.read_class(first_ref.tag, next_depth)? {
                         Ok(o) => Ok(Ok(FieldValue::Object(Box::new(o)))),
                         Err(e) => Ok(Err(e)),
                     }

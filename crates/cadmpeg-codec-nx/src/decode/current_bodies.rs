@@ -370,6 +370,129 @@ pub(super) fn stated_colors(payload: &[u8], streams: &[(usize, usize)]) -> State
     colors
 }
 
+/// The material that all bodies of one stream have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct StreamMaterial {
+    /// The place of the material.
+    pub(super) material: usize,
+    /// The number of the bodies.
+    pub(super) bodies: usize,
+}
+
+/// The materials of the body streams.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct MaterialStreams {
+    pub(super) by_stream: BTreeMap<usize, StreamMaterial>,
+    /// The number of links from a material whose body is not found or is not
+    /// exported, and of exported bodies that share a stream with one of another
+    /// material.
+    pub(super) unresolved: usize,
+}
+
+/// What a body object of the model section states about its image.
+#[derive(Clone, Copy)]
+enum BodyObject {
+    /// The identity of the segment that the body record names.
+    Segment(u32),
+    /// The part does not have the body now. Such a body has another state in the
+    /// prefix of its record.
+    Absent,
+    Unread,
+}
+
+fn body_object(object: &[u8]) -> BodyObject {
+    const STATE: usize = 2;
+    let records = memchr::memmem::find_iter(object, RECORD_PREFIX)
+        .filter_map(|start| body_record(object.get(start.checked_add(RECORD_PREFIX.len())?..)?));
+    if let Some(record) = crate::om::unique_candidate(records) {
+        return BodyObject::Segment(record.segment);
+    }
+    let absent = object.windows(RECORD_PREFIX.len()).any(|head| {
+        let same = |(at, (byte, known)): (usize, (&u8, &u8))| at == STATE || byte == known;
+        head != RECORD_PREFIX && head.iter().zip(RECORD_PREFIX).enumerate().all(same)
+    });
+    if absent {
+        BodyObject::Absent
+    } else {
+        BodyObject::Unread
+    }
+}
+
+/// The materials of the bodies that the part exports. `materials` gives the
+/// places of the body objects of each material, `object` the bytes of an
+/// object, and `streams` the ordinal and the payload-relative offset of each
+/// body stream. The bodies of a shared stream project as the regions of one
+/// body, so they have a material only when all of them have the same one.
+pub(super) fn material_streams<'a>(
+    payload: &[u8],
+    streams: &[(usize, usize)],
+    materials: &[Vec<usize>],
+    object: impl Fn(usize) -> Option<&'a [u8]>,
+) -> MaterialStreams {
+    let mut found = MaterialStreams::default();
+    let segments = segments(payload).unwrap_or_default();
+    let named = model_section(payload, &segments)
+        .and_then(|section| named_segments(section, &segments))
+        .unwrap_or_default();
+    let mut objects = BTreeMap::new();
+    let mut by_segment = BTreeMap::<u32, Option<usize>>::new();
+    for (material, places) in materials.iter().enumerate() {
+        for place in places {
+            let body = *objects
+                .entry(*place)
+                .or_insert_with(|| object(*place).map_or(BodyObject::Unread, body_object));
+            match body {
+                BodyObject::Segment(segment)
+                    if named.get(&segment).is_some_and(|state| state.exported) =>
+                {
+                    cadmpeg_core::collections::insert_consistent(
+                        &mut by_segment,
+                        segment,
+                        material,
+                    );
+                }
+                BodyObject::Absent => {}
+                BodyObject::Segment(_) | BodyObject::Unread => add_count(&mut found.unresolved),
+            }
+        }
+    }
+    let segment_streams = SegmentStreams::new(&segments, streams);
+    let mut by_stream = BTreeMap::<usize, Vec<Option<usize>>>::new();
+    for (id, _) in named.iter().filter(|(_, state)| state.exported) {
+        let material = by_segment.get(id).copied().flatten();
+        let stream = segments
+            .get(id)
+            .and_then(|segment| stream_owner(payload, *id, segment))
+            .and_then(|owner| segment_streams.of(segments.get(&owner)?));
+        match stream {
+            Some(stream) => by_stream.entry(stream).or_default().push(material),
+            None if by_segment.contains_key(id) => add_count(&mut found.unresolved),
+            None => {}
+        }
+        // Two materials name the body.
+        if by_segment.get(id) == Some(&None) {
+            add_count(&mut found.unresolved);
+        }
+    }
+    for (stream, stated) in by_stream {
+        match stated.split_first() {
+            Some((Some(material), rest)) if rest.iter().all(|other| *other == Some(*material)) => {
+                let material = StreamMaterial {
+                    material: *material,
+                    bodies: stated.len(),
+                };
+                found.by_stream.insert(stream, material);
+            }
+            _ => {
+                for _ in stated.iter().flatten() {
+                    add_count(&mut found.unresolved);
+                }
+            }
+        }
+    }
+    found
+}
+
 /// The bodies that the records of the model section select.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct RecordSelection {

@@ -7,7 +7,14 @@
 //! symbolic map stands for the identity map `0..active_count` and stores
 //! only the slots the walk has changed, so the walk takes `O(changes)` time
 //! and memory whatever the claimed count.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use super::super::{DeltaStateView, EntityVersionWalker, VersionMap};
 use crate::fast_hash::FastMap;
@@ -122,7 +129,9 @@ pub fn symbolic_binding_census(
         EntityVersionWalker::over(states, active_count, archived_ids);
     let mut changed_slots = Some(0_u64);
     while let Some(ordinal) = walker.next_step() {
-        let state = &states[ordinal];
+        let Some(state) = states.get(ordinal) else {
+            continue;
+        };
         if state.next_ref.is_none() {
             changed_slots =
                 changed_slots.and_then(|total| total.checked_add(walker.versions().len()));

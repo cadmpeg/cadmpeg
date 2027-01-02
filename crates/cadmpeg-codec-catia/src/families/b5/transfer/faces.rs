@@ -17,7 +17,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use super::super::graph::{controls::B5FramingControl, B5Face, B5Graph, B5Surface};
+use super::super::graph::{controls::B5FramingControl, B5Face, B5Graph, B5Surface, B5Topology};
 use super::pcurves::PcurveUses;
 use super::{BodyPlan, OrientedLoop, OrientedLoopMember, OwnershipPlan, TransferPlan};
 use crate::analytic::azimuth_sense;
@@ -51,6 +51,7 @@ fn carrier_chart_reversed(graph: &B5Graph, face: &B5Face) -> Option<bool> {
 
 pub(super) fn native_carrier_face_sense(
     graph: &B5Graph,
+    body: &B5Topology,
     face: &B5Face,
     loop_orientation: &BTreeMap<u32, OrientedLoop>,
 ) -> Option<Sense> {
@@ -64,7 +65,7 @@ pub(super) fn native_carrier_face_sense(
     }
     let mut outer = None;
     for loop_id in &face.loops {
-        let loop_ = graph.loops.get(loop_id)?;
+        let loop_ = body.loops.get(loop_id)?;
         if loop_.surface != face.surface {
             return None;
         }
@@ -87,15 +88,16 @@ pub(super) fn native_carrier_face_sense(
 pub(super) fn ownership_plan(
     ctx: &DecodeContext<'_>,
     graph: &B5Graph,
+    body: &B5Topology,
 ) -> Result<Option<OwnershipPlan>, CodecError> {
-    if (!graph.complete && !graph.closes()) || graph.faces.is_empty() {
+    if (!body.complete && !graph.closes(body)) || body.faces.is_empty() {
         return Ok(None);
     }
     let mut face_ids = HashSet::new();
 
     let mut loop_owners = HashMap::<u32, usize>::new();
-    let mut whole = Vec::with_capacity(graph.faces.len());
-    for (face_index, face) in graph.faces.iter().enumerate() {
+    let mut whole = Vec::with_capacity(body.faces.len());
+    for (face_index, face) in body.faces.iter().enumerate() {
         let is_whole = matches!(
             graph.surfaces.get(&face.surface),
             Some(B5Surface::Sphere { .. } | B5Surface::Torus { .. })
@@ -110,8 +112,8 @@ pub(super) fn ownership_plan(
             }
         }
     }
-    if loop_owners.len() != graph.loops.len()
-        || graph.loops.iter().any(|(loop_id, loop_)| {
+    if loop_owners.len() != body.loops.len()
+        || body.loops.iter().any(|(loop_id, loop_)| {
             loop_id != &loop_.object_id || !loop_owners.contains_key(loop_id)
         })
     {
@@ -119,7 +121,7 @@ pub(super) fn ownership_plan(
     }
 
     let mut edge_uses = Vec::new();
-    for (loop_id, loop_) in &graph.loops {
+    for (loop_id, loop_) in &body.loops {
         let face = loop_owners[loop_id];
         for member in &loop_.members {
             if !graph.vertices.edges().contains_key(&member.edge) {
@@ -128,7 +130,7 @@ pub(super) fn ownership_plan(
             edge_uses.push((face, member.edge));
         }
     }
-    let groups = face_groups(ctx, graph.faces.len(), &edge_uses, &whole)?;
+    let groups = face_groups(ctx, body.faces.len(), &edge_uses, &whole)?;
     Ok(Some(OwnershipPlan {
         bodies: vec![BodyPlan {
             group: None,
@@ -149,12 +151,12 @@ pub(super) enum LoopOrientation {
 
 pub(super) fn orient_loop_members(
     ctx: &DecodeContext<'_>,
-    graph: &B5Graph,
+    body: &B5Topology,
     mut reversed: BTreeMap<u32, Vec<bool>>,
 ) -> Result<LoopOrientation, CodecError> {
     let mut loop_ids = Vec::new();
 
-    loop_ids.extend(graph.loops.keys().copied());
+    loop_ids.extend(body.loops.keys().copied());
     let mut node_by_loop = HashMap::new();
 
     for (node, loop_id) in loop_ids.iter().enumerate() {
@@ -164,7 +166,7 @@ pub(super) fn orient_loop_members(
         || loop_ids.iter().any(|loop_id| {
             reversed
                 .get(loop_id)
-                .is_none_or(|senses| senses.len() != graph.loops[loop_id].members.len())
+                .is_none_or(|senses| senses.len() != body.loops[loop_id].members.len())
         })
     {
         return Ok(LoopOrientation::Refused);
@@ -173,7 +175,7 @@ pub(super) fn orient_loop_members(
     let mut uses = HashMap::<u32, Vec<(usize, bool)>>::new();
     for loop_id in &loop_ids {
         let node = node_by_loop[loop_id];
-        for (member, &sense) in graph.loops[loop_id].members.iter().zip(&reversed[loop_id]) {
+        for (member, &sense) in body.loops[loop_id].members.iter().zip(&reversed[loop_id]) {
             uses.entry(member.edge).or_default().push((node, sense));
         }
     }
@@ -183,14 +185,14 @@ pub(super) fn orient_loop_members(
             .filter_map(|occurrences| disjoint_set::opposed_pair(occurrences.iter().copied())),
     );
     let clockwise = |node: usize| {
-        graph.loops[&loop_ids[node]].metadata.framing_controls[0] == B5FramingControl::Control03
+        body.loops[&loop_ids[node]].metadata.framing_controls[0] == B5FramingControl::Control03
     };
     let mut roster_flips =
         ctx.alloc_filled(loop_ids.len(), None, "catia b5 roster loop orientations")?;
     let mut conflicted_nodes = Vec::new();
-    for face in &graph.faces {
+    for face in &body.faces {
         let nodes = || face.loops.iter().filter_map(|id| node_by_loop.get(id));
-        if let Some(sense) = graph.chart_senses.get(&face.object_id) {
+        if let Some(sense) = body.chart_senses.get(&face.object_id) {
             for &node in nodes() {
                 let expected = clockwise(node) != (*sense == Sense::Reversed);
                 if roster_flips[node]
@@ -234,7 +236,7 @@ pub(super) fn orient_loop_members(
         let Some(senses) = reversed.remove(&loop_id) else {
             return Ok(LoopOrientation::Refused);
         };
-        let pcurve_senses = graph.loops[&loop_id].pcurve_senses();
+        let pcurve_senses = body.loops[&loop_id].pcurve_senses();
         let members = senses
             .into_iter()
             .zip(pcurve_senses)
@@ -250,7 +252,7 @@ pub(super) fn orient_loop_members(
 
 fn b5_face_loops(
     _ctx: &DecodeContext<'_>,
-    graph: &B5Graph,
+    body: &B5Topology,
     face: &super::super::graph::B5Face,
 ) -> Result<FaceLoops, CodecError> {
     let mut ids = Vec::new();
@@ -270,7 +272,7 @@ fn b5_face_loops(
         )?;
         let role_id = id.clone();
         ids.push(id);
-        let Some(loop_) = graph.loops.get(&loop_id) else {
+        let Some(loop_) = body.loops.get(&loop_id) else {
             unique_outer = false;
             continue;
         };
@@ -300,7 +302,7 @@ pub(super) struct EmittedFaceInputs<'a> {
 pub(super) fn emit_faces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
-    graph: &B5Graph,
+    body: &B5Topology,
     plan: &TransferPlan,
     emitted: &EmittedFaceInputs<'_>,
     _refusal: &mut crate::nurbs::LaneRefusals,
@@ -362,7 +364,7 @@ pub(super) fn emit_faces(
         for face in component_faces {
             let face_id = crate::resource::compose_u32_id(
                 &cadmpeg_ir::identity_namespace!("catia", "b5", "face"),
-                graph.faces[*face].object_id,
+                body.faces[*face].object_id,
                 FaceId::mint,
             )?;
             shell_faces.push(face_id);
@@ -375,7 +377,7 @@ pub(super) fn emit_faces(
     }
 
     let first_coedge = ir.geometry.coedges.len();
-    for (face_index, face) in graph.faces.iter().enumerate() {
+    for (face_index, face) in body.faces.iter().enumerate() {
         let face_id = crate::resource::compose_u32_id(
             &cadmpeg_ir::identity_namespace!("catia", "b5", "face"),
             face.object_id,
@@ -386,7 +388,7 @@ pub(super) fn emit_faces(
             ownership.face_components[face_index],
             ShellId::mint,
         )?;
-        let face_loops = b5_face_loops(admission.context(), graph, face)?;
+        let face_loops = b5_face_loops(admission.context(), body, face)?;
         annotations.exactness(&face_id, Exactness::Inferred);
         for field in ["shell", "surface", "loops"] {
             annotations.derived(&face_id, field)?;
@@ -403,7 +405,7 @@ pub(super) fn emit_faces(
             face_loops,
         ));
         for loop_id_value in &face.loops {
-            let loop_ = &graph.loops[loop_id_value];
+            let loop_ = &body.loops[loop_id_value];
             let orientation = &loop_orientation[loop_id_value];
             let loop_id = crate::resource::compose_u32_id(
                 &cadmpeg_ir::identity_namespace!("catia", "b5", "loop"),
@@ -483,29 +485,31 @@ pub(super) fn emit_faces(
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::graph::{B5Face, B5Graph, B5Surface};
+    use super::super::super::graph::{B5Face, B5Graph, B5Surface, B5Topology};
     use cadmpeg_ir::topology::BodyKind;
 
     fn closed_carrier(surface: B5Surface) -> B5Graph {
         let mut surfaces = std::collections::BTreeMap::new();
         surfaces.insert(2, surface);
         B5Graph {
-            complete: true,
-            faces: vec![B5Face {
-                object_id: 1,
-                surface: 2,
-                loops: Vec::new(),
-                terminal_control: None,
-            }],
+            topology: B5Topology {
+                complete: true,
+                faces: vec![B5Face {
+                    object_id: 1,
+                    surface: 2,
+                    loops: Vec::new(),
+                    terminal_control: None,
+                }],
+                loops: std::collections::BTreeMap::new(),
+                chart_senses: std::collections::BTreeMap::new(),
+            },
             face_records: std::collections::BTreeMap::new(),
-            loops: std::collections::BTreeMap::new(),
             pcurves: std::collections::BTreeMap::new(),
             opaque_pcurves: std::collections::BTreeMap::new(),
             implicit_pcurves: std::collections::BTreeMap::new(),
             surfaces,
             surface_aliases: std::collections::BTreeMap::new(),
             surface_copies: std::collections::BTreeMap::new(),
-            chart_senses: std::collections::BTreeMap::new(),
             offset_surfaces: std::collections::BTreeMap::new(),
             extrusion_surfaces: std::collections::BTreeMap::new(),
             revolution_profiles: std::collections::BTreeMap::new(),
@@ -559,7 +563,8 @@ mod tests {
     fn a_complete_sphere_or_torus_without_loops_is_a_solid() {
         let kind = |surface| {
             crate::test_support::with_service_context(|ctx| {
-                super::ownership_plan(ctx, &closed_carrier(surface))
+                let graph = closed_carrier(surface);
+                super::ownership_plan(ctx, &graph, &graph.topology)
             })
             .expect("ownership plan")
         };
@@ -582,17 +587,17 @@ mod tests {
             "/tests/fixtures/float_packed_native_plane_negative.catpart"
         ));
         let mut graph = crate::test_support::test_b5::parsed_graph(bytes);
-        let mut second = graph.faces[0].clone();
+        let mut second = graph.topology.faces[0].clone();
         second.object_id += 1;
-        let mut loop_ = graph.loops[&second.loops[0]].clone();
+        let mut loop_ = graph.topology.loops[&second.loops[0]].clone();
         loop_.object_id += 1;
         second.loops = vec![loop_.object_id];
-        let mut record = graph.face_records[&graph.faces[0].object_id].clone();
+        let mut record = graph.face_records[&graph.topology.faces[0].object_id].clone();
         record.object_id = second.object_id;
         record.references[1] = loop_.object_id;
         graph.face_records.insert(record.object_id, record);
-        graph.loops.insert(loop_.object_id, loop_);
-        graph.faces.push(second);
+        graph.topology.loops.insert(loop_.object_id, loop_);
+        graph.topology.faces.push(second);
         let payload = cadmpeg_ir::ids::UnknownId::compose(
             &cadmpeg_ir::identity_namespace!("catia", "payload", "unknown"),
             cadmpeg_ir::identity_key!("plane-orientation-test"),
@@ -601,6 +606,7 @@ mod tests {
             super::super::build_plan(
                 ctx,
                 &graph,
+                &graph.topology,
                 &payload,
                 &mut crate::nurbs::LaneRefusals::new(),
             )
@@ -614,6 +620,7 @@ mod tests {
         };
         assert_ne!(first, second);
         let flips = graph
+            .topology
             .faces
             .iter()
             .map(|face| plan.loop_orientation[&face.loops[0]].flipped)

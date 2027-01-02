@@ -867,3 +867,21 @@ fn a_stream_that_ends_early_or_names_a_body_does_not_state_no_body() {
     );
     assert!(!DeltasRecords::states_no_body(&with_entry).unwrap());
 }
+
+#[test]
+fn truncated_and_huge_count_deltas_and_primary_headers_never_panic() {
+    let mut header = b"PS".to_vec();
+    header.extend_from_slice(&u32::MAX.to_be_bytes());
+    header.extend_from_slice(b"Transmit (deltas)");
+    assert!(DeltasRecords::read(&header).is_ok());
+
+    let mut huge_len_primary = b"PS".to_vec();
+    huge_len_primary.extend_from_slice(&0x7fff_ffff_u32.to_be_bytes());
+    assert!(crate::records::PrimaryRecords::read(&huge_len_primary).is_ok());
+    assert!(crate::records::PrimaryRecords::read(&[]).is_ok());
+
+    let full = test_pmarks::complete(test_pmarks::prefix(1));
+    for end in 0..full.len() {
+        assert!(DeltasRecords::read(&full[..end]).is_ok(), "end {end}");
+    }
+}

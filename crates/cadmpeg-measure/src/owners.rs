@@ -247,10 +247,7 @@ impl<'a, 'ir> Owners<'a, 'ir> {
     }
 
     pub(crate) fn vertex_position(&self, id: &str) -> Option<Point3> {
-        let vertex = self.vertex(id)?;
-        self.index
-            .points(vertex.point.as_str(), StandardIndex)
-            .map(|point| point.position().get())
+        self.index.vertex_position(id).map(|&(point, _)| point)
     }
 
     pub(crate) fn face_body(&self, face: &Face) -> Option<&'ir str> {

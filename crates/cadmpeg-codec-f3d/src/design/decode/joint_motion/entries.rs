@@ -37,12 +37,12 @@ enum BaseJoint {
     External,
 }
 
-pub(super) fn registered_motion<'t>(
+pub(super) fn registered_motion(
     bytes: &[u8],
     start: usize,
     end: usize,
     version: u32,
-    types: impl Fn(u64) -> Option<&'t str>,
+    is_joint: impl Fn(u64) -> bool,
 ) -> Option<RegisteredMotion> {
     let record = bytes.get(..end)?;
     let mut view = View::over_retained(record);
@@ -61,8 +61,7 @@ pub(super) fn registered_motion<'t>(
                 let parent = skip_reference(record, &mut view)?;
                 external |= parent.names_external_joint();
                 if let Some(target) = parent.local {
-                    if types(target).is_some_and(|guid| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))
-                    {
+                    if is_joint(target) {
                         joints.push(u32::try_from(target).ok()?);
                     }
                 }
@@ -93,7 +92,7 @@ pub(super) fn registered_motion<'t>(
     let joint = match joints.as_slice() {
         [joint] => Some(*joint),
         [] if external => None,
-        [] => match base_level_joint(record, view, version, &types) {
+        [] => match base_level_joint(record, view, version, &is_joint) {
             Some(BaseJoint::Local(joint)) => Some(joint),
             Some(BaseJoint::External) => {
                 external = true;
@@ -123,11 +122,11 @@ pub(super) fn registered_motion<'t>(
     })
 }
 
-fn base_level_joint<'t>(
+fn base_level_joint(
     record: &[u8],
     mut view: View<'_>,
     version: u32,
-    types: &impl Fn(u64) -> Option<&'t str>,
+    is_joint: &impl Fn(u64) -> bool,
 ) -> Option<BaseJoint> {
     if !matches!(version, 2 | 3) {
         return None;
@@ -151,9 +150,7 @@ fn base_level_joint<'t>(
     let joint = if named.names_external_joint() {
         BaseJoint::External
     } else {
-        let target = named.local.filter(|target| {
-            types(*target).is_some_and(|guid| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))
-        })?;
+        let target = named.local.filter(|target| is_joint(*target))?;
         BaseJoint::Local(u32::try_from(target).ok()?)
     };
     if view.u8()? != 0 {

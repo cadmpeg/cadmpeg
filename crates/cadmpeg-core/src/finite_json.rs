@@ -345,7 +345,10 @@ impl PrettyHooks for FiniteHooks<'_, '_> {
         let pending = self.walk.pending.replace(0);
         if let Some((ctx, operation)) = self.admission {
             let guard = self.admit(ctx.enter_nested(operation))?;
-            let mut nested = Vec::with_capacity(pending);
+            let mut nested = Vec::new();
+            nested
+                .try_reserve_exact(pending)
+                .map_err(|_| serde::ser::Error::custom("canonical JSON guard allocation failed"))?;
             for _ in 0..pending {
                 nested.push(self.admit(ctx.enter_nested(operation))?);
             }

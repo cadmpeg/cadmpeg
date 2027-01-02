@@ -2,11 +2,13 @@
 //! Support curve ordering, composite polyline emission, and conic fitting.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::TAU;
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -69,7 +71,7 @@ pub(super) fn emit_support_curves(
         if raw_edges.is_empty() {
             continue;
         }
-        let ordered = order_curve_edges(raw_edges, &emitter.edges);
+        let ordered = order_curve_edges(emitter.ctx, raw_edges, &emitter.edges)?;
         let c_id = ids::curve_id(def_key, skp_curve.entity_id);
         let Some(object_id) = NonBlankString::new(format!("d{def_key}-c{}", skp_curve.entity_id))
         else {
@@ -110,20 +112,21 @@ pub(super) fn emit_support_curves(
 /// Orders curve member edges into connected chains with forward/reverse flags
 /// in linear time using precomputed degree-1 seeds and per-vertex cursors.
 pub(super) fn order_curve_edges(
+    ctx: &DecodeContext,
     edges_in: &[EdgeIdx],
     prepared: &[Option<PreparedEdge>],
-) -> Vec<(EdgeIdx, bool, bool)> {
+) -> Result<Vec<(EdgeIdx, bool, bool)>, CodecError> {
     let valid: Vec<EdgeIdx> = edges_in
         .iter()
         .copied()
         .filter(|e| prepared.get(e.index()).and_then(Option::as_ref).is_some())
         .collect();
     if valid.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut adj: HashMap<VertexIdx, Vec<usize>> = HashMap::new();
     for (local, e_idx) in valid.iter().enumerate() {
-        if let Some(e) = &prepared[e_idx.index()] {
+        if let Some(Some(e)) = prepared.get(e_idx.index()) {
             adj.entry(e.start_v).or_default().push(local);
             adj.entry(e.end_v).or_default().push(local);
         }
@@ -132,23 +135,28 @@ pub(super) fn order_curve_edges(
         .iter()
         .enumerate()
         .filter_map(|(local, e_idx)| {
-            let e = prepared[e_idx.index()].as_ref()?;
+            let e = prepared.get(e_idx.index())?.as_ref()?;
             let deg_s = adj.get(&e.start_v).map_or(0, Vec::len);
             let deg_e = adj.get(&e.end_v).map_or(0, Vec::len);
             (deg_s == 1 || deg_e == 1).then_some(local)
         })
         .collect();
-    let mut adj_cursor: HashMap<VertexIdx, usize> = HashMap::with_capacity(adj.len());
-    let mut visited = vec![false; valid.len()];
-    let mut out = Vec::with_capacity(valid.len());
+    let mut adj_cursor: HashMap<VertexIdx, usize> = HashMap::new();
+    let mut visited = ctx.alloc_filled(valid.len(), false, "skp curve chain visited")?;
+    let mut out = Vec::new();
 
     // Walk open chains from their degree-1 endpoints first, then remaining cycles/self-loops.
     let mut walk_from = |seed: usize| {
-        if visited[seed] {
+        if visited.get(seed).copied().unwrap_or(true) {
             return;
         }
-        visited[seed] = true;
-        let Some(first_e) = prepared[valid[seed].index()].as_ref() else {
+        let Some(&seed_edge) = valid.get(seed) else {
+            return;
+        };
+        if let Some(flag) = visited.get_mut(seed) {
+            *flag = true;
+        }
+        let Some(first_e) = prepared.get(seed_edge.index()).and_then(Option::as_ref) else {
             return;
         };
         let start_rev = adj.get(&first_e.end_v).map_or(0, Vec::len) == 1
@@ -158,17 +166,16 @@ pub(super) fn order_curve_edges(
         } else {
             first_e.end_v
         };
-        out.push((valid[seed], !start_rev, true));
+        out.push((seed_edge, !start_rev, true));
         while let Some(list) = adj.get(&cur_end) {
             let cursor = adj_cursor.entry(cur_end).or_insert(0);
             let mut next_opt = None;
-            while *cursor < list.len() {
-                let l = list[*cursor];
+            while let Some(&l) = list.get(*cursor) {
                 let Some(next_cursor) = cursor.checked_add(1) else {
                     break;
                 };
                 *cursor = next_cursor;
-                if !visited[l] {
+                if visited.get(l).copied() == Some(false) {
                     next_opt = Some(l);
                     break;
                 }
@@ -176,13 +183,18 @@ pub(super) fn order_curve_edges(
             let Some(next_l) = next_opt else {
                 break;
             };
-            visited[next_l] = true;
-            let Some(ne) = prepared[valid[next_l].index()].as_ref() else {
+            let Some(&next_edge) = valid.get(next_l) else {
+                break;
+            };
+            if let Some(flag) = visited.get_mut(next_l) {
+                *flag = true;
+            }
+            let Some(ne) = prepared.get(next_edge.index()).and_then(Option::as_ref) else {
                 break;
             };
             let same_sense = ne.start_v == cur_end;
             cur_end = if same_sense { ne.end_v } else { ne.start_v };
-            out.push((valid[next_l], same_sense, true));
+            out.push((next_edge, same_sense, true));
         }
         if let Some(last) = out.last_mut() {
             last.2 = false;
@@ -195,7 +207,7 @@ pub(super) fn order_curve_edges(
     for seed in 0..valid.len() {
         walk_from(seed);
     }
-    out
+    Ok(out)
 }
 
 fn emit_composite_polyline(
@@ -205,14 +217,14 @@ fn emit_composite_polyline(
     emitter: &DefEmitter<'_>,
     ir: &mut CadIr,
 ) {
-    let mut segments = Vec::with_capacity(ordered.len());
+    let mut segments = Vec::new();
     let mut total_len = 0.0_f64;
     let mut all_continuous = true;
     for (idx, &(e_idx, same_sense, cont_next)) in ordered.iter().enumerate() {
-        let Some((_, line_cid)) = &emitter.emitted_edges[e_idx.index()] else {
+        let Some(Some((_, line_cid))) = emitter.emitted_edges.get(e_idx.index()) else {
             continue;
         };
-        let Some(pe) = &emitter.edges[e_idx.index()] else {
+        let Some(Some(pe)) = emitter.edges.get(e_idx.index()) else {
             continue;
         };
         total_len += pe.len_mm;
@@ -254,10 +266,14 @@ fn build_arc_curve(
     vertex_pts: &[Option<Point3>],
     edges: &[Option<PreparedEdge>],
 ) -> Option<(SolvedCurveGeometry, IncreasingParameterInterval)> {
-    let center_in = Point3::new(arc.center[0], arc.center[1], arc.center[2]);
-    let raw_x_in = Vector3::new(arc.x_axis[0], arc.x_axis[1], arc.x_axis[2]);
-    let raw_y_in = Vector3::new(arc.y_axis[0], arc.y_axis[1], arc.y_axis[2]);
-    let n_in = Vector3::new(arc.normal[0], arc.normal[1], arc.normal[2]);
+    let [cx, cy, cz] = arc.center;
+    let [xx, xy, xz] = arc.x_axis;
+    let [yx, yy, yz] = arc.y_axis;
+    let [nx, ny, nz] = arc.normal;
+    let center_in = Point3::new(cx, cy, cz);
+    let raw_x_in = Vector3::new(xx, xy, xz);
+    let raw_y_in = Vector3::new(yx, yy, yz);
+    let n_in = Vector3::new(nx, ny, nz);
     if ![
         center_in.x,
         center_in.y,

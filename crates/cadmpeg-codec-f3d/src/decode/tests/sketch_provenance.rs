@@ -293,7 +293,7 @@ fn a_translation_in_a_325_byte_placement_frame_charges_its_assumed_unit() {
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,
             ));
-        crate::decode::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
+        crate::decode::report_design_projection_gaps(&mut report, &native, &sketches);
         let code = crate::loss::F3dLossCode::SketchPlacementUnitAssumed.kind();
         let charged = report
             .losses

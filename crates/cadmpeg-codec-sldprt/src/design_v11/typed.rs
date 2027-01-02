@@ -722,8 +722,8 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
     if !sketches.unplaced_texts.is_empty() {
         notes.push(SldprtLossCode::DesignSketchTextUnplaced.note(format!(
             "{} sketch texts have no anchor and state their native kind, with their content, \
-             font and size as `sldprt:text_*` options: they run along a path whose curve the \
-             decoder does not resolve, or their position does not project: {}",
+             font and size as `sldprt:text_*` options: they run along a path whose curve or whose \
+             direction the decoder does not resolve, or their position does not project: {}",
             sketches.unplaced_texts.len(),
             ids(&sketches.unplaced_texts),
         )));

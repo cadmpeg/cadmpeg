@@ -1,6 +1,7 @@
 //! Owned sweep path references and generated circular sections.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub(crate) mod paths;
 pub(super) mod read;
@@ -8,7 +9,9 @@ pub(super) mod section;
 
 use super::profiles::ExactProfiles;
 use super::scalars::LaneObjects;
-use super::selections::{header_word_source_at, short_component_source_at};
+use super::selections::{
+    contradicting_sources_at, header_word_source_at, short_component_source_at,
+};
 use super::stream_votes::StreamVotes;
 use super::terminations::sweep_source_feature;
 use crate::carchive::reader::SweepTwist;
@@ -37,7 +40,7 @@ fn bind<E, G>(
     entity: impl Fn(paths::Curve<G>) -> Option<E>,
     same: impl Fn(&E, &E) -> Option<bool>,
 ) -> Option<Vec<usize>> {
-    let mut bound = Vec::with_capacity(curves.len());
+    let mut bound = Vec::new();
     let mut added = Vec::new();
     for curve in curves {
         let mut represented = (0..entities.len()).filter(|at| represents(&entities[*at], &curve));
@@ -222,6 +225,8 @@ struct SourceForms {
     short: bool,
     /// The section it uses names its sketch after a u32 header word.
     section_header: bool,
+    /// The section it uses holds two complete source records that name different sketches.
+    section_contradicted: bool,
 }
 
 fn source_forms(record: &Feature, lanes: &LaneObjects<'_>) -> SourceForms {
@@ -241,6 +246,8 @@ fn source_forms(record: &Feature, lanes: &LaneObjects<'_>) -> SourceForms {
             .any(|(payload, prefix)| short_component_source_at(payload, prefix));
         forms.section_header |=
             section.is_some_and(|(payload, prefix)| header_word_source_at(payload, prefix));
+        forms.section_contradicted |=
+            section.is_some_and(|(payload, prefix)| contradicting_sources_at(payload, prefix));
     }
     forms
 }
@@ -347,6 +354,7 @@ pub(crate) fn twist(
 enum SweepAssumption {
     ShortSource,
     SectionHeader,
+    SectionContradicted,
     UnnamedContact,
     Curves(paths::Assumption),
     PathHeader,
@@ -364,6 +372,11 @@ impl SweepAssumption {
                 SldprtLossCode::FeatureComponentSourceFormAssumed,
                 "the sweep names its section sketch through a component source after a u32 header \
                  word",
+            ),
+            Self::SectionContradicted => (
+                SldprtLossCode::FeatureComponentSourceFormAssumed,
+                "the sweep holds two component sources that name different section sketches and \
+                 takes the earlier one",
             ),
             Self::UnnamedContact => (
                 SldprtLossCode::FeatureSweepPathContactAssumed,
@@ -438,6 +451,9 @@ pub(crate) fn sweeps<'map>(
             }
             if forms.section_header {
                 assumed.hold(node, SweepAssumption::SectionHeader);
+            }
+            if forms.section_contradicted {
+                assumed.hold(node, SweepAssumption::SectionContradicted);
             }
         }
         if has_path {

@@ -7,6 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::DrawingId;
 use std::collections::HashMap;
 
+#[derive(Default)]
 pub(crate) struct LinkTargets {
     drawings: HashMap<String, (DrawingId, Role)>,
 }

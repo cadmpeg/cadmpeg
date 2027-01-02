@@ -11,7 +11,7 @@
 
 mod classes;
 mod components;
-mod documents;
+pub(super) mod documents;
 mod states;
 mod text;
 

@@ -56,7 +56,7 @@ pub(in crate::design::decode::scopes) fn joint_claims(
             continue;
         };
         let mut claim = |joint: u32| {
-            let admitted = is_joint(types, joint);
+            let admitted = types.is(joint, JOINT_TYPE_GUID);
             if admitted {
                 insert_consistent(&mut claims, joint, scope);
             }
@@ -88,12 +88,6 @@ pub(in crate::design::decode::scopes) fn joint_claims(
         }
     }
     claims
-}
-
-fn is_joint(types: &StreamTypes<'_>, record: u32) -> bool {
-    types
-        .get(u64::from(record))
-        .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))
 }
 
 pub(in crate::design::decode::scopes) struct Sources<'a> {
@@ -179,9 +173,7 @@ fn names_paths(
     paths: &[DesignAssemblyOperandPath; 2],
     names: impl Fn(u32, &str) -> bool,
 ) -> Option<()> {
-    let (guid, version) = types.get(u64::from(joint))?;
-    if !guid.eq_ignore_ascii_case(JOINT_TYPE_GUID)
-        || version != JOINT_VERSION
+    if types.version_of(joint, JOINT_TYPE_GUID) != Some(JOINT_VERSION)
         || paths.iter().all(DesignAssemblyOperandPath::is_root)
     {
         return None;

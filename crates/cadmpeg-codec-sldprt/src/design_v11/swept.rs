@@ -21,7 +21,7 @@ use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
 use super::parameters::Entries;
-use super::profile_check::contours::{chosen_curves, chosen_regions, NamedRegion};
+use super::profile_check::contours::{chosen_curves, chosen_regions, open, NamedRegion};
 use super::profile_check::{self, Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{selection, Stored};
@@ -317,7 +317,9 @@ fn taken_regions(
     let chains = chains.collect::<Option<Vec<_>>>();
     let named = parts.chosen || !regions.is_empty() || !parts.chains.is_empty();
     let unmatched = || named.then_some(Taken::Unmatched);
-    if !solid {
+    // A solid cut along an open chain takes the curves of the chain: it closes no region.
+    let along = regions.is_empty() && chains.as_ref().is_some_and(|all| open(sketch, all, curves));
+    if !solid || along {
         let chosen = chains.and_then(|chains| chosen_curves(sketch, &regions, &chains, curves));
         return match chosen {
             Some(chosen) => Some(Taken::Curves(

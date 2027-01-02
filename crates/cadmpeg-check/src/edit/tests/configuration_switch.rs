@@ -316,6 +316,134 @@ fn switching_configurations_retargets_model_objects_and_tessellations() {
     assert_eq!(document.model.tessellations[2].state, None);
 }
 
+/// How an arrangement comes into force for an occurrence.
+#[derive(Debug, Clone, Copy)]
+enum InForce {
+    Used,
+    NamedAbove,
+    NamedByScope,
+}
+
+/// [`configured`] with the definition of its body placed by occurrence 1 of
+/// the rig, which occurrence 2 of a root places. A binding names the body at
+/// that instance. Arrangement 9 of the rig is in force there.
+fn arranged(way: InForce) -> CadIr {
+    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::design::configuration::NestedArrangement;
+    use cadmpeg_ir::design::selection::OccurrencePath;
+    use cadmpeg_ir::references::InstanceTarget;
+
+    let mut document = configured();
+    let evaluations = &mut document.design.evaluations;
+    evaluations.retain(|evaluation| evaluation.id != id("evaluation", 6));
+    // The id that a switch gives the state of configuration 2 that it stores.
+    let stored = (evaluations.iter_mut())
+        .find(|evaluation| evaluation.configuration == Some(configuration(2)))
+        .unwrap();
+    stored.id = "test:edit:evaluation#2/3".to_owned().try_into().unwrap();
+    let (root, rig): (ProductDefinitionId, ProductDefinitionId) =
+        (id("product-definition", 3), id("product-definition", 2));
+    let (outer, inner): (OccurrenceId, OccurrenceId) = (id("occurrence", 2), id("occurrence", 1));
+    for (owner, placed, prototype) in [(&root, &outer, &rig), (&rig, &inner, &definition())] {
+        let model = &mut document.model;
+        model
+            .occurrences
+            .push(Occurrence::new(placed.clone(), prototype.clone(), None));
+        model.product_definitions.push(ProductDefinition {
+            occurrences: vec![placed.clone()],
+            ..ProductDefinition::new(owner.clone(), Storage::Embedded)
+        });
+    }
+    let mut partial = arrangement(9, BTreeMap::new());
+    partial.scope = rig.clone();
+    let reference = ArrangementRef::Local(partial.id.clone());
+    document.scope_entry(&rig);
+    match way {
+        InForce::Used => {
+            let uses = OccurrenceDesign {
+                arrangements: vec![reference],
+                ..OccurrenceDesign::default()
+            };
+            let scope = document.scope_entry(&root);
+            scope.occurrences.insert(outer.clone(), uses);
+        }
+        InForce::NamedAbove => {
+            let mut above = arrangement(8, BTreeMap::new());
+            above.scope = root.clone();
+            above.nested.push(NestedArrangement {
+                path: OccurrencePath::from_iter([outer.clone()]),
+                arrangement: reference,
+            });
+            let scope = document.scope_entry(&root);
+            scope.active_arrangements.insert(above.id.clone());
+            document.design.arrangements.push(above);
+        }
+        InForce::NamedByScope => {
+            let scope = document.scope_entry(&rig);
+            scope.active_arrangements.insert(partial.id.clone());
+        }
+    }
+    document.design.arrangements.push(partial);
+    let appearance: Appearance =
+        json::from_value(json!({"id": "test:edit:appearance#1", "properties": {}, "textures": []}))
+            .unwrap();
+    document.model.appearances.push(appearance);
+    document.model.appearance_bindings.push(AppearanceBinding {
+        id: id("appearance-binding", 1),
+        target: InstanceTarget {
+            path: Some(OccurrencePath::from_iter([outer, inner])),
+            ..InstanceTarget::new(AppearanceTarget::Body(id("body", 1)))
+        },
+        appearance: id("appearance", 1),
+        precedence: None,
+        source_entity_id: None,
+        visible: None,
+        channels: BTreeMap::new(),
+        native_ref: None,
+    });
+    document
+}
+
+/// The first switch moves the binding into the state that it leaves, and the
+/// second one moves it back (§4, `set_active_configuration`), also where the
+/// arrangement in force at its instance is marked.
+#[test]
+fn a_switch_and_back_gives_the_same_document_below_an_arrangement() {
+    use cadmpeg_ir::design::refs::StateRef;
+    use cadmpeg_ir::topology::Unstated;
+
+    for way in [InForce::Used, InForce::NamedAbove, InForce::NamedByScope] {
+        for unstated in [None, Some(Unstated::Members)] {
+            let case = format!("{way:?}, {unstated:?}");
+            let mut document = arranged(way);
+            let partial = (document.design.arrangements.iter_mut())
+                .find(|held| held.id == id("arrangement", 9))
+                .unwrap();
+            partial.unstated = unstated;
+            document.finalize();
+            let before = document.clone();
+            let switch = |document: &mut CadIr, key: u32| {
+                let strictness = cadmpeg_ir::report::strictness::Strictness::default();
+                let edited = Editor::new(document, &strictness)
+                    .unwrap()
+                    .set_active_configuration(&definition(), &configuration(key));
+                assert_eq!(edited, Ok(()), "{case}");
+            };
+            switch(&mut document, 2);
+            assert_eq!(
+                document.model.appearance_bindings[0].target.state,
+                Some(StateRef {
+                    configuration: Some(configuration(1)),
+                    ..StateRef::new(Evaluated::State(after(3)))
+                }),
+                "{case}"
+            );
+            switch(&mut document, 1);
+            assert_eq!(document, before, "{case}");
+        }
+    }
+}
+
 #[test]
 fn switching_the_active_configuration_exchanges_each_extent() {
     let mut document = configured();

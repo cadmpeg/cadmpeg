@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `MessagePack` value decoder shared by container codecs.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::convert::{f64_from_i64, f64_from_u64};
 use cadmpeg_core::decode::{index_from_u32, View};
@@ -212,7 +213,10 @@ fn read_items<T>(
     let next_depth = depth
         .checked_add(1)
         .ok_or_else(|| CodecError::malformed("MessagePack nesting exceeds limit"))?;
-    let mut items = Vec::with_capacity(len);
+    let mut items = Vec::new();
+    items
+        .try_reserve_exact(len)
+        .map_err(|_| CodecError::malformed("MessagePack collection allocation failed"))?;
     for _ in 0..len {
         items.push(read(view, next_depth, budget)?);
     }
