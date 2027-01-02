@@ -680,7 +680,12 @@ fn classify(name: &str) -> SectionRole {
 /// Enumerate binary sections from `body_start` to EOF by the `\n#<name>\n`
 /// header rule ([spec §2.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)). A candidate header is accepted only when its name is
 /// a printable run and is not one of the header/TOC framing markers.
-fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_>>, CodecError> {
+struct SectionPartLog<'a> {
+    losses: &'a mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    failures: &'a mut Vec<SectionPartFailure>,
+}
+
+fn scan_sections(data: &[u8], body_start: usize) -> Vec<ScannedSection<'_>> {
     let mut hits: Vec<(usize, String)> = Vec::new();
     let mut directory_names: Option<(usize, BTreeSet<&[u8]>)> = None;
     let mut i = body_start;
@@ -742,7 +747,7 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
         let name = raw.to_owned();
         sections.extend(Section::scan(name, *hdr_off, end, None, data));
     }
-    Ok(sections)
+    sections
 }
 
 fn toc_sections<'a>(
@@ -1187,13 +1192,13 @@ fn legacy_product_release(banner: &[u8]) -> Option<String> {
     None
 }
 
-fn legacy_ascii_framing(data: &[u8]) -> Result<Option<LegacyAsciiFraming>, CodecError> {
+fn legacy_ascii_framing(data: &[u8]) -> Option<LegacyAsciiFraming> {
     let object_offset = if data.starts_with(LEGACY_MAGIC) {
         let Some((_, after_header)) = legacy::line(data, 0) else {
-            return Ok(None);
+            return None;
         };
         let Some((b"NULL", after_null)) = legacy::line(data, after_header) else {
-            return Ok(None);
+            return None;
         };
         after_null
     } else {
@@ -1202,30 +1207,22 @@ fn legacy_ascii_framing(data: &[u8]) -> Result<Option<LegacyAsciiFraming>, Codec
             .and_then(|offset| offset.checked_add(1))
             .filter(|offset| offset.checked_sub(1).and_then(|prev| data.get(prev)) == Some(&b'\n'))
         else {
-            return Ok(None);
+            return None;
         };
         offset
     };
-    let Some(body) = data.get(object_offset..) else {
-        return Ok(None);
-    };
+    let body = data.get(object_offset..)?;
     if !body.starts_with(LEGACY_OBJECT_START) {
-        return Ok(None);
+        return None;
     }
-    let Some(object_header_end) = find(body, b"\n", LEGACY_OBJECT_START.len()) else {
-        return Ok(None);
-    };
+    let object_header_end = find(body, b"\n", LEGACY_OBJECT_START.len())?;
     let schema = &body[LEGACY_OBJECT_START.len()..object_header_end];
     if schema.is_empty() || !schema.iter().all(u8::is_ascii_digit) {
-        return Ok(None);
+        return None;
     }
-    let Ok(schema) = std::str::from_utf8(schema) else {
-        return Ok(None);
-    };
+    let schema = std::str::from_utf8(schema).ok()?;
     let schema = schema.to_owned();
-    let Some(mut from) = object_header_end.checked_add(1) else {
-        return Ok(None);
-    };
+    let mut from = object_header_end.checked_add(1)?;
     while let Some(object_end) = find(body, LEGACY_OBJECT_END, from) {
         if let Some(banner) = object_end
             .checked_add(LEGACY_OBJECT_END.len())
@@ -1234,23 +1231,21 @@ fn legacy_ascii_framing(data: &[u8]) -> Result<Option<LegacyAsciiFraming>, Codec
             .filter(|tail| tail.starts_with(LEGACY_BANNER_START))
         {
             let banner_end = find(banner, b"\n", 0).unwrap_or(banner.len());
-            let Some(banner_offset) = data.len().checked_sub(banner.len()) else {
-                return Ok(None);
-            };
-            return Ok(Some(LegacyAsciiFraming {
+            let banner_offset = data.len().checked_sub(banner.len())?;
+            return Some(LegacyAsciiFraming {
                 schema,
                 product_release: legacy_product_release(&banner[..banner_end]),
                 banner_offset,
                 object_offset,
                 persistence: legacy::Persistence::default(),
-            }));
+            });
         }
         let Some(next_from) = object_end.checked_add(1) else {
             break;
         };
         from = next_from;
     }
-    Ok(None)
+    None
 }
 
 fn legacy_scope_ranges(
@@ -1803,8 +1798,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
     section_prototypes: &[Vec<SurfacePrototypeRecord>],
     all_contours: &mut Vec<SurfaceContourRecord>,
     unresolved_contours: &mut surface::UnresolvedContourChains,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    failures: &mut Vec<SectionPartFailure>,
+    log: &mut SectionPartLog<'_>,
 ) -> Result<
     (
         Vec<Vec<SurfaceParameterRecord>>,
@@ -1826,8 +1820,8 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
                 section.section.offset(),
                 section.section.end(),
             ),
-            losses,
-            failures,
+            log.losses,
+            log.failures,
             || {
                 surface::parameter_records_for_rows_cached(
                     ctx,
@@ -1841,7 +1835,7 @@ fn surface_parameters_and_contours_for_section_rows<'a, 'data: 'a>(
             },
         )?
         .unwrap_or_default();
-        losses.extend(section_losses);
+        log.losses.extend(section_losses);
         all_records.extend(decoded.iter().cloned().map(|mut record| {
             add_offset(&mut record.offset, base);
             add_offset(&mut record.body_offset, base);
@@ -2950,7 +2944,7 @@ pub(crate) fn scan_bytes<'a>(
         ));
     }
 
-    let mut legacy_ascii = legacy_ascii_framing(&data)?;
+    let mut legacy_ascii = legacy_ascii_framing(&data);
     let mut expansion_losses = Vec::new();
     let mut directory_rows = Vec::new();
     if let Some(framing) = &legacy_ascii {
@@ -2984,7 +2978,7 @@ pub(crate) fn scan_bytes<'a>(
         toc_sections(&data, header_end.unwrap_or(0), &mut local_work_cap_losses)
     };
     let sections = if sections.is_empty() {
-        scan_sections(&data, body_start)?
+        scan_sections(&data, body_start)
     } else {
         sections
     };
@@ -3441,8 +3435,10 @@ pub(crate) fn scan_bytes<'a>(
             &nonvisible_prototypes_per_section,
             &mut nonvisible_surface_contours,
             &mut unresolved_contour_chains,
-            &mut local_work_cap_losses,
-            &mut part_failures,
+            &mut SectionPartLog {
+                losses: &mut local_work_cap_losses,
+                failures: &mut part_failures,
+            },
         )?;
     let novis_span = first_section_span(sections, &["NovisGeom"], data.len());
     run_section_part(
@@ -3477,8 +3473,10 @@ pub(crate) fn scan_bytes<'a>(
             &model_prototypes_per_section,
             &mut surface_contours,
             &mut unresolved_contour_chains,
-            &mut local_work_cap_losses,
-            &mut part_failures,
+            &mut SectionPartLog {
+                losses: &mut local_work_cap_losses,
+                failures: &mut part_failures,
+            },
         )?;
     let vis_span = first_section_span(sections, &[VISIBGEOM], data.len());
     run_section_part(
@@ -3508,8 +3506,10 @@ pub(crate) fn scan_bytes<'a>(
             &cross_prototypes_per_section,
             &mut cross_section_surface_contours,
             &mut unresolved_contour_chains,
-            &mut local_work_cap_losses,
-            &mut part_failures,
+            &mut SectionPartLog {
+                losses: &mut local_work_cap_losses,
+                failures: &mut part_failures,
+            },
         )?;
     let xsec_span = first_section_span(sections, &["Xsections"], data.len());
     run_section_part(
