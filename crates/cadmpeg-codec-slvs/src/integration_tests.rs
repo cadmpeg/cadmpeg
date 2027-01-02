@@ -217,10 +217,8 @@ fn damaged_surface_truncations_and_session_limits_behave_safely() {
         full.len().saturating_sub(1),
     ] {
         let slice = full.get(..cut).unwrap_or(&full);
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = codec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = codec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        drop(codec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(codec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
     }
 
     // Bogus huge surface/curve degree alongside valid Style & Group survives cleanly.

@@ -825,10 +825,8 @@ fn damaged_block_huge_counts_and_truncations_survive_without_panic() {
             sample.len().saturating_sub(1),
         ] {
             let slice = sample.get(..cut).unwrap_or(sample);
-            // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-            let _ = U3dCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
-            // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-            let _ = U3dCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+            drop(U3dCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+            drop(U3dCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
         }
     }
 

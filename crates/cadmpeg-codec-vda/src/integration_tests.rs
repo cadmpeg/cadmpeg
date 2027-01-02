@@ -523,10 +523,8 @@ END\n";
         full.len().saturating_sub(1),
     ] {
         let slice = full.get(..cut).unwrap_or(full);
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = VdaCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
-        // discarded-value: truncated inputs may legitimately return WrongFormat or Ok
-        let _ = VdaCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        drop(VdaCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default()));
+        drop(VdaCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default()));
     }
 
     // Session-scoped max_input_bytes = 0 escapes ctx.run_part instead of being swallowed.
