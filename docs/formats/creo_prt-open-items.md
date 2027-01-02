@@ -1042,9 +1042,9 @@ a fallback.
 
 ### SP-11. `relat_ptr` operand-vector roles
 
-**Question.** Which remaining type-specific tuple shapes and selectors have transferable reference or scalar roles? Which field names the dimension of a type-five or type-six radius relation, and does a type-zero sign-zero row with dimension ordinal 0 name a dimension?
+**Question.** Which remaining type-specific tuple shapes and selectors have transferable reference or scalar roles? Which field names the dimension of a type-five or type-six radius relation?
 
-**Known.** The three tuples use relation-type-specific namespaces. Point keys, order-table internal identifiers, radius keys, selectors, nulls, and scalar coefficients are distinct roles. Complete source tuples remain native data. Only independently joined slots supply object references; joined `skamp_ptr` items supply entity and sense operands separately. The arc's radius key, read as a `dimtab_ptr` ordinal, does not name the dimension of a type-five or type-six relation: in one corpus section the dimension at that ordinal stores 2.116, while the type-14 relation on the same radius key and the solved trim arc both state 6.852. A type-zero relation with sign zero and dimension ordinal 0 repeats across many point pairs of one section, and stored coordinates refute that dimension for some pairs.
+**Known.** The three tuples use relation-type-specific namespaces. Point keys, order-table internal identifiers, radius keys, selectors, nulls, and scalar coefficients are distinct roles. Complete source tuples remain native data. Only independently joined slots supply object references; joined `skamp_ptr` items supply entity and sense operands separately. The arc's radius key, read as a `dimtab_ptr` ordinal, does not name the dimension of a type-five or type-six relation: in one corpus section the dimension at that ordinal stores 2.116, while the type-14 relation on the same radius key and the solved trim arc both state 6.852. A type-zero relation with sign zero states an equality and names no dimension, with every operand-vector form.
 
 **Need.** Obtain complete tuple productions with independently bounded point, order, radius, and incidence joins for each unresolved shape. Preserve scalar coefficients and selector values without treating them as object indices. For radius relations, save one arc with a driving radius dimension, then change only the radius value and then only the dimension order, and compare `dimtab_ptr`, the relation tuples, and the `var_arr` radius rows.
 
@@ -1106,7 +1106,9 @@ point-key, relation, and dimension namespaces. Missing local `segtab` geometry
 does not prove an external binding. A counted class reference is not a
 model-item identifier. The section location frame is a separate projection
 input. A row declaration can continue after `flip_flag` with a
-`save_entity_ptr(line)` object. A six-integer prefix and a declared row count
+saved line, which has two known forms: one with six integers before it and one
+with seven. Rows with another saved entity, and rows of labelled placements,
+have no known line. A six-integer prefix and a declared row count
 do not certify that complete declaration or its replay binding.
 
 **Need.** Establish the selected row-class declaration, field order, complete
@@ -1238,8 +1240,10 @@ vectors.
 
 **Known.** A `created_features` row binds its `feat_id`, `ft_type`, and `icon_name`. A group event can contain distinct child recipes with distinct owners. Class 916 removes material and class 917 adds material; neither class selects extrusion versus revolution. An incompatible creation recipe does not define current form, Boolean effect, or regeneration ancestry. Current parent tables and prototype references remain independent of creation history. Display names, previous-feature identifiers, and pattern membership do not select the current recipe.
 
-A class-917 row can store a feature form other than the linear and
-rotational forms. An owned section can contain a complete section-location
+Feature form `4` with the recipe name `featvarswp` is a sweep along a path
+(`creo_prt.md` §6). No field is known that states the role of the curves in the
+reference list of the sweep, a constant or variable section, the body form, or
+the orientation of the section along the path. An owned section can contain a complete section-location
 frame while another section of the same feature has no such frame. The frame
 places that section; it does not select a sweep family or an end condition.
 An operation-state record can also retain a material display name without a
@@ -1257,7 +1261,9 @@ features with surviving faces. A stored suppression flag for other features
 remains unread. Save the same feature active, suppressed, resumed,
 and deleted. Compare its operation-state records with current `AllFeatur`
 rows and definition ownership to distinguish retained history from an active
-feature. These saves must establish the current family and operands without
+feature. Save the path sweep with another path, with a section dimension that a
+`trajpar` relation drives, and as a surface with capped ends. Compare the
+reference lists, the feature rows, and the section definitions. These saves must establish the current family and operands without
 selecting a section or a history state by order.
 
 ### SP-39. Complete outer-entry ownership for simple-drilled dimensions
@@ -1401,7 +1407,7 @@ compare its array shape and instruction boundaries.
 
 **Question.** Which field selects a chamfer's dimension scheme, and which `dim_array` elements state the setbacks of a chamfer with two distances, with a distance and an angle, or with an offset distance (O x O)?
 
-**Known.** `creo_prt.md` §6 defines `dim_type` 9 as a chamfer distance. A chamfer with exactly one such element transfers as an equal setback on both faces. The D x D scheme stores one distance that is the setback on both faces. The 45 x D scheme stores one distance and a 45 degree angle; its setback on the second face equals that distance only when the faces are perpendicular. The O x O scheme also stores one distance, measured as an offset of the adjacent faces; its setback equals that distance only when the faces are perpendicular. The decoder does not read the scheme selector, so a one-distance O x O chamfer transfers as an equal setback and `feature.chamfer-distance-assumed` names that assumption. The decoder reads several bit-identical positive distance elements with the same setback assumption. Unequal distances and another `dim_type` leave the constant size unread.
+**Known.** `creo_prt.md` §6 defines `dim_type` 9 as a chamfer distance. A chamfer with exactly one such element transfers as an equal setback on both faces. The D x D scheme stores one distance that is the setback on both faces. The 45 x D scheme stores one distance and a 45 degree angle; its setback on the second face equals that distance only when the faces are perpendicular. The O x O scheme also stores one distance, measured as an offset of the adjacent faces; its setback equals that distance only when the faces are perpendicular. The decoder does not read the scheme selector, so a one-distance O x O chamfer transfers as an equal setback and `feature.chamfer-distance-assumed` names that assumption. The decoder reads several bit-identical positive distance elements with the same setback assumption. Two unequal distances, and a distance followed by a `dim_type` 21 angle, transfer as a two-value size. The decoder infers the face of the first value from the placed planes and charges `feature.chamfer-reference-inferred`, or leaves the face unread and charges `feature.chamfer-reference-unread`. Other element sets leave the size unread.
 
 **Need.** Save chamfers of each scheme (D x D, 45 x D, O x O, D1 x D2, Angle x D) on perpendicular and non-perpendicular faces. Compare the feature records to find the scheme selector, the element order, the `dim_type` of the angle, and the face of each distance, so an O x O chamfer can be refused or converted.
 
@@ -1530,6 +1536,26 @@ applied assumption reports `feature.section-construction-inferred`.
 line that shares an endpoint with it, and a free point. Toggle construction
 class independently for each entity. Copy the section and compare the type
 wrappers, external identifiers, endpoint records, and reference-line fields.
+
+### SP-4500. Copied features without a readable mirror source
+
+**Question.** Which fields relate a copied feature to its source when the source
+is listed later, when the record names no source, or when the record has labels?
+Which field states that a copy no longer follows the shape of its source?
+
+**Known.** A positional record with a type-20 row can name its source and its
+mirror plane. The members and the header of a copied group can have a type-20 row
+and a null source reference. A record can name a source whose step is later in
+the feature order. Labelled definitions state a type-20 row in `trf_arr`, and
+their source and plane operands are unread. No read field separates a dependent
+copy from an independent one, so the reader assumes that each mirrored copy
+follows its source and keeps its shape, with `creo/feature.mirror-copy-assumed`.
+
+**Need.** Save a part with one mirrored extrusion, one with a translated copy, and
+one with a rotated copy, each as a dependent and as an independent copy. Change one
+dimension of the source, then one of the copy, in separate saves. Mirror a
+pattern and a group about one datum plane. Compare the feature records, the
+source references, and the feature order.
 
 ## 4. Topology and appearance
 
@@ -1764,8 +1790,9 @@ graph or partial neutral output does not certify correct closed bodies.
 
 ### TP-13. Element-color side and instance ownership
 
-**Question.** Which serialized slot convention binds the two `color_inds`
-values to an oriented model-item side, and which owner-qualified reference
+**Question.** Which side does each `color_inds` slot select on a face that
+does not belong to a solid, what does a defined second slot that differs from
+the first state on a face of a solid, and which owner-qualified reference
 resolves item identifiers outside the established topology-reference match?
 
 **Known.** Complete two-empty-property `element_colors` rows store one item
@@ -1773,15 +1800,21 @@ identifier, two ordered color indices, and two empty `surfprop_ptr` bodies.
 The row contains no contour, loop, boundary-role, or bounded-face selector.
 Exact item identifiers can occur in topology face-reference pairs without a
 materialized surface row. Such a reference can support several bounded faces.
+On a face of a solid, the first slot is the side outside the material for
+either direction of the carrier normal (`creo_prt.md` §8.6). The decoder binds
+a defined first slot with an undefined second slot on such a face.
 PTC's side-appearance API accepts a model item and side zero along the normal
 or side one on the other side; that API alone does not establish serialized
-array order. A selected-set graph with the same counts and degrees as an
-exported appearance set does not prove unique individual face identity under
-symmetry. Nonempty property pointers are outside the empty-body grammar.
+array order on an open surface or quilt. A selected-set graph with the same
+counts and degrees as an exported appearance set does not prove unique
+individual face identity under symmetry. Nonempty property pointers are
+outside the empty-body grammar.
 
-**Need.** We must know the directional slot convention, additional item
-namespaces, and complete carrier-to-instance ownership before transferring
-these appearances onto bounded face sides.
+**Need.** We must know the slot order on open surfaces and quilts, the use of
+a second slot that differs from the first, additional item namespaces, and
+complete carrier-to-instance ownership before transferring the remaining
+appearances onto bounded face sides. A controlled save of a quilt with a
+different color on each side can show the slot order.
 
 ### TP-14. Unresolved `NeuPrtSld` appearance references
 
@@ -1798,7 +1831,8 @@ feature-row sets. Those nonmatches establish unresolved references; they do
 not prove a different model-item class or exclude an unmaterialized or stale
 reference. The public appearance API supports multiple model-item classes,
 but does not identify the class of an unmatched serialized value. Slot-to-side
-ordering and nonempty property pointees remain separate unresolved contracts.
+ordering outside solids (TP-13) and nonempty property pointees remain
+separate unresolved contracts.
 
 **Need.** We must know those identity and side contracts before promoting
 unresolved native appearances onto model faces. A nearest ID, table ordinal,

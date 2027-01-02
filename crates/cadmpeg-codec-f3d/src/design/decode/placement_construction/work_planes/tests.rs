@@ -152,7 +152,7 @@ fn append_work_plane_frame(
 
 fn feature_names(
     scan: &crate::container::ContainerScan,
-) -> std::collections::BTreeMap<(String, u32), super::WorkPlaneFeatureName> {
+) -> std::collections::BTreeMap<(String, u32), Option<super::StatedName>> {
     super::feature_names(
         &super::decode_constructed_plane_entities(scan, &[], &mut super::UnreadPlanes::default())
             .unwrap(),
@@ -325,18 +325,14 @@ fn work_plane_feature_name_isolated_by_stream() {
                 "FusionAssetName[Active]/Design1/BulkStream.dat".to_string(),
                 407
             )),
-            Some(&super::WorkPlaneFeatureName::Unique(Some(
-                "Stream1 Feature".to_string()
-            )))
+            Some(&Some(Some("Stream1 Feature".to_string())))
         );
         assert_eq!(
             names.get(&(
                 "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat".to_string(),
                 407
             )),
-            Some(&super::WorkPlaneFeatureName::Unique(Some(
-                "Stream2 Feature".to_string()
-            )))
+            Some(&Some(Some("Stream2 Feature".to_string())))
         );
     });
 }
@@ -726,4 +722,88 @@ fn a_version_zero_plane_entity_with_a_null_scope_reports_no_loss() {
         let losses = super::bind_constructed_planes(scan, &mut [], &[]);
         assert!(losses.is_empty(), "unexpected losses: {losses:?}");
     });
+}
+
+/// The bytes of a constructed plane entity of scope 407 with the origin, the u
+/// direction, and the v direction `frame`.
+fn plane_entity_bytes(version: u32, frame: [[f64; 3]; 3]) -> Vec<u8> {
+    let (mut bytes, origin) = if version == super::PLANE_ENTITY_VERSION_WITHOUT_ID {
+        let mut bytes = vec![0; 126];
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 5]);
+        crate::test_support::push_reference_u64(&mut bytes, 407);
+        (bytes, 38)
+    } else {
+        let mut bytes = vec![0; 130];
+        append_work_plane_frame(&mut bytes, 0, 405, 407, [0, 1], 1, "Floor");
+        (bytes, 42)
+    };
+    for (value, at) in frame.iter().flatten().zip((origin..).step_by(8)) {
+        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+/// f3d.md: the plane entity stores the plane in the component of the
+/// `WorkPlane`, and the placement matrix can be in another component.
+#[test]
+fn a_plane_entity_gives_the_frame_of_its_work_plane_in_the_own_component() {
+    use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+    use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+    let own = SketchPlacementMatrix::try_from([
+        [0.0, -1.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    .unwrap();
+    let axes = [[1.0, 2.0, 3.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]];
+    let stream = "Design/BulkStream.dat";
+    for version in [
+        super::PLANE_ENTITY_VERSION_WITHOUT_ID,
+        super::WORK_PLANE_FEATURE_NAME_VERSION,
+    ] {
+        let read = |axes| {
+            let bytes = plane_entity_bytes(version, axes);
+            let Some(super::PlaneBody::Scope { frame, .. }) =
+                super::constructed_plane_scope(&bytes, 405, version)
+            else {
+                panic!("version {version} names its scope")
+            };
+            frame
+        };
+        assert_eq!(read(axes), Some(own));
+        assert_eq!(read([axes[0], axes[1], axes[1]]), None);
+
+        for (stored, moved) in [(own, None), (SketchPlacementMatrix::IDENTITY, Some(own))] {
+            let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
+            scope.record_index = 407;
+            scope.with_work_plane_transform(stored);
+            let entity = super::ConstructedPlaneEntity {
+                entry_name: stream.to_owned(),
+                entity_id: 405,
+                version,
+                scope_record_index: 407,
+                display_name: None,
+                frame: Some(own),
+            };
+            super::bind_plane_entities(
+                &[entity],
+                std::slice::from_mut(&mut scope),
+                &[crate::test_support::origin_types::plane_entity_row(
+                    "f3d:Design/MetaStream.dat",
+                    405,
+                )],
+            );
+            let frame = scope.work_plane_frame().unwrap();
+            assert_eq!(frame.work_plane_entity, Some(405));
+            assert_eq!(frame.work_plane_component_transform, moved);
+            assert_eq!(scope.work_plane_transform(), Some(stored));
+            assert_eq!(scope.work_plane_component_transform(), Some(own));
+            let wire = cadmpeg_f3d_native::native::parameter_scope_to_json_value(&scope).unwrap();
+            let restored: DesignParameterScope =
+                cadmpeg_f3d_native::native::parameter_scope_from_json_value(wire).unwrap();
+            assert_eq!(restored, scope);
+        }
+    }
 }

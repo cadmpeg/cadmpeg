@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod reference_edges;
+
 use super::*;
 use crate::design_v11::body::tests::{
-    edge_at, entity, face_operand_draft, group, names, reference, scope, scope_at, state, Document,
-    Stated, SCOPE, STREAM,
+    edge_at, entity, face_operand_draft, group, names, picks, reference, scope, scope_at, state,
+    Document, Stated, SCOPE, STREAM,
 };
 use crate::test_support::design_type_row;
 use cadmpeg_core::serde_erase::json;
@@ -1573,6 +1575,7 @@ const PLACED: DesignPlacementFace = DesignPlacementFace {
     slot: 3,
     drilled: false,
     replaced: false,
+    named: false,
 };
 
 fn selecting_document(placement: Option<DesignPlacementFace>) -> Document {
@@ -1620,6 +1623,12 @@ fn a_start_face_that_only_the_placement_selects_is_noted() {
     })
     .unwrap();
     assert_ne!(updated, replaced);
+    let named = note(DesignPlacementFace {
+        named: true,
+        ..PLACED
+    })
+    .unwrap();
+    assert!(named != updated && named != replaced);
     let unplaced = selecting_document(None).stated();
     assert!(!unplaced.noted(F3dLossCode::HoleStartFaceAssumed));
 }
@@ -1778,6 +1787,44 @@ fn a_hole_on_a_reconstructed_plane_of_another_component_is_charged() {
 }
 
 #[test]
+fn a_hole_without_a_face_operand_starts_on_the_reconstructed_plane_of_its_point() {
+    use cadmpeg_ir::geometry::InlineSurface;
+    let reals = crate::test_support::reals::<3>;
+    let mut document = document(extent());
+    let DesignScopePayloadMut::Hole(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("hole scope")
+    };
+    let point = slot.point.as_mut().unwrap();
+    point.position = reals([4.0, 5.0, 6.0]);
+    point.locations[0].plane = Some(DesignHolePlane {
+        selection_record_index: 60,
+        record_index: 61,
+        origin: reals([0.0, 0.0, 3.0]),
+        origin_offset: 62,
+        u_axis: reals([1.0, 0.0, 0.0]),
+        v_axis: reals([0.0, 1.0, 0.0]),
+    });
+    let with_face = document.stated();
+    assert_eq!(names(hole(&with_face).start.as_ref().unwrap()), [70]);
+
+    document.records.design_face_operands.clear();
+    let stated = document.stated();
+    assert!(!stated.lost("the start face"));
+    let start = hole(&stated).start.as_ref().unwrap();
+    assert_eq!(names(start), [60]);
+    let [pick] = picks(start) else {
+        panic!("one pick: {start:?}")
+    };
+    let Some(InlineSurface::Plane(plane)) = pick.witness.as_ref().unwrap().surface.as_ref() else {
+        panic!("a plane: {pick:?}")
+    };
+    assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 30.0));
+    assert_eq!(*plane.frame().axis().as_raw(), Vector3::new(0.0, 0.0, 1.0));
+}
+
+#[test]
 fn a_hole_record_without_locators_is_not_charged_in_a_design_with_one_component() {
     use crate::test_support::origin_types::component_row;
     for (components, charged) in [(vec![1], 0), (vec![1, 60], 2)] {
@@ -1841,6 +1888,87 @@ fn a_hole_whose_sketch_point_resolves_to_no_entity_keeps_its_position_with_a_los
 
     let other = Document::new([hole_scope(extent())]).stated();
     assert!(!other.lost("the sketch point of a position"));
+}
+
+#[test]
+fn a_hole_states_the_sketch_point_whose_record_its_vertex_input_names() {
+    use cadmpeg_f3d_native::records::sketch_geometry as geometry;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity};
+    use cadmpeg_ir::math::Point2;
+    const POINT: u32 = 640;
+    let mut scope = hole_scope(extent());
+    let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
+        panic!("hole scope")
+    };
+    slot.point = Some(
+        json::from_value(cadmpeg_core::json!({
+            "point_record_index": 1, "point_record_byte_offset": 2,
+            "position": [0.0, 0.0, 0.0], "position_offset": 3,
+            "direction": [0.0, 0.0, 1.0], "direction_offset": 4,
+            "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
+            "reference_type": 13, "reference_type_offset": 7,
+            "input_record_indices": [8], "input_record_offsets": [9],
+            "locations": [{
+                "record_index": 5, "position": [1.0, 2.0, 3.0],
+                "position_offset": 6, "reference_type": 10,
+                "vertex_input": {"record_index": 11, "reference_offset": 12},
+                "vertex_record": POINT
+            }]
+        }))
+        .unwrap(),
+    );
+    let drawn = SketchEntityId::mint("synthetic:test:sketch-entity#point").unwrap();
+    let stated = |record_index: u32| {
+        let id = format!("{STREAM}:sketch-point#{record_index}");
+        let mut document = Document::new([scope.clone()]);
+        document.sketches.entities.push(SketchEntity {
+            native_ref: cadmpeg_ir::native::native_record_id(&id),
+            ..SketchEntity::new(
+                drawn.clone(),
+                SketchId::mint("synthetic:test:sketch#one").unwrap(),
+                EntityDefinition::Free(PlanarCurve::Point(
+                    cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
+                )),
+            )
+        });
+        let point = geometry::SketchPoint::try_from(geometry::SketchPointDraft {
+            id,
+            record_index,
+            owner_reference: Some(600),
+            geometry_group: None,
+            class_tag: "256".to_owned().try_into().unwrap(),
+            byte_offset: 20,
+            coordinate_offset: 141,
+            companion: geometry::SketchPointCompanion {
+                incident_curves: Vec::new(),
+            },
+            record_form: geometry::SketchPointRecordForm::version11(
+                std::num::NonZeroU64::new(7).unwrap(),
+                geometry::SketchPointClosure::Selector0State0,
+                Some(2),
+                0.0,
+            ),
+            paired_reference: 0,
+            coordinates: Point2::new(0.1, 0.2),
+        })
+        .unwrap();
+        document.records.sketch_points.push(point);
+        document.stated()
+    };
+    let named = stated(POINT);
+    assert!(!named.lost("the sketch point of a position"));
+    let HolePositions::Points { points, .. } = &hole(&named).positions else {
+        panic!("a sketch point: {:?}", hole(&named).positions)
+    };
+    let [pick] = crate::design_v11::body::tests::picks(points) else {
+        panic!("one pick")
+    };
+    assert_eq!(
+        pick.target,
+        cadmpeg_ir::design::selection::PickTarget::SketchEntity(drawn.clone())
+    );
+    assert!(stated(POINT + 1).lost("the sketch point of a position"));
 }
 
 #[test]

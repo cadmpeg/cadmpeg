@@ -59,6 +59,7 @@ pub(crate) enum UsdLossCode {
     MaterialNotTransferred,
     TextureMappingApproximated,
     TextureValueApproximated,
+    MaterialValueClamped,
     TextureUnlocated,
     BrepElementNotTransferred,
     BrepCarrierNotTransferred,
@@ -270,6 +271,9 @@ impl UsdLossCode {
                 Info,
                 T::AppearanceReduced,
             ),
+            Self::MaterialValueClamped => {
+                ("material.value-clamped", Info, T::MaterialNotTransferred)
+            }
             Self::TextureUnlocated => (
                 "appearance.texture-unlocated",
                 Info,

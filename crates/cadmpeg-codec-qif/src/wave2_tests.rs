@@ -290,7 +290,9 @@ fn reports_honest_losses_for_ambiguous_or_corrupt_binary_meshes() {
     );
 }
 
-const APPEARANCES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+#[test]
+fn lowers_deduplicated_color_and_transparency_appearances_cleanly() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <QIFDocument xmlns="http://qifstandards.org/xsd/qif3" versionQIF="3.0.0" idMax="200">
   <FileUnits>
     <PrimaryUnits>
@@ -380,24 +382,6 @@ const APPEARANCES: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     </TopologySet>
   </Product>
 </QIFDocument>"#;
-
-#[test]
-fn a_transparency_outside_the_unit_range_is_reported_and_read_as_opaque() {
-    let xml = APPEARANCES.replace(
-        "<Transparency>0.25</Transparency>",
-        "<Transparency>2</Transparency>",
-    );
-    let result = decode_bytes(xml.as_bytes());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| QifLossCode::AppearanceOpacityUnread.matches_kind(&loss.code)));
-}
-
-#[test]
-fn lowers_deduplicated_color_and_transparency_appearances_cleanly() {
-    let xml = APPEARANCES;
 
     let result = decode_bytes(xml.as_bytes());
     let ir = result.ir();

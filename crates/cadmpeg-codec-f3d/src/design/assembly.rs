@@ -372,7 +372,7 @@ pub(crate) fn joint_placed_identity_occurrences<'a>(
 /// What the joint-placed loss of a document is about: the root of that document.
 /// A member that joins an archive moves the subject with its other ids, so the
 /// loss of the member is about another root than the loss of the host.
-const JOINT_PLACED_ROOT: &str = "f3d:model:product-definition#root";
+const JOINT_PLACED_ROOT: &str = cadmpeg_f3d_native::ids::FILE_ROOT_DEFINITION_ID;
 
 pub(crate) fn joint_placed_occurrence_loss(
     joint_placed: usize,

@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::reader::MM_PER_METRE;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NamedCount;
@@ -768,7 +769,7 @@ fn parse_entry(name: String, index: usize, row: &Value) -> Result<TableEntry, St
         if let Some(num) = val.as_f64().filter(|n| n.is_finite()) {
             let dim = expected_dim.unwrap_or(Dimension::Scalar);
             let factor = if dim == Dimension::Length {
-                1000.0
+                MM_PER_METRE
             } else {
                 1.0
             };
@@ -843,7 +844,7 @@ fn parse_entry(name: String, index: usize, row: &Value) -> Result<TableEntry, St
     {
         value / factor
     } else if dimension == Dimension::Length {
-        value / 1000.0
+        value / MM_PER_METRE
     } else {
         value
     };

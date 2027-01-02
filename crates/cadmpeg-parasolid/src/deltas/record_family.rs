@@ -4,6 +4,7 @@
 use super::group::GroupReferenceStatus;
 use super::region::RegionFields;
 use crate::records::group::GroupSelector;
+use crate::records::node_type;
 use cadmpeg_core::iter_wire::IterWire;
 use serde::Serialize;
 
@@ -44,16 +45,13 @@ impl RecordFamily {
     /// Node type of the family.
     pub const fn kind(&self) -> u16 {
         match self {
-            Self::Region { .. } => 19,
-            Self::Group { .. } => 90,
+            Self::Region { .. } => node_type::REGION,
+            Self::Group { .. } => node_type::GROUP,
         }
     }
     /// Parasolid node-type name of the family.
-    pub const fn family_name(&self) -> &'static str {
-        match self {
-            Self::Region { .. } => "REGION",
-            Self::Group { .. } => "GROUP",
-        }
+    pub fn family_name(&self) -> &'static str {
+        node_type::name(self.kind()).unwrap_or_default()
     }
     /// Node ID of the record.
     pub const fn node_id(&self) -> u32 {

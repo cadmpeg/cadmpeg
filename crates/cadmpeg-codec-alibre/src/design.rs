@@ -1700,6 +1700,14 @@ pub(crate) fn project(
     ir.design.sketch_constraints.extend(sketch_constraints);
     ir.design.parameters.extend(parameters);
     ir.design.sheet_metal_rules.extend(rule);
+    losses.extend(
+        cadmpeg_ir::design::ops::sheet_metal::refuse_k_factors_outside_sheet(
+            &mut ir.design.sheet_metal_rules,
+            &ir.design.parameters,
+        )
+        .into_iter()
+        .map(|refused| AlibreLossCode::HistorySheetMetalSettingsUnmapped.note(refused)),
+    );
     ir.design.features.extend(features);
     ir.model.pmi.extend(dimensions);
     if let Some(selections) = &projection.selections {

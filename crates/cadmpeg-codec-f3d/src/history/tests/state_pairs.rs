@@ -1799,12 +1799,12 @@ fn edge_recipe_scope_binding_with_peer(
         &[],
         &mut notes,
     );
-    let read = read.settle(&[]);
+    let (read, inferred) = read.settle(&[]);
     let bound = scopes
         .iter()
         .map(|scope| {
             let history = read.of(&scope.id);
-            assert_eq!(read.is_inferred(&scope.id), history.is_some());
+            assert_eq!(inferred.contains(&scope.id), history.is_some());
             history.map(str::to_owned)
         })
         .collect();

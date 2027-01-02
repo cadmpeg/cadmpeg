@@ -57,7 +57,7 @@ pub(super) fn ring_band(
         };
         let [start, end] = spline_ends(spline);
         let travel = end[0] - start[0];
-        if (travel.abs() - TAU).abs() > tolerance
+        if !cadmpeg_ir::scalar::is_full_turn(travel, tolerance)
             || spline
                 .points()
                 .any(|point| (point.y - start[1]).abs() > tolerance)

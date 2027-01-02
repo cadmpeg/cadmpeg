@@ -371,25 +371,23 @@ impl<'ir> Couplings<'ir> {
     /// and not stated to be free, and nothing beside it is grounded.
     fn standing(&self, named: &BTreeSet<Part<'ir>>) -> Vec<[Part<'ir>; 2]> {
         let sides = self.sides();
-        let states = self.ir.design.scopes.iter();
-        let grounded: BTreeMap<_, _> = states
-            .flat_map(|scope| &scope.occurrences)
-            .filter_map(|(occurrence, state)| Some((occurrence, state.grounded?)))
+        let placed: Vec<_> = (self.ir.model.occurrences.iter())
+            .filter_map(|occurrence| Some((occurrence, sides.current(&occurrence.id)?.grounded)))
             .collect();
-        let fixed = grounded.iter().filter(|(_, grounded)| **grounded);
-        let fixing: BTreeSet<_> = fixed
-            .map(|(occurrence, _)| sides.definition(occurrence))
+        let fixing: BTreeSet<_> = placed
+            .iter()
+            .filter(|(_, grounded)| *grounded == Some(true))
+            .map(|(occurrence, _)| sides.definition(&occurrence.id))
             .collect();
-        let placed = self.ir.model.occurrences.iter();
-        let stands = placed.filter(|occurrence| {
+        let stands = placed.into_iter().filter(|(occurrence, grounded)| {
             let itself = Some(&occurrence.id);
-            grounded.get(&occurrence.id).copied().unwrap_or_else(|| {
+            grounded.unwrap_or_else(|| {
                 !named.contains(&itself)
                     && !sides.is_rigid(&occurrence.id)
                     && !fixing.contains(&sides.definition(&occurrence.id))
             })
         });
-        let held = stands.filter_map(|occurrence| {
+        let held = stands.filter_map(|(occurrence, _)| {
             let definition = sides.definition(&occurrence.id);
             let path = [occurrence.id.clone()].into_iter().collect();
             let holder = part(sides.attached(definition, None))?;

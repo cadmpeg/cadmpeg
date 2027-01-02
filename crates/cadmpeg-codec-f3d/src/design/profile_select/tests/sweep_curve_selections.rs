@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Sweeps whose profile group holds curve selections.
+//! Sweeps whose profile group holds curve selections or a counted operand.
 
 use super::super::{
     bind_scope_sketch_profiles, EntitySelectionPathResolution, ProfileGeometryWork, ScopeProfile,
@@ -7,9 +7,15 @@ use super::super::{
 };
 use super::coincident_losses::{line, profile_group, sketch_of, OWNER, STREAM};
 use super::typed_regions::union_groups::grouped_selection;
+use crate::design::decode::operands::sketch_profiles::parse_sketch_profile;
+use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::SketchGeometry;
 use crate::history::swept_selections::{bind_operand_regions, OperandSources};
 use crate::loss::F3dLossCode;
+use crate::record_ids::neutral_feature_id;
+use crate::test_support::multiple_profiles::fixture_with_member_ring;
+use crate::test_support::zip_fixture::with_scan;
+use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::feature::swept_selection::DesignSelectedProfile;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
@@ -228,5 +234,116 @@ fn a_sweep_with_a_changed_curve_is_read_with_its_loss() {
             vec![BTreeSet::from([1, 2, 3, 4])],
             vec![changed.to_string()]
         )
+    );
+}
+
+/// The number of boundary curves or pieces of the one region that a Sweep takes
+/// from a counted operand with the ring `curves`, and its losses, which all name
+/// the Sweep.
+fn operand_section(shapes: Vec<SketchGeometry>, curves: &[u64]) -> (Option<usize>, Vec<String>) {
+    let (placements, sketches, sketch_entities, identities) = sketch_of(shapes);
+    let (archive, _, headers, entities) = fixture_with_member_ring(curves, [0, 1, 1]);
+    let mut groups = [profile_group(SCOPE, GROUP, MEMBER)];
+    groups[0].sketch_profile = with_scan(&archive, |scan| {
+        let entry = scan
+            .design_stream_entry_for_scope(ContainerRole::Bulkstream, STREAM)
+            .unwrap();
+        let bytes = scan.entry_bytes(&entry.name).unwrap();
+        let header = headers
+            .iter()
+            .find(|header| header.record_index == MEMBER)
+            .unwrap();
+        parse_sketch_profile(bytes, STREAM, 1, header, &entities)
+    });
+    assert!(groups[0].sketch_profile.is_some());
+    let scope = DesignParameterScope::try_empty(
+        &format!("{STREAM}:scope#{SCOPE}"),
+        DesignScopePayload::Sweep(None),
+        SCOPE,
+    )
+    .unwrap();
+    let resolution = SketchProfileResolution {
+        entities: &entities,
+        ..super::planar_resolution(&[], &placements, &identities, &sketches, &sketch_entities)
+    };
+    let bound = bind_scope_sketch_profiles(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &ProfileGeometryWork::new(),
+        (std::slice::from_ref(&scope), &groups),
+        &resolution,
+        ScopeProfile::Sweep,
+    )
+    .unwrap();
+    let pieces = bound.profiles.values().next().map(|profile| {
+        let PlanarProfileRef::SketchRegions { regions, .. } = profile else {
+            panic!("regions of the Sketch: {profile:?}");
+        };
+        let [region] = regions.as_slice() else {
+            panic!("one region: {regions:?}");
+        };
+        let rings = region.rings(&sketches[0]).unwrap();
+        let [ring] = rings.as_slice() else {
+            panic!("a region without a hole: {region:?}");
+        };
+        ring.curves().count()
+    });
+    let feature = neutral_feature_id(&scope);
+    let codes = bound
+        .losses
+        .iter()
+        .map(|loss| {
+            assert_eq!(loss.entity.as_deref(), Some(feature.as_str()));
+            loss.code.to_string()
+        })
+        .collect();
+    (pieces, codes)
+}
+
+/// A line at the top of a notch was lengthened across it to the opposite wall
+/// and divides that wall. The ring takes one piece of the line and both pieces
+/// of the wall.
+#[test]
+fn a_counted_sweep_profile_with_changed_curves_is_read_with_a_loss() {
+    let shapes = vec![
+        line((0.0, 0.0), (4.0, 0.0)),
+        line((4.0, 0.0), (4.0, 5.0)),
+        line((4.0, 5.0), (2.0, 5.0)),
+        line((2.0, 5.0), (2.0, 1.0)),
+        line((2.0, 1.0), (1.0, 1.0)),
+        line((1.0, 1.0), (1.0, 3.0)),
+        line((2.0, 3.0), (0.0, 3.0)),
+        line((0.0, 3.0), (0.0, 0.0)),
+    ];
+    let changed = F3dLossCode::FeatureProfileChangedCurveAssumed.kind();
+    assert_eq!(
+        operand_section(shapes, &[1, 2, 3, 4, 5, 6, 7, 8]),
+        (Some(9), vec![changed.to_string()])
+    );
+}
+
+#[test]
+fn a_counted_sweep_profile_that_closes_no_ring_has_a_loss_that_names_the_sweep() {
+    let shapes = vec![line((0.0, 0.0), (1.0, 0.0)), line((5.0, 0.0), (6.0, 0.0))];
+    let unresolved = F3dLossCode::FeatureProfileRegionUnresolved.kind();
+    assert_eq!(
+        operand_section(shapes, &[1, 2]),
+        (None, vec![unresolved.to_string()])
+    );
+}
+
+/// The ring names the curve 99, which the Sketch does not hold. The other four
+/// curves close it.
+#[test]
+fn a_counted_sweep_profile_that_closes_without_a_lost_curve_is_read_with_a_loss() {
+    let shapes = vec![
+        line((0.0, 0.0), (2.0, 0.0)),
+        line((2.0, 0.0), (2.0, 1.0)),
+        line((2.0, 1.0), (0.0, 1.0)),
+        line((0.0, 1.0), (0.0, 0.0)),
+    ];
+    let stale = F3dLossCode::FeatureProfileRegionIdentitiesStale.kind();
+    assert_eq!(
+        operand_section(shapes, &[1, 2, 3, 4, 99]),
+        (Some(4), vec![stale.to_string()])
     );
 }

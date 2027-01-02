@@ -39,6 +39,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::scalar::{
     Angle, FinitePoint2, FinitePoint3, FiniteVector3, Length, ParameterInterval, PositiveLength,
     UnitVector2, UnitVector3,
@@ -68,7 +69,9 @@ pub(crate) fn unit_to_mm(name: &str) -> Option<f64> {
     match lower.as_str() {
         "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => Some(1.0),
         "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => Some(10.0),
-        "m" | "meter" | "meters" | "metre" | "metres" => Some(1000.0),
+        "m" | "meter" | "meters" | "metre" | "metres" => {
+            Some(Magnification::MILLIMETERS_PER_METER.get())
+        }
         "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => Some(1_000_000.0),
         "um" | "micron" | "microns" | "micrometer" | "micrometers" => Some(0.001),
         "in" | "inch" | "inches" => Some(MM_PER_INCH),

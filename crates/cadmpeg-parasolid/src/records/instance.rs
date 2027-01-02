@@ -43,6 +43,9 @@ impl<'de> Deserialize<'de> for RealBits {
     }
 }
 
+/// The bytes of one stored hvec value: eleven scalars.
+pub(crate) const HVEC_BYTES: usize = 88;
+
 /// One decoded field element of a status-framed instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
@@ -122,7 +125,7 @@ impl FieldValue {
             Self::IntervalBits(_) => 16,
             Self::VectorBits(_) => 24,
             Self::BoxBits(_) => 48,
-            Self::HvecBits(_) => 88,
+            Self::HvecBits(_) => cadmpeg_core::decode::u64_from_index(HVEC_BYTES),
         }
     }
 

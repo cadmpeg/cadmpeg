@@ -3,6 +3,7 @@
 //! IR-writing attachment of the native object model.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 use crate::loss::NxLossCode;
@@ -11,7 +12,7 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, DecodeParts, GivenUpPart, Part};
-use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::DecodeContext;
@@ -36,6 +37,7 @@ pub(super) mod feature_projection;
 mod lineage;
 mod model_projection;
 mod pattern_records;
+mod saved_views;
 mod sketch_frame;
 mod symbolic_thread;
 
@@ -1321,9 +1323,9 @@ fn attach_feature_operations(
     annotations: &mut AnnotationBuilder,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let length_scale = match assembly_occurrences::part_length_unit(
-        model.om.expressions.iter().map(|exp| &exp.unit),
-    ) {
+    let length_unit =
+        assembly_occurrences::part_length_unit(model.om.expressions.iter().map(|exp| &exp.unit));
+    let length_scale = match length_unit {
         assembly_occurrences::PartLengthUnit::Inch => {
             cadmpeg_ir::design::units::UnitSymbol::In.canonical().0
         }
@@ -1331,6 +1333,15 @@ fn attach_feature_operations(
     };
     let model_projection =
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
+    saved_views::attach(
+        ctx,
+        ir,
+        &model_projection.views,
+        length_unit,
+        length_scale,
+        annotations,
+        losses,
+    )?;
     let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
     let mut edge_picks = crate::native::features::feature_operation_edge_picks(&scan.container)?;
     let feature_bodies = crate::native::features::feature_operation_bodies(&scan.container)?;
@@ -1504,10 +1515,8 @@ fn attach_feature_operations(
         by_binding: bodies_by_segment_binding,
     } = segment_binding_body_indexes(ir, body_bindings)?;
     let mut body_outputs_by_write = BTreeMap::new();
-    let mut conflicting_body_output_writes = BTreeSet::new();
     merge_operation_body_outputs(
         &mut body_outputs_by_write,
-        &mut conflicting_body_output_writes,
         operation_body_identity_outputs(
             operation_body_identity_segment_uses,
             &bodies_by_segment_binding,
@@ -1564,21 +1573,18 @@ fn attach_feature_operations(
             }
         }
     }
-    merge_operation_body_outputs(
-        &mut body_outputs_by_write,
-        &mut conflicting_body_output_writes,
-        body_id_candidates,
-    );
+    merge_operation_body_outputs(&mut body_outputs_by_write, body_id_candidates);
     let partition_candidates = operation_body_group_partition_outputs_by_write(
         operation_body_writes,
         body_write_group_partition_uses,
         &ir.geometry.bodies,
     )?;
-    merge_operation_body_outputs(
-        &mut body_outputs_by_write,
-        &mut conflicting_body_output_writes,
-        partition_candidates,
-    );
+    merge_operation_body_outputs(&mut body_outputs_by_write, partition_candidates);
+    // A write that two witnesses give two bodies has no output.
+    let body_outputs_by_write: BTreeMap<_, _> = body_outputs_by_write
+        .into_iter()
+        .filter_map(|(write, body)| Some((write, body?)))
+        .collect();
     let explicit_hole_outputs = primary_hole_outputs(
         simple_hole_templates,
         &body_references,
@@ -3398,7 +3404,7 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
     })
 }
 
-fn is_inert_common_frame<O, T>(frame: &crate::om::common_frame::CommonFrame<O, T>) -> bool {
+fn is_inert_common_frame<O>(frame: &crate::om::common_frame::CommonFrame<O>) -> bool {
     frame.legacy_inactive_modules() == Some(false)
         && frame.modifies_parasolid_data() == Some(false)
         && frame.split_tracking_data() == [0, 0]
@@ -3851,25 +3857,11 @@ fn feature_body_outputs(
 }
 
 fn merge_operation_body_outputs<'a>(
-    outputs: &mut BTreeMap<&'a str, BodyId>,
-    conflicts: &mut BTreeSet<&'a str>,
+    outputs: &mut BTreeMap<&'a str, Option<BodyId>>,
     candidates: impl IntoIterator<Item = (&'a str, BodyId)>,
 ) {
     for (write, body) in candidates {
-        if conflicts.contains(write) {
-            continue;
-        }
-        match outputs.entry(write) {
-            Entry::Vacant(entry) => {
-                entry.insert(body);
-            }
-            Entry::Occupied(entry) if *entry.get() == body => {}
-            Entry::Occupied(entry) => {
-                entry.remove();
-
-                conflicts.insert(write);
-            }
-        }
+        insert_consistent(outputs, write, body);
     }
 }
 
@@ -3893,19 +3885,11 @@ fn operation_body_group_partition_outputs_by_write<'a>(
 ) -> Result<BTreeMap<&'a str, BodyId>, CodecError> {
     let mut partitions_by_identity = BTreeMap::<u8, Option<u32>>::new();
     for use_ in uses {
-        match partitions_by_identity.entry(use_.body_identity) {
-            Entry::Vacant(entry) => {
-                entry.insert(Some(use_.partition_stream_ordinal));
-            }
-            Entry::Occupied(mut entry)
-                if entry
-                    .get()
-                    .is_some_and(|partition| partition != use_.partition_stream_ordinal) =>
-            {
-                entry.insert(None);
-            }
-            Entry::Occupied(_) => {}
-        }
+        insert_consistent(
+            &mut partitions_by_identity,
+            use_.body_identity,
+            use_.partition_stream_ordinal,
+        );
     }
     let mut unique_bodies = BTreeMap::new();
     for (identity, partition) in partitions_by_identity {

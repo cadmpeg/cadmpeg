@@ -12,10 +12,21 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, NamespacedLossKind},
     Severity,
 };
+
+/// Takes the entity from each of `losses` that names no record of `ir`, the
+/// finished document. A note can name a record before the decoder knows whether
+/// the document holds it.
+pub(crate) fn name_held_records(ir: &CadIr, losses: &mut [LossNote]) {
+    let held = cadmpeg_ir::codec::write::record_ids(ir);
+    for loss in losses {
+        loss.entity = loss.entity.take().filter(|entity| held.contains(entity));
+    }
+}
 
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -158,6 +169,9 @@ pub(crate) enum CreoLossCode {
     VisibGeomSurfaceAmbiguous => ("geometry.visibgeom-surface-ambiguous", Info, GeometryNotTransferred),
     SurfaceRowPackedReading => ("geometry.surface-row-packed-reading", Info, DecodeDiagnostic),
     SurfaceRowCompactReading => ("geometry.surface-row-compact-reading", Info, DecodeDiagnostic),
+    /// A surface array has more row headers than its count. The edges name those
+    /// at row starts, and the others are read as bytes of row bodies.
+    SurfaceRowStartReading => ("geometry.surface-row-start-reading", Info, DecodeDiagnostic),
     VisibGeomCurveAmbiguous => ("geometry.visibgeom-curve-ambiguous", Info, GeometryNotTransferred),
     SectionSegmentGeometryUnresolved => ("geometry.section-segment-unresolved", Warning, GeometryNotTransferred),
     CarrierVisibGeomPlanes => ("carrier.visibgeom-planes", Info, CarrierSummary),
@@ -200,6 +214,12 @@ pub(crate) enum CreoLossCode {
     FeatureDatumSourcesDiffer => ("feature.datum-sources-differ", Warning, FeatureHistoryRetained),
     /// The reference names of a feature disagree, so its step has no name.
     FeatureReferenceNamesDiffer => ("feature.reference-names-differ", Warning, FeatureHistoryRetained),
+    /// A mirrored copy is read as a mirror that follows its source, and no read field states it.
+    FeatureMirrorCopyAssumed => ("feature.mirror-copy-assumed", Warning, FeatureHistoryRetained),
+    /// A mirrored copy cannot be stated as a mirror, so its step stays as its own operation.
+    FeatureMirrorCopyUnread => ("feature.mirror-copy-unread", Warning, FeatureHistoryRetained),
+    /// A mirror step has the plane of its transform, but not the datum plane that it names.
+    FeatureMirrorPlaneReferenceUnread => ("feature.mirror-plane-reference-unread", Warning, FeatureHistoryRetained),
     FeatureCoordinateSystemAxesAssumed => ("feature.coordinate-system-axes-assumed", Warning, FeatureHistoryRetained),
     ExtrudeDirectionUnresolved => ("feature.extrude-direction-unresolved", Warning, FeatureHistoryRetained),
     ExtrudeStartUnresolved => ("feature.extrude-start-unresolved", Warning, FeatureHistoryRetained),
@@ -212,6 +232,8 @@ pub(crate) enum CreoLossCode {
     FeatureBlendEdgesConflict => ("feature.blend-edges-conflict", Warning, FeatureHistoryRetained),
     FeatureBlendSizeUnresolved => ("feature.blend-size-unresolved", Warning, FeatureHistoryRetained),
     FeatureChamferDistanceAssumed => ("feature.chamfer-distance-assumed", Warning, FeatureHistoryRetained),
+    FeatureChamferReferenceInferred => ("feature.chamfer-reference-inferred", Warning, FeatureHistoryRetained),
+    FeatureChamferReferenceUnread => ("feature.chamfer-reference-unread", Warning, FeatureHistoryRetained),
     FeatureRoundRadiusAssumed => ("feature.round-radius-assumed", Warning, FeatureHistoryRetained),
     FeatureHoleDirectionAssumed => ("feature.hole-direction-assumed", Warning, FeatureHistoryRetained),
     FeatureHolePlacementConflict => ("feature.hole-placement-conflict", Warning, FeatureHistoryRetained),
@@ -221,6 +243,11 @@ pub(crate) enum CreoLossCode {
     FeatureHoleSectionUnresolved => ("feature.hole-section-unresolved", Warning, FeatureHistoryRetained),
     FeatureShellDirectionInferred => ("feature.shell-direction-inferred", Warning, FeatureHistoryRetained),
     FeatureSweepProfileInferred => ("feature.sweep-profile-inferred", Warning, FeatureHistoryRetained),
+    FeatureSweepPathInferred => ("feature.sweep-path-inferred", Warning, FeatureHistoryRetained),
+    FeatureSweepPathUnresolved => ("feature.sweep-path-unresolved", Warning, FeatureHistoryRetained),
+    FeatureSweepSectionConstantAssumed => ("feature.sweep-section-constant-assumed", Warning, FeatureHistoryRetained),
+    FeatureSweepFormAssumed => ("feature.sweep-form-assumed", Warning, FeatureHistoryRetained),
+    FeatureSweepSolidInferred => ("feature.sweep-solid-inferred", Warning, FeatureHistoryRetained),
     FeatureSectionConstructionInferred => ("feature.section-construction-inferred", Warning, DecodeDiagnostic),
     FeatureShellRemovedFaceAssumed => ("feature.shell-removed-face-assumed", Warning, FeatureHistoryRetained),
     FeatureShellDefinitionIncomplete => ("feature.shell-definition-incomplete", Warning, FeatureHistoryRetained),
@@ -243,6 +270,10 @@ pub(crate) enum CreoLossCode {
     SectionIncidenceMissing => ("section.incidence-missing", Warning, FeatureHistoryRetained),
     SectionRelationJoinMissing => ("section.relation-join-missing", Warning, FeatureHistoryRetained),
     SectionIncidenceNative => ("section.incidence-native", Warning, FeatureHistoryRetained),
+    /// A relation of an inactive incidence supplies a section coordinate.
+    SectionInactiveRelationAssumed => ("section.inactive-relation-assumed", Warning, FeatureHistoryRetained),
+    /// Other section rows contradict a line direction or the line of a section reference.
+    SectionLineEvidenceContradiction => ("section.line-evidence-contradiction", Warning, FeatureHistoryRetained),
     SectionRelationNative => ("section.relation-native", Warning, FeatureHistoryRetained),
     SectionFrameUnresolved => ("section.frame-unresolved", Warning, FeatureHistoryRetained),
     SectionOwnerInferred => ("section.owner-inferred", Warning, FeatureHistoryRetained),
@@ -314,8 +345,8 @@ impl CreoLossCode {
         losses.push(self.note(message.to_string()));
     }
 
-    /// One note for each of `records`, the ids of records of the document, that
-    /// says `text` of that record.
+    /// One note for each of `records`, the ids of records, that says `text` of
+    /// that record.
     pub(crate) fn notes_about<'a>(
         self,
         text: &'a str,
@@ -483,6 +514,7 @@ mod tests {
                 "geometry.visibgeom-surface-ambiguous",
                 "geometry.surface-row-packed-reading",
                 "geometry.surface-row-compact-reading",
+                "geometry.surface-row-start-reading",
                 "geometry.visibgeom-curve-ambiguous",
                 "geometry.section-segment-unresolved",
                 "carrier.visibgeom-planes",
@@ -524,6 +556,9 @@ mod tests {
                 "feature.datum-definition-unread",
                 "feature.datum-sources-differ",
                 "feature.reference-names-differ",
+                "feature.mirror-copy-assumed",
+                "feature.mirror-copy-unread",
+                "feature.mirror-plane-reference-unread",
                 "feature.coordinate-system-axes-assumed",
                 "feature.extrude-direction-unresolved",
                 "feature.extrude-start-unresolved",
@@ -536,6 +571,8 @@ mod tests {
                 "feature.blend-edges-conflict",
                 "feature.blend-size-unresolved",
                 "feature.chamfer-distance-assumed",
+                "feature.chamfer-reference-inferred",
+                "feature.chamfer-reference-unread",
                 "feature.round-radius-assumed",
                 "feature.hole-direction-assumed",
                 "feature.hole-placement-conflict",
@@ -545,6 +582,11 @@ mod tests {
                 "feature.hole-section-unresolved",
                 "feature.shell-direction-inferred",
                 "feature.sweep-profile-inferred",
+                "feature.sweep-path-inferred",
+                "feature.sweep-path-unresolved",
+                "feature.sweep-section-constant-assumed",
+                "feature.sweep-form-assumed",
+                "feature.sweep-solid-inferred",
                 "feature.section-construction-inferred",
                 "feature.shell-removed-face-assumed",
                 "feature.shell-definition-incomplete",
@@ -566,6 +608,8 @@ mod tests {
                 "section.incidence-missing",
                 "section.relation-join-missing",
                 "section.incidence-native",
+                "section.inactive-relation-assumed",
+                "section.line-evidence-contradiction",
                 "section.relation-native",
                 "section.frame-unresolved",
                 "section.owner-inferred",

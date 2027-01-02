@@ -33,7 +33,7 @@ pub(crate) enum QifLossCode {
     SchemaDependencyUnresolved,
     SignatureNotVerified,
     SharedQpidConflict,
-    AppearanceOpacityUnread,
+    AppearanceUnreadable,
 }
 }
 
@@ -114,13 +114,13 @@ impl QifLossCode {
                 "document.signature-not-verified",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::AppearanceUnreadable => (
+                "appearance.unreadable",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::SharedQpidConflict => (
                 "document.shared-qpid-conflict",
                 LossTaxonomy::DecodeDiagnostic,
-            ),
-            Self::AppearanceOpacityUnread => (
-                "appearance.opacity-unread",
-                LossTaxonomy::MaterialNotTransferred,
             ),
         }
     }
@@ -212,10 +212,7 @@ mod tests {
                 QifLossCode::SharedQpidConflict,
                 "document.shared-qpid-conflict",
             ),
-            (
-                QifLossCode::AppearanceOpacityUnread,
-                "appearance.opacity-unread",
-            ),
+            (QifLossCode::AppearanceUnreadable, "appearance.unreadable"),
         ];
         assert_eq!(QifLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

@@ -2,9 +2,10 @@
 //! The bodies that each feature makes or changes, with the evidence that gives
 //! them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::topology::BodyKind;
 
 use super::stored_results::StoredResults;
 
@@ -65,12 +66,23 @@ pub(crate) struct MadeBodies(HashMap<String, Made>);
 impl MadeBodies {
     /// What the records name, for a decode that reads no body history.
     pub(crate) fn named(stored: StoredResults<'_>) -> Self {
-        stored
-            .producers
-            .into_iter()
-            .filter_map(|producer| Some((producer.scope.id.as_str(), producer.results?)))
-            .chain(stored.released)
-            .map(|(scope, bodies)| (scope.to_owned(), Made::Named(bodies)))
+        let StoredResults { producers, named } = stored;
+        let made = producers.into_iter().map(|producer| {
+            let made = producer.results.map_or(Made::Unread, Made::Named);
+            (producer.scope.id.clone(), made)
+        });
+        Self::settled(&named, made)
+    }
+
+    /// What each feature makes, and what the record of each other scope names.
+    pub(crate) fn settled(
+        named: &HashMap<&str, Vec<BodyId>>,
+        features: impl IntoIterator<Item = (String, Made)>,
+    ) -> Self {
+        named
+            .iter()
+            .map(|(scope, bodies)| ((*scope).to_owned(), Made::Named(bodies.clone())))
+            .chain(features)
             .collect()
     }
 
@@ -83,4 +95,16 @@ impl FromIterator<(String, Made)> for MadeBodies {
     fn from_iter<T: IntoIterator<Item = (String, Made)>>(made: T) -> Self {
         Self(made.into_iter().collect())
     }
+}
+
+/// What the decode of a design decides about what its scopes make, before the
+/// scopes state it.
+#[derive(Debug, Default)]
+pub(crate) struct ScopeOutputs {
+    pub(crate) made: MadeBodies,
+    /// The scopes whose body history no stored data names.
+    pub(crate) inferred: HashSet<String>,
+    /// The kind of the bodies that a scope inserts, where its record does not
+    /// state their form.
+    pub(crate) inserted_kinds: HashMap<String, BodyKind>,
 }

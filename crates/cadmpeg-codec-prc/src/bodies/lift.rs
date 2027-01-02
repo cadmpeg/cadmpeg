@@ -5,11 +5,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::approximation::lift_nurbs_on_plane;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::eval::{rolling_ball_jet_point, surface_isocurve};
+use cadmpeg_ir::eval::{model_surface_point_by_id, rolling_ball_jet_point, surface_isocurve};
 use cadmpeg_ir::geometry::nurbs::{nurbs_pcurve_parameter_domain, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
 
 /// Relative spread within which poles share a surface parameter.
@@ -30,6 +32,33 @@ pub(crate) enum Lifted {
 pub(crate) enum Support<'a> {
     Surface(&'a SurfaceGeometry),
     Jet(&'a ProceduralSurfaceDefinition),
+    /// A surface that its construction states, evaluated through the model.
+    Model {
+        index: &'a ModelIndex<'a>,
+        surface: SurfaceId,
+    },
+}
+
+impl Support<'_> {
+    /// The point of the support at the carrier parameters `uv`.
+    pub(crate) fn point(
+        &self,
+        ctx: &DecodeContext<'_>,
+        uv: Point2,
+    ) -> Result<Option<Point3>, CodecError> {
+        let point = match self {
+            Self::Surface(surface) => finite_or_refusal(surface_point(ctx, surface, uv.u, uv.v))?,
+            Self::Jet(jet) => finite_or_refusal(rolling_ball_jet_point(jet, uv.u, uv.v))?,
+            Self::Model { index, surface } => finite_or_refusal(model_surface_point_by_id(
+                ctx.into(),
+                index,
+                surface,
+                uv.u,
+                uv.v,
+            ))?,
+        };
+        Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
+    }
 }
 
 /// The knot domain of `nurbs`.
@@ -92,14 +121,7 @@ pub(crate) fn end_points(
         let Some(uv) = finite_or_refusal(pcurve_uv(ctx, pcurve, t))? else {
             return Ok(None);
         };
-        let uv = uv.get();
-        let point = match support {
-            Support::Surface(surface) => {
-                finite_or_refusal(surface_point(ctx, *surface, uv.u, uv.v))?
-            }
-            Support::Jet(jet) => finite_or_refusal(rolling_ball_jet_point(jet, uv.u, uv.v))?,
-        };
-        Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
+        support.point(ctx, uv.get())
     };
     Ok(point(domain[0])?
         .zip(point(domain[1])?)
@@ -122,21 +144,26 @@ pub(crate) fn lift(
         let Some(surface) = surface.solved() else {
             return Ok(None);
         };
+        let ends = [
+            pcurve_uv(ctx, pcurve, domain[0]),
+            pcurve_uv(ctx, pcurve, domain[1]),
+        ];
+        // On a plane only a segment is its own isoline: a longer parameter
+        // curve can leave the range of its ends.
+        let segment = nurbs.degree() == 1 && nurbs.pole_rows().count() == 2;
+        if let [Ok(start), Ok(end)] = ends {
+            if segment || !matches!(surface, SolvedSurfaceGeometry::Plane(_)) {
+                if let Some(found) = isoline(ctx, surface, nurbs, [start.get(), end.get()])? {
+                    return Ok(Some(found));
+                }
+            }
+        }
         if let SolvedSurfaceGeometry::Plane(plane) = surface {
             if let Some(curve) = lift_nurbs_on_plane(nurbs, plane, domain) {
                 return Ok(Some(Lifted::Solved {
                     geometry: SolvedCurveGeometry::Nurbs(curve),
                     range: domain,
                 }));
-            }
-        }
-        let ends = [
-            pcurve_uv(ctx, pcurve, domain[0]),
-            pcurve_uv(ctx, pcurve, domain[1]),
-        ];
-        if let [Ok(start), Ok(end)] = ends {
-            if let Some(found) = isoline(ctx, surface, nurbs, [start.get(), end.get()])? {
-                return Ok(Some(found));
             }
         }
     }

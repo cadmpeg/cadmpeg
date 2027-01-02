@@ -66,6 +66,7 @@ use crate::slots::{is, is_double_class, named, profile_side, real_at, SIDE_BOTH}
 use crate::units::MM_PER_M;
 
 mod edge_run;
+pub(crate) mod hole_diameters;
 
 /// The native option of a hole that drills to both sides of its profile plane
 /// (§7.2).

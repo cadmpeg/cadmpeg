@@ -136,7 +136,10 @@ fn placed(ir: &CadIr) -> Vec<Placed> {
             for x in [low.x, high.x] {
                 for y in [low.y, high.y] {
                     for z in [low.z, high.z] {
-                        for (axis, row) in instance.placement.affine_rows().into_iter().enumerate()
+                        for (axis, row) in (instance.placement.or_from_origins())
+                            .affine_rows()
+                            .into_iter()
+                            .enumerate()
                         {
                             let at = row[0] * x + row[1] * y + row[2] * z + row[3];
                             bounds[axis] = bounds[axis].min(at);

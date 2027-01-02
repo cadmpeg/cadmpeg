@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, CenterSource, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
     Thread, ThreadLength, ThreadSpec, UnplacedSize,
@@ -991,17 +992,14 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             ),
         }
     };
-    let mut native_options = NativeOptions::new();
-    let keys = [
-        cadmpeg_ir::codec_name!("sldprt:hole_kind"),
-        cadmpeg_ir::codec_name!("sldprt:hole_size"),
-        cadmpeg_ir::codec_name!("sldprt:hole_class"),
-    ];
-    for (key, part) in keys.into_iter().zip(unplaced) {
-        if let Some(part) = part {
-            native_options.insert(key, NativeOption::Text(Dimension::Literal(part)));
-        }
-    }
+    let native_options = unplaced_options(
+        [
+            cadmpeg_ir::codec_name!("sldprt:hole_kind"),
+            cadmpeg_ir::codec_name!("sldprt:hole_size"),
+            cadmpeg_ir::codec_name!("sldprt:hole_class"),
+        ],
+        unplaced,
+    );
     FeatureOperation::Hole(Box::new(Hole {
         native_options,
         start,
@@ -1292,10 +1290,12 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if major_diameter.is_none() {
         reader.unread("the diameter of a thread");
     }
-    let standard = hole.and_then(|hole| context.read.hole_data(hole).designation.value());
-    if standard.is_some() {
+    let (own, unplaced) = context.read.thread_standard(reader.record);
+    let standard = own.or_else(|| {
+        let standard = context.read.hole_data(hole?).designation.value()?;
         reader.inferred("definition.operation.value.spec.standard");
-    }
+        Some(standard)
+    });
     let pitch = hole.and_then(|hole| other_length(&mut reader, hole, "ThreadPitch"));
     if pitch.is_some() {
         reader.inferred("definition.operation.value.spec.pitch");
@@ -1327,17 +1327,35 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
             Some(reader.selection(face))
         })
         .unwrap_or_else(|| reader.unread_picks("the face of a thread"));
-    FeatureOperation::Thread(Box::new(Thread::new(
-        face,
-        ThreadSpec {
-            standard,
-            major_diameter,
-            length,
-            pitch,
-            modeled: Some(Dimension::Literal(false)),
-            ..UNREAD_THREAD
-        },
-    )))
+    FeatureOperation::Thread(Box::new(Thread {
+        native_options: unplaced_options(
+            [
+                cadmpeg_ir::codec_name!("sldprt:thread_kind"),
+                cadmpeg_ir::codec_name!("sldprt:thread_size"),
+                cadmpeg_ir::codec_name!("sldprt:thread_class"),
+            ],
+            unplaced,
+        ),
+        ..Thread::new(
+            face,
+            ThreadSpec {
+                standard,
+                major_diameter,
+                length,
+                pitch,
+                modeled: Some(Dimension::Literal(false)),
+                ..UNREAD_THREAD
+            },
+        )
+    }))
+}
+
+/// The parts of a designation with no standard, each under its key.
+fn unplaced_options(keys: [CodecName; 3], parts: UnplacedSize) -> NativeOptions {
+    keys.into_iter()
+        .zip(parts)
+        .filter_map(|(key, part)| Some((key, NativeOption::Text(Dimension::Literal(part?)))))
+        .collect()
 }
 
 #[cfg(test)]

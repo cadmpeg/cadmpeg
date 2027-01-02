@@ -754,7 +754,8 @@ fn parse_color_from_text_or_attr(node: Node<'_, '_>) -> ColorParse {
         let Ok(v) = token.parse::<f64>() else {
             return ColorParse::Invalid;
         };
-        if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+        // The colour owner judges the fourth value, the alpha.
+        if !v.is_finite() || (vals.len() < 3 && !(0.0..=1.0).contains(&v)) {
             return ColorParse::Invalid;
         }
         vals.push(v);

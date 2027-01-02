@@ -13,7 +13,8 @@ use cadmpeg_ir::appearance::{Appearance, TextureAssetId, TextureMap2d, TextureRe
 use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Fraction};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
@@ -117,11 +118,13 @@ fn resolve_color_table_entry(
         )));
         return None;
     }
-    Some([
-        c.r.clamp(0.0, 1.0),
-        c.g.clamp(0.0, 1.0),
-        c.b.clamp(0.0, 1.0),
-    ])
+    let stored = [c.r, c.g, c.b];
+    if stored.iter().any(|v| !(0.0..=1.0).contains(v)) {
+        losses.push(PrcLossCode::ColorOutOfRange.note(format!(
+            "{label} color entry {idx} holds a channel outside 0 to 1, which is clamped"
+        )));
+    }
+    Some(stored.map(|v| v.clamp(0.0, 1.0)))
 }
 
 fn resolve_generic_material(
@@ -159,17 +162,19 @@ fn resolve_generic_material(
         || mat.diffuse_alpha != 0.0
         || mat.emissive_alpha != 0.0
         || mat.specular_alpha != 0.0;
-    let mut alpha = |stated: f64| {
-        Fraction::new(stated).map_or_else(
-            || {
-                losses.push(PrcLossCode::PrimitiveStyleNotTransferred.note(format!(
-                    "{label} alpha {stated} is not from 0 to 1; read as opaque"
-                )));
-                1.0
-            },
-            Fraction::get,
-        )
-    };
+    let stored_alphas = [
+        mat.ambient_alpha,
+        mat.diffuse_alpha,
+        mat.emissive_alpha,
+        mat.specular_alpha,
+    ];
+    if stored_alphas.iter().any(|v| Fraction::new(*v).is_none()) {
+        losses.push(PrcLossCode::ColorOutOfRange.note(format!(
+            "{label} holds an alpha outside 0 to 1, which is read as opaque"
+        )));
+    }
+    let [ambient_alpha, diffuse_alpha, emissive_alpha, specular_alpha] =
+        stored_alphas.map(|v| Fraction::new(v).map_or(1.0, Fraction::get));
     let name = (!mat.base.base.name.trim().is_empty()).then(|| mat.base.base.name.clone());
     ResolvedMaterial {
         name,
@@ -178,10 +183,10 @@ fn resolve_generic_material(
         emissive,
         specular,
         shininess,
-        ambient_alpha: alpha(mat.ambient_alpha),
-        diffuse_alpha: alpha(mat.diffuse_alpha),
-        emissive_alpha: alpha(mat.emissive_alpha),
-        specular_alpha: alpha(mat.specular_alpha),
+        ambient_alpha,
+        diffuse_alpha,
+        emissive_alpha,
+        specular_alpha,
         alphas_given,
     }
 }

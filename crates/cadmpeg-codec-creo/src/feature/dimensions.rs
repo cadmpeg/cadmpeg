@@ -134,17 +134,48 @@ pub(crate) fn round_radius(dimensions: &[ModelDimension], feature_id: u32) -> Ro
     )
 }
 
-pub(crate) fn chamfer_size(dimensions: &[ModelDimension], feature_id: u32) -> RoundDimensionRadius {
-    RoundDimensionRadius::from_values(
-        dimensions
-            .iter()
-            .filter(|row| row.feature_id == Some(feature_id))
-            .map(|row| {
-                (row.dim_type == CHAMFER_DISTANCE_DIMENSION_KIND)
-                    .then_some(row.value)
-                    .flatten()
-            }),
-    )
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ChamferDimensionSize {
+    NotPresent,
+    Constant(PositiveReal),
+    Distances(PositiveReal, PositiveReal),
+    DistanceAngle(PositiveReal, PositiveReal),
+    Ambiguous,
+}
+
+pub(crate) fn chamfer_size(dimensions: &[ModelDimension], feature_id: u32) -> ChamferDimensionSize {
+    use ChamferDimensionSize as Size;
+    let mut owned = dimensions
+        .iter()
+        .filter(|row| row.feature_id == Some(feature_id))
+        .map(|row| Some((row.dim_type, row.value.and_then(PositiveReal::new)?)));
+    let (distance, second) = match (owned.next(), owned.next()) {
+        (None, _) => return Size::NotPresent,
+        (Some(Some((CHAMFER_DISTANCE_DIMENSION_KIND, distance))), second) => (distance, second),
+        (Some(_), _) => return Size::Ambiguous,
+    };
+    let equal = |row: Option<(u32, PositiveReal)>| {
+        row.is_some_and(|(kind, value)| {
+            kind == CHAMFER_DISTANCE_DIMENSION_KIND
+                && value.get().to_bits() == distance.get().to_bits()
+        })
+    };
+    match second {
+        None => Size::Constant(distance),
+        Some(second) if equal(second) => {
+            if owned.all(equal) {
+                Size::Constant(distance)
+            } else {
+                Size::Ambiguous
+            }
+        }
+        Some(Some((kind, value))) if owned.next().is_none() => match kind {
+            CHAMFER_DISTANCE_DIMENSION_KIND => Size::Distances(distance, value),
+            ANGULAR_DIMENSION_TYPE if value.get() < 180.0 => Size::DistanceAngle(distance, value),
+            _ => Size::Ambiguous,
+        },
+        Some(_) => Size::Ambiguous,
+    }
 }
 
 pub(crate) fn shell_thickness(

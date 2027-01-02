@@ -16,11 +16,12 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{Picked, SetSelection};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, SetSelection, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, Length, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3, Length, UnitVector3};
 
 use super::body::{input, names_bodies, Source, MM_PER_CM, TARGET_BODIES};
 use super::pattern::has_role;
@@ -39,7 +40,10 @@ use cadmpeg_f3d_native::records::feature::hole::{
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+
+mod reference_distances;
 
 fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<ParameterId> {
     source
@@ -152,7 +156,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         standard,
         targets: Some(targets(source)),
         native_options,
-        ..Hole::new(positions(stored.point.as_ref(), source), shape)
+        ..Hole::new(positions(stored.point.as_ref(), direction, source), shape)
     };
     super::thread::of_hole(&mut hole, source);
     let stated = match (stored_tap, &hole.thread) {
@@ -231,7 +235,11 @@ fn tapped_bore(hole: &Hole, source: &mut Source<'_>) {
     }
 }
 
-fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> HolePositions {
+fn positions(
+    point: Option<&DesignHoleConstruction>,
+    axis: Option<UnitVector3>,
+    source: &mut Source<'_>,
+) -> HolePositions {
     let sketch = point
         .filter(|point| point.placed_by_sketch_points())
         .and_then(|point| {
@@ -239,12 +247,16 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
                 .locations
                 .iter()
                 .map(|location| {
-                    let DesignWorkPointInputCarrier::SketchPoint { selection } =
-                        location.vertex_input.as_ref()?.carrier()?
-                    else {
-                        return None;
-                    };
-                    let target = source.read.sketch_entity(&selection.point_native_id)?;
+                    let carrier = location.vertex_input.as_ref()?.carrier();
+                    let target = match (carrier, location.vertex_record) {
+                        (Some(DesignWorkPointInputCarrier::SketchPoint { selection }), _) => {
+                            source.read.sketch_entity(&selection.point_native_id)
+                        }
+                        (None, Some(record)) => {
+                            source.read.sketch_point_record_target(source.scope, record)
+                        }
+                        _ => None,
+                    }?;
                     Some(read::named(target, location.record_index))
                 })
                 .collect::<Option<Vec<Picked>>>()
@@ -288,6 +300,16 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     match placed.as_mut_slice() {
         [entry] => {
             let places = edge_places(point, source);
+            if let Some(measured) = axis
+                .zip(entry.resolved)
+                .and_then(|(axis, stored)| reference_distances::position(axis, stored, source))
+            {
+                source.assume(
+                    F3dLossCode::HolePositionFromDistancesAssumed,
+                    "its position is read from the distances to its two reference edges, because its carrier point has other distances",
+                );
+                entry.resolved = Some(measured);
+            }
             entry.inputs = references;
             entry.inputs.extend(places);
         }
@@ -398,14 +420,20 @@ fn edge_place(
     }
 }
 
-fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
-    let edges = source
+/// The groups of the edges that the reference distances start at, in the order
+/// of the distances.
+fn reference_edges<'a>(source: &Source<'a>) -> Vec<&'a DesignConstructionOperandGroup> {
+    source
         .read
         .groups(source.scope)
         .iter()
         .copied()
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X21)
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
+    let edges = reference_edges(source);
     let distances = match (
         edges.len(),
         parameter("RefDim1", Quantity::LENGTH, source),
@@ -473,6 +501,12 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
         return Some(source.selection(vec![plane], "the start face"));
     }
     let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));
+    if let Some(plane) = point
+        .filter(|_| record.is_none())
+        .and_then(reconstructed_plane)
+    {
+        return Some(source.selection(vec![plane], "the start face"));
+    }
     match record {
         Some(record) => {
             first_start_face(source);
@@ -484,6 +518,7 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
                 None | Some(StartFaceEvidence::Stated) => None,
                 Some(StartFaceEvidence::Placement) => Some("its start face is the one plane face of its input state that holds its positions and faces against its drilling direction; its face selection has no resolved historical face, and its transition does not state the face"),
                 Some(StartFaceEvidence::ReplacedFace) => Some("its start face is the one plane face of its input state that holds its positions, faces against its drilling direction, and is replaced by its transition with a face on the same surface; its face selection has no resolved historical face"),
+                Some(StartFaceEvidence::Named) => Some("its start face is the one plane face of its input state that repeats every name of its face selection, or the one of several such faces on a body that its transition changes; its face selection does not resolve to one historical face"),
             };
             if let Some(note) = note {
                 source.assume(F3dLossCode::HoleStartFaceAssumed, note);
@@ -493,6 +528,32 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
         None if point.is_some_and(DesignHoleConstruction::placed_by_sketch_points) => None,
         None => Some(source.unread("the start face")),
     }
+}
+
+/// The reconstructed plane that holds the entry point of the one Hole.
+fn reconstructed_plane(point: &DesignHoleConstruction) -> Option<Picked> {
+    let frame = point.plane_frame()?;
+    let [location] = point.locations.as_slice() else {
+        return None;
+    };
+    let plane = location.plane.as_ref()?;
+    let origin = frame
+        .point(plane.origin)?
+        .map(|value| value.get() * MM_PER_CM);
+    let origin = Point3::new(origin[0], origin[1], origin[2]);
+    let axis = |stored| Some(Vector3::from(frame.vector(stored)?.map(FiniteReal::get)));
+    let (u, v) = (axis(plane.u_axis)?, axis(plane.v_axis)?);
+    let surface = PlaneSurface::try_new(origin, u.cross(v).unit()?, u).ok()?;
+    Some(Picked {
+        witness: Some(Witness {
+            surface: Some(InlineSurface::Plane(surface)),
+            ..Witness::default()
+        }),
+        ..read::named(
+            PickTarget::Native { within: None },
+            plane.selection_record_index,
+        )
+    })
 }
 
 /// Charge the reading of the first direct face operand as the start face where

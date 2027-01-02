@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::{Angle, PositiveAngle};
+use cadmpeg_ir::scalar::{is_full_turn, Angle, PositiveAngle};
 use cadmpeg_ir::topology::parallel;
 
 use super::super::swept::Context;
@@ -279,7 +279,7 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(in crate::design_v11) fn full_turn(angle: Option<PositiveAngle>) -> bool {
-    angle.is_some_and(|angle| (angle.get() - std::f64::consts::TAU).abs() <= EPS_REVOLVE_ANGLE_RAD)
+    angle.is_some_and(|angle| is_full_turn(angle.get(), EPS_REVOLVE_ANGLE_RAD))
 }
 
 fn side_angle(value: f64) -> Option<Angle> {

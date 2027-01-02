@@ -143,6 +143,19 @@ fn end_condition(bytes: &[u8]) -> Option<EndCondition> {
     }
 }
 
+/// The catalogue size of a standard, a type and a size designation, or without
+/// a standard the parts that have no place in one.
+pub(crate) fn standard_size(
+    [standard, kind, size]: [String; 3],
+) -> (Option<StandardSize>, UnplacedSize) {
+    StandardSize::of_parts(
+        NonBlankString::new(standard),
+        NonBlankString::new(kind),
+        NonBlankString::new(size),
+        None,
+    )
+}
+
 fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     let data_header = bytes.get(offset.checked_sub(header::LEN)?..offset)?;
     if !hole_data::data_header_valid(data_header) {
@@ -164,12 +177,7 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     let standard = text(&mut tail)?;
     let kind = text(&mut tail)?;
     let size = text(&mut tail)?;
-    let (designation, unplaced) = StandardSize::of_parts(
-        NonBlankString::new(standard),
-        NonBlankString::new(kind),
-        NonBlankString::new(size),
-        None,
-    );
+    let (designation, unplaced) = standard_size([standard, kind, size]);
     Some(HoleData {
         end: Field::of(end_condition(data_header).filter(|_| !in_second_form)),
         type_end: Field::of(TypeEnd::of(hole_type)),

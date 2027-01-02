@@ -38,7 +38,7 @@ pub(crate) enum CatiaLossCode {
     MetadataPreviewUnreadable,
     /// The outer directory lists more than one stream descriptor for the same name.
     SourceOuterStreamAmbiguous,
-    /// Conflicting `CATPropertySets` summary records leave no governing summary.
+    /// `CATPropertySets` summary records disagree; the first stated value stays.
     SourceSummaryAmbiguous,
     /// Multiple `CATStorageProperty` identity blocks disagree on the document name.
     SourceDocumentNameAmbiguous,
@@ -351,9 +351,10 @@ pub(crate) enum CatiaLossCode {
     /// entity that is not a definition or is a stored identity of another
     /// form. The instance places an external component without an identity.
     AssemblyComponentLinkUnread,
-    /// A component takes the part number that its instance recorded.
+    /// A component takes the part number that its last inserted instance
+    /// recorded.
     ///
-    /// `docs/formats/catia.md` §3.7. Names the occurrence of a component that
+    /// `docs/formats/catia.md` §3.7. Names the definition of a component that
     /// the document does not store. The part number of that component can
     /// differ from the recorded one.
     AssemblyInstancePartNumberAssumed,

@@ -19,7 +19,7 @@ use cadmpeg_ir::physics::material_data::{
 };
 use cadmpeg_ir::physics::{PhysicalMaterial, KG_PER_M3_TO_KG_PER_MM3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Fraction, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::Color;
 
 use crate::loss::IfcLossCode;
@@ -35,6 +35,8 @@ pub(crate) struct StyleInfo {
     pub(crate) style_id: u64,
     pub(crate) name: Option<String>,
     pub(crate) color: Color,
+    /// A colour channel or the transparency lay outside 0 to 1.
+    pub(crate) clamped: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -590,15 +592,10 @@ fn extract_surface_style_from_list(
                             continue;
                         };
                         let stated = elem.number_arg(1).unwrap_or(0.0);
-                        let alpha = Fraction::new(stated).map_or_else(
-                            || {
-                                losses.push(IfcLossCode::MaterialUnsupported.note(format!(
-                                    "surface style #{elem_id} has a transparency {stated} outside 0 to 1; read as opaque"
-                                )));
-                                1.0
-                            },
-                            |transparency| transparency.complement().get(),
-                        );
+                        let clamped = [r, g, b, stated]
+                            .iter()
+                            .any(|value| *value < 0.0 || *value > 1.0);
+                        let alpha = 1.0 - stated.clamp(0.0, 1.0);
                         let Some(color) = Color::new(
                             r.clamp(0.0, 1.0),
                             g.clamp(0.0, 1.0),
@@ -611,6 +608,7 @@ fn extract_surface_style_from_list(
                             style_id: elem_id,
                             name: style_name,
                             color,
+                            clamped,
                         });
                     }
                 }

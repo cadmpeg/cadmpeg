@@ -30,7 +30,7 @@ fn an_extrusion_states_its_profile_and_its_travel_beside_an_unplaced_parameter()
     ];
     let owners = [owner(7, 30), owner(7, 40)];
     let sources = Sources {
-        timelines: &[],
+        order: crate::design::test_support::order_of(&[]),
         groups: &groups,
         faces: &[],
         placements: &[],
@@ -85,7 +85,7 @@ fn extrusions_keep_intact_streams_when_another_stream_lacks_timeline_order() {
     let parameters = [parameter(31, "AlongDistance", "mm", 0.5)];
     let owners = [owner(1, 30)];
     let sources = Sources {
-        timelines: &[],
+        order: crate::design::test_support::order_of(&[]),
         groups: &groups,
         faces: &[],
         placements: &[],

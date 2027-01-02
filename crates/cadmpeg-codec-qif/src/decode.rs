@@ -1696,9 +1696,10 @@ fn emit_pending_losses(
     losses: &mut Vec<LossNote>,
 ) {
     let p = &doc.product;
-    for id in &p.appearances.unread_transparencies {
-        losses.push(QifLossCode::AppearanceOpacityUnread.note(format!(
-            "QIF element {id} states a Transparency outside 0 to 1; the element is read without it"
+    if p.appearances.unread > 0 {
+        losses.push(QifLossCode::AppearanceUnreadable.note(format!(
+            "{} <Color> or <Transparency> value(s) do not read and are left out",
+            p.appearances.unread
         )));
     }
     let has_exact_brep_inventory = p.surface_exact_count > 0

@@ -9,7 +9,8 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::ids::{AppearanceId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::ProductDefinition;
-use cadmpeg_ir::scalar::{FiniteReal, Fraction};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 use roxmltree::Node;
@@ -38,15 +39,15 @@ pub(crate) struct QifAppearanceSpec {
     pub(crate) kind: QifAppearanceKind,
     pub(crate) qif_id: u64,
     pub(crate) rgb: Option<[f64; 3]>,
-    pub(crate) transparency: Option<Fraction>,
+    pub(crate) transparency: Option<f64>,
 }
 
 /// Collected element appearances extracted while parsing a QIF document.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct QifAppearanceInventory {
     pub(crate) entries: Vec<QifAppearanceSpec>,
-    /// Ids of the elements whose stated transparency is outside 0 to 1.
-    pub(crate) unread_transparencies: BTreeSet<u64>,
+    /// The `<Color>` and `<Transparency>` values that do not read.
+    pub(crate) unread: usize,
 }
 
 impl QifAppearanceInventory {
@@ -57,11 +58,7 @@ impl QifAppearanceInventory {
         qif_id: u64,
         capped: &mut bool,
     ) {
-        let (spec, transparency_unread) = parse_color_and_transparency(node, kind, qif_id);
-        if transparency_unread {
-            self.unread_transparencies.insert(qif_id);
-        }
-        if let Some(spec) = spec {
+        if let Some(spec) = parse_color_and_transparency(node, kind, qif_id, &mut self.unread) {
             if self.entries.len() >= MAX_PRODUCT_NODES {
                 *capped = true;
                 return;
@@ -85,35 +82,36 @@ pub(crate) fn parse_color_and_transparency(
     node: Node<'_, '_>,
     kind: QifAppearanceKind,
     qif_id: u64,
-) -> (Option<QifAppearanceSpec>, bool) {
-    let mut transparency_unread = false;
+    unread: &mut usize,
+) -> Option<QifAppearanceSpec> {
     let mut rgb = None;
     let mut transparency = None;
     for child in node.children().filter(Node::is_element) {
         match child.tag_name().name() {
-            "Color" => {
-                if let Some(parsed) = parse_qif_color(child) {
-                    rgb = Some(parsed);
-                }
-            }
-            "Transparency" => {
-                if let Some(stated) = trimmed_text(child).and_then(|s| parse_finite_f64(&s)) {
-                    match Fraction::new(stated) {
-                        Some(fraction) => transparency = Some(fraction),
-                        None => transparency_unread = true,
-                    }
-                }
-            }
+            "Color" => match parse_qif_color(child) {
+                Some(parsed) => rgb = Some(parsed),
+                None => *unread = unread.checked_add(1).unwrap_or(*unread),
+            },
+            "Transparency" => match trimmed_text(child)
+                .and_then(|s| parse_finite_f64(&s))
+                .and_then(Fraction::new)
+                .map(Fraction::get)
+            {
+                Some(t) => transparency = Some(t),
+                None => *unread = unread.checked_add(1).unwrap_or(*unread),
+            },
             _ => {}
         }
     }
-    let spec = (rgb.is_some() || transparency.is_some()).then_some(QifAppearanceSpec {
+    if rgb.is_none() && transparency.is_none() {
+        return None;
+    }
+    Some(QifAppearanceSpec {
         kind,
         qif_id,
         rgb,
         transparency,
-    });
-    (spec, transparency_unread)
+    })
 }
 
 /// Parses QIF `<Color>` as 3 integer (`0..=255`) or float (`0.0..=1.0`) channels.
@@ -178,7 +176,10 @@ pub(crate) fn lower_appearances(
             continue;
         }
         let [r, g, b] = spec.rgb.unwrap_or([1.0, 1.0, 1.0]);
-        let alpha = spec.transparency.map_or(1.0, |t| t.complement().get());
+        let alpha = match spec.transparency {
+            Some(t) => (1.0 - t).clamp(0.0, 1.0),
+            None => 1.0,
+        };
         let Some(color) = Color::new(r, g, b, alpha) else {
             continue;
         };
@@ -187,7 +188,7 @@ pub(crate) fn lower_appearances(
             color.g.get().to_bits(),
             color.b.get().to_bits(),
             color.a.get().to_bits(),
-            spec.transparency.map(|t| t.get().to_bits()),
+            spec.transparency.map(f64::to_bits),
         );
         let appearance_id = if let Some(existing) = appearance_ids.get(&key) {
             existing.clone()
@@ -197,7 +198,7 @@ pub(crate) fn lower_appearances(
                 next_appearance_index = next;
             }
             let mut appearance = Appearance::of_color(app_id.clone(), APPEARANCE_SCHEMA, color);
-            if let Some(t) = spec.transparency.map(FiniteReal::from) {
+            if let Some(t) = spec.transparency.and_then(FiniteReal::new) {
                 appearance
                     .properties
                     .insert(cadmpeg_core::nonblank_const!("transparency"), t);

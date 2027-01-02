@@ -426,7 +426,7 @@ mod tests {
             (
                 110,
                 200,
-                "creo/section.relation-missing: 3 of the 3 row(s) the table declares did not decode",
+                "creo/section.relation-missing: 5 of the 5 row(s) the table declares did not decode",
             ),
             (
                 210,
@@ -489,7 +489,7 @@ mod tests {
         };
         assert_eq!(
             named(CreoLossCode::SectionRelationMissing),
-            ["byte 100 (3 of 3)"]
+            ["byte 100 (5 of 5)"]
         );
         assert_eq!(
             named(CreoLossCode::SectionRelationTableMalformed),
