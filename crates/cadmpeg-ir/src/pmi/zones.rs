@@ -81,7 +81,7 @@ impl ToleranceProjection {
 #[cfg(test)]
 mod tests {
     use super::{ToleranceZone, ToleranceZoneForm};
-    use crate::design::names::{NativeName, NativeNameValue};
+    use crate::design::names::NativeName;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -103,10 +103,10 @@ mod tests {
         });
         assert_eq!(
             json::from_value::<ToleranceZoneForm>(native).expect("another form"),
-            ToleranceZoneForm::Native(NativeName {
-                codec: crate::codec_id!("step"),
-                value: NativeNameValue::Text(cadmpeg_core::nonblank_literal!("square")),
-            })
+            ToleranceZoneForm::Native(NativeName::text(
+                crate::codec_id!("step"),
+                cadmpeg_core::nonblank_literal!("square"),
+            ))
         );
         assert!(json::from_value::<ToleranceZone>(
             cadmpeg_core::json!({"form": "cylindrical or circular", "projections": []})

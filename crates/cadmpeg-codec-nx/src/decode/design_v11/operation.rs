@@ -19,7 +19,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::names::{
-    GenerationRole, Generator, InstanceIndex, NameKind, NativeName, NativeNameValue, TopoName,
+    CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName, NativeNameValue,
+    TopoName,
 };
 use cadmpeg_ir::design::ops::body::{
     DeleteFaces, Pattern, PatternInstances, PatternMember, PatternSeeds,
@@ -553,10 +554,10 @@ fn coincident<K: ConstructionKind>(subject: Subject, with: AnyConstruction) -> C
 }
 
 pub(super) fn native_name(name: &str) -> Option<NativeName> {
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("nx"),
-        value: NativeNameValue::Text(NonBlankString::new(name)?),
-    })
+    Some(NativeName::text(
+        cadmpeg_ir::codec_id!("nx"),
+        NonBlankString::new(name)?,
+    ))
 }
 
 fn pick(name: &str) -> Option<Picked> {

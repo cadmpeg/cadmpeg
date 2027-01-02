@@ -3,6 +3,8 @@
 //! (`docs/formats/solidedge.md` §5.5).
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -97,7 +99,7 @@ pub(super) fn project_offset(
         Some(Ok(())) => {}
     }
     let sketch = rctx.sketch;
-    let mut derived = Vec::with_capacity(raw_pairs.len());
+    let mut derived = Vec::new();
     for &(source, result) in raw_pairs {
         let Some((id, curve)) = sketch.curves.get(&result) else {
             return Ok(Some(MemberOutcome::Unread(

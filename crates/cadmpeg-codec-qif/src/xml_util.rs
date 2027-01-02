@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared bounded XML field and unit conversion helpers for QIF parsers.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_ir::design::units::UnitSymbol;
 use roxmltree::Node;
@@ -139,11 +141,10 @@ pub(crate) fn resolve_angular_rad_per_unit(
 
 pub(crate) fn parse_vec3(text: &str) -> Option<[f64; 3]> {
     let values = parse_f64_list(text, 3)?;
-    if values.len() == 3 {
-        Some([values[0], values[1], values[2]])
-    } else {
-        None
-    }
+    let [x, y, z] = values.as_slice() else {
+        return None;
+    };
+    Some([*x, *y, *z])
 }
 
 pub(crate) fn parse_f64_list(text: &str, expected_max: usize) -> Option<Vec<f64>> {

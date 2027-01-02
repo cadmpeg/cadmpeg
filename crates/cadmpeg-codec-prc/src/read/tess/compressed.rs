@@ -5,6 +5,8 @@
 //! stored angle-quantized normals, planar face normal sharing, compressed
 //! texture coordinates, corner colors, line attribute indices, and behaviors.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::read::common::expect_tag;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
@@ -252,12 +254,12 @@ impl EdgeCounts {
         let mut keys = Vec::new();
         keys.try_reserve_exact(cap)
             .map_err(|_| BitError::invalid(0, "edge table keys allocation failed"))?;
-        keys.resize(cap, u64::MAX);
+        keys.extend((0..cap).map(|_| u64::MAX));
         let mut counts = Vec::new();
         counts
             .try_reserve_exact(cap)
             .map_err(|_| BitError::invalid(0, "edge table counts allocation failed"))?;
-        counts.resize(cap, 0);
+        counts.extend((0..cap).map(|_| 0_u8));
         Ok(Self {
             keys,
             counts,
@@ -355,12 +357,12 @@ impl EdgeCounts {
         new_keys
             .try_reserve_exact(new_cap)
             .map_err(|_| BitError::invalid(0, "edge table keys grow failed"))?;
-        new_keys.resize(new_cap, u64::MAX);
+        new_keys.extend((0..new_cap).map(|_| u64::MAX));
         let mut new_counts = Vec::new();
         new_counts
             .try_reserve_exact(new_cap)
             .map_err(|_| BitError::invalid(0, "edge table counts grow failed"))?;
-        new_counts.resize(new_cap, 0);
+        new_counts.extend((0..new_cap).map(|_| 0_u8));
         let mask = new_cap.checked_sub(1).map_or(0, |v| v);
         for (&k, &c) in self.keys.iter().zip(self.counts.iter()) {
             if k == u64::MAX {
@@ -447,14 +449,10 @@ pub(crate) fn decode_compressed_tess(
         [f64::from(x), f64::from(y), f64::from(z)]
     });
 
-    let mut xyz = filled_vec(point_count, [0.0f64; 3]);
-    let mut triangles = Vec::with_capacity(tri_count);
-    let mut face_of_triangle = Vec::with_capacity(tri_count);
-    let mut corner_normals = if stored_normals {
-        Vec::with_capacity(tri_count)
-    } else {
-        Vec::new()
-    };
+    let mut xyz = try_filled_vec(point_count, [0.0f64; 3], "compressed tess points")?;
+    let mut triangles = Vec::new();
+    let mut face_of_triangle = Vec::new();
+    let mut corner_normals = Vec::new();
 
     let mut edge_counts = EdgeCounts::with_capacity(tri_count)?;
     let mut stack: Vec<(u32, u32, u32)> = Vec::new();
@@ -469,8 +467,8 @@ pub(crate) fn decode_compressed_tess(
         n_angles: &tess.normal_angles,
         nbit_cur: 0,
         nang_cur: 0,
-        v_state: filled_vec(point_count, 0u8),
-        v_normals: filled_vec(point_count, Vec::new()),
+        v_state: try_filled_vec(point_count, 0u8, "compressed tess v_state")?,
+        v_normals: try_filled_vec(point_count, Vec::new(), "compressed tess v_normals")?,
         normals: Vec::new(),
     };
     let mut max_face_plus_one: usize = 1;
@@ -483,7 +481,8 @@ pub(crate) fn decode_compressed_tess(
             max_face_plus_one = candidate;
         }
     }
-    let mut face_normal: Vec<Option<u32>> = filled_vec(max_face_plus_one, None);
+    let mut face_normal: Vec<Option<u32>> =
+        try_filled_vec(max_face_plus_one, None, "compressed tess face_normal")?;
 
     // Texture decoding state.
     let (uvs, tex_bits_data, tex_total_bits) = if let Some(tex) = &tess.texture {
@@ -494,7 +493,10 @@ pub(crate) fn decode_compressed_tess(
             ));
         }
         let pair_count = tex.parameters.len() / 2;
-        let mut pairs = Vec::with_capacity(pair_count);
+        let mut pairs = Vec::new();
+        pairs
+            .try_reserve_exact(pair_count)
+            .map_err(|_| BitError::invalid(0, "compressed texture pairs allocation failed"))?;
         for chunk in tex.parameters.chunks_exact(2) {
             if let [u, v] = chunk {
                 pairs.push([f64::from(*u), f64::from(*v)]);
@@ -537,27 +539,29 @@ pub(crate) fn decode_compressed_tess(
         ref_cur: 0,
         pair_cur: 0,
         pairs_of_pt: if tess.texture.is_some() {
-            filled_vec(point_count, Vec::new())
+            try_filled_vec(point_count, Vec::new(), "compressed tess pairs_of_pt")?
         } else {
             Vec::new()
         },
         broken: false,
     };
-    let mut corner_uvs = if tess.texture.is_some() {
-        Vec::with_capacity(tri_count)
-    } else {
-        Vec::new()
-    };
+    let mut corner_uvs = Vec::new();
+    if tess.texture.is_some() {
+        corner_uvs
+            .try_reserve_exact(tri_count)
+            .map_err(|_| BitError::invalid(0, "compressed corner uvs allocation failed"))?;
+    }
 
     // Color decoding state (5 bytes per corner: [has_alpha, r, g, b, a]).
     let has_colors = !tess.point_colors.is_empty();
     let mut col_cur: usize = 0;
     let mut colors_dropped = false;
-    let mut corner_colors = if has_colors {
-        Vec::with_capacity(tri_count)
-    } else {
-        Vec::new()
-    };
+    let mut corner_colors = Vec::new();
+    if has_colors {
+        corner_colors
+            .try_reserve_exact(tri_count)
+            .map_err(|_| BitError::invalid(0, "compressed corner colors allocation failed"))?;
+    }
 
     let mut take_offsets = || -> Result<[f64; 3], BitError> {
         let x = raw_pts
@@ -876,9 +880,21 @@ pub(crate) fn decode_compressed_tess(
     })
 }
 
+fn try_filled_vec<T: Clone>(
+    count: usize,
+    value: T,
+    label: &'static str,
+) -> Result<Vec<T>, BitError> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(count)
+        .map_err(|_| BitError::invalid(0, format!("{label}: allocation failed")))?;
+    out.extend((0..count).map(|_| value.clone()));
+    Ok(out)
+}
+
 pub(crate) fn filled_vec<T: Clone>(count: usize, value: T) -> Vec<T> {
-    let mut out = Vec::with_capacity(count);
-    out.resize(count, value);
+    let mut out = Vec::new();
+    out.extend((0..count).map(|_| value.clone()));
     out
 }
 
@@ -1191,9 +1207,10 @@ fn reconstruct_apex(
             }
         }
     };
+    let [ox, oy, oz] = off;
     Ok(v_add(
-        v_add(v_add(o, v_mul(x, off[0])), v_mul(y, off[1])),
-        v_mul(z, off[2]),
+        v_add(v_add(o, v_mul(x, ox)), v_mul(y, oy)),
+        v_mul(z, oz),
     ))
 }
 
@@ -1214,23 +1231,23 @@ fn set_pt(pts: &mut [[f64; 3]], idx: u32, pos: [f64; 3]) -> Result<(), BitError>
 }
 
 #[inline]
-fn v_add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+fn v_add([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> [f64; 3] {
+    [ax + bx, ay + by, az + bz]
 }
 
 #[inline]
-fn v_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+fn v_sub([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> [f64; 3] {
+    [ax - bx, ay - by, az - bz]
 }
 
 #[inline]
-fn v_mul(a: [f64; 3], s: f64) -> [f64; 3] {
-    [a[0] * s, a[1] * s, a[2] * s]
+fn v_mul([ax, ay, az]: [f64; 3], s: f64) -> [f64; 3] {
+    [ax * s, ay * s, az * s]
 }
 
 #[inline]
-fn v_neg(a: [f64; 3]) -> [f64; 3] {
-    [-a[0], -a[1], -a[2]]
+fn v_neg([ax, ay, az]: [f64; 3]) -> [f64; 3] {
+    [-ax, -ay, -az]
 }
 
 /// Reproduces the PRC compressed-mesh length calculation: float32-rounded
@@ -1335,7 +1352,8 @@ fn prc_unitize(v: [f64; 3]) -> Option<[f64; 3]> {
     if len.is_nan() || len < MIN_VECTOR_LENGTH {
         return None;
     }
-    Some([v[0] / len, v[1] / len, v[2] / len])
+    let [vx, vy, vz] = v;
+    Some([vx / len, vy / len, vz / len])
 }
 
 fn prc_angle(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
@@ -1344,8 +1362,10 @@ fn prc_angle(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
     if la.is_nan() || lb.is_nan() || la < MIN_VECTOR_LENGTH || lb < MIN_VECTOR_LENGTH {
         return None;
     }
-    let ua = [a[0] / la, a[1] / la, a[2] / la];
-    let ub = [b[0] / lb, b[1] / lb, b[2] / lb];
+    let [ax, ay, az] = a;
+    let [bx, by, bz] = b;
+    let ua = [ax / la, ay / la, az / la];
+    let ub = [bx / lb, by / lb, bz / lb];
     let cosine = dot(ua, ub).clamp(-1.0 + ANGLE_DOT_CLAMP_EPS, 1.0 - ANGLE_DOT_CLAMP_EPS);
     Some(cosine.acos())
 }

@@ -3,6 +3,8 @@
 //! disambiguation, CFB directory inspection, and binary header parsing.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::compound::ledger::{stream_part, StreamLedger};
 use cadmpeg_container::compound::{
@@ -414,7 +416,7 @@ pub(crate) fn open<'a>(
     }
 
     if let Some(header) = parse_binary_header(bytes) {
-        return open_binary(header, bytes, container_only);
+        return Ok(open_binary(header, bytes, container_only));
     }
 
     Err(CodecError::WrongFormat(
@@ -508,9 +510,11 @@ fn open_cfb<'a>(
                 scan_capped = true;
                 break;
             }
-            scanned_streams = scanned_streams
-                .checked_add(1)
-                .ok_or_else(|| CodecError::Malformed("CKD stream counter overflow".to_owned()))?;
+            let Some(next_scanned) = scanned_streams.checked_add(1) else {
+                scan_capped = true;
+                break;
+            };
+            scanned_streams = next_scanned;
 
             match read_bounded_stream(ctx, &snapshot, stream, MAX_CFB_STREAM_BYTES)? {
                 Ok(view) => {
@@ -559,13 +563,9 @@ fn open_cfb<'a>(
     })
 }
 
-fn open_binary(
-    header: BinaryHeader,
-    bytes: &[u8],
-    container_only: bool,
-) -> Result<OpenedCkd, CodecError> {
+fn open_binary(header: BinaryHeader, bytes: &[u8], container_only: bool) -> OpenedCkd {
     let body_start = header.body_offset.min(bytes.len());
-    let body = &bytes[body_start..];
+    let body = bytes.get(body_start..).unwrap_or(&[]);
     let mut meta = CkdMetadata {
         application: Some(header.vendor.to_owned()),
         application_version: header.version.clone(),
@@ -585,7 +585,7 @@ fn open_binary(
             .len()
             .min(acis::MAX_ACIS_SCAN_BYTES)
             .checked_mul(2)
-            .ok_or_else(|| CodecError::Malformed("CKD work budget overflow".to_owned()))?;
+            .unwrap_or(MAX_CONTAINER_WORK);
         let work = WorkBudget::new(MAX_CONTAINER_WORK.max(budget_floor));
         if acis::probe_stream("body", body, &work, &mut acis_segments) {
             scan_capped = true;
@@ -601,7 +601,7 @@ fn open_binary(
         }
     }
 
-    Ok(OpenedCkd {
+    OpenedCkd {
         framing: ContainerFraming::Binary,
         binary_header: Some(header),
         cfb_entries: Vec::new(),
@@ -612,7 +612,7 @@ fn open_binary(
         scan_capped,
         losses,
         given_up: Vec::new(),
-    })
+    }
 }
 
 fn probe_cfb_summary_metadata<'a>(
@@ -679,9 +679,8 @@ fn read_bounded_stream<'a>(
             entry.path()
         )));
     }
-    match snapshot.open(ctx, entry) {
+    match ctx.run_part(|| snapshot.open(ctx, entry))? {
         Ok(view) => Ok(Ok(view)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => Ok(Err(format!(
             "CFB stream `{}` could not be opened: {error}",
             entry.path()
@@ -827,11 +826,13 @@ fn parse_vendor_nul_header(
     if version.is_none() {
         if let Some(after_first) = bytes.get(cursor..scan_end) {
             if let Some(ver_end) = after_first.iter().position(|&b| b == 0) {
-                if let Ok(ver_str) = std::str::from_utf8(&after_first[..ver_end]) {
-                    let trimmed = ver_str.strip_prefix(['v', 'V']).unwrap_or(ver_str);
-                    if metadata::is_version_token(trimmed) {
-                        version = Some(trimmed.to_owned());
-                        cursor = cursor.checked_add(ver_end)?.checked_add(1)?;
+                if let Some(ver_bytes) = after_first.get(..ver_end) {
+                    if let Ok(ver_str) = std::str::from_utf8(ver_bytes) {
+                        let trimmed = ver_str.strip_prefix(['v', 'V']).unwrap_or(ver_str);
+                        if metadata::is_version_token(trimmed) {
+                            version = Some(trimmed.to_owned());
+                            cursor = cursor.checked_add(ver_end)?.checked_add(1)?;
+                        }
                     }
                 }
             }
@@ -848,7 +849,7 @@ fn parse_vendor_nul_header(
 
 fn parse_ckd_nul_binary_header(bytes: &[u8]) -> Option<BinaryHeader> {
     let probe_end = bytes.len().min(64);
-    let probe = &bytes[4..probe_end];
+    let probe = bytes.get(4..probe_end)?;
     let vendor = if find_subslice(probe, b"KeyCreator").is_some()
         || find_subslice(probe, b"KEYCREATOR").is_some()
         || find_subslice(probe, b"Kubotek").is_some()
@@ -860,7 +861,7 @@ fn parse_ckd_nul_binary_header(bytes: &[u8]) -> Option<BinaryHeader> {
         return None;
     };
 
-    let (raw_line, body_offset) = extract_header_line(&bytes[4..]);
+    let (raw_line, body_offset) = extract_header_line(bytes.get(4..)?);
     let full_offset = 4usize.checked_add(body_offset)?;
     let version = std::str::from_utf8(raw_line)
         .ok()
@@ -900,7 +901,7 @@ fn classify_name_subsystems(path: &str, flags: &mut SubsystemFlags) {
 }
 
 fn scan_payload_subsystems(slice: &[u8], flags: &mut SubsystemFlags) {
-    let capped = &slice[..slice.len().min(acis::MAX_ACIS_SCAN_BYTES)];
+    let capped = slice.get(..acis::MAX_ACIS_SCAN_BYTES).unwrap_or(slice);
     if contains_any(
         capped,
         &[
@@ -996,7 +997,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 fn extract_header_line(bytes: &[u8]) -> (&[u8], usize) {
     let limit = bytes.len().min(MAX_HEADER_LINE_BYTES);
-    let window = &bytes[..limit];
+    let window = bytes.get(..limit).unwrap_or(bytes);
     for (idx, &b) in window.iter().enumerate() {
         if b == b'\n' {
             let line_end = match idx.checked_sub(1) {
@@ -1004,11 +1005,11 @@ fn extract_header_line(bytes: &[u8]) -> (&[u8], usize) {
                 _ => idx,
             };
             let next = idx.checked_add(1).unwrap_or(window.len());
-            return (&window[..line_end], next);
+            return (window.get(..line_end).unwrap_or(window), next);
         }
         if b == 0 {
             let next = idx.checked_add(1).unwrap_or(window.len());
-            return (&window[..idx], next);
+            return (window.get(..idx).unwrap_or(window), next);
         }
     }
     (window, limit)

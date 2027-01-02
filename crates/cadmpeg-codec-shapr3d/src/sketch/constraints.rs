@@ -194,6 +194,7 @@ pub(super) fn build_distance_aligned(
             b,
             along: Some(DistanceAxis::Aligned),
             doubled: None,
+            sides: None,
             value,
         },
     )

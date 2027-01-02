@@ -981,10 +981,14 @@ fn row_relation(
         .iter()
         .filter(|(kind, _)| *kind == ArrayKind::Point)
         .count();
-    if code == CONCENTRIC && points == 1 {
-        // A point concentric with a circle or an arc stands on its center.
+    let outside = |(kind, place): &(ArrayKind, RowPlace)| {
+        *kind != ArrayKind::Point && matches!(place, RowPlace::Outside(_))
+    };
+    // A curve outside the sketch keeps the code, because its center has no name there.
+    if code == CONCENTRIC && points == 1 && !operands.iter().any(outside) {
+        // A point concentric with a circle, an arc or an ellipse stands on its center.
         for (kind, place) in &mut operands {
-            if *kind == ArrayKind::Arc {
+            if matches!(kind, ArrayKind::Arc | ArrayKind::Ellipse) {
                 let RowPlace::Own(SketchLocus::Entity(curve)) = place else {
                     return None;
                 };

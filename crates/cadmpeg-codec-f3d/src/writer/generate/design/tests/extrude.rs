@@ -938,6 +938,7 @@ fn dimensioned_profile(value: Dimension<Length>, edge: Option<DesignParameter>) 
         b: profile.operand("p2"),
         along: Some(DistanceAxis::Aligned),
         doubled: None,
+        sides: None,
         value,
     };
     profile.constraint("edge", relation);

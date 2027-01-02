@@ -73,6 +73,13 @@ pub(crate) fn classify_assembly() -> Classification {
     }
 }
 
+pub(crate) fn classify_part_unopened() -> Classification {
+    Classification {
+        host: DialectMatch::admitted(ALIBRE_CFB_ACIS_BINARY),
+        kernel: None,
+    }
+}
+
 pub(crate) fn classify_drawing() -> Classification {
     Classification {
         host: DialectMatch::admitted(ALIBRE_AD_DRW),

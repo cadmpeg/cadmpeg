@@ -407,74 +407,99 @@ impl VffBuilder {
                 break;
             };
             section_count = next;
-            match tag {
-                TAG_ENTITIES => self.parse_entities_section(ctx, payload, 1)?,
-                TAG_MATERIALS => self.parse_materials_section(ctx, payload, 1)?,
-                TAG_LAYERS => self.parse_layers_section(ctx, payload, 1)?,
-                TAG_DEFINITIONS => self.parse_definitions_section(ctx, payload, 1)?,
-                TAG_CAMERA_MODEL => {
-                    self.model.camera = self.parse_camera_wrapper(ctx, payload, 1)?;
-                }
-                TAG_RENDERING => {
-                    self.model.rendering_options = self.parse_rendering_wrapper(ctx, payload, 1)?;
-                }
-                TAG_AXES => self.model.axes = self.parse_axes_wrapper(ctx, payload, 1)?,
-                TAG_FONTS => self.parse_fonts_section(ctx, payload, 1)?,
-                TAG_TEXT_STYLE => self.parse_text_style_wrapper(ctx, payload, 1)?,
-                TAG_DIM_STYLE => self.parse_dim_style_wrapper(ctx, payload, 1)?,
-                TAG_OPTIONS_MODEL => self.parse_options_section(ctx, payload, 1)?,
-                TAG_SHADOWS => self.model.shadows = self.parse_shadows_wrapper(ctx, payload, 1)?,
-                TAG_STYLES => self.parse_styles_section(ctx, payload, 1)?,
-                TAG_PAGES_MODEL => self.parse_pages_section(ctx, payload, 1)?,
-                TAG_LINE_STYLES => self.parse_line_styles_section(ctx, payload, 1)?,
-                TAG_MODEL_PROPS => {
-                    self.model.model_attr_dicts = self.parse_attr_list(ctx, payload, 1, None)?;
-                }
-                TAG_CLASSIFICATIONS => self.parse_classifications_section(ctx, payload, 1)?,
+            let section_result = ctx.run_part(|| match tag {
+                TAG_ENTITIES => self.parse_entities_section(ctx, payload, 1),
+                TAG_MATERIALS => self.parse_materials_section(ctx, payload, 1),
+                TAG_LAYERS => self.parse_layers_section(ctx, payload, 1),
+                TAG_DEFINITIONS => self.parse_definitions_section(ctx, payload, 1),
+                TAG_CAMERA_MODEL => self
+                    .parse_camera_wrapper(ctx, payload, 1)
+                    .map(|camera| self.model.camera = camera),
+                TAG_RENDERING => self
+                    .parse_rendering_wrapper(ctx, payload, 1)
+                    .map(|options| self.model.rendering_options = options),
+                TAG_AXES => self
+                    .parse_axes_wrapper(ctx, payload, 1)
+                    .map(|axes| self.model.axes = axes),
+                TAG_FONTS => self.parse_fonts_section(ctx, payload, 1),
+                TAG_TEXT_STYLE => self.parse_text_style_wrapper(ctx, payload, 1),
+                TAG_DIM_STYLE => self.parse_dim_style_wrapper(ctx, payload, 1),
+                TAG_OPTIONS_MODEL => self.parse_options_section(ctx, payload, 1),
+                TAG_SHADOWS => self
+                    .parse_shadows_wrapper(ctx, payload, 1)
+                    .map(|shadows| self.model.shadows = shadows),
+                TAG_STYLES => self.parse_styles_section(ctx, payload, 1),
+                TAG_PAGES_MODEL => self.parse_pages_section(ctx, payload, 1),
+                TAG_LINE_STYLES => self.parse_line_styles_section(ctx, payload, 1),
+                TAG_MODEL_PROPS => self
+                    .parse_attr_list(ctx, payload, 1, None)
+                    .map(|attrs| self.model.model_attr_dicts = attrs),
+                TAG_CLASSIFICATIONS => self.parse_classifications_section(ctx, payload, 1),
                 TAG_ROOT_NATIVE_FLAG => {
                     if let Some(next) = self.native_flag_020c_count.checked_add(1) {
                         self.native_flag_020c_count = next;
                     }
+                    Ok(())
                 }
                 TAG_ROOT_NATIVE_WORD => {
                     if let Some(next) = self.native_word_020d_count.checked_add(1) {
                         self.native_word_020d_count = next;
                     }
+                    Ok(())
                 }
-                0x0063 | 0x01F5 | 0x020A | 0x020F => {}
+                0x0063 | 0x01F5 | 0x020A | 0x020F => Ok(()),
                 0x0201 => {
                     if !payload.is_empty() {
                         self.note_unmapped("root", tag);
                     }
+                    Ok(())
                 }
                 0x0203 => {
                     if !self.is_empty_watermark_manager(payload) {
                         self.note_unmapped("root", tag);
                     }
+                    Ok(())
                 }
                 0x020E => {
                     if self.root_behaviour_has_nonzero(payload) {
                         self.note_unmapped("root", tag);
                     }
+                    Ok(())
                 }
                 0x0210 | 0x0211 | 0x0213 => {
                     if payload.window().len() > 12 {
                         self.note_unmapped("root", tag);
                     }
+                    Ok(())
                 }
                 0x0214 => {
                     if !is_all_zero(payload.window()) {
                         self.note_unmapped("root", tag);
                     }
+                    Ok(())
                 }
                 0x0215 | 0x0218 => {
                     if payload.window().len() > 6 {
                         self.note_unmapped("root", tag);
                     }
+                    Ok(())
                 }
                 other => {
                     self.note_unmapped("root", other);
+                    Ok(())
                 }
+            })?;
+            if let Err(error) = section_result {
+                let kind = if matches!(error, CodecError::ResourceLimit(_)) {
+                    DiagnosticKind::NestingExceeded
+                } else {
+                    DiagnosticKind::MalformedRecord
+                };
+                self.model.push_diagnostic(
+                    kind,
+                    format!("model.dat section 0x{tag:04x} skipped: {error}"),
+                    None,
+                );
             }
         }
         Ok(VffModelSummary {

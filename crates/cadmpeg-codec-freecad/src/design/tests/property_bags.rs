@@ -231,3 +231,26 @@ fn varset_dynamic_length_with_extra_sibling_element_reads_as_parameter() {
     );
     assert_eq!(json::to_value(&param.unwrap().value).unwrap()["value"], 3.0);
 }
+
+#[test]
+fn a_dynamic_value_that_is_not_read_is_reported() {
+    let dynamic = r#" group="Shape" doc="" attr="0" ro="0" hide="0""#;
+    let xml = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1">
+ <Object type="App::VarSet" name="Vars" id="1"/>
+</Objects>
+<ObjectData Count="1">
+ <Object name="Vars"><Properties Count="1">
+  <Property name="ShankDiameter" type="App::PropertyLength"{dynamic}><Extra><Float value="9"/></Extra><Float value="3.0000000000000000"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#
+    );
+    let decoded = FcstdCodec
+        .decode(&mut Cursor::new(archive(&xml)), &DecodeOptions::default())
+        .expect("decodes");
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code.to_string() == "fcstd/feature.native-value-omitted"
+            && loss.message.contains("ShankDiameter")
+    }));
+}

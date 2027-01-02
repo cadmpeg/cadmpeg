@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsSurface};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{NonZeroReal, UnitVector3};
-use cadmpeg_ir::topology::{Face, Sense};
+use cadmpeg_ir::topology::Face;
 
 use super::super::names::class;
 use super::Reader;
@@ -64,11 +64,7 @@ fn side_faces<'a>(reader: &Reader<'a>) -> Option<Vec<Option<&'a Face>>> {
 /// The lean of the outward normal of `face` along `travel`.
 fn face_lean(reader: &Reader<'_>, face: &Face, travel: UnitVector3) -> Option<f64> {
     let lean = lean(&reader.context.surface(face)?.geometry, travel)?;
-    Some(if face.sense == Sense::Reversed {
-        -lean
-    } else {
-        lean
-    })
+    Some(face.sense.sign() * lean)
 }
 
 /// The leans of the side faces on each side of the profile plane.

@@ -2,6 +2,8 @@
 //! Bounded pure-Rust base64 decoding and ISO 23952 binary mesh array parsing
 //! (`<VerticesBinary>`, `<NormalsBinary>`, `<TrianglesBinary>`).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_core::decode::{View, WorkBudget};
 use roxmltree::Node;
@@ -193,7 +195,7 @@ pub(crate) fn parse_triangles_binary(node: Node<'_, '_>, budget: &WorkBudget) ->
     let Some(stride) = width.byte_len().checked_mul(3) else {
         return BinaryTriOutcome::Capped;
     };
-    let mut out = Vec::with_capacity(count);
+    let mut out = Vec::new();
     for chunk in bytes.chunks_exact(stride) {
         let Some(tri) = decode_triangle(chunk, width) else {
             return BinaryTriOutcome::Invalid(format!(
@@ -309,7 +311,7 @@ fn parse_vec3_binary(
     let Some(stride) = width.byte_len().checked_mul(3) else {
         return BinaryVec3Outcome::Capped;
     };
-    let mut out = Vec::with_capacity(count);
+    let mut out = Vec::new();
     for chunk in bytes.chunks_exact(stride) {
         let Some([x, y, z]) = decode_vec3(chunk, width) else {
             return BinaryVec3Outcome::Invalid(format!("{tag}: non-finite floating-point value"));
@@ -438,13 +440,7 @@ fn decode_base64_bounded(input: &str, budget: &WorkBudget) -> Result<Vec<u8>, Ba
     if input.len() > MAX_BINARY_BASE64_BYTES {
         return Err(Base64Error::TooLarge);
     }
-    let estimated_out = input
-        .len()
-        .checked_div(4)
-        .and_then(|q| q.checked_mul(3))
-        .unwrap_or(0)
-        .min(MAX_BINARY_DECODED_BYTES);
-    let mut out = Vec::with_capacity(estimated_out);
+    let mut out = Vec::new();
     let mut quantum = [0_u8; 4];
     let mut qlen: usize = 0;
     let mut saw_padding = false;
@@ -466,14 +462,17 @@ fn decode_base64_bounded(input: &str, budget: &WorkBudget) -> Result<Vec<u8>, Ba
             if pad_count > 2 {
                 return Err(Base64Error::InvalidPadding);
             }
-            quantum[qlen] = 0;
+            if let Some(slot) = quantum.get_mut(qlen) {
+                *slot = 0;
+            }
             qlen = qlen.checked_add(1).ok_or(Base64Error::TooLarge)?;
         } else {
             if saw_padding {
                 return Err(Base64Error::InvalidPadding);
             }
             let val = decode_b64_digit(byte).ok_or(Base64Error::InvalidCharacter)?;
-            quantum[qlen] = val;
+            let slot = quantum.get_mut(qlen).ok_or(Base64Error::TooLarge)?;
+            *slot = val;
             qlen = qlen.checked_add(1).ok_or(Base64Error::TooLarge)?;
         }
 

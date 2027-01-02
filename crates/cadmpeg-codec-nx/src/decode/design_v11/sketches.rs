@@ -162,6 +162,7 @@ pub(super) fn state(owner: &FeatureId, record: &SketchRecord) -> Result<StatedSk
                         DistanceDirection::Vertical => Some(DistanceAxis::Vertical),
                     },
                     doubled: None,
+                    sides: None,
                     value: Dimension::Literal(Length::from(*value)),
                 },
                 SketchConstraintKind::Radial {

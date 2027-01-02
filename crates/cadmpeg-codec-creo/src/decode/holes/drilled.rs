@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::axis::Axis;
+use crate::vecmath::EPS_RADIUS_AGREEMENT;
 use crate::vecmath::{dot, scale as scale_vector, sub, unit_length};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,7 +22,6 @@ use super::super::sweep::planes::unique_available_positional_cylinder_frame_reco
 use super::patches::{envelope_scale, PatchRanges};
 use cadmpeg_core::decode::exactly_one;
 
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
 const EPS_COORDINATE_AGREEMENT: f64 = 1.0e-9;
 const EPS_DIAMETER_NONZERO: f64 = 1.0e-12;

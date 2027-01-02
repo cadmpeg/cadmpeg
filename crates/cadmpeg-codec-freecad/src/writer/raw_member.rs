@@ -6,6 +6,7 @@
 //! stream is framed as the one member of a ZIP image in memory and copied
 //! from there.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use std::io::{Cursor, Read, Seek, Write};
 
@@ -41,9 +42,9 @@ pub(super) fn copy<W: Write + Seek>(
         return Ok(false);
     }
     let flags = if name.is_ascii() { 0 } else { UTF8_NAME };
-    let local_cap = 30_usize
-        .checked_add(name.len())
-        .ok_or_else(|| std::io::Error::other("member header capacity overflows"))?;
+    if 30_usize.checked_add(name.len()).is_none() {
+        return Err(std::io::Error::other("member header capacity overflows").into());
+    }
     let record = RawZipMember {
         name,
         made_by: MADE_BY,
@@ -58,7 +59,7 @@ pub(super) fn copy<W: Write + Seek>(
         external_attrs: EXTERNAL_ATTRIBUTES,
         offset: 0,
     };
-    let mut local = Vec::with_capacity(local_cap);
+    let mut local = Vec::new();
     push_local_header(&mut local, &record, name_len);
     let Some(central_start) = local
         .len()
@@ -67,11 +68,14 @@ pub(super) fn copy<W: Write + Seek>(
     else {
         return Ok(false);
     };
-    let central_cap = 46_usize
+    if 46_usize
         .checked_add(name.len())
         .and_then(|len| len.checked_add(22))
-        .ok_or_else(|| std::io::Error::other("central directory capacity overflows"))?;
-    let mut central = Vec::with_capacity(central_cap);
+        .is_none()
+    {
+        return Err(std::io::Error::other("central directory capacity overflows").into());
+    }
+    let mut central = Vec::new();
     push_central_header(&mut central, &record, name_len);
     let Ok(central_len) = u32::try_from(central.len()) else {
         return Ok(false);

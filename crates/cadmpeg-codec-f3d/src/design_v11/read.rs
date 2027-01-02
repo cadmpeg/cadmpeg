@@ -4272,11 +4272,7 @@ fn plane_outward(face: &DesignInputEntity) -> Option<PlaneValue> {
     let normal = *plane.frame().axis();
     Some(PlaneValue {
         origin: plane.origin(),
-        normal: if face.reversed {
-            normal.negated()
-        } else {
-            normal
-        },
+        normal: cadmpeg_ir::topology::Sense::from_reversed(face.reversed).orient(normal),
         x_axis: *plane.frame().reference(),
     })
 }

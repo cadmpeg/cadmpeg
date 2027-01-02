@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Split feature property grammars and projection.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE;
 use std::collections::HashSet;
@@ -306,7 +308,7 @@ fn sketch_selection<'a>(
         return None;
     }
     let mut distinct = HashSet::new();
-    let mut links = Vec::with_capacity(items.len());
+    let mut links = Vec::new();
     for reference in items {
         if !distinct.insert(reference.index()) {
             return None;

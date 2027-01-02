@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View, WorkBudget};
 use cadmpeg_core::dialect::{Admission, DialectLayers};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -29,6 +29,7 @@ use cadmpeg_ir::tessellation::{
 };
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
@@ -187,12 +188,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             ),
         });
     }
-    let Some(toc) = parse_toc(ctx, bytes, &header)? else {
-        return Err(CodecError::malformed(
-            "JT file header has a missing or out-of-bounds table of contents",
-        ));
-    };
-
     let mut attributes = BTreeMap::new();
     attributes.insert(
         cadmpeg_core::nonblank_const!("jt_version"),
@@ -213,80 +208,116 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     ));
     let mut losses = Vec::new();
     let mut annotations = AnnotationBuilder::default();
+    let mut given_up = Vec::new();
+
+    let toc = match ctx.run_part(|| parse_toc(ctx, bytes, &header))? {
+        Ok(Some(toc)) => Some(toc),
+        Ok(None) => {
+            given_up.push(ctx.give_up_part(
+                toc_part(bytes, &header),
+                Cause::Unreadable,
+                CodecError::malformed(
+                    "JT file header has a missing or out-of-bounds table of contents",
+                ),
+            )?);
+            None
+        }
+        Err(error) => {
+            given_up.push(ctx.give_up_part(toc_part(bytes, &header), Cause::Unreadable, error)?);
+            None
+        }
+    };
 
     let mut segments = Vec::new();
-    let mut seen_segments = BTreeSet::new();
-    let mut duplicate_count = 0usize;
-    for entry in &toc.entries {
-        let dedup_key = (
-            entry.segment_id,
-            entry.segment_offset,
-            entry.segment_byte_len,
-        );
-        if !seen_segments.insert(dedup_key) {
-            duplicate_count = duplicate_count
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("JT duplicate TOC entry count overflow"))?;
-            continue;
+    if let Some(toc) = toc {
+        let mut seen_segments = BTreeSet::new();
+        let mut duplicate_count = 0usize;
+        for entry in &toc.entries {
+            let dedup_key = (
+                entry.segment_id,
+                entry.segment_offset,
+                entry.segment_byte_len,
+            );
+            if !seen_segments.insert(dedup_key) {
+                duplicate_count = duplicate_count.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("JT duplicate TOC entry count overflow")
+                })?;
+                continue;
+            }
+            let framed = ctx.run_part(|| {
+                let seg_start = usize::try_from(entry.segment_offset).map_err(|_| {
+                    CodecError::malformed("JT segment offset exceeds address space")
+                })?;
+                let seg_len = cadmpeg_core::decode::index_from_u32(entry.segment_byte_len);
+                let seg_end = seg_start
+                    .checked_add(seg_len)
+                    .ok_or_else(|| CodecError::malformed("JT segment span overflows"))?;
+                let seg_bytes = bytes
+                    .get(seg_start..seg_end)
+                    .ok_or_else(|| CodecError::malformed("JT segment extends past end of file"))?;
+                let seg_hdr = parse_segment_header(seg_bytes, header.byte_order)
+                    .ok_or_else(|| CodecError::malformed("JT segment header is truncated"))?;
+                let payload_start = seg_start
+                    .checked_add(SEGMENT_HEADER_LEN)
+                    .ok_or_else(|| CodecError::malformed("JT segment payload offset overflows"))?;
+                Ok((seg_hdr, payload_start, seg_end))
+            })?;
+            let (seg_hdr, payload_start, payload_end) = match framed {
+                Ok(values) => values,
+                Err(error) => {
+                    given_up.push(ctx.give_up_part(
+                        segment_entry_part(bytes, entry, &header),
+                        Cause::Unreadable,
+                        error,
+                    )?);
+                    continue;
+                }
+            };
+            let toc_type = entry.segment_type(header.byte_order);
+            if seg_hdr.segment_id != entry.segment_id
+                || seg_hdr.segment_type != toc_type
+                || seg_hdr.segment_byte_len != entry.segment_byte_len
+            {
+                losses.push(JtLossCode::ContainerSegmentHeaderMismatch.note(format!(
+                    "TOC entry {} disagreed with the 24-byte header of segment {} at offset {}.",
+                    entry.ordinal,
+                    format_guid_hex(&entry.segment_id),
+                    entry.segment_offset
+                )));
+                continue;
+            }
+            segments.push(SegmentSlice {
+                ordinal: entry.ordinal,
+                segment_id: seg_hdr.segment_id,
+                segment_type: seg_hdr.segment_type,
+                segment_offset: entry.segment_offset,
+                payload_start,
+                payload_end,
+            });
         }
-        let seg_start = usize::try_from(entry.segment_offset)
-            .map_err(|_| CodecError::malformed("JT segment offset exceeds address space"))?;
-        let seg_len = cadmpeg_core::decode::index_from_u32(entry.segment_byte_len);
-        let seg_end = seg_start
-            .checked_add(seg_len)
-            .ok_or_else(|| CodecError::malformed("JT segment span overflows"))?;
-        let Some(seg_bytes) = bytes.get(seg_start..seg_end) else {
-            return Err(CodecError::malformed("JT segment extends past end of file"));
-        };
-        let Some(seg_hdr) = parse_segment_header(seg_bytes, header.byte_order) else {
-            return Err(CodecError::malformed("JT segment header is truncated"));
-        };
-        let toc_type = entry.segment_type(header.byte_order);
-        if seg_hdr.segment_id != entry.segment_id
-            || seg_hdr.segment_type != toc_type
-            || seg_hdr.segment_byte_len != entry.segment_byte_len
-        {
-            losses.push(JtLossCode::ContainerSegmentHeaderMismatch.note(format!(
-                "TOC entry {} disagreed with the 24-byte header of segment {} at offset {}.",
-                entry.ordinal,
-                format_guid_hex(&entry.segment_id),
-                entry.segment_offset
+        if duplicate_count > 0 {
+            losses.push(JtLossCode::ContainerDuplicateTocEntry.note(format!(
+                "Skipped {duplicate_count} duplicate table-of-contents entries addressing already-indexed JT segments."
             )));
-            continue;
         }
-        let payload_start = seg_start
-            .checked_add(SEGMENT_HEADER_LEN)
-            .ok_or_else(|| CodecError::malformed("JT segment payload offset overflows"))?;
-        segments.push(SegmentSlice {
-            ordinal: entry.ordinal,
-            segment_id: seg_hdr.segment_id,
-            segment_type: seg_hdr.segment_type,
-            segment_offset: entry.segment_offset,
-            payload_start,
-            payload_end: seg_end,
-        });
-    }
-    if duplicate_count > 0 {
-        losses.push(JtLossCode::ContainerDuplicateTocEntry.note(format!(
-            "Skipped {duplicate_count} duplicate table-of-contents entries addressing already-indexed JT segments."
-        )));
-    }
 
-    if !ctx.container_only() {
-        decode_document(
-            ctx,
-            root,
-            &header,
-            &segments,
-            &mut ir,
-            &mut annotations,
-            &mut losses,
-        )?;
+        if !ctx.container_only() {
+            let output = DocOutput {
+                ir: &mut ir,
+                annotations: &mut annotations,
+                losses: &mut losses,
+                given_up: &mut given_up,
+            };
+            decode_document(ctx, root, &header, &segments, output)?;
+            ir.state_root_definition(ctx, definition_id(0)?, ExternalDocument::default())?;
+        }
+    } else if !ctx.container_only() {
         ir.state_root_definition(ctx, definition_id(0)?, ExternalDocument::default())?;
     }
 
-    let source_fidelity =
+    let mut source_fidelity =
         SourceFidelity::with_annotations(annotations.build(), Sha256Digest::digest(bytes));
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let geometry_transferred = ir.has_transferred_geometry();
     Ok(Decoded {
         ir,
@@ -299,15 +330,136 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     })
 }
 
+fn toc_part<'a>(bytes: &'a [u8], header: &JtFileHeader) -> Part<'a> {
+    let header_len = header.header_byte_len.min(bytes.len());
+    match usize::try_from(header.toc_offset)
+        .ok()
+        .filter(|&start| start < bytes.len())
+    {
+        Some(toc_start) => Part::at(
+            "jt",
+            "toc",
+            header.toc_offset,
+            bytes.get(toc_start..).unwrap_or_default(),
+            [ArenaClass::Model],
+        )
+        .named("toc"),
+        None => Part::at(
+            "jt",
+            "toc",
+            0,
+            bytes.get(..header_len).unwrap_or_default(),
+            [ArenaClass::Model],
+        )
+        .named("toc"),
+    }
+}
+
+fn segment_entry_part<'a>(
+    bytes: &'a [u8],
+    entry: &cadmpeg_jt::container::JtTocEntry,
+    header: &JtFileHeader,
+) -> Part<'a> {
+    let entry_len = if header.version.major() < 10 {
+        28usize
+    } else {
+        32usize
+    };
+    let seg_span = usize::try_from(entry.segment_offset)
+        .ok()
+        .and_then(|start| {
+            let end =
+                start.checked_add(cadmpeg_core::decode::index_from_u32(entry.segment_byte_len))?;
+            bytes
+                .get(start..end)
+                .map(|slice| (entry.segment_offset, slice))
+        });
+    let (offset, slice) = match seg_span {
+        Some((off, s)) => (off, s),
+        None => {
+            let ent_start = usize::try_from(entry.entry_offset).ok();
+            let ent_slice = ent_start
+                .and_then(|s| s.checked_add(entry_len).and_then(|e| bytes.get(s..e)))
+                .unwrap_or_default();
+            let off = if ent_slice.is_empty() {
+                0
+            } else {
+                ent_start.map_or(0, u64_from_index)
+            };
+            (off, ent_slice)
+        }
+    };
+    Part::at("jt", "segment", offset, slice, [ArenaClass::Model]).named(format!(
+        "segment/{:03}-{}",
+        entry.ordinal,
+        format_guid_hex(&entry.segment_id)
+    ))
+}
+
+fn segment_part<'a>(bytes: &'a [u8], seg: &SegmentSlice) -> Part<'a> {
+    let slice = bytes
+        .get(seg.payload_start..seg.payload_end)
+        .unwrap_or_default();
+    let seg_type = JtSegmentType::from_raw(seg.segment_type);
+    Part::at(
+        "jt",
+        "segment",
+        seg.segment_offset
+            .checked_add(u64_from_index(SEGMENT_HEADER_LEN))
+            .unwrap_or(seg.segment_offset),
+        slice,
+        [ArenaClass::Model],
+    )
+    .named(format!(
+        "segment/{:03}-{}-{}",
+        seg.ordinal,
+        seg_type.slug(),
+        format_guid_hex(&seg.segment_id)
+    ))
+}
+
+fn lsg_element_part<'a>(
+    bytes: &'a [u8],
+    seg: &SegmentSlice,
+    base_offset: usize,
+    element: &ParsedJtElement,
+    kind: &'static str,
+) -> Part<'a> {
+    let slice = bytes.get(element.body.clone()).unwrap_or_default();
+    let rel_offset = SEGMENT_HEADER_LEN
+        .checked_add(base_offset)
+        .and_then(|v| v.checked_add(element.offset))
+        .unwrap_or(SEGMENT_HEADER_LEN);
+    let offset = seg
+        .segment_offset
+        .checked_add(u64_from_index(rel_offset))
+        .unwrap_or(seg.segment_offset);
+    Part::at("jt", kind, offset, slice, [ArenaClass::Model]).named(format!(
+        "segment/{:03}/element-{}",
+        seg.ordinal, element.object_id
+    ))
+}
+
+struct DocOutput<'a> {
+    ir: &'a mut CadIr,
+    annotations: &'a mut AnnotationBuilder,
+    losses: &'a mut Vec<LossNote>,
+    given_up: &'a mut Vec<GivenUpPart>,
+}
+
 fn decode_document(
     ctx: &DecodeContext<'_>,
     root: View<'_>,
     header: &JtFileHeader,
     segments: &[SegmentSlice],
-    ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-    losses: &mut Vec<LossNote>,
+    out: DocOutput<'_>,
 ) -> Result<(), CodecError> {
+    let DocOutput {
+        ir,
+        annotations,
+        losses,
+        given_up,
+    } = out;
     if header.byte_order == ByteOrder::Big {
         losses.push(JtLossCode::SourceBigEndianPartial.note(format!(
             "JT {}.{} file uses big-endian byte order; header and {} table-of-contents segments were framed, \
@@ -364,7 +516,8 @@ fn decode_document(
         return Ok(());
     };
 
-    let Some(lsg_bytes) = read_segment_payload(ctx, root, header.byte_order, lsg_segment, losses)?
+    let Some(lsg_bytes) =
+        read_segment_payload(ctx, root, header.byte_order, lsg_segment, losses, given_up)?
     else {
         return Ok(());
     };
@@ -379,16 +532,28 @@ fn decode_document(
     let mut string_props = BTreeMap::<u32, String>::new();
     let mut late_loaded_props = BTreeMap::<u32, ParsedLateLoadedProperty>::new();
     let mut element_props = BTreeMap::<u32, Vec<(u32, u32)>>::new();
-    let tail = &lsg_bytes[lsg_end..];
+    let tail = lsg_bytes.get(lsg_end..).unwrap_or_default();
     if !tail.is_empty() {
         if let Some((prop_atoms, prop_table_offset)) = parse_element_sequence(tail) {
             for atom in &prop_atoms {
-                let body = &tail[atom.body.clone()];
+                let Some(body) = tail.get(atom.body.clone()) else {
+                    continue;
+                };
                 if atom.object_type_id == STRING_PROPERTY_ATOM_TYPE && atom.object_base_type == 5 {
-                    if let Some(value) =
-                        parse_jt_string_property_atom_any_flags(ctx, body, header.version.major())?
-                    {
-                        string_props.insert(atom.object_id, value);
+                    match ctx.run_part(|| {
+                        parse_jt_string_property_atom_any_flags(ctx, body, header.version.major())
+                    })? {
+                        Ok(Some(value)) => {
+                            string_props.insert(atom.object_id, value);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            given_up.push(ctx.give_up_part(
+                                lsg_element_part(tail, lsg_segment, lsg_end, atom, "property-atom"),
+                                Cause::Unreadable,
+                                error,
+                            )?);
+                        }
                     }
                 } else if atom.object_type_id == LATE_LOADED_PROPERTY_ATOM_TYPE
                     && atom.object_base_type == 8
@@ -403,15 +568,43 @@ fn decode_document(
                     }
                 }
             }
-            if let Some(table) = parse_property_table(ctx, &tail[prop_table_offset..])? {
-                for entry in table.entries {
-                    element_props.insert(entry.element_object_id, entry.pairs);
+            let table_slice = tail.get(prop_table_offset..).unwrap_or_default();
+            match ctx.run_part(|| parse_property_table(ctx, table_slice))? {
+                Ok(Some(table)) => {
+                    for entry in table.entries {
+                        element_props.insert(entry.element_object_id, entry.pairs);
+                    }
                 }
-            } else {
-                losses
-                    .push(JtLossCode::SceneLsgMalformed.note(
+                Ok(None) => {
+                    losses.push(JtLossCode::SceneLsgMalformed.note(
                         "Logical scene-graph trailing property table did not parse cleanly.",
                     ));
+                }
+                Err(error) => {
+                    let table_off = lsg_segment
+                        .segment_offset
+                        .checked_add(u64_from_index(
+                            SEGMENT_HEADER_LEN
+                                .checked_add(lsg_end)
+                                .and_then(|v| v.checked_add(prop_table_offset))
+                                .unwrap_or(SEGMENT_HEADER_LEN),
+                        ))
+                        .unwrap_or(lsg_segment.segment_offset);
+                    given_up.push(
+                        ctx.give_up_part(
+                            Part::at(
+                                "jt",
+                                "property-table",
+                                table_off,
+                                table_slice,
+                                [ArenaClass::Model],
+                            )
+                            .named(format!("segment/{:03}/property-table", lsg_segment.ordinal)),
+                            Cause::Unreadable,
+                            error,
+                        )?,
+                    );
+                }
             }
         } else {
             losses.push(JtLossCode::SceneLsgMalformed.note(
@@ -437,7 +630,12 @@ fn decode_document(
     let mut invalid_materials = 0usize;
 
     for element in &lsg_elements {
-        let body = &lsg_bytes[element.body.clone()];
+        let Some(body) = lsg_bytes.get(element.body.clone()) else {
+            undecoded_elements = undecoded_elements
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("JT undecoded element counter overflow"))?;
+            continue;
+        };
         if element.object_base_type == 3 {
             if element.object_type_id == GEOMETRIC_TRANSFORM_TYPE {
                 let parsed = if header.version.major() < 9 {
@@ -495,12 +693,25 @@ fn decode_document(
                 .ok_or_else(|| CodecError::malformed("JT undecoded element counter overflow"))?;
             continue;
         }
-        if let Some(node) = parse_lsg_node(ctx, element, body, header.version.major())? {
-            nodes.insert(node.object_id, node);
-        } else {
-            undecoded_elements = undecoded_elements
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("JT undecoded element counter overflow"))?;
+        match ctx.run_part(|| parse_lsg_node(ctx, element, body, header.version.major()))? {
+            Ok(Some(node)) => {
+                nodes.insert(node.object_id, node);
+            }
+            Ok(None) => {
+                undecoded_elements = undecoded_elements.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("JT undecoded element counter overflow")
+                })?;
+            }
+            Err(error) => {
+                given_up.push(ctx.give_up_part(
+                    lsg_element_part(&lsg_bytes, lsg_segment, 0, element, "lsg-element"),
+                    Cause::Unreadable,
+                    error,
+                )?);
+                undecoded_elements = undecoded_elements.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("JT undecoded element counter overflow")
+                })?;
+            }
         }
     }
 
@@ -583,6 +794,7 @@ fn decode_document(
         work_bound: ArithmeticWorkBound::default(),
         ir,
         annotations,
+        given_up,
         root_def: &mut root_def,
         external_defs: BTreeMap::new(),
         next_def_ordinal: 1,
@@ -669,6 +881,7 @@ struct SceneWalkContext<'a, 'ctx> {
     work_bound: ArithmeticWorkBound,
     ir: &'a mut CadIr,
     annotations: &'a mut AnnotationBuilder,
+    given_up: &'a mut Vec<GivenUpPart>,
     root_def: &'a mut ProductDefinition,
     external_defs: BTreeMap<String, ProductDefinitionId>,
     next_def_ordinal: u32,
@@ -844,7 +1057,9 @@ impl SceneWalkContext<'_, '_> {
         if self.header.version.major() != 9 {
             return self.note_undecoded_shape();
         }
-        let payload = &self.bytes[seg.payload_start..seg.payload_end];
+        let Some(payload) = self.bytes.get(seg.payload_start..seg.payload_end) else {
+            return self.note_undecoded_shape();
+        };
         let Some((elements, _)) = parse_element_sequence_lenient(payload, self.header.byte_order)
         else {
             return self.note_undecoded_shape();
@@ -862,10 +1077,23 @@ impl SceneWalkContext<'_, '_> {
         let Some(element) = target else {
             return self.note_undecoded_shape();
         };
-        let lod_body = &payload[element.body.clone()];
-        let Some(decoded_mesh) = decode_jt9_tri_strip_mesh(self.ctx, &self.work_bound, lod_body)?
-        else {
+        let Some(lod_body) = payload.get(element.body.clone()) else {
             return self.note_undecoded_shape();
+        };
+        let decoded_mesh = match self
+            .ctx
+            .run_part(|| decode_jt9_tri_strip_mesh(self.ctx, &self.work_bound, lod_body))?
+        {
+            Ok(Some(mesh)) => mesh,
+            Ok(None) => return self.note_undecoded_shape(),
+            Err(error) => {
+                self.given_up.push(self.ctx.give_up_part(
+                    lsg_element_part(payload, seg, 0, element, "shape-lod"),
+                    Cause::Unreadable,
+                    error,
+                )?);
+                return self.note_undecoded_shape();
+            }
         };
 
         let mut rendered = Vec::new();
@@ -1295,8 +1523,11 @@ fn read_segment_payload(
     byte_order: ByteOrder,
     seg: &SegmentSlice,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<Vec<u8>>, CodecError> {
-    let payload = &root.window()[seg.payload_start..seg.payload_end];
+    let Some(payload) = root.window().get(seg.payload_start..seg.payload_end) else {
+        return Ok(None);
+    };
     let seg_type = JtSegmentType::from_raw(seg.segment_type);
     if !seg_type.supports_envelope_compression() {
         return Ok(Some(payload.to_vec()));
@@ -1310,15 +1541,27 @@ fn read_segment_payload(
             let Some(compressed_view) = root.child(compressed_start, seg.payload_end) else {
                 return Ok(None);
             };
-            match inflate_segment_payload(ctx, compressed_view, env.algorithm) {
+            match ctx.run_part(|| inflate_segment_payload(ctx, compressed_view, env.algorithm))? {
                 Ok(bytes) => Ok(Some(bytes)),
-                Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+                Err(error @ CodecError::ResourceLimit(_)) => {
+                    given_up.push(ctx.give_up_part(
+                        segment_part(root.window(), seg),
+                        Cause::Undecoded,
+                        error,
+                    )?);
+                    Ok(None)
+                }
                 Err(error) => {
                     losses.push(JtLossCode::ContainerSegmentDecompressFailed.note(format!(
                         "Segment {} ({}) failed decompression: {error}.",
                         seg.ordinal,
                         seg_type.slug()
                     )));
+                    given_up.push(ctx.give_up_part(
+                        segment_part(root.window(), seg),
+                        Cause::Unreadable,
+                        error,
+                    )?);
                     Ok(None)
                 }
             }

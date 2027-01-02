@@ -1394,3 +1394,165 @@ fn damaged_text_wrapped_legacy_section_reports_loss() {
         },
     );
 }
+
+#[test]
+fn indexed_zlib_member_per_expand_refusal_keeps_valid_sibling_stream() {
+    let good_plain = primary_point_stream();
+    let good = zlib_compress(&good_plain);
+    let mut oversized_plain = good_plain.clone();
+    oversized_plain.extend_from_slice(&[0u8; 4096]);
+    let oversized = zlib_compress(&oversized_plain);
+    let cap = u64::try_from(good_plain.len() + 64).unwrap();
+
+    let mut payload = [0u8; 24].to_vec();
+    for (at, word) in [(12, 1_u32), (16, 1), (20, 24)] {
+        payload[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    let first_wrapper = payload.len();
+    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    payload.extend_from_slice(&u32::try_from(oversized.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(&oversized);
+    let second_wrapper = payload.len();
+    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    payload.extend_from_slice(&u32::try_from(good.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(&good);
+    payload[0..4].copy_from_slice(&u32::try_from(first_wrapper).unwrap().to_le_bytes());
+    payload[4..8].copy_from_slice(&u32::try_from(second_wrapper).unwrap().to_le_bytes());
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &file,
+        |policy| {
+            policy.limits.max_decompressed_bytes_per_expand = cap;
+        },
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&file);
+            let container = crate::container::scan_bytes(root.window()).expect("container");
+            let mut losses = Vec::new();
+            let streams = parasolid::extract_streams(ctx, root, &container, &mut losses)
+                .expect("per-expand refusal must isolate only the oversized member");
+            assert_eq!(streams.len(), 1);
+            assert_eq!(streams[0].inflated, good_plain);
+            assert!(ctx.resource_refusal().is_none());
+            assert!(
+                losses
+                    .iter()
+                    .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()),
+                "expected SourceScanBounded loss: {losses:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn blind_zlib_scan_per_expand_refusal_keeps_valid_sibling_stream() {
+    let good_plain = primary_point_stream();
+    let good = zlib_compress(&good_plain);
+    let mut oversized_plain = good_plain.clone();
+    oversized_plain.extend_from_slice(&[0u8; 4096]);
+    let oversized = zlib_compress(&oversized_plain);
+    let cap = u64::try_from(good_plain.len() + 64).unwrap();
+
+    let mut payload = oversized;
+    payload.extend_from_slice(&[0u8; 8]);
+    payload.extend_from_slice(&good);
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &file,
+        |policy| {
+            policy.limits.max_decompressed_bytes_per_expand = cap;
+        },
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&file);
+            let container = crate::container::scan_bytes(root.window()).expect("container");
+            let mut losses = Vec::new();
+            let streams = parasolid::extract_streams(ctx, root, &container, &mut losses)
+                .expect("per-expand refusal in blind scan must not abort valid siblings");
+            assert!(streams.iter().any(|stream| stream.inflated == good_plain));
+            assert!(ctx.resource_refusal().is_none());
+            assert!(
+                losses
+                    .iter()
+                    .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()),
+                "expected SourceScanBounded loss: {losses:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn text_wrapped_legacy_per_expand_refusal_keeps_valid_sibling_stream() {
+    let good_plain = partition_stream();
+    let good = zlib_compress(&good_plain);
+    let mut oversized_plain = good_plain.clone();
+    oversized_plain.extend_from_slice(&[0u8; 4096]);
+    let oversized = zlib_compress(&oversized_plain);
+    let cap = u64::try_from(good_plain.len() + 64).unwrap();
+
+    let mut payload = b"\x0d\x01UGII  4".to_vec();
+    payload.extend_from_slice(&[0xc0, 0xd1, 0xf1, 0xed]);
+    payload.extend(text_header(b"*****\n+"));
+    payload.extend_from_slice(&oversized);
+    payload.extend_from_slice(&[0xc0, 0xd1, 0xf1, 0xed]);
+    payload.extend(text_header(b"**\n"));
+    payload.extend_from_slice(&good);
+    let file = crate::test_support::test_cfb::legacy_cfb_with_ug_payload(&payload);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &file,
+        |policy| {
+            policy.limits.max_decompressed_bytes_per_expand = cap;
+        },
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&file);
+            let decoded = crate::decode::decode(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                root,
+            )
+            .expect("per-expand refusal in text-wrapped legacy section must keep sibling");
+            assert!(decoded
+                .source_fidelity
+                .retained_record("nx:container:parasolid#0")
+                .is_some());
+            assert!(ctx.resource_refusal().is_none());
+            assert!(decoded
+                .body
+                .losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()));
+        },
+    );
+}
+
+#[test]
+fn indexed_zlib_total_decompression_refusal_still_fuses_session() {
+    let good_plain = primary_point_stream();
+    let good = zlib_compress(&good_plain);
+    let mut payload = [0u8; 24].to_vec();
+    for (at, word) in [(12, 1_u32), (16, 1), (20, 24)] {
+        payload[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    let first_wrapper = payload.len();
+    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    payload.extend_from_slice(&u32::try_from(good.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(&good);
+    payload[0..4].copy_from_slice(&u32::try_from(first_wrapper).unwrap().to_le_bytes());
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &file,
+        |policy| {
+            policy.limits.max_decompressed_bytes_total = 32;
+        },
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&file);
+            let container = crate::container::scan_bytes(root.window()).expect("container");
+            let err = parasolid::extract_streams(ctx, root, &container, &mut Vec::new())
+                .expect_err("total decompression refusal must remain session-fatal");
+            assert!(matches!(
+                err,
+                cadmpeg_core::CodecError::ResourceLimit(limit)
+                    if limit.scope == cadmpeg_core::decode::LimitScope::Session
+                        && limit.dimension == cadmpeg_core::decode::ResourceDimension::DecompressedBytes
+            ));
+        },
+    );
+}

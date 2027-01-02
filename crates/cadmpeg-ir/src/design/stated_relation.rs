@@ -681,6 +681,7 @@ where
                     b,
                     along: Some(along.clone()),
                     doubled: doubled.then_some(true),
+                    sides: None,
                     value,
                 }
             }
@@ -758,6 +759,7 @@ where
             b,
             along: Some(along),
             doubled: None,
+            sides: None,
             value,
         },
         None => SketchRelation::Length {

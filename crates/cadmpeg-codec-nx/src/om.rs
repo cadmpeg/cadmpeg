@@ -133,8 +133,12 @@ use pattern::{
     LocatedPatternInstance, PatternAtom, PatternInstance, PatternRow, PatternRows, PatternTerminal,
     PatternValue, PatternWide, PatternWideValues,
 };
+pub(crate) mod materials;
 pub(crate) mod number_token;
+mod object_fields;
+pub(crate) mod occurrences;
 pub(crate) mod scalar;
+pub(crate) mod section_frame;
 pub(crate) mod swp104_state;
 use scalar::{
     LocatedBinary64, PayloadScalarAtom, RepeatedScalar, ShiftedBinary32, ShiftedBinary64,

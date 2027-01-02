@@ -300,6 +300,7 @@ impl Reader<'_> {
                     b,
                     along: Some(along),
                     doubled: doubled.then_some(true),
+                    sides: None,
                     value: value?,
                 })
             }

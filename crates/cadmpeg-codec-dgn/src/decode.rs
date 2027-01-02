@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Top-level dispatch for Bentley `MicroStation` DGN V7 and V8 codecs.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::ledger::StreamLedger;

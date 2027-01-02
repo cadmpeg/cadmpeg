@@ -2,6 +2,8 @@
 //! Bentley `MicroStation` DGN V7 (ISFF) header, TCB, and element-stream reader.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -87,9 +89,11 @@ pub(crate) fn is_v7(prefix: &[u8]) -> bool {
         return false;
     };
     let deleted = (w0 >> 15) & 1 != 0;
-    let complex = (w0 >> 7) & 1 != 0;
-    let etype = w0.to_le_bytes()[1] & 0x7F;
-    if etype != ELEMENT_TYPE_TCB || deleted || complex {
+    let [_, w0_hi] = w0.to_le_bytes();
+    let etype = w0_hi & 0x7F;
+    // ISFF Type 9 TCB headers may set high flag bits in word 0 low byte
+    // (such as 0xC8 on 3D design files); only reject deleted headers.
+    if etype != ELEMENT_TYPE_TCB || deleted {
         return false;
     }
     if !(TCB_MIN_WTF..=TCB_MAX_WTF).contains(&wtf) {
@@ -105,7 +109,8 @@ pub(crate) fn is_v7(prefix: &[u8]) -> bool {
         if next_w0 == EOF_SENTINEL {
             return true;
         }
-        let next_type = next_w0.to_le_bytes()[1] & 0x7F;
+        let [_, next_hi] = next_w0.to_le_bytes();
+        let next_type = next_hi & 0x7F;
         let Some(next_wtf) = tcb_len
             .checked_add(2)
             .and_then(|off| View::u16_le_at(prefix, off))
@@ -157,10 +162,12 @@ pub(crate) struct V7WorkingUnits {
 impl V7WorkingUnits {
     /// Converts a stored element UOR coordinate point into canonical CADIR millimeters.
     pub(crate) fn point_uor_to_mm(&self, uor: [f64; 3]) -> [f64; 3] {
+        let [ux, uy, uz] = uor;
+        let [gx, gy, gz] = self.global_origin_uor;
         [
-            (uor[0] - self.global_origin_uor[0]) * self.mm_per_uor,
-            (uor[1] - self.global_origin_uor[1]) * self.mm_per_uor,
-            (uor[2] - self.global_origin_uor[2]) * self.mm_per_uor,
+            (ux - gx) * self.mm_per_uor,
+            (uy - gy) * self.mm_per_uor,
+            (uz - gz) * self.mm_per_uor,
         ]
     }
 
@@ -261,7 +268,8 @@ pub(crate) fn parse_tcb(root: View<'_>) -> Option<V7Tcb> {
     let wtf = View::u16_le_at(bytes, 2)?;
     let element_len = element_byte_len(wtf)?;
     let tcb = bytes.get(..element_len)?;
-    let level = w0.to_le_bytes()[0] & 0x3F;
+    let [w0_lo, _] = w0.to_le_bytes();
+    let level = w0_lo & 0x3F;
     let dim_flags = *tcb.get(TCB_OFF_DIMENSION_FLAGS)?;
     let dimension = if dim_flags & 0x40 != 0 { 3 } else { 2 };
     let sub_per_master = read_me_u32(tcb, TCB_OFF_SUB_PER_MASTER).unwrap_or(0);
@@ -401,7 +409,8 @@ pub(crate) fn scan_elements(
         }
 
         let deleted = (w0 >> 15) & 1 != 0;
-        let etype = w0.to_le_bytes()[1] & 0x7F;
+        let [_, w0_hi] = w0.to_le_bytes();
+        let etype = w0_hi & 0x7F;
         let Some(next_element_count) = element_count.checked_add(1) else {
             scan_capped = true;
             losses.push(DgnLossCode::BodyScanCapped.note(format!(

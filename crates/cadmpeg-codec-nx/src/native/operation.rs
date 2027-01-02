@@ -3,6 +3,8 @@
 //!
 //! An operation states each operand in the field of its role.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -688,7 +690,7 @@ impl SketchConstraintKind {
                 value: *value,
             },
             ResolvedConstraintKind::Offset { pairs, distance } => {
-                let mut resolved = Vec::with_capacity(pairs.len());
+                let mut resolved = Vec::new();
                 for [src, dst] in pairs {
                     resolved.push([by_oid.get(src)?.clone(), by_oid.get(dst)?.clone()]);
                 }

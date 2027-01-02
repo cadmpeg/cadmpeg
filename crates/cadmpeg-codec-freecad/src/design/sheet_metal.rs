@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchId;
@@ -84,21 +83,19 @@ pub(super) fn is_neutral_factor(name: &str) -> bool {
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadOperation>, CodecError> {
     if is_class(properties, BASE_WALL) {
-        Ok(read_base_wall(ctx, properties, links)?.map(ReadOperation::BaseWall))
+        Ok(read_base_wall(properties, links)?.map(ReadOperation::BaseWall))
     } else if is_class(properties, FOLD) {
-        Ok(read_fold(ctx, properties, links)?.map(ReadOperation::Fold))
+        Ok(read_fold(properties, links)?.map(ReadOperation::Fold))
     } else {
         Ok(None)
     }
 }
 
 fn read_base_wall(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadBaseWall>, CodecError> {
@@ -110,16 +107,15 @@ fn read_base_wall(
         thickness: required!(length("Thickness")?),
         radius: required!(length("Radius")?),
         length: required!(length("Length")?),
-        mid_plane: required!(bool_property(ctx, properties, "MidPlane")?),
-        reverse: required!(bool_property(ctx, properties, "Reverse")?),
+        mid_plane: required!(bool_property(properties, "MidPlane")),
+        reverse: required!(bool_property(properties, "Reverse")),
         has_base: property(properties, "BaseFeature")
             .is_some_and(|base| base.links().iter().any(|link| nonempty_link(link.as_ref()))),
-        native: native_parameters(ctx, properties)?,
+        native: native_parameters(properties),
     }))
 }
 
 fn read_fold(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadFold>, CodecError> {
@@ -139,9 +135,9 @@ fn read_fold(
             scalar_named(properties, "radius").and_then(PositiveLength::from_assigned_real)
         ),
         neutral_factor: required!(scalar_named(properties, NEUTRAL_FACTOR)),
-        unfold: required!(bool_property(ctx, properties, "unfold")?),
+        unfold: required!(bool_property(properties, "unfold")),
         refold: None,
-        native: native_parameters(ctx, properties)?,
+        native: native_parameters(properties),
     }))
 }
 

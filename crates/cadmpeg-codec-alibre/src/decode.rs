@@ -11,7 +11,6 @@ use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_asm::sab;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
-use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::changes::projection::project_layer;
@@ -26,11 +25,14 @@ use cadmpeg_ir::SourceMeta;
 
 use crate::autograph::Autograph;
 use crate::container::{
-    AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, HOLE_STREAM, LIGHT_CONFIGURATION_STREAM,
-    PARAMETER_STREAM, PROPERTIES_STREAM, SAB_STREAM, STEP_STREAM, VERSION_STREAM,
+    readable_part, AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, HOLE_STREAM,
+    LIGHT_CONFIGURATION_STREAM, PARAMETER_STREAM, PROPERTIES_STREAM, SAB_STREAM, STEP_STREAM,
+    VERSION_STREAM,
 };
 use crate::dialect::registry_ids::FORMAT;
-use crate::dialect::{classify, kernel_stream, Classification, KernelStream};
+use crate::dialect::{
+    classify, classify_part_unopened, kernel_stream, Classification, KernelStream,
+};
 use crate::history::History;
 use crate::loss::AlibreLossCode;
 use crate::parameter_stream::is_carried;
@@ -44,6 +46,41 @@ use cadmpeg_asm::units::LEN_TO_MM as HEADER_SCALE_TO_MM;
 
 const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
 
+fn error_reason(error: &CodecError) -> String {
+    match error {
+        CodecError::Malformed(reason) => reason.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn give_up_sab_stream(
+    ctx: &DecodeContext<'_>,
+    sab_stream: &cadmpeg_ir::StreamName,
+    bytes: &[u8],
+    error: CodecError,
+) -> Result<GivenUpPart, CodecError> {
+    let part = Part::at(FORMAT, "sab-stream", 0, bytes, [ArenaClass::Model])
+        .in_stream(sab_stream.clone())
+        .digest_only()
+        .costing("part B-rep geometry is not decoded");
+    let cause = Cause::Unreadable.of(&error);
+    ctx.give_up_part(part, cause, error)
+}
+
+fn give_up_step_stream(
+    ctx: &DecodeContext<'_>,
+    step_stream: &cadmpeg_ir::StreamName,
+    bytes: &[u8],
+    error: CodecError,
+) -> Result<GivenUpPart, CodecError> {
+    let part = Part::at(FORMAT, "step-stream", 0, bytes, [ArenaClass::Design])
+        .in_stream(step_stream.clone())
+        .digest_only()
+        .costing("feature history and STEP document metadata are not decoded");
+    let cause = Cause::Unreadable.of(&error);
+    ctx.give_up_part(part, cause, error)
+}
+
 pub(crate) fn decode_part<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
@@ -52,11 +89,26 @@ pub(crate) fn decode_part<'a>(
     facts: &mut crate::nested::Facts,
 ) -> Result<Decoded, CodecError> {
     let digest = Sha256Digest::digest(root.window());
-    let sab = container.stream(ctx, SAB_STREAM)?;
-    let bytes = sab.window();
-    let kernel = kernel_stream(bytes);
-    let classification = classify(bytes, kernel.as_ref());
     let mut losses = container.deviation_losses();
+    let mut given_up = Vec::new();
+    let sab_stream = cadmpeg_ir::stream_name!("alibre:").with_suffix(SAB_STREAM);
+    let step_stream = cadmpeg_ir::stream_name!("alibre:").with_suffix(STEP_STREAM);
+
+    let sab = match ctx.run_part(|| container.stream(ctx, SAB_STREAM))? {
+        Ok(sab) => Some(sab),
+        Err(error) => {
+            if ctx.container_only() {
+                return Err(error);
+            }
+            given_up.push(give_up_sab_stream(ctx, &sab_stream, &[], error)?);
+            None
+        }
+    };
+    let kernel = sab.as_ref().and_then(|sab| kernel_stream(sab.window()));
+    let classification = match sab {
+        Some(sab) => classify(sab.window(), kernel.as_ref()),
+        None => classify_part_unopened(),
+    };
 
     if ctx.container_only() {
         losses.extend(classification.kernel_loss());
@@ -73,70 +125,91 @@ pub(crate) fn decode_part<'a>(
         });
     }
 
-    if kernel.is_none() && !cadmpeg_asm::acis_header::has_acis_magic(bytes) {
-        let message = "the SAB_DATA stream is not an ACIS binary stream";
-        return Err(CodecError::UnsupportedDialect {
-            dialects: Box::new(classification.layers()?),
-            message: message.into(),
-        });
-    }
-    let stream = cadmpeg_ir::stream_name!("alibre:").with_suffix(SAB_STREAM);
-    let framed = match &kernel {
-        Some(kernel) => ctx.run_part(|| decode_kernel_stream(ctx, bytes, kernel))?,
-        None => Err(CodecError::malformed(
-            "the SAB_DATA header does not give the start of the record stream",
-        )),
-    };
-    let (brep, withheld) = match framed {
-        Ok((mut brep, removed, unread_tail)) => {
-            let withheld = std::mem::take(&mut brep.withheld)
-                .iter()
-                .map(|record| {
-                    let part = record.part(FORMAT).in_stream(stream.clone());
-                    ctx.give_up_part(part, record.cause, record.error())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            losses.extend(
-                removed
-                    .loss_text()
-                    .map(|text| AlibreLossCode::SourceRecordExtensionsUnprojected.note(text)),
-            );
-            losses.extend(unread_tail.map(|text| AlibreLossCode::SourceRecordsUnread.note(text)));
-            (brep, withheld)
-        }
-        Err(error) => {
-            let part =
-                Part::new(FORMAT, "kernel stream", sab, [ArenaClass::Model]).in_stream(stream);
-            let given_up = ctx.give_up_part(part, Cause::Unreadable.of(&error), error)?;
-            (AsmBrep::default(), vec![given_up])
-        }
-    };
+    let brep =
+        match (&sab, &kernel) {
+            (Some(sab), None) if !cadmpeg_asm::acis_header::has_acis_magic(sab.window()) => {
+                let message = "the SAB_DATA stream is not an ACIS binary stream";
+                return Err(CodecError::UnsupportedDialect {
+                    dialects: Box::new(classification.layers()?),
+                    message: message.into(),
+                });
+            }
+            (Some(sab), None) => {
+                let error = CodecError::malformed(
+                    "the SAB_DATA header does not give the start of the record stream",
+                );
+                given_up.push(give_up_sab_stream(ctx, &sab_stream, sab.window(), error)?);
+                None
+            }
+            (Some(sab), Some(kernel)) => {
+                let bytes = sab.window();
+                match ctx.run_part(|| decode_kernel_stream(ctx, bytes, kernel))? {
+                    Ok((mut brep, removed, unread_tail)) => {
+                        for record in std::mem::take(&mut brep.withheld) {
+                            let part = record.part(FORMAT).in_stream(sab_stream.clone());
+                            given_up.push(ctx.give_up_part(part, record.cause, record.error())?);
+                        }
+                        losses.extend(removed.loss_text().map(|text| {
+                            AlibreLossCode::SourceRecordExtensionsUnprojected.note(text)
+                        }));
+                        losses.extend(
+                            unread_tail.map(|text| AlibreLossCode::SourceRecordsUnread.note(text)),
+                        );
+                        Some(brep)
+                    }
+                    Err(error) => {
+                        given_up.push(give_up_sab_stream(ctx, &sab_stream, bytes, error)?);
+                        None
+                    }
+                }
+            }
+            (None, _) => None,
+        };
     let undecoded_at = losses.len();
-    let step = container.stream(ctx, STEP_STREAM)?;
-    let parsed_part = match crate::part21::parse(ctx, step.window()) {
-        Ok(part) => {
-            if let Some(message) = part.unread.message() {
-                losses.push(AlibreLossCode::HistoryRecordUnread.note(message));
-            }
-            if let Some(message) = part.rounded_message() {
-                losses.push(AlibreLossCode::HistoryIntegerRounded.note(message));
-            }
-            facts.configurations = crate::configurations::stated(&part);
-            if facts.wants_elements {
-                facts.elements.datums = crate::assembly::datums(&part);
-            }
-            Some(part)
-        }
-        Err(CodecError::Malformed(reason)) => {
+    let step = match ctx.run_part(|| container.stream(ctx, STEP_STREAM))? {
+        Ok(step) => Some(step),
+        Err(error) => {
+            let reason = error_reason(&error);
             losses.push(AlibreLossCode::HistoryStreamUnread.note(format!(
                 "the STEP_DATA stream is not read as a feature history: {reason}"
             )));
+            given_up.push(give_up_step_stream(ctx, &step_stream, &[], error)?);
             None
         }
-        Err(error) => return Err(error),
     };
-    let history = match parsed_part.as_ref() {
-        Some(part) => match crate::history::read(part) {
+    let parsed_part = match step.as_ref() {
+        Some(step) => match ctx.run_part(|| crate::part21::parse(ctx, step.window()))? {
+            Ok(part) => {
+                if let Some(message) = part.unread.message() {
+                    losses.push(AlibreLossCode::HistoryRecordUnread.note(message));
+                }
+                if let Some(message) = part.rounded_message() {
+                    losses.push(AlibreLossCode::HistoryIntegerRounded.note(message));
+                }
+                facts.configurations = crate::configurations::stated(&part);
+                if facts.wants_elements {
+                    facts.elements.datums = crate::assembly::datums(&part);
+                }
+                Some(part)
+            }
+            Err(error) => {
+                let reason = error_reason(&error);
+                losses.push(AlibreLossCode::HistoryStreamUnread.note(format!(
+                    "the STEP_DATA stream is not read as a feature history: {reason}"
+                )));
+                given_up.push(give_up_step_stream(
+                    ctx,
+                    &step_stream,
+                    step.window(),
+                    error,
+                )?);
+                None
+            }
+        },
+        None => None,
+    };
+    let history = match (step.as_ref(), parsed_part.as_ref()) {
+        (Some(step), Some(part)) => match ctx.run_part(|| crate::history::read(part))? {
             Ok(Some(history)) => Some(history),
             Ok(None) => {
                 losses.push(AlibreLossCode::HistoryStreamUnread.note(
@@ -144,18 +217,24 @@ pub(crate) fn decode_part<'a>(
                 ));
                 None
             }
-            Err(CodecError::Malformed(reason)) => {
+            Err(error) => {
+                let reason = error_reason(&error);
                 losses.push(AlibreLossCode::HistoryStreamUnread.note(format!(
                     "the STEP_DATA stream is not read as a feature history: {reason}"
                 )));
+                given_up.push(give_up_step_stream(
+                    ctx,
+                    &step_stream,
+                    step.window(),
+                    error,
+                )?);
                 None
             }
-            Err(error) => return Err(error),
         },
-        None => None,
+        _ => None,
     };
-    let own_version =
-        readable(container.stream(ctx, VERSION_STREAM))?.and_then(crate::references::version);
+    let own_version = readable_part(ctx, || container.stream(ctx, VERSION_STREAM))?
+        .and_then(crate::references::version);
     let expected_version_kind = if history
         .as_ref()
         .is_some_and(|h| h.parameters.iter().any(|p| p.name == "AD_Thickness"))
@@ -169,17 +248,21 @@ pub(crate) fn decode_part<'a>(
         .is_some_and(|record| record.is_carried_version(expected_version_kind));
     let prop_meta = parsed_part
         .as_ref()
-        .zip(readable(container.stream(ctx, PROPERTIES_STREAM))?)
+        .zip(readable_part(ctx, || {
+            container.stream(ctx, PROPERTIES_STREAM)
+        })?)
         .and_then(|(part, stream)| crate::properties::read_and_verify(stream, part, true));
     let light_config_carried = parsed_part
         .as_ref()
-        .zip(readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?)
+        .zip(readable_part(ctx, || {
+            container.stream(ctx, LIGHT_CONFIGURATION_STREAM)
+        })?)
         .is_some_and(|(part, stream)| {
             crate::light_config::is_carried(stream, part, DocumentKind::Part)
         });
     let hole_carried = history
         .as_ref()
-        .zip(readable(container.stream(ctx, HOLE_STREAM))?)
+        .zip(readable_part(ctx, || container.stream(ctx, HOLE_STREAM))?)
         .is_some_and(|(history, stream)| crate::hole_stream::is_carried(stream, history));
     let step_props = parsed_part
         .as_ref()
@@ -205,14 +288,21 @@ pub(crate) fn decode_part<'a>(
             .map(crate::presentation::read)
             .unwrap_or_default(),
     };
-    let autograph = readable(container.stream(ctx, AUTOGRAPH_STREAM))?.and_then(Autograph::parse);
+    let autograph =
+        readable_part(ctx, || container.stream(ctx, AUTOGRAPH_STREAM))?.and_then(Autograph::parse);
     let autograph_read = autograph.as_ref().is_some_and(|read| read.complete);
     let face_source = facts.wants_elements.then(|| autograph.clone()).flatten();
     let mut decoded = from_kernel(
         ctx,
         token,
         classification,
-        (kernel.as_ref(), brep),
+        KernelInput {
+            kernel: kernel.as_ref(),
+            brep,
+            sab_bytes: sab.as_ref().map(|view| view.window()),
+            sab_stream: &sab_stream,
+            given_up: &mut given_up,
+        },
         losses,
         digest,
         (
@@ -225,7 +315,7 @@ pub(crate) fn decode_part<'a>(
         facts.elements.datums.extend(faces.datums);
         facts.elements.refused = faces.refused;
     }
-    let parameters_carried = readable(container.stream(ctx, PARAMETER_STREAM))?
+    let parameters_carried = readable_part(ctx, || container.stream(ctx, PARAMETER_STREAM))?
         .is_some_and(|stream| is_carried(stream, &decoded.ir.design.parameters));
     let carried: Vec<&str> = [
         (AUTOGRAPH_STREAM, autograph_read),
@@ -238,11 +328,11 @@ pub(crate) fn decode_part<'a>(
     .into_iter()
     .filter_map(|(stream, carried)| carried.then_some(stream))
     .collect();
-    if let Some(note) = container.undecoded_streams_loss(ctx, &carried) {
+    if let Some(note) = container.undecoded_streams_loss(ctx, &carried)? {
         decoded.body.losses.insert(undecoded_at, note);
     }
     GivenUpPart::commit_all(
-        withheld,
+        given_up,
         ctx,
         &mut decoded.ir,
         &mut decoded.source_fidelity,
@@ -326,18 +416,33 @@ struct PartDocumentMeta {
     settings: Settings,
 }
 
+struct KernelInput<'a> {
+    kernel: Option<&'a KernelStream>,
+    brep: Option<AsmBrep>,
+    sab_bytes: Option<&'a [u8]>,
+    sab_stream: &'a cadmpeg_ir::StreamName,
+    given_up: &'a mut Vec<GivenUpPart>,
+}
+
 fn from_kernel(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     classification: Classification,
-    (kernel, brep): (Option<&KernelStream>, AsmBrep),
+    KernelInput {
+        kernel,
+        brep,
+        sab_bytes,
+        sab_stream,
+        given_up,
+    }: KernelInput<'_>,
     mut losses: Vec<LossNote>,
     digest: Sha256Digest,
     (history, doc_meta): (Option<(&History, Option<Autograph>)>, PartDocumentMeta),
 ) -> Result<Decoded, CodecError> {
     losses.extend(classification.kernel_loss());
     let mut ir = new_ir_with_attributes(classification, kernel, doc_meta.attributes)?;
-    if let Some(header) = kernel.map(|kernel| &kernel.header.metadata) {
+    if let Some(kernel) = kernel {
+        let header = &kernel.header.metadata;
         if let Some(scale) = header.scale {
             if !cadmpeg_ir::design::units::UnitSymbol::Cm.matches_canonical_scale(
                 scale,
@@ -361,25 +466,55 @@ fn from_kernel(
             )));
         }
     }
-    let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, brep)?;
-    let geometry_transferred = ir.has_transferred_geometry();
-    if !geometry_transferred && kernel.is_some() {
-        losses.push(
-            AlibreLossCode::GeometryFramedWithoutCarriers
-                .note("the stream framed but its records decoded no geometry carriers"),
-        );
-    }
-    losses.extend(settle_losses(
-        remainder.losses(),
-        &ir.geometry.procedural_curves,
-        kernel_loss,
-    ));
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-    coverage.record(crate::coverage::UNKNOWN_RECORDS, remainder.unknowns.len());
-    coverage.record(
-        crate::coverage::UNKNOWN_SURFACE_FACES,
-        remainder.stats.unknown_surface_faces(),
-    );
+    let mut annotations = AnnotationBuilder::new();
+    let mut pending_unknowns = None;
+    let geometry_transferred = match brep {
+        Some(brep) => {
+            let base_source = ir.source.clone();
+            let base_tolerances = ir.tolerances;
+            match ctx.run_part(|| transfer_into_ir(ctx, &mut ir, token, brep))? {
+                Ok((_, remainder)) => {
+                    let geometry_transferred = ir.has_transferred_geometry();
+                    if !geometry_transferred {
+                        losses.push(AlibreLossCode::GeometryFramedWithoutCarriers.note(
+                            "the stream framed but its records decoded no geometry carriers",
+                        ));
+                    }
+                    losses.extend(settle_losses(
+                        remainder.losses(),
+                        &ir.geometry.procedural_curves,
+                        kernel_loss,
+                    ));
+                    coverage.record(crate::coverage::UNKNOWN_RECORDS, remainder.unknowns.len());
+                    coverage.record(
+                        crate::coverage::UNKNOWN_SURFACE_FACES,
+                        remainder.stats.unknown_surface_faces(),
+                    );
+                    annotate(&mut annotations, &remainder.annotation_records, |stream| {
+                        cadmpeg_ir::stream_name!("alibre:").with_suffix(stream)
+                    })?;
+                    pending_unknowns = Some((remainder.unknowns, remainder.retained_kinds));
+                    geometry_transferred
+                }
+                Err(error) => {
+                    ir = match base_source {
+                        Some(source) => CadIr::decoded(source),
+                        None => CadIr::empty(),
+                    };
+                    ir.tolerances = base_tolerances;
+                    given_up.push(give_up_sab_stream(
+                        ctx,
+                        sab_stream,
+                        sab_bytes.unwrap_or(&[]),
+                        error,
+                    )?);
+                    false
+                }
+            }
+        }
+        None => false,
+    };
     let mut body = {
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -389,20 +524,18 @@ fn from_kernel(
         body.losses = losses;
         body
     };
-    let mut annotations = AnnotationBuilder::new();
-    annotate(&mut annotations, &remainder.annotation_records, |stream| {
-        cadmpeg_ir::stream_name!("alibre:").with_suffix(stream)
-    })?;
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::with_annotations(annotations.build(), digest);
-    retain_records(
-        ctx,
-        &mut ir,
-        &mut source_fidelity,
-        FORMAT,
-        remainder.unknowns,
-        &remainder.retained_kinds,
-    )?;
+    if let Some((unknowns, retained_kinds)) = pending_unknowns {
+        retain_records(
+            ctx,
+            &mut ir,
+            &mut source_fidelity,
+            FORMAT,
+            unknowns,
+            &retained_kinds,
+        )?;
+    }
     let root = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
         cadmpeg_ir::identity_key!("root"),
