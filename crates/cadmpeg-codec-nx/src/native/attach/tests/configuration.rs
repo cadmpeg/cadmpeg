@@ -796,7 +796,14 @@ fn absorbed_hole_members_and_writers_credit_the_owning_hole_package() {
     let mut history = crate::native::operation::History::default();
     history.results.push(pkg_result);
     history.results.push(other_result);
-    crate::decode::design_v11::results::state(&ir, &history, &mut design, &mut losses);
+    crate::decode::design_v11::results::state(
+        &ir,
+        &history,
+        &mut design,
+        &std::collections::BTreeSet::new(),
+        &mut losses,
+    )
+    .unwrap();
     assert!(losses.is_empty(), "unexpected losses: {losses:?}");
     for xmt in [100, 101] {
         let key = EntityRef::Face(FaceId::mint(format!("nx:s0:face#{xmt}")).unwrap());

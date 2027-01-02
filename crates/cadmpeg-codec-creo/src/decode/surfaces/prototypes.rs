@@ -820,7 +820,7 @@ fn owns_spline_row(
 }
 
 /// The records of a section, with offsets from the section start.
-fn relative_records<T: Clone>(
+pub(super) fn relative_records<T: Clone>(
     records: &[T],
     section: &crate::container::Section,
     offset: impl Fn(&T) -> usize,

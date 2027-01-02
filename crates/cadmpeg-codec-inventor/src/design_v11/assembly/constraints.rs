@@ -26,7 +26,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
@@ -408,10 +408,10 @@ fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejec
                 "a path step has no identifier",
             )
         })?;
-        steps.push(PathStep::new(StepRef::Native(NativeName {
-            codec: cadmpeg_ir::codec_id!("inventor"),
-            value: NativeNameValue::Text(text),
-        })));
+        steps.push(PathStep::new(StepRef::Native(NativeName::text(
+            cadmpeg_ir::codec_id!("inventor"),
+            text,
+        ))));
     }
     Ok(PickContext::Occurrence(OccurrencePath(steps)))
 }
@@ -441,10 +441,8 @@ fn pick_selection(side: &ConstraintSide<'_>, context: &PickContext) -> OrderedSe
     );
     let pick = Picked {
         context: Some(context.clone()),
-        native: NonBlankString::new(native).map(|text| NativeName {
-            codec: cadmpeg_ir::codec_id!("inventor"),
-            value: NativeNameValue::Text(text),
-        }),
+        native: NonBlankString::new(native)
+            .map(|text| NativeName::text(cadmpeg_ir::codec_id!("inventor"), text)),
         ..Picked::new(PickTarget::Native { within: None })
     };
     OrderedSelection::one(Anchor::Current, pick)
@@ -994,10 +992,7 @@ fn placed_norm(vector: [f64; 3]) -> Option<f64> {
 
 fn wrong_sense(of: &str, first: UnitVector3, second: UnitVector3, wanted: Sense) -> Failure {
     let held = first.as_raw().dot(*second.as_raw());
-    let wanted = match wanted {
-        Sense::Forward => 1.0,
-        Sense::Reversed => -1.0,
-    };
+    let wanted = wanted.sign();
     not_satisfied(format!(
         "the placed {of} have dot product {held:.6}, the constraint states {wanted:.1}"
     ))

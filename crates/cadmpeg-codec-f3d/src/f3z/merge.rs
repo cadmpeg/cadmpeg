@@ -659,12 +659,17 @@ impl MergeSession<'_, '_> {
             }
             Some(ClassifiedMember::Unreadable(_)) => return Ok(None),
             Some(ClassifiedMember::Scanned { .. }) => {
-                match self
-                    .session
-                    .take_member(self.ctx, names.path, self.decoded, self.design)
-                {
+                match self.ctx.run_part(|| {
+                    self.session
+                        .take_member(self.ctx, names.path, self.decoded, self.design)
+                })? {
                     Ok(member) => return Ok(Some(member)),
-                    Err(error) if error.is_fatal() => return Err(error),
+                    Err(
+                        error @ CodecError::ResourceLimit(cadmpeg_core::decode::ResourceLimit {
+                            dimension: cadmpeg_core::decode::ResourceDimension::RecursionDepth,
+                            ..
+                        }),
+                    ) => return Err(error),
                     Err(error) => self.scan.give_up_entry(
                         self.ctx,
                         names.path,

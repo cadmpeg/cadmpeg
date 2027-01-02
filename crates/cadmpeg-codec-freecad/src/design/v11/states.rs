@@ -745,8 +745,7 @@ fn name_occurrence(
     let Some(text) = NonBlankString::new(mapped) else {
         return Ok(());
     };
-    let native =
-        crate::facts::native_name_from(cadmpeg_ir::design::names::NativeNameValue::Text(text));
+    let native = crate::facts::native_text_name(text);
     let entity = mint_entity(occurrence.indexed_name, id)?;
     entries.entry(entity).or_insert(NameEntry {
         native: Some(native),

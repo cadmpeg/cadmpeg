@@ -1047,7 +1047,7 @@ mod tests {
     use super::{piece_owners, PieceBox, PieceNumbers};
     use crate::carchive::reader::WalkedFaceHop;
     use cadmpeg_core::text::NonBlankString;
-    use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+    use cadmpeg_ir::design::names::NativeName;
     use cadmpeg_ir::design::selection::{PickTarget, Picked};
 
     /// The owners of pieces, each with its number and the lists of its faces,
@@ -1092,12 +1092,10 @@ mod tests {
         };
         let target = |fid| {
             let mut target = Picked::new(PickTarget::Native { within: None });
-            target.native = Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("sldprt"),
-                value: NativeNameValue::Text(
-                    NonBlankString::new(super::super::picks::identity_text(&hop(fid))).unwrap(),
-                ),
-            });
+            target.native = Some(NativeName::text(
+                cadmpeg_ir::codec_id!("sldprt"),
+                NonBlankString::new(super::super::picks::identity_text(&hop(fid))).unwrap(),
+            ));
             target
         };
         let mut listed = Picked::new(PickTarget::Native { within: None });

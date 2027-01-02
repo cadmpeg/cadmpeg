@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The material that a link's view provider sets over the linked object.
 
+use crate::property_type::{BOOL_LIST_TAG, BOOL_TAG, MATERIAL_TAG};
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
@@ -44,7 +45,7 @@ pub(crate) fn project(
         let Some(switch) = typed(stored, "OverrideMaterial", "App::PropertyBool") else {
             continue;
         };
-        if value(switch, "Bool").and_then(property_bool_word) != Some(true) {
+        if value(switch, BOOL_TAG).and_then(property_bool_word) != Some(true) {
             continue;
         }
         let mut withhold = |reason: &str| {
@@ -68,7 +69,7 @@ pub(crate) fn project(
                 let element = property
                     .values
                     .first()
-                    .filter(|value| value.tag == "PropertyMaterial")?;
+                    .filter(|value| value.tag == MATERIAL_TAG)?;
                 Some((
                     property,
                     MaterialElement::from_attributes(
@@ -148,7 +149,7 @@ fn charge_element_overrides(
     stored: &HashMap<&str, &GuiPropertyRecord>,
 ) {
     let materials = typed(stored, "OverrideMaterialList", "App::PropertyBoolList")
-        .filter(|property| value(property, "BoolList").is_some_and(|bits| bits.contains('1')));
+        .filter(|property| value(property, BOOL_LIST_TAG).is_some_and(|bits| bits.contains('1')));
     let colors = typed(stored, "OverrideColorList", "App::PropertyColorList")
         .filter(|property| !property.side_entries.is_empty());
     for property in [materials, colors].into_iter().flatten() {

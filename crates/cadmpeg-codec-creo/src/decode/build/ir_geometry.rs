@@ -46,6 +46,7 @@ use super::super::surfaces::prototypes::{
     transfer_first_instance_prototype_surfaces, transfer_legacy_ascii_surface_carriers,
     transfer_positional_spline_replays,
 };
+use super::super::surfaces::tab_cyl_rows::transfer_tab_cyl_control_point_rows;
 use super::super::surfaces::transfer_curves::{
     transfer_carrier_intersection_curves, transfer_nurbs_boundary_curves,
 };
@@ -151,6 +152,15 @@ pub(super) fn transfer_and_record_scanned_geometry(
         source_carriers,
     )?
     .checked_add(transfer_tabulated_cylinder_dum_array_prototypes(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        transfer_losses,
+        source_carriers,
+    )?)
+    .ok_or_else(|| CodecError::malformed("tabulated cylinder surface count overflows"))?
+    .checked_add(transfer_tab_cyl_control_point_rows(
         ctx,
         scan,
         ir,

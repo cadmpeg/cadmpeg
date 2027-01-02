@@ -3,7 +3,6 @@
 //! is not the one that their stored occurrences show.
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::product_state::{self, documents, Extent};
 
@@ -169,14 +168,13 @@ fn a_state_that_the_document_states_in_part_shows_its_base_values_with_a_loss() 
         .into_iter()
         .find(|stated| stated.name == "suppressed by the active configuration")
         .expect("the document");
-    for configuration in &mut stated.ir.design.configurations {
-        configuration.unstated = Some(Unstated::Members);
-    }
+    product_state::mark(&mut stated.ir, "open");
     let (extents, codes) = written(&stated.ir);
     let [(_, base)] = stated.named.as_slice() else {
         panic!("the state without overrides")
     };
     assert_eq!(extents, product_state::extents(base));
-    assert!(codes.contains(&"state.unresolved".to_owned()));
+    let open = codes.iter().filter(|code| *code == "state.unresolved");
+    assert_eq!(open.count(), 1);
     assert!(!codes.contains(&"component.absent".to_owned()));
 }

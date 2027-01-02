@@ -52,11 +52,7 @@ pub(super) fn read(
         super::singular_operand(properties, name).map(|property| links.selection(property))
     };
     let operands = if kind == "PartDesign::Boolean" {
-        let group = required!(crate::native::property(properties, "Group"));
-        if group.links().is_empty() {
-            return Ok(None);
-        }
-        let mut tools = links.selection(group);
+        let mut tools = required!(read_selection(properties, links, "Group", 1..));
         let target = if crate::native::property(properties, "BaseFeature").is_some_and(|property| {
             property
                 .links()
@@ -67,9 +63,10 @@ pub(super) fn read(
         } else {
             let last = required!(tools.links.pop());
             let index = tools.links.len();
-            tools.property = format!("{}:links:0..{index}", group.id);
+            let group = std::mem::take(&mut tools.property);
+            tools.property = format!("{group}:links:0..{index}");
             ReadSelection {
-                property: format!("{}:link:{index}", group.id),
+                property: format!("{group}:link:{index}"),
                 links: vec![last],
             }
         };

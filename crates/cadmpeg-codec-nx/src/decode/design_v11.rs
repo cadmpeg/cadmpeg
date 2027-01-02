@@ -177,7 +177,7 @@ fn state(
         scope.roots.push(container.id().clone());
         scope.current = current;
         design.containers.push(container);
-        results::state(ir, history, design, losses);
+        results::state(ir, history, design, &scope.unproduced, losses)?;
     }
     design.scopes.push(scope);
     design.features.extend(features);

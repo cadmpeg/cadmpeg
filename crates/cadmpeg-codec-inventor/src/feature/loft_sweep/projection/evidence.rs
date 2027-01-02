@@ -498,10 +498,6 @@ fn is_parallel(left: Vector3, right: Vector3) -> bool {
     left.cross(right).norm() <= EPS_SWEEP_AXIS * left.norm() * right.norm()
 }
 
-fn is_perpendicular(left: Vector3, right: Vector3) -> bool {
-    left.dot(right).abs() <= EPS_SWEEP_AXIS * left.norm() * right.norm()
-}
-
 fn on_plane(plane: &PlaneSurface, point: Point3) -> bool {
     let normal = *plane.frame().axis().as_raw();
     point.vector_from(plane.origin().get()).dot(normal).abs() <= EPS_SWEEP_PATH_MM
@@ -530,8 +526,8 @@ fn surface_of_pair(section: SweepCurve, path: SweepCurve, surface: &SolvedSurfac
             let onward = to.vector_from(from);
             let normal = *plane.frame().axis().as_raw();
             !is_parallel(along, onward)
-                && is_perpendicular(normal, along)
-                && is_perpendicular(normal, onward)
+                && normal.is_perpendicular_to(along, EPS_SWEEP_AXIS)
+                && normal.is_perpendicular_to(onward, EPS_SWEEP_AXIS)
                 && on_plane(plane, start)
                 && on_plane(plane, end)
         }
@@ -540,7 +536,7 @@ fn surface_of_pair(section: SweepCurve, path: SweepCurve, surface: &SolvedSurfac
             match surface {
                 SolvedSurfaceGeometry::Plane(plane) => {
                     is_parallel(*plane.frame().axis().as_raw(), normal)
-                        && is_perpendicular(normal, along)
+                        && normal.is_perpendicular_to(along, EPS_SWEEP_AXIS)
                         && on_plane(plane, start)
                         && on_plane(plane, end)
                 }
@@ -675,7 +671,7 @@ fn torus_about(
     let height = center.vector_from(pivot).dot(unit);
     let foot = pivot.translated(unit, height);
     is_parallel(*torus.frame().axis().as_raw(), axis)
-        && is_perpendicular(plane_normal, axis)
+        && plane_normal.is_perpendicular_to(axis, EPS_SWEEP_AXIS)
         && same_point_within(torus.center().get(), foot, EPS_SWEEP_PATH_MM)
         && (torus.minor_radius().get().abs() - radius).abs() <= EPS_SWEEP_RADIUS_MM
         && (torus.major_radius().get() - distance_to_line(center, pivot, axis)).abs()
