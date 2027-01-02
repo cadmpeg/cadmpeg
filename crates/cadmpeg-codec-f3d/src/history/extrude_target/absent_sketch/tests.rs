@@ -261,6 +261,8 @@ struct Case {
     cached_faces: Option<usize>,
     is_foreign: bool,
     is_turned: bool,
+    /// The state after the step, and the state before it.
+    states: [i64; 2],
     /// The stored place of the component at the pick.
     place: Option<[[f64; 4]; 4]>,
 }
@@ -277,6 +279,7 @@ impl Case {
             cached_faces: None,
             is_foreign: false,
             is_turned: false,
+            states: [2, 1],
             place: None,
         }
     }
@@ -305,8 +308,8 @@ impl Case {
             &format!("{STREAM}:design-parameter-scope#{}", self.record),
             DesignFeatureKind::Extrude,
             self.record,
-            Some(2),
-            Some(1),
+            Some(self.states[0]),
+            Some(self.states[1]),
         );
         let DesignScopePayloadMut::Extrude(payload) = scope.payload_mut() else {
             panic!("an Extrude scope")
@@ -335,20 +338,30 @@ impl Case {
     }
 }
 
-/// The history of one step from `before` to `after`. A slot that both states
-/// hold with other loops has another record in each.
-fn step_history(before: &[Face], after: &[Face]) -> AsmHistory {
-    let state = |state_id: i64, faces: &[Face], other: &[Face]| {
+/// The history of the steps between `states`, in order. A slot that several
+/// states hold with other loops has one record for each form of its loops.
+fn step_history(states: &[&[Face]]) -> AsmHistory {
+    let state = |state_id: i64, faces: &[Face]| {
         let versions = faces
             .iter()
             .filter(|(slot, _, _, loops)| {
-                other
+                states
                     .iter()
+                    .flat_map(|other| other.iter())
                     .any(|(held, _, _, rings)| held == slot && rings != loops)
             })
-            .map(|(slot, ..)| AsmEntityVersion {
-                entity_ref: *slot,
-                record_ref: state_id * 1_000 + slot,
+            .map(|(slot, _, _, loops)| {
+                let first = (1..)
+                    .zip(states)
+                    .find(|(_, held)| {
+                        held.iter()
+                            .any(|(other, _, _, rings)| other == slot && rings == loops)
+                    })
+                    .map_or(state_id, |(first, _)| first);
+                AsmEntityVersion {
+                    entity_ref: *slot,
+                    record_ref: first * 1_000 + slot,
+                }
             })
             .collect();
         (
@@ -361,17 +374,20 @@ fn step_history(before: &[Face], after: &[Face]) -> AsmHistory {
             versions,
         )
     };
-    history(
-        "synthetic:test:history".into(),
-        0,
-        None,
-        false,
-        vec![state(2, after, before), state(1, before, after)],
-    )
+    let mut held = (1..)
+        .zip(states)
+        .map(|(id, &faces)| state(id, faces))
+        .collect::<Vec<_>>();
+    held.reverse();
+    history("synthetic:test:history".into(), 0, None, false, held)
 }
 
 fn read_all(cases: &[Case], before: &[Face], after: &[Face]) -> Vec<CapProfile> {
-    let history = step_history(before, after);
+    read_states(cases, &[before, after])
+}
+
+fn read_states(cases: &[Case], states: &[&[Face]]) -> Vec<CapProfile> {
+    let history = step_history(states);
     let scopes = cases.iter().map(Case::scope).collect::<Vec<_>>();
     let extrusions = cases
         .iter()
@@ -1322,6 +1338,66 @@ fn equal_rings_of_one_sketch_share_one_profile() {
     let mut other = taker(-4.0);
     other.groups[0].region[0].entries[2].entry_fields = [0, 1, 2];
     assert_eq!(read_all(&[cut(), other], &before, &after).len(), 1);
+}
+
+/// One step moves the floor of the pocket, and the next one, of another
+/// Extrude, changes nothing.
+#[test]
+fn a_step_without_a_change_takes_the_profile_of_the_same_pieces() {
+    let target = || TravelEnd::Faces {
+        group: "target".to_owned(),
+        offset: None,
+    };
+    let (low, high) = (floored(50, 5), floored(51, 7));
+    let still = || {
+        let mut case = Case {
+            record: 11,
+            states: [3, 2],
+            is_turned: true,
+            ..Case::through(target(), true, &[4])
+        };
+        case.groups[0].region[0].entries.rotate_left(1);
+        case.groups[0].region[0].entries.swap(0, 1);
+        case
+    };
+    let taker = |is_turned| Case {
+        is_turned,
+        ..Case::new(Join, 2.0, &[4])
+    };
+    let states: [&[Face]; 3] = [&low, &high, &high];
+    let read = read_states(&[taker(true), still()], &states);
+    let [own, shared] = &read[..] else {
+        panic!("two profiles")
+    };
+    assert_eq!(own.profile, shared.profile);
+    assert!(matches!(
+        &shared.source,
+        Source::SamePieces { twin, is_turned: true } if *twin == own.feature
+    ));
+    assert!(shared.moved_end().is_none());
+
+    let mut other = still();
+    other.groups[0].region[0].entries[0].entry_fields = [0, 1, 2];
+    assert_eq!(read_states(&[taker(true), other], &states).len(), 1);
+    assert_eq!(read_states(&[taker(false), still()], &states).len(), 1);
+    let blind = Case {
+        through: None,
+        length: -2.0,
+        ..still()
+    };
+    assert_eq!(read_states(&[taker(true), blind], &states).len(), 1);
+
+    let to_target = Case {
+        is_turned: true,
+        operation: Join,
+        ..Case::through(target(), false, &[4])
+    };
+    assert_eq!(read_states(&[to_target, still()], &states).len(), 1);
+
+    let mut more = floored(51, 7);
+    more.extend(block(70, [20, 22], [0, 3], [6, 9]));
+    let states: [&[Face]; 3] = [&low, &high, &more];
+    assert_eq!(read_states(&[taker(true), still()], &states).len(), 1);
 }
 
 #[test]
