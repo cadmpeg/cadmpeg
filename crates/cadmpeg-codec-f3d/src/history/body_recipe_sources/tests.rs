@@ -69,6 +69,7 @@ fn history_with(source: &str, bodies: [(i64, &str); 2], length_assumed: bool) ->
                         design_id: design_id.into(),
                         design_reference: 8,
                         length_assumed,
+                        earlier: Vec::new(),
                     }]
                     .into(),
                     ..AsmHistoricalTopology::default()

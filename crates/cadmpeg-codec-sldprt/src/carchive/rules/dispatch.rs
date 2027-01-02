@@ -2,6 +2,7 @@ use super::{
     bitmap, chamfer, config, contact, ctx, endspec, favhandle, feature, idrep, macrofeature,
     refdim, refs, sheetmetal, sketch, RuleFn,
 };
+use crate::carchive::display_states;
 use crate::carchive::reader::{Reader, Res, V};
 
 pub(crate) fn rule(class: &str) -> Option<RuleFn> {
@@ -109,6 +110,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moCompAtomBody_c" => |r| feature::compatom(r),
         "moCompBodyFeature_c" => |r| feature::compfeature(r),
         "moCompFeature_c" => |r| feature::compfeature(r),
+        "moCompHolder_c" => |r| display_states::holder(r),
         "moCompLoop_c" => |r| feature::compedge(r),
         "moCompEntGroup_c" => |r| feature::compentgroup(r),
         "moCompProfile_c" => |r| sketch::compprofile(r),
@@ -710,6 +712,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDirectionLight_c" => |r| config::light(r, "moDirectionLight_c"),
         "moView_c" => |r| config::view(r, "moView_c"),
         "moAnnotationView_c" => |r| config::view(r, "moAnnotationView_c"),
+        "visStateKeyData_c" => |r| display_states::key_data(r),
+        "visStateVisualPropertiesAttribute_c" => |r| display_states::colour_attribute(r),
+        "visStateVisualStateAttribute_c" => |r| display_states::state_attribute(r),
         _ => return None,
     })
 }

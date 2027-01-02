@@ -2582,7 +2582,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         },
     ));
     losses.extend(selection_work.losses());
-    crate::history::binding_histories::bind_tail_history_sweep(
+    losses.extend(crate::history::binding_histories::bind_tail_history_sweep(
         ctx,
         crate::history::binding_histories::TailHistoryInputs {
             trim_operations: &mut design.design_surface_trim_operations,
@@ -2595,7 +2595,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             histories: &design.asm_histories,
             scope_histories: &scope_histories,
         },
-    )?;
+    )?);
     let inserted_kinds = crate::history::feature_outputs::inserted_body_kinds(
         &design.design_parameter_scopes,
         &design.asm_histories,
@@ -2641,6 +2641,13 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             occurrences: products.occurrences,
         },
     ));
+    crate::design::operand_losses::OperandOwners {
+        scopes: &design.design_parameter_scopes,
+        timeline_scopes: &timeline_scopes,
+        groups: &design.design_construction_operand_groups,
+        faces: &design.design_face_operands,
+    }
+    .state_features(&mut losses);
     let phase_one_headers = prereqs
         .design_record_headers
         .iter()

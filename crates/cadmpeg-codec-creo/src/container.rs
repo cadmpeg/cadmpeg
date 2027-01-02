@@ -538,6 +538,7 @@ pub(crate) struct FeatureScan {
     pub(crate) legacy_rounds: Vec<crate::legacy_feature::LegacyRoundFeature>,
     pub(crate) dimensions: Vec<ModelDimension>,
     pub(crate) hole_places: Vec<crate::feature::hole_places::HolePlace>,
+    pub(crate) copies: Vec<crate::feature::definitions::copies::FeatureCopy>,
 }
 
 /// Whether a byte prefix is a Creo PSB `.prt`: `#UGC:1` and `#UGC:2` are
@@ -1638,6 +1639,12 @@ pub(crate) fn charge_packed_row_readings(
             surface::KeptRowReading::Neither => {
                 crate::loss::CreoLossCode::SurfaceRowRepeated.note(format!(
                     "{place} has {} rows that repeat the surface identifier of another row; none of them is kept",
+                    reading.replaced
+                ))
+            }
+            surface::KeptRowReading::RowStarts => {
+                crate::loss::CreoLossCode::SurfaceRowStartReading.note(format!(
+                    "{place} has more row headers than its count; it keeps those at row starts, which its edges name, and reads {} as bytes of row bodies",
                     reading.replaced
                 ))
             }
@@ -3851,6 +3858,13 @@ pub(crate) fn scan_bytes<'a>(
     )
     .map(|section| crate::feature::hole_places::hole_places(section.region))
     .unwrap_or_default();
+    let copies = sections
+        .iter()
+        .filter(|section| section.section.name() == "FeatDefs")
+        .flat_map(|section| {
+            crate::feature::definitions::copies::copies(section.region, section.scalars())
+        })
+        .collect();
 
     let mut retained_sections = Vec::new();
     for section in all_sections {
@@ -3987,6 +4001,7 @@ pub(crate) fn scan_bytes<'a>(
             legacy_rounds: legacy_rounds.rounds,
             dimensions: model_dimensions,
             hole_places,
+            copies,
         },
         plane_candidates: crate::plane::PlaneCandidateMemo::default(),
         surface_arrays: crate::surface::SurfaceArrayMemo::default(),

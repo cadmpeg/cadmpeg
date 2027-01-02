@@ -4,8 +4,8 @@ mod reference_edges;
 
 use super::*;
 use crate::design_v11::body::tests::{
-    edge_at, entity, face_operand_draft, group, names, reference, scope, scope_at, state, Document,
-    Stated, SCOPE, STREAM,
+    edge_at, entity, face_operand_draft, group, names, picks, reference, scope, scope_at, state,
+    Document, Stated, SCOPE, STREAM,
 };
 use crate::test_support::design_type_row;
 use cadmpeg_core::serde_erase::json;
@@ -1548,6 +1548,7 @@ const PLACED: DesignPlacementFace = DesignPlacementFace {
     slot: 3,
     drilled: false,
     replaced: false,
+    named: false,
 };
 
 fn selecting_document(placement: Option<DesignPlacementFace>) -> Document {
@@ -1595,6 +1596,12 @@ fn a_start_face_that_only_the_placement_selects_is_noted() {
     })
     .unwrap();
     assert_ne!(updated, replaced);
+    let named = note(DesignPlacementFace {
+        named: true,
+        ..PLACED
+    })
+    .unwrap();
+    assert!(named != updated && named != replaced);
     let unplaced = selecting_document(None).stated();
     assert!(!unplaced.noted(F3dLossCode::HoleStartFaceAssumed));
 }
@@ -1750,6 +1757,44 @@ fn a_hole_on_a_reconstructed_plane_of_another_component_is_charged() {
         let (_, _, losses) = framed(&mut document, &frame);
         assert_eq!(losses, charged, "{frame:?}");
     }
+}
+
+#[test]
+fn a_hole_without_a_face_operand_starts_on_the_reconstructed_plane_of_its_point() {
+    use cadmpeg_ir::geometry::InlineSurface;
+    let reals = crate::test_support::reals::<3>;
+    let mut document = document(extent());
+    let DesignScopePayloadMut::Hole(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("hole scope")
+    };
+    let point = slot.point.as_mut().unwrap();
+    point.position = reals([4.0, 5.0, 6.0]);
+    point.locations[0].plane = Some(DesignHolePlane {
+        selection_record_index: 60,
+        record_index: 61,
+        origin: reals([0.0, 0.0, 3.0]),
+        origin_offset: 62,
+        u_axis: reals([1.0, 0.0, 0.0]),
+        v_axis: reals([0.0, 1.0, 0.0]),
+    });
+    let with_face = document.stated();
+    assert_eq!(names(hole(&with_face).start.as_ref().unwrap()), [70]);
+
+    document.records.design_face_operands.clear();
+    let stated = document.stated();
+    assert!(!stated.lost("the start face"));
+    let start = hole(&stated).start.as_ref().unwrap();
+    assert_eq!(names(start), [60]);
+    let [pick] = picks(start) else {
+        panic!("one pick: {start:?}")
+    };
+    let Some(InlineSurface::Plane(plane)) = pick.witness.as_ref().unwrap().surface.as_ref() else {
+        panic!("a plane: {pick:?}")
+    };
+    assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 30.0));
+    assert_eq!(*plane.frame().axis().as_raw(), Vector3::new(0.0, 0.0, 1.0));
 }
 
 #[test]
