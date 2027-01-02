@@ -773,6 +773,36 @@ fn unread_second_termination_keeps_the_first_limit() {
     );
 }
 
+#[test]
+fn symmetric_to_first_keeps_symmetric_limit() {
+    let mut recorded = extrude_record();
+    let operation::Operation::Extrude { extent, .. } = &mut recorded else {
+        panic!("extrude");
+    };
+    *extent = Box::new(operation::Extent::Symmetric(operation::Side {
+        termination: operation::Termination::ToFirst,
+        draft: None,
+    }));
+    let mut ir = part(&extrude_record());
+    let losses = project_noted(&mut ir, recorded);
+    assert!(losses.is_empty(), "{losses:?}");
+    let FeatureOperation::Extrude(extrude) = &ir.design.features[0].definition.operation else {
+        panic!("extrude");
+    };
+    assert!(
+        matches!(
+            &extrude.span,
+            Some(Span::Symmetric {
+                amount: None,
+                measure: None,
+                limit: Some(limit),
+            }) if matches!(limit.as_ref(), Limit::Next)
+        ),
+        "{:?}",
+        extrude.span
+    );
+}
+
 fn rotated_move_steps(
     translation: cadmpeg_ir::scalar::FiniteVector3,
 ) -> Vec<body_ops::TransformStep> {

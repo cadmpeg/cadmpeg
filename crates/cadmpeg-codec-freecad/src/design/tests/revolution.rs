@@ -27,8 +27,11 @@ fn revolve_and_groove_keep_reversed_axis_and_each_side() {
                 (0, false, 0, 0, false),
                 (0, false, -90, 0, false),
                 (1, false, 90, 45, true),
+                (1, true, 90, 45, true),
                 (2, false, 90, 45, true),
+                (2, true, 90, 45, true),
                 (3, false, 90, 45, true),
+                (3, true, 90, 45, true),
                 (4, false, 90, 45, true),
                 (4, false, 270, 90, true),
                 (4, false, 270, 91, false),
@@ -147,14 +150,58 @@ fn revolve_and_groove_keep_reversed_axis_and_each_side() {
                     (1, false, Span::Between { end, .. }) if kind.ends_with("Groove") => {
                         assert!(matches!(end.as_ref(), Limit::ThroughAll));
                     }
+                    (
+                        1,
+                        true,
+                        Span::Symmetric {
+                            amount: None,
+                            measure: None,
+                            limit: Some(limit),
+                        },
+                    ) if kind.ends_with("Groove") => {
+                        assert!(matches!(limit.as_ref(), Limit::ThroughAll));
+                    }
                     (1, false, Span::Between { end, .. }) => {
                         assert!(matches!(end.as_ref(), Limit::Last));
+                    }
+                    (
+                        1,
+                        true,
+                        Span::Symmetric {
+                            amount: None,
+                            measure: None,
+                            limit: Some(limit),
+                        },
+                    ) => {
+                        assert!(matches!(limit.as_ref(), Limit::Last));
                     }
                     (2, false, Span::Between { end, .. }) => {
                         assert!(matches!(end.as_ref(), Limit::Next));
                     }
+                    (
+                        2,
+                        true,
+                        Span::Symmetric {
+                            amount: None,
+                            measure: None,
+                            limit: Some(limit),
+                        },
+                    ) => {
+                        assert!(matches!(limit.as_ref(), Limit::Next));
+                    }
                     (3, false, Span::Between { end, .. }) => {
                         assert!(matches!(end.as_ref(), Limit::ToGeometry { .. }));
+                    }
+                    (
+                        3,
+                        true,
+                        Span::Symmetric {
+                            amount: None,
+                            measure: None,
+                            limit: Some(limit),
+                        },
+                    ) => {
+                        assert!(matches!(limit.as_ref(), Limit::ToGeometry { .. }));
                     }
                     (4, false, Span::Between { start, end }) => {
                         amount(end, first);

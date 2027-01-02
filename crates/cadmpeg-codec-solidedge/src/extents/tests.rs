@@ -488,6 +488,26 @@ fn a_key_point_extent_to_both_sides_is_symmetric_about_the_profile() {
 }
 
 #[test]
+fn a_through_next_extent_to_both_sides_is_symmetric_about_the_profile() {
+    for function in [EXTRUDE, CUTOUT] {
+        let result = extrusion(function, 14.0, 6.0, Slot::Empty);
+        let Some(Span::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(limit),
+        }) = &extrude_of(&result).span
+        else {
+            panic!(
+                "expected a symmetric span with a limit, found {:?}",
+                extrude_of(&result).span
+            );
+        };
+        assert!(matches!(limit.as_ref(), Limit::Next), "{limit:?}");
+        assert_eq!(design_errors(&result), Vec::<String>::new());
+    }
+}
+
+#[test]
 fn tilted_limits_faces_and_shifted_profiles() {
     let root = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     let tilted = ([0.0, 0.0, 0.02], [0.6, 0.0, 0.8]);

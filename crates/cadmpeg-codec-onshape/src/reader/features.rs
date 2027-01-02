@@ -92,7 +92,8 @@ pub(super) fn assemble_extrusion_span(
     Ok(match end {
         Limit::Amount(total) if symmetric => Span::symmetric(total, SymmetricMeasure::Total),
         end @ Limit::ThroughAll if symmetric => Span::each_side(end),
-        end if symmetric => Span::one_side(end),
+        Limit::AtOrigin if symmetric => return Err("the symmetric extrusion has no limit".into()),
+        end if symmetric => Span::symmetric_limit(end),
         end => match second {
             Some(start) => Span::between(start?, end),
             None => Span::one_side(end),

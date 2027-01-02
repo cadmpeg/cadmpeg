@@ -90,7 +90,7 @@ pub(super) fn read(
     let mode = required!(super::enumeration_selector(properties, "Type", 0));
     let midplane = if kind.starts_with("PartDesign::") {
         let midplane = required!(super::bool_selector(properties, "Midplane", false));
-        if mode != 0 && midplane {
+        if mode == 4 && midplane {
             return Ok(None);
         }
         midplane
@@ -114,18 +114,36 @@ pub(super) fn read(
                     ReadExtent::OneSided(ReadTermination::Blind(angle))
                 }
             }
-            1 => ReadExtent::OneSided(if kind == "PartDesign::Groove" {
-                ReadTermination::ThroughAll
-            } else {
-                ReadTermination::ToLast
-            }),
-            2 => ReadExtent::OneSided(ReadTermination::ToFirst),
+            1 => {
+                let end = if kind == "PartDesign::Groove" {
+                    ReadTermination::ThroughAll
+                } else {
+                    ReadTermination::ToLast
+                };
+                if midplane {
+                    ReadExtent::Symmetric(end)
+                } else {
+                    ReadExtent::OneSided(end)
+                }
+            }
+            2 => {
+                if midplane {
+                    ReadExtent::Symmetric(ReadTermination::ToFirst)
+                } else {
+                    ReadExtent::OneSided(ReadTermination::ToFirst)
+                }
+            }
             3 => {
                 let face = required!(super::singular_operand(properties, "UpToFace"));
-                ReadExtent::OneSided(ReadTermination::ToFace {
+                let end = ReadTermination::ToFace {
                     selection: links.selection(face),
                     offset: None,
-                })
+                };
+                if midplane {
+                    ReadExtent::Symmetric(end)
+                } else {
+                    ReadExtent::OneSided(end)
+                }
             }
             4 => {
                 let first = required!(read_angle("Angle")?);

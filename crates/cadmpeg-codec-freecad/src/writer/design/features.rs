@@ -940,6 +940,14 @@ impl History {
                     }
                 }
             }
+            Some(Span::Symmetric { .. }) => {
+                Self::omit(
+                    out,
+                    feature,
+                    "the symmetric revolution extent has no amount",
+                );
+                return Ok(());
+            }
             _ => {
                 Self::omit(out, feature, "the revolution extent is not read");
                 return Ok(());

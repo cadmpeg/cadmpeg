@@ -107,3 +107,27 @@ fn revolve_extent_and_full_turn_match_design_rules() {
         Ok(RevolveExtent::Blind)
     ));
 }
+
+#[test]
+fn symmetric_non_amount_extrusion_span_uses_symmetric_limit() {
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+
+    let next = assemble_extrusion_span(Limit::Next, true, None).expect("symmetric next");
+    assert!(matches!(
+        next,
+        Span::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(limit),
+        } if matches!(limit.as_ref(), Limit::Next)
+    ));
+    let last = assemble_extrusion_span(Limit::Last, true, None).expect("symmetric last");
+    assert!(matches!(
+        last,
+        Span::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(limit),
+        } if matches!(limit.as_ref(), Limit::Last)
+    ));
+}
