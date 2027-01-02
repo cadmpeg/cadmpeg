@@ -12,6 +12,8 @@ mod shell_edges;
 mod trim_curve;
 
 use cadmpeg_core::decode::View;
+#[cfg(test)]
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, TrimmedPcurve};
@@ -56,7 +58,7 @@ use super::stations;
 use super::trim_curves;
 use super::{
     bridge_radius, curve_point, edge_alignment, interval_parameter, line_pcurve, midpoint_of_ends,
-    payload, rolling_ball, CadIr, InferredEdgeAccuracy, Member, Patch, Use, GAP_MM,
+    payload, rolling_ball, InferredEdgeAccuracy, Member, Patch, Use, GAP_MM,
 };
 use trim_curve::TrimCurve;
 
