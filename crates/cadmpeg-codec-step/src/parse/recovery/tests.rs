@@ -492,6 +492,25 @@ fn unterminated_literals_and_comments_remain_structural_refusals() {
 }
 
 #[test]
+fn unterminated_tail_after_closed_record_keeps_prior_records() {
+    for data in [
+        "#1=ITEM();#2=ITEM('open;",
+        "#1=ITEM();#2=ITEM(/* open;",
+        "#1=ITEM();#2=ITEM('open;#3=ITEM();",
+    ] {
+        let source = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;{data}");
+        let (parsed, _) = with_service_context(source.as_bytes(), parse_inner)
+            .expect("closed records before an unterminated tail survive");
+        assert_eq!(parsed.records().keys().copied().collect::<Vec<_>>(), [1]);
+        let [statement] = parsed.given_up() else {
+            panic!("the unterminated tail is one given-up span");
+        };
+        assert_eq!(statement.span.end, source.len());
+        assert_eq!(&source[statement.span.clone()], &data["#1=ITEM();".len()..]);
+    }
+}
+
+#[test]
 fn eof_after_complete_records_keeps_the_population() {
     for ending in ["", "ENDSEC", "ENDSEC;", "ENDSEC;END-ISO-10303-21"] {
         let source =

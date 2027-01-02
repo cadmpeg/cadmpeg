@@ -33,6 +33,7 @@ const MAX_NURBS_ITEMS: usize = 20_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CurveWarning {
     PeriodicUnrolled,
+    PeriodicFlagUnreadable,
     EllipseUnverified,
     SplineMagnitudeOmitted(usize),
 }
@@ -299,7 +300,7 @@ fn decode_circle(
     ))
 }
 
-pub(super) type DecodedNurbs = (PcurveNurbs, Vec<(Option<String>, FinitePoint2)>, bool);
+pub(super) type DecodedNurbs = (PcurveNurbs, Vec<(Option<String>, FinitePoint2)>, bool, bool);
 
 pub(super) fn decode_nurbs_value(
     obj: &serde_json::Map<String, Value>,
@@ -335,10 +336,13 @@ pub(super) fn decode_nurbs_value(
     let mut weights = parse_weights(obj.get("weights"), named_poles.len())?;
     let (distinct, mults) = parse_knots_and_mults(obj, degree)?;
 
-    let periodic = obj
-        .get("periodic")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let (periodic, periodic_unreadable) = match obj.get("periodic") {
+        None | Some(Value::Null) => (false, false),
+        Some(raw) => match raw.as_bool() {
+            Some(b) => (b, false),
+            None => (false, true),
+        },
+    };
     let mut poles: Vec<FinitePoint2> = named_poles.iter().map(|(_, p)| *p).collect();
     let knots = if periodic {
         unroll_periodic(&mut poles, &mut weights, degree, &distinct, &mults)?
@@ -348,7 +352,7 @@ pub(super) fn decode_nurbs_value(
 
     let nurbs = PcurveNurbs::from_lanes(degree_u32, knots, poles, weights, false)
         .map_err(|err| CurveDecodeError::Unreadable(format!("invalid NURBS curve: {err}")))?;
-    Ok((nurbs, named_poles, periodic))
+    Ok((nurbs, named_poles, periodic, periodic_unreadable))
 }
 
 fn parse_weights(
@@ -555,7 +559,11 @@ fn decode_nurbs(
     entity_id: &SketchEntityId,
     out: &mut CurveBuildOut,
 ) -> Result<(CurveKind, EntityDefinition<Planar>), CurveDecodeError> {
-    let (nurbs, named_poles, periodic) = decode_nurbs_value(obj, "controlPoints")?;
+    let (nurbs, named_poles, periodic, periodic_unreadable) =
+        decode_nurbs_value(obj, "controlPoints")?;
+    if periodic_unreadable {
+        out.warnings.push(CurveWarning::PeriodicFlagUnreadable);
+    }
     if periodic {
         out.warnings.push(CurveWarning::PeriodicUnrolled);
     }
@@ -595,7 +603,11 @@ fn decode_fit_spline(
             "fit spline interpolatingPoints count invalid".into(),
         ));
     }
-    let (nurbs, _, periodic) = decode_nurbs_value(obj, "controlPointPositions")?;
+    let (nurbs, _, periodic, periodic_unreadable) =
+        decode_nurbs_value(obj, "controlPointPositions")?;
+    if periodic_unreadable {
+        out.warnings.push(CurveWarning::PeriodicFlagUnreadable);
+    }
     if periodic {
         out.warnings.push(CurveWarning::PeriodicUnrolled);
     }

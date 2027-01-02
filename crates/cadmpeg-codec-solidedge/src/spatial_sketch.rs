@@ -73,9 +73,10 @@ fn read_line(object: &Object<'_>) -> Option<SpatialCurve> {
     unit_axis(dir, EPS_DIR_UNIT)?;
     let t0 = View::f64_le_at(object.bytes, jline::T0)?;
     let len = View::f64_le_at(object.bytes, jline::LENGTH)?;
-    if !t0.is_finite() || !len.is_finite() || len <= 0.0 {
+    if !t0.is_finite() {
         return None;
     }
+    crate::units::positive_mm(len, "spatial line length").ok()?;
     let line = LineCurve::try_new(
         Point3::new(start.x * MM_PER_M, start.y * MM_PER_M, start.z * MM_PER_M),
         dir,

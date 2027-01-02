@@ -104,6 +104,7 @@ pub struct LexError {
     /// Violated lexical invariant.
     pub message: String,
     cause: Cause,
+    unterminated: bool,
     resource: Option<CodecError>,
 }
 
@@ -116,6 +117,12 @@ impl LexError {
     /// Why the token has no value.
     pub fn cause(&self) -> Cause {
         self.cause
+    }
+
+    /// Whether statement recovery found an open literal or comment with no
+    /// closing boundary before EOF.
+    pub fn is_unterminated(&self) -> bool {
+        self.unterminated
     }
 
     /// The error as a refusal of the whole text.
@@ -472,7 +479,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             }
             if let Some(comment) = comment_end(input, at, input.len(), self.is_draft()) {
                 at = comment.map_err(|_| {
-                    Self::error(
+                    Self::unterminated(
                         start,
                         "statement recovery cannot establish a boundary: unterminated comment",
                     )
@@ -488,7 +495,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
                 at = Self::add_offset(at, 1_usize)?;
                 loop {
                     let Some(&byte) = input.get(at) else {
-                        return Err(Self::error(
+                        return Err(Self::unterminated(
                             start,
                             "statement recovery cannot establish a boundary: unterminated literal",
                         ));
@@ -1202,7 +1209,15 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             offset,
             message: message.into(),
             cause: Cause::Unreadable,
+            unterminated: false,
             resource: None,
+        }
+    }
+
+    fn unterminated(offset: usize, message: &str) -> LexError {
+        LexError {
+            unterminated: true,
+            ..Self::error(offset, message)
         }
     }
 
@@ -1218,6 +1233,7 @@ impl<'a, 'ctx, 'arena> Lexer<'a, 'ctx, 'arena> {
             offset,
             message: error.to_string(),
             cause: Cause::Undecoded,
+            unterminated: false,
             resource: Some(error),
         }
     }

@@ -259,6 +259,15 @@ impl Row<'_, '_> {
         self.get(name).as_bool()
     }
 
+    /// Reads an optional boolean column: absent or SQL `NULL` returns `Ok(None)`,
+    /// a present non-boolean value returns `Err(())`.
+    pub(crate) fn get_optional_bool(&self, name: &str) -> Result<Option<bool>, ()> {
+        match self.get(name) {
+            SqliteValue::Null => Ok(None),
+            value => value.as_bool().map(Some).ok_or(()),
+        }
+    }
+
     pub(crate) fn get_bytes(&self, name: &str) -> Option<&[u8]> {
         let index = self.schema.column_pos(name)?;
         let default = self.schema.columns.get(index).map(|col| &col.default);

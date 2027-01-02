@@ -137,7 +137,13 @@ fn decode_step_node(arr: &[MsgPackValue]) -> Result<HistoryNode, String> {
         .as_str()
         .ok_or_else(|| "MessagePack step node missing step name".to_owned())?
         .to_owned();
-    let op_name = step_op_name(arr)
+    let op_name = arr
+        .get(
+            first_str
+                .checked_add(1)
+                .ok_or_else(|| "MessagePack step node index overflow".to_owned())?,
+        )
+        .and_then(MsgPackValue::as_str)
         .ok_or_else(|| "MessagePack step node missing operation name".to_owned())?
         .to_owned();
     let params_idx = first_str

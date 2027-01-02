@@ -863,7 +863,9 @@ fn project_assumed_reference(
     }
     let (Some(other), Some(length)) = (
         other_operand(dim, reference).filter(|other| other.entity != reference),
-        Length::new(dim.value * MM_PER_M).filter(|length| length.get() >= 0.0),
+        crate::units::nonnegative_mm(dim.value, "dimension length")
+            .ok()
+            .and_then(|length| Length::new(length.get())),
     ) else {
         return Ok(false);
     };
@@ -880,10 +882,10 @@ fn project_linear(
     member: u32,
     dim: &ParsedDim,
 ) -> Result<MemberOutcome, CodecError> {
-    let v_mm = dim.value * MM_PER_M;
-    if !v_mm.is_finite() || v_mm < 0.0 {
+    let Ok(length_nn) = crate::units::nonnegative_mm(dim.value, "dimension value") else {
         return Ok(MemberOutcome::Unread("invalid dimension value"));
-    }
+    };
+    let v_mm = length_nn.get();
     let Some(length) = Length::new(v_mm) else {
         return Ok(MemberOutcome::Unread("invalid dimension value"));
     };

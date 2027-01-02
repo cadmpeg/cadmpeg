@@ -1421,7 +1421,12 @@ accessors.
 A DATA statement ends at a semicolon outside a quoted literal, resource token,
 or comment. DATA instance names are nonzero and unique across all DATA
 sections. A reference denotes a DATA instance or a REFERENCE binding.
-An open literal or comment provides no continuation boundary.
+An open literal or comment provides no continuation boundary. When an open
+literal or comment occurs in a DATA statement after at least one DATA statement
+has closed, the reader keeps the statements that closed before it, gives up the
+span from the start of the open statement to the end of the input, reports it,
+and reads nothing after it. When no DATA statement closed before it, the
+exchange is refused.
 
 CADIR decision: the first statement of a repeated instance name, in file
 order across all DATA sections, is the instance, and every reference by the

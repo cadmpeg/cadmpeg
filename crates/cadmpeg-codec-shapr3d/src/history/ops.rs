@@ -170,9 +170,17 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
             "to_face_offset",
             &mut native_options,
         ) {
+            let is_length = ctx
+                .param_literal(step, 11)
+                .and_then(TypedValue::as_length_m)
+                .is_some();
             extra_losses.push(step.note(
                 Shapr3dLossCode::HistoryExtrudeOptionPartial,
-                "extent mode 2 carries non-zero p[11] offset",
+                if is_length {
+                    "extent mode 2 carries non-zero p[11] offset"
+                } else {
+                    "extent mode 2 carries a value at p[11] that is no length"
+                },
             ));
         }
         if let Some(to_face_id) = ctx.param_literal(step, 12).and_then(TypedValue::as_name_id) {
@@ -328,12 +336,14 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
             },
         ));
     }
-    if let Some(p4) = ctx.param_literal(step, 4).and_then(TypedValue::as_int) {
-        if retain_unless(ctx, step, 4, &TypedValue::Int(0), "p4", &mut native_options) {
-            extra_losses.push(step.note(
-                Shapr3dLossCode::HistoryExtrudeOptionPartial,
-                format!("carries non-zero flag p[4]={p4}"),
-            ));
+    if let Some(p4_lit) = ctx.param_literal(step, 4) {
+        if let Some(p4) = p4_lit.as_int() {
+            if retain_unless(ctx, step, 4, &TypedValue::Int(0), "p4", &mut native_options) {
+                extra_losses.push(step.note(
+                    Shapr3dLossCode::HistoryExtrudeOptionPartial,
+                    format!("carries non-zero flag p[4]={p4}"),
+                ));
+            }
         }
     }
     if retain_unless(
@@ -344,9 +354,17 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         "p13",
         &mut native_options,
     ) {
+        let is_length = ctx
+            .param_literal(step, 13)
+            .and_then(TypedValue::as_length_m)
+            .is_some();
         extra_losses.push(step.note(
             Shapr3dLossCode::HistoryExtrudeOptionPartial,
-            "carries non-zero length p[13]",
+            if is_length {
+                "carries non-zero length p[13]"
+            } else {
+                "carries a value at p[13] that is no length"
+            },
         ));
     }
     if retain_non_unset(ctx, step, 14, "p14", &mut native_options) {

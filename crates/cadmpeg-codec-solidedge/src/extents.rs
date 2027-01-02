@@ -61,6 +61,7 @@ use crate::slots::{
     has_slot_header, is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at,
     ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SLOT_HEADER_LEN,
 };
+pub(crate) use crate::units::nonnegative_mm;
 use crate::units::{positive_mm, MM_PER_M};
 
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
@@ -319,12 +320,6 @@ pub(crate) fn positive_depth(metres: f64, what: &str) -> Result<Dimension<Length
     Length::new(metres * MM_PER_M)
         .map(Dimension::Literal)
         .ok_or_else(|| format!("the {what} is not finite"))
-}
-
-/// A length stored in metres that can be zero, in millimetres.
-pub(crate) fn nonnegative_mm(metres: f64, what: &str) -> Result<NonNegativeLength, String> {
-    NonNegativeLength::new(metres * MM_PER_M)
-        .ok_or_else(|| format!("the {what} {metres} is not a length of zero or more"))
 }
 
 /// [`nonnegative_mm`] as a literal dimension.

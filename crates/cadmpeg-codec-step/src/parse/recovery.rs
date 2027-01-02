@@ -51,10 +51,15 @@ impl Parser<'_, '_, '_> {
 
     /// Parses one statement. A statement that does not parse is given up
     /// alone, up to its boundary, and its part is the error.
+    ///
+    /// When `stop_on_unterminated` is true and an open literal or comment
+    /// prevents finding a boundary, the span from `start` to EOF is given up
+    /// and `self.current` is cleared so prior closed statements survive.
     fn recover_statement<T>(
         &mut self,
         kind: &'static str,
         literals: super::LiteralAdmission,
+        stop_on_unterminated: bool,
         parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
     ) -> Result<Result<T, usize>, ParseError> {
         let start = self.current_offset();
@@ -64,12 +69,22 @@ impl Parser<'_, '_, '_> {
             Err(cause) => cause,
         };
         self.diagnostics.truncate(diagnostic_start);
-        let end = self.lexer.statement_end(start)?;
+        let (end, hit_unterminated_eof) = match self.lexer.statement_end(start) {
+            Ok(end) => (end, false),
+            Err(error) if stop_on_unterminated && error.is_unterminated() => {
+                (self.lexer.input().len(), true)
+            }
+            Err(error) => return Err(error),
+        };
         let part = self.give_up(kind, start..end, cause);
         self.lexer.set_literal_admission(literals);
         self.lexer.seek(end);
         self.last_end = end;
-        self.current = self.lex_next()?;
+        self.current = if hit_unterminated_eof {
+            None
+        } else {
+            self.lex_next()?
+        };
         Ok(Err(part))
     }
 
@@ -364,6 +379,7 @@ impl Parser<'_, '_, '_> {
         let record = self.recover_statement(
             "header_record",
             super::LiteralAdmission::Metadata,
+            false,
             |parser| {
                 let name = parser.take_name()?;
                 let parameters = parser.parameter_nesting(Self::parameters_inner)?;
@@ -389,9 +405,11 @@ impl Parser<'_, '_, '_> {
             TokenKind::ValueInstance(id) if self.lexer.is_draft() => Some(id),
             _ => None,
         });
+        let has_closed = !records.is_empty();
         let (id, record) = match self.recover_statement(
             "data_record",
             super::LiteralAdmission::Required,
+            has_closed,
             Self::record,
         )? {
             Ok(record) => record,

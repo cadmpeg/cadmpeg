@@ -528,7 +528,15 @@ fn read_controller_row(
         return;
     };
     let name = row.get_text("Name").filter(|s| !s.is_empty());
-    let hidden = row.get_bool("IsHidden").unwrap_or(false);
+    let hidden = match row.get_optional_bool("IsHidden") {
+        Ok(val) => val.unwrap_or(false),
+        Err(()) => {
+            losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
+                "SketchControllers row {key}: IsHidden does not read as a boolean; false is assumed"
+            )));
+            false
+        }
+    };
     let sketch_id = crate::ids::sketch_id(&key);
     let feature_id = crate::ids::feature_id("sketch", &key);
     order.push(key.clone());
@@ -641,7 +649,15 @@ fn decode_json_curves_table(
         let construction = acc
             .has_construction_row
             .then(|| acc.construction_ids.contains(&curve_key));
-        let missing_ref = row.get_bool("IsMissingReference").unwrap_or(false);
+        let missing_ref = match row.get_optional_bool("IsMissingReference") {
+            Ok(val) => val.unwrap_or(false),
+            Err(()) => {
+                losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
+                    "{subject}: IsMissingReference does not read as a boolean; false is assumed"
+                )));
+                false
+            }
+        };
         if missing_ref {
             losses.push(
                 Shapr3dLossCode::SketchCurveMissingRef
@@ -685,6 +701,12 @@ fn register_decoded_curve(
             CurveWarning::PeriodicUnrolled => {
                 losses.push(Shapr3dLossCode::SketchPeriodicUnrolled.note(format!(
                     "periodic NURBS curve {curve_key} in sketch {} unrolled to open clamped form",
+                    acc.key
+                )));
+            }
+            CurveWarning::PeriodicFlagUnreadable => {
+                losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
+                    "NURBS curve {curve_key} in sketch {}: periodic does not read as a boolean; false is assumed",
                     acc.key
                 )));
             }
@@ -961,7 +983,14 @@ fn decode_legacy_curves(
             }
             if let Some(obj) = data.as_ref().and_then(Value::as_object) {
                 match decode_nurbs_value(obj, "controlPoints") {
-                    Ok((nurbs, _, periodic)) => {
+                    Ok((nurbs, _, periodic, periodic_unreadable)) => {
+                        if periodic_unreadable {
+                            legacy
+                                .losses
+                                .push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
+                                "legacy NURBS curve {cid}: periodic does not read as a boolean; false is assumed"
+                            )));
+                        }
                         if periodic {
                             legacy
                                 .losses
@@ -1263,14 +1292,17 @@ fn read_cpp_row(
 
     if let Some(groups) = value.get("groups").and_then(Value::as_array) {
         for (group_idx, group) in groups.iter().enumerate() {
-            let broken = match group.get("isBroken").and_then(Value::as_bool) {
-                Some(broken) => broken,
-                None => {
-                    losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
-                        "{subject} coincidence group {group_idx}: isBroken does not read; an unbroken group is assumed"
-                    )));
-                    false
-                }
+            let broken = match group.get("isBroken") {
+                None | Some(Value::Null) => false,
+                Some(raw) => match raw.as_bool() {
+                    Some(broken) => broken,
+                    None => {
+                        losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
+                            "{subject} coincidence group {group_idx}: isBroken does not read; an unbroken group is assumed"
+                        )));
+                        false
+                    }
+                },
             };
             let Some(raw_points) = group.get("points").and_then(Value::as_array) else {
                 continue;
@@ -1380,10 +1412,13 @@ fn read_constraint_row(
         return Ok(());
     };
     let mut notes = Vec::new();
-    let broken = row.get_bool("IsBroken").unwrap_or_else(|| {
-        notes.push("IsBroken does not read; an unbroken constraint is assumed");
-        false
-    });
+    let broken = match row.get_optional_bool("IsBroken") {
+        Ok(val) => val.unwrap_or(false),
+        Err(()) => {
+            notes.push("IsBroken does not read; an unbroken constraint is assumed");
+            false
+        }
+    };
     let result = acc.with_refs(ir, |refs| {
         constraints::decode_constraint_row(refs, &raw_id, &value, broken, &mut notes)
     });
@@ -1467,7 +1502,16 @@ fn read_cg_datum(
             NativeOption::Length(Dimension::Literal(size)),
         );
     }
-    if row.get_bool("IsHidden").unwrap_or(false) {
+    let is_hidden = match row.get_optional_bool("IsHidden") {
+        Ok(val) => val.unwrap_or(false),
+        Err(()) => {
+            losses.push(Shapr3dLossCode::SketchRowUnreadable.note(format!(
+                "{table} row {key}: IsHidden does not read as a boolean; false is assumed"
+            )));
+            false
+        }
+    };
+    if is_hidden {
         note_hidden(
             &mut source_settings,
             &format!("{} {key}", kind.label),

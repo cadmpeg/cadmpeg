@@ -481,12 +481,19 @@ fn read_folders(db: &SqliteDb<'_>) -> Result<FolderRead, CodecError> {
 
     if db.table_has_rows("ShapeGroups")? {
         let mut raw: Vec<(i64, String, String, bool)> = Vec::new();
+        let mut group_issues = 0_usize;
         let outcome = db.scan_table("ShapeGroups", |row| {
             let Some(group_id) = row.get_text("ShapeGroupID") else {
                 return Ok(());
             };
             let name = row.get_text("ShapeGroupName").unwrap_or_default();
-            let hidden = row.get_bool("Hidden").unwrap_or(false);
+            let hidden = match row.get_optional_bool("Hidden") {
+                Ok(val) => val.unwrap_or(false),
+                Err(()) => {
+                    checked_inc(&mut group_issues)?;
+                    false
+                }
+            };
             let order = row.get_i64("OrderInList").unwrap_or(0);
             raw.push((order, group_id, name, hidden));
             Ok(())
@@ -504,7 +511,13 @@ fn read_folders(db: &SqliteDb<'_>) -> Result<FolderRead, CodecError> {
                 order,
             })
             .collect();
-        return Ok((records, folder_by_meta, folder_by_solid, 0, scan_capped));
+        return Ok((
+            records,
+            folder_by_meta,
+            folder_by_solid,
+            group_issues,
+            scan_capped,
+        ));
     }
 
     Ok((Vec::new(), folder_by_meta, folder_by_solid, 0, scan_capped))
@@ -531,7 +544,13 @@ fn read_json_folder_table(
             return Ok(());
         };
         let folder_name = row.get_text("FolderName").unwrap_or_default();
-        let hidden = row.get_bool("Hidden").unwrap_or(false);
+        let hidden = match row.get_optional_bool("Hidden") {
+            Ok(val) => val.unwrap_or(false),
+            Err(()) => {
+                checked_inc(&mut row_issues)?;
+                false
+            }
+        };
         let mut children = Vec::new();
         if let Some(bytes) = row.get_bytes(children_col).filter(|b| !b.is_empty()) {
             let parsed = std::str::from_utf8(bytes)
@@ -629,7 +648,16 @@ fn parse_document_units(settings: &BTreeMap<String, String>) -> (Option<Document
     let Ok(json) = serde_json::from_str::<JsonValue>(raw) else {
         return (None, true);
     };
-    let Some(unit_value) = json.get("WorkspaceKey").and_then(|ws| ws.get("UnitKey")) else {
+    let Some(obj) = json.as_object() else {
+        return (None, true);
+    };
+    let Some(workspace_value) = obj.get("WorkspaceKey") else {
+        return (None, false);
+    };
+    let Some(workspace) = workspace_value.as_object() else {
+        return (None, true);
+    };
+    let Some(unit_value) = workspace.get("UnitKey") else {
         return (None, false);
     };
     let Some(unit_key) = unit_value.as_i64() else {
@@ -1628,5 +1656,30 @@ mod tests {
             .iter()
             .any(|n| Shapr3dLossCode::FolderStructureNoncanonical.matches(n)));
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn non_object_document_unit_json_reports_unreadable() {
+        for raw in [
+            r#"{"WorkspaceKey":"not-an-object"}"#,
+            r#"{"WorkspaceKey":null}"#,
+            r#"{"WorkspaceKey":42}"#,
+            "[]",
+            r#""text""#,
+        ] {
+            let mut settings = BTreeMap::new();
+            settings.insert("UISerialization".to_owned(), raw.to_owned());
+            let (unit, unread) = parse_document_units(&settings);
+            assert!(unit.is_none(), "{raw}");
+            assert!(unread, "{raw} must report unreadable");
+        }
+        let mut absent = BTreeMap::new();
+        absent.insert("UISerialization".to_owned(), r#"{}"#.to_owned());
+        assert_eq!(parse_document_units(&absent), (None, false));
+        absent.insert(
+            "UISerialization".to_owned(),
+            r#"{"WorkspaceKey":{}}"#.to_owned(),
+        );
+        assert_eq!(parse_document_units(&absent), (None, false));
     }
 }
