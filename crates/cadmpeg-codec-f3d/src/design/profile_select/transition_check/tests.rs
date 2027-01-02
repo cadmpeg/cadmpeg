@@ -461,7 +461,7 @@ fn a_second_curve_along_an_outline_curve_states_its_side_too() {
         )
     };
     let boundary = (0..4)
-        .map(|side| SketchProfileBoundaryUse {
+        .map(|side| TrimmedBoundaryUse {
             entity: circle(side),
             parameter_range: DirectedParameterRange::new([0.0, 1.0]).unwrap(),
             reversed: true,
