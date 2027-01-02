@@ -88,6 +88,8 @@ pub(crate) struct DatumSections<'s, 'a> {
 /// Why an input is not read.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum DatumGap {
+    /// The class declarations of the section do not read.
+    Declarations,
     /// A link leads to no object, or to one of several.
     Link,
     /// The field list of this class is not known.
@@ -121,6 +123,7 @@ pub(crate) enum DatumGap {
 impl fmt::Display for DatumGap {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Declarations => formatter.write_str("the class declarations do not read"),
             Self::Link => formatter.write_str("a link leads to no single object"),
             Self::Class(class) => write!(formatter, "the fields of {class} are not known"),
             Self::Form => formatter.write_str("an object does not have the form of its class"),
@@ -380,6 +383,11 @@ const AXES: [PrincipalEntity; 3] = [
     PrincipalEntity::ZAxis,
 ];
 
+/// Whether an operation with this label states what constructs its datum.
+pub(crate) fn states_inputs(label: &str) -> bool {
+    matches!(label, CSYS_LABEL | PLANE_LABEL)
+}
+
 /// The inputs of each of `operations`. An operation is given by the offset of
 /// its header in the section and by its payload. `None` for another operation
 /// than `DATUM_CSYS` and `DATUM_PLANE`.
@@ -387,8 +395,7 @@ pub(crate) fn datum_definitions(
     sections: &DatumSections<'_, '_>,
     operations: &[(usize, OperationPayload<'_>)],
 ) -> Vec<Option<DatumDefinition>> {
-    let is_datum =
-        |payload: &OperationPayload<'_>| matches!(payload.name(), CSYS_LABEL | PLANE_LABEL);
+    let is_datum = |payload: &OperationPayload<'_>| states_inputs(payload.name());
     if !operations.iter().any(|(_, payload)| is_datum(payload)) {
         return vec![None; operations.len()];
     }

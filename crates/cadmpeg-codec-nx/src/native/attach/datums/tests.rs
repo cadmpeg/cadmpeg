@@ -173,3 +173,22 @@ fn what_is_not_read_is_charged() {
     assert!(matches!(definition, Definition::ConstructedDatum(_)));
     assert_eq!(losses, 0);
 }
+
+#[test]
+fn a_datum_without_a_definition_is_charged() {
+    let system = Definition::Datum(DatumKind::CoordinateSystem(Some(frame())));
+    for (label, expected) in [("DATUM_CSYS", 1), ("DATUM_PLANE", 1), ("DATUM_AXIS", 0)] {
+        let mut gaps = DatumGaps::default();
+        let earlier = Earlier {
+            operations: &[],
+            places: &BTreeMap::new(),
+        };
+        let features = BTreeMap::new();
+        let definition = constructed(system.clone(), label, None, &features, earlier, &mut gaps);
+        assert_eq!(definition, system);
+        let mut losses = Vec::new();
+        gaps.charge(&mut losses);
+        let charged = charged_kind(&losses, &NxLossCode::FeatureDatumInputUnread.kind());
+        assert_eq!(charged.len(), expected, "{label}");
+    }
+}

@@ -10,7 +10,7 @@ use super::model_projection::DatumSource;
 use super::{picked_face, Earlier};
 use crate::loss::NxLossCode;
 use crate::native::operation::{ConstructedDatum, DatumKind, Definition, PickedEdge, PickedFace};
-use crate::om::datum_definitions::{DatumGap, DatumNames, DatumSense, DatumTarget};
+use crate::om::datum_definitions::{states_inputs, DatumGap, DatumNames, DatumSense, DatumTarget};
 use crate::om::edge_picks::{EdgeName, FaceName};
 
 /// The features before a datum, for the operations of its history.
@@ -82,7 +82,13 @@ pub(super) fn constructed(
     earlier: Earlier<'_>,
     gaps: &mut DatumGaps,
 ) -> Definition {
-    let (Definition::Datum(kind), Some(source)) = (&definition, source) else {
+    let Definition::Datum(kind) = &definition else {
+        return definition;
+    };
+    let Some(source) = source else {
+        if states_inputs(label) {
+            gaps.add(label, DatumGap::Declarations);
+        }
         return definition;
     };
     let construction = match source.definition.clone() {
