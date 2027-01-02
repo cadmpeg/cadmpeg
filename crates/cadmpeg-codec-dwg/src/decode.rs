@@ -3,16 +3,19 @@
 //! R13 through R2018+ drawings.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::{CadIr, SourceFidelity, SourceMeta};
 
@@ -210,6 +213,7 @@ pub(crate) fn decode(
 
     let opened = container::open(ctx, root, !ctx.container_only(), &work)?;
     let mut losses = opened.losses.clone();
+    let mut given_up = opened.given_up;
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
     let declared = container::declared_entries(&opened.header);
     let mut ir = CadIr::empty();
@@ -298,8 +302,24 @@ pub(crate) fn decode(
         let db_work = WorkBudget::new(db_budget);
 
         let mut preview_image: Option<(&'static str, &'static str, Vec<u8>)> = None;
-        if let Some(preview) = metadata::extract_preview(ctx, root, &opened, &db_work, &mut losses)?
-        {
+        let preview_part = ctx.run_part(|| {
+            metadata::extract_preview(ctx, root, &opened, &db_work, &mut losses, &mut given_up)
+        })?;
+        let preview_opt = match preview_part {
+            Ok(val) => val,
+            Err(error) => {
+                let part = Part::new("dwg", "metadata-section", root, [ArenaClass::Model])
+                    .named("AcDb:Preview")
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(
+                    DwgLossCode::MetadataUnreadable
+                        .note("AcDb:Preview extraction failed and was skipped"),
+                );
+                None
+            }
+        };
+        if let Some(preview) = preview_opt {
             if !preview.formats.is_empty() {
                 attributes.insert(
                     cadmpeg_core::nonblank_const!("dwg.preview_formats"),
@@ -314,9 +334,24 @@ pub(crate) fn decode(
         }
 
         let mut doc_props = DocumentProperties::default();
-        if let Some(summary) =
-            metadata::extract_summary_info(ctx, root, &opened, &db_work, &mut losses)?
-        {
+        let summary_part = ctx.run_part(|| {
+            metadata::extract_summary_info(ctx, root, &opened, &db_work, &mut losses, &mut given_up)
+        })?;
+        let summary_opt = match summary_part {
+            Ok(val) => val,
+            Err(error) => {
+                let part = Part::new("dwg", "metadata-section", root, [ArenaClass::Model])
+                    .named("AcDb:SummaryInfo")
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(
+                    DwgLossCode::MetadataUnreadable
+                        .note("AcDb:SummaryInfo extraction failed and was skipped"),
+                );
+                None
+            }
+        };
+        if let Some(summary) = summary_opt {
             doc_props.title.clone_from(&summary.title);
             doc_props.subject.clone_from(&summary.subject);
             doc_props.author.clone_from(&summary.author);
@@ -378,9 +413,24 @@ pub(crate) fn decode(
             }
         }
 
-        if let Some(app_info) =
-            metadata::extract_app_info(ctx, root, &opened, &db_work, &mut losses)?
-        {
+        let app_info_part = ctx.run_part(|| {
+            metadata::extract_app_info(ctx, root, &opened, &db_work, &mut losses, &mut given_up)
+        })?;
+        let app_info_opt = match app_info_part {
+            Ok(val) => val,
+            Err(error) => {
+                let part = Part::new("dwg", "metadata-section", root, [ArenaClass::Model])
+                    .named("AcDb:AppInfo")
+                    .digest_only();
+                given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                losses.push(
+                    DwgLossCode::MetadataUnreadable
+                        .note("AcDb:AppInfo extraction failed and was skipped"),
+                );
+                None
+            }
+        };
+        if let Some(app_info) = app_info_opt {
             if let Some(name) = app_info.name {
                 attributes.insert(cadmpeg_core::nonblank_const!("dwg.app_info.name"), name);
             }
@@ -409,13 +459,36 @@ pub(crate) fn decode(
         if !data_encrypted && !section_encrypted && opened.directory_loaded {
             let acds_start_losses = losses.len();
             let acds = if acds_bytes.is_some() {
-                acds::read_acds_section(ctx, root, &opened, &db_work, &mut losses)?
+                match ctx.run_part(|| {
+                    acds::read_acds_section(
+                        ctx,
+                        root,
+                        &opened,
+                        &db_work,
+                        &mut losses,
+                        &mut given_up,
+                    )
+                })? {
+                    Ok(storage) => storage,
+                    Err(error) => {
+                        let part = Part::new("dwg", "acds-section", root, [ArenaClass::Model])
+                            .named("AcDb:AcDsPrototype_1b")
+                            .digest_only();
+                        given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+                        losses.push(DwgLossCode::AcisStorageMalformed.note(
+                            "AcDb:AcDsPrototype_1b section failed to decode and was skipped",
+                        ));
+                        None
+                    }
+                }
             } else {
                 None
             };
             if acds.is_none() {
                 if let Some(acis_bytes) = acds_bytes {
-                    let already_malformed = losses[acds_start_losses..]
+                    let already_malformed = losses
+                        .get(acds_start_losses..)
+                        .unwrap_or(&[])
                         .iter()
                         .any(|n| n.code.local_code() == "acis-storage.malformed");
                     if !already_malformed {
@@ -426,7 +499,8 @@ pub(crate) fn decode(
                 }
             }
 
-            let mut db_read = database::read_database(ctx, root, &opened, &db_work, &mut losses)?;
+            let mut db_read =
+                database::read_database(ctx, root, &opened, &db_work, &mut losses, &mut given_up)?;
             structure::blocks::resolve_entmode3_owners(&mut db_read.db, &mut losses);
             if db_read.handle_crc_mismatches > 0 {
                 attributes.insert(
@@ -449,6 +523,7 @@ pub(crate) fn decode(
                 &mut attributes,
                 &mut ir,
                 &mut losses,
+                &mut given_up,
             )?;
 
             if !db_read.objects_loaded && metadata::has_pending_database_sections(&opened) {
@@ -473,8 +548,9 @@ pub(crate) fn decode(
         dialect::layers(opened.header.version, declared),
         attributes,
     ));
+    let mut source_fidelity = SourceFidelity::for_root(root);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     ir.finalize();
-    let source_fidelity = SourceFidelity::for_root(root);
     let mut body = DecodeBody::new(DecodeTransfer::at(
         ctx.depth(),
         ir.has_transferred_geometry(),
@@ -576,6 +652,7 @@ fn decode_legacy(
         }
 
         let doc_props = DocumentProperties::default();
+        let mut given_up = Vec::new();
         map_database_to_ir(
             MapDbInput {
                 ctx,
@@ -588,7 +665,25 @@ fn decode_legacy(
             &mut attributes,
             &mut ir,
             &mut losses,
+            &mut given_up,
         )?;
+        ir.source = Some(SourceMeta::classified(
+            dialect::layers(version, declared),
+            attributes,
+        ));
+        let mut source_fidelity = SourceFidelity::for_root(root);
+        GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
+        ir.finalize();
+        let mut body = DecodeBody::new(DecodeTransfer::at(
+            ctx.depth(),
+            ir.has_transferred_geometry(),
+        ));
+        body.losses = losses;
+        return Ok(Decoded {
+            ir,
+            body,
+            source_fidelity,
+        });
     }
 
     ir.source = Some(SourceMeta::classified(
@@ -625,6 +720,7 @@ fn map_database_to_ir(
     attributes: &mut BTreeMap<NonBlankString, String>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
     let MapDbInput {
         ctx,
@@ -778,7 +874,7 @@ fn map_database_to_ir(
 
     // 2. ACIS solids, regions, bodies, surfaces.
     let solids_stats =
-        crate::entities::solids::map_solids(ctx, ir, db, acds, &display_only, losses)?;
+        crate::entities::solids::map_solids(ctx, ir, db, acds, &display_only, losses, given_up)?;
     if solids_stats.entities_seen > 0 {
         attributes.insert(
             cadmpeg_core::nonblank_const!("dwg.solid_entities"),

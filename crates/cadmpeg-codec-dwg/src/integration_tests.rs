@@ -698,8 +698,17 @@ fn refuses_oversized_logical_section_before_allocating() {
     };
     let work = WorkBudget::new(2 * 1024 * 1024);
     let mut losses = Vec::new();
-    let view = read_logical_section(&ctx, root, &opened, "AcDb:AcDbObjects", &work, &mut losses)
-        .expect("oversized section should refuse with loss, not hard-error");
+    let mut given_up = Vec::new();
+    let view = read_logical_section(
+        &ctx,
+        root,
+        &opened,
+        "AcDb:AcDbObjects",
+        &work,
+        &mut losses,
+        &mut given_up,
+    )
+    .expect("oversized section should refuse with loss, not hard-error");
     assert!(view.is_none());
     assert!(losses
         .iter()
@@ -1127,9 +1136,11 @@ fn preview_over_retained_budget_reports_loss_instead_of_dropping_silently() {
     let work = cadmpeg_core::decode::WorkBudget::new(100_000);
     let opened = crate::container::open(&ctx, root, false, &work).unwrap();
     let mut losses = Vec::new();
-    let preview = crate::metadata::extract_preview(&ctx, root, &opened, &work, &mut losses)
-        .unwrap()
-        .expect("preview section");
+    let mut given_up = Vec::new();
+    let preview =
+        crate::metadata::extract_preview(&ctx, root, &opened, &work, &mut losses, &mut given_up)
+            .unwrap()
+            .expect("preview section");
     assert!(preview.image.is_none());
     assert!(
         losses.iter().any(|loss| {
@@ -1177,4 +1188,156 @@ fn text_with_an_unpaired_surrogate_is_reported() {
     });
     assert_eq!(replaced(&summary), 1);
     assert_eq!(replaced(&build_r2004_dwg(&R2004FixtureSpec::default())), 0);
+}
+
+#[test]
+fn corrupt_optional_metadata_and_acds_preserve_drawing_header() {
+    let mut bytes = build_r2004_dwg(&R2004FixtureSpec::default());
+    if let Some(pos) = bytes
+        .windows(16)
+        .position(|w| w == crate::metadata::PREVIEW_START_SENTINEL)
+    {
+        bytes[pos] ^= 0xFF;
+    }
+    let decoded = DwgCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("corrupt preview must not abort drawing decode");
+    let source = decoded.ir().source.as_ref().expect("source meta");
+    assert_eq!(
+        source.attributes.get("dwg.version_tag").map(String::as_str),
+        Some("AC1032")
+    );
+    assert_eq!(
+        source
+            .attributes
+            .get("dwg.summary.title")
+            .map(String::as_str),
+        Some("Sample Bracket")
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::MetadataUnreadable.matches(n)));
+}
+
+#[test]
+fn truncated_dwg_inputs_never_panic() {
+    let samples = [
+        build_r13_dwg(*b"AC1015", true, false),
+        build_r2004_dwg(&R2004FixtureSpec::default()),
+        build_r2007_dwg(false),
+    ];
+    for sample in &samples {
+        let len = sample.len();
+        for cut in [0, 1, 16, len / 2, len.saturating_sub(1)] {
+            let slice = &sample[..cut.min(len)];
+            // discarded-value: verifying truncated inputs return cleanly without panicking
+            let _ = DwgCodec.inspect(&mut Cursor::new(slice), &InspectOptions::default());
+            // discarded-value: verifying truncated inputs return cleanly without panicking
+            let _ = DwgCodec.decode(&mut Cursor::new(slice), &DecodeOptions::default());
+        }
+    }
+}
+
+#[test]
+fn part_scoped_refusal_keeps_session_alive_and_preserves_header() {
+    let r2018 = build_r2004_dwg(&R2004FixtureSpec::default());
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 0;
+    let options = DecodeOptions {
+        policy,
+        ..DecodeOptions::default()
+    };
+    let decoded = DwgCodec
+        .decode(&mut Cursor::new(&r2018), &options)
+        .expect("zero per-expand cap must degrade sections instead of aborting");
+    assert_eq!(
+        decoded
+            .ir()
+            .source
+            .as_ref()
+            .and_then(|s| s.attributes.get("dwg.version_tag"))
+            .map(String::as_str),
+        Some("AC1032")
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::SectionDirectoryUnreadable.matches(n)));
+
+    // Verify a Part-scoped refusal inside decode_acis_stream is isolated and
+    // does not leave the DecodeContext fused.
+    let arena = DecodeArena::new();
+    let mut solid_policy = DecodePolicy::service();
+    solid_policy.limits.max_recursion_depth = 0;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &solid_policy).unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
+    let sat = b"400 0 1 0\n\
+body $-1 $1 $-1 $-1 #\n\
+lump $-1 $-1 $2 $0 #\n\
+shell $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 $-1 $-1 $2 $-1 $4 forward single #\n\
+sphere-surface $-1 0 0 0 5 1 0 0 0 0 1 forward_v I I I I #\n\
+End-of-ACIS-data\n"
+        .to_vec();
+    let outcome = crate::entities::solids::decode_acis::decode_acis_stream(
+        &ctx,
+        &mut ir,
+        0x42,
+        crate::entities::solids::parser::SolidEntityKind::Solid3d,
+        &crate::entities::solids::parser::AcisPayload::SatV1(sat),
+        crate::entities::solids::decode_acis::DrawingScale {
+            mm_per_unit: 1.0,
+            units_unstated: false,
+        },
+        &mut losses,
+        &mut given_up,
+    )
+    .expect("part-scoped refusal inside ACIS decode must not abort session");
+    assert!(
+        ctx.resource_refusal().is_none(),
+        "LimitScope::Part must not leak fuse onto DecodeContext"
+    );
+    if outcome.is_none() {
+        assert!(
+            !given_up.is_empty()
+                || losses
+                    .iter()
+                    .any(|n| DwgLossCode::AcisDecodeFailed.matches(n)),
+            "failed ACIS stream must record a given-up part or loss"
+        );
+    }
+    ctx.finish_session().unwrap();
+}
+
+#[test]
+fn r2007_uncompressed_system_page_part_refusal_recovers_cleanly() {
+    let r2007 = build_r2007_dwg(false);
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 0;
+    let options = DecodeOptions {
+        policy,
+        ..DecodeOptions::default()
+    };
+    let decoded = DwgCodec
+        .decode(&mut Cursor::new(&r2007), &options)
+        .expect("R2007 with zero per-expand allowance must preserve header");
+    assert_eq!(
+        decoded
+            .ir()
+            .source
+            .as_ref()
+            .and_then(|s| s.attributes.get("dwg.version_tag"))
+            .map(String::as_str),
+        Some("AC1021")
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| DwgLossCode::SectionDirectoryUnreadable.matches(n)));
 }

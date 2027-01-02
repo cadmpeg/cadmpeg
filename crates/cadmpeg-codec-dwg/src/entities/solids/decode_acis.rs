@@ -4,6 +4,8 @@
 //! resulting B-rep into neutral [`cadmpeg_ir::CadIr`].
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -13,7 +15,7 @@ use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelHeader};
 use cadmpeg_asm::sat::TextUnits;
 use cadmpeg_asm::{sab, sat};
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::ModelEvaluationPass;
 use cadmpeg_ir::eval::carrier_ends::pcurve_image_comparisons;
@@ -22,6 +24,7 @@ use cadmpeg_ir::ids::{BodyId, PcurveId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::CadIr;
 
 use crate::entities::solids::parser::{AcisPayload, SolidEntityKind};
@@ -52,6 +55,7 @@ pub(crate) fn decode_acis_stream(
     payload: &AcisPayload,
     drawing_scale: DrawingScale,
     losses: &mut Vec<LossNote>,
+    given_up: &mut Vec<GivenUpPart>,
 ) -> Result<Option<DecodedStreamSummary>, CodecError> {
     let drawing_mm_per_unit = drawing_scale.mm_per_unit;
     let drawing_units_unstated = drawing_scale.units_unstated;
@@ -63,73 +67,93 @@ pub(crate) fn decode_acis_stream(
         return Ok(None);
     }
 
-    let (mut brep, scale_factor) = match payload {
-        AcisPayload::SatV1(_) => decode_sat_bytes(
-            ctx,
-            handle,
-            kind,
-            bytes,
-            drawing_mm_per_unit,
-            drawing_units_unstated,
-            losses,
-        )?,
-        AcisPayload::SabV2(_) => decode_sab_bytes(
-            ctx,
-            handle,
-            kind,
-            bytes,
-            drawing_mm_per_unit,
-            drawing_units_unstated,
-            losses,
-        )?,
-        AcisPayload::Empty | AcisPayload::ExternalAcDs => return Ok(None),
-    };
+    let prepared = ctx.run_part(|| {
+        let (mut brep, scale_factor) = match payload {
+            AcisPayload::SatV1(_) => decode_sat_bytes(
+                ctx,
+                handle,
+                kind,
+                bytes,
+                drawing_mm_per_unit,
+                drawing_units_unstated,
+                losses,
+            )?,
+            AcisPayload::SabV2(_) => decode_sab_bytes(
+                ctx,
+                handle,
+                kind,
+                bytes,
+                drawing_mm_per_unit,
+                drawing_units_unstated,
+                losses,
+            )?,
+            AcisPayload::Empty | AcisPayload::ExternalAcDs => return Ok(None),
+        };
 
-    let Some(mut brep) = brep.take() else {
-        return Ok(None);
-    };
+        let Some(mut brep) = brep.take() else {
+            return Ok(None);
+        };
 
-    if brep.bodies.is_empty() {
-        losses.push(DwgLossCode::SolidEmpty.note(format!(
-            "{} handle 0x{handle:x} contains no B-rep bodies",
-            kind.label()
-        )));
-        return Ok(None);
-    }
-
-    match scale_asm_brep(ctx, &mut brep, scale_factor)? {
-        ScaleOutcome::Identity | ScaleOutcome::Scaled => {}
-        ScaleOutcome::Partial => {
-            losses.push(DwgLossCode::AcisScaleUnapplied.note(format!(
-                "{} handle 0x{handle:x} had chart-dependent pcurves or procedural definitions that were not rescaled by {scale_factor}",
+        if brep.bodies.is_empty() {
+            losses.push(DwgLossCode::SolidEmpty.note(format!(
+                "{} handle 0x{handle:x} contains no B-rep bodies",
                 kind.label()
             )));
+            return Ok(None);
         }
-        ScaleOutcome::Refused => {
-            losses.push(DwgLossCode::AcisScaleUnapplied.note(format!(
-                "{} handle 0x{handle:x} refused invalid unit scale factor {scale_factor}",
-                kind.label()
-            )));
-        }
-    }
 
-    let region_non_sheet = if kind.is_region() {
-        brep.bodies
+        match scale_asm_brep(ctx, &mut brep, scale_factor)? {
+            ScaleOutcome::Identity | ScaleOutcome::Scaled => {}
+            ScaleOutcome::Partial => {
+                losses.push(DwgLossCode::AcisScaleUnapplied.note(format!(
+                    "{} handle 0x{handle:x} had chart-dependent pcurves or procedural definitions that were not rescaled by {scale_factor}",
+                    kind.label()
+                )));
+            }
+            ScaleOutcome::Refused => {
+                losses.push(DwgLossCode::AcisScaleUnapplied.note(format!(
+                    "{} handle 0x{handle:x} refused invalid unit scale factor {scale_factor}",
+                    kind.label()
+                )));
+            }
+        }
+
+        let region_non_sheet = if kind.is_region() {
+            brep.bodies
+                .iter()
+                .filter(|b| b.kind != BodyKind::Sheet)
+                .count()
+        } else {
+            0
+        };
+        let wire_body_count = brep
+            .bodies
             .iter()
-            .filter(|b| b.kind != BodyKind::Sheet)
-            .count()
-    } else {
-        0
-    };
-    let wire_body_count = brep
-        .bodies
-        .iter()
-        .filter(|b| b.kind == BodyKind::Wire)
-        .count();
+            .filter(|b| b.kind == BodyKind::Wire)
+            .count();
 
-    let ns = format!("h{handle:x}");
-    let qualifier = Qualifier::new(cadmpeg_asm::asm_format!("dwg"), &ns);
-    let qualified = qualifier.qualify(ctx, brep)?;
+        let ns = format!("h{handle:x}");
+        let qualifier = Qualifier::new(cadmpeg_asm::asm_format!("dwg"), &ns);
+        let qualified = qualifier.qualify(ctx, brep)?;
+        Ok(Some((qualified, wire_body_count, region_non_sheet)))
+    })?;
+
+    let (qualified, wire_body_count, region_non_sheet) = match prepared {
+        Ok(Some(value)) => value,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            let reason = error.to_string();
+            let part = Part::at("dwg", "solid-entity", handle, bytes, [ArenaClass::Model])
+                .named(format!("{}-0x{handle:x}", kind.label()))
+                .digest_only();
+            given_up.push(ctx.give_up_part(part, Cause::Unreadable, error)?);
+            losses.push(DwgLossCode::AcisDecodeFailed.note(format!(
+                "{} handle 0x{handle:x} ACIS/ASM decode failed: {reason}",
+                kind.label()
+            )));
+            return Ok(None);
+        }
+    };
     let body_ids: Vec<BodyId> = qualified.bodies.iter().map(|b| b.id.clone()).collect();
 
     let (_native, remainder) = transfer_typed(ctx, ir, qualified)?;
@@ -467,7 +491,9 @@ pub(crate) fn omit_inconsistent_pcurves(
         if summary.uses == 0 && summary.carriers == 0 {
             continue;
         }
-        let (_, kind, handle) = &sources[src_idx];
+        let Some((_, kind, handle)) = sources.get(src_idx) else {
+            continue;
+        };
         let mismatch_text = if summary.non_finite {
             "non-finite".to_owned()
         } else {
