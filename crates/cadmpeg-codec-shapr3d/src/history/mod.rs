@@ -260,24 +260,11 @@ pub(crate) fn decode_into(
             .iter()
             .map(|face| face.id.clone())
             .collect();
-        let mut names_table = std::mem::take(&mut ir.design.names).into_entries();
-        let mut ambiguous = 0_usize;
-        for (face_id, topo_name) in generated_face_names {
-            if !live_faces.contains(&face_id) {
-                continue;
-            }
-            let Some(topo_name) = topo_name else {
-                ambiguous += 1;
-                continue;
-            };
-            let entry = names_table
-                .entry(EntityRef::Face(face_id))
-                .or_insert(NameEntry::new());
-            if entry.name.is_none() {
-                entry.name = Some(topo_name);
-            }
-        }
-        ir.design.names = NameTable::from(names_table);
+        let ambiguous = ir.design.names.name_claimed_faces(
+            generated_face_names
+                .into_iter()
+                .filter(|(face, _)| live_faces.contains(face)),
+        );
         if ambiguous > 0 {
             losses.push(Shapr3dLossCode::DesignNameAmbiguous.note(format!(
                 "{ambiguous} face(s) that the history claims as the generated face of two \

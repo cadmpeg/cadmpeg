@@ -350,7 +350,7 @@ pub(crate) struct TopologyResolver<'a> {
     name_tags: BTreeMap<i64, Vec<(i64, i64)>>,
     forward_lineage: BTreeMap<i64, BTreeSet<i64>>,
     extrude_steps: BTreeSet<i64>,
-    generated_face_names: RefCell<BTreeMap<FaceId, Option<TopoName>>>,
+    generated_face_names: RefCell<BTreeSet<(FaceId, TopoName)>>,
 }
 
 impl<'a> TopologyResolver<'a> {
@@ -474,13 +474,13 @@ impl<'a> TopologyResolver<'a> {
             name_tags,
             forward_lineage,
             extrude_steps: extrude_steps.clone(),
-            generated_face_names: RefCell::new(BTreeMap::new()),
+            generated_face_names: RefCell::new(BTreeSet::new()),
         }
     }
 
     /// The name of each face that a pick resolves to a generated face; `None`
     /// where two picks claim different names for one face.
-    pub(crate) fn take_generated_face_names(&self) -> BTreeMap<FaceId, Option<TopoName>> {
+    pub(crate) fn take_generated_face_names(&self) -> BTreeSet<(FaceId, TopoName)> {
         std::mem::take(&mut *self.generated_face_names.borrow_mut())
     }
 
@@ -1358,11 +1358,7 @@ impl<'a> TopologyResolver<'a> {
         };
         self.generated_face_names
             .borrow_mut()
-            .entry(face_id.clone())
-            .and_modify(|held| {
-                held.take_if(|held| *held != topo_name);
-            })
-            .or_insert_with(|| Some(topo_name.clone()));
+            .insert((face_id.clone(), topo_name.clone()));
         Some(PickTarget::Entity(topo_name))
     }
 

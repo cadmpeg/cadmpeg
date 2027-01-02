@@ -437,14 +437,20 @@ pub(crate) fn decode<'a>(
 
 /// Inserts parsed `EntityRef::Face` entries for final-state cached bodies
 /// into `ir.design.names`, skipping any body not owned by a product definition
-/// or any name mentioning a feature absent from `ir.design.features`.
+/// and any name that the current state may not hold.
 pub(crate) fn name_final_faces(
+    ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     final_face_names: &BTreeMap<BodyId, Vec<(FaceId, String)>>,
     catalog: &crate::history::names::FaceNameCatalog,
-) {
+) -> Result<(), CodecError> {
+    // Without a current state the design holds no feature to name a face by.
+    let current = ir.design.scopes.iter().flat_map(|scope| &scope.current);
+    let Some(at) = current.map(|state| state.at.clone()).next() else {
+        return Ok(());
+    };
     if final_face_names.is_empty() {
-        return;
+        return Ok(());
     }
     let owned: BTreeSet<&BodyId> = ir
         .model
@@ -452,13 +458,9 @@ pub(crate) fn name_final_faces(
         .iter()
         .flat_map(|definition| definition.bodies.iter())
         .collect();
-    let known_features: BTreeSet<&str> = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.id.as_str())
-        .collect();
     let mut entries = ir.design.names.entries().clone();
+    let order = StateDependencies::new(ctx, ir)?;
+    let held = order.features(&at);
     for (body_id, faces) in final_face_names {
         if !owned.contains(body_id) {
             continue;
@@ -467,10 +469,7 @@ pub(crate) fn name_final_faces(
             let Some(topo) = catalog.parse_face(raw_name) else {
                 continue;
             };
-            if !topo
-                .features()
-                .all(|feature| known_features.contains(feature.as_str()))
-            {
+            if !held.may_name(&topo) {
                 continue;
             }
             entries.insert(
@@ -482,7 +481,9 @@ pub(crate) fn name_final_faces(
             );
         }
     }
+    drop((held, order));
     ir.design.names = NameTable::from(entries);
+    Ok(())
 }
 
 pub(crate) fn decode_evaluations(

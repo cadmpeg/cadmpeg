@@ -7,6 +7,8 @@ use crate::card::{
     counted_string, right_justified_number, CardScan, CardWidth, CountedString, CountedStringFault,
     FramingDefect, FramingRecoveries, PhysicalLine, Section,
 };
+use cadmpeg_core::convert::truncate_f64_to_i32;
+use cadmpeg_core::text::half_unit_of_place;
 use pointers::CurveUses;
 
 use crate::directory::{
@@ -597,7 +599,8 @@ impl ParameterRecord {
         let base = self.number_uncertainty(index, value, precision);
         let floor = self
             .number_significance_with(index, precision)
-            .map_or(0.0, |digits| 0.5 * 10.0_f64.powf(-f64::from(digits)));
+            .and_then(|digits| i32::try_from(digits).ok())
+            .map_or(0.0, |digits| half_unit_of_place(-digits));
         base.max(floor)
     }
 
@@ -637,12 +640,12 @@ impl ParameterRecord {
     }
 }
 
+/// Half a unit of the last of `digits` significant digits of `value`.
 fn uncertainty_for_digits(value: f64, digits: u32) -> f64 {
-    if value == 0.0 {
-        0.0
-    } else {
-        0.5 * 10.0_f64.powf(value.abs().log10().floor() - f64::from(digits) + 1.0)
-    }
+    truncate_f64_to_i32(value.abs().log10().floor())
+        .zip(i32::try_from(digits).ok())
+        .and_then(|(leading, digits)| leading.checked_sub(digits)?.checked_add(1))
+        .map_or(0.0, half_unit_of_place)
 }
 
 fn split_decimal_token(bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>, i32)> {

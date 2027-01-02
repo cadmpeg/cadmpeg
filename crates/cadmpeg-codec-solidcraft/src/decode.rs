@@ -184,7 +184,12 @@ pub(crate) fn decode_source<'a>(
             losses.extend(looks);
             unread.document = history.unread;
             if decodes_history {
-                crate::cache::name_final_faces(&mut ir, &final_face_names, &history.face_names);
+                crate::cache::name_final_faces(
+                    ctx,
+                    &mut ir,
+                    &final_face_names,
+                    &history.face_names,
+                )?;
             }
             if let Some(cached) = cached_history.take() {
                 crate::cache::decode_evaluations(

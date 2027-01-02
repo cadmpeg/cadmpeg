@@ -21,7 +21,7 @@ use super::ids::ContainerId;
 use super::refs::EntityRef;
 use crate::design::ids::FeatureId;
 use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
-use crate::ids::BodyId;
+use crate::ids::{BodyId, FaceId};
 
 /// A text `codec:name` (§2.7): a codec id, `:`, and a name that holds a
 /// character that is not white space. Build a compile-time name with
@@ -193,6 +193,25 @@ impl JsonSchema for Base64Bytes {
     }
 }
 
+/// For each key of `claims`, the value that all its claims state; `None` where
+/// two of them differ.
+fn agreed<K: Ord, V: PartialEq>(
+    claims: impl IntoIterator<Item = (K, V)>,
+) -> BTreeMap<K, Option<V>> {
+    let mut agreed = BTreeMap::<K, Option<V>>::new();
+    for (key, value) in claims {
+        match agreed.entry(key) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(Some(value));
+            }
+            std::collections::btree_map::Entry::Occupied(mut slot) => {
+                slot.get_mut().take_if(|held| *held != value);
+            }
+        }
+    }
+    agreed
+}
+
 /// The names of the entities of one state, keyed by entity.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -234,28 +253,44 @@ impl NameTable {
         &mut self,
         claims: impl IntoIterator<Item = (BodyId, FeatureId)>,
     ) -> Vec<BodyId> {
-        let mut producers = BTreeMap::<BodyId, Option<FeatureId>>::new();
-        for (body, feature) in claims {
-            producers
-                .entry(body)
-                .and_modify(|producer| {
-                    producer.take_if(|producer| *producer != feature);
-                })
-                .or_insert(Some(feature));
-        }
         let mut named = Vec::new();
-        for (body, feature) in producers {
+        for (body, feature) in agreed(claims) {
             let Some(feature) = feature else { continue };
-            let entry = self
-                .0
-                .entry(EntityRef::Body(body.clone()))
-                .or_insert_with(NameEntry::new);
-            if entry.name.is_none() {
-                entry.name = Some(TopoName::made_body(feature, None));
+            let entity = EntityRef::Body(body.clone());
+            if self.name_unnamed(entity, TopoName::made_body(feature, None)) {
                 named.push(body);
             }
         }
         named
+    }
+
+    /// Gives each face the name that all its claims state. A face with two
+    /// different claims gets no name, and a name that is there stays. Returns
+    /// the number of faces whose claims differ.
+    pub fn name_claimed_faces(
+        &mut self,
+        claims: impl IntoIterator<Item = (FaceId, TopoName)>,
+    ) -> usize {
+        let mut differing = 0_usize;
+        for (face, name) in agreed(claims) {
+            match name {
+                Some(name) => {
+                    self.name_unnamed(EntityRef::Face(face), name);
+                }
+                None => differing += 1,
+            }
+        }
+        differing
+    }
+
+    /// Gives `entity` the name `name` where it has none. Whether it did.
+    fn name_unnamed(&mut self, entity: EntityRef, name: TopoName) -> bool {
+        let entry = self.0.entry(entity).or_insert_with(NameEntry::new);
+        let unnamed = entry.name.is_none();
+        if unnamed {
+            entry.name = Some(name);
+        }
+        unnamed
     }
 
     pub(crate) fn entries_mut(&mut self) -> &mut BTreeMap<EntityRef, NameEntry> {
@@ -489,6 +524,20 @@ impl TopoName {
             faces: faces.into_iter().collect(),
             index: None,
         }
+    }
+
+    /// The edge between the two `faces`, with the faces at its `ends`. Two
+    /// faces of one name bound no edge.
+    #[must_use]
+    pub fn edge_of_two(faces: [Self; 2], ends: BTreeSet<Self>) -> Option<Self> {
+        (faces[0] != faces[1]).then(|| Self::between(faces, ends))
+    }
+
+    /// The vertex where `faces` meet, where at least `least` of them differ.
+    #[must_use]
+    pub fn meeting_of(faces: impl IntoIterator<Item = Self>, least: usize) -> Option<Self> {
+        let faces = faces.into_iter().collect::<BTreeSet<_>>();
+        (faces.len() >= least).then(|| Self::meeting(faces))
     }
 
     /// This name and every name nested in it, this name first.

@@ -230,30 +230,32 @@ macro_rules! rewrite_record {
     };
 }
 
+/// The identity walk of an enum, one arm for each variant.
+#[macro_export]
 macro_rules! rewrite_enum_identity {
     ($type:ty, []; {$($variant:ident),* $(,)?}) => {
-        rewrite_scalar!($type);
+        $crate::rewrite_scalar!($type);
     };
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {
         $($variant:ident $(($($tuple:ident),*))? $({$($field:ident),*})?),* $(,)?
     }) => {
-        impl<$($generic: crate::schema::rewrite::typed::RewriteIdentities $(+ $bound)?),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
-            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+        impl<$($generic: $crate::schema::rewrite::typed::RewriteIdentities $(+ $bound)?),*> $crate::schema::rewrite::typed::RewriteIdentities for $type {
+            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, $crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("walk typed reference fields")?;
                 match self {
                     $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
-                        $($(crate::schema::rewrite::typed::RewriteIdentities::visit_typed_references($tuple, ctx, visitor)?;)*)?
-                        $($(crate::schema::rewrite::typed::RewriteIdentities::visit_typed_references($field, ctx, visitor)?;)*)?
+                        $($($crate::schema::rewrite::typed::RewriteIdentities::visit_typed_references($tuple, ctx, visitor)?;)*)?
+                        $($($crate::schema::rewrite::typed::RewriteIdentities::visit_typed_references($field, ctx, visitor)?;)*)?
                         Ok(())
                     },)*
                 }
             }
-            fn rewrite_identities(self, rewrite_context: &cadmpeg_core::decode::DecodeContext<'_>, identity_map: &mut crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
+            fn rewrite_identities(self, rewrite_context: &cadmpeg_core::decode::DecodeContext<'_>, identity_map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
                 let _depth = rewrite_context.enter_nested("typed rewrite variant")?;
                 match self {
                     $(Self::$variant $(($($tuple),*))? $({$($field),*})? => Ok(Self::$variant
-                        $(($(rewrite_record_field!($tuple, $tuple, rewrite_context, identity_map)?),*))?
-                        $({$($field: crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities($field, rewrite_context, identity_map)?),*})?
+                        $(($($crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities($tuple, rewrite_context, identity_map)?),*))?
+                        $({$($field: $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities($field, rewrite_context, identity_map)?),*})?
                     ),)*
                 }
             }

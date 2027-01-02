@@ -648,7 +648,18 @@ fn type1_qualifiers_resolve_unique_extrude_faces_and_reject_ambiguous() {
     let (fillet_pick, unres_fillet) = resolver.build_picked(&names, 21, TargetKind::Face);
     assert!(!unres_fillet);
     assert!(matches!(fillet_pick.target, PickTarget::Native { .. }));
-    assert_eq!(resolver.take_generated_face_names().len(), 2);
+    let mut names = NameTable::default();
+    assert_eq!(
+        names.name_claimed_faces(resolver.take_generated_face_names()),
+        1
+    );
+    let named: Vec<_> = names.entries().keys().cloned().collect();
+    assert_eq!(
+        named,
+        [EntityRef::Face(
+            FaceId::mint("shapr3d:brep:face#102").unwrap()
+        )]
+    );
 }
 
 #[test]

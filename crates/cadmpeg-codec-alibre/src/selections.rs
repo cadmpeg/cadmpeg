@@ -245,9 +245,9 @@ fn face_attributes<'a>(
         )
 }
 
-fn meeting(faces: [&Named; 3]) -> Picked {
-    let name = TopoName::meeting(faces.map(|face| face.name.clone()));
-    Picked::new(PickTarget::Entity(name))
+fn meeting(faces: [&Named; 3]) -> Option<Picked> {
+    let name = TopoName::meeting_of(faces.map(|face| face.name.clone()), 2)?;
+    Some(Picked::new(PickTarget::Entity(name)))
 }
 
 impl Selections {
@@ -558,7 +558,7 @@ impl Selections {
         if caps.next().is_some() {
             return None;
         }
-        Some(meeting([a, b, cap]))
+        meeting([a, b, cap])
     }
 
     pub(crate) fn corner(&self, signature: &str, end: &FaceId) -> Option<Picked> {
@@ -569,11 +569,7 @@ impl Selections {
         let [record] = records.as_slice() else {
             return None;
         };
-        Some(meeting([
-            self.whole(a)?,
-            self.whole(b)?,
-            self.whole(*record)?,
-        ]))
+        meeting([self.whole(a)?, self.whole(b)?, self.whole(*record)?])
     }
 
     pub(crate) fn edge(&self, signature: &str, at: usize) -> Option<Picked> {
@@ -591,16 +587,14 @@ impl Selections {
             }
         };
         let ((first_face, first_name), (second_face, second_name)) = (side(first)?, side(second)?);
-        if first_name == second_name || (first_face.is_some() && first_face == second_face) {
+        if first_face.is_some() && first_face == second_face {
             return None;
         }
         let faces = [first_name.clone(), second_name.clone()];
+        let edge = TopoName::edge_of_two(faces, BTreeSet::new())?;
         Some(Picked {
             native: native(signature),
-            ..Picked::new(PickTarget::Entity(TopoName::between(
-                faces,
-                BTreeSet::new(),
-            )))
+            ..Picked::new(PickTarget::Entity(edge))
         })
     }
 }
@@ -623,7 +617,7 @@ mod tests {
             plane: None,
         };
         let (one, two) = (named(1), named(2));
-        let picked = meeting([&one, &one, &two]);
+        let picked = meeting([&one, &one, &two]).unwrap();
         let PickTarget::Entity(TopoName::Meeting { faces, .. }) = picked.target else {
             panic!("a vertex")
         };

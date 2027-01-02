@@ -140,8 +140,8 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
             resolve_selection(selection, |wrapper| producer_of(id, wrapper))
         };
         let operation = &mut feature.definition.operation;
-        if let Some(output) = operation.solid_output_mut() {
-            if let Some(Boolean::Apply { targets, .. }) = &mut output.boolean {
+        if let Some(boolean) = operation.boolean_mut() {
+            if let Some(Boolean::Apply { targets, .. }) = boolean {
                 if targets.as_ref().is_none_or(
                     |t| matches!(t, Targets::Selected(s) if matches!(s.picks, Picks::Unread)),
                 ) {
@@ -165,7 +165,7 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
                     }
                 }
             }
-            resolve_boolean(&mut output.boolean, &resolve)?;
+            resolve_boolean(boolean, &resolve)?;
         }
         match operation {
             FeatureOperation::Combine(v) => {
@@ -197,7 +197,6 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
                     resolve(bodies)?;
                 }
             }
-            FeatureOperation::Thicken(v) => resolve_boolean(&mut v.boolean, &resolve)?,
             FeatureOperation::Pattern(v) => {
                 if let cadmpeg_ir::design::ops::body::PatternSeeds::Bodies { bodies, .. } =
                     &mut v.seeds

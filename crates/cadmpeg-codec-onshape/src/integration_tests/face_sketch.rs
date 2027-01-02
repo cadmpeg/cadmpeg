@@ -425,6 +425,8 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
     let maker = json!({"kind":"feature","value":id("feature", "raised-plate")});
     assert_eq!(pick["target"]["value"]["within"], maker);
     assert_eq!(pick["witness"]["point"], json!({"x":10.0,"y":20.0,"z":0.0}));
+    assert_eq!(pick["resolved"].as_array().map(Vec::len), Some(1), "{pick}");
+    assert_eq!(pick["resolved"][0]["kind"], "vertex");
     assert_eq!(middle["kind"], "midpoint");
     assert_eq!(middle["value"]["of"]["kind"], "model");
     let pick = &middle["value"]["of"]["value"]["picks"]["value"][0];
@@ -432,6 +434,8 @@ fn sketch_points_tied_to_the_model_name_its_vertex_and_edge() {
     assert_eq!(pick["target"]["value"]["within"], maker);
     assert_eq!(pick["witness"]["point"], json!({"x":30.0,"y":20.0,"z":0.0}));
     assert_eq!(pick["witness"]["endpoints"][1]["x"], 50.0);
+    assert_eq!(pick["resolved"].as_array().map(Vec::len), Some(1), "{pick}");
+    assert_eq!(pick["resolved"][0]["kind"], "edge");
 
     let [vertex, middle] = relations(&sketch_on_model("gone", "round", 0.01));
     assert_eq!(

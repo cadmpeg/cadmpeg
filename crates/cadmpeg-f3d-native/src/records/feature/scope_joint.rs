@@ -212,7 +212,7 @@ cadmpeg_ir::impl_rewrite_fields!(
     ["record fields", "record fields"];
     id, scope, form, connectors, sense, refused
 );
-rewrite_enum!(JointForm; {
+cadmpeg_ir::rewrite_enum_identity!(JointForm, []; {
     Motion(motion),
     Gears {ratio, joints},
     RackPinion {ratio, joints},
@@ -229,7 +229,7 @@ cadmpeg_ir::impl_rewrite_fields!(
     ["record fields", "record fields"];
     container, object, subelements
 );
-rewrite_enum!(OperandContainer; {
+cadmpeg_ir::rewrite_enum_identity!(OperandContainer, []; {
     Root,
     Occurrence {occurrence, occurrence_path},
     External {document},

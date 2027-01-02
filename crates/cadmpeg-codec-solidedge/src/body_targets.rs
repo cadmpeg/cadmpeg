@@ -108,7 +108,7 @@ fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> 
     if let FeatureOperation::Hole(op) = operation {
         return Some(&mut op.targets);
     }
-    match &mut operation.solid_output_mut()?.boolean {
+    match operation.boolean_mut()? {
         Some(Boolean::Apply { targets, .. }) => Some(targets),
         _ => None,
     }

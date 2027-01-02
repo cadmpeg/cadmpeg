@@ -8,7 +8,7 @@ use cadmpeg_ir::design::feature::{
 };
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Pattern, PatternInstances};
-use cadmpeg_ir::design::ops::dressup::ShellFeature;
+use cadmpeg_ir::design::ops::dressup::{ShellFeature, Thicken};
 use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
@@ -129,6 +129,7 @@ fn targets(feature: &Feature) -> Option<&Targets> {
     let boolean = match &feature.definition.operation {
         FeatureOperation::Extrude(op) => &op.output.boolean,
         FeatureOperation::Hole(op) => return op.targets.as_ref(),
+        FeatureOperation::Thicken(op) => &op.boolean,
         _ => return None,
     };
     match boolean {
@@ -381,6 +382,23 @@ fn the_regions_of_the_base_profile_count_its_solids() {
         let all = targets(&steps[1]).filter(|targets| **targets == Targets::All);
         assert_eq!(all, expected);
     }
+}
+
+/// A thicken with `merge` joins the one solid that stands before it.
+#[test]
+fn a_merged_thicken_states_its_target() {
+    let sketch_id = SketchId::mint("sldprt:model:sketch#profile").unwrap();
+    let profile = picked([PickTarget::Sketch(sketch_id)]);
+    let base = step("base", extrude(BodyForm::Solid, Boolean::NewBody, profile));
+    let thicken = FeatureOperation::Thicken(Box::new(Thicken {
+        boolean: Some(apply(BooleanOp::Join)),
+        ..Thicken::new(unread())
+    }));
+    let mut steps = vec![base, step("thicken", thicken)];
+    let circles = [circle("a", 0.0)];
+    let notes = project(&mut steps, Some(1), &[sketch()], &circles, &mut Vec::new());
+    assert_eq!(notes.len(), 1);
+    assert_eq!(targets(&steps[1]), Some(&Targets::All));
 }
 
 /// A base of one region proves the count from the front, but the end of the

@@ -9,8 +9,10 @@ use cadmpeg_core::{decode::DecodeContext, json, CodecError};
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase, StateDelta,
 };
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::names::{NameEntry, NativeName};
+use cadmpeg_ir::design::ops::sketch::{Planar, SketchConstraint};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
@@ -155,7 +157,12 @@ impl Inputs<'_> {
                 }
             }
             if decoded_state.as_ref() == Some(&previous) && !effective_current.contains(&previous) {
-                resolve_feature_picks(ctx, &mut ir.design.features[feature_index], &name_index)?;
+                resolve_feature_picks(
+                    ctx,
+                    &mut ir.design.features[feature_index],
+                    &mut ir.design.sketch_constraints,
+                    &name_index,
+                )?;
             }
             if changes_state {
                 previous = Position::After(Member::Feature(feature_id));
@@ -194,7 +201,7 @@ struct NameIndex {
 }
 
 impl NameIndex {
-    /// The bodies, faces, and edges by their stored names. A name that two
+    /// The bodies, faces, edges, and vertices by their stored names. A name that two
     /// entities hold resolves to neither.
     fn from_names(names: &BTreeMap<EntityRef, NameEntry>) -> Self {
         let mut entries = BTreeMap::<NativeName, Option<EntityRef>>::new();
@@ -204,7 +211,7 @@ impl NameIndex {
             };
             if !matches!(
                 entity,
-                EntityRef::Body(_) | EntityRef::Face(_) | EntityRef::Edge(_)
+                EntityRef::Body(_) | EntityRef::Face(_) | EntityRef::Edge(_) | EntityRef::Vertex(_)
             ) {
                 continue;
             }
@@ -276,16 +283,22 @@ impl VisitMut for ResolvePicks<'_> {
     }
 }
 
-/// Resolves every pick of the entering state that `feature` holds.
+/// Resolves every pick of the entering state that `feature` holds, and that
+/// the `constraints` of its sketch hold where it is a sketch.
 fn resolve_feature_picks(
     ctx: &DecodeContext<'_>,
     feature: &mut cadmpeg_ir::design::feature::Feature,
+    constraints: &mut [SketchConstraint<Planar>],
     names: &NameIndex,
 ) -> Result<(), CodecError> {
-    feature
-        .definition
-        .operation
-        .walk_mut(ctx, &mut ResolvePicks(names))
+    let mut resolver = ResolvePicks(names);
+    feature.definition.operation.walk_mut(ctx, &mut resolver)?;
+    if let FeatureOperation::Sketch(sketch) = &feature.definition.operation {
+        for constraint in constraints.iter_mut().filter(|it| it.sketch == *sketch) {
+            constraint.walk_mut(ctx, &mut resolver)?;
+        }
+    }
+    Ok(())
 }
 
 type Owners = BTreeMap<BodyId, ProductDefinitionId>;
@@ -687,7 +700,7 @@ mod tests {
         cadmpeg_core::decode::test_support::with_decode_context(
             &[],
             &cadmpeg_core::decode::DecodePolicy::service(),
-            |ctx| resolve_feature_picks(ctx, feature, names),
+            |ctx| resolve_feature_picks(ctx, feature, &mut [], names),
         )
         .unwrap();
     }

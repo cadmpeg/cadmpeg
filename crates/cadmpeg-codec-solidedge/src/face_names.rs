@@ -745,17 +745,19 @@ impl PickResolver<'_> {
         counts: &mut PickCounts,
     ) -> Result<Option<TopoName>, CodecError> {
         match (side0, side1) {
-            (SideState::Named(a, f0), SideState::Named(b, f1)) if a != b => {
+            (SideState::Named(a, f0), SideState::Named(b, f1)) => {
+                let Some(edge) = TopoName::edge_of_two([a.clone(), b.clone()], BTreeSet::new())
+                else {
+                    add_count(&mut counts.ambiguous, 1, "ambiguous pick")?;
+                    return Ok(None);
+                };
                 let ambiguity = self
                     .ambiguity
                     .get_or_init(|| AmbiguityIndex::build(self.geometry, self.face_topo));
                 if ambiguity.is_ambiguous_pair(&a, &b, &f0, &f1) {
                     add_count(&mut counts.ambiguous, 1, "ambiguous pick")?;
                 }
-                return Ok(Some(TopoName::between([a, b], BTreeSet::new())));
-            }
-            (SideState::Named(..), SideState::Named(..)) => {
-                add_count(&mut counts.ambiguous, 1, "ambiguous pick")?;
+                return Ok(Some(edge));
             }
             (SideState::Missing, _) | (_, SideState::Missing) => {
                 add_count(&mut counts.missing, 1, "missing pick")?;

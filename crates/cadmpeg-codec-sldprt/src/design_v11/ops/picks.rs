@@ -254,11 +254,8 @@ impl<'a> Reader<'a> {
             }
             WalkedEntity::Vertex(lists) => {
                 let names = lists.iter().map(|list| self.name(list));
-                let faces = names.collect::<Option<BTreeSet<_>>>()?;
-                if faces.len() < VERTEX_FACES {
-                    return None;
-                }
-                (TopoName::meeting(faces), lists)
+                let faces = names.collect::<Option<Vec<_>>>()?;
+                (TopoName::meeting_of(faces, VERTEX_FACES)?, lists)
             }
         };
         let mut picked = Picked::new(PickTarget::Entity(name));
