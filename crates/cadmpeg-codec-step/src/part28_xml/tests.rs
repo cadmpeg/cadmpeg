@@ -513,8 +513,9 @@ fn rejects_truncated_xml_and_invalid_hex_without_panicking() {
         &default_attrs(),
         "<ap:CARTESIAN_POINT id=\"i1\"><arg><str>o</str></arg><arg><list><real>0</real><real>0</real><real>0</real></list></arg></ap:CARTESIAN_POINT>",
     );
-    for prefix_len in [0, 1, 8, valid.len() / 2, valid.len() - 1] {
-        let err = decode_part28_xml(&valid.as_bytes()[..prefix_len], &profile, &limits)
+    let trimmed = valid.trim_end();
+    for prefix_len in [0, 1, 8, trimmed.len() / 2, trimmed.len() - 1] {
+        let err = decode_part28_xml(&trimmed.as_bytes()[..prefix_len], &profile, &limits)
             .expect_err("truncated XML must fail");
         assert!(
             matches!(err, Part28XmlError::MalformedXml { .. }),
