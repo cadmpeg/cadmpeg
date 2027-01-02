@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Literal admission for presentation attributes that cannot define shape.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use super::Value;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
