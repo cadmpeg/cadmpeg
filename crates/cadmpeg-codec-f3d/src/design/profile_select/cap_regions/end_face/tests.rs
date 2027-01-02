@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::height;
+use super::{height, plane};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
+use crate::design::extrusions::Extrusion;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::cap_regions::material::tests::{body, Block};
 use crate::design::profile_select::ExtrudeProfileResolution;
@@ -15,7 +16,7 @@ use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const TOLERANCE: f64 = 1.0e-6;
 const HISTORY: &str = "synthetic:test:history#end-face";
@@ -72,6 +73,19 @@ fn steps(before: AsmHistoricalTopology, after: AsmHistoricalTopology) -> AsmHist
     history(HISTORY.into(), 0, None, false, states)
 }
 
+/// The history of a new body over [`square`] up to a plane that rises from the
+/// height 3 at x = 0 to the height 4 at x = 2.
+pub(crate) fn inclined() -> AsmHistory {
+    steps(body(&[]), body(&[sloped()]))
+}
+
+fn sloped() -> Block {
+    Block {
+        tops: [3.0, 4.0],
+        ..block(11, [0.0, 2.0], [0.0, 3.0])
+    }
+}
+
 /// The history of a new body over [`square`] up to the height `top`.
 pub(crate) fn raised(top: f64) -> AsmHistory {
     steps(body(&[]), body(&[block(11, [0.0, 2.0], [0.0, top])]))
@@ -98,6 +112,17 @@ fn to_target(operation: DesignExtrudeOperation) -> ExtrudeTravel {
 }
 
 fn end(history: &AsmHistory, travel: ExtrudeTravel) -> Option<f64> {
+    read(history, travel, |extrusion, sketch, resolution| {
+        height(extrusion, sketch, resolution).unwrap()
+    })
+    .map(cadmpeg_ir::scalar::FiniteReal::get)
+}
+
+fn read<T>(
+    history: &AsmHistory,
+    travel: ExtrudeTravel,
+    reader: impl FnOnce(&Extrusion<'_>, &Sketch, &ExtrudeProfileResolution<'_>) -> T,
+) -> T {
     let (sketch, entities) = square();
     let mut scope =
         DesignParameterScope::try_empty("f3d:test:scope#7", DesignFeatureKind::Extrude, 7).unwrap();
@@ -115,10 +140,8 @@ fn end(history: &AsmHistory, travel: ExtrudeTravel) -> Option<f64> {
             profile_work: &ProfileGeometryWork::new(),
             ctx,
         };
-        height(&extrusion, &sketch, &resolution)
+        reader(&extrusion, &sketch, &resolution)
     })
-    .unwrap()
-    .map(cadmpeg_ir::scalar::FiniteReal::get)
 }
 
 #[test]
@@ -155,10 +178,6 @@ fn the_floor_of_a_cut_shows_the_end_below_the_profile_plane() {
 #[test]
 fn another_shape_of_the_step_shows_no_end() {
     let whole = [0.0, 2.0];
-    let slanted = Block {
-        tops: [3.0, 4.0],
-        ..block(11, whole, [0.0, 3.0])
-    };
     for (case, blocks) in [
         (
             "part of the profile",
@@ -175,7 +194,7 @@ fn another_shape_of_the_step_shows_no_end() {
                 block(12, [1.0, 2.0], [0.0, 4.0]),
             ],
         ),
-        ("a slanted end", vec![slanted]),
+        ("a slanted end", vec![sloped()]),
         (
             "a start above the plane",
             vec![block(11, whole, [1.0, 3.0])],
@@ -220,5 +239,52 @@ fn another_form_of_the_travel_shows_no_end() {
     ] {
         let case = format!("{travel:?}");
         assert_eq!(end(&raised, travel), None, "{case}");
+    }
+}
+
+/// The point and the normal of the plane that the step shows for its end.
+fn end_plane(history: &AsmHistory, travel: ExtrudeTravel) -> Option<(Point3, Vector3)> {
+    let (origin, normal) = read(history, travel, plane)?;
+    Some((origin, Vector3::from(normal)))
+}
+
+#[test]
+fn one_plane_across_the_travel_holds_the_new_end_faces() {
+    let new = || to_target(DesignExtrudeOperation::NewBody);
+    for (history, rise) in [(raised(3.0), 0.0), (inclined(), 0.5)] {
+        let (origin, normal) = end_plane(&history, new()).unwrap();
+        let across = Vector3::new(-rise, 0.0, 1.0).unit().unwrap();
+        assert!(normal.cross(across).norm() < TOLERANCE);
+        let depth = Point3::new(0.0, 0.0, 3.0).vector_from(origin).dot(across);
+        assert!(depth.abs() < TOLERANCE, "{depth}");
+    }
+}
+
+#[test]
+fn several_end_planes_or_another_travel_show_no_plane() {
+    let steep = Block {
+        tops: [4.0, 3.0],
+        ..block(12, [2.0, 4.0], [0.0, 3.0])
+    };
+    let apart = steps(body(&[]), body(&[sloped(), steep]));
+    let new = || to_target(DesignExtrudeOperation::NewBody);
+    assert_eq!(end_plane(&apart, new()), None);
+    for travel in [
+        to_target(DesignExtrudeOperation::Intersect),
+        ExtrudeTravel {
+            reversed: Some(true),
+            ..new()
+        },
+        ExtrudeTravel {
+            reversed: None,
+            ..new()
+        },
+        ExtrudeTravel {
+            start: TravelStart::Offset(1.0),
+            ..new()
+        },
+    ] {
+        let case = format!("{travel:?}");
+        assert_eq!(end_plane(&inclined(), travel), None, "{case}");
     }
 }

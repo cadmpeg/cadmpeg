@@ -1911,6 +1911,15 @@ pub(crate) fn placement(text: &str) -> Option<Transform> {
     Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
 }
 
+/// The path and name strings of the document list of the configuration stream `payload`, by index in
+/// the object map. Empty where the stream has no list.
+pub(crate) fn listed_strings(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+) -> Result<std::collections::BTreeMap<u32, String>, CodecError> {
+    listed::documents::strings(ctx, payload)
+}
+
 pub(crate) fn root_definition_id() -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),

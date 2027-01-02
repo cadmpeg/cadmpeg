@@ -38,7 +38,6 @@ use cadmpeg_f3d_native::records::feature::geometric_relationship::{LOCATOR_TYPE,
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -134,7 +133,17 @@ pub(crate) fn read(
     Ok(places)
 }
 
-/// Give each Extrude the places that its sole profile group stores.
+/// The places of several groups, where each group stores the same two.
+pub(crate) fn common_places<'p>(
+    mut groups: impl Iterator<Item = &'p DesignProfilePlaces>,
+) -> Option<&'p DesignProfilePlaces> {
+    let first = groups.next()?;
+    groups
+        .all(|places| places.own == first.own && places.source == first.source)
+        .then_some(first)
+}
+
+/// Give each Extrude the places that each of its profile groups stores.
 pub(crate) fn bind_extrude_profiles(
     extrusions: &mut [Extrusion<'_>],
     groups: &[DesignConstructionOperandGroup],
@@ -146,13 +155,17 @@ pub(crate) fn bind_extrude_profiles(
     let groups = ScopeGroups::of(groups);
     for extrusion in extrusions {
         let own = groups.of_scope(extrusion.scope).iter();
-        let Some(group) = sole(own.filter(|group| selects_profile(group))) else {
-            continue;
-        };
-        extrusion.profile_places = profiles
-            .iter()
-            .find(|(id, _)| *id == group.id)
-            .map(|(_, places)| places.clone());
+        let stored = own
+            .filter(|group| selects_profile(group))
+            .map(|group| {
+                let mut profiles = profiles.iter();
+                let (_, places) = profiles.find(|(id, _)| *id == group.id)?;
+                Some(places)
+            })
+            .collect::<Option<Vec<_>>>();
+        extrusion.profile_places = stored
+            .and_then(|stored| common_places(stored.into_iter()))
+            .cloned();
     }
 }
 

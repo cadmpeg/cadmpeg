@@ -36,8 +36,8 @@ pub(super) fn members(
     joint: u32,
     types: &StreamTypes<'_>,
 ) -> Option<JointMembers> {
-    let (guid, version) = types.get(u64::from(joint))?;
-    if !guid.eq_ignore_ascii_case(JOINT_TYPE_GUID) || !matches!(version, 3..=6) {
+    let version = types.version_of(joint, JOINT_TYPE_GUID)?;
+    if !matches!(version, 3..=6) {
         return None;
     }
     let (record, mut view) = after_properties(bytes, records, joint)?;
@@ -75,12 +75,8 @@ pub(super) fn after_properties<'a>(
     records: &IndexedRecordOffsets,
     index: u32,
 ) -> Option<(&'a [u8], View<'a>)> {
-    let start = *records.offsets(index).first()?;
-    let record = bytes.get(
-        ..records
-            .next_offset(start.checked_add(1)?)
-            .unwrap_or(bytes.len()),
-    )?;
+    let (start, end) = records.open_frame(bytes, index)?;
+    let record = bytes.get(..end)?;
     let mut view = View::over_retained(record);
     view.seek(start)?;
     view.skip(crate::layout::indexed_design_record_header::LEN)?;

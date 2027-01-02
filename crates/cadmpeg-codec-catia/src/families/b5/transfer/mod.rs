@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::admission::FamilyEntityAdmission;
@@ -27,7 +28,7 @@ use super::graph::body_groups::B5BodyGroup;
 use super::graph::{
     bounded_occurrence_range, edge_pcurve_parameters, loop_chain_closes, pcurve_parameter_domain,
     B5ExtrusionDirectrix, B5ExtrusionSurface, B5Graph, B5OffsetSurface, B5Pcurve,
-    B5PcurveParameterization, B5SupportedSurface, B5Surface, POINT_TOLERANCE,
+    B5PcurveParameterization, B5SupportedSurface, B5Surface, B5Topology, POINT_TOLERANCE,
 };
 
 mod edges;
@@ -264,9 +265,9 @@ pub(in crate::families) struct GroupTransfer {
     pub(in crate::families) refused_alone: BTreeSet<u32>,
 }
 
-fn each_edge_has_even_uses(graph: &B5Graph) -> bool {
+fn each_edge_has_even_uses(body: &B5Topology) -> bool {
     let mut odd = HashSet::new();
-    for member in graph.loops.values().flat_map(|loop_| &loop_.members) {
+    for member in body.loops.values().flat_map(|loop_| &loop_.members) {
         if !odd.remove(&member.edge) {
             odd.insert(member.edge);
         }
@@ -308,41 +309,53 @@ fn push_withheld_faces(
     refusal.push_note(crate::loss::CatiaLossCode::TopologyB5FacesWithheld, message);
 }
 
-fn filter_withheld_graph(graph: &B5Graph, bad: &HashSet<u32>) -> B5Graph {
-    let mut filtered = graph.clone();
-    filtered.faces.retain(|face| !bad.contains(&face.object_id));
-    let kept_loops: HashSet<u32> = filtered
+fn filter_withheld_faces(graph: &B5Graph, body: &B5Topology, bad: &HashSet<u32>) -> B5Topology {
+    let faces: Vec<_> = body
         .faces
         .iter()
-        .flat_map(|face| face.loops.iter().copied())
+        .filter(|face| !bad.contains(&face.object_id))
+        .cloned()
         .collect();
-    filtered.loops.retain(|id, _| kept_loops.contains(id));
-    filtered.chart_senses.retain(|id, _| !bad.contains(id));
-    filtered.complete = !filtered.faces.is_empty() && filtered.closes();
+    let loops = faces
+        .iter()
+        .flat_map(|face| &face.loops)
+        .filter_map(|id| body.loops.get(id).map(|loop_| (*id, loop_.clone())))
+        .collect();
+    let mut chart_senses = body.chart_senses.clone();
+    chart_senses.retain(|id, _| !bad.contains(id));
+    let mut filtered = B5Topology {
+        complete: false,
+        faces,
+        loops,
+        chart_senses,
+    };
+    filtered.complete = !filtered.faces.is_empty() && graph.closes(&filtered);
     filtered
 }
 
-struct WithheldPlan {
-    planned: Option<(B5Graph, TransferPlan)>,
+struct WithheldPlan<'a> {
+    planned: Option<(Cow<'a, B5Topology>, TransferPlan)>,
     withheld: Vec<(WithheldReason, Vec<u32>)>,
 }
 
-fn plan_with_withholding(
+fn plan_with_withholding<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    initial: &B5Graph,
+    graph: &B5Graph,
+    initial: Cow<'a, B5Topology>,
     payload: &UnknownId,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<WithheldPlan, cadmpeg_core::CodecError> {
-    let mut current = initial.clone();
+) -> Result<WithheldPlan<'a>, cadmpeg_core::CodecError> {
+    let initial_faces = initial.faces.len();
+    let mut current = initial;
     let mut withheld: Vec<(WithheldReason, Vec<u32>)> = Vec::new();
-    for _ in 0..=initial.faces.len() {
-        if current.faces.is_empty() || !current.closes() {
+    for _ in 0..=initial_faces {
+        if current.faces.is_empty() || !graph.closes(&current) {
             return Ok(WithheldPlan {
                 planned: None,
                 withheld,
             });
         }
-        match build_plan(ctx, &current, payload, refusal)? {
+        match build_plan(ctx, graph, &current, payload, refusal)? {
             PlanOutcome::Planned(plan) => {
                 return Ok(WithheldPlan {
                     planned: Some((current, *plan)),
@@ -352,7 +365,7 @@ fn plan_with_withholding(
             PlanOutcome::Withheld { faces, reason } => {
                 let bad: HashSet<u32> = faces.iter().copied().collect();
                 let before = current.faces.len();
-                current = filter_withheld_graph(&current, &bad);
+                current = Cow::Owned(filter_withheld_faces(graph, &current, &bad));
                 withheld.push((reason, faces));
                 if current.faces.len() >= before {
                     return Ok(WithheldPlan {
@@ -384,12 +397,14 @@ pub(in crate::families) fn transfer_groups(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<GroupTransfer, cadmpeg_core::CodecError> {
-    let mut faces = std::mem::take(&mut graph.faces)
+    let whole = std::mem::take(&mut graph.topology);
+    let mut faces = whole
+        .faces
         .into_iter()
         .map(|face| (face.object_id, face))
         .collect::<HashMap<_, _>>();
-    let mut loops = std::mem::take(&mut graph.loops);
-    let base_chart_senses = std::mem::take(&mut graph.chart_senses);
+    let mut loops = whole.loops;
+    let base_chart_senses = whole.chart_senses;
     let mut planned: Option<TransferPlan> = None;
     let mut planned_faces = Vec::new();
     let mut planned_loops = BTreeMap::new();
@@ -397,13 +412,12 @@ pub(in crate::families) fn transfer_groups(
     let mut outcome = GroupTransfer::default();
     let mut deferred_withheld: Vec<(WithheldReason, Vec<u32>)> = Vec::new();
     for group in groups {
-        graph.faces = group
+        let body_faces: Vec<_> = group
             .faces
             .iter()
             .filter_map(|id| faces.get(id).cloned())
             .collect();
-        graph.loops = graph
-            .faces
+        let body_loops = body_faces
             .iter()
             .flat_map(|face| &face.loops)
             .filter_map(|id| {
@@ -412,20 +426,32 @@ pub(in crate::families) fn transfer_groups(
                     .map(|(&key, value)| (key, value.clone()))
             })
             .collect();
-        graph.chart_senses.clone_from(&group.chart_senses);
-        graph.complete = group.complete && graph.faces.len() == group.faces.len() && graph.closes();
+        let mut body = B5Topology {
+            complete: false,
+            faces: body_faces,
+            loops: body_loops,
+            chart_senses: group.chart_senses.clone(),
+        };
+        body.complete =
+            group.complete && body.faces.len() == group.faces.len() && graph.closes(&body);
         let WithheldPlan {
             planned: plan_result,
             withheld: withheld_batches,
-        } = if graph.complete {
-            plan_with_withholding(admission.context(), graph, payload, refusal)?
+        } = if body.complete {
+            plan_with_withholding(
+                admission.context(),
+                graph,
+                Cow::Owned(body),
+                payload,
+                refusal,
+            )?
         } else {
             WithheldPlan {
                 planned: None,
                 withheld: Vec::new(),
             }
         };
-        let Some((kept_graph, plan)) = plan_result else {
+        let Some((kept, plan)) = plan_result else {
             for (reason, withheld) in &withheld_batches {
                 push_withheld_faces(refusal, withheld, false, *reason);
             }
@@ -433,10 +459,7 @@ pub(in crate::families) fn transfer_groups(
             outcome.refused_alone.insert(group.object_id);
             continue;
         };
-        graph.faces = kept_graph.faces;
-        graph.loops = kept_graph.loops;
-        graph.chart_senses = kept_graph.chart_senses;
-        graph.complete = kept_graph.complete;
+        let mut kept = kept.into_owned();
         if planned
             .as_ref()
             .is_some_and(|planned| !planned.edge_ids.is_disjoint(&plan.edge_ids))
@@ -448,10 +471,10 @@ pub(in crate::families) fn transfer_groups(
             continue;
         }
         let mut plan = plan;
-        for face in &graph.faces {
+        for face in &kept.faces {
             faces.remove(&face.object_id);
         }
-        for loop_id in graph.loops.keys() {
+        for loop_id in kept.loops.keys() {
             loops.remove(loop_id);
         }
         for body in &mut plan.ownership.bodies {
@@ -459,11 +482,11 @@ pub(in crate::families) fn transfer_groups(
             body.hidden = !group.shown;
             if !group.solid && body.kind == BodyKind::Solid {
                 body.kind = BodyKind::Sheet;
-            } else if group.solid && each_edge_has_even_uses(graph) {
+            } else if group.solid && each_edge_has_even_uses(&kept) {
                 body.kind = BodyKind::Solid;
             }
         }
-        let transferred_ids: Vec<u32> = graph.faces.iter().map(|face| face.object_id).collect();
+        let transferred_ids: Vec<u32> = kept.faces.iter().map(|face| face.object_id).collect();
         match &mut planned {
             Some(planned) => planned.append(plan)?,
             None => planned = Some(plan),
@@ -473,23 +496,37 @@ pub(in crate::families) fn transfer_groups(
         }
         deferred_withheld.extend(withheld_batches);
         outcome.transferred.extend(transferred_ids);
-        planned_faces.append(&mut graph.faces);
-        planned_loops.append(&mut graph.loops);
-        planned_chart_senses.append(&mut graph.chart_senses);
+        planned_faces.append(&mut kept.faces);
+        planned_loops.append(&mut kept.loops);
+        planned_chart_senses.append(&mut kept.chart_senses);
     }
     let Some(plan) = planned else {
         for (reason, withheld) in &deferred_withheld {
             push_withheld_faces(refusal, withheld, false, *reason);
         }
-        graph.faces = faces.into_values().collect();
-        graph.loops = loops;
-        graph.chart_senses = base_chart_senses;
+        graph.topology = B5Topology {
+            complete: false,
+            faces: faces.into_values().collect(),
+            loops,
+            chart_senses: base_chart_senses,
+        };
         return Ok(outcome);
     };
-    graph.faces = planned_faces;
-    graph.loops = planned_loops;
-    graph.chart_senses = planned_chart_senses;
-    let emitted = emit(ir, annotations, graph, plan, payload, refusal, admission)?;
+    graph.topology = B5Topology {
+        complete: false,
+        faces: planned_faces,
+        loops: planned_loops,
+        chart_senses: planned_chart_senses,
+    };
+    let emitted = emit(
+        ir,
+        annotations,
+        graph,
+        (&graph.topology, plan),
+        payload,
+        refusal,
+        admission,
+    )?;
     if !emitted {
         outcome.refused.append(&mut outcome.transferred);
     }
@@ -507,19 +544,26 @@ pub(in crate::families) fn transfer(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    if !graph.complete && (graph.faces.is_empty() || !graph.closes()) {
+    let topology = &graph.topology;
+    if !topology.complete && (topology.faces.is_empty() || !graph.closes(topology)) {
         return Ok(false);
     }
     let WithheldPlan {
         planned: plan_result,
         withheld: withheld_batches,
-    } = plan_with_withholding(admission.context(), graph, payload, refusal)?;
+    } = plan_with_withholding(
+        admission.context(),
+        graph,
+        Cow::Borrowed(topology),
+        payload,
+        refusal,
+    )?;
     let emitted = match plan_result {
-        Some((kept_graph, plan)) => emit(
+        Some((kept, plan)) => emit(
             ir,
             annotations,
-            &kept_graph,
-            plan,
+            graph,
+            (&kept, plan),
             payload,
             refusal,
             admission,
@@ -536,7 +580,7 @@ fn emit(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     graph: &B5Graph,
-    mut plan: TransferPlan,
+    (body, mut plan): (&B5Topology, TransferPlan),
     payload: &UnknownId,
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
@@ -551,7 +595,7 @@ fn emit(
         None => return Ok(false),
     }
     let surface_ids = match crate::families::pass_or_limit(
-        surfaces::emit_surfaces(ir, annotations, graph, &mut plan, refusal, admission),
+        surfaces::emit_surfaces(ir, annotations, graph, body, &mut plan, refusal, admission),
         refusal,
         "b5 emit_surfaces",
     ) {
@@ -560,7 +604,7 @@ fn emit(
         None => return Ok(false),
     };
     let pcurve_uses = match crate::families::pass_or_limit(
-        pcurves::emit_pcurves(ir, annotations, graph, &plan, admission),
+        pcurves::emit_pcurves(ir, annotations, graph, body, &plan, admission),
         refusal,
         "b5 emit_pcurves",
     ) {
@@ -588,7 +632,7 @@ fn emit(
     if !faces::emit_faces(
         ir,
         annotations,
-        graph,
+        body,
         &plan,
         &faces::EmittedFaceInputs {
             surface_ids: &surface_ids,
@@ -653,6 +697,7 @@ enum PlanOutcome {
 fn build_plan(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
+    body: &B5Topology,
     payload: &UnknownId,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<PlanOutcome, cadmpeg_core::CodecError> {
@@ -665,18 +710,18 @@ fn build_plan(
                 }
             };
         }
-        if graph.faces.is_empty() {
+        if body.faces.is_empty() {
             return None;
         }
 
-        let ownership = match ownership_plan(ctx, graph) {
+        let ownership = match ownership_plan(ctx, graph, body) {
             Ok(Some(ownership)) => ownership,
             Ok(None) => return None,
             Err(error) => return Some(Err(error)),
         };
 
         let referenced_surfaces = referenced_surface_ids(
-            graph.faces.iter().map(|face| face.surface),
+            body.faces.iter().map(|face| face.surface),
             &graph.offset_surfaces,
             &graph.supported_surfaces,
             &graph.extrusion_surfaces,
@@ -698,7 +743,7 @@ fn build_plan(
             surface_plan.insert(surface_id, plan);
         }
         if !missing_surfaces.is_empty() {
-            let withheld_faces = graph
+            let withheld_faces = body
                 .faces
                 .iter()
                 .filter(|face| {
@@ -731,12 +776,12 @@ fn build_plan(
         let mut loop_senses = BTreeMap::new();
         let mut edge_ids = BTreeSet::new();
         let mut unspanned_pcurves = BTreeSet::new();
-        for loop_ in graph.loops.values() {
+        for loop_ in body.loops.values() {
             if loop_.members.is_empty() {
                 return None;
             }
             let owner = ownership.loop_owners.get(&loop_.object_id).copied()?;
-            if graph.faces.get(owner)?.surface != loop_.surface {
+            if body.faces.get(owner)?.surface != loop_.surface {
                 return None;
             }
             if !loop_chain_closes(loop_, graph.vertices.edges()) {
@@ -1017,10 +1062,10 @@ fn build_plan(
                 edge_ids.insert(edge_id);
             }
         }
-        let loop_orientation = match orient_loop_members(ctx, graph, loop_senses) {
+        let loop_orientation = match orient_loop_members(ctx, body, loop_senses) {
             Ok(faces::LoopOrientation::Oriented(orientation)) => orientation,
             Ok(faces::LoopOrientation::Withheld(bad_loops)) => {
-                let withheld_faces = graph
+                let withheld_faces = body
                     .faces
                     .iter()
                     .filter(|face| face.loops.iter().any(|id| bad_loops.contains(id)))
@@ -1035,10 +1080,10 @@ fn build_plan(
             Err(error) => return Some(Err(error)),
         };
         let mut face_senses =
-            admitted!(ctx.alloc_filled(graph.faces.len(), Sense::Forward, "catia b5 face senses"));
+            admitted!(ctx.alloc_filled(body.faces.len(), Sense::Forward, "catia b5 face senses"));
         let mut withheld_faces = Vec::new();
-        for (index, face) in graph.faces.iter().enumerate() {
-            match faces::native_carrier_face_sense(graph, face, &loop_orientation) {
+        for (index, face) in body.faces.iter().enumerate() {
+            match faces::native_carrier_face_sense(graph, body, face, &loop_orientation) {
                 Some(sense) => face_senses[index] = sense,
                 None if matches!(
                     graph.surfaces.get(&face.surface),

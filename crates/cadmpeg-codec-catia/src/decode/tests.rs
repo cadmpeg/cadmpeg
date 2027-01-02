@@ -312,7 +312,16 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
             admitted_model_entities: 0,
             face_families: crate::face_family::FaceFamilies::default(),
         };
+        let original = fallback.ir.geometry.shells[0].id.clone();
+        fallback
+            .face_families
+            .selected_sheets
+            .insert(original.clone());
         let output = super::merge_standard_with_wire(ctx, standard, fallback).expect("merge");
+        let renamed = &output.ir.geometry.shells[1].id;
+        assert_ne!(renamed, &original);
+        assert!(output.face_families.selected_sheets.contains(renamed));
+        assert!(!output.face_families.selected_sheets.contains(&original));
         assert_eq!(output.ir.geometry.edges.len(), 1);
         assert_eq!(output.ir.geometry.points.len(), 4);
         assert_eq!(output.ir.geometry.vertices.len(), 4);

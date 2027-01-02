@@ -2,6 +2,7 @@
 //! Exact direct-face, move and scale operation scopes.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::decode::scopes::prologue_fields::nullable_slots;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references, Utf16Controls};
 
@@ -247,6 +248,12 @@ fn scope_matrix_links_hold(
         && operation.face_group.is_none()
 }
 
+/// Whether the frame that a scope of `kind` marks for its transform can leave
+/// some of its references out.
+fn admits_partial_frame(kind: &scope::DesignFeatureKind) -> bool {
+    *kind == scope::DesignFeatureKind::Move
+}
+
 pub(super) fn exact_align_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -257,7 +264,7 @@ pub(super) fn exact_align_operation(
         bytes,
         records,
         envelope.first_reference.value,
-        false,
+        admits_partial_frame(&scope::DesignFeatureKind::Align),
         class_types,
     )?;
     if operation.form != direct_face::DesignMoveForm::Form4 || version.is_none() {
@@ -292,8 +299,13 @@ fn marked_move_transform(
     {
         return None;
     }
-    let (_, mut operation) =
-        marked_transform(bytes, records, transform_record_index, true, class_types)?;
+    let (_, mut operation) = marked_transform(
+        bytes,
+        records,
+        transform_record_index,
+        admits_partial_frame(&scope.kind()),
+        class_types,
+    )?;
     operation.transform_reference_offset = Some(u64_from_index(transform_at));
     Some(operation)
 }
@@ -400,6 +412,8 @@ fn move_face_operand_markers(
     ))
 }
 
+const PASSED_OVER_FRAME: &str = "another readable frame of the same index";
+
 pub(super) fn exact_move_face_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -417,7 +431,10 @@ pub(super) fn exact_move_face_operation(
     let transform = spelling.record_reference(bytes, transform_at, RIGID_TRANSFORM_TYPE_GUID)?;
     let mut conflicting_registration = None;
     let mut unread_registration = None;
-    let readable = transform_frames(bytes, records, transform, false, class_types).filter_map(
+    let mut seen_readable = false;
+    let mut passed_over = false;
+    let partial = admits_partial_frame(&scope.kind());
+    let readable = transform_frames(bytes, records, transform, partial, class_types).filter_map(
         |TransformFrame {
              class,
              registration,
@@ -433,6 +450,8 @@ pub(super) fn exact_move_face_operation(
                 unread_registration = registered;
             }
             let (operation, breaks) = reading?;
+            passed_over |= seen_readable;
+            seen_readable = true;
             let rank = match version {
                 Some(RIGID_TRANSFORM_TYPE_VERSION) => 0,
                 Some(_) => {
@@ -468,7 +487,16 @@ pub(super) fn exact_move_face_operation(
             "MoveFace scope {} reads marked transform record {transform} by its frame with unavailable type registration (DR-401).",
             scope.id
         )));
-    } else if !breaks.is_empty() {
+    }
+    let mut breaks = if version.is_some() {
+        breaks
+    } else {
+        Vec::new()
+    };
+    if passed_over {
+        breaks.push(PASSED_OVER_FRAME.to_owned());
+    }
+    if !breaks.is_empty() {
         losses.push(crate::loss::F3dLossCode::FeatureMoveTransformAssumed.note(format!(
             "MoveFace scope {} keeps the rigid matrix of its marked transform record {transform}, which has {} (DR-306).",
             scope.id,
@@ -625,7 +653,7 @@ fn move_transform_at(
     let form_at = cursor;
     let form = direct_face::DesignMoveForm::try_from(View::u32_le_at(bytes, cursor)?).ok()?;
     let [first, second, third, fourth, fifth, sixth] = references;
-    let leading = (form == direct_face::DesignMoveForm::Form4
+    let leading = (DesignMovePrefix::requires_leading(form)
         || scalar.get() != 0.0
         || [&first, &second]
             .iter()
@@ -640,10 +668,7 @@ fn move_transform_at(
         matrix_omitted: false,
         leading,
     };
-    if form == direct_face::DesignMoveForm::Form2
-        && !prefix.full_references()
-        && !allow_partial_form_two
-    {
+    if !prefix.references_admit(form, allow_partial_form_two) {
         return None;
     }
     cursor = cursor.checked_add(4)?;
@@ -654,16 +679,7 @@ fn move_transform_at(
     };
     let transform_at = cursor.checked_add(1)?;
     if prefix.matrix_omitted
-        && (!matches!(
-            form,
-            direct_face::DesignMoveForm::Form4 | direct_face::DesignMoveForm::Form5
-        ) || form == direct_face::DesignMoveForm::Form5
-            && (prefix.codes != [0; 2]
-                || prefix.leading.is_some()
-                || prefix
-                    .references
-                    .iter()
-                    .any(|reference| !matches!(reference, DesignMoveReference::Null)))
+        && (!prefix.may_omit_matrix(form)
             || !matches!(
                 frame
                     .window()
@@ -700,6 +716,29 @@ fn move_transform_at(
         prefix,
         ..DesignMoveOperation::default()
     })
+}
+
+/// The loss of each wall of a `Shell` whose scalar record states no thickness.
+pub(super) fn shell_thickness_losses(
+    scope: &DesignParameterScope,
+    operation: &direct_face::DesignShellOperation,
+) -> Vec<LossNote> {
+    let inside = (operation.thickness, operation.thickness_record_index);
+    let outside = operation
+        .outside
+        .as_ref()
+        .map(|wall| (wall.thickness, wall.thickness_record_index));
+    [Some(inside), outside]
+        .into_iter()
+        .flatten()
+        .filter(|(thickness, _)| thickness.is_none())
+        .map(|(_, record)| {
+            crate::loss::F3dLossCode::FeatureShellThicknessUnresolved.note(format!(
+                "Shell {} retains scalar reference {record} as its unresolved wall thickness because its definition is missing, ambiguous or outside the scalar grammar.",
+                scope.id
+            ))
+        })
+        .collect()
 }
 
 pub(super) fn shell_auxiliary_references_loss(
@@ -866,14 +905,14 @@ pub(super) fn marked_move_transform_loss(
         bytes,
         records,
         operation.transform_record_index,
-        true,
+        admits_partial_frame(&scope.kind()),
         class_types,
     )
     .filter_map(|frame| frame.reading)
     .partition(|(read, _)| read.form_offset == operation.form_offset);
     let (_, mut breaks) = chosen.into_iter().next()?;
     if !others.is_empty() {
-        breaks.push("another readable frame of the same index".to_owned());
+        breaks.push(PASSED_OVER_FRAME.to_owned());
     }
     (!breaks.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureMoveTransformAssumed.note(format!(
@@ -921,8 +960,13 @@ pub(super) fn exact_modify_operation(
     {
         return None;
     }
-    let (_, mut motion) =
-        marked_transform(bytes, records, transform_record_index, false, class_types)?;
+    let (_, mut motion) = marked_transform(
+        bytes,
+        records,
+        transform_record_index,
+        admits_partial_frame(&scope.kind()),
+        class_types,
+    )?;
     motion.transform_reference_offset = Some(u64_from_index(transform_at));
     Some(DesignModifyOperation {
         motion,
@@ -978,26 +1022,20 @@ pub(crate) fn move_operation_links_hold(
                     .names_record(operation.transform_record_index)
                     || marked_face_link)
                 && header.record_index == operation.transform_record_index
-                && (operation.form != direct_face::DesignMoveForm::Form4
+                && (!direct_face::DesignMovePrefix::requires_leading(operation.form)
                     || operation
                         .prefix
                         .as_ref()
                         .is_some_and(|prefix| prefix.leading.is_some()))
                 && (operation.form != direct_face::DesignMoveForm::Form2
                     || operation.prefix.as_ref().is_some_and(|prefix| {
-                        prefix.full_references()
-                            || scope.kind() == scope::DesignFeatureKind::Move
-                                && operation.transform_reference_offset.is_some()
+                        let partial = admits_partial_frame(&scope.kind())
+                            && operation.transform_reference_offset.is_some();
+                        prefix.references_admit(operation.form, partial)
                     }))
                 && operation.prefix.as_ref().is_none_or(|prefix| {
                     !prefix.matrix_omitted
-                        || (operation.form == direct_face::DesignMoveForm::Form4
-                            || operation.form == direct_face::DesignMoveForm::Form5
-                                && prefix.codes == [0; 2]
-                                && prefix.leading.is_none()
-                                && prefix.references.iter().all(|reference| {
-                                    matches!(reference, direct_face::DesignMoveReference::Null)
-                                }))
+                        || prefix.may_omit_matrix(operation.form)
                             && operation.transform
                                 == cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
                 })
@@ -1039,17 +1077,7 @@ fn matrix_scale(
     let mut at = view.position();
     let center_record_index = marked_record_reference(bytes, at)?;
     at = at.checked_add(11)?;
-    let mut slots = [None; 4];
-    for slot in &mut slots {
-        match *bytes.get(at)? {
-            0 => at = at.checked_add(1)?,
-            1 => {
-                *slot = Some(marked_record_reference(bytes, at)?);
-                at = at.checked_add(11)?;
-            }
-            _ => return None,
-        }
-    }
+    let (slots, mut at) = nullable_slots::<4>(bytes, at, false)?;
     if bytes.get(at) != Some(&0) {
         return None;
     }
@@ -1407,7 +1435,7 @@ fn plain_group_member_indices(
     records: &IndexedRecordOffsets,
     record_index: u32,
 ) -> Option<Vec<u32>> {
-    let (start, paired) = records.frames(record_index).next()?;
+    let (start, paired) = records.sole_frame(bytes, record_index)?;
     let mut view = View::over_retained(bytes.get(..paired)?);
     view.seek(start.checked_add(21)?)?;
     marked_references(&mut view).filter(|members| !members.is_empty())
@@ -1420,7 +1448,7 @@ fn group_member_indices(
     records: &IndexedRecordOffsets,
     record_index: u32,
 ) -> Option<Vec<u32>> {
-    let (start, paired) = records.frames(record_index).next()?;
+    let (start, paired) = records.sole_frame(bytes, record_index)?;
     let bytes = bytes.get(..paired)?;
     let mut cursor = payload_prologue(bytes, start.checked_add(indexed_header::LEN + 8)?, paired)?;
     let count = View::u32_le_at(bytes, cursor)?;
@@ -1459,7 +1487,7 @@ fn unstated_scale_scope(
         .checked_sub(scope.byte_offset())
         .and_then(|prefix| parameter_scope_payload_length(scope)?.checked_sub(prefix));
     let uniform = matches!(record.owners, ScaleOwners::Uniform);
-    let record_type = stream_types.get(u64::from(scope.record_index));
+    let registered = stream_types.contains_key(u64::from(scope.record_index));
     let count = references.count();
     let labeled = scope.label.is_some();
     conditions_met([
@@ -1487,11 +1515,11 @@ fn unstated_scale_scope(
             "axis owners and a reference table for several bodies",
         ),
         (
-            record_type.is_none(),
+            !registered,
             "a record type that the type table does not give",
         ),
         (
-            record_type.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(OWNER_SCALE_TYPE_GUID)),
+            stream_types.is_other(scope.record_index, OWNER_SCALE_TYPE_GUID),
             "another record type",
         ),
     ])
@@ -1651,9 +1679,9 @@ mod tests {
         )
         .unwrap();
         let mut operation = direct_face::DesignShellOperation {
-            thickness: PositiveReal::new(0.2).unwrap(),
+            thickness: PositiveReal::new(0.2),
             thickness_record_index: 20,
-            thickness_offset: 0,
+            thickness_offset: Some(0),
             outward: false,
             outward_offset: 0,
             tangent_chain: false,

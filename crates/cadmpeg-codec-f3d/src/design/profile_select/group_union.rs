@@ -10,6 +10,7 @@ use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchEntity, SketchEntityUse};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 use std::collections::HashSet;
@@ -98,6 +99,34 @@ pub(super) fn further_loop_regions_compose_first(
     expected.sort_unstable();
     remaining.sort_unstable();
     remaining == expected
+}
+
+/// Whether `selection` stores a group without a first region. The further
+/// regions of such a group can complete the outline of another group.
+pub(super) fn holds_lone_regions(selection: &DesignProfileCurveSelection) -> bool {
+    selection
+        .groups
+        .iter()
+        .any(|group| group.lone_ordinal.is_some())
+}
+
+/// Takes each of `outlines` from `regions` where all the other regions compose
+/// it together.
+pub(super) fn remove_composed_outlines(
+    regions: &mut Vec<SketchProfileRegion>,
+    outlines: &[SketchProfileRegion],
+    composes: impl Fn(&[SketchProfileRegion], &SketchProfileRegion) -> bool,
+) {
+    for outline in outlines {
+        let parts = regions
+            .iter()
+            .filter(|region| *region != outline)
+            .cloned()
+            .collect::<Vec<_>>();
+        if composes(&parts, outline) {
+            *regions = parts;
+        }
+    }
 }
 
 /// Whether `regions` lie around the closed loop `ring` and leave the area

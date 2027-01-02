@@ -7,6 +7,9 @@
 //! document model names the `PmBrepSegmentType` segment and the flat-pattern
 //! model names the `MbBrepSegmentType` segment.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{insert_unique, unique_keys, DecodeContext, View};
@@ -259,7 +262,7 @@ pub(crate) fn parse_model_root(
         let mut values = cursor
             .u32_array::<MODEL_ROOT_V10_LEADING_VALUES>("model root values")?
             .to_vec();
-        let mut identifiers = Vec::with_capacity(MODEL_ROOT_V10_IDENTIFIERS);
+        let mut identifiers = Vec::new();
         for _ in 0..MODEL_ROOT_V10_IDENTIFIERS {
             let identifier = cursor.array::<16>("model root value identifier")?;
             identifiers.push(crate::pmdc::type_id_string(identifier));
@@ -270,7 +273,7 @@ pub(crate) fn parse_model_root(
         let mut values = cursor
             .u32_array::<MODEL_ROOT_V10_LEADING_VALUES>("model root values")?
             .to_vec();
-        let mut identifiers = Vec::with_capacity(MODEL_ROOT_V10_IDENTIFIERS);
+        let mut identifiers = Vec::new();
         for _ in 0..MODEL_ROOT_V10_IDENTIFIERS {
             let identifier = cursor.array::<16>("model root value identifier")?;
             identifiers.push(crate::pmdc::type_id_string(identifier));
@@ -283,8 +286,14 @@ pub(crate) fn parse_model_root(
             .to_vec();
         (values, Vec::new(), MODEL_ROOT_TABLE_VALUE)
     };
-    let table = values[table_value];
-    let repeat = values[MODEL_ROOT_TABLE_REPEAT_VALUE];
+    let (Some(&table), Some(&repeat)) = (
+        values.get(table_value),
+        values.get(MODEL_ROOT_TABLE_REPEAT_VALUE),
+    ) else {
+        return Err(CodecError::malformed(
+            "Inventor PmDc model root is missing table values",
+        ));
+    };
     if repeat != 0 && repeat != table {
         return Err(CodecError::malformed(format_args!(
             "Inventor PmDc model root repeats parameter table {table:#010x} as {repeat:#010x}"
@@ -570,10 +579,10 @@ pub(crate) fn resolve_assembly_scopes(
         let Some(ordinals) = root_ordinals.get(token) else {
             continue;
         };
-        if ordinals.len() != 1 {
+        let [only] = ordinals.as_slice() else {
             continue;
-        }
-        if table.context.record_ordinal() != Some(ordinals[0]) {
+        };
+        if table.context.record_ordinal() != Some(*only) {
             continue;
         }
         scopes.insert(

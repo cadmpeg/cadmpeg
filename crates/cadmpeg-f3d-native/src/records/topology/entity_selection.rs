@@ -884,6 +884,7 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(deserialize_assumed_kind, u32, "assumed_kind");
+cadmpeg_core::named_optional_field!(deserialize_lone_ordinal, u32, "lone_ordinal");
 /// One curve entry of a profile identity record.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignProfileCurveEntry {
@@ -951,7 +952,20 @@ pub struct DesignProfileRegionGroup {
     pub region: Vec<DesignProfileCurveLoop>,
     /// The further regions of the group, in stored order.
     pub further: Vec<Vec<DesignProfileCurveLoop>>,
+    /// The place of `region` among the further regions of its stored group,
+    /// where that group stores no first region. Each further region of such a
+    /// group is a group of its own here.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lone_ordinal"
+    )]
+    pub lone_ordinal: Option<u32>,
 }
+
+/// The bytes of a zero loop count and of the count of the further regions, which
+/// precede the further regions of a group without a first region.
+const LONE_REGIONS_PREFIX_LEN: u64 = 8;
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignProfileCurveLoop {
@@ -961,8 +975,7 @@ pub struct DesignProfileCurveLoop {
 
 impl DesignProfileCurveSelection {
     pub fn region_group_count_offset(&self) -> Option<u64> {
-        let first = self.groups.first()?.region.first()?.entries.first()?;
-        let offset = first.primary_id_offset.checked_sub(16)?;
+        let offset = self.first_region_offset()?.checked_sub(4)?;
         let relative = offset.checked_sub(self.identity_record_offset)?;
         let count_offset = if self.compact_references() {
             crate::layout::compact_reference_profile_identity_record::REGION_GROUP_COUNT
@@ -973,15 +986,23 @@ impl DesignProfileCurveSelection {
     }
 
     pub fn compact_references(&self) -> bool {
-        self.groups
-            .first()
-            .and_then(|group| group.region.first())
-            .and_then(|loop_| loop_.entries.first())
-            .and_then(|entry| entry.primary_id_offset.checked_sub(16))
+        self.first_region_offset()
+            .and_then(|offset| offset.checked_sub(4))
             .and_then(|offset| offset.checked_sub(self.identity_record_offset))
             == Some(cadmpeg_core::decode::u64_from_index(
                 crate::layout::compact_reference_profile_identity_record::REGION_GROUP_COUNT,
             ))
+    }
+
+    /// The offset at which the list of the first stored group starts.
+    fn first_region_offset(&self) -> Option<u64> {
+        let group = self.groups.first()?;
+        let entry = group.region.first()?.entries.first()?;
+        let region = entry.primary_id_offset.checked_sub(12)?;
+        match group.lone_ordinal {
+            Some(_) => region.checked_sub(LONE_REGIONS_PREFIX_LEN),
+            None => Some(region),
+        }
     }
 
     pub fn complete_loop_groups(&self) -> bool {
@@ -1035,7 +1056,24 @@ impl DesignProfileCurveSelection {
             return None;
         }
         let mut cursor = self.region_group_count_offset()?.checked_add(4)?;
+        let mut lone_before = None;
         for group in &self.groups {
+            if let Some(ordinal) = group.lone_ordinal {
+                let follows = match ordinal.checked_sub(1) {
+                    Some(previous) => lone_before == Some(previous),
+                    None => true,
+                };
+                if !follows || !group.further.is_empty() {
+                    return None;
+                }
+                if ordinal == 0 {
+                    cursor = cursor.checked_add(LONE_REGIONS_PREFIX_LEN)?;
+                }
+                cursor = region_end(&group.region, cursor)?;
+                lone_before = Some(ordinal);
+                continue;
+            }
+            lone_before = None;
             cursor = region_end(&group.region, cursor)?.checked_add(4)?;
             for region in &group.further {
                 cursor = region_end(region, cursor)?;
