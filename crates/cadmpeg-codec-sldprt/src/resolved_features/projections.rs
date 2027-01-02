@@ -532,11 +532,7 @@ fn relation_display_parameter_value(
             (
                 ParameterValue::Length(millimetres),
                 Some(DimensionDisplay::Diameter),
-                format!(
-                    "{}{}",
-                    crate::equation::Mark::Diameter.tokens()[0],
-                    crate::history::literals::format_length_mm(millimetres)
-                ),
+                diameter_expression(millimetres),
             )
         }
         FeatureInputRelationFamily::LineLineDistance
@@ -596,6 +592,15 @@ fn owned_driving_scalars<'a>(
         }
     }
     drivers
+}
+
+/// The expression of a circle diameter of this length.
+fn diameter_expression(value: cadmpeg_ir::scalar::Length) -> String {
+    let sign = crate::equation::Mark::Diameter.tokens()[0];
+    format!(
+        "{sign}{}",
+        crate::history::literals::format_length_mm(value)
+    )
 }
 
 pub(crate) fn type_display_relation_parameters(
@@ -692,11 +697,7 @@ pub(crate) fn type_display_relation_parameters(
                             )
                         })?;
                     parameter.expression = if family == FeatureInputRelationFamily::CircleDiameter {
-                        format!(
-                            "{}{}",
-                            crate::equation::Mark::Diameter.tokens()[0],
-                            crate::history::literals::format_length_mm(value)
-                        )
+                        diameter_expression(value)
                     } else {
                         crate::history::literals::format_length_mm(value)
                     };
@@ -717,11 +718,7 @@ pub(crate) fn type_display_relation_parameters(
                         )
                     })?;
                     parameter.expression = if family == FeatureInputRelationFamily::CircleDiameter {
-                        format!(
-                            "{}{}",
-                            crate::equation::Mark::Diameter.tokens()[0],
-                            crate::history::literals::format_length_mm(value)
-                        )
+                        diameter_expression(value)
                     } else {
                         crate::history::literals::format_length_mm(value)
                     };
