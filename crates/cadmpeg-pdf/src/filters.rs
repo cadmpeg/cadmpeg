@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 32000-1 §7.4 PDF stream filter pipeline.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use cadmpeg_container::compression::inflate_zlib_member;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
@@ -145,7 +146,10 @@ pub(crate) fn decode_ascii_hex<'a>(
     input: &[u8],
 ) -> Result<View<'a>, CodecError> {
     let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
-    let mut chunk = Vec::with_capacity(4_096);
+    let mut chunk = Vec::new();
+    chunk
+        .try_reserve_exact(4_096)
+        .map_err(|_| CodecError::Malformed("ASCIIHexDecode buffer allocation failed".into()))?;
     let mut high: Option<u8> = None;
     for &byte in input {
         if is_ws(byte) {
@@ -183,7 +187,10 @@ pub(crate) fn decode_ascii_85<'a>(
     input: &[u8],
 ) -> Result<View<'a>, CodecError> {
     let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
-    let mut chunk = Vec::with_capacity(4_096);
+    let mut chunk = Vec::new();
+    chunk
+        .try_reserve_exact(4_096)
+        .map_err(|_| CodecError::Malformed("ASCII85Decode buffer allocation failed".into()))?;
     let mut group = [0_u8; 5];
     let mut count: usize = 0;
     let mut pos: usize = 0;
@@ -220,7 +227,10 @@ pub(crate) fn decode_ascii_85<'a>(
             }
             chunk.extend_from_slice(&[0, 0, 0, 0]);
         } else if (b'!'..=b'u').contains(&byte) {
-            group[count] = byte.abs_diff(b'!');
+            let slot = group.get_mut(count).ok_or_else(|| {
+                CodecError::Malformed("ASCII85Decode tuple index out of bounds".into())
+            })?;
+            *slot = byte.abs_diff(b'!');
             count = count
                 .checked_add(1)
                 .ok_or_else(|| CodecError::Malformed("ASCII85Decode group overflow".into()))?;
@@ -254,7 +264,10 @@ pub(crate) fn decode_ascii_85<'a>(
         let emit = count
             .checked_sub(1)
             .ok_or_else(|| CodecError::Malformed("ASCII85Decode emit underflow".into()))?;
-        chunk.extend_from_slice(&bytes[..emit]);
+        let tail = bytes.get(..emit).ok_or_else(|| {
+            CodecError::Malformed("ASCII85Decode emit slice out of bounds".into())
+        })?;
+        chunk.extend_from_slice(tail);
     }
     if !chunk.is_empty() {
         writer.write(&chunk)?;
@@ -280,7 +293,10 @@ pub(crate) fn decode_run_length<'a>(
     input: &[u8],
 ) -> Result<View<'a>, CodecError> {
     let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
-    let mut chunk = Vec::with_capacity(4_096);
+    let mut chunk = Vec::new();
+    chunk
+        .try_reserve_exact(4_096)
+        .map_err(|_| CodecError::Malformed("RunLengthDecode buffer allocation failed".into()))?;
     let mut pos: usize = 0;
     while let Some(&len_byte) = input.get(pos) {
         pos = pos

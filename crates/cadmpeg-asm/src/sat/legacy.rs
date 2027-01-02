@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ACIS text layouts with versioned base fields and geometry tails.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use super::{take_slot, Cur, Prim, Slot, Token, TypedRecordFailure};
 use cadmpeg_core::decode::DecodeContext;
@@ -127,7 +134,8 @@ pub(super) fn type_record(
                         Token::Vector3(vector) => Some(*vector),
                         _ => None,
                     })?;
-                    cur.push_token(out, Token::Double(major[0].hypot(major[1]).hypot(major[2])));
+                    let [mx, my, mz] = major;
+                    cur.push_token(out, Token::Double(mx.hypot(my).hypot(mz)));
                     continue;
                 }
                 if matches!(head, "coedge" | "tcoedge")

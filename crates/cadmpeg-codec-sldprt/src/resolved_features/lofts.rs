@@ -1,5 +1,7 @@
 //! Ordered loft sections and guide curves of `moBlend_c` records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
 use super::component_paths::{component_feature_precedes, is_profile_feature_object};
 use super::scalars::FeatureObjectNames;
@@ -58,14 +60,14 @@ fn closed_profile(payload: &[u8], prefix: usize) -> Option<(u32, usize, bool, bo
     let (suffix_start, tail) = section_tail_end(payload, record_end)?;
     let end = suffix_start.checked_add(suffix::LEN)?;
     let closing = payload.get(suffix_start..end)?;
-    (closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
-        && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
-        .then_some((
-            source,
-            end,
-            placement_assumed || tail != SectionTail::Long,
-            header_word,
-        ))
+    (closing.get(suffix::SENTINEL..suffix::ZEROS) == Some(suffix::SENTINEL_VALUE.as_slice())
+        && closing.get(suffix::ZEROS..) == Some(suffix::ZEROS_VALUE.as_slice()))
+    .then_some((
+        source,
+        end,
+        placement_assumed || tail != SectionTail::Long,
+        header_word,
+    ))
 }
 
 fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize, bool, bool)> {
@@ -78,31 +80,31 @@ fn section_tail_end(payload: &[u8], start: usize) -> Option<(usize, SectionTail)
     let long = || {
         let end = start.checked_add(tail::LEN)?;
         let frame = payload.get(start..end)?;
-        (frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
+        (frame.get(tail::ZEROS..tail::UNIT) == Some(tail::ZEROS_VALUE.as_slice())
             && View::f64_le_at(frame, tail::UNIT)? == tail::UNIT_VALUE
-            && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE)
-            .then_some((end, SectionTail::Long))
+            && frame.get(tail::BODY_FLAG) == Some(&tail::BODY_FLAG_VALUE))
+        .then_some((end, SectionTail::Long))
     };
     let short = || {
         let end = start.checked_add(short_tail::LEN)?;
         let frame = payload.get(start..end)?;
-        (frame[short_tail::ZEROS..short_tail::UNIT] == short_tail::ZEROS_VALUE
+        (frame.get(short_tail::ZEROS..short_tail::UNIT) == Some(short_tail::ZEROS_VALUE.as_slice())
             && View::f64_le_at(frame, short_tail::UNIT)? == short_tail::UNIT_VALUE
-            && frame[short_tail::BODY_FLAG] == short_tail::BODY_FLAG_VALUE)
-            .then_some((end, SectionTail::Short))
+            && frame.get(short_tail::BODY_FLAG) == Some(&short_tail::BODY_FLAG_VALUE))
+        .then_some((end, SectionTail::Short))
     };
     let reference = || {
         let end = start.checked_add(reference_tail::LEN)?;
         let frame = payload.get(start..end)?;
-        (frame[reference_tail::LEADING_ZEROS..reference_tail::REFERENCE_SENTINEL]
-            == reference_tail::LEADING_ZEROS_VALUE
-            && frame[reference_tail::REFERENCE_SENTINEL..reference_tail::SECOND_ZEROS]
-                == reference_tail::REFERENCE_SENTINEL_VALUE
-            && frame[reference_tail::SECOND_ZEROS..reference_tail::UNIT]
-                == reference_tail::SECOND_ZEROS_VALUE
+        (frame.get(reference_tail::LEADING_ZEROS..reference_tail::REFERENCE_SENTINEL)
+            == Some(reference_tail::LEADING_ZEROS_VALUE.as_slice())
+            && frame.get(reference_tail::REFERENCE_SENTINEL..reference_tail::SECOND_ZEROS)
+                == Some(reference_tail::REFERENCE_SENTINEL_VALUE.as_slice())
+            && frame.get(reference_tail::SECOND_ZEROS..reference_tail::UNIT)
+                == Some(reference_tail::SECOND_ZEROS_VALUE.as_slice())
             && View::f64_le_at(frame, reference_tail::UNIT)? == reference_tail::UNIT_VALUE
-            && frame[reference_tail::BODY_FLAG] == reference_tail::BODY_FLAG_VALUE)
-            .then_some((end, SectionTail::Reference))
+            && frame.get(reference_tail::BODY_FLAG) == Some(&reference_tail::BODY_FLAG_VALUE))
+        .then_some((end, SectionTail::Reference))
     };
     long().or_else(short).or_else(reference)
 }
@@ -133,15 +135,15 @@ fn closes_component(payload: &[u8], end: usize) -> bool {
     end.checked_sub(suffix::LEN)
         .and_then(|start| payload.get(start..end))
         .is_some_and(|closing| {
-            closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
-                && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE
+            closing.get(suffix::SENTINEL..suffix::ZEROS) == Some(suffix::SENTINEL_VALUE.as_slice())
+                && closing.get(suffix::ZEROS..) == Some(suffix::ZEROS_VALUE.as_slice())
         })
 }
 
 fn guide_count(payload: &[u8], count: usize) -> Option<(Vec<Option<u32>>, bool)> {
     let declared = usize::from(View::u16_le_at(payload, count)?);
     let mut at = count.checked_add(COUNT)?;
-    let mut guides = Vec::with_capacity(declared);
+    let mut guides = Vec::new();
     let mut short_form = false;
     for index in 0..declared {
         if index > 0 {

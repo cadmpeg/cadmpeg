@@ -126,7 +126,7 @@ fn from_graph(graph: &ObjectGraph) -> Result<EsCatalog, String> {
         let field_rows = schema_obj
             .array_field("m_fields")
             .ok_or("ES m_fields missing")?;
-        let mut fields = Vec::with_capacity(field_rows.len());
+        let mut fields = Vec::new();
         for fval in field_rows {
             let fobj = fval.as_obj().ok_or("ES field not an object")?;
             let index = fobj

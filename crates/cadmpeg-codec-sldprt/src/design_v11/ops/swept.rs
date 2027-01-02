@@ -2,6 +2,7 @@
 //! Sweeps, lofts and ribs.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue, Relation};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -971,7 +972,7 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     if stored.short_form {
         reader.out.lofts.short_forms.push(feature.clone());
     }
-    let mut sections = Vec::with_capacity(records.len());
+    let mut sections = Vec::new();
     let mut unread = Vec::new();
     for (section_number, record) in (1_usize..).zip(records) {
         let profile = match record {

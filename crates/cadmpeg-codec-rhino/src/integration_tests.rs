@@ -170,6 +170,42 @@ fn assert_point_and_retention(result: &EditableDecodeResult, record: &[u8]) {
 }
 
 #[test]
+fn the_topology_around_stored_points_is_derived() {
+    for (object_type, class, payload, points) in [
+        (1, POINT_CLASS, support::point_payload([1.0, 2.0, 3.0]), 1),
+        (
+            2,
+            support::POINT_CLOUD_CLASS,
+            support::point_cloud_payload(&[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
+            2,
+        ),
+    ] {
+        let object = support::object_record(object_type, class, &payload);
+        let result = decode(support::archive_version("70", &[object]));
+        let geometry = &result.ir().geometry;
+        assert_eq!(geometry.points.len(), points);
+        assert_eq!(geometry.vertices.len(), points);
+        let exactness = result.source_fidelity().annotations.exactness();
+        for built in geometry
+            .vertices
+            .iter()
+            .map(|vertex| vertex.id.as_str())
+            .chain([
+                geometry.shells[0].id.as_str(),
+                geometry.regions[0].id.as_str(),
+                geometry.bodies[0].id.as_str(),
+            ])
+        {
+            let note = exactness.get(built).expect("a built record has a mark");
+            assert_eq!(note.entity(), cadmpeg_ir::Exactness::Derived, "{built}");
+        }
+        for stored in &geometry.points {
+            assert!(!exactness.contains_key(stored.id.as_str()), "{}", stored.id);
+        }
+    }
+}
+
+#[test]
 fn archive_pipeline_aligns_versions_detection_inspection_units_and_container_only_modes() {
     for version in ["50", "60", "70", "80"] {
         let object =

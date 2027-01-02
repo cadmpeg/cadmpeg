@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Kernel header metadata shared by binary ASM, binary ACIS, and text streams.
-#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::disallowed_methods,
+        clippy::indexing_slicing
+    )
+)]
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{PositiveAngle, PositiveLength};

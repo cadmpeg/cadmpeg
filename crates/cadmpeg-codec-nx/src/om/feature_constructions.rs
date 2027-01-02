@@ -5,6 +5,7 @@
 //! `model` objects (`UGS::DIRR`, `UGS::AXIS`, `DatumPlane`, sketch curves) and
 //! `expressions` objects (`UGS::EXP_expression` names and constant scalars).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::collections::insert_consistent;
@@ -1228,7 +1229,7 @@ pub(crate) fn parse_block_construction(
         let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
         Some((tok, tok.raw().len()))
     })?;
-    let mut size_exps = Vec::with_capacity(3);
+    let mut size_exps = Vec::new();
     for tok in size_tokens {
         size_exps.push(resolve_expression_name(tok.value(), ext_links, exp_tables)?.to_owned());
     }

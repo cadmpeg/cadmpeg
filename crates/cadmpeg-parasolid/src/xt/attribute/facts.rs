@@ -10,6 +10,7 @@
 //! A terminated node sequence supplies the facts first. A payload without a
 //! terminator supplies them from the framed scan instead. [`AttributeFacts`]
 //! records which source produced the facts.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::indexing_slicing))]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -685,7 +686,8 @@ fn resolved_field_names(
         if names.len() != definition.field_codes.len() {
             return None;
         }
-        let mut resolved = Vec::with_capacity(names.len());
+        let mut resolved = Vec::new();
+        resolved.try_reserve_exact(names.len()).ok()?;
         for name in names {
             let (entry, non_utf8) = values.name(u32::from(*name))?;
             if let Some(offset) = non_utf8 {
@@ -724,7 +726,7 @@ fn instance_facts(
     let mut facts = Vec::new();
     for record in instances {
         let class_index = class_by_xmt.get(&record.definition_xmt).copied();
-        let class = class_index.map(|index| &classes[index]);
+        let class = class_index.and_then(|index| classes.get(index));
         if class.is_none() {
             unresolved.push(AttributeUnresolved::ClassUnresolved {
                 instance_offset: record.offset,

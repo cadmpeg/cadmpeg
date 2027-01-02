@@ -12,7 +12,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::names::{
-    CodecName, GenerationRole, Generator, NameKind, NativeName, NativeNameValue, TopoName,
+    CodecName, GenerationRole, Generator, NameKind, NativeName, TopoName,
 };
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::refs::ConfigurationRef;
@@ -207,10 +207,7 @@ impl<'a> Reader<'a> {
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
                 let stored = NonBlankString::new(identity_text(hop))?;
-                picked.native = Some(NativeName {
-                    codec: cadmpeg_ir::codec_id!("sldprt"),
-                    value: NativeNameValue::Text(stored),
-                });
+                picked.native = Some(NativeName::text(cadmpeg_ir::codec_id!("sldprt"), stored));
                 return Some(picked);
             }
             WalkedEntity::Corner(hops) => {
@@ -254,18 +251,46 @@ impl<'a> Reader<'a> {
                 picked.native = Some(identity_texts(hops)?);
                 return Some(picked);
             }
-            WalkedEntity::Vertex(lists) => {
-                let names = lists.iter().map(|list| self.name(list));
-                let faces = names.collect::<Option<BTreeSet<_>>>()?;
-                if faces.len() < VERTEX_FACES {
-                    return None;
-                }
-                (TopoName::Meeting { faces, index: None }, lists)
-            }
+            WalkedEntity::Vertex(lists) => return self.corner(lists),
         };
         let mut picked = Picked::new(PickTarget::Entity(name));
         picked.native = Some(native(&native_lists.concat()));
         Some(picked)
+    }
+
+    /// The vertex where the faces of `lists` meet. Faces can have one name together, such as those
+    /// of one fillet, and the face of a feature that the part does not hold any more has none. Two
+    /// names then give the edge between their faces that ends at the vertex, and one name gives the
+    /// face that the vertex is on, such as the cone with its apex there.
+    fn corner(&self, lists: &[Vec<u32>]) -> Option<Picked> {
+        let held = lists.iter().filter(|list| self.holds_producer(list));
+        let names = held.clone().map(|list| self.name(list));
+        let faces = names.collect::<Option<BTreeSet<_>>>()?;
+        let stored = native(&lists.concat());
+        let on = match faces.len() {
+            0 => return None,
+            1 => faces.into_iter().next()?,
+            2 => TopoName::Bounded {
+                faces,
+                ends: BTreeSet::new(),
+                index: None,
+            },
+            _ => {
+                let name = TopoName::Meeting { faces, index: None };
+                let mut picked = Picked::new(PickTarget::Entity(name));
+                picked.native = Some(stored);
+                return Some(picked);
+            }
+        };
+        let producers = held.map(|list| list.get(1).copied());
+        let feature = self.latest(&producers.collect::<Option<Vec<_>>>()?)?;
+        Some(vertex_of(feature, VERTEX_CLASS, on, stored))
+    }
+
+    /// Whether the part holds the feature that makes the face `list`.
+    fn holds_producer(&self, list: &[u32]) -> bool {
+        let producer = list.get(1);
+        producer.is_none_or(|&source| self.context.read.record_of_source(source).is_some())
     }
 
     /// The last of the features `sources`, each of which stands before this feature. The edge
@@ -286,10 +311,7 @@ impl<'a> Reader<'a> {
     fn edge_name(&self, lists: &[Vec<u32>]) -> Option<TopoName> {
         bounded_edge(lists, |list| self.name(list)).or_else(|| {
             let (sides, ends) = lists.split_at_checked(2)?;
-            let held = |list: &&Vec<u32>| {
-                let producer = list.get(1);
-                producer.is_none_or(|&source| self.context.read.record_of_source(source).is_some())
-            };
+            let held = |list: &&Vec<u32>| self.holds_producer(list);
             let named = |lists: &mut dyn Iterator<Item = &Vec<u32>>| {
                 lists.map(|list| self.name(list)).collect::<Option<_>>()
             };
@@ -365,10 +387,10 @@ impl<'a> Reader<'a> {
     /// [`Self::made_by`] for a body whose face has the identity `hop` and no list.
     fn made_with(&self, kind: NameKind, hop: &WalkedFaceHop) -> Option<Picked> {
         let mut picked = self.made_by(kind, &[0, hop.fid])?;
-        picked.native = Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("sldprt"),
-            value: NativeNameValue::Text(NonBlankString::new(identity_text(hop))?),
-        });
+        picked.native = Some(NativeName::text(
+            cadmpeg_ir::codec_id!("sldprt"),
+            NonBlankString::new(identity_text(hop))?,
+        ));
         Some(picked)
     }
 
@@ -688,10 +710,10 @@ impl<'a> Reader<'a> {
             words.collect::<Vec<_>>().join(",")
         });
         let lists = lists.collect::<Vec<_>>().join(";");
-        let name = NativeName {
-            codec: cadmpeg_ir::codec_id!("sldprt"),
-            value: NativeNameValue::Text(NonBlankString::new(format!("{}:{lists}", vertex.class))?),
-        };
+        let name = NativeName::text(
+            cadmpeg_ir::codec_id!("sldprt"),
+            NonBlankString::new(format!("{}:{lists}", vertex.class))?,
+        );
         self.in_context(name, &vertex.place, copied)
     }
 
@@ -705,10 +727,10 @@ impl<'a> Reader<'a> {
         let assembly = crate::assembly::native::external_definition(&target.assembly, None);
         let path = |place: &ComponentPath| {
             let steps = place.instances.iter().map(|instance| {
-                Some(PathStep::new(StepRef::Native(NativeName {
-                    codec: cadmpeg_ir::codec_id!("sldprt"),
-                    value: NativeNameValue::Text(NonBlankString::new(instance.as_str())?),
-                })))
+                Some(PathStep::new(StepRef::Native(NativeName::text(
+                    cadmpeg_ir::codec_id!("sldprt"),
+                    NonBlankString::new(instance.as_str())?,
+                ))))
             });
             steps.collect::<Option<Vec<_>>>().map(OccurrencePath)
         };
@@ -879,10 +901,10 @@ fn vertex_of(feature: &FeatureId, class: &str, edge: TopoName, native: NativeNam
 
 pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
     let mut picked = Picked::new(PickTarget::Native { within });
-    picked.native = Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(name)?),
-    });
+    picked.native = Some(NativeName::text(
+        cadmpeg_ir::codec_id!("sldprt"),
+        NonBlankString::new(name)?,
+    ));
     Some(picked)
 }
 
@@ -905,10 +927,10 @@ const END_CLASS: &str = "moEndPointRef_w";
 /// The native name of the identities `hops`, in stream order.
 fn identity_texts(hops: &[WalkedFaceHop]) -> Option<NativeName> {
     let texts = hops.iter().map(identity_text).collect::<Vec<_>>();
-    Some(NativeName {
-        codec: cadmpeg_ir::codec_id!("sldprt"),
-        value: NativeNameValue::Text(NonBlankString::new(texts.join(";"))?),
-    })
+    Some(NativeName::text(
+        cadmpeg_ir::codec_id!("sldprt"),
+        NonBlankString::new(texts.join(";"))?,
+    ))
 }
 
 pub(super) fn identity_text(hop: &WalkedFaceHop) -> String {
@@ -942,8 +964,6 @@ const SILHOUETTE_VERTEX_CLASS: &str = "moCompSilhVertex_c";
 const FACET_VERTEX_CLASS: &str = "moCompMeshFeatureFacetVertex_c";
 
 const EPS_SKETCH_POINT: f64 = 1.0e-5;
-
-const VERTEX_FACES: usize = 3;
 
 /// The faces that an edge lies between. The other faces of its list stand at its ends.
 const EDGE_SIDES: usize = 2;

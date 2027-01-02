@@ -262,7 +262,7 @@ impl Layout<'_, '_> {
             Some(second) => Some(self.linear_run(second, "2")?),
             None => None,
         };
-        Some(super::linear_layout(first, second))
+        Some(LinearLayout::repeating(first, second))
     }
 
     fn linear_run(&mut self, read: &ReadLinear, suffix: &str) -> Option<LinearRun> {

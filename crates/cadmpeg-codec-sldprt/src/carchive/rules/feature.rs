@@ -6562,6 +6562,7 @@ pub(crate) fn ctxunit(r: &mut Reader<'_>) -> Res<V> {
     if isver(r, r.p) {
         r.skip(4);
     }
+    r.note_unit_context(&cfg);
     Ok(V::from(cfg))
 }
 

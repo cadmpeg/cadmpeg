@@ -25,6 +25,10 @@ pub(super) fn parameter_design_archive(frame: &[u8], record_index: u64) -> Vec<u
 }
 
 pub(super) fn compact_null_owner_frame(target: u32) -> Vec<u8> {
+    null_owner_frame(target, "Linear Dimension-2", 1)
+}
+
+fn null_owner_frame(target: u32, source_kind: &str, detached: u8) -> Vec<u8> {
     let mut frame = Vec::new();
     frame.extend_from_slice(&3u32.to_le_bytes());
     frame.extend_from_slice(b"372");
@@ -33,8 +37,8 @@ pub(super) fn compact_null_owner_frame(target: u32) -> Vec<u8> {
     frame.extend_from_slice(&87u32.to_le_bytes());
     frame.push(0);
     crate::test_support::lp_utf16(&mut frame, "6.35 mm");
-    frame.extend_from_slice(&[0, 0, 0, 1, 0]);
-    crate::test_support::lp_utf16(&mut frame, "Linear Dimension-2");
+    frame.extend_from_slice(&[0, 0, 0, detached, 0]);
+    crate::test_support::lp_utf16(&mut frame, source_kind);
     crate::test_support::lp_utf16(&mut frame, "mm");
     crate::test_support::lp_utf16(&mut frame, "d87");
     frame.extend_from_slice(&0.635f64.to_le_bytes());
@@ -66,6 +70,24 @@ fn a_compact_parameter_with_the_fourth_flag_has_no_owner() {
     assert!(!losses
         .iter()
         .any(crate::test_support::parameter_frame_given_up));
+}
+
+/// Without an owner and without the document trailer, only the name of the
+/// source kind tells a user parameter from a feature input.
+#[test]
+fn an_unknown_source_kind_without_an_owner_is_charged_as_an_assumption() {
+    let code = crate::loss::F3dLossCode::ParameterSourceKindAssumed.kind();
+    for (source_kind, charged) in [("Benutzerparameter", true), ("TaperAngle", false)] {
+        let decoded = decode(parameter_design_archive(
+            &null_owner_frame(19, source_kind, 0),
+            19,
+        ));
+        assert_eq!(
+            decoded.report().losses.iter().any(|loss| loss.code == code),
+            charged,
+            "{source_kind}"
+        );
+    }
 }
 
 #[test]

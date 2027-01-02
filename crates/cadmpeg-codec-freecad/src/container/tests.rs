@@ -34,7 +34,7 @@ fn entry_reference_index_preserves_order_and_deduplicates_property_markers() {
                 owner: "fcstd:native:object#Owner".into(),
                 name: name.into(),
                 type_name: "App::PropertyFileIncluded".into(),
-                family: crate::native::PropertyFamily::File,
+                family: crate::property_type::PropertyFamily::File,
                 status: None,
                 body: crate::native::PropertyBody::Persisted {
                     values: Vec::new(),
@@ -1235,5 +1235,16 @@ fn open_members_partitions_large_archives_into_bounded_waves() {
                 "m129.bin".to_owned(),
             ]
         );
+    }
+}
+
+#[test]
+fn truncated_xml_envelopes_do_not_panic() {
+    let xml =
+        b"<?xml version=\"1.0\"?><Document><Objects><Object name=\"Box\"/></Objects></Document>";
+    assert_eq!(super::xml_envelope_counts(xml), Some((5, 1)));
+    for end in 0..xml.len() {
+        // discarded-value: checking panic freedom across truncated prefixes
+        let _ = super::xml_envelope_counts(&xml[..end]);
     }
 }

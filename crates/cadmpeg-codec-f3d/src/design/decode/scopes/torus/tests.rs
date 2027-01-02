@@ -121,6 +121,10 @@ fn a_torus_reads_prefix_references_that_carry_their_types() {
         assert_eq!(torus.transform, transform);
         assert_eq!(torus.position, DesignTorusPosition::Outside);
     }
+    let lower = [OWNER, PLACEMENT, OWNER, RESULT].map(str::to_ascii_lowercase);
+    let types = std::array::from_fn(|ordinal| lower[ordinal].as_str());
+    let (bytes, scope) = fixture_with(25, 0, 1, Some(types));
+    assert!(read(&bytes, &scope).is_some());
     let (bytes, scope) = fixture_with(25, 0, 1, Some([PLACEMENT, OWNER, OWNER, RESULT]));
     assert_eq!(read(&bytes, &scope), None);
 }

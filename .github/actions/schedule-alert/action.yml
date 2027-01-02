@@ -8,6 +8,9 @@ inputs:
   result:
     description: failure, success, or cancelled
     required: true
+  closing:
+    description: The last sentence of a new issue, which says who closes it
+    default: This issue closes when a later scheduled run passes.
   assignee:
     description: GitHub login to assign a new issue to
     default: ''
@@ -20,6 +23,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         RESULT: ${{ inputs.result }}
+        CLOSING: ${{ inputs.closing }}
         ASSIGNEE: ${{ inputs.assignee }}
         WORKFLOW: ${{ github.workflow }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -42,7 +46,7 @@ runs:
               gh issue create --repo "$REPO" --title "$title" --label "$label" "${assignee[@]}" \
                 --body "The scheduled $WORKFLOW run failed on $SHA: $RUN_URL
 
-        This issue closes when a later scheduled run passes."
+        $CLOSING"
             fi
             ;;
           success)

@@ -65,6 +65,7 @@ fn verify_and_make_distance(
         b: Operand::Entity(id_b),
         along: axis,
         doubled: None,
+        sides: None,
         value: Dimension::Literal(Length::from(length)),
     };
     let holds = relation

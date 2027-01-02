@@ -8,6 +8,7 @@
 //! parse as strings during heuristic scans. Callers pass their exact policy
 //! through the `bounds` and `allowed` parameters rather than sharing one
 //! unified policy.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::indexing_slicing))]
 
 use cadmpeg_core::text::is_guid_hyphenated;
 use std::ops::RangeInclusive;
@@ -391,6 +392,14 @@ pub fn typed_local_reference(bytes: &[u8], at: usize) -> Option<(u32, &str)> {
         .flatten()
 }
 
+/// The target of the typed local reference at `at` that states the type
+/// `guid`. A type GUID is the same type in either letter case.
+pub fn typed_reference_to(bytes: &[u8], at: usize, guid: &str) -> Option<u32> {
+    typed_local_reference(bytes, at)
+        .filter(|(_, stated)| stated.eq_ignore_ascii_case(guid))
+        .map(|(target, _)| target)
+}
+
 /// The u32 target of the typed local reference that occupies exactly
 /// `bytes[at..at + 51]`: `01`, u64 target, LP-ASCII 36 type GUID, `00 00`.
 pub fn typed_local_reference_target(bytes: &[u8], at: usize) -> Option<u32> {
@@ -439,7 +448,7 @@ pub fn marked_references(view: &mut View<'_>) -> Option<Vec<u32>> {
 /// Pass the prologue of a record without properties: nine zero bytes, and a
 /// presence byte that is `0`, or `1` before a zero property count.
 pub fn skip_empty_prologue(view: &mut View<'_>) -> Option<()> {
-    let zeros = |bytes: &[u8]| bytes.iter().all(|byte| *byte == 0).then_some(());
+    let zeros = |run: &[u8]| zeros_in(run, 0..run.len()).then_some(());
     zeros(view.take(9)?)?;
     match view.u8()? {
         0 => Some(()),
