@@ -8,14 +8,13 @@
 
 use std::collections::BTreeMap;
 
-use super::core_reader::literal;
+use super::core_reader::{literal, payload_token};
 use super::feature_constructions::read_nullable_payload_ref;
 use super::model_objects::{
     read_list_len, read_model_ref, read_om_scalar, read_state_object_id, ModelRef,
 };
 use super::operation_chain::ObjectStarts;
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
 use super::scalar::ShiftedBinary64;
 
 /// The class number of an edge in a name record.
@@ -145,7 +144,7 @@ fn chamfer_records(payload: &[u8], holder: usize) -> Option<Vec<usize>> {
         read_om_scalar(payload, at)?;
     }
     for _ in 0..3 {
-        *at = at.checked_add(PayloadIndexToken::read(payload.get(*at..)?)?.raw().len())?;
+        payload_token(payload, at)?;
     }
     literal(payload, at, &[0xff, 0x01])?;
     let len = read_list_len(payload, at)?;
@@ -160,7 +159,7 @@ fn chamfer_records(payload: &[u8], holder: usize) -> Option<Vec<usize>> {
 
 /// The name records of the chains of a `CHAMFER` payload, from its collector.
 fn chamfer_chains(payload: &[u8], at: &mut usize, holder: usize) -> Option<Vec<usize>> {
-    *at = at.checked_add(PayloadIndexToken::read(payload.get(*at..)?)?.raw().len())?;
+    payload_token(payload, at)?;
     literal(payload, at, &[0x01, 0x02])?;
     *at = at.checked_add(1_usize)?;
     for _ in 0..3 {

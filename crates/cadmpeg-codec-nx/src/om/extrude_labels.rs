@@ -8,6 +8,7 @@
 
 use super::core_reader::literal;
 use super::feature_constructions::{class_name, read_nullable_payload_ref, NullablePayloadRef};
+use super::field_forms::read_byte;
 use super::model_objects::{read_list_len, read_state_object_id};
 use super::TypeDefinition;
 
@@ -31,27 +32,21 @@ pub(super) fn extrude_labels(
     super::unique_candidate((0..payload.len()).filter_map(|start| table(payload, start, types)))
 }
 
-fn byte(payload: &[u8], at: &mut usize) -> Option<u8> {
-    let value = *payload.get(*at)?;
-    *at = at.checked_add(1_usize)?;
-    Some(value)
-}
-
 fn table(payload: &[u8], start: usize, types: &[TypeDefinition<'_>]) -> Option<ExtrudeLabels> {
     let at = &mut { start };
     literal(payload, at, &[0x01])?;
     literal(payload, at, &[0x00])?;
     literal(payload, at, &[0x00])?;
-    (class_name(types, byte(payload, at)?)? == TABLE_CLASS).then_some(())?;
+    (class_name(types, read_byte(payload, at)?)? == TABLE_CLASS).then_some(())?;
     let mut sides = Vec::new();
     for _ in 0..4 {
-        match byte(payload, at)? {
+        match read_byte(payload, at)? {
             0x00 => continue,
             0x01 => {}
             _ => return None,
         }
         for _ in 0..read_list_len(payload, at)? {
-            (class_name(types, byte(payload, at)?)? == ROW_CLASS).then_some(())?;
+            (class_name(types, read_byte(payload, at)?)? == ROW_CLASS).then_some(())?;
             literal(payload, at, &[0x01])?;
             literal(payload, at, &[0x02])?;
             let label = read_state_object_id(payload, at)?;
@@ -63,7 +58,7 @@ fn table(payload: &[u8], start: usize, types: &[TypeDefinition<'_>]) -> Option<E
     literal(payload, at, &[0x01])?;
     let mut loops = Vec::new();
     for _ in 0..read_list_len(payload, at)? {
-        byte(payload, at)?;
+        read_byte(payload, at)?;
         literal(payload, at, &[0x01])?;
         let mut curves = Vec::new();
         for _ in 0..read_list_len(payload, at)? {

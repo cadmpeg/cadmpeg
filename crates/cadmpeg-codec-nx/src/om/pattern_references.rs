@@ -64,15 +64,6 @@ impl PatternReferences {
     pub(crate) fn read(record: OperationPayload<'_>) -> Option<Self> {
         let bytes = record.payload();
         let origin = record.payload_offset();
-        let read_ref = |r: &mut Reader<'_>,
-                        references: &mut Vec<PayloadObjectReference<PayloadIndexToken>>|
-         -> Option<()> {
-            let at = r.at;
-            let token = r.payload()?;
-            let offset = origin.checked_add(at)?;
-            references.push(PayloadObjectReference { offset, token });
-            Some(())
-        };
         let decode = |start: usize| {
             let mut r = Reader { bytes, at: start };
             let mut references = Vec::new();
@@ -83,24 +74,24 @@ impl PatternReferences {
                         0x3b => GraphFraming::Compact,
                         _ => return None,
                     };
-                    read_ref(&mut r, &mut references)?;
+                    references.push(r.payload_reference(origin)?);
                     r.fixed(framing.separator())?;
-                    read_ref(&mut r, &mut references)?;
-                    read_ref(&mut r, &mut references)?;
+                    references.push(r.payload_reference(origin)?);
+                    references.push(r.payload_reference(origin)?);
                     r.fixed(&[framing.marker()])?;
-                    read_ref(&mut r, &mut references)?;
+                    references.push(r.payload_reference(origin)?);
                     r.fixed(framing.separator())?;
-                    read_ref(&mut r, &mut references)?;
-                    read_ref(&mut r, &mut references)?;
+                    references.push(r.payload_reference(origin)?);
+                    references.push(r.payload_reference(origin)?);
                     r.fixed(framing.middle())?;
-                    read_ref(&mut r, &mut references)?;
-                    read_ref(&mut r, &mut references)?;
+                    references.push(r.payload_reference(origin)?);
+                    references.push(r.payload_reference(origin)?);
                     r.fixed(&TAIL_PREFIX)?;
-                    read_ref(&mut r, &mut references)?;
+                    references.push(r.payload_reference(origin)?);
                     if r.bytes.get(r.at) == Some(&0xff) {
                         r.byte()?;
                     } else {
-                        read_ref(&mut r, &mut references)?;
+                        references.push(r.payload_reference(origin)?);
                     }
                     r.fixed(&SUFFIX)?;
                     match framing {
@@ -110,7 +101,7 @@ impl PatternReferences {
                 }
                 "Geometry Instance" => {
                     r.fixed(&INSTANCE_PREFIX)?;
-                    read_ref(&mut r, &mut references)?;
+                    references.push(r.payload_reference(origin)?);
                     r.fixed(&INSTANCE_SUFFIX)?;
                     PatternPayloadReferenceLayout::GeometryInstance
                 }

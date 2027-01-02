@@ -16,6 +16,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::units::Tolerances;
 
+use super::core_reader::payload_token;
 use super::extrude_labels::extrude_labels;
 use super::model_objects::{
     parse_axis_object, parse_datum_plane, parse_direction_vector, parse_section_sketch_refs,
@@ -523,9 +524,8 @@ fn parse_extrude_limit_item(
             if payload.get(cursor) == Some(&0xff) {
                 cursor = cursor.checked_add(1)?;
             } else {
-                let token = PayloadIndexToken::read(payload.get(cursor..)?)?;
+                let token = payload_token(payload, &mut cursor)?;
                 resolve_expression_name(token.value(), ext_links, exp_tables)?;
-                cursor = cursor.checked_add(token.raw().len())?;
             }
             let next = skip_compact_u15(payload, cursor)?;
             return Some((ResolvedExtrudeLimit::Selected, next));
@@ -619,11 +619,9 @@ pub(crate) fn parse_revolve_construction(
             break;
         };
         let matched = (|| {
-            let start_at = pos.checked_add(4)?;
-            let start_tok = PayloadIndexToken::read(payload.get(start_at..)?)?;
-            let end_at = start_at.checked_add(start_tok.raw().len())?;
-            let end_tok = PayloadIndexToken::read(payload.get(end_at..)?)?;
-            let gap_at = end_at.checked_add(end_tok.raw().len())?;
+            let mut gap_at = pos.checked_add(4)?;
+            let start_tok = payload_token(payload, &mut gap_at)?;
+            let end_tok = payload_token(payload, &mut gap_at)?;
             let gap_end = gap_at.checked_add(3)?;
             if payload.get(gap_at..gap_end) != Some(&REVOLVE_AXIS_GAP) {
                 return None;
@@ -911,9 +909,7 @@ pub(super) fn read_nullable_payload_ref(
         *at = at.checked_add(1)?;
         return Some(NullablePayloadRef::Null);
     }
-    let tok = PayloadIndexToken::read(payload.get(*at..)?)?;
-    *at = at.checked_add(tok.raw().len())?;
-    Some(NullablePayloadRef::Ref(tok))
+    payload_token(payload, at).map(NullablePayloadRef::Ref)
 }
 
 /// Decodes the wall-thickness expression of a `SHELL` operation
@@ -1183,8 +1179,7 @@ pub(crate) fn parse_sphere_construction(
         let val = resolve_constant_scalar(tok.value(), ext_links, exp_tables)?;
         Some((val, tok.raw().len()))
     })?;
-    let dia_tok = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(dia_tok.raw().len())?;
+    let dia_tok = payload_token(payload, &mut at)?;
     if payload.get(at) != Some(&0xff) {
         return None;
     }

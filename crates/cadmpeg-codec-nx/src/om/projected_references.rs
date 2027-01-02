@@ -24,16 +24,6 @@ pub(crate) struct ProjectedCurveReferences {
     references: Vec<PayloadObjectReference<PayloadIndexToken>>,
 }
 
-fn read_ref(
-    r: &mut Reader<'_>,
-    origin: usize,
-) -> Option<PayloadObjectReference<PayloadIndexToken>> {
-    let at = r.at;
-    let token = r.payload()?;
-    let offset = origin.checked_add(at)?;
-    Some(PayloadObjectReference { offset, token })
-}
-
 fn read_projected(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveReferences> {
     let leader = r.byte()?;
     r.fixed(&[0, 0, 1, 0, 0, 0])?;
@@ -59,12 +49,12 @@ fn read_projected(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveRef
         r.fixed(&[element_leader])?;
         r.fixed(&CPROJ_ELEMENT_PREFIX)?;
         r.fixed(&[1, 2])?;
-        references.push(read_ref(r, origin)?);
-        references.push(read_ref(r, origin)?);
+        references.push(r.payload_reference(origin)?);
+        references.push(r.payload_reference(origin)?);
         (r.compact()? == header).then_some(())?;
     }
     r.fixed(&[0, 2, 1])?;
-    references.push(read_ref(r, origin)?);
+    references.push(r.payload_reference(origin)?);
     let suffix = r.take(5)?;
     (suffix == CPROJ_SUFFIX || suffix == CPROJ_ALTERNATE_SUFFIX).then_some(())?;
     Some(ProjectedCurveReferences { references })
@@ -72,27 +62,27 @@ fn read_projected(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveRef
 
 fn read_combined(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveReferences> {
     r.fixed(&CMB_PREFIX)?;
-    let first = read_ref(r, origin)?;
+    let first = r.payload_reference(origin)?;
     r.fixed(&[0x33])?;
-    let second = read_ref(r, origin)?;
+    let second = r.payload_reference(origin)?;
     r.fixed(&[0])?;
-    let third = read_ref(r, origin)?;
+    let third = r.payload_reference(origin)?;
     r.fixed(&[0; 6])?;
-    let fourth = read_ref(r, origin)?;
+    let fourth = r.payload_reference(origin)?;
     let mut branch = |anchor: PayloadIndexToken| {
         r.fixed(&[0x16, 1, 2])?;
-        let repeated = read_ref(r, origin)?;
+        let repeated = r.payload_reference(origin)?;
         (repeated.token == anchor).then_some(())?;
         r.fixed(&BRANCH_MIDDLE)?;
-        let member = read_ref(r, origin)?;
+        let member = r.payload_reference(origin)?;
         r.fixed(&[0, 0x81, 0x5c])?;
         Some((repeated, member))
     };
     let (first_repeat, fifth) = branch(first.token)?;
     let (second_repeat, sixth) = branch(second.token)?;
     r.fixed(&[0xff, 1, 0xff, 1])?;
-    let seventh = read_ref(r, origin)?;
-    let eighth = read_ref(r, origin)?;
+    let seventh = r.payload_reference(origin)?;
+    let eighth = r.payload_reference(origin)?;
     r.fixed(&[4, 2])?;
     Some(ProjectedCurveReferences {
         references: Vec::from([
@@ -113,7 +103,7 @@ fn read_combined(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveRefe
 fn read_network(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveReferences> {
     r.fixed(&NETWORK_PREFIX)?;
     r.fixed(&NETWORK_TRIPLE)?;
-    let first = read_ref(r, origin)?;
+    let first = r.payload_reference(origin)?;
     let mut references: [_; 68] = std::array::from_fn(|_| first.clone());
     for (ordinal, reference) in references.iter_mut().enumerate().skip(1) {
         match ordinal {
@@ -130,7 +120,7 @@ fn read_network(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveRefer
             66 => r.fixed(&[0, 29, 0xff, 1, 0xff, 1])?,
             _ => {}
         }
-        *reference = read_ref(r, origin)?;
+        *reference = r.payload_reference(origin)?;
     }
     r.fixed(&[4, 2])?;
     Some(ProjectedCurveReferences {

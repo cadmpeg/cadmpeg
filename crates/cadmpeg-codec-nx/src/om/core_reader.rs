@@ -8,6 +8,7 @@ use super::compact::CompactIndexAtom;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
 use super::scalar::ShiftedBinary64;
 use super::state_index::StateIndexToken;
+use super::PayloadObjectReference;
 use std::num::NonZeroU8;
 
 /// Passes `expected` at `at`. The cursor does not move when other bytes stand there.
@@ -15,6 +16,20 @@ pub(super) fn literal(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Option<(
     bytes.get(*at..)?.starts_with(expected).then_some(())?;
     *at = at.checked_add(expected.len())?;
     Some(())
+}
+
+/// Reads the feature reference at `at` and moves `at` past it.
+pub(super) fn feature_token(bytes: &[u8], at: &mut usize) -> Option<FeatureReferenceToken> {
+    let token = FeatureReferenceToken::read(bytes.get(*at..)?)?;
+    *at = at.checked_add(token.raw().len())?;
+    Some(token)
+}
+
+/// Reads the payload reference at `at` and moves `at` past it.
+pub(super) fn payload_token(bytes: &[u8], at: &mut usize) -> Option<PayloadIndexToken> {
+    let token = PayloadIndexToken::read(bytes.get(*at..)?)?;
+    *at = at.checked_add(token.raw().len())?;
+    Some(token)
 }
 
 pub(super) struct Reader<'a> {
@@ -47,14 +62,19 @@ impl<'a> Reader<'a> {
         Some((count, count.checked_sub(1).filter(|n| *n > 0)?))
     }
     pub(super) fn feature(&mut self) -> Option<FeatureReferenceToken> {
-        let token = FeatureReferenceToken::read(self.bytes.get(self.at..)?)?;
-        self.at = self.at.checked_add(token.raw().len())?;
-        Some(token)
+        feature_token(self.bytes, &mut self.at)
     }
     pub(super) fn payload(&mut self) -> Option<PayloadIndexToken> {
-        let token = PayloadIndexToken::read(self.bytes.get(self.at..)?)?;
-        self.at = self.at.checked_add(token.raw().len())?;
-        Some(token)
+        payload_token(self.bytes, &mut self.at)
+    }
+    /// [`Self::payload`] with its place, for a reader whose bytes start at `origin`.
+    pub(super) fn payload_reference(
+        &mut self,
+        origin: usize,
+    ) -> Option<PayloadObjectReference<PayloadIndexToken>> {
+        let offset = origin.checked_add(self.at)?;
+        let token = self.payload()?;
+        Some(PayloadObjectReference { offset, token })
     }
     pub(super) fn body(&mut self) -> Option<BodyWriteIndex> {
         let token = BodyWriteIndex::read(self.bytes.get(self.at..)?)?;

@@ -14,6 +14,7 @@ use super::{
     iter_payload_refs, read_nullable_payload_ref, resolve_constant_scalar, resolve_expression_name,
     NullablePayloadRef, ORTHONORMAL_TOLERANCE, STD_FEATURE_HEADER,
 };
+use crate::om::core_reader::{feature_token, payload_token};
 use crate::om::model_objects::{
     parse_axis_object, parse_direction_vector, parse_model_point, resolve_unique_model,
     ExpressionObjectTable, ExtLinkTable, ModelObjectTable,
@@ -92,12 +93,6 @@ pub(crate) enum ResolvedPattern {
         pitch_angle_expression: String,
         radial: Option<(u32, String)>,
     },
-}
-
-fn skip_hole_depth_tag(bytes: &[u8], at: &mut usize) -> Option<()> {
-    let token = crate::om::reference_index::ReferenceIndexToken::read_feature(bytes.get(*at..)?)?;
-    *at = at.checked_add(token.raw().len())?;
-    Some(())
 }
 
 /// Locates `ff (01|02) 02 <ext_code: 01..=06> 01 00 00 01 00` inside a hole
@@ -195,8 +190,7 @@ pub(crate) fn parse_hole_construction(
         resolve_expression_name(tok.value(), ext_links, exp_tables).map(str::to_owned)
     };
 
-    let dia_tok = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(dia_tok.raw().len())?;
+    let dia_tok = payload_token(payload, &mut at)?;
     let diameter_expression = resolve_exp(dia_tok)?;
 
     let shape = if ext_code == 1 {
@@ -233,7 +227,7 @@ pub(crate) fn parse_hole_construction(
             // Headed non-blind: `dia, head_dia, <tag>, head_second, tip_angle`.
             at = at.checked_add(r2.raw().len())?;
             let head_diameter_expression = resolve_exp(r2)?;
-            skip_hole_depth_tag(payload, &mut at)?;
+            feature_token(payload, &mut at)?;
             let r3 = PayloadIndexToken::read(payload.get(at..)?)?;
             at = at.checked_add(r3.raw().len())?;
             let head_second_expression = resolve_exp(r3)?;
@@ -248,7 +242,7 @@ pub(crate) fn parse_hole_construction(
             }
         } else {
             // Simple non-blind: `dia, <tag>, tip_angle`.
-            skip_hole_depth_tag(payload, &mut at)?;
+            feature_token(payload, &mut at)?;
             let tip_angle_expression =
                 PayloadIndexToken::read(payload.get(at..).unwrap_or(&[])).and_then(resolve_exp);
             ResolvedHoleShape::SimpleOpen {
@@ -296,8 +290,7 @@ fn read_linear_run_block(
 ) -> Option<(u32, String)> {
     // Skip `<cls>`.
     *at = at.checked_add(1)?;
-    let count_tok = PayloadIndexToken::read(payload.get(*at..)?)?;
-    *at = at.checked_add(count_tok.raw().len())?;
+    let count_tok = payload_token(payload, at)?;
     if take_at(payload, at, 2)? != [0xff, 0x00] {
         return None;
     }
@@ -308,10 +301,8 @@ fn read_linear_run_block(
         return None;
     }
     *at = at.checked_add(1)?;
-    let pitch_tok = PayloadIndexToken::read(payload.get(*at..)?)?;
-    *at = at.checked_add(pitch_tok.raw().len())?;
-    let span_tok = PayloadIndexToken::read(payload.get(*at..)?)?;
-    *at = at.checked_add(span_tok.raw().len())?;
+    let pitch_tok = payload_token(payload, at)?;
+    let span_tok = payload_token(payload, at)?;
 
     let count = resolve_named_count(count_tok.value(), ext_links, exp_tables)?;
     let pitch = resolve_expression_name(pitch_tok.value(), ext_links, exp_tables)?.to_owned();
