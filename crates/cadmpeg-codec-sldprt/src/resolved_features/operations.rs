@@ -419,7 +419,9 @@ fn lane_operation(
             });
         readings.push((*lane, operation));
     }
-    let (operation, assumed) = *votes.decided_by(&readings, |left, right| left.0 == right.0)?;
+    let (operation, assumed) = votes
+        .decided_by(&readings, |left, right| left.0 == right.0)?
+        .clone();
     // The stream of the active configuration speaks for itself. Without it,
     // the operation is assumed only where every stream assumes it.
     let assumed = if readings.iter().any(|(lane, _)| votes.is_active(lane)) {
@@ -427,7 +429,7 @@ fn lane_operation(
     } else {
         readings
             .iter()
-            .all(|(_, reading)| reading.is_some_and(|(_, assumed)| assumed))
+            .all(|(_, reading)| matches!(reading, Some((_, true))))
     };
     Some((operation, assumed))
 }

@@ -27,6 +27,7 @@ use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, FeatureInputName, SketchInputEntity, SketchInputKind};
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::sweeps::paths::same_point;
 use crate::sole::{sole, unanimous, unanimous_by};
 use crate::stored::{millimetres, triple, NATIVE_TO_IR};
@@ -644,6 +645,24 @@ pub(crate) fn revolution_inputs<'a>(
     histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     part_version: Option<u32>,
+    votes: &StreamVotes,
+) -> RevolutionInputs<'a> {
+    let mut read = agreed_revolution_inputs(histories, lanes, part_version);
+    // The stream of the active configuration decides for each revolution that
+    // it holds.
+    if let Some(active) = lanes.iter().find(|lane| votes.is_active(lane)) {
+        let active = std::slice::from_ref(active);
+        let own = agreed_revolution_inputs(histories, active, part_version);
+        read.inputs.extend(own.inputs);
+    }
+    read
+}
+
+/// What all of `lanes` that hold a revolution state for it.
+fn agreed_revolution_inputs<'a>(
+    histories: &'a [crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+    part_version: Option<u32>,
 ) -> RevolutionInputs<'a> {
     let unique_names = cadmpeg_core::decode::unique_keys(
         histories
@@ -834,6 +853,7 @@ impl RevolutionInputs<'_> {
         histories: &[crate::records::FeatureHistory],
         lanes: &[FeatureInputLane],
         exact: &super::profiles::ExactProfiles,
+        votes: &StreamVotes,
     ) {
         for history in histories {
             let objects = lanes
@@ -856,7 +876,7 @@ impl RevolutionInputs<'_> {
                     continue;
                 }
                 let mut several = false;
-                let votes = objects.iter().filter_map(|(lane, objects)| {
+                let lines_of_lanes = objects.iter().filter_map(|(lane, objects)| {
                     let span = objects.span(feature)?;
                     let after = |at: usize| {
                         let next = objects.next_start(at);
@@ -879,9 +899,14 @@ impl RevolutionInputs<'_> {
                     } else {
                         sole(stored)
                     };
-                    Some((*line, sense))
+                    Some((*lane, (*line, sense)))
                 });
-                if let Some(input) = walked_input(votes) {
+                // The line of the stream of the active configuration decides.
+                let mut read = lines_of_lanes.collect::<Vec<_>>();
+                if read.iter().any(|(lane, _)| votes.is_active(lane)) {
+                    read.retain(|(lane, _)| votes.is_active(lane));
+                }
+                if let Some(input) = walked_input(read.into_iter().map(|(_, line)| line)) {
                     let input = RevolutionInput {
                         profile: read.and_then(|input| input.profile),
                         first_of_several: several,
@@ -924,8 +949,10 @@ pub(crate) fn enrich_history_revolution_inputs(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     part_version: Option<u32>,
+    votes: &StreamVotes,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let RevolutionInputs { sources, inputs } = revolution_inputs(histories, lanes, part_version);
+    let RevolutionInputs { sources, inputs } =
+        revolution_inputs(histories, lanes, part_version, votes);
     let sources = sources
         .into_iter()
         .map(|(id, source)| (id.to_owned(), source))

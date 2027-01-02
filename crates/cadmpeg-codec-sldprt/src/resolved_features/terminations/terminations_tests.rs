@@ -80,6 +80,7 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
         std::slice::from_ref(&lane),
         &crate::design_read::WalkedStartTags::default(),
         None,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .unwrap();
 
@@ -168,6 +169,7 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
             std::slice::from_ref(&lane),
             &crate::design_read::WalkedStartTags::default(),
             None,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .unwrap();
         assert_eq!(histories[0].features[0].parameters["D1"], "5mm");
@@ -192,6 +194,31 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
     for code in [0, 1, 2, 4, 6, 9, 255] {
         assert_eq!(resolve(payload(1, code)), condition("Blind", None));
     }
+}
+
+#[test]
+fn the_stream_of_the_active_configuration_states_the_second_end() {
+    let anchor = 100;
+    let lane = |slot: u32, second: u8| {
+        let mut payload = dimensioned_end_spec(anchor, &[(4, 0), (22, second)]);
+        payload.resize(anchor + 200, 0);
+        let (histories, mut lane) = extrusion_lane(payload);
+        lane.id = format!("lane#{slot}");
+        lane.configuration = Some(slot.to_string());
+        (histories, lane)
+    };
+    let (mut histories, blind) = lane(0, 0);
+    let (_, through) = lane(1, 1);
+    enrich_history_extrusion_terminations(
+        &mut histories,
+        &[blind, through],
+        &crate::design_read::WalkedStartTags::default(),
+        None,
+        &crate::resolved_features::stream_votes::StreamVotes::new(Some(1)),
+    )
+    .unwrap();
+    let properties = &histories[0].features[0].properties;
+    assert_eq!(properties["EndCondition2"], "ThroughAll");
 }
 
 fn combine_lane(id: &str, start: usize, bodies: [u32; 3]) -> FeatureInputLane {

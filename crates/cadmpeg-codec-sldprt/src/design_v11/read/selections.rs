@@ -638,9 +638,11 @@ impl Read<'_> {
         let Some(number) = record.source_value() else {
             return Vec::new();
         };
-        let lanes = self.lanes.iter();
-        let mut children = lanes.map(|lane| exact.children(&lane.id, number));
-        let children = children.find(|children| !children.is_empty());
+        let readings = self.lanes.iter().map(|lane| {
+            let children = exact.children(&lane.id, number);
+            (lane, (!children.is_empty()).then_some(children))
+        });
+        let children = StreamVotes::new(self.hops.active).stored(readings);
         children.unwrap_or_default().to_vec()
     }
 

@@ -101,6 +101,7 @@ fn a_declared_face_path_of_more_than_64_cells_is_read() {
         std::slice::from_ref(&lane),
         &crate::design_read::WalkedStartTags::default(),
         None,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .unwrap();
     assert_eq!(
@@ -186,6 +187,7 @@ fn extrusion_delimiters_end_every_successor_through_all() {
         &[lane],
         &crate::design_read::WalkedStartTags::default(),
         None,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .unwrap();
     for feature in &histories[0].features {
@@ -415,6 +417,7 @@ fn ambiguous_exact_terminations_do_not_fall_back_to_grouped_blind() {
         &[lane],
         &crate::design_read::WalkedStartTags::default(),
         None,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .unwrap();
     assert_eq!(

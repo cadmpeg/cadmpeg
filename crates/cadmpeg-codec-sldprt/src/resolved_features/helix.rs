@@ -32,6 +32,7 @@ pub(crate) fn fitted(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
     lanes: &[crate::records::FeatureInputLane],
+    votes: &crate::resolved_features::stream_votes::StreamVotes,
 ) -> Result<HashMap<String, Fit>, CodecError> {
     use crate::classification::FeatureClass;
     use crate::history::literals::{
@@ -113,11 +114,15 @@ pub(crate) fn fitted(
             let object = &lane.native_payload[span];
             for stream in crate::parasolid::extract_streams_with_offsets(object, ctx)?.streams {
                 if let Some(curve) = construction_curve(&stream.payload)? {
-                    meshes.push(curve.sample(ctx, SAMPLES_PER_SPAN)?);
+                    meshes.push((*lane, curve.sample(ctx, SAMPLES_PER_SPAN)?));
                 }
             }
         }
-        let Some(points) = meshes.first() else {
+        // The curve of the stream of the active configuration decides.
+        if meshes.iter().any(|(lane, _)| votes.is_active(lane)) {
+            meshes.retain(|(lane, _)| votes.is_active(lane));
+        }
+        let Some((_, points)) = meshes.first() else {
             continue;
         };
         let same_mesh = |other: &Vec<Point3>| {
@@ -127,7 +132,7 @@ pub(crate) fn fitted(
                     .zip(points)
                     .all(|(&other, &point)| same_point(other, point))
         };
-        if !meshes.iter().skip(1).all(same_mesh) {
+        if !meshes.iter().skip(1).all(|(_, other)| same_mesh(other)) {
             continue;
         }
         let (Some(first), Some(last)) = (points.first(), points.last()) else {

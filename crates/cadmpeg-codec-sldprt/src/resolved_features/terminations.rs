@@ -429,6 +429,24 @@ pub(crate) fn extrusion_end_specs(
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
     length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    votes: &StreamVotes,
+) -> HashMap<String, EndSpec> {
+    let mut specs = agreed_end_specs(histories, lanes, walked, length_unit);
+    // The stream of the active configuration decides for each extrusion that it
+    // holds.
+    if let Some(active) = lanes.iter().find(|lane| votes.is_active(lane)) {
+        let active = std::slice::from_ref(active);
+        specs.extend(agreed_end_specs(histories, active, walked, length_unit));
+    }
+    specs
+}
+
+/// What all of `lanes` that hold an extrusion state for its ends.
+fn agreed_end_specs(
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+    walked: &WalkedStartTags,
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> HashMap<String, EndSpec> {
     let EndSpecs {
         terminations,
@@ -1115,8 +1133,9 @@ pub(crate) fn enrich_history_extrusion_terminations(
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
     length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+    votes: &StreamVotes,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let specs = extrusion_end_specs(histories, lanes, walked, length_unit);
+    let specs = extrusion_end_specs(histories, lanes, walked, length_unit, votes);
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)

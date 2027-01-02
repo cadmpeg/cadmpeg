@@ -82,6 +82,7 @@ pub(crate) fn enrich_history_semantic(
         lanes,
         walked,
         part.length_unit,
+        &votes,
     )?;
     let ambiguous_body_features =
         crate::resolved_features::terminations::enrich_history_combine_selections(
@@ -131,6 +132,7 @@ pub(crate) fn enrich_history_semantic(
             histories,
             lanes,
             part.version,
+            &votes,
         ),
     );
     Ok((datums, losses))

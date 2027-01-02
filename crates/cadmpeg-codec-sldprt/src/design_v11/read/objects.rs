@@ -209,8 +209,8 @@ impl<'a> Objects<'a> {
                 }
             }
         }
-        let mut revolutions = revolution_inputs(histories, lanes, part_version);
-        revolutions.add_walked_axes(histories, lanes, witnessed.exact_profiles);
+        let mut revolutions = revolution_inputs(histories, lanes, part_version, votes);
+        revolutions.add_walked_axes(histories, lanes, witnessed.exact_profiles, votes);
         Ok(Self {
             active_slot: votes.active(),
             hole_bodies,
@@ -225,7 +225,7 @@ impl<'a> Objects<'a> {
             // One part has one active slot.
             active_slot: _,
             plane_frames,
-            helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes)?,
+            helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes, votes)?,
             patterns: pattern_operands(nodes, histories, lanes, part_version, votes)?,
             end_specs: extrusion_end_specs(
                 histories,
@@ -233,6 +233,7 @@ impl<'a> Objects<'a> {
                 &crate::design_read::WalkedStartTags::of(witnessed.exact_profiles)
                     .with_face_planes(ctx, lanes)?,
                 length_unit,
+                votes,
             ),
             operations,
             lane_operations,

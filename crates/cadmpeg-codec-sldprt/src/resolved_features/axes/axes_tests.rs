@@ -18,7 +18,12 @@ fn enrich_history_revolution_inputs_test(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    enrich_history_revolution_inputs(histories, lanes, None)
+    enrich_history_revolution_inputs(
+        histories,
+        lanes,
+        None,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    )
 }
 
 fn length(index: usize) -> f64 {
@@ -300,8 +305,35 @@ fn two_lanes_whose_axes_differ_in_the_last_digit_state_one_axis() {
     let (histories, first) = lane(length(9));
     let (_, second) = lane(length(9) * (1.0 + 4.0 * f64::EPSILON));
     assert_ne!(first.native_payload, second.native_payload);
-    let revolutions = super::revolution_inputs(&histories, &[first, second], None);
+    let revolutions = super::revolution_inputs(
+        &histories,
+        &[first, second],
+        None,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    );
     assert!(revolutions.inputs["revolution"].axis.is_some());
+}
+
+#[test]
+fn the_stream_of_the_active_configuration_states_the_axis() {
+    let lane = |slot: u32, y| {
+        let (histories, mut lane) =
+            revolution_with_tail_records(&[(300, [0.0, y, 0.0], [0.0, 0.0, -1.0])]);
+        lane.id = format!("lane#{slot}");
+        lane.configuration = Some(slot.to_string());
+        (histories, lane)
+    };
+    let (histories, first) = lane(0, length(9));
+    let (_, second) = lane(1, length(8));
+    let votes = crate::resolved_features::stream_votes::StreamVotes::new(Some(1));
+    let origin = |lanes: &[_]| {
+        let revolutions = super::revolution_inputs(&histories, lanes, None, &votes);
+        let axis = revolutions.inputs["revolution"].axis.as_ref();
+        axis.map(|axis| axis.origin)
+    };
+    let stated = origin(std::slice::from_ref(&second));
+    assert!(stated.is_some());
+    assert_eq!(origin(&[first, second]), stated);
 }
 
 #[test]
@@ -322,8 +354,18 @@ fn the_first_of_several_walked_lines_is_the_axis() {
         let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
         walk_of(&mut exact, "lane").lines = vec![line(300, first), line(420, second)];
         let lanes = std::slice::from_ref(&lane);
-        let mut revolutions = super::revolution_inputs(&histories, lanes, None);
-        revolutions.add_walked_axes(&histories, lanes, &exact);
+        let mut revolutions = super::revolution_inputs(
+            &histories,
+            lanes,
+            None,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        );
+        revolutions.add_walked_axes(
+            &histories,
+            lanes,
+            &exact,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        );
         let input = &revolutions.inputs["revolution"];
         assert_eq!(input.first_of_several, several);
         let axis = input.axis.as_ref().expect("the first line");
@@ -353,8 +395,18 @@ fn the_first_of_several_walked_lines_is_the_axis() {
         walk_of(&mut exact, "lane").lines = vec![line(300, first), line(420, second)];
         walk_of(&mut exact, "lane").surface_turns = vec![(430, 1)];
         let lanes = std::slice::from_ref(&lane);
-        let mut revolutions = super::revolution_inputs(&histories, lanes, None);
-        revolutions.add_walked_axes(&histories, lanes, &exact);
+        let mut revolutions = super::revolution_inputs(
+            &histories,
+            lanes,
+            None,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        );
+        revolutions.add_walked_axes(
+            &histories,
+            lanes,
+            &exact,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        );
         let input = &revolutions.inputs["revolution"];
         assert_eq!(input.first_of_several, several);
         let reversed = crate::resolved_features::turn_sense::TurnSense::Reversed;
@@ -386,8 +438,18 @@ fn the_data_of_a_revolved_surface_state_its_turn_sense() {
         }];
         walk_of(&mut exact, "lane").surface_turns = turns;
         let lanes = std::slice::from_ref(&lane);
-        let mut revolutions = super::revolution_inputs(&histories, lanes, None);
-        revolutions.add_walked_axes(&histories, lanes, &exact);
+        let mut revolutions = super::revolution_inputs(
+            &histories,
+            lanes,
+            None,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        );
+        revolutions.add_walked_axes(
+            &histories,
+            lanes,
+            &exact,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        );
         let input = &revolutions.inputs["revolution"];
         assert_eq!(input.sense, sense);
         let turned = input.turned_axis().expect("the axis").direction;

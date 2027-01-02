@@ -215,6 +215,7 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
             std::slice::from_ref(lane),
             &crate::design_read::WalkedStartTags::default(),
             None,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         );
         let end = ends
             .get(

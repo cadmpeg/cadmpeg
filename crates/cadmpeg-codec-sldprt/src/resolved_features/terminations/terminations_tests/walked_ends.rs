@@ -105,9 +105,15 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
         };
         let (histories, lane, walked) = extrusion(1, 4, gap, &[Some(face)]);
         let lanes = std::slice::from_ref(&lane);
-        let spec = extrusion_end_specs(&histories, lanes, &walked, None)
-            .remove("extrusion")
-            .unwrap();
+        let spec = extrusion_end_specs(
+            &histories,
+            lanes,
+            &walked,
+            None,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
+        )
+        .remove("extrusion")
+        .unwrap();
         assert!(matches!(spec.termination, Some(Termination::Face { .. })));
         assert_eq!(spec.reversed, Some(true));
         let anchors = reversed_end_specs(&histories, lanes, &walked)
@@ -182,6 +188,7 @@ fn two_walked_directions_take_their_references_in_order() {
             std::slice::from_ref(&lane),
             &WalkedStartTags::of(&exact),
             None,
+            &crate::resolved_features::stream_votes::StreamVotes::default(),
         )
         .remove("extrusion")
         .expect("the extrusion's end spec");
@@ -243,6 +250,7 @@ fn a_first_vertex_does_not_take_the_position_of_the_second() {
         std::slice::from_ref(&lane),
         &WalkedStartTags::of(&exact),
         None,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .remove("extrusion")
     .expect("the extrusion's end spec");
@@ -329,9 +337,15 @@ fn heights(references: Vec<Option<WalkedEndTarget>>, bytes: &[u8], end: usize) -
     let walked = WalkedStartTags::of(&exact)
         .with_face_planes(&service_decode_context(), lanes)
         .expect("read");
-    let spec = extrusion_end_specs(&histories, lanes, &walked, None)
-        .remove("extrusion")
-        .expect("the extrusion's end spec");
+    let spec = extrusion_end_specs(
+        &histories,
+        lanes,
+        &walked,
+        None,
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    )
+    .remove("extrusion")
+    .expect("the extrusion's end spec");
     let first = spec.termination.as_ref().expect("a first end");
     assert!(matches!(first, Termination::Face { .. }));
     let second = match &spec.second {
