@@ -191,52 +191,109 @@ fn an_unseeded_chart_point_refines_a_coarse_domain_corner() {
     });
 }
 
+/// The chart with lanes that end 0.08 mm before its last point, within the
+/// chordal error.
+fn chart_with_short_lanes(
+    line: bool,
+) -> (
+    CadIr,
+    super::super::PendingExt11SupportUv,
+    [PcurveGeometry; 2],
+) {
+    let (mut ir, _, pending) = chart();
+    let samples: Vec<_> = (0..=16).map(|node| f64::from(node) / 16.0).collect();
+    let lane = |start: f64, step: f64, v: f64| {
+        let controls: Vec<_> = samples
+            .iter()
+            .map(|t| Point2::new(start + step * t, v))
+            .collect();
+        super::super::linear_pcurve_geometry(&samples, &controls, [None, None]).unwrap()
+    };
+    let plane_lane = if line {
+        PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.08, 0.0), Point2::new(0.08, 0.0)).unwrap(),
+        )
+    } else {
+        lane(0.08, 0.08, 0.0)
+    };
+    let lanes = [lane(0.54, 0.04, 0.04), plane_lane];
+    let context = ir.geometry.procedural_curves[0]
+        .intersection_context_mut()
+        .unwrap();
+    for (side, lane) in lanes.iter().enumerate() {
+        context.set_unmapped_pcurve(side, Some(lane.clone()));
+    }
+    (ir, pending, lanes)
+}
+
+fn support_lanes(ir: &CadIr) -> [Option<PcurveGeometry>; 2] {
+    let ProceduralCurveDefinition::Intersection { context, .. } =
+        ir.geometry.procedural_curves[0].definition()
+    else {
+        panic!("intersection context");
+    };
+    context
+        .sides()
+        .each_ref()
+        .map(|side| side.pcurve.as_ref().map(|pcurve| pcurve.geometry.clone()))
+}
+
 #[test]
-fn a_two_point_chart_checks_the_far_end_of_each_existing_pcurve() {
+fn a_stated_lane_within_the_chordal_error_is_admitted() {
     crate::test_support::with_decode_context(|ctx| {
-        for spline_lane in [false, true] {
-            let (mut ir, _, pending) = chart();
-            let samples: Vec<_> = (0..=16).map(|node| f64::from(node) / 16.0).collect();
-            let controls: Vec<_> = samples
-                .iter()
-                .map(|t| Point2::new(0.54 + 0.04 * t, 0.04))
-                .collect();
-            let patch_lane =
-                super::super::linear_pcurve_geometry(&samples, &controls, [None, None]).unwrap();
-            let plane_lane = if spline_lane {
-                let controls: Vec<_> = samples
-                    .iter()
-                    .map(|t| Point2::new(0.08 + 0.08 * t, 0.0))
-                    .collect();
-                super::super::linear_pcurve_geometry(&samples, &controls, [None, None]).unwrap()
-            } else {
-                PcurveGeometry::Line(
-                    LinePcurve::try_new(Point2::new(0.08, 0.0), Point2::new(0.08, 0.0)).unwrap(),
-                )
-            };
-            let context = ir.geometry.procedural_curves[0]
-                .intersection_context_mut()
-                .unwrap();
-            context.set_unmapped_pcurve(0, Some(patch_lane));
-            context.set_unmapped_pcurve(1, Some(plane_lane));
-            let budget = GeometryWorkBudget::from_context(ctx, 1 << 24);
-            let support = WorkBudget::new(1 << 16);
+        let (ir, _, pending) = chart();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let admits = |end: f64| {
+            let lane = super::super::SupportUvLane::new(vec![[0.54, 0.04], [end, 0.04]], 2);
+            support_uv_lane_matches_surface_with_budget(
+                &index,
+                &ir.geometry.surfaces[0].id,
+                &pending.1.points(),
+                CHORDAL_ERROR,
+                lane.as_ref(),
+                &GeometryWorkBudget::from_context(ctx, 1 << 20),
+            )
+            .unwrap()
+        };
+        assert!(admits(0.62));
+        assert!(admits(0.58));
+        assert!(!admits(0.84));
+    });
+}
+
+#[test]
+fn the_completion_replaces_a_stated_lane_that_leaves_a_chart_point() {
+    crate::test_support::with_decode_context(|ctx| {
+        for line in [false, true] {
+            let (mut ir, pending, lanes) = chart_with_short_lanes(line);
             super::super::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
                 ctx,
                 &mut ir,
                 std::slice::from_ref(&pending),
                 &BTreeSet::new(),
-                &support,
-                &budget,
+                &WorkBudget::new(1 << 16),
+                &GeometryWorkBudget::from_context(ctx, 1 << 24),
                 None,
             )
             .unwrap();
-            let context = ir.geometry.procedural_curves[0]
-                .intersection_context_mut()
-                .unwrap();
-            assert!(context.sides().iter().all(|side| side.pcurve.is_none()));
+            assert_eq!(support_lanes(&ir), lanes.map(Some));
             super::complete(ctx, &mut ir, &pending, 1 << 16);
             assert_chart_points_hold(ctx, &ir, &pending);
+        }
+    });
+}
+
+#[test]
+fn a_stated_lane_stays_where_the_work_ends_before_a_better_one() {
+    crate::test_support::with_decode_context(|ctx| {
+        for support_samples in [0, 1] {
+            let (mut ir, pending, lanes) = chart_with_short_lanes(false);
+            let (_, ledger) =
+                super::complete_within(ctx, &mut ir, &pending, (support_samples, 1 << 24));
+            assert_eq!(support_lanes(&ir), lanes.map(Some), "{support_samples}");
+            for side in 0..2 {
+                assert!(!ledger.chart_completed(&pending.0, side));
+            }
         }
     });
 }
